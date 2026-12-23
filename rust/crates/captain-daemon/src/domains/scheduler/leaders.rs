@@ -66,7 +66,7 @@ pub(super) struct State {
 
 #[derive(Debug)]
 pub struct Leaders {
-    rt: Arc<Runtime>,
+    pub(super) rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
     /// Set when verification runs on its own: a tree whose subtasks are all done is handed to it.
     /// Unset: the leader is asked to do it.
@@ -395,12 +395,7 @@ impl Leaders {
                     self.lock().told_done.remove(&mid.task.id);
                     continue;
                 }
-                // A worker is resolving its merge conflict and hands it over itself.
-                if self
-                    .runs_of(&mid.task.id)?
-                    .iter()
-                    .any(|r| r.role == RunRole::Worker && alive(r))
-                {
+                if self.worker_hands_over(&mid.task.id)? {
                     continue;
                 }
                 if !self.lock().told_done.insert(mid.task.id.clone()) {

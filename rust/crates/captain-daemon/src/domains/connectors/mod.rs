@@ -494,6 +494,7 @@ impl Domain for Connectors {
         reg.http(router(&self));
         let me = Arc::clone(&self);
         reg.sync("connector.list", move |_: Empty, _: &Call| {
+            me.readable()?;
             Ok(Items { items: me.list() })
         })?;
         let me = Arc::clone(&self);

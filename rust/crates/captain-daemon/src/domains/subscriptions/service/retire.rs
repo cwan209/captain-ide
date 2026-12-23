@@ -2,12 +2,12 @@
 
 use std::collections::HashMap;
 
-use captain_core::{Ask, AskKind, AskListParams, AskState};
+use captain_core::{Ask, AskKind, AskListParams, AskState, RunRole};
 use captain_protocol::{AskReason, CaptainError};
-use serde_json::Value;
 
 use super::{Observed, Subscriptions, ci_failed_line, pr_key_in_body};
-use crate::domains::git::ship::outgrown::NEEDS_YOU;
+use crate::domains::git::ship::outgrown::{CONFLICTS, NEEDS_YOU};
+use crate::domains::subscriptions::pr_links::task_of_branch;
 
 /// The trouble `a` tells of, when it is a card about the PR at `url`.
 fn trouble<'a>(a: &'a Ask, source_id: &str, url: &str) -> Option<&'a str> {
@@ -85,7 +85,23 @@ impl Subscriptions {
         Ok(())
     }
 
-    /// Asks about PRs that are no longer open: the last snapshot says merged/closed, or the PR
+    /// A task taken up again hears of its PR's conflict itself: the card from when nobody was on it
+    /// asked the person for what the agent was already doing (real Claude, 12/23).
+    fn has_agent(&self, head: Option<&str>) -> Result<bool, CaptainError> {
+        let Some(id) = head.and_then(task_of_branch) else {
+            return Ok(false);
+        };
+        let live = captain_core::RunListParams {
+            task_id: Some(id.to_owned()),
+            live: Some(true),
+            ..captain_core::RunListParams::default()
+        };
+        let live = self.store.query(|c| c.run_list(&live))?;
+        Ok(live.items.iter().any(|r| r.role != RunRole::Verifier))
+    }
+
+    /// Asks about PRs that are no longer open, or about a conflict that is settled or being
+    /// settled: the last snapshot says merged/closed, or the PR
     /// has dropped out of the source. Run at start and after every poll, and only once the source
     /// has polled since the ask was filed, so an item is never "missing" just because nobody
     /// looked yet.
@@ -116,18 +132,22 @@ impl Subscriptions {
             let Some(key) = pr_key_in_body(&a.body) else {
                 continue;
             };
-            let state = match self.store.query(|c| c.source_item(&source.id, key)) {
-                Ok(it) => it
-                    .snapshot
-                    .get("state")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+            let item = self.store.query(|c| c.source_item(&source.id, key));
+            let of = |name: &str| item.as_ref().ok()?.snapshot.get(name)?.as_str();
+            let why = match of("state") {
                 // Not followed any more: no longer one of the open PRs this source watches.
-                Err(_) => Some("GONE".into()),
-            };
-            let why = match state.as_deref() {
-                Some("GONE") => "is no longer open".to_owned(),
+                None if item.is_err() => "is no longer open".to_owned(),
                 Some(s @ ("MERGED" | "CLOSED")) => format!("is {}", s.to_lowercase()),
+                _ if !a
+                    .body
+                    .lines()
+                    .next()
+                    .is_some_and(|l| l.ends_with(CONFLICTS)) =>
+                {
+                    continue;
+                }
+                _ if of("mergeable") == Some("MERGEABLE") => "has no conflict any more".to_owned(),
+                _ if self.has_agent(of("headRef"))? => "is with its agent again".to_owned(),
                 _ => continue,
             };
             self.dismiss(&a.id, format!("PR {key} {why} (closed by the daemon)"))?;

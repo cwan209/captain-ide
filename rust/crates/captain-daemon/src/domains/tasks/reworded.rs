@@ -1,6 +1,7 @@
-//! A worker reads its task once, at the start. When the task's done-when lines or brief change
+//! An agent reads its task once, at the start. When the task's done-when lines or brief change
 //! while it works, it is told: it went on by the old text and learned of the new one only from a
-//! failed check (exploratory test 12/23). `reworded-heard.json` says which changes were dealt with:
+//! failed check (exploratory test 12/23). A tree's leader is told too: its subtasks were finished
+//! by the old goal, and only the check of the whole tree said so. `reworded-heard.json` says which changes were dealt with:
 //! the next daemon tells what this one did not get to (C17).
 
 use std::collections::HashMap;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
-use captain_core::{Core, Run, RunRole, RunState, TaskIntent};
+use captain_core::{AskKind, AskListParams, AskState, Core, Run, RunRole, RunState, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -145,8 +146,8 @@ impl Tasks {
             let Some(c) = me.untold.take(&task, n) else {
                 return;
             };
-            if let Err(e) = me.tell_worker(&c).await {
-                tracing::warn!(task, error = %e, "could not tell a worker its task changed");
+            if let Err(e) = me.tell_agent(&c).await {
+                tracing::warn!(task, error = %e, "could not tell an agent its task changed");
             }
             // While the daemon stops, the agent may not have got it: the next one tells it.
             if !me.rt.shutdown.is_cancelled() {
@@ -157,8 +158,8 @@ impl Tasks {
         });
     }
 
-    async fn tell_worker(&self, c: &Change) -> Result<(), CaptainError> {
-        let Some(run) = self.worker_on_old_text(c)? else {
+    async fn tell_agent(&self, c: &Change) -> Result<(), CaptainError> {
+        let Some((run, in_review)) = self.agent_on_old_text(c)? else {
             return Ok(());
         };
         let id = short_id(&c.task);
@@ -167,9 +168,22 @@ impl Tasks {
             (true, false) => "done-when lines",
             _ => "brief",
         };
-        let text = format!(
-            "[captain] The {what} of your task {id} changed while you were working. Read it again (`capi task brief {id}`) and go by the new text: that is what your work is checked against. Keep what still fits."
+        let read = format!(
+            "[captain] The {what} of your task {id} changed while you were working. Read it again (`capi task brief {id}`)"
         );
+        let text = if run.role == RunRole::Worker {
+            format!(
+                "{read} and go by the new text: that is what your work is checked against. Keep what still fits."
+            )
+        } else if in_review {
+            format!(
+                "{read}. Your plan is with the person, who may have made this change while reading it: leave the plan as it is until they answer, then go by the new text."
+            )
+        } else {
+            format!(
+                "{read} and compare its subtasks with the new text: that is what the whole tree is checked against. Change, add or cancel the subtasks that no longer fit, and keep the rest."
+            )
+        };
         self.rt
             .run_control()
             .send_to_run(&run.id, &text, Origin::System)
@@ -177,9 +191,10 @@ impl Tasks {
             .map(|_| ())
     }
 
-    /// The task's live worker, when it started before the change and did not make it itself. Once
-    /// the task is handed over the check reads the new text (verify/service/reworded.rs).
-    fn worker_on_old_text(&self, c: &Change) -> Result<Option<Run>, CaptainError> {
+    /// The task's live worker or else its leader, when it started before the change and did not make
+    /// it itself, and whether the task's plan waits for the person. Once the task is handed over
+    /// the check reads the new text (verify/service/reworded.rs).
+    fn agent_on_old_text(&self, c: &Change) -> Result<Option<(Run, bool)>, CaptainError> {
         self.store.query(|core| {
             if core.task_get(&c.task)?.task.task.intent != TaskIntent::Todo {
                 return Ok(None);
@@ -189,11 +204,14 @@ impl Tasks {
                 limit: Some(50),
                 ..RunListParams::default()
             })?;
-            let live = runs.items.iter().find(|r| {
-                r.role == RunRole::Worker
-                    && r.trial_id.is_none()
-                    && (r.state.is_live() || r.state == RunState::Queued)
-            });
+            let live_as = |role| {
+                runs.items.iter().find(|r| {
+                    r.role == role
+                        && r.trial_id.is_none()
+                        && (r.state.is_live() || r.state == RunState::Queued)
+                })
+            };
+            let live = live_as(RunRole::Worker).or_else(|| live_as(RunRole::Leader));
             // A run that a restart carried on knows what the runs before it read and did.
             let mut part = live;
             let mut on_old_text = false;
@@ -205,7 +223,16 @@ impl Tasks {
                 let before = r.resumed_from.as_deref();
                 part = runs.items.iter().find(|o| Some(o.id.as_str()) == before);
             }
-            Ok(live.filter(|_| on_old_text).cloned())
+            let Some(run) = live.filter(|_| on_old_text) else {
+                return Ok(None);
+            };
+            let asks = core.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                task_id: Some(c.task.clone()),
+                ..AskListParams::default()
+            })?;
+            let in_review = asks.iter().any(|a| a.kind == AskKind::PlanReview);
+            Ok(Some((run.clone(), in_review)))
         })
     }
 }

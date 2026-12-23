@@ -6,12 +6,15 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use captain_core::{RunRecord, RunRole, TaskIntent, TaskNode};
+use captain_core::{RunRecord, RunRole, RunState, TaskIntent, TaskNode};
+use captain_protocol::CaptainError;
 
 use crate::domains::git::worktrees::Worktrees;
 use crate::run_control::StopOptions;
 
-use super::Scheduler;
+use super::handover_told::has_open_question;
+use super::leaders::alive;
+use super::{Leaders, Scheduler};
 
 /// Changed lines (added + removed, uncommitted and new files included) from which a worker's
 /// work on a split task is kept going.
@@ -106,6 +109,31 @@ impl Scheduler {
     }
 }
 
+impl Leaders {
+    /// Whether a task whose subtasks are all finished is left to a worker of its own, which hands it
+    /// over itself: one resolving a merge conflict (D14), or one kept here that is still at work.
+    /// Not one that ended its turn while subtasks were open: its hand-over was held back or never
+    /// asked for, it does not come again, and the task was never checked (12/23).
+    pub(super) fn worker_hands_over(&self, task_id: &str) -> Result<bool, CaptainError> {
+        let rc = self.rt.run_control();
+        for r in self.runs_of(task_id)? {
+            if r.role != RunRole::Worker || !alive(&r) {
+                continue;
+            }
+            let through = r.state == RunState::Idle
+                && !rc.has_background_work(&r.id)
+                && self.store.query(|c| {
+                    Ok(c.subtask_ended_since_idle(task_id, &r.id)?
+                        && !has_open_question(c, &r, task_id)?)
+                })?;
+            if !through {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -115,7 +143,7 @@ mod tests {
 
     use super::super::{Leaders, Scheduler, SchedulerConfig};
     use crate::testkit::Harness;
-    use captain_core::RunRole;
+    use captain_core::{RunRole, TaskIntent};
 
     async fn create(h: &Harness, title: &str, parent: Option<&str>) -> String {
         let mut p = json!({"title": title, "brief": "b", "acceptance": "a"});
@@ -154,12 +182,57 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, a);
         // D14: with its subtasks finished, the worker is there for a merge conflict.
-        crate::testkit::set_intent(&h.store, &a1, captain_core::TaskIntent::Done);
+        crate::testkit::set_intent(&h.store, &a1, TaskIntent::Done);
         let nodes = h.store.query(captain_core::Core::task_nodes).unwrap();
         assert!(super::split_while_working(&nodes, &active).is_empty());
-        crate::testkit::set_intent(&h.store, &a1, captain_core::TaskIntent::Todo);
+        crate::testkit::set_intent(&h.store, &a1, TaskIntent::Todo);
         // No worktree to measure: the worker is kept, and the decision is made once.
         s.settle_splits().await;
         assert!(s.lock().split_seen.contains(&found[0].1));
+    }
+    fn to(h: &Harness, run: &str, state: &str) {
+        let p = serde_json::from_value(
+            json!({"id": run, "to": state, "confidence": "certain", "signal": "test"}),
+        )
+        .unwrap();
+        h.store
+            .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+            .unwrap();
+    }
+
+    /// 12/23: a worker kept beside its subtasks had handed over early and sat idle; the task was
+    /// left to it for good.
+    #[tokio::test]
+    async fn a_kept_worker_holds_the_check_only_while_it_will_hand_over() {
+        let h = Harness::new(true).await;
+        let root = create(&h, "root", None).await;
+        let a = create(&h, "a", Some(&root)).await;
+        let run = h.agent(RunRole::Worker, Some(&a)).run.unwrap().id;
+        let a1 = create(&h, "a1", Some(&a)).await;
+        let leaders = Leaders::new(Arc::clone(&h.rt), Arc::clone(&h.store), None);
+        let done = |id: &str| crate::testkit::set_intent(&h.store, id, TaskIntent::Done);
+        done(&a1);
+        assert!(leaders.worker_hands_over(&a).unwrap(), "still at work");
+        to(&h, &run, "idle");
+        assert!(
+            leaders.worker_hands_over(&a).unwrap(),
+            "its turn ended after the subtask (D14): it is reminded"
+        );
+        let a2 = create(&h, "a2", Some(&a)).await;
+        done(&a2);
+        assert!(
+            !leaders.worker_hands_over(&a).unwrap(),
+            "idle before it ended"
+        );
+
+        let ask = json!({"body": "Which one?", "taskId": a, "runId": run, "kind": "question"});
+        let p = serde_json::from_value(ask).unwrap();
+        h.store
+            .command_as(&format!("run:{run}"), |c, ctx| c.ask_create(ctx, &p))
+            .unwrap();
+        assert!(
+            leaders.worker_hands_over(&a).unwrap(),
+            "it waits for an answer"
+        );
     }
 }

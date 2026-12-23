@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ahead,
   findRun,
-  needsRetest,
+  inBuild,
+  labelOf,
+  notFrom,
   parsePull,
   refusal,
   testedAt,
@@ -44,11 +47,12 @@ describe('refusal', () => {
 });
 
 describe('testedAt', () => {
-  const run = (name: string, conclusion: string | null, started_at: string | null) => ({
-    name,
-    conclusion,
-    started_at,
-  });
+  const run = (
+    name: string,
+    conclusion: string | null,
+    started_at: string | null,
+    push = started_at,
+  ) => ({ name, conclusion, started_at, check_suite: { id: push } });
   it('takes the newest green run of the Linux job', () => {
     const at = testedAt({
       check_runs: [
@@ -58,7 +62,17 @@ describe('testedAt', () => {
         run('rust', 'success', '2026-12-23T09:50:00Z'),
       ],
     });
-    expect(at?.toISOString()).toBe('2026-12-23T09:30:00.000Z');
+    expect(at?.toISOString()).toBe('2026-12-23T09:29:00.000Z');
+  });
+  it('counts from the first job of the push: that is when GitHub merged it into main', () => {
+    const at = testedAt({
+      check_runs: [
+        run('changes', 'success', '2026-12-23T09:10:00Z', 'old'),
+        run('changes', 'success', '2026-12-23T09:20:00Z', 'new'),
+        run('rust (ubuntu-latest)', 'success', '2026-12-23T09:30:00Z', 'new'),
+      ],
+    });
+    expect(at?.toISOString()).toBe('2026-12-23T09:19:00.000Z');
   });
   it('reads a run that has not ended', () => {
     expect(testedAt({ check_runs: [run('rust (ubuntu-latest)', null, null)] })).toBeUndefined();
@@ -71,16 +85,47 @@ describe('testedAt', () => {
   });
 });
 
-describe('needsRetest', () => {
+it('knows the files the Rust check depends on', () => {
+  expect(inBuild('rust/Cargo.lock')).toBe(true);
+  expect(inBuild('packages/protocol/api/1.51.0.json')).toBe(true);
+  expect(inBuild('docs/ARCHITECTURE.md')).toBe(false);
+});
+
+it('tells the PRs it tested from what else landed', () => {
+  expect(notFrom(['fix: a (#1)', 'fix: b (#21)', 'fix: #1 again'], ['1', '2'])).toEqual([
+    'fix: b (#21)',
+    'fix: #1 again',
+  ]);
+});
+
+describe('ahead', () => {
   const now = new Date('2026-12-23T10:00:00Z');
-  const min = (n: number) => new Date(now.getTime() - n * 60_000);
-  it.each([
-    [min(11), ['fix: x'], true],
-    [min(9), ['fix: x'], false],
-    [min(300), [], false],
-    [undefined, [], true],
-  ])('%s with %j landed: %s', (tested, landed, want) => {
-    expect(needsRetest(tested, landed, now)).toBe(want);
+  const run = (label: string, status: string, conclusion: string | null, ended = '09:59:30') => ({
+    display_title: `Re-test ${label}`,
+    status,
+    conclusion,
+    updated_at: `2026-12-23T${ended}Z`,
+  });
+  const of = (...workflow_runs: object[]) => ahead({ workflow_runs }, ['5', '6'], now);
+  it('takes what runs and what just passed', () => {
+    expect(
+      of(
+        run(labelOf(['12', '3'], ['9'], now), 'in_progress', null),
+        run(labelOf(['4'], [], now), 'completed', 'success'),
+      ),
+    ).toEqual(['3', '4', '12']);
+  });
+  it('leaves out what failed, what is long over and its own PRs', () => {
+    expect(
+      of(
+        run(labelOf(['1'], [], now), 'completed', 'failure'),
+        run(labelOf(['2'], [], now), 'completed', 'success', '09:50:00'),
+        run(labelOf(['5'], [], now), 'queued', null),
+      ),
+    ).toEqual([]);
+  });
+  it('does not wait for one that waits for it', () => {
+    expect(of(run(labelOf(['7'], ['6'], now), 'in_progress', null))).toEqual([]);
   });
 });
 

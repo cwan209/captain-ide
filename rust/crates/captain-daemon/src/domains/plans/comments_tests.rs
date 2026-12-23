@@ -1,6 +1,7 @@
 //! #663: a plan approved with open comments gives them to its agents, not to Captain as well.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use captain_core::RunRole;
 use serde_json::json;
@@ -172,6 +173,76 @@ async fn a_comment_the_last_daemon_did_not_send_is_the_next_ones() {
     assert_eq!(missed(), 1);
     h.domains.comments.flush().await;
     assert_eq!(missed(), 0);
+}
+
+/// Real Claude, 12/23: sent 8 s after the first comment, the leader rewrote the plan while the
+/// person was still writing the other four.
+#[tokio::test(start_paused = true)]
+async fn a_plan_under_review_waits_for_the_persons_other_comments() {
+    let h = Harness::new(true).await;
+    let captain = h.agent(RunRole::Captain, None);
+    let new = json!({"title": "plan", "brief": "b", "acceptance": "a"});
+    let made = h
+        .call_as(&captain, "task.create", new, CallOptions::default())
+        .await
+        .unwrap();
+    let root = made["task"]["id"].as_str().unwrap().to_owned();
+    let submit = json!({"id": root});
+    h.call_as(&captain, "plan.submit", submit, CallOptions::default())
+        .await
+        .unwrap();
+    let says =
+        |body: &'static str| json!({"taskId": root, "field": "brief", "quote": "b", "body": body});
+    let told = || {
+        let all = sent(&h);
+        all.into_iter()
+            .filter(|t| t.starts_with("[plan comments]"))
+            .collect::<Vec<_>>()
+    };
+    h.ok("comment.add", says("first")).await;
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    h.ok("comment.add", says("second")).await;
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    assert!(told().is_empty(), "{:?}", told());
+    tokio::time::sleep(Duration::from_secs(21)).await;
+    settle().await;
+    let told = told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("first") && told[0].contains("second"));
+}
+
+#[tokio::test]
+async fn approving_tells_the_leader_what_still_waits() {
+    let h = Harness::new(true).await;
+    let captain = h.agent(RunRole::Captain, None);
+    let new = json!({"title": "plan", "brief": "b", "acceptance": "a"});
+    let made = h
+        .call_as(&captain, "task.create", new, CallOptions::default())
+        .await
+        .unwrap();
+    let root = made["task"]["id"].as_str().unwrap().to_owned();
+    h.agent(RunRole::Leader, Some(&root));
+    let submit = json!({"id": root});
+    h.call_as(&captain, "plan.submit", submit, CallOptions::default())
+        .await
+        .unwrap();
+    let said = json!({"taskId": root, "field": "brief", "quote": "b", "body": "which b?"});
+    h.ok("comment.add", said).await;
+    settle().await;
+    let told = || {
+        let calls = h.runs.calls().into_iter();
+        calls
+            .filter(|c| format!("{c:?}").contains("which b?"))
+            .count()
+    };
+    assert_eq!(told(), 0);
+    let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+    h.ok("plan.approve", json!({"id": root, "expectVersion": v}))
+        .await;
+    settle().await;
+    assert_eq!(told(), 1, "{:?}", h.runs.calls());
 }
 
 /// Exploratory round 21 (12/23): its agent was started over before the batch went out, and Captain

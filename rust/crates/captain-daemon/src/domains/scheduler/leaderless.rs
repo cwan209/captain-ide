@@ -4,11 +4,11 @@
 
 use std::collections::HashMap;
 
-use captain_core::{RunRole, TaskIntent, TaskNode, TaskPhase};
+use captain_core::{TaskIntent, TaskNode, TaskPhase};
 use captain_protocol::CaptainError;
 
 use super::Leaders;
-use super::leaders::{alive, finished};
+use super::leaders::finished;
 
 impl Leaders {
     /// Hands every task of the tree to verification whose subtasks were all finished since its own
@@ -34,11 +34,7 @@ impl Leaders {
                 || t.intent != TaskIntent::Todo
                 || t.phase != TaskPhase::Approved
                 || !self.store.query(|c| c.news_since_last_status(&t.id))?
-                // A worker is resolving its merge conflict and hands it over itself.
-                || self
-                    .runs_of(&t.id)?
-                    .iter()
-                    .any(|r| r.role == RunRole::Worker && alive(r))
+                || self.worker_hands_over(&t.id)?
             {
                 continue;
             }

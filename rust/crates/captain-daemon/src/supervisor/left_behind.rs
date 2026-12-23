@@ -63,13 +63,27 @@ pub async fn all_of_run(run_id: &str, home: &Path, pids: Vec<i32>) -> bool {
     let mark = (run_id.to_owned(), home.to_owned());
     tokio::task::spawn_blocking(move || {
         let me = i32::try_from(std::process::id()).unwrap_or(0);
-        list_processes().is_ok_and(|rows| {
-            let own = marked(&rows, me, &mark, marks_of);
-            pids.iter().all(|p| own.iter().any(|o| o.pid == *p))
-        })
+        list_processes().is_ok_and(|rows| all_marked(&rows, me, &mark, &pids, marks_of))
     })
     .await
     .unwrap_or(false)
+}
+
+/// The run is still going, so what it holds in the background is below this daemon, which counts
+/// here: such a server was asked about all the same (real Claude, 12/23). Not the agent itself,
+/// this daemon's own child.
+fn all_marked(
+    rows: &[ProcRow],
+    me: i32,
+    mark: &Mark,
+    pids: &[i32],
+    marks: impl Fn(&[i32]) -> HashMap<i32, Mark>,
+) -> bool {
+    let mut not = above(rows, me);
+    not.extend(rows.iter().filter(|r| r.ppid == me).map(|r| r.pid));
+    let marks = marks(pids);
+    pids.iter()
+        .all(|p| !not.contains(p) && marks.get(p) == Some(mark))
 }
 
 /// The processes that carry `mark`, without this daemon, what it was started from and what it
@@ -93,8 +107,8 @@ fn marked(
         .collect()
 }
 
-/// `me`, its ancestors and its descendants.
-fn family(rows: &[ProcRow], me: i32) -> HashSet<i32> {
+/// `me` and its ancestors.
+fn above(rows: &[ProcRow], me: i32) -> HashSet<i32> {
     let parent: HashMap<i32, i32> = rows.iter().map(|r| (r.pid, r.ppid)).collect();
     let mut out = HashSet::from([me]);
     let mut up = me;
@@ -104,6 +118,12 @@ fn family(rows: &[ProcRow], me: i32) -> HashSet<i32> {
         }
         up = *p;
     }
+    out
+}
+
+/// `me`, its ancestors and its descendants.
+fn family(rows: &[ProcRow], me: i32) -> HashSet<i32> {
+    let mut out = above(rows, me);
     let mut below = HashSet::from([me]);
     loop {
         let more: Vec<i32> = rows
@@ -179,6 +199,34 @@ mod tests {
         let all = |pids: &[i32]| pids.iter().map(|p| (*p, mark.clone())).collect();
         let got = marked(&rows, 10, &mark, all);
         assert_eq!(got, vec![rows[4].as_ref()]);
+    }
+
+    #[test]
+    fn what_a_live_run_holds_is_its_own_and_the_daemon_is_not() {
+        // The daemon (10), started by 5, runs an agent (11) with a server (12); 20 detached, 21 is
+        // another run's.
+        let rows = [
+            row(5, 1),
+            row(10, 5),
+            row(11, 10),
+            row(12, 11),
+            row(20, 1),
+            row(21, 11),
+        ];
+        let mark: Mark = ("r_1".into(), "/h".into());
+        let own = |pids: &[i32]| {
+            all_marked(&rows, 10, &mark, pids, |asked| {
+                let of = |p: &i32| if *p == 21 { "r_2" } else { "r_1" };
+                asked
+                    .iter()
+                    .map(|p| (*p, (of(p).to_owned(), mark.1.clone())))
+                    .collect()
+            })
+        };
+        assert!(own(&[12]) && own(&[20]) && own(&[12, 20]));
+        for pid in [5, 10, 11, 21] {
+            assert!(!own(&[12, pid]), "{pid}");
+        }
     }
 
     #[test]

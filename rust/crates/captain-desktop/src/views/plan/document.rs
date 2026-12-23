@@ -363,6 +363,11 @@ impl Document {
         done
     }
 
+    /// How wide the text's area was when last drawn; 0 before that.
+    pub(super) fn width(&self) -> Pixels {
+        self.list.viewport_bounds().size.width
+    }
+
     /// The top left corner of the text's area.
     pub(super) fn origin(&self) -> Point<Pixels> {
         self.list.viewport_bounds().origin

@@ -591,3 +591,18 @@ async fn the_password_in_an_address_stays_in_the_daemon() {
         assert!(!said.contains("pw@") && !said.contains("k1"), "{said}");
     }
 }
+
+#[tokio::test]
+async fn a_broken_file_is_not_written_over() {
+    let t = setup().await;
+    add(&t, "jira");
+    let whole = std::fs::read_to_string(t.svc.file()).unwrap();
+    let broken = whole.replacen('{', "{,", 1);
+    std::fs::write(t.svc.file(), &broken).unwrap();
+    let p: AddParams =
+        serde_json::from_value(json!({"name": "slack", "url": "https://x.dev/mcp"})).unwrap();
+    let e = t.svc.add(p).unwrap_err().body.message;
+    assert!(e.contains("connectors.json cannot be read"), "{e}");
+    assert!(t.svc.readable().is_err());
+    assert_eq!(std::fs::read_to_string(t.svc.file()).unwrap(), broken);
+}

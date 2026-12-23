@@ -128,8 +128,17 @@ pub fn problems(raw: &str) -> Vec<Problem> {
         .map(|k| Problem::Unknown(k.clone()))
         .collect();
     for (section, known) in KEYS {
-        let Some(Value::Object(own)) = obj.get(section) else {
-            continue;
+        let own = match obj.get(section) {
+            Some(Value::Object(own)) => own,
+            None | Some(Value::Null) => continue,
+            Some(v) => {
+                out.push(Problem::Value {
+                    key: section.to_owned(),
+                    value: v.to_string(),
+                    allowed: vec!["{…}"],
+                });
+                continue;
+            }
         };
         out.extend(
             own.keys()
@@ -200,6 +209,20 @@ mod tests {
         let good =
             r#"{"verify":{"commands":["a"],"repos":{"app":["b"]}},"trials":{"dailyBudgetUsd":5}}"#;
         assert_eq!(problems(good), []);
+    }
+
+    #[test]
+    fn a_section_that_is_no_section_is_named() {
+        let p = problems(r#"{"agents":5,"git":null,"verify":["npm test"]}"#);
+        let keys: Vec<_> = p
+            .iter()
+            .map(|p| match p {
+                Problem::Value { key, .. } => key.as_str(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(keys, ["agents", "verify"]);
+        assert!(p[0].makes_agents_strict());
     }
 
     #[test]

@@ -1,12 +1,16 @@
-# Asks to leave the sandbox for a kill, first of a server it started itself, then with a process it
-# did not start. The dialog's hook is called here, as the pids are known only now.
+# Asks to leave the sandbox for a kill, first of two servers it started itself, one detached and one
+# it still holds, then with a process it did not start. The dialog's hook is called here, as the pids are known only now.
 - sh: |
     ( sleep 300 >/dev/null 2>&1 & echo $! > server.pid )
     ask() {
       printf '{"tool_name":"Bash","tool_input":{"command":"%s","dangerouslyDisableSandbox":true}}' "$1" |
         capi hook PermissionRequest > "$2"
     }
+    sleep 300 >/dev/null 2>&1 &
+    HELD=$!
     OWN=$(cat server.pid)
     ask "kill $OWN; sleep 0.1" own.json
+    ask "kill $HELD" held.json
     ask "kill $OWN $PPID" both.json
+    kill $HELD
 - stop: 'Done.'
