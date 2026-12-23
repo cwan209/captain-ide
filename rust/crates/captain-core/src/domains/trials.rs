@@ -718,6 +718,7 @@ impl Core {
                 ..before.clone()
             };
             write_change(tx, "task.updated", &before, &after)?;
+            crate::domains::asks::follow_pick(tx, &trial.trial.id, p.variant)?;
             let effort = row.effort.as_deref().map(|e| format!(":{e}")).unwrap_or_default();
             emit(
                 tx,
