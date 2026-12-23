@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    ClipboardItem, ExternalPaths, FileDropEvent, Image, ImageFormat, InputEvent as _,
+    ClipboardItem, ExternalPaths, FileDropEvent, Image, ImageFormat, InputEvent as _, SharedString,
     TestAppContext,
 };
 
@@ -91,6 +91,50 @@ fn an_image_taken_out_is_not_sent_and_its_copy_goes(cx: &mut TestAppContext) {
     let texts = sent(&app, cx);
     assert_eq!(texts[0].lines().count(), 1, "{texts:?}");
     assert!(path_in(&texts[0]).is_file());
+}
+
+/// A large image took longer to shrink, so a small one after it came first: "the first picture" was
+/// another one for Claude.
+#[gpui_kit::test(iterations = 5)]
+fn several_images_keep_the_order_they_were_picked_in(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let tmp = tempfile::tempdir().unwrap();
+    let files: Vec<PathBuf> = (0..6)
+        .map(|i| {
+            let file = tmp.path().join(format!("{i}.png"));
+            std::fs::write(&file, png()).unwrap();
+            file
+        })
+        .collect();
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("captain-image", cx));
+    cx.simulate_path_prompt_response(move |_| Some(files));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        for i in 0..6 {
+            let label = format!("图片 {i}.png");
+            let id = SharedString::from(format!("captain-image-{i}"));
+            assert_eq!(w.find(id).label(), Some(label.as_str()));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn every_file_that_is_no_image_is_named(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let tmp = tempfile::tempdir().unwrap();
+    let files = ["a.txt", "b.txt"].map(|n| tmp.path().join(n));
+    for f in &files {
+        std::fs::write(f, "hello").unwrap();
+    }
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("captain-image", cx));
+    cx.simulate_path_prompt_response(move |_| Some(files.to_vec()));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let said = w.find("captain-image-notice").label().unwrap().to_owned();
+        assert!(said.contains("a.txt") && said.contains("b.txt"), "{said}");
+    });
 }
 
 #[gpui_kit::test]
