@@ -7,6 +7,7 @@
 pub mod control;
 pub mod editor;
 pub mod env;
+pub mod settings;
 pub mod terminal;
 
 pub use control::{CallOptions, ClientOptions, Connection, Subscription, start_failure};

@@ -1,0 +1,7 @@
+crates/captain-daemon/src/domains/captain/service/recall.rs 1
+crates/captain-daemon/src/domains/captain/service/unanswered.rs 1
+crates/captain-daemon/src/domains/runs/mod.rs 1
+crates/captain-daemon/src/domains/runs/service/recall.rs 1
+crates/captain-daemon/src/domains/runs/service/unread.rs 1
+crates/captain-daemon/src/domains/tasks/input.rs 1
+crates/captain-daemon/src/domains/verify/shell.rs 2

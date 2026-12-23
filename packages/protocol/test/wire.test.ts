@@ -4,7 +4,9 @@ import {
   ClientFrameSchema,
   decodeResize,
   encodeFrame,
+  decodeSnapshot,
   encodeResize,
+  encodeSnapshot,
   encodeTerminalFrame,
   FrameDecoder,
   MAX_FRAME_BYTES,
@@ -111,5 +113,22 @@ describe('terminal frames', () => {
     expect(() => new TerminalFrameDecoder().push(new Uint8Array([99, 0, 0, 0, 0]))).toThrow(
       /unknown terminal frame/,
     );
+  });
+});
+
+describe('terminal payloads', () => {
+  test('a resize reads back, and a wrong length is refused', () => {
+    const [frame] = new TerminalFrameDecoder().push(encodeResize(120, 40));
+    expect(frame?.type).toBe('resize');
+    expect(decodeResize(frame?.payload ?? new Uint8Array())).toEqual({ cols: 120, rows: 40 });
+    expect(() => decodeResize(new Uint8Array(3))).toThrow(CaptainError);
+  });
+
+  test('a snapshot reads back, and a broken one is refused', () => {
+    const snapshot = { cols: 80, rows: 24, seq: 7, data: '\u001b[1m中文\u001b[0m' };
+    const bytes = encodeSnapshot(snapshot);
+    expect(decodeSnapshot(bytes)).toEqual(snapshot);
+    expect(() => decodeSnapshot(bytes.subarray(0, 3))).toThrow(/too short/);
+    expect(() => decodeSnapshot(bytes.subarray(0, 10))).toThrow(/overruns/);
   });
 });

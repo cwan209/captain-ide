@@ -5,6 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use captain_client::settings::{Problem, problems};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -429,15 +430,14 @@ fn age(ms: i64) -> String {
     }
 }
 
-/// A `config.json` that is not a JSON object: every setting in it is ignored, which nothing else on
-/// screen says.
+/// A `config.json` the daemon ignores, in part or as a whole: only its log says so.
 pub(super) fn config_check(home: &Path) -> Option<Check> {
     let path = home.join("config.json");
     let why = match std::fs::read_to_string(&path) {
-        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
-            Ok(Value::Object(_)) => return None,
-            Ok(_) => "not a JSON object".to_owned(),
-            Err(e) => e.to_string(),
+        Ok(raw) => match problems(&raw).as_slice() {
+            [] => return None,
+            [Problem::Unreadable(why)] => why.clone(),
+            some => return Some(ignored_settings(&path, some)),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => e.to_string(),
@@ -453,6 +453,39 @@ pub(super) fn config_check(home: &Path) -> Option<Check> {
         )
         .fix("correct the file; agents ask before more calls until then"),
     )
+}
+
+fn ignored_settings(path: &Path, problems: &[Problem]) -> Check {
+    let said: Vec<String> = problems
+        .iter()
+        .map(|p| match p {
+            Problem::Unreadable(why) => why.clone(),
+            Problem::Unknown(key) => format!("nothing reads \"{key}\""),
+            Problem::Value {
+                key,
+                value,
+                allowed,
+            } => format!("{key} is {value}, not one of: {}", allowed.join(", ")),
+        })
+        .collect();
+    let strict = problems.iter().any(Problem::makes_agents_strict);
+    let (status, fix) = if strict {
+        (
+            CheckStatus::Fail,
+            "correct it; until then all of \"agents\" is ignored and agents run in the strict mode (acceptEdits, sandbox)",
+        )
+    } else {
+        (
+            CheckStatus::Warn,
+            "correct the name or value, or take it out",
+        )
+    };
+    Check::new(
+        "config",
+        status,
+        format!("{}: {}", path.display(), said.join("; ")),
+    )
+    .fix(fix)
 }
 
 /// How old the newest daily DB backup is (§5.7), from `db.backups`: a schedule that stopped
@@ -567,6 +600,12 @@ mod tests {
             write(broken);
             assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Fail);
         }
+        write(r#"{"agents":{"permissionMode":"yolo"}}"#);
+        let c = config_check(d.path()).unwrap();
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(c.summary.contains("not one of: auto, acceptEdits"));
+        write(r#"{"agnets":{}}"#);
+        assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Warn);
     }
 
     #[test]

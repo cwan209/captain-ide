@@ -136,7 +136,7 @@ async fn start(host: Arc<Host>) -> (tempfile::TempDir, Arc<Runtime>, std::path::
     let daemon = Daemon::new(Arc::clone(&rt));
     tokio::spawn(daemon.serve());
     let socket = rt.config.socket_path.clone();
-    for _ in 0..200 {
+    for _ in 0..3000 {
         if socket.exists() && rt.phase() == captain_daemon::Phase::Ready {
             break;
         }

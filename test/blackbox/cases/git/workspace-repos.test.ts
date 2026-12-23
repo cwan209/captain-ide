@@ -48,7 +48,7 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     });
     const bad = await w.cap`task new ${'Nowhere'} --repo ${'missing'} --json`;
     expect(bad.code).not.toBe(0);
-    expect(bad.stdout + bad.stderr).toContain('is not a git repository');
+    expect(bad.stdout + bad.stderr).toContain('does not exist');
 
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'In beta'} --repo beta`;
     expect(root.repo).toBe('beta');
@@ -75,19 +75,16 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     expect(report.violations).toEqual([]);
   });
 
-  test.skipIf(process.env['CAPTAIN_BLACKBOX_IMPL'] !== 'rust')(
-    'a repository in a folder is listed by the name a task takes',
-    async () => {
-      const ws = workspace();
-      execFileSync('mkdir', ['-p', join(ws, 'acme')]);
-      git(ws, 'clone', '-q', join(ws, 'alpha'), join(ws, 'acme', 'api'));
-      const w = await world({ env: { CAPTAIN_WORKSPACE: ws } });
-      const { repos } = await w.capJson<{ repos: string[] }>`repos`;
-      expect(repos).toEqual(['acme/api', 'alpha', 'beta']);
-      const { task } = await w.capJson<{ task: Task }>`task new ${'Nested'} --repo acme/api`;
-      expect(task.repo).toBe('acme/api');
-    },
-  );
+  test('a repository in a folder is listed by the name a task takes', async () => {
+    const ws = workspace();
+    execFileSync('mkdir', ['-p', join(ws, 'acme')]);
+    git(ws, 'clone', '-q', join(ws, 'alpha'), join(ws, 'acme', 'api'));
+    const w = await world({ env: { CAPTAIN_WORKSPACE: ws } });
+    const { repos } = await w.capJson<{ repos: string[] }>`repos`;
+    expect(repos).toEqual(['acme/api', 'alpha', 'beta']);
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Nested'} --repo acme/api`;
+    expect(task.repo).toBe('acme/api');
+  });
 
   test('each repository runs its own verify commands', async () => {
     const ws = workspace();
