@@ -1,5 +1,5 @@
 {
-  "protocol": "1.48.0",
+  "protocol": "1.49.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -766,6 +766,13 @@
       "examples": [
         "capi task pr t_9c1d --title \"Add login page\" --body-file /tmp/pr.md",
         "capi task pr t_9c1d"
+      ],
+      "hidden": false
+    },
+    "task.prs": {
+      "summary": "The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.",
+      "examples": [
+        "capi task prs t_9c1d --json"
       ],
       "hidden": false
     },
