@@ -8,6 +8,7 @@ pub mod flipped;
 pub mod grammars;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod half;
+pub mod jump;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod live;
 pub mod model;

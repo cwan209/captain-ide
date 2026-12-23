@@ -30,6 +30,10 @@ use captain_client::CallOptions;
 
 #[path = "repo_draw.rs"]
 mod draw;
+#[path = "repo_jump.rs"]
+mod jump;
+
+use jump::{Goal, Link, Places, Trail};
 
 /// The folders of the changed files start open up to this many: more would hide the tree's shape.
 const OPEN_CHANGED: usize = 10;
@@ -43,6 +47,8 @@ struct File {
     /// What is drawn, as one hunk: the same text again changes nothing on screen.
     hunk: String,
     first_change: Option<u32>,
+    /// The line the person went to, marked.
+    went_to: Option<u32>,
     /// Why the changes are not marked, or not all of them.
     note: Option<SharedString>,
     state: Entity<DiffState>,
@@ -76,6 +82,13 @@ pub struct RepoView {
     selected: Option<String>,
     shown: Shown,
     scroll: UniformListScrollHandle,
+    places: Option<Places>,
+    places_scroll: UniformListScrollHandle,
+    /// Searches asked for: only the last one's answer counts.
+    looks: usize,
+    trail: Trail,
+    goal: Option<Goal>,
+    link: Option<Link>,
 }
 
 impl RepoView {
@@ -103,6 +116,12 @@ impl RepoView {
             selected: None,
             shown: Shown::Nothing,
             scroll: UniformListScrollHandle::new(),
+            places: None,
+            places_scroll: UniformListScrollHandle::new(),
+            looks: 0,
+            trail: Trail::default(),
+            goal: None,
+            link: None,
         };
         if let Some(d) = changes {
             this.mark(d);
@@ -273,6 +292,7 @@ impl RepoView {
             let files = DiffFile::parse(&hunk).ok()?;
             Some((hunk, files))
         });
+        let goal = self.goal.take();
         let note = match &marked {
             Some(_) if cut => Some(t!(
                 "这个文件的改动太长，只标出了前面一部分",
@@ -292,15 +312,23 @@ impl RepoView {
             && f.path == path
         {
             f.note = note;
+            if let Some(goal) = goal {
+                f.went_to = goal.line();
+            }
             if f.hunk == hunk {
+                if let Some(to) = goal.map(Goal::top) {
+                    f.state
+                        .update(cx, |s, cx| s.scroll_to_line(line(&path, to), cx));
+                }
                 return;
             }
             // New text under the person's eyes keeps its place.
             let top = f.state.read(cx).top_visible_line(DiffSide::Modified);
-            let to = top
+            let kept = top
                 .and_then(|l| u32::try_from(l.line()).ok())
                 .filter(|n| *n > 1)
                 .and_then(|n| same_place(&f.hunk, &hunk, n, HIDDEN));
+            let to = goal.map(Goal::top).or(kept);
             f.state.update(cx, |s, cx| {
                 s.set_files(with_languages(files), cx);
                 if let Some(to) = to {
@@ -315,8 +343,9 @@ impl RepoView {
             let mut s = DiffState::new(with_languages(files), cx)
                 .with_mode(DiffMode::Unified)
                 .with_context_lines(None);
-            if let Some(n) = first_change.filter(|n| *n > LEAD * 2) {
-                s.scroll_to_line(line(&path, n - LEAD), cx);
+            let first = || first_change.filter(|n| *n > LEAD * 2).map(|n| n - LEAD);
+            if let Some(n) = goal.map(Goal::top).or_else(first) {
+                s.scroll_to_line(line(&path, n), cx);
             }
             s
         });
@@ -324,6 +353,7 @@ impl RepoView {
             path,
             hunk,
             first_change,
+            went_to: goal.and_then(Goal::line),
             note,
             state,
         });
@@ -366,6 +396,7 @@ impl RepoView {
         let sub = cx.subscribe(&input, |this, input, ev: &InputEvent, cx| match ev {
             InputEvent::Change => {
                 this.typed = input.read(cx).value().to_string();
+                this.places = None;
                 this.lay_out();
                 if this.typed.is_empty() {
                     this.find_row();
@@ -377,6 +408,8 @@ impl RepoView {
             InputEvent::PressEnter { .. } if !this.typed.trim().is_empty() => {
                 if let Some(first) = this.rows.first().map(|r| r.path.clone()) {
                     this.click(first, false, cx);
+                } else {
+                    this.search_text(cx);
                 }
             }
             _ => {}
@@ -394,6 +427,9 @@ impl RepoView {
         } else {
             // Its folders are open once the search is cleared.
             self.open.extend(FileTree::parents(&path));
+            if self.selected.as_ref() != Some(&path) {
+                self.leave(cx);
+            }
             self.pick(path, cx);
         }
     }
