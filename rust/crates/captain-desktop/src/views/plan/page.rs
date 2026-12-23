@@ -22,6 +22,7 @@ use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::popover::Pop;
 use super::table::{TableEvent, TaskTable};
+use super::unread::Unread;
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::live::Reply;
@@ -83,6 +84,10 @@ pub struct PlanPage {
     pub(super) swaps: Vec<String>,
     /// The review the picks went out with: they stay on the page until the writer submits again.
     pub(super) handed: Option<String>,
+    /// What someone else changed since the person read the plan (`unread.rs`).
+    pub(super) unread: Unread,
+    /// Reads of the plan not answered yet.
+    reading: usize,
     /// The comments as last read, in the order of the text.
     pub(super) talk: Vec<Card>,
     /// Too narrow for a comment column beside the text.
@@ -201,6 +206,8 @@ impl PlanPage {
             all_code: HashSet::new(),
             swaps: Vec::new(),
             handed: None,
+            unread: Unread::default(),
+            reading: 0,
             talk: Vec::new(),
             narrow: false,
             focus: cx.focus_handle(),
@@ -256,6 +263,7 @@ impl PlanPage {
         }
         self.seen = Some((root.clone(), bumps));
         for (part, method, params) in reads(&root) {
+            self.reading += 1;
             let reply = self
                 .store
                 .read(cx)
@@ -263,6 +271,7 @@ impl PlanPage {
             cx.spawn(async move |this, cx| {
                 let r = reply.await;
                 let _ = this.update(cx, |p, cx| {
+                    p.reading = p.reading.saturating_sub(1);
                     apply(&mut p.data, part, r);
                     p.landed(cx);
                 });
@@ -275,6 +284,7 @@ impl PlanPage {
     #[cfg(test)]
     pub(super) fn show(&mut self, data: PlanData, cx: &mut Context<Self>) {
         self.data = data;
+        self.forget_read(cx);
         self.landed(cx);
     }
 
@@ -293,6 +303,7 @@ impl PlanPage {
             self.handed = None;
             self.swaps.clear();
         }
+        self.compare(self.reading == 0, cx);
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.talk = cards(&self.data);

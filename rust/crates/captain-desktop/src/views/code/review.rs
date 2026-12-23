@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use super::place::Near;
 use crate::views::Call;
 
+use crate::ui::saved;
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
@@ -150,10 +152,7 @@ impl Drafts {
 
     /// A missing or unreadable file means none.
     fn read(file: &Path) -> BTreeMap<String, Vec<Draft>> {
-        std::fs::read_to_string(file)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        saved::read(file).unwrap_or_default()
     }
 
     #[must_use]
@@ -200,12 +199,7 @@ impl Drafts {
             Some(mine) => all.insert(task.to_owned(), mine.clone()),
             None => all.remove(task),
         };
-        if let Ok(text) = serde_json::to_string(&all) {
-            let tmp = file.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, file);
-            }
-        }
+        saved::write(file, &all);
     }
 }
 

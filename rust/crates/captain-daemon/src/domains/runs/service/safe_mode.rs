@@ -3,7 +3,6 @@
 //! their rows are `interrupted` like any old run's, and nothing else says they still wait.
 
 use std::collections::HashSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use captain_core::{AskKind, AskListParams, AskState, Run, RunListParams, RunState};
@@ -11,6 +10,7 @@ use captain_protocol::AskReason;
 use serde::{Deserialize, Serialize};
 
 use super::{InterruptedRun, RecoveryReport, Runs};
+use crate::files::write_private_json;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,21 +35,6 @@ fn load(home: &Path) -> Vec<Left> {
         .unwrap_or_default()
 }
 
-fn save(home: &Path, left: &[Left]) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let tmp = home.join("left-in-safe-mode.json.tmp");
-    let body = serde_json::to_vec(left).map_err(std::io::Error::other)?;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    f.write_all(&body)?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path_in(home))
-}
-
 impl Runs {
     /// Safe mode resumes nothing: each run gets a card and waits for a normal start.
     pub(super) fn leave_for_later(
@@ -68,7 +53,7 @@ impl Runs {
             was: i.was,
             killed_children: killed_children.contains(&i.run.run.id),
         }));
-        if let Err(e) = save(&self.opts.home, &left) {
+        if let Err(e) = write_private_json(&path_in(&self.opts.home), &left) {
             tracing::error!(error = %e, "could not save the runs to resume after safe mode");
         }
         for InterruptedRun { run, was } in items {

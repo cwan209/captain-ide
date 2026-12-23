@@ -14,6 +14,7 @@ pub mod dispatch;
 pub mod domain;
 pub mod domains;
 pub mod events;
+pub mod files;
 pub mod mcp;
 pub mod permissions;
 pub mod run_control;

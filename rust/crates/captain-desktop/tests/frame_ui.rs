@@ -12,8 +12,10 @@ use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::ui::menu::{Menu, MenuExt as _};
 use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Context, TestAppContext, TestSupportExt as _, Window, base::Root, div, px, size};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    Context, MouseButton, TestAppContext, TestSupportExt as _, Window, base::Root, div, px, size,
+};
 
 #[gpui_kit::test]
 fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
@@ -326,6 +328,17 @@ fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
         w.drag(edge, gpui_kit::point(px(1200.), edge.y), cx);
     });
     assert!((width(&app, cx) - 520.).abs() < 1., "{}", width(&app, cx));
+    // Let go on the title bar: the edge stayed with the pointer (exploratory test 12/23).
+    let edge = app.window(cx, |w, _| w.find("sidebar-edge").bounds().center());
+    let to = |x: f32, y: f32| gpui_kit::point(px(x), px(y));
+    app.window(cx, |w, cx| {
+        w.pointer_down(edge, MouseButton::Left, cx);
+        w.pointer_move(to(300., 400.), Some(MouseButton::Left), cx);
+        w.pointer_up(to(300., 5.), MouseButton::Left, cx);
+        w.pointer_move(to(450., 400.), None, cx);
+    });
+    app.window(cx, |w, cx| w.pointer_move(to(400., 400.), None, cx));
+    assert!((width(&app, cx) - 300.).abs() < 2., "{}", width(&app, cx));
 }
 
 /// Switching the language builds every page again, and half-written text went with the old ones

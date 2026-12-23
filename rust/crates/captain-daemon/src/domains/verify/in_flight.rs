@@ -3,12 +3,13 @@
 //! and what the worktree looked like lived only in memory; verdicts themselves are in the DB.
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::files::write_private_json;
 
 /// One verification as the next daemon needs it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +109,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> InFlightFile<T> {
         if *map == before {
             return;
         }
-        if let Err(e) = write_private(&self.path, &map) {
+        if let Err(e) = save(&self.path, &map) {
             // The work itself goes on; only a restart in the middle of it is not covered.
             tracing::warn!(file = %self.path.display(), error = %e, "could not save work in flight");
         }
@@ -132,30 +133,14 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> InFlightFile<T> {
     }
 }
 
-fn write_private<T: Serialize>(path: &Path, map: &HashMap<String, T>) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
+fn save<T: Serialize>(path: &Path, map: &HashMap<String, T>) -> std::io::Result<()> {
     if map.is_empty() {
         return match std::fs::remove_file(path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
     }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let mut body = serde_json::to_vec(map).map_err(std::io::Error::other)?;
-    body.push(b'\n');
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(&body)?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, path)
+    write_private_json(path, map)
 }
 
 #[cfg(test)]

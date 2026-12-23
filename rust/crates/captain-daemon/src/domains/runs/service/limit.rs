@@ -19,6 +19,7 @@ use captain_core::{
 use serde::{Deserialize, Serialize};
 
 use super::{Runs, lock};
+use crate::files::write_private_json;
 
 /// How the card starts: how the daemon finds it again, and what the desktop app reads.
 const LEAD: &str = "The usage limit is reached";
@@ -130,13 +131,7 @@ impl Runs {
         let limit = lock(&self.limit).limit.clone();
         let path = self.limit_file();
         let done = match limit {
-            Some(l) => serde_json::to_vec(&l)
-                .map_err(std::io::Error::other)
-                .and_then(|b| {
-                    let tmp = path.with_extension("json.tmp");
-                    std::fs::write(&tmp, b)?;
-                    std::fs::rename(&tmp, &path)
-                }),
+            Some(l) => write_private_json(&path, &l),
             None => std::fs::remove_file(&path),
         };
         if let Err(e) = done.or_else(|e| match e.kind() {

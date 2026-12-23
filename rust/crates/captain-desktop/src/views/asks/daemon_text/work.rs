@@ -26,6 +26,8 @@ const PASSED: &str = " passed verification. ";
 /// The person marked it done; no check passed.
 const UNVERIFIED: &str = " was marked done without passing verification. ";
 const OFFER: &str = "Its commits are only on the branch ";
+/// Commits that came after the person was asked: the daemon asks again and names them.
+const SINCE_ASKED: &str = " Added since you were asked: ";
 /// The answers that have the daemon deliver such work after all.
 const OPEN_PR: &str = "Open the PR";
 const MERGE_IT: &str = "Merge it";
@@ -181,12 +183,21 @@ pub fn command(text: &str) -> Option<&str> {
 /// Only verified work goes out by itself; for the rest the person decides here.
 fn offer(rest: &str) -> Option<Said> {
     let (branch, base) = rest.strip_prefix(OFFER)?.split_once(", not in ")?;
+    let (base, late) = base.split_once(SINCE_ASKED).unwrap_or((base, ""));
     let base = base.trim_end_matches('.');
+    let late = if late.is_empty() {
+        String::new()
+    } else {
+        tf!(
+            "\n上次问你以后又多了提交，所以没有合并，再问你一次：{late}",
+            "\nCommits were added since you were last asked, so nothing was merged and you are asked again: {late}"
+        )
+    };
     some(
         t!("还没交付", "Not delivered"),
         tf!(
-            "任务标成了完成，但没有通过验收，所以 Captain 没有交付它。代码只在分支 {branch} 上，不在 {base} 里。",
-            "The task is marked done but did not pass a check, so Captain did not deliver it. Its code is only on the branch {branch}, not in {base}."
+            "任务标成了完成，但没有通过验收，所以 Captain 没有交付它。代码只在分支 {branch} 上，不在 {base} 里。{late}",
+            "The task is marked done but did not pass a check, so Captain did not deliver it. Its code is only on the branch {branch}, not in {base}.{late}"
         ),
         Next::Offer,
     )
