@@ -1,5 +1,4 @@
-//! The runs domain (§4.6, §6, §7): agent processes, their state, approvals, recovery. Ported from
-//! TS `packages/daemon/src/domains/runs` and the `run.*` handlers of `server/handlers.ts`.
+//! The runs domain (§4.6, §6, §7): agent processes, their state, approvals, recovery.
 
 pub mod agent_setup;
 mod draft;

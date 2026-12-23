@@ -1,5 +1,4 @@
-//! The only code in the daemon that touches agent processes (TECH_DESIGN §4.4), ported from
-//! packages/daemon/src/domains/runs/supervisor.ts. Owns the pty (or pipes), the headless screen,
+//! The only code in the daemon that touches agent processes (TECH_DESIGN §4.4). Owns the pty (or pipes), the headless screen,
 //! the raw log and the process-tree record. Knows nothing about tasks or the DB.
 
 pub mod backend;

@@ -1,4 +1,4 @@
-//! Browser sign-in (TECH_DESIGN §22.6), ported from packages/daemon/src/server/web/auth.ts:
+//! Browser sign-in (TECH_DESIGN §22.6):
 //! `capi open` (user only) mints a 256-bit one-time code, valid 60 s, used once; redeeming it gives
 //! a session token in an `HttpOnly` cookie. Only hashes are kept, in a 0600 file, so sessions survive
 //! a daemon restart and a leaked file signs no one in.
