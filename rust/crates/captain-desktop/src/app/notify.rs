@@ -25,6 +25,15 @@ impl std::fmt::Debug for Notifier {
 impl Notifier {
     fn update(&mut self, cx: &mut Context<Self>) {
         let now = nav::store(cx).read(cx).data().clone();
+        if !self.seen.loaded && now.loaded {
+            if let Some(file) = cx.try_global::<super::closed::File>() {
+                file.write();
+            }
+            // Told while the app was closed; from here on the app shows them.
+            for tag in notes::told_while_closed(&now) {
+                cx.dismiss_system_notification(&tag).detach();
+            }
+        }
         for note in notes::changes(&self.seen, &now) {
             cx.show_system_notification(SystemNotification {
                 tag: SharedString::from(note.tag),

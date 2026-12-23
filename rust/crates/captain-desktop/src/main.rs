@@ -25,8 +25,28 @@ fn main() -> ExitCode {
             let _ = write!(std::io::stderr(), "{msg}");
             ExitCode::from(2)
         }
+        Launch::Notify(asks) => notify(&asks),
         Launch::Window | Launch::Panes(_) => captain_desktop::app::main(&args),
     }
+}
+
+/// Prints the cards it told of, for the daemon.
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+fn notify(asks: &[String]) -> ExitCode {
+    use captain_desktop::app::closed;
+    use std::io::Write;
+    let env = captain_client::Env::from_process();
+    match closed::read(&env, asks) {
+        Ok(None) => {}
+        Ok(Some((note, covered))) => closed::post(env, note, move || {
+            let _ = writeln!(std::io::stdout(), "{}", covered.join("\n"));
+        }),
+        Err(why) => {
+            let _ = writeln!(std::io::stderr(), "captain-desktop: {why}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 #[cfg(not(any(target_os = "macos", captain_desktop_linux)))]

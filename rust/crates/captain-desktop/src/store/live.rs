@@ -225,7 +225,12 @@ fn session(
     shared: &Shared,
     data: &mut Data,
 ) -> Result<(), CaptainError> {
-    let conn = Arc::new(Connection::connect(&ClientOptions::from_env(env)?)?);
+    // The daemon notifies the person itself while no app is there.
+    let opts = ClientOptions {
+        client_kind: "desktop",
+        ..ClientOptions::from_env(env)?
+    };
+    let conn = Arc::new(Connection::connect(&opts)?);
     let topics: Vec<String> = TOPICS.iter().map(|t| (*t).to_owned()).collect();
     let sub = conn.subscribe(&topics, None)?;
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
@@ -278,6 +283,15 @@ fn session(
             }
         }
     }
+}
+
+/// Everything as it is now, read once by a program that is not the open app.
+pub fn once(env: &Env) -> Result<Data, CaptainError> {
+    let conn = Connection::connect(&ClientOptions::from_env(env)?)?;
+    let mut data = Data::default();
+    refresh(&conn, &mut data, Dirty::ALL)?;
+    data.loaded = true;
+    Ok(data)
 }
 
 fn call<T: DeserializeOwned>(
