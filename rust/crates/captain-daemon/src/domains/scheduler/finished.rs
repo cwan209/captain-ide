@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use captain_core::domains::asks::DismissParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
-use captain_core::{Ask, AskKind, AskListParams, AskState, RunRole};
+use captain_core::{Ask, AskKind, AskListParams, AskState, RunRole, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -33,9 +33,11 @@ pub struct FinishedTasks {
 }
 
 impl FinishedTasks {
-    /// Stops every live worker and leader in `task_id`'s subtree: the person paused it.
+    /// Stops every live worker and leader in `task_id`'s subtree: the person paused it, or said that
+    /// it is done. Then only what is still open below it is left to stop.
     async fn pause(&self, task_id: &str) -> Result<(), CaptainError> {
         let runs = self.store.query(|c| {
+            let done = c.task_row(task_id)?.intent == TaskIntent::Done;
             let ids: Vec<String> = c
                 .task_tree(&TaskTreeParams {
                     root_id: Some(task_id.to_owned()),
@@ -43,6 +45,7 @@ impl FinishedTasks {
                 })?
                 .nodes
                 .into_iter()
+                .filter(|n| !done || !super::leaders::finished(n.task.intent))
                 .map(|n| n.task.id)
                 .collect();
             let mut runs = Vec::new();
@@ -220,9 +223,10 @@ pub(crate) fn finished_tasks(batch: &Committed) -> Vec<String> {
 }
 
 /// Tasks whose subtree must stop: the person (not the daemon, not an agent) moved them into
-/// blocked, or anyone cancelled them.
+/// blocked or done, or anyone cancelled them. Marked done with open subtasks, those worked on, and
+/// nobody delivered or named what they made (exploratory TQ49, 12/23).
 fn paused_tasks(batch: &Committed) -> Vec<String> {
-    let mut ids = moved_into(batch, &["blocked"], true);
+    let mut ids = moved_into(batch, &["blocked", "done"], true);
     ids.extend(moved_into(batch, &["cancelled"], false));
     ids
 }

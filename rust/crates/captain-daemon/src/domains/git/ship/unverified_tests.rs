@@ -122,3 +122,26 @@ async fn work_that_cannot_land_says_so_without_claiming_a_check() {
     s.answer(super::super::retry::RETRY).await;
     assert_eq!(s.on_main("a.txt"), "a");
 }
+
+/// A subtask being checked while the person marks its tree done finishes all the same. Its work went
+/// into the tree's branch and nobody heard of it (exploratory TQ49, 12/23).
+#[tokio::test]
+async fn work_merged_into_a_tree_that_is_done_already_is_offered() {
+    use crate::domain::Domain;
+    use crate::domains::git::integration::MergedLate;
+    let s = Setup::new();
+    Domain::start(std::sync::Arc::clone(&s.ship)).await.unwrap();
+    let t = crate::testkit::create(&s.st, serde_json::json!({"title": "a"}));
+    let dir = s.wt.ensure(&t.id).await.unwrap().path;
+    s.done_by_hand(&t).await;
+    assert!(s.open_cards().is_empty(), "nothing to deliver yet");
+    crate::testkit::commit_file(Path::new(&dir), "a.txt", "a\n");
+    s.ship.rt.bus.emit(&MergedLate(t.id.clone()));
+    for _ in 0..200 {
+        if !s.open_cards().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(s.open_cards().len(), 1);
+}

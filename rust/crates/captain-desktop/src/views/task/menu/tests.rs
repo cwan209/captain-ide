@@ -163,3 +163,24 @@ fn move_and_dep_are_greyed_when_the_picker_would_have_nothing_to_pick() {
     assert_eq!(by_key(&d, get(&d, "t_3"), 'm'), Some(Item::Move));
     assert_eq!(by_key(&d, get(&d, "t_3"), 'l'), Some(Item::Dep));
 }
+
+#[test]
+fn marking_a_task_done_names_the_subtasks_that_end_unfinished() {
+    let mut d = tree();
+    let ask = |d: &Data| super::calls::confirm(d, get(d, "t_1"), Item::Done).map(|c| c.text);
+    let open = subtree(&d, "t_1").len() - 1;
+    for n in &mut d.nodes {
+        n.phase = "approved".into();
+        n.intent = "todo".into();
+    }
+    assert!(ask(&d).unwrap().contains(&format!("还有 {open} 个子任务")));
+    // A draft nobody started was never part of it.
+    let kid = subtree(&d, "t_1").last().unwrap().id.clone();
+    let at = d.nodes.iter().position(|n| n.id == kid).unwrap();
+    d.nodes[at].phase = "draft".into();
+    assert!(ask(&d).unwrap().contains(&format!("还有 {} 个", open - 1)));
+    for n in &mut d.nodes {
+        n.intent = "done".into();
+    }
+    assert_eq!(ask(&d), None);
+}

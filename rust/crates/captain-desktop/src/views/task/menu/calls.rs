@@ -143,6 +143,14 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
             ),
             t!("取消任务", "Cancel task"),
         ),
+        Item::Done if open_below(d, n) > 0 => ask(
+            tf!(
+                "「{t}」还有 {} 个子任务没做完，仍然标为完成？正在跑的 agent 会停下，剩下的不再开始；没做完的改动留在各自的分支上，不会交付。",
+                "“{t}” has {} unfinished subtasks. Mark it done anyway? Running agents stop and the rest never start; unfinished changes stay on their own branches and are not delivered.",
+                open_below(d, n)
+            ),
+            t!("标为完成", "Mark done"),
+        ),
         Item::Done if live => ask(
             tf!(
                 "把「{t}」标为完成？正在进行的运行会被停掉。",
@@ -177,6 +185,16 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         }),
         _ => None,
     }
+}
+
+/// Subtasks at any depth that end unfinished when `n` is marked done. A draft nobody started was
+/// never part of the work.
+fn open_below(d: &Data, n: &Node) -> usize {
+    subtree(d, &n.id)
+        .into_iter()
+        .filter(|x| x.id != n.id && !matches!(x.intent.as_str(), "done" | "cancelled"))
+        .filter(|x| x.phase != "draft" || live_run(d, x).is_some())
+        .count()
 }
 
 /// Archiving closes the questions the person has not answered, and restoring does not bring them
