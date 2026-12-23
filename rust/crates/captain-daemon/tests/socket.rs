@@ -487,6 +487,32 @@ async fn one_daemon_per_home() {
     assert_eq!(task.await.unwrap().unwrap(), Outcome::Stopped);
 }
 
+/// Tidied away by a cleaner, say: the daemon stopped, and every agent with it.
+#[tokio::test]
+async fn a_socket_file_that_is_removed_is_made_again() {
+    let d = start(|_, _| {}).await;
+    std::fs::remove_file(&d.socket).unwrap();
+    for _ in 0..3000 {
+        if d.socket.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!d.rt.shutdown.is_cancelled());
+    let mode = std::fs::metadata(&d.socket).unwrap().permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
+        0o600
+    );
+    drop(Client::connect(&d.socket).await);
+
+    // Another daemon's in its place: this one leaves, and leaves it alone.
+    std::fs::remove_file(&d.socket).unwrap();
+    let _other = std::os::unix::net::UnixListener::bind(&d.socket).unwrap();
+    assert_eq!(d.task.await.unwrap().unwrap(), Outcome::Stopped);
+    assert!(d.socket.exists());
+}
+
 #[tokio::test]
 async fn subscriptions_replay_then_stream() {
     let log = Arc::new(MemoryEventLog::default());
