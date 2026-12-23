@@ -6,14 +6,17 @@ use std::time::Duration;
 
 use captain_adapters::{Origin, RunPolicy};
 use captain_core::domains::runs::{RunListParams, RunTrial};
-use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant, VariantRunParams};
-use captain_core::{AskKind, CreateAskParams, RunRole, Size, TaskIntent, TrialState};
+use captain_core::domains::trials::{
+    CreateTrialParams, NewTrialVariant, TrialFull, TrialVariantRow, VariantRunParams,
+};
+use captain_core::{AskKind, CreateAskParams, Run, RunRole, Size, TaskIntent, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::budget::{self, Resolved, VariantSpec};
+use super::runner::cost_of;
 use super::{Live, Phase, Trials, last_try_number, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
 use crate::domain::Call;
@@ -336,90 +339,84 @@ impl Trials {
             }
         };
         let trial_id = full.trial.id.clone();
-        let cap = budget::per_variant_cap(r.budget_usd, r.variants.len());
         let brief = variant_brief(&snapshot);
         for row in &full.variants {
-            self.start_variant(
-                &trial_id,
-                task_id,
-                row.variant,
-                &row.model,
-                row.effort.clone(),
-                &row.worktree_path,
-                &brief,
-                cap,
-            )
-            .await;
+            self.start_variant(&full, row, &brief).await;
         }
         let shown = self.store.query(|c| c.trial_get(&trial_id))?;
         Ok(serde_json::to_value(shown.trial).unwrap_or(Value::Null))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn start_variant(
+    pub(super) async fn start_variant(
         self: &Arc<Self>,
-        trial_id: &str,
-        task_id: &str,
-        k: i64,
-        model: &str,
-        effort: Option<String>,
-        path: &str,
+        full: &TrialFull,
+        row: &TrialVariantRow,
         brief: &str,
-        cap: f64,
     ) {
-        let mut req =
-            StartRunRequest::new(task_id, RunRole::Worker, brief.to_owned(), model.to_owned());
-        req.effort = effort;
-        req.cwd = Some(path.to_owned());
+        let (trial_id, k) = (full.trial.id.as_str(), row.variant);
+        let mut req = StartRunRequest::new(
+            &full.trial.task_id,
+            RunRole::Worker,
+            brief.to_owned(),
+            row.model.clone(),
+        );
+        req.effort.clone_from(&row.effort);
+        req.cwd = Some(row.worktree_path.clone());
         req.headless = true;
         req.trial = Some(RunTrial {
             trial_id: trial_id.to_owned(),
             variant: k,
         });
+        // Less what earlier runs of it spent: a restart may have cut them off.
+        let spent = cost_of(&self.runs_of(full, k, RunRole::Worker)).unwrap_or(0.0);
+        let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
         req.policy = Some(RunPolicy {
-            max_budget_usd: Some(cap),
+            max_budget_usd: Some((cap - spent).max(0.01)),
             ..RunPolicy::default()
         });
-        let key = (trial_id.to_owned(), k);
         match self.rt.run_control().start_run(req, "system").await {
-            Ok(run) => {
-                {
-                    let mut st = self.lock();
-                    st.by_run.insert(run.id.clone(), key.clone());
-                    st.variants.insert(
-                        key,
-                        Live {
-                            phase: Phase::Working {
-                                run: run.id.clone(),
-                            },
-                            tool_calls: 0,
-                            budget_hit: false,
-                            asked: false,
-                            error: None,
-                        },
-                    );
-                }
-                let p = VariantRunParams {
-                    trial_id: trial_id.to_owned(),
-                    variant: k,
-                    run_id: run.id.clone(),
-                };
-                if let Err(e) = self
-                    .store
-                    .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
-                {
-                    tracing::error!(trial_id, variant = k, error = %e, "could not record a variant's run");
-                }
-                // A fast agent can be done before it was registered here.
-                let now = self.store.query(|c| c.run_get(&run.id)).map(|g| g.run);
-                if let Ok(now) = now {
-                    self.on_run_changed(&now);
-                }
-            }
+            Ok(run) => self.follow(trial_id, k, &run),
             Err(e) => {
                 tracing::error!(trial_id, variant = k, error = %e, "a trial variant failed to start");
                 self.end_unstarted(trial_id, k, &e.to_string()).await;
             }
+        }
+    }
+
+    /// `run` is the variant's worker from now on.
+    pub(super) fn follow(self: &Arc<Self>, trial_id: &str, k: i64, run: &Run) {
+        let key = (trial_id.to_owned(), k);
+        let phase = Phase::Working {
+            run: run.id.clone(),
+        };
+        {
+            let mut st = self.lock();
+            st.by_run.insert(run.id.clone(), key.clone());
+            st.variants
+                .entry(key)
+                .and_modify(|l| l.phase = phase.clone())
+                .or_insert(Live {
+                    phase,
+                    tool_calls: 0,
+                    budget_hit: false,
+                    asked: false,
+                    error: None,
+                });
+        }
+        let p = VariantRunParams {
+            trial_id: trial_id.to_owned(),
+            variant: k,
+            run_id: run.id.clone(),
+        };
+        if let Err(e) = self
+            .store
+            .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
+        {
+            tracing::error!(trial_id, variant = k, error = %e, "could not record a variant's run");
+        }
+        // A fast agent can be done before it was registered here.
+        if let Ok(now) = self.store.query(|c| c.run_get(&run.id)) {
+            self.on_run_changed(&now.run);
         }
     }
 

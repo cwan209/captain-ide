@@ -306,16 +306,25 @@ fn the_main_task_says_that_a_subtask_waits_for_the_person(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn the_buttons_cover_no_card_in_a_small_window_with_large_text(cx: &mut TestAppContext) {
+fn no_card_gets_under_the_buttons_however_the_tree_is_moved(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    let mut data = nested();
-    let more = ["t_1", "t_2", "t_3", "t_4", "t_5"].map(|id| node(id, Some("t_root"), id, "todo"));
-    data.nodes.extend(more);
-    let app = support::open_wide(cx, data, 900.);
-    app.go(cx, at("t_root"));
+    let app = open(cx, 900., "t_root");
     cx.update(|cx| text_size::install(text_size::path(home.path()), cx));
-    cx.update(|cx| text_size::set(140, cx));
+    app.window(cx, |w, cx| w.click("tree-open-all", cx));
+    for size in [text_size::NORMAL, 140] {
+        cx.update(|cx| text_size::set(size, cx));
+        settle(&app, cx);
+        // Cards show only inside the canvas, and that starts below the buttons.
+        let (bar, canvas) = (place(&app, cx, "tree-bar"), place(&app, cx, "tree-canvas"));
+        assert!(bar.bottom() <= canvas.top(), "{size}: {bar:?} {canvas:?}");
+        let fit = place(&app, cx, "tree-fit");
+        assert!(bar.contains(&fit.origin) && bar.contains(&fit.bottom_right()));
+        assert!(place(&app, cx, "node-t_root").top() >= canvas.top());
+    }
+    // The way to a task looked at stands beside them.
+    app.window(cx, |w, cx| w.click("tree-open-all", cx));
+    app.window(cx, |w, cx| w.click("open-t_fix", cx));
     settle(&app, cx);
-    let (fit, main) = (place(&app, cx, "tree-fit"), place(&app, cx, "node-t_root"));
-    assert!(fit.bottom() < main.top(), "{fit:?} {main:?}");
+    let (path, canvas) = (place(&app, cx, "tree-path"), place(&app, cx, "tree-canvas"));
+    assert!(path.bottom() <= canvas.top());
 }

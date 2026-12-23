@@ -82,7 +82,7 @@ impl Asks {
                 {
                     return Ok(Some(c.run_get(&here.run.id)?.run));
                 }
-                cur = c.task_get(&id)?.task.task.parent_id;
+                cur = c.task_row(&id)?.parent_id;
             }
             Ok(None)
         })

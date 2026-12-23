@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! The Rust core opens the TS core's database: the same migrations make the same schema, and an
 //! old database (v12, before run cost bases and run purposes) migrates to the same rows. Goldens
-//! come from `scripts/core-parity/record.ts`. They stop at v16, the TS daemon's last version: from
+//! were recorded from the TS core before it was removed. They stop at v16, the TS daemon's last version: from
 //! v17 (trials) the schema is Rust only.
 
 use std::fs;

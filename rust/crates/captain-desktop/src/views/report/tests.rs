@@ -47,7 +47,7 @@ fn figures() {
     assert_eq!(count(850), "850");
     assert_eq!(count(12_300), "12.3k");
     assert_eq!(count(1_200_000), "1.2M");
-    assert_eq!(money(0.001, true), "~<$0.01");
+    assert_eq!(money(0.001, true), "<$0.01");
     assert_eq!(money(0.0, true), "$0");
     assert_eq!(money(0.4, false), "$0.40");
     assert_eq!(pct(1, 3), 33);

@@ -166,6 +166,7 @@ impl PlanPage {
                 }
                 TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
+                TableEvent::Form(id) => p.open_form(id, window, cx),
             },
         );
         let mut page = Self {

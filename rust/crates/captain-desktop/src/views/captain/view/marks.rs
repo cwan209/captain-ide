@@ -9,7 +9,7 @@ use gpui_kit::{Context, Window};
 use serde_json::{Value, json};
 
 use super::super::bubbles::{Marks, OnMark};
-use super::super::chat::{self, Line};
+use super::super::chat::{self, Line, Who};
 use super::super::list::{self, Row};
 use super::super::{marks, quote};
 use super::CaptainPanel;
@@ -102,22 +102,25 @@ impl CaptainPanel {
         let Some(quote) = quote::quote(line) else {
             return;
         };
-        let text = quote::message(Some(&quote), mark);
-        let given = {
-            let lines: Vec<&Line> = self
-                .chat
-                .iter()
-                .chain(&self.pending)
-                .map(|(l, _)| l)
-                .collect();
-            marks::placed(&lines, quote::quote)
-                .values()
-                .any(|(to, m)| lines[*to] == line && *m == mark)
-        };
-        if given {
+        let lines: Vec<&Line> = self
+            .chat
+            .iter()
+            .chain(&self.pending)
+            .map(|(l, _)| l)
+            .collect();
+        let given = marks::placed(&lines, quote::quote)
+            .into_iter()
+            .find(|(_, (to, m))| lines[*to] == line && *m == mark)
+            .map(|(at, _)| lines[at].text.clone());
+        if let Some(text) = given {
             self.recall(text, window, cx);
             return;
         }
+        let newer = lines.iter().rev().take_while(|l| **l != line);
+        let newer = newer
+            .filter(|l| l.who == Who::Captain && quote::quote(l).as_ref() == Some(&quote))
+            .count();
+        let text = quote::message(Some(&marks::about(&quote, newer)), mark);
         // The message may be far up, and nothing new shows at the end: the list stays there.
         self.send_text(&text, window, cx);
     }

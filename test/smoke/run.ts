@@ -3,7 +3,7 @@
 // app's real window (a screenshot after every step), through `capi`, or both. An independent Claude
 // then judges each step from the evidence alone. See test/smoke/README.md.
 //
-//   node test/smoke/run.ts [--desktop] [--cli] [--impl rust|ts] [--launchd] [--release <tag>] [--keep]
+//   node test/smoke/run.ts [--desktop] [--cli] [--launchd] [--release <tag>] [--keep]
 //                          [--report-issue]
 //
 // Runs in a §13 slot (test/runs/runs.ts, docs/proposals/V2-RUST.md §13): its own id, Captain home,
@@ -50,8 +50,6 @@ const { values } = parseArgs({
   options: {
     root: { type: 'string', default: defaultRoot() },
     release: { type: 'string' },
-    // rust: the v2 single binary (build-rust.ts, `capi daemon run`); ts: the frozen v1 build.
-    impl: { type: 'string', default: 'rust' },
     launchd: { type: 'boolean', default: false },
     'captain-model': { type: 'string', default: 'haiku' },
     'worker-model': { type: 'string', default: 'haiku' },
@@ -73,11 +71,9 @@ const die = (msg: string): never => {
   process.exit(2);
 };
 
-if (values.impl !== 'rust' && values.impl !== 'ts') die('--impl rust|ts');
-const rust = values.impl === 'rust';
 const tier = { desktop: values.desktop || !values.cli, cli: values.cli };
-if (tier.desktop && (!rust || process.platform !== 'darwin'))
-  die('the desktop app needs macOS and --impl rust; use --cli for the capi journeys alone');
+if (tier.desktop && process.platform !== 'darwin')
+  die('the desktop app needs macOS; use --cli for the capi journeys alone');
 const realHome = homedir();
 const isMac = process.platform === 'darwin';
 if (values.launchd && !isMac) die('--launchd needs macOS');
@@ -189,13 +185,16 @@ async function prepare(): Promise<void> {
 async function buildTarball(): Promise<{ tarball: string; pubkey: string; out: string }> {
   const dir = join(R().side, 'build');
   mkdirSync(dir, { recursive: true });
-  const script = rust ? 'scripts/release/build-rust.ts' : 'scripts/release/build.ts';
   // Captain.app takes a release GPUI build; only the desktop journey looks at it.
-  const desktop = rust && !tier.desktop ? ['--no-desktop'] : [];
-  const r = await run(process.execPath, [join(REPO_ROOT, script), '--out', dir, ...desktop], {
-    cwd: REPO_ROOT,
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  const desktop = !tier.desktop ? ['--no-desktop'] : [];
+  const r = await run(
+    process.execPath,
+    [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, ...desktop],
+    {
+      cwd: REPO_ROOT,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
   const built = readdirSync(dir).find((f) => f.endsWith('.tar.gz'));
   if (built === undefined) throw new Error('build produced no tarball');
   const tarball = join(dir, 'captain.tar.gz');
@@ -223,7 +222,7 @@ function sh(cmd: string, args: readonly string[], env: NodeJS.ProcessEnv): Promi
 }
 
 /**
- * The run's daemon in the foreground (§13.2): the installed `capi daemon run` (v1: its captaind.mjs),
+ * The run's daemon in the foreground (§13.2): the installed `capi daemon run`,
  * in its own process group so the run's release kills it and every agent it started. It keeps the
  * real HOME: Claude Code's subscription login does not work with a temporary one.
  */
@@ -240,17 +239,11 @@ function startDaemon(): ChildProcess {
       : { CLAUDE_CONFIG_DIR: R().env['CLAUDE_CONFIG_DIR'] }),
     ...claudeTokenEnv(R()),
   };
-  const child = rust
-    ? spawn(join(cur, 'bin', 'capi'), ['daemon', 'run'], {
-        env,
-        detached: true,
-        cwd: R().workspace,
-      })
-    : spawn(join(cur, 'node'), [join(cur, 'captaind.mjs'), 'run'], {
-        env,
-        detached: true,
-        cwd: R().workspace,
-      });
+  const child = spawn(join(cur, 'bin', 'capi'), ['daemon', 'run'], {
+    env,
+    detached: true,
+    cwd: R().workspace,
+  });
   child.stdout.pipe(out);
   child.stderr.pipe(out);
   if (child.pid !== undefined) R().ownProcess(child.pid);
@@ -316,7 +309,7 @@ async function smoke(startedAt: number): Promise<number> {
   await prepare();
   log(`smoke: run ${R().id}, report in ${reportDir}`);
   const rec = new Recorder(reportDir, log);
-  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${rust ? 'Rust (v2)' : 'TS (v1)'}, daemon ${values.launchd ? 'under launchd' : 'in the foreground'}, ${[...(tier.desktop ? ['desktop app'] : []), ...(tier.cli ? ['capi'] : [])].join(' + ')}`;
+  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, daemon ${values.launchd ? 'under launchd' : 'in the foreground'}, ${[...(tier.desktop ? ['desktop app'] : []), ...(tier.cli ? ['capi'] : [])].join(' + ')}`;
   let daemon: ChildProcess | undefined;
 
   let tarball: { tarball: string; pubkey: string } | undefined;
@@ -350,10 +343,7 @@ async function smoke(startedAt: number): Promise<number> {
     async (ctx) => {
       const installSh = join(R().side, 'install.sh');
       if (values.release === undefined) {
-        copyFileSync(
-          join(REPO_ROOT, rust ? 'scripts/install.sh' : 'scripts/install-ts.sh'),
-          installSh,
-        );
+        copyFileSync(join(REPO_ROOT, 'scripts/install.sh'), installSh);
       } else {
         await sh(
           'curl',

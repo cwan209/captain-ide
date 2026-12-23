@@ -466,6 +466,7 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
                 id: format!("c_{i}"),
                 author: "user".into(),
                 body: "五次吧，另外失败时要写日志，方便以后查".into(),
+                ..Comment::default()
             }],
         })
         .collect();

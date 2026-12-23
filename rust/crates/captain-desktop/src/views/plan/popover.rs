@@ -16,7 +16,7 @@ use gpui_kit::{
 use super::actions::toggle_resolved;
 use super::anchor::{highlights, quote_at};
 use super::comments::Draft;
-use super::model::Card;
+use super::model::{Card, as_read};
 use super::page::PlanPage;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -290,13 +290,14 @@ impl PlanPage {
         let place = self.pop_place(cx);
         let quote = match (&pop, &card) {
             (_, Some(c)) => c.quote.clone(),
+            // What the comment will be on, which is less than a selection over several fields.
             (Pop::New(r), None) => self
                 .data
                 .doc
                 .as_ref()
-                .and_then(|d| d.markdown.get(r.clone()))
-                .unwrap_or_default()
-                .to_owned(),
+                .and_then(|d| quote_at(&self.data, d, r.clone()))
+                .map(|q| as_read(&q.quote))
+                .unwrap_or_default(),
             _ => String::new(),
         };
         let body = v_flex()

@@ -1,9 +1,0 @@
-#!/bin/sh
-# `capi` for a repo checkout: the daemon's default CAPTAIN_CAP_PATH. It puts this directory first on
-# every agent's PATH, so agents and hooks find `capi` by name. The installed layout (§4.9) ships its own.
-# Prefers the bundle (fast cold start, §9.3) and falls back to the sources when it isn't built.
-here=$(cd "$(dirname "$0")" && pwd -P)
-if [ -f "$here/../dist/capi.mjs" ]; then
-  exec node "$here/../dist/capi.mjs" "$@"
-fi
-exec node "$here/../src/bin.ts" "$@"

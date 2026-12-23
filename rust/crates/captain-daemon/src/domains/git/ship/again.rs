@@ -119,6 +119,24 @@ impl ShipTrees {
         Ok(Past::Needs(Some(format!("{} is {was}", last.url))))
     }
 
+    /// Whether a PR has everything on `branch`, open or not: then its page and its state say where
+    /// the work is. When gh does not answer, one on record counts.
+    pub(super) async fn in_a_pr(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+    ) -> Result<bool, CaptainError> {
+        let Some(last) = self.last_pr(repo_p, branch).await else {
+            return Ok(!self.prs_under(&task.id)?.is_empty());
+        };
+        self.fetch_head(repo_p, &last).await;
+        let full = format!("refs/heads/{branch}");
+        let inside = ["merge-base", "--is-ancestor", &full, &last.head_ref_oid];
+        let opts = self.worktrees.git_options(repo_p);
+        Ok(Box::pin(git(repo_p, &inside, &opts)).await.code == 0)
+    }
+
     /// The last commit of `branch` that its newest PR brought into the base, if it was merged.
     pub(super) async fn merged_head(&self, repo_p: &Path, branch: &str) -> Option<String> {
         let last = self.last_pr(repo_p, branch).await?;

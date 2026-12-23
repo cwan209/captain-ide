@@ -8,10 +8,12 @@
 //! there fails here instead of quietly bringing the raw English back.
 
 mod access;
+mod checkout;
 mod machine;
 mod runs;
 mod standing;
 mod stray;
+mod theirs;
 mod unanswered;
 mod undelivered;
 mod unfinished;
@@ -19,7 +21,7 @@ mod work;
 
 pub use stray::stray;
 pub use unanswered::to_send_again;
-pub use work::{RETRY, command};
+pub use work::{RETRY, command, deliver};
 
 use crate::store::model::Ask;
 use crate::views::problem;
@@ -34,6 +36,8 @@ pub enum Next {
     Verify,
     /// Deliver the finished work again: the answer [`work::RETRY`].
     Deliver,
+    /// Deliver work that no check passed, as the ask offers it.
+    Offer,
     /// One of the answers the ask offers, or one typed.
     Choose,
     OpenTask,

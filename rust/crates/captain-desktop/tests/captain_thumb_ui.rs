@@ -265,3 +265,30 @@ fn a_double_click_gives_one_mark(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(texts, ["> Captain: 要我现在开始吗？\n\n👎"]);
 }
+
+/// Captain often answers the same words twice: the mark went to the newer one.
+#[gpui_kit::test]
+fn a_mark_stays_on_the_older_of_two_equal_answers(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![
+        row("t_1", "user_text", "先修登录"),
+        row("t_1", "assistant_text", "好的。"),
+        row("t_2", "user_text", "再修注册"),
+        row("t_2", "assistant_text", "好的。"),
+    ];
+    history(cx, &app, &rows, 1, "done");
+    click(&app, "captain-down-1", cx);
+    let older = "> Captain: 好的。 (number 2 from the end)\n\n👎";
+    assert_eq!(app.calls(cx).last().unwrap().params["text"], older);
+    assert!(has(&app, "captain-downed-1", cx) && !has(&app, "captain-downed-3", cx));
+    // Also once it is in the history and the same words came again.
+    rows.push(row("t_3", "user_text", older));
+    rows.push(row("t_3", "assistant_text", "好的。"));
+    history(cx, &app, &rows, 2, "done");
+    assert!(has(&app, "captain-downed-1", cx) && !has(&app, "captain-downed-3", cx));
+    // Taken back by the words it was sent with.
+    click(&app, "captain-downed-1", cx);
+    let calls = app.calls(cx);
+    let back = calls.iter().rfind(|c| c.method == "captain.recall");
+    assert_eq!(back.unwrap().params["text"], older);
+}

@@ -1,5 +1,7 @@
 //! Sends what an edit of the task table asks for.
 
+use std::rc::Rc;
+
 use captain_client::CallOptions;
 use gpui_kit::{AsyncWindowContext, Context, Entity, Window};
 use serde_json::{Value, json};
@@ -9,9 +11,22 @@ use super::page::PlanPage;
 use super::table::Typed;
 use super::table::ops::Edit;
 use crate::store::Store;
+use crate::views::sidebar::menu::{self, Say};
+use crate::views::task::menu::Item;
 use crate::{t, tf};
 
 impl PlanPage {
+    /// The sidebar's edit form for `id`: the table has no room for a brief, and a task added by its
+    /// title could not be approved without one (12/23).
+    pub(super) fn open_form(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.entity().downgrade();
+        let say: Say = Rc::new(move |text, bad, cx| {
+            let _ = page.update(cx, |p, cx| p.say((text, bad), cx));
+        });
+        let store = self.store.clone();
+        menu::pick(&say, &store, id, Item::Edit, window, cx);
+    }
+
     /// Sends a task table edit's calls one after another, stopping at the first refusal. A split
     /// refused after its new task was made takes that task away again: left there, both tasks had
     /// the same done-when lines (P10, 12/22).
@@ -55,7 +70,13 @@ impl PlanPage {
                             Some(id) => send(&store, &undo(id), cx).await.is_ok(),
                             None => false,
                         };
-                        outcome = Some((stopped(&why, undone), true));
+                        // Only a split leaves something half made; a delete stops before its last step.
+                        let said = if made.is_some() {
+                            stopped(&why, undone)
+                        } else {
+                            why
+                        };
+                        outcome = Some((said, true));
                         break;
                     }
                 }

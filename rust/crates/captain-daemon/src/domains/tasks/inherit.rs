@@ -23,7 +23,7 @@ pub fn model_and_effort(
         if depth > MAX_DEPTH {
             break;
         }
-        let p = store.query(|c| c.task_get(&id))?.task.task;
+        let p = store.query(|c| c.task_row(&id))?;
         if model.is_none() {
             model.clone_from(&p.model);
         }

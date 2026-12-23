@@ -146,6 +146,16 @@ pub trait RunControl: Send + Sync {
         Box::pin(async { Ok(false) })
     }
 
+    /// Goes on with the session of a trial variant's worker that the last daemon's end cut off
+    /// (`runs/service/variants.rs`). Default: nothing to go on with.
+    fn resume_variant<'a>(
+        &'a self,
+        _run_id: &'a str,
+        _policy: RunPolicy,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(async { Err(unavailable()) })
+    }
+
     /// A session that only answers about a finished task (`runs/service/follow_up.rs`): finishing
     /// the task again does not end it, reopening it does. Default: none.
     fn is_follow_up(&self, _run_id: &str) -> bool {

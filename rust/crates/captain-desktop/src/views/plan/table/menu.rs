@@ -9,7 +9,8 @@ use gpui_kit::{App, Context, SharedString, TestSupportExt as _, Window, div, px}
 
 use super::super::actions::{approve, check, pick};
 use super::super::data::PlanNode;
-use super::super::edits::{Setting, delete, delete_question, set, starts_alone};
+use super::super::edits::{Setting, set, starts_alone};
+use super::links::{take_out, take_out_question};
 use super::ops::{Edit, wait_for};
 use super::rows::{TaskRow, children};
 use super::shape::{indent, merge, outdent, place_before, shift};
@@ -144,7 +145,7 @@ impl TaskTable {
         };
         let next = self.next_sibling(&n);
         let merged = next.as_ref().map(|b| merge(&self.data, &n, b));
-        let asked = delete_question(&self.data, &n);
+        let asked = take_out_question(&self.data, &n);
         let mut menu = Menu::new();
         if starts_alone(&self.data, &n) {
             menu = menu
@@ -156,6 +157,11 @@ impl TaskTable {
                 "comment",
                 t!("评论这个任务", "Comment on this task"),
                 Some('c'),
+            )
+            .item(
+                "form",
+                t!("编辑说明、完成条件…", "Edit brief, done-when…"),
+                Some('e'),
             )
             .item(
                 "after",
@@ -171,7 +177,9 @@ impl TaskTable {
             );
         menu = match &merged {
             Some(Ok(e)) => menu.confirm(e.ask.clone().unwrap_or_default()),
-            _ => menu.disabled(true),
+            // Picked, it says why not: greyed out, it only looked broken.
+            Some(Err(_)) => menu,
+            None => menu.disabled(true),
         };
         let menu = menu
             .item("up", t!("上移", "Move up"), Some('u'))
@@ -237,6 +245,7 @@ impl TaskTable {
         let d = &self.data;
         let edit: Result<Edit, String> = match which {
             "comment" => return cx.emit(TableEvent::Comment(n.id.clone())),
+            "form" => return cx.emit(TableEvent::Form(n.id.clone())),
             "after" => return self.start(Target::After(n.id.clone()), "", window, cx),
             "child" => return self.start(Target::Child(n.id.clone()), "", window, cx),
             "merge" => merged.unwrap_or_else(|| {
@@ -274,12 +283,9 @@ impl TaskTable {
         let same = self
             .data
             .node(&n.id)
-            .is_some_and(|x| x.version == n.version && delete_question(&self.data, x) == asked);
+            .is_some_and(|x| x.version == n.version && take_out_question(&self.data, x) == asked);
         cx.emit(if same {
-            let mut a = delete(n);
-            a.call.confirmed = true;
-            a.confirm = false;
-            TableEvent::Edit(a.into())
+            TableEvent::Edit(take_out(&self.data, n))
         } else {
             let why = tf!(
                 "没有动「{}」：它刚被别处改过，看一眼再决定",

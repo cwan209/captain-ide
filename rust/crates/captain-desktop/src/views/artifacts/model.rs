@@ -59,12 +59,6 @@ pub fn parse_list(v: Value) -> Result<Vec<Artifact>, CaptainError> {
         })
 }
 
-/// Events after which the list is read again.
-#[must_use]
-pub fn refresh_on(event: &str) -> bool {
-    matches!(event, "artifact.added" | "artifact.updated")
-}
-
 /// The library's 成品 shelf, newest first: what tasks made, without the wiki pages, which are on
 /// the 知识 shelf next to it (listing them twice is what made Wiki and 产出 look like one page twice).
 #[must_use]

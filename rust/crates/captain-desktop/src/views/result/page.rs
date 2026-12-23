@@ -94,6 +94,11 @@ impl ResultTab {
         }
     }
 
+    /// The page went away.
+    pub fn rest(&mut self, cx: &mut Context<Self>) {
+        self.files.update(cx, |f, _| f.rest());
+    }
+
     /// The page shows `task`. Called on every draw, so a tab nobody looks at reads nothing.
     pub fn open(&mut self, task: &str, cx: &mut Context<Self>) {
         if self.task != task {
