@@ -4,7 +4,7 @@
 //! daily would never reach it. The same hourly tick drops idempotency records past their 7 days
 //! (§5.1), whether or not backups are on.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -28,6 +28,11 @@ const CHECK_EVERY: Duration = Duration::from_secs(3600);
 
 /// How long a retried request still gets its first answer (§5.1).
 const IDEMPOTENCY_KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
+
+/// How often it looks whether the database file is still there.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
+/// How the card about a lost file starts; the desktop app reads it.
+const FILE_GONE: &str = "Captain's database file was moved or deleted while Captain runs: ";
 
 /// How the card starts; the desktop app reads it.
 const NO_BACKUP: &str = "Captain can no longer back up its database: ";
@@ -101,6 +106,15 @@ pub struct Backups {
     last: Mutex<(u64, Option<Taken>)>,
     timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     told: AtomicBool,
+    /// The database file the daemon opened: device and inode.
+    opened: Option<(u64, u64)>,
+    /// That file is gone from its place, and the person was told.
+    gone: AtomicBool,
+}
+
+fn identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(path).map(|m| (m.dev(), m.ino()))
 }
 
 impl std::fmt::Debug for Backups {
@@ -116,6 +130,7 @@ impl Backups {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, opts: BackupOptions) -> Arc<Self> {
         let dir = rt.config.backups_dir.clone();
+        let opened = identity(&rt.config.db_path).ok();
         Arc::new(Self {
             rt,
             store,
@@ -125,6 +140,8 @@ impl Backups {
             last: Mutex::new((0, None)),
             timers: Mutex::new(Vec::new()),
             told: AtomicBool::new(false),
+            opened,
+            gone: AtomicBool::new(false),
         })
     }
 
@@ -280,6 +297,66 @@ impl Backups {
         Ok(())
     }
 
+    /// Whether the daemon writes to a file that no longer has a name: it works on as if nothing
+    /// was wrong, and all of it is lost when the daemon stops.
+    fn file_gone(&self) -> bool {
+        let Some(opened) = self.opened else {
+            return false;
+        };
+        match identity(&self.rt.config.db_path) {
+            Ok(now) => now != opened,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Everything is still in the open file, so a backup saves it. The next start names it: it
+    /// refuses to run on a missing database beside backups of one.
+    async fn look(&self) {
+        if !self.opts.enabled || self.gone.load(Ordering::Relaxed) || !self.file_gone() {
+            return;
+        }
+        let db = self.rt.config.db_path.display();
+        tracing::error!(%db, "the database file was moved or deleted while the daemon runs");
+        let saved = match self.run().await {
+            Ok(t) => format!(
+                "everything so far is saved in \"{}\"",
+                t.backup.path.display()
+            ),
+            Err(e) => format!("saving a copy failed ({})", e.body.message),
+        };
+        let p = CreateAskParams {
+            body: format!(
+                "{FILE_GONE}{saved}, and Captain saves once more when it stops. Stop it and start it again soon: if \"{db}\" is still missing then, it says how to put the newest copy back. A crash before that loses what came after this copy."
+            ),
+            kind: Some(AskKind::Stuck),
+            route_to: Some("user".into()),
+            ..CreateAskParams::default()
+        };
+        match self
+            .store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+        {
+            Ok(_) => self.gone.store(true, Ordering::Relaxed),
+            Err(e) => tracing::error!(error = %e, "the card about the database file failed"),
+        }
+    }
+
+    fn start_looking(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        let h = tokio::spawn(async move {
+            let mut t = tokio::time::interval(LOOK_EVERY);
+            loop {
+                t.tick().await;
+                let Some(b) = me.upgrade() else { break };
+                b.look().await;
+            }
+        });
+        self.timers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(h);
+    }
+
     fn start_schedule(self: &Arc<Self>) {
         let me = Arc::downgrade(self);
         let shutdown = self.rt.shutdown.clone();
@@ -336,11 +413,13 @@ impl Domain for Backups {
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         Box::pin(async move {
             self.start_schedule();
+            self.start_looking();
             Ok(())
         })
     }
 
-    /// Stops the schedule and waits for a backup in flight, so the DB can close under it.
+    /// Stops the schedule and waits for a backup in flight, so the DB can close under it. With the
+    /// file gone, what is not in a backup now is lost.
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         Box::pin(async move {
             let timers =
@@ -348,7 +427,13 @@ impl Domain for Backups {
             for t in timers {
                 t.abort();
             }
-            let _ = self.running.lock().await;
+            drop(self.running.lock().await);
+            if self.opts.enabled
+                && self.file_gone()
+                && let Err(e) = self.run().await
+            {
+                tracing::error!(error = %e, "the last backup of a deleted database failed");
+            }
         })
     }
 }
@@ -415,5 +500,45 @@ mod tests {
         b.check().await;
         assert_eq!(list_backups(&b.dir).len(), 2);
         assert!(b.cards().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn a_deleted_database_file_is_told_and_saved_when_the_daemon_stops() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_with(dir.path(), &[("CAPTAIN_DB_BACKUP", "1")]);
+        let (store, _) = Store::open(
+            Arc::clone(&rt),
+            &rt.config.db_path,
+            &captain_core::OpenOptions::default(),
+        )
+        .unwrap();
+        let opts = BackupOptions::from_config(&rt.config);
+        let b = Backups::new(Arc::clone(&rt), Arc::clone(&store), opts);
+        let cards = || {
+            let all = store.query(|c| c.ask_all(&AskListParams::default()));
+            all.unwrap()
+        };
+        b.look().await;
+        assert!(cards().is_empty());
+
+        std::fs::remove_file(&rt.config.db_path).unwrap();
+        b.look().await;
+        b.look().await;
+        let told = cards();
+        assert_eq!(told.len(), 1);
+        assert!(told[0].body.starts_with(FILE_GONE), "{}", told[0].body);
+        assert_eq!(list_backups(&b.dir).len(), 1);
+
+        // Made after the first copy: only the one at the stop has it.
+        let p: captain_core::TaskCreateParams =
+            serde_json::from_value(serde_json::json!({"title": "late", "noRepo": true})).unwrap();
+        store
+            .command_as("user", |c, ctx| c.task_create(ctx, &p))
+            .unwrap();
+        rt.clock.advance(5_000);
+        let dir = b.dir.clone();
+        Domain::stop(b).await;
+        let newest = list_backups(&dir).remove(0);
+        let text = std::fs::read(&newest.path).unwrap();
+        assert!(text.windows(4).any(|w| w == b"late"));
     }
 }
