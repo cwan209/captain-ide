@@ -542,3 +542,22 @@ fn a_larger_text_size_fits_fewer_cells(cx: &mut TestAppContext) {
     cx.update(|cx| Theme::update(cx, |t| t.font_size = px(16.)));
     assert_eq!(grid(cx), normal);
 }
+
+/// A shell of the app's has no daemon behind it that answers what programs ask their terminal.
+#[gpui_kit::test]
+fn a_program_on_the_apps_own_pty_gets_its_questions_answered(cx: &mut TestAppContext) {
+    let (_win, pane) = open(cx, "ab");
+    let typed = std::sync::Arc::default();
+    let (source, _output) = Source::fed_recording(std::sync::Arc::clone(&typed));
+    pane.update(cx, |p, cx| {
+        p.shared.borrow_mut().source = Some(source);
+        p.feed(
+            TermEvent::Output(b"\x1b[6n\x1b]11;?\x07\x1b[c".to_vec()),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let got = String::from_utf8(typed.lock().unwrap().clone()).unwrap();
+    assert!(got.starts_with("\x1b[1;3R\x1b]11;rgb:"), "{got:?}");
+    assert!(got.contains("\x1b[?6"), "what it is: {got:?}");
+}
