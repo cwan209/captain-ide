@@ -169,3 +169,20 @@ async fn nothing_is_made_where_no_task_could_work() {
     assert!(e.message.contains("Captain's home"), "{}", e.message);
     assert!(!h.ws.join("x").exists());
 }
+
+#[tokio::test]
+async fn the_same_name_twice_at_once_makes_one_whole_repo() {
+    let h = Harness::new(false).await;
+    for i in 0..5 {
+        let name = format!("r{i}");
+        let make = || h.user("repo.create", json!({"name": name}));
+        let (a, b, c) = tokio::join!(make(), make(), make());
+        let all = [a, b, c];
+        assert_eq!(all.iter().filter(|r| r.is_ok()).count(), 1, "{all:?}");
+        for e in all.into_iter().filter_map(Result::err) {
+            assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+        }
+        let log = git_out(&h.ws.join(&name), &["log", "--format=%s"]);
+        assert_eq!(log, "Initial commit");
+    }
+}
