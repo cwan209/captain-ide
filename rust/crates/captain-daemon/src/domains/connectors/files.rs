@@ -34,6 +34,25 @@ impl Connectors {
             .unwrap_or_default()
     }
 
+    /// Why the file there cannot be read, if so. Its connectors then look gone, and a file written
+    /// from what was read would really lose them.
+    pub(super) fn readable(&self) -> Result<(), CaptainError> {
+        let why = match std::fs::read(self.file()) {
+            Ok(b) if b.trim_ascii().is_empty() => return Ok(()),
+            Ok(b) => match serde_json::from_slice::<File>(&b) {
+                Ok(_) => return Ok(()),
+                Err(e) => e.to_string(),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => e.to_string(),
+        };
+        Err(CaptainError::new(
+            ErrorCode::Conflict,
+            format!("{} cannot be read: {why}", self.file().display()),
+        )
+        .with_hint("correct the file, or move it away and add the connectors again"))
+    }
+
     /// The entries that may be used; the others are left out (and logged).
     pub(super) fn read_all(&self) -> Vec<Stored> {
         self.read_raw()
@@ -53,6 +72,7 @@ impl Connectors {
     }
 
     pub(super) fn write_all(&self, items: Vec<Stored>) -> Result<(), CaptainError> {
+        self.readable()?;
         let mut text = serde_json::to_string_pretty(&File { connectors: items })
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
         text.push('\n');

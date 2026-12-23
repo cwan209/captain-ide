@@ -13,11 +13,12 @@ use serde_json::{Value, json};
 
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
-    connectors_check, daemon_workspace, db_backup_check, gh_check, git_check, global_claude_hooks,
-    home_check, home_length_check, label_taken_check, on_path, path_line, proxy_check, short,
-    workspace_check, workspace_closed, workspace_trust_check,
+    connectors_check, connectors_file_check, daemon_workspace, db_backup_check, gh_check,
+    git_check, global_claude_hooks, home_check, home_length_check, label_taken_check, on_path,
+    path_line, proxy_check, short, workspace_check, workspace_closed, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
+use super::foreground::daemon_pid;
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
 use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, installed_build, is_our_shim};
 use super::{Env, call_daemon, probe_daemon};
@@ -199,6 +200,23 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
             )
             .fix(hint),
         );
+    } else if let Some(pid) = daemon_pid(&l.home) {
+        // "Not running" sent the person to start a second one, which waits for this one to go.
+        let restart = if d.macos && !plist.is_empty() {
+            format!("{CLI_NAME} daemon restart")
+        } else {
+            format!("kill -9 {pid}, then {CLI_NAME} daemon run")
+        };
+        checks.push(
+            Check::new(
+                "daemon",
+                CheckStatus::Fail,
+                format!("runs (pid {pid}) but does not answer"),
+            )
+            .fix(format!(
+                "it may still be starting or stopping: wait a minute; if it stays so, {restart}"
+            )),
+        );
     } else {
         let fix = if let Some(c) = &taken {
             c.fix.clone().unwrap_or_default()
@@ -282,6 +300,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
 
     checks.extend(proxy_check(d.env, &plist));
     checks.extend(config_check(&l.home));
+    checks.extend(connectors_file_check(&l.home));
 
     // 5. PATH: our command first, nothing else with its name; leftovers of the old name.
     let path_var = d.env.get("PATH");
