@@ -10,9 +10,9 @@ pub const MAX_SCALE: f32 = 2.;
 const SMALLEST: f32 = 0.65;
 /// A small tree, or a task looked at, grows past its size to use the room.
 const LARGEST: f32 = 1.5;
-/// Kept free around the picture: at the sides, and for the buttons over it.
+/// Kept free around the picture, both sides together: left and right, and above and below.
 const SIDES: f32 = 40.;
-const BARS: f32 = 84.;
+const ENDS: f32 = 32.;
 /// This much of the tree stays on screen however far it is moved.
 const KEEP: f32 = 80.;
 
@@ -85,7 +85,7 @@ impl Camera {
 
     fn unheld(&self, s: &Scene) -> View {
         let eye = s.at.unwrap_or(s.all);
-        let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - BARS) / eye.h.max(1.));
+        let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - ENDS) / eye.h.max(1.));
         let fits = room.clamp(SMALLEST * s.text, LARGEST * s.text);
         let scale = (fits * self.zoom).clamp(MIN_SCALE, MAX_SCALE);
         let middle = eye.middle();
@@ -98,7 +98,7 @@ impl Camera {
                 x = SIDES / 2. - eye.x * scale;
             }
             Flow::Down if high > s.area.1 => {
-                y = BARS / 2. - eye.y * scale;
+                y = ENDS / 2. - eye.y * scale;
             }
             _ => {}
         }

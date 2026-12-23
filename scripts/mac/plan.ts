@@ -108,6 +108,26 @@ export function failedTests(log: string): string[] {
   return [...log.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].flatMap((m) => m[1] ?? []);
 }
 
+/** More failures than this are no accident. */
+const RETRY_MAX = 3;
+
+/**
+ * The command that runs only the tests that failed in `log` once more, one at a time; undefined when
+ * that says nothing: the build failed, something hung, or too much is red.
+ */
+export function retryOf(step: Step, log: string): Step | undefined {
+  const failed = [...new Set(failedTests(log))];
+  if (step.cmd[1] !== 'test' || failed.length === 0 || failed.length > RETRY_MAX) return undefined;
+  if (hangingTests(log).length > 0) return undefined;
+  const only = ['--', '--exact', '--test-threads=1', ...failed];
+  return { ...step, name: `${step.name}-again`, cmd: [...step.cmd, ...only] };
+}
+
+/** Whether each of `tests` ran in `log` and passed. */
+export function allPassed(tests: string[], log: string): boolean {
+  return failedTests(log).length === 0 && tests.every((t) => log.includes(`\ntest ${t} ... ok\n`));
+}
+
 /** The tests a killed `cargo test` was still running: it names each one that takes over a minute. */
 export function hangingTests(log: string): string[] {
   const slow = [...log.matchAll(/^test (\S+) has been running for over 60 seconds$/gm)];

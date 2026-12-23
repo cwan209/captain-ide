@@ -349,7 +349,7 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
         );
         assert!(button.bottom() <= evidence.top(), "{button:?} {evidence:?}");
     });
-    app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
+    app.window(cx, |w, cx| w.click("ask-a_v-1", cx));
     let calls = app.sent(cx);
     assert_eq!(
         (calls[0].method.as_str(), &calls[0].params),

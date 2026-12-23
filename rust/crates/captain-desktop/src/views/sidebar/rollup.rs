@@ -36,21 +36,14 @@ impl<'a> Rollup<'a> {
         out
     }
 
-    /// `n`'s state as its row shows it.
+    /// `n`'s state as every place shows it that is about the whole task: its row, its card in the
+    /// tree, its details.
     #[must_use]
     pub fn status(&self, d: &Data, n: &Node) -> Status {
         match Status::of(d, n) {
             own @ (Status::Option | Status::Cancelled | Status::Archived) => own,
             _ if self.needs_you.contains(n.id.as_str()) => Status::NeedsYou,
-            _ => self.under_way(d, n),
-        }
-    }
-
-    /// `n`'s own state, for a place that shows by itself what waits below it. The daemon keeps a
-    /// parent "todo" between two subtasks; to the person it is under way.
-    #[must_use]
-    pub fn under_way(&self, d: &Data, n: &Node) -> Status {
-        match Status::of(d, n) {
+            // The daemon keeps a parent "todo" between two subtasks; to the person it is under way.
             Status::Todo if self.begun.contains(n.id.as_str()) => Status::Running,
             own => own,
         }

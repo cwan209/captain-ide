@@ -101,6 +101,7 @@ impl Worktrees {
     /// content hash: a file already modified stays ` M` whatever is appended to it, so status alone
     /// missed a verifier's edit to it (#177).
     pub async fn state(&self, path: &Path) -> String {
+        self.exclude_in_submodules(path).await;
         let head = self.raw(path, &["rev-parse", "HEAD"]).await;
         let mut args = self.no_filters(path).await;
         args.extend(["status", "--porcelain", "--untracked-files=all"].map(str::to_owned));

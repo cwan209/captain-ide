@@ -343,7 +343,7 @@ impl Worktrees {
     }
 
     fn task(&self, id: &str) -> Result<Task, CaptainError> {
-        Ok(self.store().query(|c| c.task_get(id))?.task.task)
+        self.store().query(|c| c.task_row(id))
     }
 
     fn record_of(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {
@@ -500,6 +500,7 @@ impl Worktrees {
         if let Some(r) = &rec
             && r.removed_at.is_none()
             && !self.unfinished(Path::new(&r.path))
+            && gone::still_there(Path::new(&r.repo), Path::new(&r.path))?
             && self.is_worktree(Path::new(&r.path)).await
         {
             return Ok(EnsuredWorktree {
@@ -583,7 +584,7 @@ impl Worktrees {
             .parent_id
             .filter(|_| self.mode() == IntegrationMode::Tree)
         else {
-            return self.default_sha(Path::new(repo)).await;
+            return self.fresh_default_sha(Path::new(repo)).await;
         };
         let parent = self.ensure(&parent_id).await?;
         self.integrate(&parent_id).await?;
@@ -603,6 +604,9 @@ fn clear_stale_dir(path: &Path) -> Result<(), CaptainError> {
     if rd.next().is_none() {
         std::fs::remove_dir(path)
             .map_err(|e| internal(format!("rmdir {}: {e}", path.display())))?;
+        return Ok(());
+    }
+    if gone::remove_hollow(path)? {
         return Ok(());
     }
     Err(CaptainError::new(
@@ -638,6 +642,7 @@ mod artifacts;
 mod aside;
 mod cleanup;
 mod exclude;
+mod gone;
 mod language;
 mod left_out;
 mod made_here;
@@ -665,7 +670,7 @@ pub use language::{NOT_CHINESE_REPO, has_han};
 pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
-pub use repos::RepoOf;
+pub use repos::{NO_DEFAULT, RepoOf};
 pub use state::is_build_junk;
 pub use still_ships::StillShips;
 pub use stray::OnBranch;

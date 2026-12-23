@@ -81,9 +81,14 @@ fn fitting(drawn: (u16, u16), full: f32, cell: Size<Pixels>, room: Size<Pixels>)
 const MIN_COLS: u16 = 20;
 const MIN_ROWS: u16 = 4;
 
+/// The same for the person's own shell, which a split makes narrow for good: kept from starting, it
+/// was a pane that took no keys and did not say why (12/23).
+const OWN_MIN: (u16, u16) = (8, 2);
+
 #[must_use]
-const fn usable(cols: u16, rows: u16) -> bool {
-    cols >= MIN_COLS && rows >= MIN_ROWS
+const fn usable(cols: u16, rows: u16, own: bool) -> bool {
+    let (min_cols, min_rows) = if own { OWN_MIN } else { (MIN_COLS, MIN_ROWS) };
+    cols >= min_cols && rows >= min_rows
 }
 
 /// Fits the screen to the bounds (resizing the program's pty when the cell count changed) and reads
@@ -118,7 +123,7 @@ pub fn prepaint(
     // A first layout can hand the pane a sliver (a tab not yet shown, a flex row before it grows).
     // Attaching or resizing at that size shrinks the run's own pty and screen, which every client
     // shares: a quiet program then shows nothing until it prints again (#562).
-    let usable = usable(cols, rows);
+    let usable = usable(cols, rows, sh.own);
     if usable {
         sh.connect_at(cols, rows);
     }

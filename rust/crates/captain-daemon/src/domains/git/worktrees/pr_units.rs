@@ -93,7 +93,7 @@ impl Worktrees {
         }
         let mut on = self.stacked_on(repo, task).await?.into_iter();
         let Some(first) = on.next() else {
-            return self.default_sha(repo).await.map(Some);
+            return self.fresh_default_sha(repo).await.map(Some);
         };
         let start = format!("refs/heads/{}", branch_of(&first.id));
         let mut sha = self.g(repo, &["rev-parse", &start]).await?;
@@ -179,8 +179,12 @@ impl Worktrees {
 
     /// The default branch's plain name, as a PR's base.
     pub async fn default_branch(&self, repo: &Path) -> String {
-        let full = self.default_ref(repo).await;
-        full.strip_prefix("refs/heads/").unwrap_or(&full).to_owned()
+        let full = self.local_default_ref(repo).await;
+        // GitHub does not know "origin/main".
+        full.strip_prefix("refs/heads/")
+            .or_else(|| full.strip_prefix("refs/remotes/origin/"))
+            .unwrap_or(&full)
+            .to_owned()
     }
 }
 
@@ -308,6 +312,47 @@ mod tests {
         );
         let root = tree.worktrees.ensure(&tree.root.id).await.unwrap();
         assert_eq!(files(Path::new(&root.path)).len(), 4);
+    }
+
+    /// Mac mini 12/23: the sibling's PR was squash-merged, the next subtask changed the same lines on
+    /// top of it, and its leader was sent to resolve a conflict GitHub did not have.
+    #[tokio::test]
+    async fn a_sibling_that_was_squash_merged_is_no_conflict() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[]);
+        tree.work(&a, "same.txt", "one\ntwo\nthree\n").await;
+        let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        assert!(all.is_empty(), "{all:?}");
+        let squash = ["merge", "--squash", &branch_of(&a.id)];
+        sh_git(&tree.repo, &squash);
+        sh_git(&tree.repo, &["commit", "-q", "-m", "a (#1)"]);
+        assert_eq!(
+            tree.work(&b, "same.txt", "one\n2\nthree\n").await,
+            ["same.txt"]
+        );
+        let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        assert!(all.is_empty(), "{all:?}");
+        let root = tree.worktrees.ensure(&tree.root.id).await.unwrap();
+        let now = std::fs::read_to_string(Path::new(&root.path).join("same.txt")).unwrap();
+        assert_eq!(now, "one\n2\nthree\n");
+    }
+
+    #[tokio::test]
+    async fn a_real_conflict_after_a_squash_merge_is_still_one() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[]);
+        let c = tree.task("c", &tree.root, &[]);
+        tree.work(&a, "a.txt", "a\n").await;
+        tree.work(&b, "same.txt", "b\n").await;
+        tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        sh_git(&tree.repo, &["merge", "--squash", &branch_of(&a.id)]);
+        sh_git(&tree.repo, &["commit", "-q", "-m", "a (#1)"]);
+        tree.work(&c, "same.txt", "c\n").await;
+        let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].conflicts, ["same.txt"]);
     }
 
     #[tokio::test]

@@ -705,3 +705,30 @@ async fn what_could_not_run_is_refused_when_it_is_set() {
         "patch": {"model": "gpt-9", "effort": "max"}});
     assert_eq!(h.ok("task.update", set).await["task"]["model"], "gpt-9");
 }
+
+/// Whether finished work ships anyway is a remark: not being able to tell must not keep the task
+/// (12/23: both were refused with git's own error).
+#[tokio::test]
+async fn a_subtask_goes_also_when_git_cannot_tell_whether_its_work_ships() {
+    use crate::testkit::sh_git;
+    for repo_moved in [true, false] {
+        let h = Harness::new(true).await;
+        let new = |v| crate::testkit::create(&h.store, v);
+        let root = new(json!({"title": "root"})).id;
+        let a = new(json!({"title": "a", "parentId": root}));
+        let b = new(json!({"title": "b", "parentId": root})).id;
+        let w = h.domains.worktrees.ensure(&root).await.unwrap();
+        if repo_moved {
+            std::fs::rename(&h.ws, h.dir.path().join("elsewhere")).unwrap();
+        } else {
+            let path = std::path::Path::new(&w.path);
+            sh_git(path, &["checkout", "-q", "--detach"]);
+            sh_git(path, &["branch", "-D", &w.branch]);
+        }
+        let cancel =
+            json!({"id": a.id, "expectVersion": a.version, "patch": {"intent": "cancelled"}});
+        let out = h.ok("task.update", cancel).await;
+        assert_eq!(out["task"]["intent"], "cancelled");
+        h.ok("task.delete", json!({"id": b})).await;
+    }
+}

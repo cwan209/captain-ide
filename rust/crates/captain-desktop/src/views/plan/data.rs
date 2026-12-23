@@ -109,6 +109,8 @@ pub struct Comment {
     pub id: String,
     pub author: String,
     pub body: String,
+    /// Like `ReviewAsk::created_at`.
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -305,6 +307,15 @@ impl PlanData {
     pub fn own_comments(&self) -> usize {
         let all = self.threads.iter().flat_map(|t| &t.comments);
         all.filter(|c| c.author == "user").count()
+    }
+
+    /// When the person first wrote on the plan handed in at `since`.
+    #[must_use]
+    pub fn first_words_after(&self, since: &str) -> Option<&str> {
+        let all = self.threads.iter().flat_map(|t| &t.comments);
+        all.filter(|c| c.author == "user" && c.created_at.as_str() > since)
+            .map(|c| c.created_at.as_str())
+            .min()
     }
 
     #[must_use]

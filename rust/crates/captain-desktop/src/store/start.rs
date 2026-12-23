@@ -3,10 +3,14 @@
 //! keeps one owner (launchd). With no agent for this home (a fresh home, or after
 //! `capi daemon uninstall`) launchd has nothing to start, so the app runs `capi daemon run` itself,
 //! detached, logging to `<home>/logs/captaind.desktop.log`: it changes nothing in launchd and keeps
-//! running after the app quits. Once per app run; `CAPTAIN_DESKTOP_NO_START=1` turns it off.
+//! running after the app quits. Once per app run, and again when that daemon died: nothing else
+//! brings back one that launchd does not know, and every agent stood still until the app was opened
+//! anew (12/23). One that was stopped stays down. `CAPTAIN_DESKTOP_NO_START=1` turns it off.
 
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::{t, tf};
 use captain_client::Env;
@@ -41,6 +45,16 @@ pub fn should_start(env: &Env, e: &CaptainError) -> bool {
     e.body.code == ErrorCode::DaemonUnavailable
         && e.body.message.contains("not running")
         && env.get("CAPTAIN_DESKTOP_NO_START") != Some("1")
+}
+
+/// Between two starts: a daemon that dies at once is not started in a loop.
+const PAUSE: Duration = Duration::from_secs(20);
+
+/// Whether to start it now. `last`: when this app did so before.
+#[must_use]
+pub fn is_due(env: &Env, last: Option<Instant>) -> bool {
+    // A daemon that stops takes its pid file along; one that died leaves it.
+    last.is_none_or(|t| t.elapsed() >= PAUSE && env.captain_home().join("captaind.pid").exists())
 }
 
 /// Runs `capi daemon start` and waits for it (launchctl returns quickly); with no agent to start,
@@ -102,6 +116,8 @@ fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(err)
+        // Ctrl-C on an app run from a terminal reaches everything in the app's group.
+        .process_group(0)
         .spawn()
         .map(drop)
         .map_err(|e| {
@@ -154,6 +170,18 @@ if [ -n "$3" ]; then exec open -n --env "$3" "$2"; else exec open -n "$2"; fi"#,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starts_again_only_a_daemon_that_died() {
+        let home = tempfile::tempdir().unwrap();
+        let env = Env::from_pairs([("CAPTAIN_HOME", home.path().to_str().unwrap())]);
+        let long_ago = Instant::now().checked_sub(PAUSE);
+        assert!(is_due(&env, None));
+        assert!(!is_due(&env, long_ago), "it was stopped");
+        std::fs::write(home.path().join("captaind.pid"), "1").unwrap();
+        assert!(is_due(&env, long_ago));
+        assert!(!is_due(&env, Some(Instant::now())), "just started");
+    }
 
     #[test]
     fn picks_capi_and_starts_only_when_nothing_listens() {

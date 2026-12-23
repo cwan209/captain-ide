@@ -35,7 +35,7 @@ impl Code {
                 note: None,
             });
         };
-        let task = self.store.query(|c| c.task_get(r))?.task.task;
+        let task = self.store.query(|c| c.task_row(r))?;
         if let Some(plain) = self.worktrees.plain_path_of(&task.id)? {
             if !Path::new(&plain).is_dir() {
                 return Err(not_found(format!("task {} has no files yet", task.id))

@@ -7,9 +7,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, ClickEvent, Div, Entity, Focusable as _, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, TestSupportExt as _,
-    Window, div, px, rems,
+    AnyView, App, ClickEvent, Div, Entity, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    rems,
 };
 
 use super::nav::{self, Nav};
@@ -21,7 +21,6 @@ use crate::store::Store;
 use crate::term::pane::tell_cmd;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::ui::typing::in_box;
 use crate::views::asks::held;
 use crate::views::asks::tray::{self, Tray};
 use crate::views::problems::shelf;
@@ -61,14 +60,14 @@ impl Frame {
         let answers = held::answers(cx);
         let subs = vec![
             cx.observe_in(&tray, window, |this, _, window, cx| this.look(window, cx)),
-            cx.subscribe_in(&tray, window, |this, _, _: &tray::Closed, window, cx| {
-                this.set_tray(false, window, cx);
+            cx.subscribe_in(&tray, window, |this, _, _: &tray::Closed, _, cx| {
+                this.set_tray(false, cx);
             }),
             cx.observe_in(&answers, window, |this, answers, window, cx| {
                 // A page points at a card (`held::show`).
                 let wants = answers.read(cx).wants;
                 if std::mem::replace(&mut this.wants, wants) != wants {
-                    this.set_tray(true, window, cx);
+                    this.turn_to_tray(window, cx);
                 }
             }),
             cx.observe(&store, |_, _, cx| cx.notify()),
@@ -125,7 +124,7 @@ impl Frame {
         if std::mem::replace(&mut self.slot, slot) != self.slot {
             self.trayful = self.tray.read(cx).shows(cx);
             let open = self.trayful && self.opens_itself(window, cx);
-            self.set_tray(open, window, cx);
+            self.set_tray(open, cx);
         }
         cx.notify();
     }
@@ -136,12 +135,18 @@ impl Frame {
             && window.viewport_size().width >= px(tray::NARROW)
     }
 
-    fn set_tray(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_tray(&mut self, open: bool, cx: &mut Context<Self>) {
         let was = std::mem::replace(&mut self.tray_open, open);
         if open && !was {
-            self.tray.update(cx, |t, cx| t.open(window, cx));
+            self.tray.update(cx, Tray::open);
         }
         cx.notify();
+    }
+
+    /// The person asked for the cards.
+    fn turn_to_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_tray(true, cx);
+        self.tray.update(cx, |t, cx| t.turn(window, cx));
     }
 
     /// The cards changed. The first one to come while Home is open opens the tray; it never closes
@@ -150,15 +155,8 @@ impl Frame {
         let now = self.tray.read(cx).shows(cx);
         let came = now && !std::mem::replace(&mut self.trayful, now);
         if came && !self.tray_open && self.opens_itself(window, cx) {
-            let typing = in_box(window)
-                || window
-                    .focused(cx)
-                    .is_some_and(|f| f != self.tray.read(cx).focus_handle(cx));
-            self.tray_open = true;
-            // The keyboard stays with whoever is typing.
-            if !typing {
-                self.tray.update(cx, |t, cx| t.open(window, cx));
-            }
+            // The keyboard stays where it is: what is being typed answers no card.
+            self.set_tray(true, cx);
         }
         cx.notify();
     }
@@ -273,7 +271,11 @@ impl Frame {
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if ev.click_count() == 1 {
-                    this.set_tray(!this.tray_open, window, cx);
+                    if this.tray_open {
+                        this.set_tray(false, cx);
+                    } else {
+                        this.turn_to_tray(window, cx);
+                    }
                 }
             }))
     }

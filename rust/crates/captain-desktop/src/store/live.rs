@@ -13,10 +13,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run, Spent};
+use super::picks;
 use crate::{t, tf};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
+/// How long new tokens and cost may wait. Every working agent sends them several times a second, and
+/// each refetch reads the whole tree: with ten agents and 1,200 tasks the daemon used a full core.
+const USAGE_WAIT: Duration = Duration::from_secs(2);
 /// Runs per read, the most `run.list` gives at once.
 pub const RUNS_PAGE: usize = 500;
 /// Characters of each brief and acceptance the list of all tasks carries: enough for the folded
@@ -43,6 +47,7 @@ pub struct Dirty {
     pub runs: bool,
     pub asks: bool,
     pub captain: bool,
+    pub trials: bool,
     /// Counted in `bumps` only.
     pub other: bool,
 }
@@ -53,6 +58,7 @@ impl Dirty {
         runs: true,
         asks: true,
         captain: true,
+        trials: true,
         other: false,
     };
 
@@ -69,7 +75,10 @@ impl Dirty {
         match entity {
             // New commits change only the code page, which refetches on its bump.
             "task" if kind == "task.commits_changed" => {}
-            "task" => self.tree = true,
+            "task" => {
+                self.tree = true;
+                self.trials |= kind.starts_with("trial.");
+            }
             // A run's state shows in its node's display state; Captain's run in its status, and an
             // eval variant's spend in Captain's title.
             "run" => {
@@ -84,6 +93,15 @@ impl Dirty {
             }
             _ => {}
         }
+    }
+}
+
+/// When what an event touched is read again.
+fn wait_for(ev: &Value) -> Duration {
+    if ev.get("type").and_then(Value::as_str) == Some("run.usage") {
+        USAGE_WAIT
+    } else {
+        DEBOUNCE
     }
 }
 
@@ -130,7 +148,7 @@ impl Live {
 fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     let mut failures = 0;
-    let mut tried_start = false;
+    let mut started: Option<Instant> = None;
     // Kept on screen while still offline: the next retry's ENOENT would otherwise hide it.
     let mut start_failed: Option<String> = None;
     loop {
@@ -147,8 +165,8 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                     || e.body.message.clone(),
                     |why| tf!("{why}（{}）", "{why} ({})", e.body.message),
                 );
-                if !tried_start && super::start::should_start(env, &e) {
-                    tried_start = true;
+                if super::start::should_start(env, &e) && super::start::is_due(env, started) {
+                    started = Some(Instant::now());
                     message = match super::start::start_daemon(env) {
                         Ok(()) => t!("正在启动 Captain 后台…", "Starting captaind…").to_owned(),
                         Err(why) => {
@@ -194,15 +212,16 @@ fn session(
         return Ok(());
     }
     let mut dirty = Dirty::default();
-    let mut since: Option<Instant> = None;
+    let mut due: Option<Instant> = None;
     loop {
-        let wait = since.map_or(Duration::from_secs(3600), |s| {
-            DEBOUNCE.saturating_sub(s.elapsed())
+        let wait = due.map_or(Duration::from_secs(3600), |d| {
+            d.saturating_duration_since(Instant::now())
         });
         match sub.events.recv_timeout(wait) {
             Ok(ev) => {
                 dirty.note(&ev, data);
-                since.get_or_insert_with(Instant::now);
+                let at = Instant::now() + wait_for(&ev);
+                due = Some(due.map_or(at, |d| d.min(at)));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if dirty != Dirty::default() {
@@ -212,7 +231,7 @@ fn session(
                     }
                 }
                 dirty = Dirty::default();
-                since = None;
+                due = None;
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(conn.closed().unwrap_or_else(|| {
@@ -254,8 +273,16 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
     }
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Trials {
+    struct Presets {
         spent_today_usd: Option<f64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Trials {
+        items: Vec<picks::Row>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        baseline: Option<Value>,
     }
     #[derive(serde::Deserialize)]
     struct Runs {
@@ -289,7 +316,7 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         let mut c = call::<Captain>(conn, "captain.status", &json!({}))?;
         c.spent = call::<Cost>(conn, "run.cost", &json!({}))?.captain;
         // A daemon without trials, or a config it cannot read, just leaves the title without it.
-        c.trial_spent_usd = call::<Trials>(conn, "trial.presets", &json!({}))
+        c.trial_spent_usd = call::<Presets>(conn, "trial.presets", &json!({}))
             .ok()
             .and_then(|t| t.spent_today_usd);
         data.captain = Some(c);
@@ -298,6 +325,18 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;
         data.ask_trees = asks.trees;
         data.loose_asks = asks.loose;
+    }
+    if dirty.trials {
+        // A daemon without trials has none that wait.
+        let rows = call::<Trials>(conn, "trial.list", &json!({}));
+        let over = picks::over(rows.map(|t| t.items).unwrap_or_default());
+        // One on a task with work of its own only compares: the daemon refuses every pick.
+        let compares = |row: &picks::Row| {
+            call::<Shown>(conn, "trial.show", &json!({"trialId": row.id}))
+                .is_ok_and(|t| t.baseline.is_some())
+        };
+        let waits = over.into_iter().filter(|row| !compares(row));
+        data.picks = waits.map(picks::ask).collect();
     }
     Ok(())
 }
@@ -332,6 +371,9 @@ mod tests {
         );
         assert!(!d.tree && d.other);
         assert_eq!(data.bumps.get("task.commits_changed"), Some(&1));
+        let mut d = Dirty::default();
+        d.note(&json!({"entity": "task", "type": "trial.done"}), &mut data);
+        assert!(d.tree && d.trials);
         let mut w = Dirty::default();
         w.note(&json!({"entity": "wiki"}), &mut data);
         assert_eq!(
@@ -341,6 +383,8 @@ mod tests {
                 ..Dirty::default()
             }
         );
+        assert_eq!(wait_for(&json!({"type": "run.usage"})), USAGE_WAIT);
+        assert_eq!(wait_for(&json!({"type": "run.ended"})), DEBOUNCE);
         assert_eq!(backoff(0), Duration::from_millis(500));
         assert_eq!(backoff(9), Duration::from_secs(8));
     }

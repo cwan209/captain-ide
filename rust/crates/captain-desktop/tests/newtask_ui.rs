@@ -132,3 +132,60 @@ fn a_pasted_picture_goes_with_the_words(cx: &mut TestAppContext) {
     app.go(cx, Route::NewTask);
     app.window(cx, |w, _| assert!(w.try_find("captain-image-0").is_none()));
 }
+
+fn connected(app: &support::TestApp, cx: &mut TestAppContext, on: bool) {
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            let mut d = s.data().clone();
+            d.connected = on;
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// The words went to Captain's box and joined the message half written there (12/23).
+#[gpui_kit::test]
+fn with_no_daemon_the_words_stay_on_the_page(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    connected(&app, cx, false);
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| w.input("清理旧分支", cx));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    assert_eq!(app.route(cx), Route::NewTask);
+    assert!(sent(&app, cx).is_empty());
+    app.window(cx, |w, _| assert!(w.try_find("new-task-offline").is_some()));
+    connected(&app, cx, true);
+    app.window(cx, |w, _| assert!(w.try_find("new-task-offline").is_none()));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    app.window(cx, |_, _| {});
+    let text = sent(&app, cx)[0].1["text"].as_str().unwrap().to_owned();
+    assert!(text.ends_with("清理旧分支"), "{text}");
+}
+
+/// The first ⌘↵ goes Home, where Captain's box has the keys: the second sent its draft (12/23).
+#[gpui_kit::test]
+fn handing_over_twice_leaves_the_draft_in_captains_box(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| {
+        w.click("captain-input", cx);
+        w.input("想到一半", cx);
+    });
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| w.input("清理旧分支", cx));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    app.window(cx, |_, _| {});
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    cx.run_until_parked();
+    let sent = sent(&app, cx);
+    let texts = sent.iter().filter_map(|(_, p)| p["text"].as_str());
+    assert_eq!(
+        texts.collect::<Vec<_>>(),
+        ["新任务，先做计划：\n\n清理旧分支"]
+    );
+    // A plain Enter still sends it.
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    let last = self::sent(&app, cx).pop().unwrap();
+    assert_eq!(last.1["text"], "想到一半");
+}

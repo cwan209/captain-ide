@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Focusable, Global, Pixels, Point, Subscription,
@@ -385,20 +386,22 @@ impl Render for TreeView {
         } else {
             self.draw(&p, window, cx).into_any_element()
         };
-        div()
+        v_flex()
             .id("tree")
             .test_support()
             .key_context("TaskTree")
             .track_focus(&self.focus)
-            .relative()
             .size_full()
             .bg(Tone::Background.hsla(cx))
             .on_key_down(cx.listener(Self::key_down))
-            .child(picture)
-            .when(!empty, |d| {
-                d.child(self.zoom_buttons(cx))
-                    .children(self.path_buttons(cx))
-                    .children(self.panel(cx))
-            })
+            .when(!empty, |d| d.child(self.bar(cx)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(picture)
+                    .children(self.panel(cx).filter(|_| !empty)),
+            )
     }
 }

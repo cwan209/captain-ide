@@ -62,7 +62,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
-    test('a working run is resumed too, with an interrupted ask', async () => {
+    test('a working run is resumed too, with no card', async () => {
       const w = await world({ agents: { worker: 'slow-task' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Mid-step'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -75,8 +75,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(all.find((r) => r.id === run.id)?.state).toBe('interrupted');
       const next = all.find((r) => r.resumedFrom === run.id);
       expect(next).toBeDefined();
-      const asks = (await w.capJson<{ items: Ask[] }>`ask list`).items;
-      expect(asks).toMatchObject([{ kind: 'interrupted', runId: run.id }]);
+      expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
       await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 60s`;
       expect((await checkInvariants(w)).violations).toEqual([]);
     });

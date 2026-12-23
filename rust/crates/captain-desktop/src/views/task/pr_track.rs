@@ -87,14 +87,17 @@ pub fn follow_call(sources: &Value, url: &str) -> Option<Call> {
     ))
 }
 
-/// The sources that read the person's own PRs, by name: they ask for a task's PR too.
+/// The sources that read a task's PR, by name: those for the person's own PRs, which ask for it
+/// too, and the desktop's own, which may have failed to read it.
 #[must_use]
-pub fn mine(sources: &Value) -> Vec<String> {
+pub fn readers(sources: &Value) -> Vec<String> {
     let list: Sources = serde_json::from_value(sources.clone()).unwrap_or_default();
     list.items
         .into_iter()
         .filter(|s| s.kind == "github-pr" && s.enabled != Some(false))
-        .filter(|s| s.config.get("mine").and_then(Value::as_bool) != Some(false))
+        .filter(|s| {
+            s.name == SOURCE || s.config.get("mine").and_then(Value::as_bool) != Some(false)
+        })
         .map(|s| s.name)
         .collect()
 }

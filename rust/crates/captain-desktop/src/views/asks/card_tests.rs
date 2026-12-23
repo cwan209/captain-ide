@@ -2,6 +2,8 @@ use serde_json::json;
 
 use super::*;
 use crate::store::model::{Run, Verdict};
+use crate::store::picks;
+use crate::views::status::Status;
 
 fn node(id: &str, parent: Option<&str>, title: &str) -> Node {
     Node {
@@ -180,13 +182,14 @@ fn a_failed_check_is_accepted_with_the_daemon_s_words() {
         (c.label, labels(c).as_str()),
         (
             "没法全部验收",
-            "就这样接受 · 说要怎么改… · 重新验收 · 不处理"
+            "看成果 · 就这样接受 · 说要怎么改… · 重新验收 · 不处理"
         )
     );
     assert!(c.body[1].starts_with("没有哪条没过"), "{:?}", c.body);
     assert_eq!(c.checks.len(), 2);
-    let Act::Call(s) = &c.buttons[0].act else {
-        panic!("{:?}", c.buttons[0]);
+    assert_eq!(c.buttons[0].act, Act::OpenResult("t_2".into()));
+    let Act::Call(s) = &c.buttons[1].act else {
+        panic!("{:?}", c.buttons[1]);
     };
     assert_eq!(s.call.method, "ask.answer");
     assert_eq!(s.call.params, json!({"id": "a_2", "text": "Accept as is"}));
@@ -574,6 +577,26 @@ fn unread_work_is_not_called_failed_and_cannot_be_accepted() {
     let c = &cards(&d)[0];
     assert_eq!(c.label, "没法验收");
     assert!(!c.buttons.iter().any(|b| b.label == "就这样接受"));
+    assert!(!c.buttons.iter().any(|b| b.label == "看成果"));
     assert!(c.buttons.iter().any(|b| b.label == "重新验收"));
     assert!(!c.body.join("\n").contains("接受"), "{:?}", c.body);
+}
+
+/// Nothing asked for the pick (walk-through 12/23).
+#[test]
+fn an_eval_that_is_over_asks_for_a_pick_on_its_page() {
+    let mut d = data(Vec::new());
+    let row = picks::Row {
+        id: "tr_1".into(),
+        task_id: "t_2".into(),
+        state: "done".into(),
+        ended_at: None,
+    };
+    d.picks = vec![picks::ask(row)];
+    let [c] = cards(&d).try_into().unwrap();
+    assert_eq!((c.kind, labels(&c)), (Kind::PickVersion, "去选".into()));
+    assert_eq!(c.buttons[0].act, Act::OpenEval("t_2".into()));
+    assert_eq!(c.body.len(), 1);
+    let n = d.node("t_2").unwrap();
+    assert_eq!(Status::of(&d, n), Status::NeedsYou);
 }

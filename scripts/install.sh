@@ -71,6 +71,13 @@ captain_install() {
     *) die "unsupported CPU $(uname -m)" ;;
   esac
 
+  if [ -n "$workspace" ]; then
+    # Checked before anything is installed: a daemon in a directory that is not there runs, and
+    # refuses every task. An absolute path, because launchd starts the daemon in another directory.
+    [ -d "$workspace" ] || die "--workspace: no directory $workspace (create it first: mkdir -p '$workspace')"
+    workspace=$(cd "$workspace" && pwd)
+  fi
+
   home="${CAPTAIN_HOME:-$HOME/.captain}"
   mkdir -p "$home"
   chmod 700 "$home"
@@ -85,6 +92,7 @@ captain_install() {
     say "TEST MODE: using a test signing key"
   fi
 
+  no_ssh_keygen="ssh-keygen not found; it checks the signature (OpenSSH 8.1+; Debian and Ubuntu: apt install openssh-client)"
   # The Captain tarball and its signature(s).
   if [ -n "$from" ]; then
     [ -f "$from" ] || die "$from not found"
@@ -94,6 +102,8 @@ captain_install() {
     if [ -f "$from.sshsig" ]; then cp "$from.sshsig" "$work/captain.tar.gz.sshsig"; fi
     if [ -f "$from.sig" ]; then cp "$from.sig" "$work/captain.tar.gz.sig"; fi
   else
+    # Before the download, not after it.
+    command -v ssh-keygen >/dev/null 2>&1 || die "$no_ssh_keygen"
     asset="captain-$os-$arch.tar.gz"
     if [ -z "$version" ]; then
       # GitHub's releases/latest skips prereleases. Take the newest stable release, else the newest
@@ -164,7 +174,7 @@ captain_install() {
   # Verify before unpacking anything.
   tgz="$work/captain.tar.gz"
   if [ -f "$tgz.sshsig" ]; then
-    command -v ssh-keygen >/dev/null 2>&1 || die "ssh-keygen not found; it checks the signature (OpenSSH 8.1+)"
+    command -v ssh-keygen >/dev/null 2>&1 || die "$no_ssh_keygen"
     # PUBKEY is SPKI DER: a fixed 12-byte Ed25519 header, then the 32-byte key. The SSH wire form
     # of the same key is string("ssh-ed25519") string(key).
     hdr=$(printf '%s' "$PUBKEY" | base64 --decode 2>/dev/null | head -c 12 | od -An -v -tx1 | tr -d ' \n')
@@ -261,8 +271,22 @@ EOF
 
   case ":$PATH:" in
     *":$bindir:"*) ;;
-    *) say "add $bindir to your PATH, e.g.: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
+    *)
+      shell="${SHELL:-}"
+      case "${shell##*/}" in
+        fish) say "add $bindir to your PATH: fish_add_path $bindir" ;;
+        bash) say "add $bindir to your PATH, e.g.: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
+        *) say "add $bindir to your PATH, e.g.: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;;
+      esac
+      ;;
   esac
+  command -v claude >/dev/null 2>&1 \
+    || say "Claude Code is not on your PATH; agents need it: https://docs.claude.com/en/docs/claude-code"
+  # Not after an upgrade: that daemon runs already.
+  if [ "$os" = linux ] && ! CAPTAIN_HOME="$home" "$cur/bin/capi" status >/dev/null 2>&1; then
+    say "nothing runs yet: start the daemon in a terminal of its own (or under systemd) with"
+    say "  CAPTAIN_WORKSPACE='${workspace:-<your repositories>}' $bindir/capi daemon run"
+  fi
   say "done"
 }
 

@@ -80,7 +80,7 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
     "a main task's worker nobody spoke to that stops quietly is reminded, then the person asked",
     async () => {
       const w = await world({
-        agents: { worker: 'says-done' },
+        agents: { worker: 'says-done', verifier: 'verify-pass' },
         env: { CAPTAIN_WORKER_HANDOVER: '1' },
       });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Count lines'} --brief ${'b'}`;
@@ -94,6 +94,16 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
         );
       await until('a stuck ask for the person', async () => (await stuck()).length === 1);
       expect((await stuck())[0]).toMatchObject({ routeTo: 'user' });
+
+      // Real Claude, 12/23: the command on the card failed, and its repaired form checked nothing.
+      const command = /`capi (task [^`]+)`/.exec((await stuck())[0]?.body ?? '')?.[1] ?? '';
+      expect((await w.capArgv(command.split(' '))).code).toBe(0);
+      await until('the check to end', async () =>
+        Promise.resolve(
+          (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
+        ),
+      );
+      expect(await stuck()).toEqual([]);
     },
   );
 

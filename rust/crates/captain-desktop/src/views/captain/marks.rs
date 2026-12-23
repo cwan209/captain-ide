@@ -165,6 +165,18 @@ fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
                 open.clear();
                 seen.clear();
             }
+            // That message alone is off the desk; Captain goes on with the one before it.
+            "event" if i.body.starts_with("recalled ") => {
+                if let Some(at) = open.iter().position(|(t, _)| *t == turn) {
+                    open.remove(at);
+                    seen.remove(turn);
+                    if at == 0
+                        && let Some((next, true)) = open.first()
+                    {
+                        seen.insert((*next).to_owned(), false);
+                    }
+                }
+            }
             // Any other note the daemon writes into a turn ends nothing: "Resumed after the daemon
             // restarted" took the 👀 away 15 s before the answer (Mac mini 12/23).
             "event" if i.origin == "system" && i.body != "interrupted" => {}
@@ -400,6 +412,25 @@ mod tests {
         assert_eq!(seen_in(&[ask, next, ("t_2", "user", "tool_call")]), ["t_2"]);
         // Two in one prompt: the newer one's answer covers both.
         assert!(seen_in(&[ask, next, ("t_2", "user", "assistant_text")]).is_empty());
+    }
+
+    #[test]
+    fn taking_back_a_waiting_message_leaves_the_mark_on_the_one_before() {
+        let row = |turn: &str, kind: &str, body: &str| json!({"turnId": turn, "origin": "user", "kind": kind, "body": body});
+        let mut rows = vec![
+            row("t_1", "user_text", "a story"),
+            row("t_2", "user_text", "a poem"),
+            row("t_2", "event", "recalled m_2 withdrawn"),
+        ];
+        let on = |rows: &[Value]| -> Vec<String> {
+            seen(&json!({"items": rows}), &Rest::default())
+                .into_keys()
+                .collect()
+        };
+        assert_eq!(on(&rows), ["t_1"]);
+        rows.push(row("t_1", "event", "interrupted"));
+        rows.push(row("t_1", "event", "recalled m_1 stopped"));
+        assert!(on(&rows).is_empty());
     }
 
     #[test]

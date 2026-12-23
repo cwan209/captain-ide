@@ -1095,7 +1095,8 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
   - Captain：总是自动恢复。
   - worker：只有被中断时处于 `idle` 且没有后台任务/存活子进程的，恢复才是无损的。`waiting_permission`
     不算无损（待批准的工具调用会丢），`working` 更不是。这两种也自动恢复，但首条消息说明"你的进程被
-    中断，上一步工具调用可能没完成，先检查工作区状态再继续"，并在 Needs you 里留一条 `interrupted`。
+    中断，上一步工具调用可能没完成，先检查工作区状态再继续"。Rust daemon 只在任务历史里记一条，
+    不出卡：人对着它没有事可做（12/23 真实使用）。没接上的才留一条 `interrupted`。
   - 恢复前必须确认旧进程已死（同一会话文件不能有两个写者）。
   - **恢复失败兜底**：`--resume` 后 30 秒内进程退出（会话不存在、文件损坏），改为新会话重跑，
     brief 用 `capi task brief` 生成，并留一条 ask。
@@ -2296,7 +2297,7 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 - `agents.workerLimits`（12/23，Luke："Remove the restrictions on workers , rely on auto mode for checking"，之后在卡片上选了
   "只保护个人配置和密钥"；`"personal"` 默认 | `"auto"` | `"sandbox"`）：worker 的命令由 Claude 的 auto mode 判断。
   - `personal`：沙箱反过来用，文件和网络全开，只关一张短名单：不能写 shell 配置、`~/.ssh`、`~/.gitconfig`、`~/.claude`、
-    LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件，不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
+    LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件（整个 `~/.captain`，只留自己的工作目录和 socket；其他任务的 worktree 按名字的模式挡，启动后新建的也算），碰不到用户的其他终端（`/dev/ttys*`，那里可能正在输密码），不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
     Edit/Write 由 `--keep-out` hook 对同一张名单问人（沙箱管不住它们；不用 deny 规则，因为 Claude 会把它也用在 `>>` 上，点了允许
     也过不去）。真要碰时出一张卡片：Bash 用 `dangerouslyDisableSandbox` 重跑，Edit/Write 自己就会问。私钥和云登录信息另有 Read deny
     规则。`kill`、`ps`、`pgrep`、`lsof` 不进沙箱（沙箱看不到别的进程，worker 停不掉自己起的服务），由 auto mode 判断。
@@ -2307,7 +2308,7 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
     卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话和 daemon 的 verify 命令沙箱照旧（§22.2）。
   - verifier 跟着这个开关走：`personal` 和 `auto` 时都用 `personal` 的沙箱（能写构建缓存、能下载依赖），`sandbox` 时照旧。它仍然
-    没有 Edit/Write，危险命令全部照拒，不能申请离开沙箱，也碰不到用户的其他终端（`/dev/ttys*`）；动了工作目录，结论作废。
+    没有 Edit/Write，危险命令全部照拒，也不能申请离开沙箱；动了工作目录，结论作废。
 - `mcp.servers` + `mcp.roles`：按角色给 agent 配 MCP server（Claude 的 `mcpServers` 格式），每个 run 写一份 0600 的
   `runs/<id>/mcp.json` 用 `--mcp-config` 传入，工具免审批。密钥只写引用 `{{secret:name}}`，内容在
   `~/.captain/secrets/name`，每次 spawn 时读；沙箱和 Read/Edit 规则都挡住这个目录和 run 的 mcp.json。只读靠 token 的

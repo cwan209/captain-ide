@@ -8,6 +8,8 @@
 //! resumes the tree. Cancelling a task, by anyone, stops its subtree the same way: below it there
 //! is nothing left to do either.
 
+pub(super) mod last_words;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::asks::DismissParams;
@@ -175,6 +177,9 @@ impl FinishedTasks {
             // The person may have written to the task the moment it finished.
             .filter(|r| !self.rt.run_control().is_follow_up(&r.id))
         {
+            if !last_words::said(&self.rt, &self.store, task_id, &run.id).await {
+                continue;
+            }
             // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
             let opts = crate::run_control::StopOptions {
                 finished: true,
@@ -289,14 +294,18 @@ impl Domain for FinishedTasks {
             }
             let me = Arc::clone(&me);
             tokio::spawn(async move {
-                for id in ids {
-                    if let Err(err) = me.close_asks(&id) {
+                for id in &ids {
+                    if let Err(err) = me.close_asks(id) {
                         tracing::warn!(task = id, error = %err, "could not close the asks of a finished task");
                     }
-                    if let Err(err) = me.stop_workers(&id).await {
+                }
+                // Together: one may still be writing its result.
+                futures_util::future::join_all(ids.iter().map(async |id| {
+                    if let Err(err) = me.stop_workers(id).await {
                         tracing::warn!(task = id, error = %err, "could not stop the workers of a finished task");
                     }
-                }
+                }))
+                .await;
                 for id in reopened {
                     if let Err(err) = me.end_follow_ups(&id).await {
                         tracing::warn!(task = id, error = %err, "could not end a follow-up of a reopened task");

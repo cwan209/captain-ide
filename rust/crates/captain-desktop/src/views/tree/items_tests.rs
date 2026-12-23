@@ -69,15 +69,22 @@ fn nested() -> Data {
 }
 
 #[test]
-fn a_task_opens_in_place_and_says_what_waits_inside_while_shut() {
+fn a_task_opens_in_place_and_says_what_waits_inside() {
     let d = nested();
     let shut = items(&d, "m", &open(&[]));
     assert_eq!(ids(&shut), ["m", "a", "b"]);
     assert_eq!((shut[1].kids, shut[1].needs_inside), (2, true));
-    assert!(!shut[2].needs_inside && !shut[0].needs_inside);
+    // As in the sidebar, the main task says so, too.
+    assert!(shut[0].needs_inside && !shut[2].needs_inside);
+    assert_eq!(
+        (shut[0].status, shut[1].status),
+        (Status::NeedsYou, Status::NeedsYou)
+    );
     let it = items(&d, "m", &open(&["a", "m"]));
     assert_eq!(ids(&it), ["m", "a", "a1", "a2", "b"]);
-    assert!(it[1].open && !it[1].needs_inside && !it[0].open);
+    assert!(it[1].open && it[1].needs_inside && !it[0].open);
+    // The one that asks waits itself.
+    assert!(it[2].status == Status::NeedsYou && !it[2].needs_inside);
     // The wait between a2 and b1 is one between their branches.
     assert_eq!(waits(&d, &it), [(4, 1)]);
     assert_eq!(chain(&d, "a2"), ["a"]);
@@ -104,6 +111,7 @@ fn a_parent_loop_in_bad_data_still_ends() {
 #[test]
 fn a_task_between_two_subtasks_is_under_way() {
     let mut d = nested();
+    d.loose_asks.clear();
     for n in &mut d.nodes {
         n.display_state = "todo".into();
     }
@@ -114,6 +122,5 @@ fn a_task_between_two_subtasks_is_under_way() {
     };
     assert_eq!(status("m"), Some(Status::Running));
     assert_eq!(status("b"), Some(Status::Running));
-    // A question inside is said on the card, not by its state.
     assert_eq!(status("a"), Some(Status::Todo));
 }

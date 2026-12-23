@@ -27,7 +27,7 @@ impl Code {
         rec: &WorktreeRecord,
         merged: &str,
     ) -> Result<Merged, CaptainError> {
-        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        let task = self.store.query(|c| c.task_row(&rec.task_id))?;
         if task.parent_id.is_some() {
             let (base, head, note) = self.merged_range(repo, rec, merged).await?;
             let files = self.list_files(repo, &[&base, &head], false).await?;
@@ -56,7 +56,7 @@ impl Code {
         repo: &str,
         rec: &WorktreeRecord,
     ) -> Result<Option<Merged>, CaptainError> {
-        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        let task = self.store.query(|c| c.task_row(&rec.task_id))?;
         if task.parent_id.is_some() || task.intent != TaskIntent::Done {
             return Ok(None);
         }
@@ -215,7 +215,7 @@ impl Code {
         if self.branch_moved_on(repo, rec, merged).await? {
             return Ok(true);
         }
-        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        let task = self.store.query(|c| c.task_row(&rec.task_id))?;
         if matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled)
             || !self.live(Some(rec)).await
         {
@@ -237,7 +237,7 @@ impl Code {
         let Some(merged) = rec.merged_sha.as_deref().filter(|_| whole) else {
             return Ok((fork, None));
         };
-        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        let task = self.store.query(|c| c.task_row(&rec.task_id))?;
         // A tree lands by fast-forward, so its own commits are on the default branch's line.
         if task.parent_id.is_none() {
             if self.contains(cwd, &fork, merged).await {

@@ -7,7 +7,9 @@ import {
   diskProblem,
   driverProblems,
   gateAction,
+  allPassed,
   hangingTests,
+  retryOf,
   keepBuild,
   macCheckPassed,
   processTree,
@@ -61,6 +63,20 @@ describe('Mac mini check', () => {
     expect(driverProblems(found, 'quit\n')).toHaveLength(1);
     const demo = readFileSync('rust/crates/captain-desktop/tests/e2e/demo.driver', 'utf8');
     expect(driverProblems('', demo).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('runs a few failed tests once more by themselves, and nothing else', () => {
+    const step = { name: 'test', cmd: ['cargo', 'test', '-p', 'x'], env: {} };
+    const failed = (...names: string[]) => names.map((n) => `\ntest ${n} ... FAILED`).join('');
+    const only = ['--', '--exact', '--test-threads=1', 'a::b'];
+    expect(retryOf(step, failed('a::b', 'a::b'))?.cmd).toEqual([...step.cmd, ...only]);
+    expect(retryOf(step, 'error: could not compile')).toBeUndefined();
+    expect(retryOf(step, failed('a', 'b', 'c', 'd'))).toBeUndefined();
+    const hang = '\ntest z has been running for over 60 seconds\n';
+    expect(retryOf(step, failed('a') + hang)).toBeUndefined();
+    expect(retryOf({ ...step, cmd: ['cargo', 'clippy'] }, failed('a'))).toBeUndefined();
+    expect(allPassed(['a::b'], '\ntest a::b ... ok\n')).toBe(true);
+    expect(allPassed(['a::b'], '\nrunning 0 tests\n')).toBe(false);
   });
 
   it('names the test that hangs, and finds what a step started', () => {

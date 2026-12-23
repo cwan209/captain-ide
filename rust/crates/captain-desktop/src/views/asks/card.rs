@@ -8,6 +8,7 @@ use super::choices::{self, Asked};
 use super::daemon_text::{self, Next, Said};
 use super::{quiet, verdict, wording};
 use crate::store::model::{Ask, Data, Node};
+use crate::store::picks;
 use crate::views::Call;
 use crate::{t, tf};
 
@@ -32,6 +33,8 @@ pub enum Kind {
     TerminalQuestion,
     /// A plan draft waiting for approval: answered on the plan page.
     PlanReview,
+    /// An eval is over: its versions are compared and one picked on the task's eval page.
+    PickVersion,
     VerifyFail,
     /// A verdict voided because the worktree changed during the check (#304).
     Void,
@@ -63,6 +66,7 @@ impl Kind {
             "permission" if a.body.ends_with(ANSWER_IN_TERMINAL) => Self::TerminalPermission,
             "permission" => Self::Permission,
             "plan_review" => Self::PlanReview,
+            picks::KIND => Self::PickVersion,
             "verify_fail" => Self::VerifyFail,
             "interrupted" if a.is_note() => Self::Note,
             "interrupted" => Self::Interrupted,
@@ -80,6 +84,7 @@ impl Kind {
             Self::Permission | Self::TerminalPermission => t!("要你允许", "Needs your permission"),
             Self::TerminalQuestion => t!("问题，去终端回答", "Question, answer in terminal"),
             Self::PlanReview => t!("计划等你批准", "Plan awaits your approval"),
+            Self::PickVersion => t!("评测跑完了，等你选", "Eval done, waits for your pick"),
             Self::VerifyFail => t!("验收没过", "Verification failed"),
             Self::Void => t!("验收作废", "Verification void"),
             Self::Interrupted => t!("重启时中断", "Interrupted by restart"),
@@ -126,6 +131,8 @@ pub enum Act {
         task: String,
     },
     OpenPlan(String),
+    OpenEval(String),
+    OpenResult(String),
     OpenTask(String),
     OpenConnectors,
     Copy(String),
@@ -397,6 +404,15 @@ fn body(a: &Ask, kind: Kind) -> Vec<String> {
     if kind == Kind::Permission {
         return Vec::new();
     }
+    if kind == Kind::PickVersion {
+        return vec![
+            t!(
+                "看看几个版本，选一个。没选之前，这个任务不会接着跑。",
+                "Look at the versions and pick one. The task does not go on until then."
+            )
+            .to_owned(),
+        ];
+    }
     vec![wording::person_text(a).unwrap_or_else(|| a.body.clone())]
 }
 
@@ -531,6 +547,11 @@ fn buttons(
             .task_id
             .iter()
             .map(|t| button(t!("去计划页", "Open plan"), Act::OpenPlan(t.clone())))
+            .collect(),
+        Kind::PickVersion => a
+            .task_id
+            .iter()
+            .map(|t| button(t!("去选", "Pick one"), Act::OpenEval(t.clone())))
             .collect(),
         Kind::VerifyFail => failed_buttons(a, answer, reverify, dismiss(t!("不处理", "Dismiss"))),
         Kind::Void => reverify
@@ -688,10 +709,14 @@ fn failed_buttons(
     reverify: Option<Button>,
     dismiss: Button,
 ) -> Vec<Button> {
+    // First, and filled: the card says what the checks found, not what came out of the work, and
+    // asked to accept it unseen (real Claude, 12/23).
+    let look = a.task_id.clone().filter(|_| accepts(a));
     let accept =
         accepts(a).then(|| answer_with(a, t!("就这样接受", "Accept as is"), verdict::ACCEPT));
-    accept
+    look.map(|t| button(t!("看成果", "See the result"), Act::OpenResult(t)))
         .into_iter()
+        .chain(accept)
         .chain([answer])
         .chain(reverify)
         .chain([dismiss])

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use captain_protocol::{Api, CaptainError, ErrorCode};
+use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Map, Value, json};
 
 use crate::commands::Command;
@@ -396,56 +396,6 @@ fn flag_value(
     })
 }
 
-/// Validate shaped params against the method's schema; field errors exit 7 (§10.3).
-pub fn validate_params(api: &Api, cmd: &Command, params: &Value) -> Result<(), CaptainError> {
-    let Err(e) = api.check_params(&cmd.method, params) else {
-        return Ok(());
-    };
-    let issues: Vec<Value> = e
-        .body
-        .data
-        .as_ref()
-        .and_then(Value::as_array)
-        .map(|errs| {
-            errs.iter()
-                .map(|i| {
-                    let path = i
-                        .get("path")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim_start_matches('/')
-                        .replace('/', ".");
-                    let message = i
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("invalid");
-                    json!({"path": path, "message": message})
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let (path, message) = issues
-        .first()
-        .map(|i| {
-            (
-                i["path"].as_str().unwrap_or("").to_owned(),
-                i["message"].as_str().unwrap_or("invalid").to_owned(),
-            )
-        })
-        .unwrap_or_default();
-    let where_ = if path.is_empty() {
-        String::new()
-    } else {
-        format!("{path}: ")
-    };
-    Err(CaptainError::new(
-        ErrorCode::Validation,
-        format!("invalid params for {}: {where_}{message}", cmd.method),
-    )
-    .with_hint(format!("see `capi {} --help`", cmd.path.join(" ")))
-    .with_data(json!({"issues": issues})))
-}
-
 /// `r_42ab:idle,exited` → `{kind: run, id: r_42ab, states: [idle, exited]}`, for any schema that is
 /// a wait condition (a union of `{kind, id, states}` objects). Anything else is given as JSON.
 fn is_wait_condition(schema: &Value) -> bool {
@@ -664,7 +614,9 @@ fn unknown_flag(cmd: &Command, spec: &CommandSpec, name: &str) -> CaptainError {
     usage(format!("unknown option {name}")).with_hint(hint)
 }
 
-fn distance(a: &str, b: &str) -> usize {
+/// Edits between two words: what a typo is measured by.
+#[must_use]
+pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut d: Vec<usize> = (0..=b.len()).collect();
@@ -686,6 +638,7 @@ fn distance(a: &str, b: &str) -> usize {
 mod tests {
     use super::*;
     use crate::commands::CommandTable;
+    use captain_protocol::Api;
 
     struct NoFiles;
     impl Files for NoFiles {

@@ -131,7 +131,8 @@ impl Runs {
                 event,
                 AgentEvent::ToolCall { .. } | AgentEvent::TurnEnded { .. }
             ) {
-                self.limit_is_over_for(&run);
+                let turn_ended = matches!(event, AgentEvent::TurnEnded { .. });
+                self.limit_is_over_for(&run, turn_ended);
             }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);

@@ -6,6 +6,7 @@ mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data, Run};
+use captain_desktop::store::picks;
 use captain_desktop::views::asks::held;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
@@ -158,6 +159,29 @@ fn a_number_typed_to_captain_answers_nothing(cx: &mut TestAppContext) {
     assert!(shows(&app, cx, "ask-a_1"));
 }
 
+/// Real Claude, 12/23: the card asked to accept a report nobody could open from there.
+#[gpui_kit::test]
+fn a_result_is_looked_at_before_it_is_accepted(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.ask_trees.clear();
+    d.loose_asks = vec![Ask {
+        id: "a_v".into(),
+        task_id: Some("t_a".into()),
+        kind: "verify_fail".into(),
+        body: "Verification of \"加重试\" partial (1/2):\n- [pass] 能编译\n- [unchecked] 页面能打开：没有网络".into(),
+        options: vec!["Accept as is".into()],
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = support::open(cx, d);
+    app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
+    let there = Route::Task {
+        id: "t_a".into(),
+        tab: TaskTab::Result,
+    };
+    assert_eq!(app.route(cx), there);
+}
+
 /// Two versions of one eval had the same card, with an internal id in front of the question
 /// (Mac mini 12/23), and the eval page could only open the whole list.
 #[gpui_kit::test]
@@ -198,4 +222,65 @@ fn a_page_points_at_the_card_of_one_version_of_an_eval(cx: &mut TestAppContext) 
     // The second card is the open one, though the first comes before it.
     assert_eq!(label(&app, cx, "ask-a_v2-body"), "用哪个端口？");
     assert!(!shows(&app, cx, "ask-a_v1-body"));
+}
+
+/// On Home a number in a sentence answered the open card, and an answer cannot be taken back
+/// (walk-through 12/23).
+#[gpui_kit::test]
+fn what_is_typed_on_home_goes_to_captain_and_answers_no_card(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    assert!(shows(&app, cx, "tray"), "opened by itself");
+    let press = |cx: &mut TestAppContext, key: &str| {
+        app.window(cx, |w, cx| w.press(key, cx));
+        wait(cx, 600);
+    };
+    press(cx, "1");
+    assert_eq!(answers(&app, cx), 0);
+    // Coming back to Home is no different.
+    app.go(cx, Route::Settings);
+    app.go(cx, Route::Home);
+    press(cx, "1");
+    assert_eq!(answers(&app, cx), 0);
+    assert_eq!(label(&app, cx, "needs-you"), "等你处理 1");
+    // Clicking the open card turns to it: its text, not its heading, which would close it.
+    app.window(cx, |w, cx| w.click("ask-a_1-body", cx));
+    press(cx, "1");
+    assert_eq!(answers(&app, cx), 1);
+}
+
+/// The open card was answered elsewhere, or the last one was answered and a new one came: the card
+/// that opens in its place is not the one the person turned to.
+#[gpui_kit::test]
+fn a_card_that_opened_by_itself_waits_to_be_turned_to(cx: &mut TestAppContext) {
+    let app = open(cx, quiet());
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app.set_data(cx, support::sample());
+    wait(cx, 600);
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 0);
+    // `]` turns to it, and does not go past it.
+    app.window(cx, |w, cx| w.press("]", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 1);
+}
+
+/// A finished eval waited for a pick and nothing said so (walk-through 12/23).
+#[gpui_kit::test]
+fn an_eval_to_pick_from_waits_with_the_others(cx: &mut TestAppContext) {
+    let mut d = quiet();
+    let row = picks::Row {
+        id: "tr_1".into(),
+        task_id: "t_a".into(),
+        state: "done".into(),
+        ended_at: None,
+    };
+    d.picks = vec![picks::ask(row)];
+    let app = open(cx, d);
+    assert_eq!(label(&app, cx, "needs-you"), "等你处理 1");
+    app.window(cx, |w, cx| w.click("ask-pick-tr_1-0", cx));
+    let to = Route::Task {
+        id: "t_a".into(),
+        tab: TaskTab::Trial,
+    };
+    assert_eq!(app.route(cx), to);
 }

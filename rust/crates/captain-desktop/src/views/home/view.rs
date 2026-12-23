@@ -8,6 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Entity, MouseButton, Subscription, Window, div};
 
 use super::shell::{self, Dock};
+use crate::app::nav;
+use crate::app::routes::Route;
 use crate::views::captain::view::CaptainPanel;
 
 /// The page for `Route::Home`.
@@ -19,7 +21,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
 pub struct Home {
     captain: Entity<CaptainPanel>,
     shell: Entity<Dock>,
-    _closed: Subscription,
+    _subs: [Subscription; 2],
 }
 
 impl Home {
@@ -29,10 +31,19 @@ impl Home {
         let closed = cx.subscribe_in(&shell, window, |this, _, _: &shell::Closed, window, cx| {
             this.captain.update(cx, |c, cx| c.focus(window, cx));
         });
+        // Home is for talking to Captain: what is typed on it goes in the box, not to the cards
+        // (walk-through 12/23: a number in a sentence answered one).
+        let came = cx.observe_in(&nav::navigator(cx), window, |this, nav, window, cx| {
+            if *nav.read(cx).current() == Route::Home {
+                this.captain.update(cx, |c, cx| c.focus(window, cx));
+            }
+        });
+        let captain = cx.new(|cx| CaptainPanel::new(window, cx));
+        captain.update(cx, |c, cx| c.focus(window, cx));
         Self {
-            captain: cx.new(|cx| CaptainPanel::new(window, cx)),
+            captain,
             shell,
-            _closed: closed,
+            _subs: [closed, came],
         }
     }
 }

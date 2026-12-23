@@ -20,6 +20,9 @@ pub enum CatchUp {
     Conflicts(String, Vec<String>),
 }
 
+/// The files in conflict, and git's output.
+type Conflict = (Vec<String>, String);
+
 impl Worktrees {
     /// A tree's branch gets what landed on the default branch since it was cut: before it lands,
     /// and when it is reopened. Only where the tree lands by fast-forward (no PR host,
@@ -36,7 +39,7 @@ impl Worktrees {
         if !has_no_origin(self, repo).await && self.local_origin_dir(repo).await.is_none() {
             return Ok(None);
         }
-        let default = self.default_ref(repo).await;
+        let default = self.local_default_ref(repo).await;
         let Some(base) = default.strip_prefix("refs/heads/") else {
             return Ok(None);
         };
@@ -54,18 +57,20 @@ impl Worktrees {
             return Ok(Some(CatchUp::Merged(base.to_owned())));
         }
         drop(aside);
-        Ok(Some(match self.merge_one(task_id, cwd, base).await? {
-            None => CatchUp::Merged(base.to_owned()),
-            Some((files, detail)) => {
-                tracing::info!(
-                    task_id,
-                    base,
-                    detail,
-                    "the default branch does not merge into a tree's branch"
-                );
-                CatchUp::Conflicts(base.to_owned(), files)
-            }
-        }))
+        Ok(Some(
+            match self.merge_one(task_id, cwd, base, &default).await? {
+                None => CatchUp::Merged(base.to_owned()),
+                Some((files, detail)) => {
+                    tracing::info!(
+                        task_id,
+                        base,
+                        detail,
+                        "the default branch does not merge into a tree's branch"
+                    );
+                    CatchUp::Conflicts(base.to_owned(), files)
+                }
+            },
+        ))
     }
 
     /// Merge every finished (done) child of `parent_id` that is not on the parent's branch yet, in
@@ -133,7 +138,7 @@ impl Worktrees {
             let failed = match stray {
                 Some(why) => Some((Vec::new(), why)),
                 None => {
-                    self.merge_one(parent_id, parent_path, &child.branch)
+                    self.merge_child(parent_id, parent_path, &child.branch)
                         .await?
                 }
             };
@@ -210,16 +215,52 @@ impl Worktrees {
         .to_vec()
     }
 
-    /// One `git merge --no-ff`; `None` when it merged, else the conflicting files and git's output
+    /// A finished subtask into its parent's branch. A subtask with its own PR may start from, or
+    /// have merged in, a default branch that holds a sibling's work squashed, while the parent's
+    /// branch has that sibling's own commits: git sees the same lines added twice and calls it a
+    /// conflict nobody has (Mac mini 12/23). With that part of the default branch merged first, only
+    /// the subtask's own change is left to compare.
+    async fn merge_child(
+        &self,
+        parent_id: &str,
+        cwd: &Path,
+        branch: &str,
+    ) -> Result<Option<Conflict>, CaptainError> {
+        let from = format!("refs/heads/{branch}");
+        let failed = self.merge_one(parent_id, cwd, branch, &from).await?;
+        if failed.is_none() {
+            return Ok(None);
+        }
+        let default = self.default_branch(cwd).await;
+        let name = default
+            .strip_prefix("refs/remotes/origin/")
+            .unwrap_or(&default);
+        // Origin's first: a person's own copy is often behind it.
+        for of in ["refs/remotes/origin/", "refs/heads/"] {
+            let base = ["merge-base", &format!("{of}{name}"), &from];
+            let base = self.raw(cwd, &base).await;
+            let sha = base.stdout.trim();
+            if base.code != 0 || self.is_ancestor(cwd, sha, "HEAD").await {
+                continue;
+            }
+            if self.merge_one(parent_id, cwd, name, sha).await?.is_some() {
+                break;
+            }
+            return self.merge_one(parent_id, cwd, branch, &from).await;
+        }
+        Ok(failed)
+    }
+
+    /// One `git merge --no-ff` of `from`, named `branch` in the message; `None` when it merged, else the conflicting files and git's output
     /// (the merge is aborted).
     async fn merge_one(
         &self,
         task_id: &str,
         cwd: &Path,
         branch: &str,
-    ) -> Result<Option<(Vec<String>, String)>, CaptainError> {
-        let from = format!("refs/heads/{branch}");
-        let aside = self.copy_aside(task_id, cwd, &from).await?;
+        from: &str,
+    ) -> Result<Option<Conflict>, CaptainError> {
+        let aside = self.copy_aside(task_id, cwd, from).await?;
         let mut args = self.ident(cwd).await;
         args.extend([
             "merge".into(),
@@ -231,7 +272,7 @@ impl Worktrees {
             "--log".into(),
             "-m".into(),
             format!("Merge {branch}"),
-            from,
+            from.to_owned(),
         ]);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let r = self.raw(cwd, &arg_refs).await;
