@@ -326,6 +326,9 @@ mod tests {
     fn a_shell_at_its_prompt_runs_nothing() {
         let mut p =
             Pty::spawn(&spec(&["/bin/sh", "-c", "set -m; read a; sleep 20; :"])).expect("spawn");
+        // On macOS a shell cannot exit before its output has been read.
+        let mut out = p.reader().expect("reader");
+        std::thread::spawn(move || io::copy(&mut out, &mut io::sink()));
         let started = std::time::Instant::now();
         assert!(!p.runs_something());
         p.write(b"go\n").expect("write");

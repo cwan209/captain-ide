@@ -14,10 +14,14 @@ pub const SHARE: f32 = 0.75;
 /// where you write to Captain (Mac mini, 12/23).
 pub const KEEP: f32 = 360.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub open: bool,
     pub height: f32,
+    /// Captain's folder, where a shell starts: a terminal left open comes back before the daemon
+    /// has said it, and started in HOME instead (Mac mini, 12/23).
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
 }
 
 impl Default for Place {
@@ -25,6 +29,7 @@ impl Default for Place {
         Self {
             open: false,
             height: DEFAULT,
+            dir: None,
         }
     }
 }
@@ -51,8 +56,8 @@ pub fn load(file: &Path) -> Place {
 }
 
 /// Best effort: a read-only home only costs the next start the size.
-pub fn save(file: &Path, place: Place) {
-    if let Ok(text) = serde_json::to_string(&place) {
+pub fn save(file: &Path, place: &Place) {
+    if let Ok(text) = serde_json::to_string(place) {
         let tmp = file.with_extension("json.tmp");
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, file);
@@ -80,9 +85,12 @@ mod tests {
         let place = Place {
             open: true,
             height: 410.0,
+            dir: Some("/w".into()),
         };
-        save(&f, place);
+        save(&f, &place);
         assert_eq!(load(&f), place);
+        std::fs::write(&f, r#"{"open":true,"height":410.0}"#).unwrap();
+        assert!(load(&f).open, "a file from before the folder was kept");
         std::fs::write(&f, "not json").unwrap();
         assert_eq!(load(&f), Place::default());
     }
