@@ -390,8 +390,18 @@ impl Render for ResultTab {
         let way = self.read.as_ref().and_then(|r| r.shipped.clone());
         let title = SharedString::from(head.text);
         let answer = self.answer(&n.display_state, cx);
+        // What did not pass is what the person has to act on: it may not wait under a long answer.
+        let wrong = checks
+            .iter()
+            .any(|c| matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)));
         let checks = checks.iter().enumerate();
         let checks = checks.map(|(i, c)| criterion(i, c, cx)).collect();
+        let checks = section(t!("完成条件", "Done when"), checks, cx);
+        let (first, checks) = if wrong {
+            (checks, None)
+        } else {
+            (None, checks)
+        };
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
         page.child(
             v_flex()
@@ -417,11 +427,12 @@ impl Render for ResultTab {
                         .children(head.by.map(|by| muted("result-by", by, cx)))
                         .children(way.map(|(text, tone)| line("result-shipped", text, tone, cx))),
                 )
+                .children(first)
                 .children(answer)
                 .when(!self.files.read(cx).is_empty(), |c| {
                     c.child(self.files.clone())
                 })
-                .children(section(t!("完成条件", "Done when"), checks, cx))
+                .children(checks)
                 .children(section(t!("子任务", "Subtasks"), subs, cx)),
         )
     }
