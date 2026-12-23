@@ -372,6 +372,35 @@ fn an_unsaved_edit_survives_the_page_being_built_again(cx: &mut TestAppContext) 
     app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
 }
 
+/// Quitting threw a half-edited page away without a question (exploratory test 12/23).
+#[gpui_kit::test]
+fn an_unsaved_edit_survives_a_restart(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let start = |cx: &mut TestAppContext| {
+        // Reads what the last run left on disk and forgets what is in memory.
+        cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
+        cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));
+        cx.run_until_parked();
+    };
+    start(cx);
+    let app = open(cx, Some(W2));
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    start(cx);
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(false)));
+    });
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    let edit = app.calls(cx).into_iter().rfind(|c| c.method == "wiki.edit");
+    let edit = edit.expect("still editing").params;
+    assert_eq!(edit["expectVersion"], json!(1));
+    assert!(edit["body"].as_str().unwrap().contains("再加一句。"));
+    // Saved: nothing comes back the next time.
+    start(cx);
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
+}
+
 #[gpui_kit::test]
 fn a_page_made_or_changed_elsewhere_shows_up_while_reading(cx: &mut TestAppContext) {
     let app = open(cx, Some(W2));

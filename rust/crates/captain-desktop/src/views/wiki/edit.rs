@@ -2,13 +2,14 @@
 //! someone else's edit (another agent, the TUI) is refused by the daemon and the text is kept.
 
 use captain_protocol::{CaptainError, ErrorCode};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::model::{Page, Shown};
 use crate::tf;
 use crate::views::Call;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub id: String,
     /// The page version the draft started from (`wiki.edit`'s `expectVersion`).

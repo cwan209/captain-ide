@@ -6,21 +6,27 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::kept::Kept;
 use super::model::{Link, Summary, Target, link_groups, superseded_banner};
 use super::view::WikiView;
 use crate::app::nav;
 use crate::app::routes::Route;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::view::{self as library, Line};
 use crate::views::library::{self as shelves, Shelf};
+use crate::{t, tf};
 
 impl WikiView {
     fn list(&self, cx: &App) -> Vec<AnyElement> {
         let open = self.shown.as_ref().map(|s| s.page.summary.id.as_str());
         if self.items.is_empty() && !self.listed {
-            return Vec::new();
+            // A page that cannot be read says so on the right.
+            let reading = self.error.is_none();
+            return reading
+                .then(|| library::note(t!("读取中…", "Loading…"), cx))
+                .into_iter()
+                .collect();
         }
         if self.items.is_empty() {
             return vec![library::note(
@@ -34,8 +40,13 @@ impl WikiView {
         }
         let rows = self.items.iter().enumerate().map(|(i, item)| {
             let p = &item.page;
+            let kind = p.kind.label();
             let line = Line {
-                kind: p.kind.label().into(),
+                kind: if Kept::has(p.name(), cx) {
+                    tf!("{kind} · 改了没保存", "{kind} · unsaved").into()
+                } else {
+                    kind.into()
+                },
                 when: shelves::when(&p.updated_at),
                 title: p.title.clone().into(),
                 sub: item.snippet.clone(),
@@ -56,7 +67,7 @@ impl WikiView {
         let error = self.error.clone().map(|e| library::note(e, cx));
         let Some(s) = &self.shown else {
             return error.unwrap_or_else(|| {
-                let hint = if self.slug.is_some() {
+                let hint = if self.slug.is_some() || !self.listed {
                     t!("读取中…", "Loading…")
                 } else {
                     t!("在左边选一页", "Pick a page on the left")
