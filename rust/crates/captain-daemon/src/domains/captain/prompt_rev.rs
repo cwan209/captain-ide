@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use captain_adapters::claude_code::role_prompt::{TaskLanguage, role_prompt};
+use captain_adapters::role_prompt::{TaskLanguage, role_prompt};
 use captain_adapters::{AgentRole, RunPolicy};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
