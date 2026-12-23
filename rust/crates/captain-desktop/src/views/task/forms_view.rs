@@ -13,8 +13,8 @@ use gpui_kit::component::input::{
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
-    Window, div,
+    AnyElement, App, Entity, FocusHandle, Focusable as _, KeyDownEvent, SharedString, Subscription,
+    TestSupportExt as _, Window, div,
 };
 
 use super::form_state::{self, FormSend, FormState, close};
@@ -357,12 +357,28 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
             n.title
         ),
     };
+    // Enter belongs to the dialog, which only closed: the row in focus looked chosen and was not
+    // (exploratory test 12/23). So the dialog has to know which row that is.
+    let spots: Rc<[FocusHandle]> = list.iter().map(|_| cx.focus_handle()).collect();
+    let free: Rc<[FocusHandle]> = list
+        .iter()
+        .zip(spots.iter())
+        .filter(|(c, _)| c.refused.is_none())
+        .map(|(_, at)| at.clone())
+        .collect();
+    let targets: Vec<String> = list.iter().map(|c| c.id.clone()).collect();
+    let choose: Rc<dyn Fn(usize, &mut Window, &mut App)> = Rc::new(move |i, window, cx| {
+        if let Some(t) = targets.get(i).and_then(|id| d.node(id)) {
+            send(vec![chosen(&d, &n, pick, t)], window, cx);
+        }
+    });
     window.open_dialog(cx, move |dialog, _, cx| {
         let rows: Vec<AnyElement> = list
             .iter()
-            .map(|c| {
-                let (d, n, send) = (d.clone(), n.clone(), Rc::clone(&send));
-                let target = c.id.clone();
+            .zip(spots.iter())
+            .enumerate()
+            .map(|(i, (c, at))| {
+                let choose = Rc::clone(&choose);
                 let text = match c.refused {
                     Some(why) => tf!("{}（{why}）", "{} ({why})", c.title),
                     None => c.title.clone(),
@@ -372,22 +388,32 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
                     .pl(gpui_kit::px(indent))
                     .child(
                         parts::secondary(SharedString::from(format!("pick-{}", c.id)), text, cx)
+                            .track_focus(at)
                             .disabled(c.refused.is_some())
                             .on_click(move |_, window, cx| {
-                                let Some(t) = d.node(&target) else {
-                                    return;
-                                };
-                                let call = chosen(&d, &n, pick, t);
                                 window.close_dialog(cx);
-                                send(vec![call], window, cx);
+                                choose(i, window, cx);
                             }),
                     )
                     .into_any_element()
             })
             .collect();
+        let (enter, spots, free) = (Rc::clone(&choose), Rc::clone(&spots), Rc::clone(&free));
         dialog
-            .title(heading.clone())
-            .child(v_flex().gap_0p5().children(rows))
+            // The × lies over the end of a full first line.
+            .title(div().pr_6().child(heading.clone()))
+            .on_ok(move |_, window, cx| {
+                if let Some(i) = spots.iter().position(|at| at.is_focused(window)) {
+                    enter(i, window, cx);
+                }
+                true
+            })
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .on_key_down(move |ev, window, cx| step(&free, ev, window, cx))
+                    .children(rows),
+            )
             .footer(
                 h_flex().justify_end().child(
                     parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
@@ -395,4 +421,20 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
                 ),
             )
     });
+}
+
+/// ↑ and ↓ go from one row to the next.
+fn step(rows: &[FocusHandle], ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let Some(at) = rows.iter().position(|r| r.is_focused(window)) else {
+        return;
+    };
+    let to = match ev.keystroke.key.as_str() {
+        "up" => at.checked_sub(1),
+        "down" => Some(at + 1),
+        _ => return,
+    };
+    cx.stop_propagation();
+    if let Some(row) = to.and_then(|i| rows.get(i)) {
+        window.focus(row, cx);
+    }
 }
