@@ -8,9 +8,11 @@ mod clickable;
 mod dialogs;
 mod element;
 mod events;
+mod files;
 mod frames;
 mod page;
 
+pub use dialogs::{Accept, Answered};
 use events::event_loop;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -78,6 +80,11 @@ pub struct Tab {
     console_seq: u64,
     /// The alert, confirm or prompt the page waits in (`session/dialogs.rs`).
     dialog: Option<dialogs::Dialog>,
+    /// The click that is on its way may have a question of the page answered with OK.
+    accept: Option<dialogs::Accept>,
+    /// The last question of the page and whether Captain said OK, since that click.
+    answered: Option<Answered>,
+    chooser: Option<files::Chooser>,
     frame: Option<Frame>,
     /// Last frame number handed out; keeps counting across screencast restarts.
     frame_seq: u64,
@@ -258,7 +265,20 @@ impl Session {
         !self.cdp.is_closed()
     }
 
+    fn uploads(&self) -> PathBuf {
+        self.profile_dir.with_file_name("uploads")
+    }
+
+    /// A new place for copies of files a page gets. Chrome reads them when the page does, so they
+    /// stay until it stops.
+    #[must_use]
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.uploads().join(new_tab_id())
+    }
+
     pub async fn stop(&self) {
+        // Left by a Chrome that ended by itself as well.
+        let _ = std::fs::remove_dir_all(self.uploads());
         let child = self.chrome.lock().await.take();
         if let Some(mut c) = child {
             // Browser.close lets Chrome flush the profile (cookies) before it goes.

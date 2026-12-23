@@ -38,6 +38,9 @@ export const BrowserKeySchema = z.enum([
   'PageDown',
 ]);
 
+/** The answer to a page's confirm or prompt: OK or Cancel. */
+export const DialogAnswerSchema = z.enum(['accept', 'cancel']);
+
 /** Who drives the tree's browser: agents (within allowHosts) or the person, who took it over. */
 export const BrowserControlSchema = z.enum(['agent', 'user']);
 
@@ -165,12 +168,39 @@ export const browserMethods = defineMethods('browser', {
   }),
 
   click: method({
-    summary: 'Click an element by its ref from the latest snapshot.',
-    params: TabParams.extend({ ref: RefSchema }),
+    summary:
+      'Click an element by its ref from the latest snapshot. A confirm or prompt that the page opens is cancelled; --dialog accept answers OK to the one this click opens (agents: on localhost pages only).',
+    params: TabParams.extend({ ref: RefSchema, dialog: DialogAnswerSchema.optional() }),
+    result: Acted.extend({
+      /** The confirm or prompt this click opened, and the answer it got. */
+      dialog: z.object({ kind: z.string(), answer: DialogAnswerSchema }).optional(),
+    }),
+    mutates: true,
+    perm: WRITE,
+    cli: {
+      positional: ['tab', 'ref'],
+      examples: ['capi browser click b_3f2a e12', 'capi browser click b_3f2a e12 --dialog accept'],
+    },
+  }),
+
+  upload: method({
+    summary:
+      "Choose files for a file field, or for the button that opens the file picker (by ref). Agents: files of the task's own folder, on localhost pages only.",
+    params: TabParams.extend({
+      ref: RefSchema,
+      /** A path in the caller's folder; the person gives full paths. */
+      files: z.array(z.string().min(1).max(4096)).min(1).max(20),
+    }),
     result: Acted,
     mutates: true,
     perm: WRITE,
-    cli: { positional: ['tab', 'ref'], examples: ['capi browser click b_3f2a e12'] },
+    cli: {
+      positional: ['tab', 'ref'],
+      examples: [
+        'capi browser upload b_3f2a e15 --files test/photo.png',
+        'capi browser upload b_3f2a e15 --files a.csv --files b.csv',
+      ],
+    },
   }),
 
   type: method({

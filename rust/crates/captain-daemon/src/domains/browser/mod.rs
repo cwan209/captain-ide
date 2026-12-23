@@ -20,11 +20,12 @@ mod params;
 pub mod session;
 mod shots;
 pub mod snapshot;
+mod uploads;
 
 use params::{
     Acted, AllowParams, ConsoleParams, EvidenceParams, FrameParams, GotoParams, InputParams,
-    OpenParams, PressParams, RefParams, ResizeParams, ShotParams, TabParams, TaskOpt, TaskReq,
-    TypeParams, tab_out,
+    OpenParams, PressParams, ResizeParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams,
+    tab_out,
 };
 
 use std::collections::HashMap;
@@ -562,7 +563,8 @@ impl Domain for Browser {
         handler!(reg, &self, "browser.list", TaskOpt, list);
         handler!(reg, &self, "browser.snapshot", TabParams, snapshot);
         handler!(reg, &self, "browser.screenshot", ShotParams, screenshot);
-        handler!(reg, &self, "browser.click", RefParams, click);
+        handler!(reg, &self, "browser.click", params::ClickParams, click);
+        handler!(reg, &self, "browser.upload", params::UploadParams, upload);
         handler!(reg, &self, "browser.type", TypeParams, type_text);
         handler!(reg, &self, "browser.press", PressParams, press);
         handler!(reg, &self, "browser.resize", ResizeParams, resize);
