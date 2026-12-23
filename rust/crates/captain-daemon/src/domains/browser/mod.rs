@@ -473,7 +473,9 @@ impl Browser {
 
     async fn tick(&self) {
         let idle = self.opts.idle.unwrap_or_else(|| {
-            let m = self.opts.config().idle_minutes.unwrap_or(10.0).max(0.5);
+            // A `Duration` panics on a number it can't hold; a year is as good as never.
+            let m = self.opts.config().idle_minutes.unwrap_or(10.0);
+            let m = m.clamp(0.5, 525_600.0);
             Duration::from_secs_f64(m * 60.0)
         });
         let mut gone = Vec::new();

@@ -121,12 +121,12 @@ impl AgentConfig {
         let raw = match std::fs::read_to_string(home.join("config.json")) {
             Ok(raw) => raw,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
-            Err(e) => return out.unreadable(format!("config.json cannot be read: {e}")),
+            Err(e) => return out.unreadable("", format!("config.json cannot be read: {e}")),
         };
         let obj = match serde_json::from_str::<Value>(&raw) {
             Ok(Value::Object(obj)) => obj,
-            Ok(_) => return out.unreadable("config.json: not a JSON object".into()),
-            Err(e) => return out.unreadable(format!("config.json is not JSON: {e}")),
+            Ok(_) => return out.unreadable(&raw, "config.json: not a JSON object".into()),
+            Err(e) => return out.unreadable(&raw, format!("config.json is not JSON: {e}")),
         };
         if let Some(v) = obj.get("agents") {
             match serde_json::from_value::<AgentsSection>(v.clone()) {
@@ -137,7 +137,7 @@ impl AgentConfig {
                     out.worker_limits = a.worker_limits.unwrap_or_default();
                 }
                 Err(e) => {
-                    out = out.unreadable(format!("config.json: ignoring \"agents\": {e}"));
+                    out = out.unreadable(&raw, format!("config.json: ignoring \"agents\": {e}"));
                 }
             }
         }
@@ -152,7 +152,12 @@ impl AgentConfig {
         out
     }
 
-    fn unreadable(mut self, error: String) -> Self {
+    /// Skills and MCP servers are on unless the person says no, so a file that names one of the two
+    /// most likely turned it off: until it is mended, agents go without (exploratory 12/23). Not
+    /// so for everyone else, whose agents need both.
+    fn unreadable(mut self, raw: &str, error: String) -> Self {
+        self.load_user_settings &= !raw.contains("\"loadUserSettings\"");
+        self.user_mcp &= !raw.contains("\"userMcp\"");
         self.mode = AgentMode::AcceptEdits;
         self.worker_limits = WorkerLimits::Sandbox;
         self.errors.push(error);
@@ -599,6 +604,23 @@ mod tests {
         assert_eq!(p.claude_ai_connectors, Some(false));
         assert_eq!(p.allowed_tools.unwrap(), ["Bash"]);
         assert_eq!(p.gate_user_mcp, None);
+    }
+
+    #[test]
+    fn a_broken_file_does_not_hand_agents_the_mcp_servers_it_kept_from_them() {
+        let home = tempfile::tempdir().unwrap();
+        let read = |config: &str| {
+            std::fs::write(home.path().join("config.json"), config).unwrap();
+            let cfg = AgentConfig::load(home.path());
+            assert_eq!(cfg.errors.len(), 1, "{config}");
+            (cfg.load_user_settings, cfg.user_mcp)
+        };
+        assert_eq!(read(r#"{"agents":{"userMcp":false},}"#), (true, false));
+        assert_eq!(
+            read(r#"{"agents":{"loadUserSettings":false,"workerLimits":"no"}}"#),
+            (false, true)
+        );
+        assert_eq!(read(r#"{"git":{},}"#), (true, true));
     }
 
     #[test]
