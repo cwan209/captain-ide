@@ -5,8 +5,9 @@
 //! person's comments are sent: agents' replies and a plan check's findings are for the person to
 //! read.
 //!
-//! Pending batches live in memory: a daemon restart drops at most one batch, which still shows in
-//! the tree's open threads and is listed again when the plan is sent back.
+//! Pending batches live in memory. `comments-heard.json` says which comments were dealt with, so the
+//! next daemon sends what this one did not get to: a comment on work under way was never told to
+//! its agent when Captain restarted within the batch window (exploratory C15, 12/23).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,7 +16,8 @@ use std::time::Duration;
 use captain_adapters::Origin;
 use captain_core::domains::comments::ThreadIdParams;
 use captain_core::{
-    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, TaskPhase,
+    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, RunState,
+    TaskPhase,
 };
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
@@ -25,12 +27,16 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::code_comments;
+use crate::domains::heard::{Heard, since};
 use crate::events::Committed;
 use crate::run_control::short_id;
-use crate::runtime::Runtime;
+use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
 
 const DEFAULT_BATCH_MS: u64 = 8000;
+const RESUME_POLL: Duration = Duration::from_millis(250);
+/// A minute: an agent that is not up by then may never be.
+const RESUME_POLLS: u32 = 240;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
@@ -53,11 +59,13 @@ impl Target {
 
 /// One thing the person said: a new thread or a reply in one.
 #[derive(Debug, Clone)]
-struct Item {
+pub(super) struct Item {
     task_id: String,
     thread_id: String,
     body: String,
     is_reply: bool,
+    /// Its event.
+    seq: u64,
 }
 
 #[derive(Debug)]
@@ -82,6 +90,7 @@ pub struct CommentRouting {
     store: Arc<Store>,
     asks: Arc<Asks>,
     batch: Duration,
+    heard: Heard,
     state: Mutex<State>,
 }
 
@@ -92,8 +101,10 @@ impl CommentRouting {
             .config
             .test_ms("CAPTAIN_TEST_COMMENT_BATCH_MS")
             .unwrap_or(DEFAULT_BATCH_MS);
+        let heard = Heard::named(&rt.config.home, "comments-heard.json");
         Arc::new(Self {
             rt,
+            heard,
             store,
             asks,
             batch: Duration::from_millis(ms),
@@ -134,7 +145,11 @@ impl CommentRouting {
             .collect();
         let mut st = self.lock();
         if let Some(batch) = st.pending.get_mut(key) {
-            batch.items.retain(|it| !drop.contains(&it.thread_id));
+            let (gone, kept) = std::mem::take(&mut batch.items)
+                .into_iter()
+                .partition(|it| drop.contains(&it.thread_id));
+            batch.items = kept;
+            self.dealt_with(&gone);
             if batch.items.is_empty() {
                 st.pending.remove(key);
             }
@@ -211,6 +226,7 @@ impl CommentRouting {
                     thread_id,
                     body,
                     is_reply: kind == "comment.replied",
+                    seq: e.seq,
                 })
             })
             .collect()
@@ -220,10 +236,10 @@ impl CommentRouting {
         let target = match self.target_of(&item) {
             Ok(Some(t)) => t,
             // In the brief of the task's next agent.
-            Ok(None) => return,
+            Ok(None) => return self.dealt_with(&[item]),
             Err(err) => {
                 tracing::warn!(thread = item.thread_id, error = %err, "could not route a comment");
-                return;
+                return self.dealt_with(&[item]);
             }
         };
         let key = target.key();
@@ -244,6 +260,62 @@ impl CommentRouting {
             tokio::time::sleep(wait).await;
             me.send(&key, Some(generation)).await;
         });
+    }
+
+    /// Not while the daemon stops: it is refused its store and agents, and the next one tries again.
+    fn dealt_with(&self, items: &[Item]) {
+        if !self.rt.shutdown.is_cancelled() {
+            for it in items {
+                self.heard.saved(it.seq);
+            }
+        }
+    }
+
+    /// The person's comments that the last daemon did not get to.
+    pub(super) fn unheard(&self) -> Result<Vec<Item>, CaptainError> {
+        let head = self.store.query(Core::last_seq)?;
+        let items = match self.heard.before {
+            Some(mark) => Self::collect(&since(&self.store, mark, "task")?),
+            // The first start with this mark: nobody knows what became of older ones.
+            None => Vec::new(),
+        };
+        for it in &items {
+            self.heard.begin(it.seq);
+        }
+        self.heard.saved(u64::try_from(head).unwrap_or(0));
+        Ok(items)
+    }
+
+    async fn catch_up(self: Arc<Self>, items: Vec<Item>) {
+        let mut phase = self.rt.watch_phase();
+        let _ = phase.wait_for(|p| *p != Phase::Starting).await;
+        // The agents these are for start one after another. One that still waits is nobody's agent
+        // yet, and its comment would go to Captain.
+        for _ in 0..RESUME_POLLS {
+            let waiting = self.store.query(|c| {
+                let runs = c.runs_active()?;
+                Ok(runs
+                    .iter()
+                    .any(|r| r.run.state == RunState::Queued && r.run.resumed_from.is_some()))
+            });
+            if !waiting.unwrap_or(false) || self.rt.shutdown.is_cancelled() {
+                break;
+            }
+            tokio::time::sleep(RESUME_POLL).await;
+        }
+        for it in items {
+            // Closed, or an agent had it and answered before its last daemon could note that.
+            let waits = self.store.query(|c| c.comment_get(&it.thread_id));
+            let waits = waits.ok().flatten().is_some_and(|t| {
+                t.state == CommentThreadState::Open
+                    && t.comments.last().is_some_and(|c| c.author == "user")
+            });
+            if waits {
+                self.enqueue(it);
+            } else {
+                self.dealt_with(&[it]);
+            }
+        }
     }
 
     fn target_of(&self, item: &Item) -> Result<Option<Target>, CaptainError> {
@@ -306,15 +378,16 @@ impl CommentRouting {
             })
         }) {
             Ok(Some(t)) => t,
-            Ok(None) => return,
+            Ok(None) => return self.dealt_with(&batch.items),
             Err(err) => {
                 tracing::warn!(to = key, error = %err, "could not build plan comments");
-                return;
+                return self.dealt_with(&batch.items);
             }
         };
         let words: Vec<&str> = batch.items.iter().map(|it| it.body.as_str()).collect();
         self.deliver(&batch.target, key, &text, &words.join("\n"))
             .await;
+        self.dealt_with(&batch.items);
     }
 
     async fn deliver(&self, target: &Target, key: &str, text: &str, words: &str) {
@@ -417,9 +490,13 @@ impl Domain for CommentRouting {
         // A channel keeps the person's comments in order: the listener runs under the store lock
         // and may not read it, the worker reads it once the lock is free.
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<Item>>();
+        let listener = Arc::clone(&self);
         let sub = self.rt.bus.on(move |b: &Committed| {
             let items = Self::collect(b);
             if !items.is_empty() {
+                for it in &items {
+                    listener.heard.begin(it.seq);
+                }
                 let _ = tx.send(items);
             }
         });
@@ -435,6 +512,11 @@ impl Domain for CommentRouting {
         st.sub = Some(sub);
         st.worker = Some(worker);
         drop(st);
+        match self.unheard() {
+            Ok(items) if items.is_empty() => {}
+            Ok(items) => drop(tokio::spawn(Arc::clone(&self).catch_up(items))),
+            Err(e) => tracing::warn!(error = %e, "could not look for comments nobody was told"),
+        }
         Box::pin(async { Ok(()) })
     }
 

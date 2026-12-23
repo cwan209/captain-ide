@@ -22,6 +22,7 @@ use super::worktrees::{Locks, Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::heard::Heard;
 use crate::domains::subscriptions::pr_links::record_pr;
 use crate::domains::subscriptions::service::Observed;
 use crate::domains::verify::in_flight::InFlightFile;
@@ -95,7 +96,7 @@ pub struct ShipTrees {
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
     /// (`unfinished.rs`).
     saved: InFlightFile,
-    heard: heard::Heard,
+    heard: Heard,
     /// News of PRs nobody has dealt with yet (`news.rs`).
     news: InFlightFile<serde_json::Value>,
     waits: offline::Waits,
@@ -125,7 +126,7 @@ impl ShipTrees {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
-        let heard = heard::Heard::new(&rt.config.home);
+        let heard = Heard::named(&rt.config.home, "done-heard.json");
         let news = InFlightFile::named(&rt.config.home, "pr-news.json");
         Arc::new(Self {
             rt,
