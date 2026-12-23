@@ -450,10 +450,10 @@ impl ShipTrees {
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
-        self.on_retry(batch);
         let done = finished(batch);
+        let answers = retry::answered(batch);
         let news = news::news_in(&batch.0);
-        if done.is_empty() && news.is_empty() {
+        if done.is_empty() && news.is_empty() && answers.is_empty() {
             return;
         }
         let seq = batch.0.last().map_or(0, |e| e.seq);
@@ -468,7 +468,18 @@ impl ShipTrees {
                     me.begun(id);
                 }
             }
-            me.heard.saved(seq);
+            let again = me.to_retry(&answers);
+            for id in &again {
+                me.begun(id);
+            }
+            // A stopping daemon can't read the answers: the next one looks for them.
+            if answers.is_empty() || !me.rt.shutdown.is_cancelled() {
+                me.heard.saved(seq);
+            }
+            for id in again {
+                let me = Arc::clone(&me);
+                tokio::spawn(async move { me.retry(&id).await });
+            }
             me.act_on_news(news);
             for id in done {
                 if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {

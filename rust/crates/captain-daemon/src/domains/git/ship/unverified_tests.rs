@@ -30,7 +30,9 @@ impl Setup {
         self.st
             .command_as("user", |c, ctx| c.ask_answer(ctx, &p))
             .unwrap();
-        self.ship.retry(&id).await;
+        for task in self.ship.to_retry(&[id]) {
+            self.ship.retry(&task).await;
+        }
     }
 }
 
