@@ -102,7 +102,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const { w, task, run } = await restarted(100, '100');
       const up = await live(w, task);
       expect(up.sessionRef).not.toBe(run.sessionRef);
-      expect(await freshCards(w)).toHaveLength(1);
+      expect(await freshCards(w)).toEqual([]);
       const brief = w
         .agentLog()
         .filter((e) => e.t === 'input')
@@ -110,6 +110,27 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         .at(-1);
       const path = /conversation is in (\S+\.jsonl)/.exec(brief ?? '')?.[1] ?? '';
       expect(readFileSync(path, 'utf8')).toContain(run.sessionRef);
+    });
+
+    test('several whose conversation is gone: one card names them all', async () => {
+      const w = await world({ agents: { worker: 'answer' }, env: { FAKE_AGENT_CLAUDE_LOG: '1' } });
+      const titles = ['First', 'Second', 'Third'];
+      for (const t of titles) {
+        const { task } = await w.capJson<{ task: Task }>`task new ${t}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      }
+      await w.daemon.stop();
+      rmSync(join(w.env['HOME'] ?? '', '.claude', 'projects'), { recursive: true });
+      await w.daemon.start();
+      for (let i = 0; i < 100; i++) {
+        if ((await runs(w)).filter((r) => r.state === 'idle').length === 3) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const cards = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+      expect(cards).toHaveLength(1);
+      expect(cards[0]?.body).toContain('3 agents could not resume their sessions');
+      for (const t of titles) expect(cards[0]?.body).toContain(`"${t}"`);
     });
   },
 );
