@@ -1,6 +1,7 @@
 //! The 报告 tab as a GPUI entity: reads `task.report` for the task shown and draws it. A report
 //! reads agents' session logs, so it is not read on every event: at most every [`EVERY`] while
-//! the task's state moves, the last change of a burst always read in the end. While an agent works
+//! the task's state moves, the last change of a burst always read in the end, and only from a draw
+//! ([`ReportTab::catch_up`]): a report left behind reads nothing until it is back. While an agent works
 //! and the page is on screen it is also read every [`LIVE`]: a wait for the person is no event.
 
 use std::rc::Rc;
@@ -53,7 +54,8 @@ pub struct ReportTab {
     last: Option<Instant>,
     /// A read is out, or one is waiting for [`EVERY`] to pass.
     busy: bool,
-    due: bool,
+    /// The task's state moved since the last read began.
+    stale: bool,
     /// The timer for the next [`LIVE`] read, while one runs.
     ticking: Option<Task<()>>,
     /// What the person unfolded; reset when the page shows another task.
@@ -96,7 +98,7 @@ impl ReportTab {
             report: None,
             last: None,
             busy: false,
-            due: false,
+            stale: false,
             ticking: None,
             open: Open::default(),
             mode: Mode::default(),
@@ -119,7 +121,7 @@ impl ReportTab {
         self.open = Open::default();
         (self.hot, self.tip, self.goal) = (None, None, None);
         self.last = None;
-        self.due = false;
+        self.stale = false;
         self.read(cx);
     }
 
@@ -183,10 +185,16 @@ impl ReportTab {
         }
     }
 
-    /// The task's state moved.
+    /// The task's state moved: the next draw reads it.
     pub fn changed(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            self.due = true;
+        self.stale = true;
+        cx.notify();
+    }
+
+    /// Reads what moved. Called from the draw only: the task page and the frame keep reports nobody
+    /// looks at, and eight of them reading along cost the daemon a tenth of a core (12/23).
+    fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if !self.stale || self.busy {
             return;
         }
         let wait = self
@@ -201,7 +209,8 @@ impl ReportTab {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |t, cx| {
                 t.busy = false;
-                t.read(cx);
+                t.last = None;
+                cx.notify();
             });
         })
         .detach();
@@ -227,6 +236,7 @@ impl ReportTab {
             return;
         };
         self.busy = true;
+        self.stale = false;
         self.last = Some(Instant::now());
         let call = self.store.read(cx).call(
             "task.report",
@@ -258,9 +268,6 @@ impl ReportTab {
                 });
                 // Its rows may be others now.
                 (t.hot, t.tip) = (None, None);
-                if std::mem::take(&mut t.due) {
-                    t.changed(cx);
-                }
                 cx.notify();
             });
         })
@@ -447,6 +454,7 @@ impl ReportTab {
 
 impl Render for ReportTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.catch_up(cx);
         let note = |t: String| {
             div()
                 .p_4()
