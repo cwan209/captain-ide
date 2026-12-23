@@ -108,6 +108,23 @@ export function failedTests(log: string): string[] {
   return [...log.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].flatMap((m) => m[1] ?? []);
 }
 
+/** The tests a killed `cargo test` was still running: it names each one that takes over a minute. */
+export function hangingTests(log: string): string[] {
+  const slow = [...log.matchAll(/^test (\S+) has been running for over 60 seconds$/gm)];
+  return slow.flatMap((m) => m[1] ?? []).filter((name) => !log.includes(`\ntest ${name} ... `));
+}
+
+/** `pid` and everything it started, from `ps -axo pid=,ppid=`: killing cargo leaves its test alive. */
+export function processTree(ps: string, pid: number): number[] {
+  const rows = ps.split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (const parent of tree)
+    tree.push(
+      ...rows.flatMap(([child, of]) => (of === parent && child !== undefined ? child : [])),
+    );
+  return tree;
+}
+
 /**
  * The environment without what would point a test at the caller's world: git hooks export GIT_DIR
  * (see rust/scripts/clean-git-env.sh), and a Captain agent's shell carries CAPTAIN_HOME.
