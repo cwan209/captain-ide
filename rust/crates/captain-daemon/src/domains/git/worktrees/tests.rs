@@ -246,7 +246,7 @@ async fn require_repo_names_the_fix() {
         on_removed: None,
         integration: None,
     });
-    let r = wt.repos().await;
+    let r = wt.repos().await.unwrap();
     assert!(!r.workspace_is_repo);
     assert_eq!(r.repos, ["acme/api", "app"]);
     // Every name listed is one `--repo` takes.

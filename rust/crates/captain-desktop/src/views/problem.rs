@@ -133,6 +133,12 @@ fn with_place(m: &str) -> Option<String> {
             "the folder {p} is missing; it may have been moved or deleted, and it works again once it is back"
         ));
     }
+    if let Some((_, p)) = m.split_once("Captain may not read ") {
+        return Some(tf!(
+            "系统不让 Captain 读 {p}，请在系统设置 > 隐私与安全性 > 文件与文件夹里允许，然后重启后台",
+            "Captain may not read {p}: allow it in System Settings > Privacy & Security > Files and Folders, then restart the daemon"
+        ));
+    }
     if let Some(p) = before(" is not a git repository") {
         let p = p.strip_prefix("workspace ").unwrap_or(p);
         return Some(tf!("{p} 不是 git 仓库", "{p} is not a git repository"));

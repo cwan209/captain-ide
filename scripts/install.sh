@@ -241,6 +241,15 @@ captain_install() {
       || die "this build is older than your data in $home (schema v$has, it knows up to v$knows): it could not start. Install a newer one (nothing was changed)"
   fi
 
+  # Asked now: refused at the end, the install would already have switched capi and Captain.app over.
+  # A build from before this question (--from) does not know it.
+  if [ "$launchd" = 1 ] || [ "$os" = linux ]; then
+    no=$(CAPTAIN_HOME="$home" "$1/bin/capi" daemon check 2>&1) || case "$no" in
+      *'which daemon command?'*) ;;
+      *) die "not installed: $no" ;;
+    esac
+  fi
+
   dest="$home/daemon/$hash"
   mkdir -p "$home/daemon"
   # Reinstalling the build that is live: swap the directory, never delete it under the daemon.
