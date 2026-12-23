@@ -315,3 +315,17 @@ fn an_agent_that_could_not_go_on_says_why() {
         "刚才没能让 agent 接着做：the repository /r 不是 git 仓库。\n解决后再点「接着做」。\n同一棵任务树里也停着：\"B\"。"
     );
 }
+
+#[test]
+fn a_merge_left_unfinished_in_the_tasks_folder_is_told_in_the_persons_language() {
+    let state = "/w/t_1 is in the middle of a merge with conflicts in: a.rs, b.rs. Solve them and finish it (do not commit the conflict markers), or give it up with `git -C /w/t_1 merge --abort`, which drops what you solved so far";
+    let body = format!(
+        "Captain could not merge the finished subtasks of \"Shop\" into its branch: {state}. It tries again when another subtask finishes and before the task is verified."
+    );
+    let said = standing(&body).unwrap();
+    assert_eq!(said.next, Next::Verify);
+    assert_eq!(
+        said.text,
+        "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：/w/t_1\n有冲突的文件：\n- a.rs\n- b.rs\n先把它做完，不要把冲突标记提交进去。不想要了就运行 `git -C /w/t_1 merge --abort`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Captain 会先合并再验收。"
+    );
+}
