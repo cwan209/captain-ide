@@ -2,6 +2,8 @@
 //! Adapters only translate; the daemon's supervisor owns processes.
 
 pub mod claude_code;
+pub mod marks;
+pub mod role_prompt;
 pub mod text;
 pub mod types;
 

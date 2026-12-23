@@ -1,10 +1,11 @@
 // Test helpers outside #[test] fns are not covered by clippy.toml's allow-*-in-tests.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Replays what the frozen TS core did (recorded by `scripts/core-parity/record.ts`) against the
-//! Rust core and compares every result, error and event, and every table at the end. Ids and
-//! clocks are deterministic on both sides, so the two must agree exactly, apart from the few
-//! normalisations in `same`.
+//! Replays recorded commands against the core and compares every result, error and event, and every
+//! table at the end. The recordings in `parity/` come from the TS core this one replaced (removed
+//! 12/23): they can't be recorded again, so a deliberate change of behaviour edits them by hand. Ids
+//! and clocks are deterministic, so the two must agree exactly, apart from the few normalisations in
+//! `same`.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -339,10 +340,7 @@ fn rust_core_matches_ts_core() {
         .filter(|p| p.file_name().is_some_and(|n| n != "migrations.json"))
         .collect();
     files.sort();
-    assert!(
-        files.len() >= 8,
-        "parity goldens missing: run node scripts/core-parity/record.ts"
-    );
+    assert!(files.len() >= 8, "parity goldens missing from tests/parity");
     let mut report = String::new();
     let mut total = 0;
     for f in &files {

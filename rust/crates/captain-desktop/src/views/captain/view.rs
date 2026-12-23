@@ -228,7 +228,7 @@ impl CaptainPanel {
             links: Links::default(),
             _subs: subs,
         };
-        this.fill(&draft::load(Writing::Chat, cx), window, cx);
+        this.fill(&draft::load(Writing::Chat, cx).text, window, cx);
         this.sync_pane(cx);
         this.sync_chat(cx);
         // ⌘J or a new task on another page built this one.

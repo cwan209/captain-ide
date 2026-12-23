@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_adapters::Origin;
-use captain_adapters::claude_code::approval::OUTSIDE_SANDBOX_MARK;
+use captain_adapters::marks::OUTSIDE_SANDBOX;
 use captain_core::domains::asks::{
     AnswerParams, DecideParams, Decision, DismissParams, RouteParams, Scope,
 };
@@ -264,7 +264,7 @@ impl Asks {
         if p.scope == Some(Scope::Task)
             && !(p.decision == Decision::Allow
                 && ask.task_id.is_some()
-                && ask.body.starts_with(OUTSIDE_SANDBOX_MARK))
+                && ask.body.starts_with(OUTSIDE_SANDBOX))
         {
             return Err(CaptainError::new(
                 ErrorCode::Validation,

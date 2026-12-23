@@ -11,6 +11,7 @@ use crate::ui::tone::Tone;
 /// `✓ PASS 4/4` on a faint wash of its tone.
 pub fn pill(text: String, tone: Tone, cx: &App) -> AnyElement {
     div()
+        .max_w_full()
         .px_2()
         .py_0p5()
         .rounded_md()

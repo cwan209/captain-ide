@@ -131,11 +131,11 @@ async fn a_finished_trees_pr_is_the_persons_and_shows_on_the_main_task() {
 async fn a_push_that_failed_is_listed_while_its_card_is_open() {
     let h = H::new().await;
     let task = create(&h.store, json!({"title": "Docs"}));
-    let card = |text: &str| {
+    let card = |how: &str, text: &str| {
         let p = captain_core::CreateAskParams {
             reason: None,
             options: Vec::new(),
-            body: format!("Task {} \"Docs\" passed verification. {text}", task.id),
+            body: format!("Task {} \"Docs\"{how}{text}", task.id),
             task_id: Some(task.id.clone()),
             run_id: None,
             kind: Some(captain_core::AskKind::Event),
@@ -146,9 +146,19 @@ async fn a_push_that_failed_is_listed_while_its_card_is_open() {
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))
             .unwrap();
     };
-    card("Could not push captain/t_1 to origin: remote: denied");
-    card("Pushed captain/t_1, but gh could not open a PR: not logged in");
-    card("There is no PR host, so Captain merges finished work into main itself, but");
+    let passed = " passed verification. ";
+    card(
+        crate::domains::git::ship::UNVERIFIED_MARK,
+        "Could not push captain/t_1 to origin: remote: denied",
+    );
+    card(
+        passed,
+        "Pushed captain/t_1, but gh could not open a PR: not logged in",
+    );
+    card(
+        passed,
+        "There is no PR host, so Captain merges finished work into main itself, but",
+    );
     let mut got: Vec<(String, String)> = prs(&h, &task.id).await["failed"]
         .as_array()
         .unwrap()

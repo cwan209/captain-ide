@@ -96,7 +96,7 @@ impl CaptainPanel {
         let text = self.input.read(cx).value();
         let with_images = self.tray.read(cx).message(&text);
         let whole = self.quote.read(cx).message(&with_images);
-        self.draft.keep(whole, cx);
+        self.draft.keep(whole.into(), cx);
     }
 
     /// The input box's message, whole, into Captain's terminal as the person's own words.

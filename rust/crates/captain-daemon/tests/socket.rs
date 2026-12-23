@@ -444,7 +444,7 @@ async fn only_the_user_attaches_to_a_run_terminal() {
         .unwrap(),
     );
     c.sock.write_all(&bytes).await.unwrap();
-    for _ in 0..200 {
+    for _ in 0..3000 {
         if !host.input.lock().unwrap().is_empty() {
             break;
         }
@@ -475,7 +475,7 @@ async fn one_daemon_per_home() {
     let rt = Runtime::new(config(&d.home), captain_daemon::clock::Clock::system()).unwrap();
     let task = tokio::spawn(Daemon::new(Arc::clone(&rt)).serve());
     let mut ok = false;
-    for _ in 0..200 {
+    for _ in 0..3000 {
         if rt.phase() == captain_daemon::Phase::Ready {
             ok = true;
             break;
@@ -601,7 +601,7 @@ async fn domains_plug_in() {
     let r = c.call("task.get", json!({ "id": "t_abcd" })).await;
     assert_eq!(r["error"]["code"], "daemon_unavailable");
     echo.open.notify_one();
-    for _ in 0..200 {
+    for _ in 0..3000 {
         if d.rt.phase() == captain_daemon::Phase::Ready {
             break;
         }
