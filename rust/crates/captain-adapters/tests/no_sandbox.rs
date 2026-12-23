@@ -2,7 +2,7 @@
 //! and Captain's own secrets still stay closed to its file tools.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use captain_adapters::{Adapter, ClaudeCode, LaunchPlan, SpawnSpec};
+use captain_adapters::{Adapter, ClaudeCode, Confine, LaunchPlan, SpawnSpec};
 use serde_json::{Value, json};
 
 fn worker_spec() -> SpawnSpec {
@@ -43,7 +43,7 @@ fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
     assert_eq!(limited["sandbox"]["enabled"], true);
     assert_eq!(bash_hooks(&limited), 1);
 
-    spec.policy.no_sandbox = Some(true);
+    spec.policy.confine = Some(Confine::Nothing);
     let plan = ClaudeCode::new().plan(&spec).unwrap();
     let free = settings(&plan);
     assert_eq!(free["sandbox"], json!({ "enabled": false }));
@@ -78,4 +78,46 @@ fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
         plan.env.get("SSH_AUTH_SOCK").map(String::as_str),
         Some("/tmp/agent.sock")
     );
+}
+
+#[test]
+fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
+    let dir = std::env::temp_dir().join(format!("captain-no-sandbox-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".docker")).unwrap();
+    let user = dir.display().to_string();
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::Personal);
+    spec.sandbox.as_mut().unwrap().user_home.clone_from(&user);
+    let s = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    let sb = &s["sandbox"];
+    assert_eq!(sb["enabled"], true);
+    assert_eq!(sb["enableWeakerNetworkIsolation"], true);
+    assert_eq!(sb["filesystem"]["allowWrite"], json!(["/"]));
+    assert_eq!(sb["network"]["allowedDomains"], json!(["*"]));
+    let has = |list: &Value, f: &str| {
+        let path = json!(format!("{user}/{f}"));
+        list.as_array().unwrap().contains(&path)
+    };
+    let closed = &sb["filesystem"]["denyWrite"];
+    for f in [".zshrc", ".ssh", ".claude", ".npmrc", ".docker/config.json"] {
+        assert!(has(closed, f), "{f}");
+    }
+    // Its folder does not exist, and would be closed whole.
+    assert!(!has(closed, ".cargo/credentials.toml"));
+    for f in [".ssh", ".aws"] {
+        assert!(has(&sb["filesystem"]["denyRead"], f), "{f}");
+    }
+    let deny = s["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!(format!("Read(/{user}/.ssh/id_*)"))));
+    // The sandbox does not hold the file tools. Not a rule: no yes could lift it for Bash.
+    assert!(!deny.contains(&json!(format!("Edit(/{user}/.zshrc)"))));
+    let hooks = s["hooks"]["PreToolUse"].as_array().unwrap();
+    assert!(hooks.iter().any(|h| {
+        let c = h["hooks"][0]["command"].as_str().unwrap();
+        c.contains("--keep-out") && c.contains(&format!("'{user}/.zshrc'"))
+    }));
+    assert_eq!(s["permissions"]["denyInsteadOfPrompting"], true);
+    // A step that must touch them asks the person.
+    assert_eq!(bash_hooks(&s), 1);
 }

@@ -118,7 +118,12 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         }
         if args.get(1).is_some_and(|a| a == "--keep-out") {
             let at = |i: usize| args.get(i).map_or("", String::as_str);
-            if let Some(out) = super::hook_keep_out::output(&payload, at(2), at(3)) {
+            if let Some(out) = super::hook_keep_out::output(
+                &payload,
+                at(2),
+                at(3),
+                args.get(4..).unwrap_or_default(),
+            ) {
                 let _ = ctx.out.write_all(out.as_bytes());
             }
             return Ok(0);

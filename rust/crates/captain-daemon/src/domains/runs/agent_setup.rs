@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_adapters::{AutoApprove, PermissionMode, RunPolicy};
+use captain_adapters::{AutoApprove, Confine, PermissionMode, RunPolicy};
 use captain_core::RunRole;
 use regex::Regex;
 use serde::Deserialize;
@@ -42,8 +42,12 @@ struct AgentsSection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkerLimits {
-    /// Claude's auto mode alone (Luke 12/23). Only with `permissionMode: auto`.
+    /// Claude's auto mode, and a sandbox that closes only the person's own settings, their keys and
+    /// Captain's files: auto mode let a worker change `~/.zshrc` without asking (Mac mini 12/23).
+    /// Like `auto`, only with `permissionMode: auto`.
     #[default]
+    Personal,
+    /// Claude's auto mode alone.
     Auto,
     /// Also Captain's sandbox and its list of refused commands, as before 12/23.
     Sandbox,
@@ -154,12 +158,18 @@ impl AgentConfig {
         self
     }
 
-    /// Whether auto mode alone judges what a worker with `policy` runs. Without auto mode nothing
-    /// would, so the sandbox stays.
+    /// What is left of the sandbox for a worker with `policy`; `None`: all of it. Without auto mode
+    /// nothing would judge its commands, so it keeps all of it.
     #[must_use]
-    pub fn frees_worker(&self, policy: &RunPolicy) -> bool {
-        self.worker_limits == WorkerLimits::Auto
-            && policy.permission_mode == Some(PermissionMode::Auto)
+    pub fn worker_confine(&self, policy: &RunPolicy) -> Option<Confine> {
+        if policy.permission_mode != Some(PermissionMode::Auto) {
+            return None;
+        }
+        match self.worker_limits {
+            WorkerLimits::Personal => Some(Confine::Personal),
+            WorkerLimits::Auto => Some(Confine::Nothing),
+            WorkerLimits::Sandbox => None,
+        }
     }
 
     fn checked(&mut self, m: McpSection) -> Option<McpSection> {
@@ -584,15 +594,15 @@ mod tests {
     }
 
     #[test]
-    fn workers_are_free_by_default_and_never_without_auto_mode() {
+    fn workers_keep_the_whole_sandbox_only_when_asked_or_without_auto_mode() {
         let home = tempfile::tempdir().unwrap();
-        let free = |config: Option<&str>| {
+        let confine = |config: Option<&str>| {
             if let Some(c) = config {
                 std::fs::write(home.path().join("config.json"), c).unwrap();
             }
             let cfg = AgentConfig::load(home.path());
             let p = RunPolicy::default();
-            cfg.frees_worker(&apply(
+            cfg.worker_confine(&apply(
                 p,
                 &cfg,
                 home.path(),
@@ -602,15 +612,18 @@ mod tests {
                 false,
             ))
         };
-        assert!(free(None));
-        assert!(free(Some(r#"{"agents":{"workerLimits":"auto"}}"#)));
+        assert_eq!(confine(None), Some(Confine::Personal));
+        assert_eq!(
+            confine(Some(r#"{"agents":{"workerLimits":"auto"}}"#)),
+            Some(Confine::Nothing)
+        );
         for kept in [
             r#"{"agents":{"workerLimits":"sandbox"}}"#,
             r#"{"agents":{"permissionMode":"acceptEdits"}}"#,
             r#"{"agents":{"workerLimits":"none"}}"#,
             r#"{"agents":{"workerLimits":"auto"},}"#,
         ] {
-            assert!(!free(Some(kept)), "{kept}");
+            assert_eq!(confine(Some(kept)), None, "{kept}");
         }
     }
 }

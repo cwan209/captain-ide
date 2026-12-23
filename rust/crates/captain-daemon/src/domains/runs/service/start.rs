@@ -103,7 +103,7 @@ impl Runs {
             read_only_dirs: None,
             allow_local_binding: None,
             ssh_agent_socket: ssh,
-            off: None,
+            confine: None,
         })
     }
 
@@ -362,11 +362,11 @@ impl Runs {
             spec.policy = with_follow_up_rules(spec.policy);
         } else if req.role == RunRole::Worker
             && req.trial.is_none()
-            && agent_config.frees_worker(&spec.policy)
+            && let Some(confine) = agent_config.worker_confine(&spec.policy)
         {
-            spec.policy = without_worker_limits(spec.policy);
+            spec.policy = without_worker_limits(spec.policy, confine);
         }
-        if spec.policy.no_sandbox == Some(true) && spec.sandbox.is_some() {
+        if spec.policy.confine.is_some() && spec.sandbox.is_some() {
             lock(&self.st).asks_only_here.insert(id.clone());
         }
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.

@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::role_prompt::{role_prompt, task_language, without_sandbox};
+use super::role_prompt::{role_prompt, task_language, with_less_sandbox};
+use super::sandbox::personal_files;
 use super::settings::{McpHook, Writes, build_settings};
 use crate::types::{
-    AgentRole, AutoApprove, LaunchKind, LaunchPlan, PermissionMode, PlanError, Precondition,
-    SetupFile, SpawnSpec,
+    AgentRole, AutoApprove, Confine, LaunchKind, LaunchPlan, PermissionMode, PlanError,
+    Precondition, SetupFile, SpawnSpec,
 };
 
 /// Variables copied from the daemon's environment. Everything else is dropped: a daemon started
@@ -148,10 +149,9 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
             task_language(&spec.brief),
             p.reply_language,
         );
-        let prompt = if p.no_sandbox == Some(true) {
-            without_sandbox(&prompt)
-        } else {
-            prompt
+        let prompt = match p.confine {
+            Some(c) => with_less_sandbox(&prompt, c),
+            None => prompt,
         };
         let full = match &p.append_prompt {
             Some(extra) => format!("{prompt}\n\n{extra}"),
@@ -263,10 +263,14 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         if p.local_binding == Some(true) {
             s.allow_local_binding = Some(true);
         }
-        s.off = p.no_sandbox;
+        s.confine = p.confine;
         s
     });
 
+    let ask = match &sandbox {
+        Some(s) if s.confine == Some(Confine::Personal) => personal_files(s),
+        _ => Vec::new(),
+    };
     let own: Vec<String> = mcp_servers.keys().cloned().collect();
     let settings = build_settings(
         &spec.cap_path,
@@ -281,6 +285,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
             (None, Some(s)) => Writes::KeepOut {
                 captain_home: &s.captain_home,
                 own: &spec.cwd,
+                ask: &ask,
             },
             (None, None) => Writes::Unchecked,
         },

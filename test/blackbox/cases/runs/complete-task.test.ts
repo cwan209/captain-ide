@@ -32,18 +32,16 @@ describe.skipIf(!realDaemonAvailable())('runs: fake agent completes a task', () 
     const log = w.agentLog();
     const start = log.find((e) => e.t === 'start' && e['runId'] === run.id);
     expect(start).toBeDefined();
-    // Bash runs without asking (Luke 12/16: deny list, not allow list); force pushes and skipping
-    // hooks are refused.
+    // No blanket yes for Bash, which would switch auto mode's check off (Luke 12/23: auto mode checks
+    // workers, not a list of ours); only the rules about how work lands stay refused.
     const args = (start?.['args'] ?? []) as string[];
     const allowAt = args.indexOf('--allowedTools');
     const denyAt = args.indexOf('--disallowedTools');
-    expect(args.slice(allowAt + 1)).toContain('Bash');
-    for (const rule of [
-      'Bash(*--no-verify*)',
-      'Bash(git push *--force*)',
-      'Bash(git push *:**)',
-      'Bash(gh pr merge*)',
-    ]) {
+    expect(allowAt).toBeGreaterThan(-1);
+    expect(denyAt).toBeGreaterThan(-1);
+    expect(args).not.toContain('Bash');
+    expect(args).not.toContain('Bash(*--no-verify*)');
+    for (const rule of ['Bash(git push * main)', 'Bash(git push *:**)', 'Bash(gh pr merge*)']) {
       expect(args.indexOf(rule)).toBeGreaterThan(denyAt);
     }
     // A trailing `:*` is Claude Code's old prefix form: such a rule never matches what it says (#147).

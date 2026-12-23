@@ -109,7 +109,7 @@ impl Jail {
                 read_only_dirs: None,
                 allow_local_binding: None,
                 ssh_agent_socket: None,
-                off: None,
+                confine: None,
             };
             seatbelt_profile(&spec, &canonical(&p.cwd), &p.tmp_dirs)
         });

@@ -105,10 +105,9 @@ pub struct RunPolicy {
     pub sandbox_escape: Option<bool>,
     /// `Some(false)`: a sandboxed Bash command still needs an allow rule (a leader's lock).
     pub sandbox_auto_allow: Option<bool>,
-    /// `Some(true)`: no Bash sandbox, Claude's auto mode alone judges a command. Captain's own
-    /// secrets stay closed to the file tools.
+    /// Less than the full sandbox, for a worker that Claude's auto mode judges. `None`: all of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub no_sandbox: Option<bool>,
+    pub confine: Option<Confine>,
     /// The cwd and its git directory are read-only (a leader).
     pub read_only_cwd: Option<bool>,
     /// Sandboxed commands may listen on localhost ports (workers, verifiers).
@@ -136,6 +135,16 @@ pub struct RunPolicy {
     pub max_turns: Option<u32>,
 }
 
+/// What is left of a worker's sandbox. In both, Captain's own secrets stay closed to the file tools.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confine {
+    /// Any file and any host, but for the person's own settings, their keys and Captain's files.
+    Personal,
+    /// Nothing: no sandbox.
+    Nothing,
+}
+
 /// What the agent sandbox must allow and deny (§22.2).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,10 +167,9 @@ pub struct SandboxSpec {
     pub read_only_dirs: Option<Vec<String>>,
     pub allow_local_binding: Option<bool>,
     pub ssh_agent_socket: Option<String>,
-    /// `Some(true)`: Bash is not confined ([`RunPolicy::no_sandbox`]); only the permission rules
-    /// that keep file tools off Captain's secrets are written.
+    /// [`RunPolicy::confine`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub off: Option<bool>,
+    pub confine: Option<Confine>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
