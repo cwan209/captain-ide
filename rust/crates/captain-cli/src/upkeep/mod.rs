@@ -154,7 +154,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
                 home: l.home.clone(),
                 logs_dir: logs,
                 // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
-                path: launchd::daemon_path(&ctx.env),
+                path: launchd::path_keeping(&ctx.env, &before),
                 extra_env: launchd::plist_extra_env(&ctx.env, &before),
             });
             launchd::write_plist(&plist, &content).map_err(|e| {

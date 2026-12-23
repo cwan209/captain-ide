@@ -44,8 +44,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
             program
         };
         return Some(tf!(
-            "没找到 {program}：先装 {what}；装过的话重启 Captain 后台，在终端跑 capi doctor 能查",
-            "{program} was not found: install {what}; if it is installed, restart the Captain daemon (`capi doctor` checks)"
+            "没找到 {program}：先装 {what}；装过的话，在能用 {program} 的终端里跑 capi daemon install",
+            "{program} was not found: install {what}; if it is installed, run `capi daemon install` in a terminal where {program} works"
         ));
     }
     match e.code() {
