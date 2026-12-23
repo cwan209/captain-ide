@@ -296,11 +296,9 @@ impl PrStrip {
             h_flex()
                 .gap_3()
                 .min_w_0()
-                .children(
-                    (!r.place.is_empty())
-                        .then(|| words(&(r.place.clone(), Tone::Muted), cx).flex_shrink(3.)),
-                )
-                .children(r.facts.iter().map(|f| words(f, cx)))
+                .children((!r.place.is_empty()).then(|| words(&(r.place.clone(), Tone::Muted), cx)))
+                // How the PR stands stays whole; where it is gives way (a small window or large text).
+                .children(r.facts.iter().map(|f| words(f, cx).flex_none()))
         });
         let note = r.note.as_ref().map(|(text, tone)| {
             div()

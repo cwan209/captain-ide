@@ -7,13 +7,15 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ElementId, IntoElement, Pixels, RenderOnce, TimedTransformation, Transformation, Window,
-    px, size, svg,
+    px, rems, size, svg,
 };
 
 use super::motion;
 use super::tone::Tone;
 
 const TICK: Duration = Duration::from_millis(350);
+/// 14 px at normal text size.
+const WIDE: f32 = 0.875;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {
@@ -113,13 +115,13 @@ impl Ring {
     }
 }
 
-/// One mark, 14 px wide unless told otherwise. `id` is one mark's own: a tick bounces once when
+/// One mark, as wide as a 14 px letter is at normal text size unless told otherwise, growing with the text. `id` is one mark's own: a tick bounces once when
 /// the mark with this id becomes done on screen, not each time a page opens.
 #[derive(Debug, IntoElement)]
 pub struct StatusRing {
     id: ElementId,
     ring: Ring,
-    size: Pixels,
+    size: Option<Pixels>,
 }
 
 impl StatusRing {
@@ -127,26 +129,34 @@ impl StatusRing {
         Self {
             id: id.into(),
             ring,
-            size: px(14.),
+            size: None,
         }
     }
 
-    /// Rounded to an even number of pixels: GPUI keeps a picture of every size it ever drew, and
-    /// a zoom goes through hundreds.
+    /// This wide whatever the text size.
     #[must_use]
     pub fn size(mut self, size: Pixels) -> Self {
-        self.size = px((f32::from(size) / 2.).round().max(1.) * 2.);
+        self.size = Some(size);
         self
     }
+}
+
+/// Rounded to an even number of pixels: GPUI keeps a picture of every size it ever drew, and a
+/// zoom goes through hundreds.
+fn even(size: Pixels) -> Pixels {
+    px((f32::from(size) / 2.).round().max(1.) * 2.)
 }
 
 impl RenderOnce for StatusRing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let done = self.ring == Ring::Done;
         let new = motion::once(self.id, done, TICK, window, cx);
+        let size_now = self
+            .size
+            .unwrap_or_else(|| rems(WIDE).to_pixels(window.rem_size()));
         svg()
             .flex_none()
-            .size(self.size)
+            .size(even(size_now))
             .data(self.ring.shape())
             .text_color(self.ring.tone().hsla(cx))
             .when(done && new < 1., |s| {

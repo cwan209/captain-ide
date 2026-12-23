@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, px};
+use gpui_kit::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, px, rems};
 
 use super::cards::muted;
 use super::page::TrialPage;
@@ -60,7 +60,7 @@ impl TrialPage {
                 };
                 parts::row(SharedString::from(format!("eval-leaf-{}", n.id)), false, cx)
                     .py_2()
-                    .child(h_flex().flex_none().w(px(18.0)).child(StatusMark::new(
+                    .child(h_flex().flex_none().w(rems(1.125)).child(StatusMark::new(
                         SharedString::from(format!("eval-leaf-mark-{}", n.id)),
                         status,
                     )))

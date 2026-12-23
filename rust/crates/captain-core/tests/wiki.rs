@@ -303,6 +303,8 @@ fn the_persons_answer_to_a_question_becomes_a_decision() {
         "Postgres or SQLite for the cache? · SQLite: one less service"
     );
     assert!(shown.page.body.contains("SQLite: one less service"));
+    // The question's lines stay lines: a single line break in Markdown would join them.
+    assert!((shown.page.body).contains("for the cache?  \nDetails follow.\n\n**回答**"));
     // Read by people: no run or ask ids.
     assert!(shown.page.body.starts_with("**问题**"));
     assert!(!shown.page.body.contains("a_") && !shown.page.body.contains("run:"));
