@@ -8,8 +8,8 @@
 // A PR's check tested the main of its last push. On 12/23 PRs that were green alone broke main
 // together four times, the last time with a check that was five minutes old: its age says nothing,
 // only whether main moved. The re-test takes about 4 minutes on GitHub
-// (.github/workflows/retest.yml). It covers clippy and the Rust tests on Linux: not macOS, not the
-// desktop app's UI tests and not the black-box suite.
+// (.github/workflows/retest.yml). It covers clippy, the Rust tests and the desktop app's UI tests, on
+// Linux: not macOS and not the black-box suite.
 //
 // Main moves every few minutes, so a re-test takes along the PRs that other re-tests are about to
 // land, and waits for those. If anything else landed meanwhile, it starts again.

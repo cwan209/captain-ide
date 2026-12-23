@@ -7,6 +7,10 @@ name: desktop
 # Mac shows (Metal screenshots against tests/screens/macos/, the app in a real window, macOS code) runs
 # on the Mac mini: scripts/mac/check.ts, reported on the PR as the commit status `mac-mini`.
 #
+# The crates it is built on count as well: without `--cfg captain_desktop_linux`, the `rust` job does not
+# compile the part of the app that calls them. A re-test (retest.yml) runs the UI job on several PRs
+# merged into main: desktop PRs that were green alone broke main together twice by 12/23.
+#
 # On main it runs only to keep the built dependencies in the cache. A PR reads the caches of its own
 # branch and of main, never another PR's: while main had none, three of four runs on 12/23 compiled GPUI
 # from nothing, 8 minutes instead of 4.
@@ -14,6 +18,9 @@ on:
   pull_request:
     paths:
       - 'rust/crates/captain-desktop/**'
+      - 'rust/crates/captain-client/**'
+      - 'rust/crates/captain-mux/**'
+      - 'rust/crates/captain-protocol/**'
       - 'rust/Cargo.lock'
       - 'rust/rust-toolchain.toml'
       - 'rust/deny.toml'
@@ -31,6 +38,11 @@ on:
     - cron: '41 */6 * * *'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      retest:
+        description: PRs' head commits; only `ui` runs, on all of them merged into main (retest.yml)
+        required: false
+        type: string
 
 concurrency:
   # A new push to a PR cancels its older run. On main a push must never cancel a release's call.
@@ -40,6 +52,7 @@ concurrency:
 jobs:
   licenses:
     # Zed's app crates are GPL; nothing GPL may enter the build (rust/deny.toml).
+    if: ${{ !inputs.retest }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,9 +70,24 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.retest && '0' || '1' }}
+      - id: retest
+        if: inputs.retest
+        env:
+          RETEST: ${{ inputs.retest }}
+        working-directory: .
+        run: |
+          # shellcheck disable=SC2086 # one word per head
+          .github/scripts/merge-heads.sh $RETEST
+          if ! grep -qE '^rust/(crates/captain-(desktop|client|mux|protocol)/|Cargo\.|rust-toolchain)' "$RUNNER_TEMP/changed-files"; then
+            echo "nothing here can break the app"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       # It takes under a minute. On 12/23 it hung three times for as long as it was let,
       # and running the job again helped: each command gets 100 s, then the next try starts.
-      - timeout-minutes: 7
+      - if: steps.retest.outputs.skip != 'true'
+        timeout-minutes: 7
         run: |
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/80-retry
           packages='libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev
@@ -72,11 +100,17 @@ jobs:
             echo "::warning::apt-get failed or hung (try $try)"
           done
           exit 1
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - if: steps.retest.outputs.skip != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - if: steps.retest.outputs.skip != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
           shared-key: desktop-linux
-      - run: cargo clippy -p captain-desktop --all-targets --features driver --locked -- -D warnings
+          # A re-test runs on main's ref: code nobody merged must not fill main's cache.
+          save-if: ${{ !inputs.retest }}
+      - if: steps.retest.outputs.skip != 'true'
+        run: cargo clippy -p captain-desktop --all-targets --features driver --locked -- -D warnings
       # Without `driver`, so without the two screenshot harnesses: their baselines are the Mac's.
-      - run: cargo test -p captain-desktop --locked
+      - if: steps.retest.outputs.skip != 'true'
+        run: cargo test -p captain-desktop --locked
