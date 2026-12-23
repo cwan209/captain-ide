@@ -368,7 +368,8 @@ impl RunsDomain {
         } else {
             self.runs.send_or_resume(id, text, origin).await?
         };
-        if request {
+        // Without words nobody asked for anything: the agent only goes on.
+        if request && !words.is_empty() {
             self.runs.note_request(&run_id, words);
         }
         // Dogfood #302/#343: noted on the task, and a check of the task stops.

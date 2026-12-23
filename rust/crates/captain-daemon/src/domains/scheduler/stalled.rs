@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskNodes;
 use captain_core::domains::trials::{TrialFull, TrialListParams};
 use captain_core::{
@@ -37,14 +38,29 @@ pub(super) enum Why {
     NotPicked { trial: String, passed: bool },
     /// It may start, there is room, and nobody started it.
     NotStarted,
-    /// Its agent ended and left it unfinished.
-    Ended,
+    /// Its agent, this run, ended and left it unfinished.
+    Ended(String),
     /// Its agent sits at its prompt, and so does everyone else in the tree.
     Quiet(String),
     /// Its agent waits for something only a person can give, and no card says so.
     Waiting(String),
     /// All that is left under it are drafts nobody approved, by their titles.
     OnlyDrafts(Vec<String>),
+}
+
+/// The newest agent that did the task's work itself, in no eval.
+pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    let runs = c
+        .run_list(&RunListParams {
+            task_id: Some(task.to_owned()),
+            limit: Some(200),
+            ..RunListParams::default()
+        })?
+        .items;
+    Ok(runs
+        .into_iter()
+        .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
+        .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -301,9 +317,8 @@ impl<'a> Look<'a> {
         let Some(full) = of(TrialState::Running).or_else(|| of(TrialState::Done)) else {
             return Ok(None);
         };
-        let since = self
-            .last_worker(task)?
-            .is_some_and(|r| r.created_at > full.trial.created_at);
+        let since =
+            last_worker(self.c, task)?.is_some_and(|r| r.created_at > full.trial.created_at);
         Ok((full.trial.state == TrialState::Running || !since).then(|| full.clone()))
     }
 
@@ -327,7 +342,7 @@ impl<'a> Look<'a> {
         if self.out.startable.contains(&t.id) {
             return Ok(self.out.room.then_some((Why::NotStarted, false)));
         }
-        let Some(last) = self.last_worker(&t.id)? else {
+        let Some(last) = last_worker(self.c, &t.id)? else {
             let trials = self.c.trial_list(&TrialListParams {
                 task_id: Some(t.id.clone()),
                 ..TrialListParams::default()
@@ -371,7 +386,7 @@ impl<'a> Look<'a> {
                 return Ok(None);
             }
         }
-        Ok(Some((Why::Ended, false)))
+        Ok(Some((Why::Ended(last.id), false)))
     }
 
     fn tree_is_quiet(&self, n: &TaskNode) -> bool {
@@ -379,21 +394,6 @@ impl<'a> Look<'a> {
             let id = &t.task.id;
             !self.at_work_on(id) && !self.cards.contains_key(id) && !self.out.startable.contains(id)
         })
-    }
-
-    fn last_worker(&self, task: &str) -> Result<Option<Run>, CaptainError> {
-        let runs = self
-            .c
-            .run_list(&captain_core::domains::runs::RunListParams {
-                task_id: Some(task.to_owned()),
-                limit: Some(200),
-                ..Default::default()
-            })?
-            .items;
-        Ok(runs
-            .into_iter()
-            .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
-            .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
     }
 
     fn intents(&self, task: &str) -> Result<Vec<(String, String, String)>, CaptainError> {
@@ -446,7 +446,7 @@ impl<'a> Look<'a> {
                 at.clone_from(s);
             }
         };
-        let last = self.last_worker(&n.task.id)?;
+        let last = last_worker(self.c, &n.task.id)?;
         for r in self.runs_of(&n.task.id).iter().chain(last.iter()) {
             see(Some(&r.created_at));
             see(r.ended_at.as_ref());

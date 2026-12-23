@@ -143,6 +143,13 @@ fn a_database_that_cannot_be_written_is_said_in_plain_words() {
         of("database is locked"),
         "别的程序正占着 Captain 的数据库；关掉它再试"
     );
+    for m in [
+        "spawn node: Resource temporarily unavailable (os error 35)",
+        "spawn claude: Too many open files (os error 24)",
+        "git worktree prune failed (127): Too many open files (os error 24)",
+    ] {
+        assert_eq!(of(m), "这台电脑上开着的程序太多，起不了新的；关掉一些再试");
+    }
 }
 
 #[test]

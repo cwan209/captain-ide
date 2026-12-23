@@ -11,6 +11,8 @@ const NOT_CHECKED: &str = "it waits for its check, but no check is running.";
 const NOT_HANDED_OVER: &str = "every subtask is finished, but the task itself was not checked.";
 const NOT_ADOPTED: &str = "a version was picked from its trial, but the task was not finished.";
 const NOT_STARTED: &str = "it is ready to start, but no agent has started on it.";
+/// The answer the daemon takes to let such an agent go on (`scheduler/go_on.rs`).
+pub const GO_ON: &str = "Go on";
 const ENDED: &str = "its agent ended without handing it over.";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
 const WAITING: &str = "its agent waits for something in its terminal.";
@@ -209,10 +211,10 @@ fn still(rest: &str) -> Option<Said> {
         (text, start)
     } else if why.starts_with(ENDED) {
         let text = t!(
-            "agent 退出了，没说做没做完。看看做到哪一步了，没做完就点「重试」。",
-            "The agent ended without saying whether it is done. See how far it got; if it is not done, click “Try again”."
+            "agent 退出了，没说做没做完。看看做到哪一步了，没做完就点「接着做」。",
+            "The agent ended without saying whether it is done. See how far it got; if it is not done, click “Go on”."
         );
-        (text, start)
+        (text, Next::Resume)
     } else if why.starts_with(QUIET) {
         let text = t!(
             "agent 停下来了，没说做没做完，之后也没人管。告诉它怎么接着做。",
