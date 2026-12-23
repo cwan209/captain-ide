@@ -44,7 +44,14 @@ pub(in crate::views::plan) fn tree() -> PlanData {
 fn approve_and_send_back() {
     let d = tree();
     let root = &d.nodes[0];
-    let c = approve(root);
+    let mut c = approve(&d, root);
+    // It names whole ids, as the daemon gives them.
+    let whole = c
+        .call
+        .params
+        .to_string()
+        .replace("t_000", &format!("t_{}", "0".repeat(31)));
+    c.call.params = serde_json::from_str(&whole).unwrap_or_default();
     valid(&c);
     assert_eq!(c.call.params["expectVersion"], 3);
     let own = ask("请审核");
@@ -98,7 +105,7 @@ fn comments_replies_and_resolving() {
 #[test]
 fn approve_refusal_names_each_node() {
     let d = tree();
-    let c = approve(&d.nodes[0]);
+    let c = approve(&d, &d.nodes[0]);
     let mut e = CaptainError::new(ErrorCode::Validation, "plan has problems");
     e.body.data = Some(json!({"problems": [
         {"problem": "no_brief", "message": "\"后端\" has no brief"},

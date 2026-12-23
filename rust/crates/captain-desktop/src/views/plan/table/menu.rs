@@ -260,7 +260,7 @@ impl TaskTable {
             "model-opus" => Ok(set(n, Setting::Model, Some("opus")).into()),
             "model-default" => Ok(set(n, Setting::Model, None).into()),
             "check" => Ok(check(self.split_of(n)).into()),
-            "approve" => Ok(approve(n).into()),
+            "approve" => Ok(approve(d, n).into()),
             "pick" => pick(n).map(Into::into).ok_or_else(String::new),
             _ => return,
         };
