@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -67,6 +68,29 @@ pub struct TaskConfig {
     pub setup: SetupConfig,
     /// One line per problem, for the daemon log.
     pub errors: Vec<String>,
+    /// The file as a whole says nothing: it is not JSON, or cannot be read.
+    unreadable: bool,
+}
+
+impl TaskConfig {
+    /// Fails when the person set `section` and it cannot be used. Its defaults are the looser ones
+    /// (open a PR, run no tests), so work that leaves the machine or counts as checked waits for
+    /// the file instead: one misspelled key next to `"pullRequest": "off"` opened a PR (12/23).
+    pub fn usable(&self, section: &str) -> Result<(), CaptainError> {
+        let named = format!("ignoring \"{section}\"");
+        let why = self
+            .errors
+            .iter()
+            .find(|e| self.unreadable || e.contains(&named));
+        why.map_or(Ok(()), |e| {
+            let e = e.replace(&format!("{named}: "), &format!("\"{section}\" is wrong, "));
+            Err(CaptainError::new(
+                ErrorCode::Validation,
+                format!("your settings can't be used: {e}"),
+            )
+            .with_hint("correct the file in Captain's folder, then try again"))
+        })
+    }
 }
 
 fn section<T: DeserializeOwned + Default>(
@@ -88,16 +112,24 @@ fn section<T: DeserializeOwned + Default>(
 #[must_use]
 pub fn load(home: &Path) -> TaskConfig {
     let mut out = TaskConfig::default();
-    let Ok(raw) = std::fs::read_to_string(home.join("config.json")) else {
-        return out;
+    let raw = match std::fs::read_to_string(home.join("config.json")) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+        Err(e) => {
+            out.unreadable = true;
+            out.errors.push(format!("config.json cannot be read: {e}"));
+            return out;
+        }
     };
     let obj = match serde_json::from_str::<Value>(&raw) {
         Ok(Value::Object(o)) => o,
         Ok(_) => {
+            out.unreadable = true;
             out.errors.push("config.json: not a JSON object".into());
             return out;
         }
         Err(e) => {
+            out.unreadable = true;
             out.errors.push(format!("config.json is not JSON: {e}"));
             return out;
         }
@@ -125,6 +157,17 @@ pub fn load(home: &Path) -> TaskConfig {
     }
     out.errors = errors;
     out
+}
+
+/// What has to pass in `repo` before work counts as checked. Read at each use, so a changed
+/// config.json applies without a restart.
+pub fn checks_of(
+    cfg: &crate::config::DaemonConfig,
+    repo: &Path,
+) -> Result<Vec<String>, CaptainError> {
+    let own = load(&cfg.home);
+    own.usable("verify")?;
+    Ok(verify_commands_for(&own.verify, &workspace(cfg), repo))
 }
 
 /// The verify commands for one repository: its own list, else the workspace's.
@@ -176,6 +219,32 @@ pub fn workspace(cfg: &crate::config::DaemonConfig) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_section_that_cannot_be_used_is_not_taken_for_the_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let load = |raw: &str| {
+            std::fs::write(d.path().join("config.json"), raw).unwrap();
+            super::load(d.path())
+        };
+        let c = load(r#"{"git": {"pullRequest": "off", "integraton": "tree"}}"#);
+        let why = c.usable("git").unwrap_err().body.message;
+        assert!(why.contains("integraton"), "{why}");
+        assert!(c.usable("verify").is_ok());
+        assert!(
+            load(r#"{"verify": {"commands": "x"}}"#)
+                .usable("verify")
+                .is_err()
+        );
+        assert!(
+            load(r#"{"git": {"pullRequest": "off"},}"#)
+                .usable("git")
+                .is_err()
+        );
+        assert!(load("{}").usable("git").is_ok());
+        std::fs::remove_file(d.path().join("config.json")).unwrap();
+        assert!(super::load(d.path()).usable("git").is_ok());
+    }
 
     #[test]
     fn bad_section_is_dropped_alone() {
