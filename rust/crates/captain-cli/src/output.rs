@@ -35,7 +35,11 @@ pub fn print_error(out: &mut dyn Write, err: &mut dyn Write, e: &CaptainError, a
     if let Some(h) = &e.body.hint {
         let _ = writeln!(text, "  hint: {h}");
     }
-    for i in issues_of(e.body.data.as_ref()) {
+    for (said, i) in issues_of(e.body.data.as_ref()) {
+        // The message itself says the first problem already.
+        if e.body.message.ends_with(&said) {
+            continue;
+        }
         let _ = writeln!(text, "  - {i}");
     }
     let _ = err.write_all(clean(&text).as_bytes());
@@ -105,6 +109,9 @@ pub fn check_fields(cmd: &Command, fields: &[String]) -> Result<Option<String>, 
 /// (#194).
 #[must_use]
 pub fn next_step(method: &str, result: &Value) -> Option<String> {
+    if method == "task.create" {
+        return started_by_hand(result.get("task")?);
+    }
     if method != "ask.create" {
         return None;
     }
@@ -115,6 +122,16 @@ pub fn next_step(method: &str, result: &Value) -> Option<String> {
          do not poll `capi ask list`.\n",
         short_id(id)
     ))
+}
+
+/// The scheduler leaves a top-level task that was created approved to the person: without this, one
+/// made with `capi task new` sat in the list and nothing said why.
+fn started_by_hand(task: &Value) -> Option<String> {
+    let is = |k: &str, v: &str| task.get(k).and_then(Value::as_str) == Some(v);
+    (task.get("parentId").is_some_and(Value::is_null) && is("phase", "approved")).then(|| {
+        let id = short_id(task.get("id").and_then(Value::as_str).unwrap_or_default());
+        format!("next: it waits for you; start an agent on it with `capi run start {id}`\n")
+    })
 }
 
 /// `t_<32 hex>` → `t_<last 8 hex>`, the form people see; anything else unchanged.
@@ -139,7 +156,8 @@ pub fn exit_code_for_result(result: &Value) -> i32 {
     }
 }
 
-fn issues_of(data: Option<&Value>) -> Vec<String> {
+/// Each problem's text, and the same after the param it is about.
+fn issues_of(data: Option<&Value>) -> Vec<(String, String)> {
     let Some(issues) = data.and_then(|d| d.get("issues")).and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -151,11 +169,12 @@ fn issues_of(data: Option<&Value>) -> Vec<String> {
                 .get("message")
                 .map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_owned))
                 .unwrap_or_default();
-            if path.is_empty() {
-                message
+            let whole = if path.is_empty() {
+                message.clone()
             } else {
                 format!("{path}: {message}")
-            }
+            };
+            (message, whole)
         })
         .collect()
 }

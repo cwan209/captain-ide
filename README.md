@@ -29,8 +29,13 @@ less install.sh && sh install.sh --workspace ~/repos
 ```
 
 The installer checks the release signature, then puts everything under `~/.captain`,
-`~/.local/bin/capi` and, on macOS, `~/Applications/Captain.app` (no sudo, no Node). Open
-Captain.app; it starts the daemon if it isn't running. Upgrade later with `capi upgrade`.
+`~/.local/bin/capi` and, on macOS, `~/Applications/Captain.app` (no sudo, no Node). `--workspace` is
+the folder your repositories are in, or one repository; it must exist. Open Captain.app; it starts the
+daemon if it isn't running. Upgrade later with `capi upgrade`.
+
+On Linux there is no app, and nothing starts the daemon for you: keep
+`CAPTAIN_WORKSPACE=~/repos capi daemon run` running in a terminal (or under systemd). `capi doctor`
+says what is still missing.
 
 Since v0.3.0 the macOS release includes Captain.app. On v0.2.0 (CLI and daemon only), run
 `capi self-update` to get it; that is what `capi upgrade` was called then.
@@ -113,6 +118,8 @@ Right-click almost anything (tasks, tree boxes, cards) for its menu.
 `capi help` lists every command, and `--json` makes the output easy for scripts and agents. A few:
 
 ```sh
+capi task new "Add dark mode" --repo shop
+capi run start <id>                 # an agent starts on it
 capi task list
 capi ask list                       # what needs you
 capi task report <id>               # time, tokens and cost

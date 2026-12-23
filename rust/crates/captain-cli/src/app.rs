@@ -8,9 +8,10 @@ use captain_client::{CallOptions, ClientOptions, Connection, Env};
 use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde_json::Value;
 
-use crate::args::{Files, GlobalOpts, extract_globals, parse_params, usage, validate_params};
+use crate::args::{Files, GlobalOpts, extract_globals, parse_params, usage};
 use crate::commands::{Command, CommandTable};
 use crate::help::{LocalCommandInfo, command_help, help_index, help_text, schema_of, starts_with};
+use crate::invalid::{did_you_mean, validate_params};
 use crate::local::LOCAL_COMMANDS;
 use crate::meta::TEST_ONLY_METHODS;
 use crate::output::{
@@ -240,8 +241,12 @@ fn help(
     {
         return unknown_command(ctx, table, globals, words);
     }
+    // One command: the same page as `--help`, which has its options.
+    let one = table.matches(words).filter(|h| h.rest.is_empty());
     if globals.json {
         print_result(ctx.out, &help_index(table, &local), true, None);
+    } else if let Some(hit) = one {
+        let _ = writeln!(ctx.out, "{}", command_help(hit.command)?);
     } else {
         let _ = writeln!(ctx.out, "{}", help_text(table, &local, words));
     }
@@ -265,7 +270,7 @@ fn unknown_command(
         .take(2)
         .map(String::as_str)
         .collect();
-    let hint = if near.is_empty() {
+    let list = if near.is_empty() {
         "run `capi help` for the list of commands".to_owned()
     } else {
         format!(
@@ -277,7 +282,17 @@ fn unknown_command(
                 .join(", ")
         )
     };
-    Err(usage(format!("unknown command: capi {}", shown.join(" "))).with_hint(hint))
+    let what = match shown.as_slice() {
+        [] if words[0].starts_with('-') => format!("unknown option {}", words[0]),
+        [_] if !near.is_empty() => format!("which {} command?", words[0]),
+        _ => format!("unknown command: capi {}", shown.join(" ")),
+    };
+    let local: Vec<&[&str]> = LOCAL_COMMANDS.iter().map(|l| l.path).collect();
+    let hint = did_you_mean(table, &local, words).map_or_else(
+        || list.clone(),
+        |c| format!("did you mean `capi {c}`? {list}"),
+    );
+    Err(usage(what).with_hint(hint))
 }
 
 pub fn connect(env: &Env) -> Result<Connection, CaptainError> {
@@ -369,6 +384,7 @@ fn call_method(
             .write_all(b"dry run: nothing was changed; repeat without --dry-run to do it\n");
     }
     if !globals.dry_run
+        && (cmd.method != "task.create" || !globals.json)
         && let Some(next) = next_step(&cmd.method, &result)
     {
         let _ = ctx.err.write_all(next.as_bytes());
