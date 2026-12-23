@@ -59,8 +59,9 @@ pub fn post(env: Env, note: Note, end: impl FnOnce(Result<(), String>) + 'static
     use crate::ui::launch;
 
     /// macOS takes the notification from a process that is still there; a click in that time comes
-    /// to this process too.
-    const STAYS: Duration = Duration::from_secs(5);
+    /// to this process too. Longer than a banner is on screen (about 5 s), so that a click on it
+    /// does not meet a process that is just ending.
+    const STAYS: Duration = Duration::from_secs(8);
     /// The first time ever macOS asks the person. Less than the daemon waits.
     const ANSWERED_WITHIN: Duration = Duration::from_secs(45);
 
@@ -72,10 +73,12 @@ pub fn post(env: Env, note: Note, end: impl FnOnce(Result<(), String>) + 'static
     }
     let app = gpui_kit::application().with_windowing(WindowingRequest::Headless);
     // The person opens the app meanwhile: macOS brings this process forward instead.
-    let home = env.clone();
-    app.on_reopen(move |cx| open_app(&home, cx));
+    let opening = Opening::default();
+    let (home, reopened) = (env.clone(), opening.clone());
+    app.on_reopen(move |cx| reopened.open_app(&home, cx));
     app.run(move |cx| {
-        cx.on_system_notification_response(move |_, cx| open_app(&env, cx));
+        let clicked = opening.clone();
+        cx.on_system_notification_response(move |_, cx| clicked.open_app(&env, cx));
         let answer = permission::ask();
         cx.spawn(async move |cx| {
             let allowed = cx
@@ -97,16 +100,48 @@ pub fn post(env: Env, note: Note, end: impl FnOnce(Result<(), String>) + 'static
             });
             end(Ok(()));
             cx.background_executor().timer(STAYS).await;
-            cx.update(|cx| cx.quit());
+            if !opening.has_begun() {
+                cx.update(|cx| cx.quit());
+            }
         })
         .detach();
     });
 }
 
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
-fn open_app(env: &Env, cx: &gpui_kit::App) {
-    let _ = crate::store::start::reopen_after_quit(env);
-    cx.quit();
+/// A click opens the app once, though macOS tells of it twice: it hands over the click and then brings
+/// this process to the front. A process that is gone by then gets the person the alert "The
+/// application Captain is not open anymore" (seen 12/24), so this one ends a little later.
+#[cfg(any(target_os = "macos", captain_desktop_linux, test))]
+#[derive(Debug, Clone, Default)]
+struct Opening(std::rc::Rc<std::cell::Cell<bool>>);
+
+#[cfg(any(target_os = "macos", captain_desktop_linux, test))]
+impl Opening {
+    /// True for the first caller only.
+    fn begin(&self) -> bool {
+        !self.0.replace(true)
+    }
+
+    fn has_begun(&self) -> bool {
+        self.0.get()
+    }
+
+    #[cfg(any(target_os = "macos", captain_desktop_linux))]
+    fn open_app(&self, env: &Env, cx: &gpui_kit::App) {
+        /// macOS needed 40 ms to come back to this process.
+        const LINGERS: std::time::Duration = std::time::Duration::from_secs(1);
+
+        if !self.begin() {
+            return;
+        }
+        // It waits for this process to end.
+        let _ = crate::store::start::reopen_after_quit(env);
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(LINGERS).await;
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+    }
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -118,6 +153,19 @@ pub fn is_bundled() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_that_macos_tells_of_twice_opens_the_app_once() {
+        let click = Opening::default();
+        let reopen = click.clone();
+        assert!(!reopen.has_begun());
+        assert!(click.begin());
+        assert!(!reopen.begin());
+        assert!(
+            reopen.has_begun(),
+            "the end of its stay must not cut the click short"
+        );
+    }
 
     #[test]
     fn the_program_is_written_where_the_daemon_looks() {
