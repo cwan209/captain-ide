@@ -152,8 +152,15 @@ impl ScopeLookup for Store {
     }
     fn run_that_asked(&self, ask_ref: &str) -> Result<Option<String>, CaptainError> {
         let ask = self.query(|c| c.ask_get(ask_ref))?.ask;
-        let run = ask.author.strip_prefix("run:").map(str::to_owned);
-        Ok(run.filter(|_| ask.kind == captain_core::AskKind::Question))
+        let Some(run) = ask.author.strip_prefix("run:") else {
+            return Ok(None);
+        };
+        if ask.kind != captain_core::AskKind::Question {
+            return Ok(None);
+        }
+        // Asked before a daemon restart, it belongs to the run that goes on for that one.
+        let now = self.query(|c| c.run_carrying_on(run))?;
+        Ok(Some(now.map_or_else(|| run.to_owned(), |r| r.id)))
     }
     fn task_of_watch(&self, watch_ref: &str) -> Result<Option<String>, CaptainError> {
         self.query(|c| c.scope_task_of_watch(watch_ref))

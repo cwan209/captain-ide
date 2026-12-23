@@ -231,6 +231,71 @@ async fn a_leader_takes_its_own_question_back_and_nobody_elses() {
     assert!(sent(&h).is_empty());
 }
 
+/// The leader as a daemon restart leaves it: its old run is over and a new one goes on for it.
+fn after_restart(h: &Harness, old: &crate::caller::Caller) -> crate::caller::Caller {
+    use captain_core::domains::runs::{CreateRunParams, TransitionParams};
+    use captain_core::{Confidence, RunState};
+    let was = old.run.clone().unwrap();
+    let end = TransitionParams {
+        id: was.id.clone(),
+        to: RunState::Interrupted,
+        confidence: Confidence::Certain,
+        signal: None,
+        exit_code: None,
+    };
+    let next: CreateRunParams = serde_json::from_value(json!({
+        "taskId": was.task_id, "role": "leader", "adapter": "fake", "model": "haiku", "cwd": "/tmp",
+        "runToken": format!("tok-{:032}", 7), "logPath": "/tmp/x.log", "resumedFrom": was.id,
+    }))
+    .unwrap();
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &end))
+        .unwrap();
+    let id = h
+        .store
+        .command_as("system", |c, ctx| c.run_create(ctx, &next))
+        .unwrap()
+        .run
+        .run
+        .id;
+    crate::caller::Caller {
+        actor: format!("run:{id}"),
+        run: Some(crate::caller::CallerRun { id, ..was }),
+        ..old.clone()
+    }
+}
+
+/// Its card was still open, and it was told that it had not asked; repeating the question then
+/// made a second card.
+#[tokio::test]
+async fn a_leader_that_goes_on_after_a_restart_still_owns_its_open_question() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    let ask = json!({"body": "Which database?", "taskId": root, "routeTo": "user"});
+    let ask = h
+        .call_as(&leader, "ask.create", ask, CallOptions::default())
+        .await
+        .unwrap()["ask"]["id"]
+        .clone();
+    let leader = after_restart(&h, &leader);
+    let net = &h.domains.leader_questions;
+    for _ in 0..2 {
+        net.on_turn_ended(
+            &run_of(&leader),
+            "I still need an answer: Postgres or SQLite?",
+        )
+        .await
+        .unwrap();
+    }
+    assert!(sent(&h).is_empty(), "{:?}", sent(&h));
+    assert_eq!(questions(&h, &root).await.len(), 1);
+    // It can take that question back, too.
+    let back = json!({"id": ask, "reason": "settled"});
+    h.call_as(&leader, "ask.dismiss", back, CallOptions::default())
+        .await
+        .unwrap();
+}
+
 #[test]
 fn approving_the_plan_is_not_a_second_question() {
     assert!(asks_beyond_approval(PLAN_AND_QUESTIONS));
