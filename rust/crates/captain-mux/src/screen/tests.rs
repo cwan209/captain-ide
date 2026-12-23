@@ -141,3 +141,56 @@ fn snapshot_rebuilds_the_same_screen() {
     assert_eq!(cell(&a).fg, cell(&b).fg);
     assert!(cell(&b).flags.contains(Flags::BOLD));
 }
+
+#[test]
+fn a_frame_that_never_ends_still_shows() {
+    let mut s = Screen::new(10, 3, 0);
+    s.write(b"a\x1b[?2026h\r\nb");
+    assert_eq!(s.probe().lines, vec!["a", "b", ""]);
+    s.write(b"\r\nc\x1b[?2026l");
+    assert_eq!(s.probe().lines, vec!["a", "b", "c"]);
+
+    let mut s = Screen::new(10, 3, 0).holding_frames();
+    s.write(b"a\x1b[?2026h\r\nb\x1b[6n");
+    assert_eq!(s.probe().lines, vec!["a", "", ""]);
+    assert!(s.held_until().is_some());
+    assert_eq!(s.let_go().reply, b"\x1b[2;2R");
+    assert_eq!(s.probe().lines, vec!["a", "b", ""]);
+    assert!(s.held_until().is_none());
+    s.write(b"\x1b[?2026h\r\nc\x1b[?2026l");
+    assert_eq!(s.probe().lines, vec!["a", "b", "c"]);
+}
+
+#[test]
+fn a_snapshot_in_a_frame_goes_on_where_it_was_taken() {
+    let (half, rest) = (b"\x1b[?2026h\x1b[2J\x1b[Hone\r\n", b"two\x1b[?2026l");
+    let mut a = Screen::new(10, 3, 0);
+    a.write(half);
+    let mut b = Screen::new(10, 3, 0).holding_frames();
+    b.write(a.snapshot_ansi(true).as_bytes());
+    a.write(rest);
+    b.write(rest);
+    assert_eq!(b.probe().lines, vec!["one", "two", ""]);
+    assert_eq!(a.probe(), b.probe());
+}
+
+#[test]
+fn a_snapshot_keeps_the_columns_after_a_tab() {
+    let mut a = Screen::new(30, 3, 0);
+    a.write(b"\tmodified:\ta.rs\r\nx\ty");
+    let mut b = Screen::new(30, 3, 0);
+    b.write(a.snapshot_ansi(true).as_bytes());
+    assert_eq!(b.probe().lines[0], "        modified:       a.rs");
+    assert_eq!(b.probe().lines[1], "x       y");
+}
+
+#[test]
+fn a_sequence_given_up_ends() {
+    let mut s = Screen::new(10, 3, 0);
+    for given_up in [&b"\x1b[3\x18"[..], b"\x1b]0;t\x18", b"\x1bP1\x1a"] {
+        s.write(given_up);
+        assert!(s.at_ground());
+    }
+    assert!(s.write(b"\x1b]9;hi\x18").notify.is_empty());
+    assert_eq!(s.write(b"\x1b]9;hi\x07").notify.len(), 1);
+}

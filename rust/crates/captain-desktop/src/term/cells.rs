@@ -263,9 +263,14 @@ pub fn frame_marked(screen: &Screen, p: &Palette, show_cursor: bool, marks: &Mar
     }
 }
 
-/// The cell's character (NUL drawn as a space) and its text with zero-width marks.
+/// The cell's character (a space for NUL, and for a tab: the cells it skipped are drawn
+/// themselves, and the font's own tab pushed what follows out of its columns) and its text with zero-width marks.
 fn cell_text(cell: &Cell) -> (char, String) {
-    let ch = if cell.c == '\0' { ' ' } else { cell.c };
+    let ch = if matches!(cell.c, '\0' | '\t') {
+        ' '
+    } else {
+        cell.c
+    };
     let mut text = ch.to_string();
     if let Some(zw) = cell.zerowidth() {
         text.extend(zw.iter());

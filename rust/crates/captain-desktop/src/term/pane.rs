@@ -33,6 +33,7 @@ use crate::ui::menu::MenuExt as _;
 use crate::{t, tf};
 
 mod find;
+mod frame;
 mod links;
 mod menu;
 mod replayed;
@@ -192,6 +193,7 @@ pub struct TermPane {
     /// Focus at the last render: losing it hands an agent's run back (`holder.rs`).
     was_focused: bool,
     find: Option<find::FindBar>,
+    frame: Option<frame::Held>,
     _pump: Task<()>,
 }
 
@@ -200,7 +202,7 @@ impl TermPane {
         tab_keys::ensure(cx);
         let (events, rx) = async_channel::unbounded::<TermEvent>();
         let shared = Rc::new(RefCell::new(Shared {
-            screen: Screen::new(80, 24, SCROLLBACK),
+            screen: Screen::new(80, 24, SCROLLBACK).holding_frames(),
             palette: Palette::default(),
             source: None,
             connect: Some(connect),
@@ -231,6 +233,7 @@ impl TermPane {
             notice: None,
             was_focused: false,
             find: None,
+            frame: None,
             _pump: pump,
         }
     }
@@ -260,8 +263,7 @@ impl TermPane {
                         source.grant(parsed);
                     }
                     drop(sh);
-                    pane.flush_clipboard(cx);
-                    cx.notify();
+                    pane.after_output(cx);
                     !arx.is_empty()
                 });
                 match more {
@@ -280,8 +282,7 @@ impl TermPane {
     /// Output from the owner rather than the source (`Source::fed`): a replay, or a test.
     pub fn feed(&mut self, ev: TermEvent, cx: &mut Context<Self>) {
         self.shared.borrow_mut().apply(ev);
-        self.flush_clipboard(cx);
-        cx.notify();
+        self.after_output(cx);
     }
 
     /// Connecting failed. A run's pane keeps trying for a while; [`Self::connect_again`] tries at
@@ -472,7 +473,7 @@ impl Shared {
         match ev {
             TermEvent::Snapshot { data, cols, rows } => {
                 // A fresh screen at the daemon's size; the next layout resizes it to ours.
-                self.screen = Screen::new(cols, rows, SCROLLBACK);
+                self.screen = Screen::new(cols, rows, SCROLLBACK).holding_frames();
                 self.status = None;
                 self.drawn = None;
                 self.ended = false;
@@ -483,17 +484,7 @@ impl Shared {
             TermEvent::Output(bytes) => {
                 self.perf.bytes += bytes.len() as u64;
                 let out = self.screen.write(&bytes);
-                // A run's questions are answered by the daemon's own screen; ours would answer
-                // twice. A shell of the app's has only this one: vim took the dark background for
-                // a light one, and programs that wait for an answer waited (12/23).
-                if !out.reply.is_empty()
-                    && self.source.as_ref().is_some_and(|s| s.run_id().is_none())
-                {
-                    self.send(&out.reply);
-                }
-                if out.clipboard.is_some() {
-                    self.clipboard = out.clipboard;
-                }
+                self.took(out);
                 if self.perf.key_at.is_some() {
                     self.perf.answered = true;
                 }
