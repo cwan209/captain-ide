@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::ledger::{Open, figures, rows, slowest, split, steps_caption, takeaway};
+use super::ledger::{cost_cell, figures, slowest, split, steps_caption, takeaway};
 use super::model::{Kind, Report};
 
 fn seg(kind: &str, ms: u64, label: &str) -> Value {
@@ -89,38 +89,6 @@ fn split_drops_idle_unless_asked() {
 }
 
 #[test]
-fn rows_unfold_root_first_then_on_request() {
-    let r = report();
-    let mut open = Open::default();
-    let titles = |o: &Open| -> Vec<String> {
-        rows(&r, o)
-            .into_iter()
-            .map(|x| format!("{}{}", "  ".repeat(x.depth), x.title))
-            .collect()
-    };
-    // Root open by default: its own leader run, then the two subtasks, closed.
-    assert_eq!(titles(&open), ["根", "  负责人", "  子一", "  子二"]);
-    open.toggle("t:t_b", false);
-    assert_eq!(
-        titles(&open),
-        ["根", "  负责人", "  子一", "    执行", "  子二"]
-    );
-    open.toggle("t:t_a", true);
-    assert_eq!(titles(&open), ["根"]);
-    let all = rows(&r, &Open::default());
-    // The root sums its subtree; a subtask its own runs.
-    assert_eq!(all[0].cost, "$0.11");
-    assert_eq!(all[0].failed, 1);
-    assert_eq!(all[0].caption, "3 个运行");
-    assert!((all[2].cost_frac - 0.05 / 0.11).abs() < 1e-9);
-    assert_eq!(all[2].failed, 1);
-    assert_eq!(all[3].failed, 0);
-    assert!((all[0].active_frac - 1.0).abs() < 1e-9);
-    assert_eq!(all[1].caption, "haiku");
-    assert!(all[1].run && !all[1].open);
-}
-
-#[test]
 fn slowest_steps_skip_idle_and_mark_failures() {
     let r = report();
     let run = &r.runs[1];
@@ -137,31 +105,22 @@ fn slowest_steps_skip_idle_and_mark_failures() {
 
 #[test]
 fn a_run_without_a_reported_cost_says_so() {
-    let mut r = report();
-    if let Some(run) = r.runs.iter_mut().find(|x| x.run_id == "r_c") {
-        run.totals.cost_usd = 0.0;
-        run.totals.cost_is_estimate = true;
-        run.totals.tokens.input = 63_300;
-    }
-    let mut open = Open::default();
-    open.toggle("t:t_c", false);
-    let row = rows(&r, &open).into_iter().find(|x| x.key == "r:r_c");
-    assert_eq!(row.map(|x| x.cost), Some("未上报".to_owned()));
+    let mut t = report().runs[2].totals.clone();
+    assert_eq!(cost_cell(&t), "$0.03");
+    t.cost_usd = 0.0;
+    t.cost_is_estimate = true;
+    t.tokens.input = 63_300;
+    assert_eq!(cost_cell(&t), "未上报");
 }
 
-/// The table said $1.98 where every other place said $2.18 (Mac mini 12/22).
+/// The report said $1.98 where every other place said $2.18 (Mac mini 12/22).
 #[test]
-fn plan_checks_have_a_row_and_count_in_the_root() {
+fn plan_checks_count_in_the_cost() {
     let mut r = report();
     r.planning = Some(super::model::Totals {
         cost_usd: 0.20,
         ..Default::default()
     });
-    let rows = rows(&r, &Open::default());
-    assert_eq!(rows[0].cost, "$0.31");
-    assert_eq!(rows[1].title, "计划检查");
-    assert_eq!(rows[1].cost, "$0.20");
-    assert!(!rows[1].expandable);
     assert_eq!(figures(&r)[3].1, "~$0.31");
 }
 

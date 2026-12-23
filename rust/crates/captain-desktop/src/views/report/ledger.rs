@@ -1,25 +1,15 @@
-//! The report read as a ledger (Luke's pick 12/21, design A): a sentence that says what happened,
-//! four headline figures, where the working time went, and a table of tasks and runs with what each
-//! cost. Idle time is left out of the shares by default: most of it is a leader waiting for its
-//! subtasks, which is how a tree runs, not time to win back.
+//! What the report says in words and figures: the two lines on top, the four figures, where the
+//! working time went, and a run's slowest steps. Idle time is left out of the shares by default:
+//! most of it is a leader waiting for its subtasks, which is how a tree runs, not time to win back.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use super::fmt::{count, dur, epoch_ms, money, pct, tokens};
-use super::model::{Kind, Report, Run, Segment, Task, Totals, local_label, role_name};
+use super::fmt::{count, dur, epoch_ms, money, pct};
+use super::model::{Kind, Report, Run, Segment, Totals, local_label};
 use crate::{t, tf};
 
 /// The idle label the session-log parser gives a leader that waits on its subtasks.
 const WAITING_FOR_SUBTASKS: &str = "waiting for subtasks";
-
-/// Kinds that count as working time, in legend order.
-pub const ACTIVE: [Kind; 5] = [
-    Kind::Llm,
-    Kind::Tool,
-    Kind::Subagent,
-    Kind::WaitPerson,
-    Kind::Captain,
-];
 
 /// Milliseconds the agents spent working (everything but idle).
 #[must_use]
@@ -155,98 +145,25 @@ pub fn figures(r: &Report) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Which rows the person unfolded. The root task starts open.
+/// What the person unfolded: a run's row by its id, the cost detail and its own rows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Open {
-    pub keys: HashSet<String>,
-    /// Rows folded by hand, so a default-open row stays shut once closed.
-    pub shut: HashSet<String>,
-}
+pub struct Open(HashSet<String>);
 
 impl Open {
     #[must_use]
-    pub fn is_open(&self, key: &str, by_default: bool) -> bool {
-        self.keys.contains(key) || (by_default && !self.shut.contains(key))
+    pub fn is_open(&self, key: &str) -> bool {
+        self.0.contains(key)
+    }
+
+    pub fn toggle(&mut self, key: &str) {
+        if !self.0.remove(key) {
+            self.0.insert(key.to_owned());
+        }
     }
 
     pub fn open(&mut self, key: &str) {
-        self.shut.remove(key);
-        self.keys.insert(key.to_owned());
+        self.0.insert(key.to_owned());
     }
-
-    pub fn toggle(&mut self, key: &str, by_default: bool) {
-        if self.is_open(key, by_default) {
-            self.keys.remove(key);
-            self.shut.insert(key.to_owned());
-        } else {
-            self.shut.remove(key);
-            self.keys.insert(key.to_owned());
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    /// `t:<task id>` or `r:<run id>`: what [`Open`] keys by.
-    pub key: String,
-    pub depth: usize,
-    pub run: bool,
-    pub title: String,
-    /// `2 个运行` for a task, `haiku` for a run.
-    pub caption: String,
-    /// Working time by kind, idle left out.
-    pub split: Vec<(Kind, u64)>,
-    pub active_ms: u64,
-    /// This row's share of the longest row's working time, for the bar's length.
-    pub active_frac: f64,
-    pub cost: String,
-    /// Share of the whole report's cost.
-    pub cost_frac: f64,
-    pub tokens: String,
-    pub tool_calls: u64,
-    pub failed: u64,
-    pub expandable: bool,
-    pub open: bool,
-}
-
-fn failures<'a>(runs: impl Iterator<Item = &'a Run>) -> u64 {
-    runs.flat_map(|x| &x.segments)
-        .filter(|s| s.ok == Some(false))
-        .count() as u64
-}
-
-fn children(r: &Report) -> HashMap<&str, Vec<&Task>> {
-    let mut out: HashMap<&str, Vec<&Task>> = HashMap::new();
-    for t in &r.tasks {
-        if let Some(p) = t.parent_id.as_deref() {
-            out.entry(p).or_default().push(t);
-        }
-    }
-    out
-}
-
-/// The runs of `task` and every task under it.
-fn subtree_runs<'a>(r: &'a Report, task: &str, kids: &HashMap<&str, Vec<&Task>>) -> Vec<&'a Run> {
-    let mut ids = vec![task];
-    let mut i = 0;
-    while let Some(id) = ids.get(i).copied() {
-        ids.extend(kids.get(id).into_iter().flatten().map(|t| t.id.as_str()));
-        i += 1;
-    }
-    r.runs
-        .iter()
-        .filter(|x| x.task_id.as_deref().is_some_and(|t| ids.contains(&t)))
-        .collect()
-}
-
-fn own_runs<'a>(r: &'a Report, task: &str) -> Vec<&'a Run> {
-    let mut out: Vec<&Run> = r
-        .runs
-        .iter()
-        .filter(|x| x.task_id.as_deref() == Some(task))
-        .collect();
-    out.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-    out
 }
 
 #[must_use]
@@ -269,124 +186,6 @@ pub fn cost_cell(t: &Totals) -> String {
         t!("未上报", "not reported").to_owned()
     } else {
         money(t.cost_usd, false)
-    }
-}
-
-/// The table's rows: tasks depth first from the root, each open task's own runs before its
-/// subtasks. A task row shows its subtree's figures, so it always sums what is under it.
-#[must_use]
-pub fn rows(r: &Report, open: &Open) -> Vec<Row> {
-    let Some(root) = r.root() else {
-        return Vec::new();
-    };
-    let kids = children(r);
-    let whole = super::costs::total(r);
-    let checks = r.planning.as_ref().filter(|p| p.cost_usd > 0.0);
-    let mut out = Vec::new();
-    let mut stack = vec![(root, 0usize)];
-    while let Some((task, depth)) = stack.pop() {
-        let sub = kids.get(task.id.as_str()).cloned().unwrap_or_default();
-        let mine = own_runs(r, &task.id);
-        let mut totals = task.subtree.clone();
-        // The checks of the tree's plan belong to its root: without them the table's sum was less
-        // than every other cost of the task (Mac mini 12/22).
-        let checks = checks.filter(|_| depth == 0);
-        totals.cost_usd += checks.map_or(0.0, |p| p.cost_usd);
-        let key = format!("t:{}", task.id);
-        let is_open = open.is_open(&key, depth == 0);
-        let runs_in = subtree_runs(r, &task.id, &kids);
-        out.push(row(
-            key,
-            depth,
-            false,
-            task.title.clone(),
-            tf!("{} 个运行", "{} runs", runs_in.len()),
-            &totals,
-            whole,
-            failures(runs_in.into_iter()),
-            !mine.is_empty() || !sub.is_empty(),
-            is_open,
-        ));
-        if !is_open {
-            continue;
-        }
-        if let Some(p) = checks {
-            out.push(row(
-                "r:plan-checks".into(),
-                depth + 1,
-                true,
-                t!("计划检查", "Plan checks").to_owned(),
-                String::new(),
-                p,
-                whole,
-                0,
-                false,
-                false,
-            ));
-        }
-        for x in mine {
-            let key = format!("r:{}", x.run_id);
-            let open_run = open.is_open(&key, false);
-            out.push(row(
-                key,
-                depth + 1,
-                true,
-                role_name(&x.role).to_owned(),
-                run_model(x).to_owned(),
-                &x.totals,
-                whole,
-                failures(std::iter::once(x)),
-                !x.segments.is_empty(),
-                open_run,
-            ));
-        }
-        // Pushed in reverse so the first subtask is drawn first.
-        for k in sub.into_iter().rev() {
-            stack.push((k, depth + 1));
-        }
-    }
-    let longest = out.iter().map(|x| x.active_ms).max().unwrap_or(0).max(1);
-    for x in &mut out {
-        #[allow(clippy::cast_precision_loss)]
-        let f = x.active_ms as f64 / longest as f64;
-        x.active_frac = f;
-    }
-    out
-}
-
-#[allow(clippy::too_many_arguments)]
-fn row(
-    key: String,
-    depth: usize,
-    run: bool,
-    title: String,
-    caption: String,
-    t: &Totals,
-    whole: f64,
-    failed: u64,
-    expandable: bool,
-    open: bool,
-) -> Row {
-    Row {
-        key,
-        depth,
-        run,
-        title,
-        caption,
-        split: split(t, false),
-        active_ms: active_ms(t),
-        active_frac: 0.0,
-        cost: cost_cell(t),
-        cost_frac: if whole > 0.0 {
-            (t.cost_usd / whole).clamp(0.0, 1.0)
-        } else {
-            0.0
-        },
-        tokens: tokens(&t.tokens),
-        tool_calls: t.tool_calls,
-        failed,
-        expandable,
-        open,
     }
 }
 

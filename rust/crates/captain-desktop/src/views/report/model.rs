@@ -210,7 +210,7 @@ impl Report {
 }
 
 /// What a stretch of time was spent on. The view gives each its own colour, none of them red or
-/// green (those mean "needs you" and "succeeded"), and its own icon so it reads without colour.
+/// green (those mean "needs you" and "succeeded"); the line above the list names the one pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Llm,
@@ -243,30 +243,6 @@ impl Kind {
             "idle" => Self::Idle,
             _ => return None,
         })
-    }
-
-    #[must_use]
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Llm => "🧠",
-            Self::Tool => "🔧",
-            Self::Subagent => "🤖",
-            Self::WaitPerson => "✋",
-            Self::Captain => "🧭",
-            Self::Idle => "💤",
-        }
-    }
-
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Llm => "LLM",
-            Self::Tool => t!("脚本·工具", "Scripts·tools"),
-            Self::Subagent => t!("子 agent", "Subagents"),
-            Self::WaitPerson => t!("等人", "Waiting for people"),
-            Self::Captain => "Captain",
-            Self::Idle => t!("空闲", "Idle"),
-        }
     }
 }
 

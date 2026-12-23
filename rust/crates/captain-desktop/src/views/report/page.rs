@@ -12,7 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, IntoElement, Render, ScrollAnchor, ScrollHandle,
-    Subscription, Task, TestSupportExt as _, Window, div, px,
+    Subscription, Task, TestSupportExt as _, Window, div, px, rems,
 };
 use serde_json::json;
 
@@ -123,9 +123,9 @@ impl ReportTab {
         self.read(cx);
     }
 
-    /// Folds or unfolds a table row; `by_default` is whether it starts open.
-    pub fn toggle(&mut self, key: &str, by_default: bool, cx: &mut Context<Self>) {
-        self.open.toggle(key, by_default);
+    /// Folds or unfolds a row by its key.
+    pub fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.open.toggle(key);
         cx.notify();
     }
 
@@ -340,7 +340,7 @@ impl ReportTab {
         for (i, item) in l.items.iter().enumerate() {
             let key = item.run.and_then(|n| r.runs.get(n)).map(|x| &x.run_id);
             let state = RowState {
-                open: key.is_some_and(|k| self.open.is_open(k, false)),
+                open: key.is_some_and(|k| self.open.is_open(k)),
                 dim: self.hot.is_some_and(|h| h != i),
                 mark: self.mark(r, item, cx),
                 report: r,
@@ -394,7 +394,7 @@ impl ReportTab {
                                     .test_support()
                                     .aria_label(gpui_kit::SharedString::from(line.clone()))
                                     .flex_1()
-                                    .min_w(px(200.0))
+                                    .min_w(rems(12.5))
                                     .truncate()
                                     .text_xs()
                                     .text_color(Tone::Muted.hsla(cx))
@@ -418,7 +418,7 @@ impl ReportTab {
         if super::costs::breakdown(r).is_empty() {
             return None;
         }
-        let open = self.open.is_open(COSTS, false);
+        let open = self.open.is_open(COSTS);
         let label = if open {
             t!("收起花费明细", "Hide cost detail")
         } else {
@@ -426,7 +426,7 @@ impl ReportTab {
         };
         let (tab, keys, report) = (cx.entity(), self.open.clone(), Rc::clone(r));
         let button = parts::secondary("report-costs-toggle", label, cx)
-            .on_click(cx.listener(|t, _, _, cx| t.toggle(COSTS, false, cx)));
+            .on_click(cx.listener(|t, _, _, cx| t.toggle(COSTS, cx)));
         let goal = self.goal.as_deref() == Some(COSTS);
         Some(
             v_flex()
@@ -495,7 +495,7 @@ impl Render for ReportTab {
                     .child(super::summary_view::tiles(r, cx))
                     .children(super::summary_view::hints(
                         &hints(r),
-                        self.open.is_open("hints", false),
+                        self.open.is_open("hints"),
                         &tab,
                         cx,
                     ))

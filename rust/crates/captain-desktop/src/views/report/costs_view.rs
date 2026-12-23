@@ -131,7 +131,7 @@ fn unused_table(rows: &[Unused], open: &Open, tab: &Entity<ReportTab>, cx: &App)
                 return unused_row(u, u.name.clone(), cx).into_any_element();
             }
             let key = format!("unused:{}", u.name);
-            let is_open = open.is_open(&key, false);
+            let is_open = open.is_open(&key);
             let (tab, k) = (tab.clone(), key.clone());
             let mark = if is_open { "▾" } else { "▸" };
             let row = unused_row(u, format!("{mark} {}", u.name), cx)
@@ -142,7 +142,7 @@ fn unused_table(rows: &[Unused], open: &Open, tab: &Entity<ReportTab>, cx: &App)
                 )))
                 .cursor_pointer()
                 .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, false, cx)));
+                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, cx)));
             v_flex()
                 .child(row)
                 .when(is_open, |d| {
@@ -204,7 +204,7 @@ fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyEl
         .gap_1()
         .children(run_contexts(r).into_iter().map(|c| {
             let key = format!("ctx:{}", c.run_id);
-            let is_open = open.is_open(&key, false);
+            let is_open = open.is_open(&key);
             let tab = tab.clone();
             let k = key.clone();
             let line = tf!(
@@ -230,7 +230,7 @@ fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyEl
                         .text_sm()
                         .cursor_pointer()
                         .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                        .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, false, cx)))
+                        .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, cx)))
                         .child(line),
                 )
                 .when(is_open, |d| d.child(run_parts(r, &c.run_id, cx)))
