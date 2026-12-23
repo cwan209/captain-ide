@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use self::file::Line;
 use crate::{t, tf};
+use captain_client::settings::{Problem, problems};
 use serde_json::{Map, Value};
 
 /// One line of the page.
@@ -44,7 +45,7 @@ pub struct Settings {
     pub rows: Vec<Row>,
     /// The file as the page draws it beside the rows.
     pub lines: Vec<Line>,
-    /// The file is there but is not a JSON object: the daemon then uses defaults for everything.
+    /// What the daemon ignores in the file, and what it does instead.
     pub problem: Option<String>,
 }
 
@@ -59,44 +60,51 @@ impl Settings {
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(raw) => Self::parse(path, &raw),
-            Err(_) => Self::from_object(path, false, &Map::new(), None),
+            Err(_) => Self::from_object(path, false, &Map::new()),
         }
     }
 
     #[must_use]
     pub fn parse(path: &Path, raw: &str) -> Self {
         match serde_json::from_str::<Value>(raw) {
-            Ok(Value::Object(obj)) => Self::from_object(path, true, &obj, None),
-            Ok(_) => Self::from_object(
-                path,
-                true,
-                &Map::new(),
-                Some(
-                    t!(
-                        "config.json 不是一个 JSON 对象，全部用默认值",
-                        "config.json is not a JSON object; using defaults for everything"
-                    )
-                    .to_owned(),
-                ),
-            ),
-            Err(e) => Self::from_object(
-                path,
-                true,
-                &Map::new(),
-                Some(tf!(
-                    "config.json 不是合法 JSON（{e}），全部用默认值",
-                    "config.json is not valid JSON ({e}); using defaults for everything"
-                )),
-            ),
+            Ok(Value::Object(obj)) => Self::from_object(path, true, &obj),
+            _ => Self::from_object(path, true, &Map::new()),
         }
+        .with_problems(&problems(raw))
     }
 
-    fn from_object(
-        path: &Path,
-        exists: bool,
-        obj: &Map<String, Value>,
-        problem: Option<String>,
-    ) -> Self {
+    /// Says what the daemon ignores. When it cannot read `agents` it runs them in the stricter way,
+    /// not the default one, so those rows show that.
+    fn with_problems(mut self, found: &[Problem]) -> Self {
+        if found.is_empty() {
+            return self;
+        }
+        let mut said: Vec<String> = found.iter().map(problem_text).collect();
+        if found.iter().any(Problem::makes_agents_strict) {
+            for (key, value) in [
+                ("agents.permissionMode", "acceptEdits"),
+                ("agents.workerLimits", "sandbox"),
+            ] {
+                if let Some(r) = self.rows.iter_mut().find(|r| r.key == key) {
+                    value.clone_into(&mut r.value);
+                }
+            }
+            said.push(
+                t!(
+                    "改好之前，agent 按严格的方式运行：acceptEdits、sandbox",
+                    "Until it is corrected, agents run in the strict way: acceptEdits, sandbox"
+                )
+                .to_owned(),
+            );
+        }
+        if found.iter().any(|p| matches!(p, Problem::Unreadable(_))) {
+            self.lines.clear();
+        }
+        self.problem = Some(said.join("\n"));
+        self
+    }
+
+    fn from_object(path: &Path, exists: bool, obj: &Map<String, Value>) -> Self {
         let root = Value::Object(obj.clone());
         let mut rows = keys::rows();
         for r in &mut rows {
@@ -120,7 +128,7 @@ impl Settings {
             exists,
             lines: file::lines(obj, &rows),
             rows,
-            problem,
+            problem: None,
         }
     }
 
@@ -164,6 +172,30 @@ impl Settings {
     pub fn browser_headed(&self) -> bool {
         self.get("browser.headed")
             .is_none_or(|r| r.default || r.value == t!("是", "Yes"))
+    }
+}
+
+fn problem_text(p: &Problem) -> String {
+    match p {
+        Problem::Unreadable(e) => tf!(
+            "config.json 读不了（{e}），里面的设置都没有生效",
+            "config.json cannot be read ({e}); none of its settings apply"
+        ),
+        Problem::Unknown(key) => tf!(
+            "没有 {key} 这个设置，可能拼错了",
+            "There is no setting {key}; a typo?"
+        ),
+        Problem::Value {
+            key,
+            value,
+            allowed,
+        } => {
+            let allowed = allowed.join(", ");
+            tf!(
+                "{key} 不能是 {value}，可以是：{allowed}",
+                "{key} cannot be {value}, only: {allowed}"
+            )
+        }
     }
 }
 

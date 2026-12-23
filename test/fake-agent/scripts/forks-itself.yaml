@@ -1,0 +1,14 @@
+# Claude starts another Claude by itself (`--fork-session`, for a side question): it has a session of
+# its own, and its hooks run with this run's id (#408; hooks as Claude 2.1.357 sends them).
+- sh: |
+    export CLAUDE_PID=$$
+    hook() {
+      printf '{"session_id":"00000000-0000-4000-8000-000000000408","transcript_path":"/none","cwd":"/tmp","hook_event_name":"%s"%s}' "$1" "$2" | capi hook "$1"
+    }
+    hook SessionStart ',"source":"fork"'
+    hook UserPromptSubmit ',"prompt":"a side question"'
+    hook Stop ',"stop_hook_active":false,"last_assistant_message":"Said on the side."'
+    hook SessionEnd ',"reason":"other"'
+    touch forked
+- sleep: 60s
+- stop: 'Done.'

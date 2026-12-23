@@ -6,7 +6,6 @@ import { spawnSync } from 'node:child_process';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
-  IMPL,
   capiCommand,
   closeAllWorlds,
   realDaemonAvailable,
@@ -55,7 +54,7 @@ const call = (id: number, name: string, args: Record<string, unknown>) => ({
   params: { name, arguments: args },
 });
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('MCP server', { timeout: 60_000 }, () => {
+describe.skipIf(!realDaemonAvailable())('MCP server', { timeout: 60_000 }, () => {
   test('a read-only token reads over HTTP; no token or a web page is refused', async () => {
     const w = await world({ env: { CAPTAIN_WEB_PORT: '0' } });
     const url = await endpoint(w);

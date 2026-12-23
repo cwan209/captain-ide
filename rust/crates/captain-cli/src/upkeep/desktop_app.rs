@@ -10,6 +10,8 @@ use super::checks::{Check, CheckStatus};
 use super::layout::InstallLayout;
 
 pub const BUNDLE_ID: &str = "dev.captain.desktop";
+/// What `package.sh --test-app` builds, so that a test's app shares no macOS permission with the real one.
+const TEST_BUNDLE_ID: &str = "dev.captain.desktop.test";
 
 /// `$CAPTAIN_APPS_DIR/Captain.app`, else `~/Applications/Captain.app`, as install.sh picks it.
 #[must_use]
@@ -51,6 +53,12 @@ pub struct AppInfo {
     pub build_hash: Option<String>,
 }
 
+impl AppInfo {
+    fn is_captain(&self) -> bool {
+        matches!(self.bundle_id.as_deref(), Some(BUNDLE_ID | TEST_BUNDLE_ID))
+    }
+}
+
 #[must_use]
 pub fn read_app(app: &Path) -> Option<AppInfo> {
     let text = std::fs::read_to_string(app.join("Contents").join("Info.plist")).ok()?;
@@ -66,13 +74,14 @@ pub fn is_our_app(app: &Path, l: &InstallLayout) -> bool {
     let Some(info) = read_app(app) else {
         return false;
     };
+    let ours = info.is_captain();
     let Some(hash) = info
         .build_hash
         .filter(|h| !h.is_empty() && !h.contains('/'))
     else {
         return false;
     };
-    info.bundle_id.as_deref() == Some(BUNDLE_ID) && l.daemon_dir.join(&hash).is_dir()
+    ours && l.daemon_dir.join(&hash).is_dir()
 }
 
 /// Doctor's `desktop-app` row (macOS installs only; a checkout has no installed build to match).
@@ -85,7 +94,7 @@ pub fn app_check(app: &Path, installed_hash: Option<&str>) -> Option<Check> {
         let msg = format!("{shown} is not installed (the desktop app; capi works without it)");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg).fix(fix));
     };
-    if info.bundle_id.as_deref() != Some(BUNDLE_ID) {
+    if !info.is_captain() {
         let msg = format!("{shown} is not Captain's desktop app");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg));
     }

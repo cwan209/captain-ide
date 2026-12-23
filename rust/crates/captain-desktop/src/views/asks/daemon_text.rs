@@ -10,6 +10,7 @@
 mod access;
 mod checkout;
 mod machine;
+mod prs;
 mod runs;
 mod standing;
 mod stray;
@@ -41,6 +42,8 @@ pub enum Next {
     /// One of the answers the ask offers, or one typed.
     Choose,
     OpenTask,
+    /// Drafts are approved there, read first.
+    OpenPlan,
     /// The daemon waits for "yes"; anything else declines.
     YesNo,
     /// An allow or a deny, which the card has anyway.
@@ -89,6 +92,7 @@ pub fn said(a: &Ask) -> Option<Said> {
     // First: some start like the shapes in `work`.
     standing::standing(b)
         .or_else(|| unanswered::unanswered(b))
+        .or_else(|| prs::prs(b))
         .or_else(|| work::work(b))
         .or_else(|| runs::runs(b))
         .or_else(|| machine::machine(b))

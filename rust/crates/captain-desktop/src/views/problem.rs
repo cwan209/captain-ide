@@ -31,6 +31,23 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new until it is restarted"
         )));
     }
+    if m.contains("need the daemon web port") {
+        return Some(own(t!(
+            "Captain 后台的网页端口没开（可能被别的程序占用），登录后回不来；空出端口后重启后台",
+            "the Captain daemon's web port is not open (another program may use it), so a sign-in cannot come back; free the port, then restart the daemon"
+        )));
+    }
+    if let Some((program, _)) = m.split_once(" is not installed, or not on the daemon's PATH") {
+        let what = if program == "claude" {
+            "Claude Code"
+        } else {
+            program
+        };
+        return Some(tf!(
+            "没找到 {program}：先装 {what}；装过的话重启 Captain 后台，在终端跑 capi doctor 能查",
+            "{program} was not found: install {what}; if it is installed, restart the Captain daemon (`capi doctor` checks)"
+        ));
+    }
     match e.code() {
         ErrorCode::DaemonUnavailable => {
             return Some(own(t!(
@@ -89,8 +106,12 @@ pub fn in_text(m: &str) -> Option<String> {
     with_place(m).or_else(|| git_says(m).map(own))
 }
 
+const NO_REPO: &str = " has no repository to run in: ";
+
 /// Refusals about a folder keep its path: which folder is the whole point.
 fn with_place(m: &str) -> Option<String> {
+    // The task it is about, with its id, comes before the folder.
+    let m = m.split_once(NO_REPO).map_or(m, |(_, why)| why);
     let before = |end: &str| m.split_once(end).map(|(p, _)| p);
     if let Some((_, p)) = before(" is not there").and_then(|m| m.split_once("the folder ")) {
         return Some(tf!(
@@ -288,6 +309,11 @@ fn tasks(m: &str) -> Option<&'static str> {
         t!(
             "没有等审阅的计划：可能已经批准了",
             "there is no plan waiting for review; it may already be approved"
+        )
+    } else if has(" is paused: no agent would read the comments") {
+        t!(
+            "任务停着，没有 agent 会看到。先右键任务点「重新打开」，再发",
+            "the task is paused, so no agent would see it: right-click the task, choose Reopen, then send"
         )
     } else if has("a comment needs a body") {
         t!("评论不能是空的", "a comment can't be empty")

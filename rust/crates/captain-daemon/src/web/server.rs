@@ -1,5 +1,4 @@
-//! The browser shell's server (TECH_DESIGN §9.4, §22.6), ported from
-//! packages/daemon/src/server/web/server.ts: the built UI as static files and one WebSocket that
+//! The browser shell's server (TECH_DESIGN §9.4, §22.6): the built UI as static files and one WebSocket that
 //! carries exactly the socket protocol's frames. Loopback only. Any web page can make the browser
 //! send requests here, so every request is checked:
 //! - Host must name this server (DNS rebinding);

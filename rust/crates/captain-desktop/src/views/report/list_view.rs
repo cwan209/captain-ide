@@ -16,7 +16,7 @@ use gpui_kit::{
 use super::costs::Part;
 use super::fmt::{count, dur};
 use super::ledger::{Step, cost_cell, run_model, slowest, steps_caption};
-use super::list::{Bar, Item, List, Mode, View, What, legend};
+use super::list::{Bar, Item, List, Mode, View, What, legend, part_of};
 use super::model::{Kind, Report, Run, role_name, state_name};
 use super::page::ReportTab;
 use crate::ui::motion;
@@ -252,6 +252,8 @@ pub struct RowState<'a> {
     /// Another row is pointed at.
     pub dim: bool,
     pub mark: Option<StatusMark>,
+    /// Which version of an eval the run is.
+    pub variant: Option<u32>,
     pub report: &'a Rc<Report>,
     pub list: &'a Rc<List>,
     pub slide: Slide,
@@ -309,7 +311,7 @@ pub fn row(
     } else {
         item.title.clone()
     };
-    let role = run.map_or("", |x| role_name(&x.role)).to_owned();
+    let role = run.map_or_else(String::new, |x| part_of(x, s.variant));
     let val = value(item, run, s.report, s.slide.to);
     let area = Rc::new(Cell::new(Bounds::default()));
     let bars = strip(

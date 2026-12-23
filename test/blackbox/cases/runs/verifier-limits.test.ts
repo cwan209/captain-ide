@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -34,7 +34,7 @@ async function verifierArgs(config?: object): Promise<string[]> {
   return (start?.['args'] ?? []) as string[];
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('a verifier and workerLimits', () => {
+describe.skipIf(!realDaemonAvailable())('a verifier and workerLimits', () => {
   test('auto mode judges its commands by default, the old limits come back on request', async () => {
     const [loose, strict] = await Promise.all([
       verifierArgs(),

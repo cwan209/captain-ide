@@ -15,6 +15,7 @@ use gpui_kit::{
 };
 use serde_json::json;
 
+use super::page::{sent_name, sent_url};
 use super::{Act, Conn, Page, ROLES, Status, parse_list};
 use crate::app::nav;
 use crate::app::routes::Route;
@@ -226,11 +227,15 @@ impl ConnectorsPage {
         let Some((name, url)) = self.page.added.take() else {
             return;
         };
-        for (input, key, sent) in [
+        let as_sent: [fn(&str) -> String; 2] = [sent_name, sent_url];
+        for ((input, key, sent), as_sent) in [
             (&self.add_name, ADD_NAME, name),
             (&self.add_url, ADD_URL, url),
-        ] {
-            if *input.read(cx).value() == *sent {
+        ]
+        .into_iter()
+        .zip(as_sent)
+        {
+            if as_sent(&input.read(cx).value()) == sent {
                 // Emptied while drawing, the box does not say that it changed.
                 kept::forget(key, cx);
                 input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -473,7 +478,7 @@ impl ConnectorsPage {
                     |p, _, _, cx| {
                         let name = p.add_name.read(cx).value().to_string();
                         let url = p.add_url.read(cx).value().to_string();
-                        if let Some(add) = p.page.add(name, url) {
+                        if let Some(add) = p.page.add(&name, &url) {
                             p.act(add, cx);
                         }
                         cx.notify();

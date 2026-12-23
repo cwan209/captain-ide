@@ -164,7 +164,7 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             }),
         )
     };
-    match said.next {
+    let mut out: Vec<Button> = match said.next {
         Next::Choose => option_buttons(a, None)
             .into_iter()
             .chain([button(
@@ -227,8 +227,39 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             let deliver = answer_with(a, label, words);
             [deliver].into_iter().chain(open).chain([dismiss]).collect()
         }
+        // It only opens the page: one press must not start work nobody has read.
+        Next::OpenPlan => node
+            .map(|n| {
+                let root = d.root_of(&n.id).to_owned();
+                button(t!("去计划页", "Open plan"), Act::OpenPlan(root))
+            })
+            .into_iter()
+            .chain([dismiss])
+            .collect(),
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
+    };
+    let work = [
+        Next::Start { leader: false },
+        Next::Start { leader: true },
+        Next::Verify,
+        Next::Deliver,
+        Next::Offer,
+        Next::OpenTask,
+    ];
+    if work.contains(&said.next) && captain_hears(a) {
+        let tell = button(
+            t!("告诉 Captain…", "Tell Captain…"),
+            Act::Text(TextKind::Answer),
+        );
+        out.insert(out.len().saturating_sub(1), tell);
     }
+    out
+}
+
+/// Words typed on such a card go to Captain: no agent is behind it (the daemon's
+/// `heard_by_nobody`).
+fn captain_hears(a: &Ask) -> bool {
+    a.run_id.is_none() && matches!(a.kind.as_str(), "event" | "stuck")
 }
 
 /// Captain waits for this card to be closed.

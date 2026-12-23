@@ -5,12 +5,17 @@
 //! keeps exactly its own changes and never rewrites what was already pushed.
 
 use std::path::Path;
+use std::time::Duration;
 
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::{Worktrees, branch_of};
 use crate::domains::git::cmd::{GitOptions, git};
+use crate::domains::proc::Output;
+
+const FETCH_AGAIN: usize = 5;
+const FETCH_PAUSE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Restacked {
@@ -64,20 +69,7 @@ impl Worktrees {
         unit: &Task,
         left: &str,
     ) -> Result<Restacked, CaptainError> {
-        let default = self.default_branch(repo).await;
-        let onto = format!("refs/remotes/origin/{default}");
-        let opts = GitOptions {
-            network: true,
-            ..self.git_options(repo)
-        };
-        let spec = format!("+refs/heads/{default}:{onto}");
-        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
-        if fetched.code != 0 {
-            return Err(super::internal(format!(
-                "could not fetch {default} from origin: {}",
-                fetched.stderr.trim()
-            )));
-        }
+        let (default, onto) = self.fetch_default(repo).await?;
         let branch = branch_of(&unit.id);
         let full = format!("refs/heads/{branch}");
         if self.is_ancestor(repo, &onto, &full).await {
@@ -102,6 +94,68 @@ impl Worktrees {
         self.advance(repo, unit, &full, &old, &new).await
     }
 
+    /// The same for a branch whose merged work was taken out of the default branch again: compared
+    /// from `start`, where the work began, neither the merge nor its revert is a change.
+    pub async fn follow_reverted(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        start: &str,
+    ) -> Result<Restacked, CaptainError> {
+        let (default, onto) = self.fetch_default(repo).await?;
+        let full = format!("refs/heads/{}", branch_of(&unit.id));
+        let old = self.g(repo, &["rev-parse", &full]).await?;
+        let message = format!("Merge {default}");
+        match self
+            .merged_commit(repo, &old, &onto, Some(start), &message)
+            .await?
+        {
+            Ok(new) => self.advance(repo, unit, &full, &old, &new).await,
+            Err(files) => Ok(Restacked::Conflicts(files)),
+        }
+    }
+
+    /// The default branch and its ref for origin's copy, as origin has it now.
+    pub async fn fetch_default(&self, repo: &Path) -> Result<(String, String), CaptainError> {
+        let default = self.default_branch(repo).await;
+        let onto = self.fetch_branch(repo, &default).await?;
+        Ok((default, onto))
+    }
+
+    /// The ref for origin's copy of `branch`, as origin has it now.
+    pub async fn fetch_branch(&self, repo: &Path, branch: &str) -> Result<String, CaptainError> {
+        let onto = format!("refs/remotes/origin/{branch}");
+        let spec = format!("+refs/heads/{branch}:{onto}");
+        let fetched = self.fetch(repo, &spec, None).await;
+        if fetched.code != 0 {
+            return Err(super::internal(format!(
+                "could not fetch {branch} from origin: {}",
+                fetched.stderr.trim()
+            )));
+        }
+        Ok(onto)
+    }
+
+    /// Fetches one branch. After a merge every open PR may be looked after at once, and agents fetch
+    /// too: of two that move the same ref, git refuses the second, which only has to look again.
+    pub(super) async fn fetch(&self, repo: &Path, spec: &str, timeout: Option<Duration>) -> Output {
+        let opts = GitOptions {
+            network: true,
+            timeout,
+            ..self.git_options(repo)
+        };
+        let args = ["fetch", "--quiet", "origin", spec];
+        let mut out = Box::pin(git(repo, &args, &opts)).await;
+        for _ in 0..FETCH_AGAIN {
+            if out.code == 0 || !out.stderr.contains("cannot lock ref") {
+                break;
+            }
+            tokio::time::sleep(FETCH_PAUSE).await;
+            out = Box::pin(git(repo, &args, &opts)).await;
+        }
+        out
+    }
+
     /// Brings in the commits somebody pushed to `unit`'s own branch on origin.
     pub async fn take_theirs(&self, repo: &Path, unit: &Task) -> Result<Theirs, CaptainError> {
         let branch = branch_of(&unit.id);
@@ -110,12 +164,8 @@ impl Worktrees {
         // Before the fetch: every commit this repository has seen that branch at so far.
         let seen = ["log", "-g", "--format=%H %gs", &theirs, "--"];
         let seen = self.raw(repo, &seen).await;
-        let opts = GitOptions {
-            network: true,
-            ..self.git_options(repo)
-        };
         let spec = format!("+{full}:{theirs}");
-        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+        let fetched = self.fetch(repo, &spec, None).await;
         if fetched.code != 0 || seen.code != 0 || seen.stdout.trim().is_empty() {
             return Ok(Theirs::Unknown);
         }
@@ -151,12 +201,17 @@ impl Worktrees {
         let range = format!("{old}..{theirs}");
         let count = self.g(repo, &["rev-list", "--count", &range]).await?;
         let message = format!("Merge origin/{branch}");
-        let new = match self
-            .merged_commit(repo, &old, &theirs, None, &message)
-            .await?
-        {
-            Ok(sha) => sha,
-            Err(files) => return Ok(Theirs::Conflicts(files)),
+        // With nothing new here a merge commit would only start the PR's CI again.
+        let new = if self.is_ancestor(repo, &old, &theirs).await {
+            self.g(repo, &["rev-parse", &theirs]).await?
+        } else {
+            match self
+                .merged_commit(repo, &old, &theirs, None, &message)
+                .await?
+            {
+                Ok(sha) => sha,
+                Err(files) => return Ok(Theirs::Conflicts(files)),
+            }
         };
         Ok(match self.advance(repo, unit, &full, &old, &new).await? {
             Restacked::Busy(why) => Theirs::Busy(why),
@@ -345,5 +400,20 @@ mod tests {
             Restacked::Conflicts(vec!["notes.txt".into()])
         );
         assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), head);
+    }
+
+    /// Exploratory round 3, 12/23: a card said "cannot lock ref 'refs/remotes/origin/main'".
+    #[tokio::test]
+    async fn fetching_the_same_branch_many_times_at_once_is_fine() {
+        let s = stack().await;
+        for n in 0..5 {
+            commit_file(&s.hub, "more.txt", &format!("{n}\n"));
+            sh_git(&s.hub, &["push", "-q", "origin", "main"]);
+            let one = || s.worktrees.fetch_default(&s.repo);
+            let all = tokio::join!(one(), one(), one(), one(), one(), one());
+            for got in [all.0, all.1, all.2, all.3, all.4, all.5] {
+                assert_eq!(got.unwrap().0, "main");
+            }
+        }
     }
 }

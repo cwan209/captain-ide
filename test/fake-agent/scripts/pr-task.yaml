@@ -13,7 +13,7 @@
     commit one
     note "first: $(capi task pr "$TASK" --title 'Say hi' --body 'Adds pr.txt' --json 2>&1 | tr '\n' ' ')"
     commit two
-    note "second: $(capi task pr "$TASK" --json 2>&1 | tr '\n' ' ')"
+    note "second: $(capi task pr "$TASK" --title 'Say hi twice' --body 'Adds two lines' --json 2>&1 | tr '\n' ' ')"
     VERSION=$(capi task get "$TASK" --json | $J data.task.version)
     capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
 - stop: 'Handed over.'

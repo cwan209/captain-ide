@@ -135,6 +135,7 @@ mod tests {
     #[test]
     fn only_typed_words_on_a_card_without_an_agent_go_to_captain() {
         let card = |kind, run: Option<&str>, answer: &str| Ask {
+            reason: None,
             kind,
             run_id: run.map(str::to_owned),
             answer: Some(answer.to_owned()),

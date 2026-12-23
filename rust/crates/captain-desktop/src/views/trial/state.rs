@@ -235,10 +235,14 @@ impl TrialState {
         if !self.leaf {
             return Err(not_leaf().into());
         }
-        if budget.is_nan() || budget <= 0.0 {
-            return Err(t!("预算要大于 0", "Budget must be above 0").into());
-        }
         let variants = split_variants(typed)?;
+        if budget.is_nan() || budget <= 0.0 {
+            return Err(t!(
+                "预算写一个大于 0 的数，比如 2",
+                "Budget must be a number above 0, e.g. 2"
+            )
+            .into());
+        }
         Ok(self.estimate(Spec::Custom {
             variants,
             verifier,

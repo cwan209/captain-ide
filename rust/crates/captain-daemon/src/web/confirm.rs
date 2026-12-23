@@ -1,5 +1,4 @@
-//! Confirmations for destructive calls from the browser (TECH_DESIGN §22.6), ported from
-//! packages/daemon/src/server/web/confirm.ts. The page asks; the person answers on a page the
+//! Confirmations for destructive calls from the browser (TECH_DESIGN §22.6). The page asks; the person answers on a page the
 //! daemon renders on a second origin, which the app's page can neither script nor frame; a "yes"
 //! becomes a one-shot grant for that method with exactly those params.
 

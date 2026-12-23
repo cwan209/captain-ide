@@ -7,7 +7,6 @@ use captain_core::Task;
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::StreamExt as _;
 
-use super::super::cmd::{GitOptions, git};
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
 use super::pin::check_registered;
@@ -380,13 +379,8 @@ impl Worktrees {
     pub(super) async fn fresh_default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
         if !has_no_origin(self, repo).await {
             let name = self.default_branch(repo).await;
-            let opts = GitOptions {
-                network: true,
-                timeout: Some(FETCH_TIMEOUT),
-                ..self.git_options(repo)
-            };
             let spec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
-            let got = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+            let got = self.fetch(repo, &spec, Some(FETCH_TIMEOUT)).await;
             if got.code != 0 {
                 tracing::warn!(
                     repo = %repo.display(),

@@ -14,7 +14,7 @@ use captain_core::{
     AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams, Task,
     TaskCreateParams, TaskIntent, TaskPhase,
 };
-use captain_protocol::{CaptainError, ErrorCode, Role};
+use captain_protocol::{AskReason, CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -600,7 +600,11 @@ impl Tasks {
                 ..AskListParams::default()
             })
         })?;
-        if open.items.iter().any(|a| a.body.starts_with(ORPHAN_ASK)) {
+        if open
+            .items
+            .iter()
+            .any(|a| a.is_card(AskReason::OrphanFiles, ORPHAN_ASK))
+        {
             return Ok(());
         }
         let mut shown: Vec<String> = all.iter().take(20).map(|p| format!("- {p}")).collect();
@@ -608,6 +612,7 @@ impl Tasks {
             shown.push(format!("- … and {} more", all.len() - 20));
         }
         let p = CreateAskParams {
+            reason: Some(AskReason::OrphanFiles),
             options: Vec::new(),
             body: format!(
                 "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go.",

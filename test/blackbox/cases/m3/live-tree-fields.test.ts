@@ -3,7 +3,7 @@
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { IMPL, closeAllWorlds, realDaemonAvailable } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable } from '../../harness.ts';
 import {
   approve,
   approvedTree,
@@ -25,7 +25,7 @@ const kid = (kids: Record<string, Task>, k: string): string => kids[k]?.id ?? ''
 const stopped = async (w: Parameters<typeof workers>[0], id: string) =>
   (await workers(w, id)).every((r) => !live(r));
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'editing nodes of a running tree',
   { timeout: 120_000 },
   () => {

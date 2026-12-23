@@ -30,6 +30,7 @@ impl TrialPage {
                 fill(&self.variants, c.variants, window, cx);
                 fill(&self.budget, c.budget, window, cx);
             }
+            self.form_error = None;
             self.resumed = Some(task);
         }
         self.keep_open(cx);

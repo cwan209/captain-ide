@@ -1,14 +1,34 @@
 # captain-ide
 
-Captain is a task-first agent IDE for one person. You tell Captain what you want. It splits the
-work into a task tree, and you review the plan. Agents then do each task in its own git worktree.
-A background daemon owns every agent, so closing the app never stops the work.
+Run a dozen coding agents at once and you become their dispatcher: a dozen terminals to watch, each
+with its own progress, questions and half-finished work, and most of it is noise. Captain is there to
+keep that noise away from you. You look at tasks, not at agents, and it calls you when something needs
+**you**.
 
-![Home: the task tree in the sidebar, Captain in the middle, what needs you and the task list on the right](docs/images/desktop-01-home.png)
+What reaches you is a decision: a plan to approve, a question only you can answer, a permission, a
+result nobody could fully check. The rest is meant to be settled without you:
 
-**Status:** early, personal tool, in daily use by its author. Agents are
+- A worker's question goes to the agent leading its task tree first, and to you only when that agent
+  can't answer it.
+- A merge conflict, red CI or a failed check goes back to the agent that did the work.
+- Progress is a bar in the sidebar, not a message.
+
+It is early, and some cards still come up that should not. Each of those counts as a bug.
+
+![Home: your tasks and their progress in the sidebar, the talk with Captain in the middle, a question that needs you on the right](docs/images/desktop-01-home.png)
+
+Captain is a task-first agent IDE for one person. You tell it what you want, it splits the work into a
+task tree, and you review the plan. Agents then do each task in its own git worktree, and a separate
+agent checks the result. A background daemon owns every agent, so closing the app never stops the work.
+
+**Status:** a personal tool, in daily use by its author. Agents are
 [Claude Code](https://docs.claude.com/en/docs/claude-code). The app is in Chinese by default; switch
 it to English from the 语言 (Language) menu.
+
+This page and its screenshots describe `main`. The latest release, v0.3.3, looks older in places and
+does not have these yet: the task page's 任务树 (tree) and 结果 (result) tabs and its pull request strip,
+the terminal on Home, the Markdown reader, text size, the keys marked † below, and the looser worker
+limits (its workers run in the strict sandbox).
 
 You use Captain in two ways:
 
@@ -21,7 +41,8 @@ Both talk to the same daemon (`capi daemon run`). Everything is one Rust workspa
 
 ## Install
 
-You need Claude Code installed and signed in.
+You need macOS (Apple silicon or Intel) or Linux x64, `git`, and Claude Code installed and signed in.
+For pull requests, also the [GitHub CLI](https://cli.github.com), signed in (`gh auth login`).
 
 ```sh
 curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
@@ -37,8 +58,7 @@ On Linux there is no app, and nothing starts the daemon for you: keep
 `CAPTAIN_WORKSPACE=~/repos capi daemon run` running in a terminal (or under systemd). `capi doctor`
 says what is still missing.
 
-Since v0.3.0 the macOS release includes Captain.app. On v0.2.0 (CLI and daemon only), run
-`capi self-update` to get it; that is what `capi upgrade` was called then.
+On v0.2.0, run `capi self-update` instead: that is what `capi upgrade` was called then.
 
 Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
@@ -50,68 +70,90 @@ allow it on a card. `"agents": { "workerLimits": "sandbox" }` brings the strict 
 
 ## How a task goes
 
-**1. Ask Captain.** Type in the Captain panel, or press `⌘N` and describe the task, with or
-without 先做计划 (plan first). Captain works out the title, repository and done-when lines, and drafts
-a task tree when there is a plan to make.
+**1. Ask Captain.** Type on Home, or press `⌘N` and describe the task, with or without 先做计划 (plan
+first). You can paste pictures too. Captain asks what it needs to know, then works out the title,
+repository and done-when lines. When there is a plan to make, the task's leader agent drafts it. A
+follow-up goes into the task tree it belongs to.
 
-**2. Review the plan.** You get the generated `PLAN.md`, with Mermaid diagrams drawn in place, next
-to the tree. Select any text to comment on it. Edit the task table (split, merge, move, change a
-subtask's model, size or done-when lines), then approve. A checker agent reviews the plan first,
-and its findings show up inline.
+**2. Review the plan.** You get the goal, the decisions with the alternative to each, Mermaid diagrams
+drawn in place, and the task table. Select any text to comment on it, or switch a decision to its
+alternative. Edit the table (split, merge, move, change a subtask's model, size or done-when lines),
+then approve. A checker agent reviews the split first, and its findings show up as comments.
 
-![Plan review: the plan text, with the plan check's comments and yours beside it, Captain's replies under them](docs/images/desktop-02-plan.png)
+![Plan review: the decisions with a comment under one of them, and the buttons to approve or ask for changes](docs/images/desktop-02-plan.png)
 
 **3. Agents work.** Each task gets a real Claude Code terminal in its own worktree. Click into the
-terminal to take it over, or type in the box under it (made for Chinese input).
+terminal to take it over, or type in the box under it (made for Chinese input). A finished run stays
+readable, and you can still ask its agent questions.
 
-![A worker's live terminal, with the task's brief and done-when lines on the right](docs/images/desktop-03-terminal.png)
+![A worker's terminal after it finished, its draft PR above, the verdict, brief and done-when lines on the right](docs/images/desktop-03-terminal.png)
 
-**4. Answer what needs you.** Permission requests, questions and plans waiting for approval all
-land in **等你处理** (Needs you), in red. Answer them in place, often with one click.
+**4. Answer what needs you.** Permission requests, questions, plans waiting for approval and results
+that could not be fully checked all land in **等你处理** (Needs you), in red. Answer them in place,
+often with one click.
 
-![A worker's question in Needs you, with suggested answers as buttons](docs/images/desktop-04-needs-you.png)
+![A result with one criterion nobody could check: accept it, say what to change, or verify again](docs/images/desktop-04-needs-you.png)
 
-**5. Check the result.** A verifier checks each task against its acceptance criteria. Done
-subtasks merge into their parent. When a tree with a GitHub remote passes, you get a draft PR.
+**5. Check the result.** A verifier checks each task against its done-when lines, and done subtasks
+merge into their parent. When the whole tree passes you get a draft PR, or one PR per subtask if you
+asked for that. Captain then watches it: the agent comes back for a conflict, red CI or a requested
+change. Without a GitHub remote, the work lands on your default branch.
 
-| Code: the task's diff                                             | Tree: the whole task tree as boxes                    |
-| ----------------------------------------------------------------- | ----------------------------------------------------- |
-| ![Split diff of a finished task](docs/images/desktop-05-diff.png) | ![Task tree diagram](docs/images/desktop-06-tree.png) |
+![The result tab: what was built, how to try it and what to know, with the PR above](docs/images/desktop-05-result.png)
 
-A task page has five tabs: 工作 (work: tree and terminals), 计划 (plan), 代码 (code), 报告
-(report: time, tokens and cost per step) and 评测 (evals: rerun a task with other models, compare them with the original work and pick
-the best; `capi eval`).
+A task page has these tabs:
 
-![Report: where the time and money went](docs/images/desktop-07-report.png)
+- **任务树** (task tree, main tasks only): the main task and its subtasks, with state and cost.
+- **工作区** (workspace): the agents' terminals, the brief and the files the task made.
+- **结果** (result): what the agent says it did, and what the verifier found.
+- **计划** (plan): the review page from step 2.
+- **代码** (code): the diff. Comment on lines, and the task's agent gets the comments.
+- **报告** (report): where the time, tokens and money went, with hints on what to make faster or cheaper.
+- **评测** (eval): run a task again with other models, compare the versions, and pick one if the task
+  has no work of its own yet (`capi eval`).
+
+| Task tree                                                                  | Code: a comment on a line of the diff                                  |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| ![A main task tied to its three subtasks](docs/images/desktop-07-tree.png) | ![A comment box under a changed line](docs/images/desktop-06-diff.png) |
+
+| Report                                                                           | Eval                                                                          |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| ![Time, cost, hints and a timeline per agent](docs/images/desktop-08-report.png) | ![The original work beside two other models](docs/images/desktop-09-eval.png) |
 
 Open a task's code in your editor from its menu, page or diff, or with `capi task open <id>`
 (Cursor, Windsurf, Zed, VS Code, Sublime or JetBrains; set `CAPTAIN_EDITOR` to choose).
 
-Also built: a wiki of specs and decisions that feeds later briefs, Artifacts, tasks without a
-repository, several repos in one workspace, an archive, crash and restart recovery, Captain
-checkpoints, daily DB backups, GitHub PR watching, a shared browser for agents, and desktop
-notices. **Connectors** reach Jira, Confluence, Slack and other MCP servers: the daemon signs in and
-proxies them for the agents, so the agents never see a token. Captain is also an
-[MCP server](docs/MCP.md) for outside AI clients.
+Also built: a library (资料) with a wiki of specs and decisions that feeds later briefs, and the files
+your tasks made; tasks without a repository, several repos in one workspace, an archive, crash and
+restart recovery, Captain checkpoints, daily DB backups, a shared browser for agents, and desktop
+notices. Markdown files open inside the app, and Home has an ordinary terminal of your own.
+
+**Connectors** reach Jira, Confluence, Slack and other MCP servers: the daemon signs in and proxies
+them for the agents, so the agents never see a token. Captain is also an [MCP server](docs/MCP.md)
+for outside AI clients.
 
 ## Keys (desktop)
 
 Right-click almost anything (tasks, tree boxes, cards) for its menu.
 
-| keys        | what                              |
-| ----------- | --------------------------------- |
-| `⌘0`        | home                              |
-| `⌘[` / `⌘]` | back / forward                    |
-| `⌥⌘↑` `⌥⌘↓` | task above / below in the sidebar |
-| `⌃Tab`      | the task viewed before this one   |
-| `⌘N`        | new top-level task                |
-| `⌘K`        | find a task by name               |
-| `⌘J`        | Captain: chat ↔ terminal          |
-| `⌘1` … `⌘9` | a task page's tabs, in order      |
-| `⌘,`        | settings (theme: dark by default) |
-| `⌘+` / `⌘-` | larger / smaller text             |
-| `⌥⌘0`       | text at its normal size           |
-| `]`         | next card that needs you          |
+| keys        | what                                |
+| ----------- | ----------------------------------- |
+| `⌘0`        | home                                |
+| `⌘[` / `⌘]` | back / forward                      |
+| `⌥⌘↑` `⌥⌘↓` | task above / below in the sidebar † |
+| `⌃Tab`      | the task viewed before this one †   |
+| `⌘N`        | new top-level task                  |
+| `⌘K`        | find a task by name                 |
+| `⌘J`        | Captain: chat ↔ terminal            |
+| `⌘1` … `⌘9` | a task page's tabs, in order †      |
+| ``⌃` ``     | your own terminal on Home †         |
+| `⇧⌘R`       | report a problem                    |
+| `⌘,`        | settings (theme: dark by default)   |
+| `⌘+` / `⌘-` | larger / smaller text †             |
+| `⌥⌘0`       | text at its normal size †           |
+| `]`         | next card that needs you            |
+
+† on `main`, not in v0.3.3 yet.
 
 ## Command line
 
@@ -120,7 +162,7 @@ Right-click almost anything (tasks, tree boxes, cards) for its menu.
 ```sh
 capi task new "Add dark mode" --repo shop
 capi run start <id>                 # an agent starts on it
-capi task list
+capi task tree
 capi ask list                       # what needs you
 capi task report <id>               # time, tokens and cost
 ```
@@ -161,7 +203,7 @@ no fixes. `capi tui`, the terminal UI, was removed. Use Captain.app or `capi`.
 
 ## Development
 
-Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Design history: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
+Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (in Chinese). Design history: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
 [`docs/proposals/V2-RUST.md`](docs/proposals/V2-RUST.md). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 Build from source on a Mac with
 `cd rust && cargo build --release -p captain-cli -p captain-desktop`; don't point a source build

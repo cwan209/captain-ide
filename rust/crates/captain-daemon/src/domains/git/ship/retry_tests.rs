@@ -49,3 +49,28 @@ async fn the_work_lands_once_the_way_is_clear_and_else_is_asked_about_again() {
     try_again(&s, || s.ws.join("a.txt").exists()).await;
     assert!(open(&s).is_empty());
 }
+
+/// A misspelled key beside `"pullRequest": "off"` opened a PR and pushed (12/23): the defaults took
+/// over. Nothing goes out until the file can be read.
+#[tokio::test]
+async fn work_stays_here_while_the_git_settings_cannot_be_used() {
+    let s = Setup::new();
+    crate::domain::Domain::start(std::sync::Arc::clone(&s.ship))
+        .await
+        .unwrap();
+    std::fs::create_dir_all(&s.home).unwrap();
+    let config = s.home.join("config.json");
+    std::fs::write(
+        &config,
+        r#"{"git": {"pullRequest": "off", "integraton": 1}}"#,
+    )
+    .unwrap();
+    let t = s.work("a", "a.txt", "a\n").await;
+    s.passed(&t);
+    assert!(s.ship.ship(&t.id).await.is_err());
+    let cards = open(&s);
+    assert!(cards[0].body.contains("integraton"), "{}", cards[0].body);
+    assert!(!s.ws.join("a.txt").exists());
+    std::fs::write(&config, "{}").unwrap();
+    try_again(&s, || s.ws.join("a.txt").exists()).await;
+}

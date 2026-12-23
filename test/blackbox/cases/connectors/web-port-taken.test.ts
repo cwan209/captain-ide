@@ -3,11 +3,11 @@
 import { createServer, type AddressInfo } from 'node:net';
 import type { Ask } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('a taken web port', () => {
+describe.skipIf(!realDaemonAvailable())('a taken web port', () => {
   test('is a card until the port is free, then the daemon listens', async () => {
     const other = createServer();
     await new Promise<void>((r) => other.listen(0, '127.0.0.1', r));

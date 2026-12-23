@@ -263,6 +263,7 @@ impl PrLinks {
             }
         } else {
             let p = CreateAskParams {
+                reason: None,
                 options: Vec::new(),
                 body: format!(
                     "PR {key} of task {} was closed without merging; the task is blocked.\n{url}",

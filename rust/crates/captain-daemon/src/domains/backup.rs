@@ -1,5 +1,4 @@
-//! The daily DB backup (§5.7) and `db.backup` / `db.backups`, ported from TS
-//! `packages/daemon/src/lifecycle/backup.ts` (#143). The schedule looks every hour (and when a test
+//! The daily DB backup (§5.7) and `db.backup` / `db.backups` (#143). The schedule looks every hour (and when a test
 //! moves the clock) whether the newest daily backup is older than the interval, rather than
 //! sleeping a whole day: a timer that long drifts across a laptop's sleep, and a daemon restarted
 //! daily would never reach it. The same hourly tick drops idempotency records past their 7 days

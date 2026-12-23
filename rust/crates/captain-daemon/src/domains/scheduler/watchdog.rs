@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
 use super::stalled::{Outside, Still, Why, still};
@@ -26,17 +26,31 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-/// How the card starts: how the daemon finds its own again, and what the desktop app reads.
+/// How the card starts: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LEAD: &str = "Nothing is moving \"";
 /// Passes a task must stand still through.
 const PASSES: u32 = 4;
 /// The same when someone may be waiting on purpose.
 const SLOW_PASSES: u32 = 5 * PASSES;
-/// Other tasks of the tree named on the card.
-const MAX_OTHERS: usize = 5;
+/// Tasks named in one list on the card.
+const MAX_NAMED: usize = 5;
+
+/// `"A", "B" and 3 more`.
+fn named(titles: &[String]) -> String {
+    let list: Vec<String> = titles
+        .iter()
+        .take(MAX_NAMED)
+        .map(|t| format!("\"{t}\""))
+        .collect();
+    let list = list.join(", ");
+    match titles.len().saturating_sub(MAX_NAMED) {
+        0 => list,
+        more => format!("{list} and {more} more"),
+    }
+}
 
 pub(super) fn is_ours(a: &Ask) -> bool {
-    a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
+    a.is_card(AskReason::Stalled, LEAD)
 }
 
 impl Why {
@@ -60,6 +74,7 @@ impl Why {
             Self::Ended => "its agent ended without handing it over.",
             Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
             Self::Waiting(_) => "its agent waits for something in its terminal.",
+            Self::OnlyDrafts(_) => "all that is left under it are drafts nobody approved.",
         }
     }
 
@@ -86,7 +101,20 @@ impl Why {
                 "Look at its terminal (`capi run attach {}`).",
                 short_id(run)
             ),
+            Self::OnlyDrafts(titles) => format!(
+                "Approve them on the plan page (or `capi plan approve <draft>`), or delete those no longer needed. Drafts: {}.",
+                named(titles)
+            ),
         }
+    }
+
+    /// Whether the card `body` still says what is so.
+    fn told_in(&self, body: &str) -> bool {
+        body.contains(self.says())
+            && match self {
+                Self::OnlyDrafts(titles) => body.contains(&format!("Drafts: {}.", named(titles))),
+                _ => true,
+            }
     }
 
     fn run(&self) -> Option<String> {
@@ -161,7 +189,7 @@ impl Watchdog {
         open.retain(|a| {
             let holds = found
                 .iter()
-                .any(|s| a.task_id.as_deref() == Some(&s.task) && a.body.contains(s.why.says()));
+                .any(|s| a.task_id.as_deref() == Some(&s.task) && s.why.told_in(&a.body));
             if !holds {
                 self.dismiss(a);
             }
@@ -254,21 +282,8 @@ impl Watchdog {
             s.why.next(&id)
         );
         if !others.is_empty() {
-            let named: Vec<String> = others
-                .iter()
-                .take(MAX_OTHERS)
-                .map(|o| format!("\"{}\"", o.title))
-                .collect();
-            let more = others.len().saturating_sub(MAX_OTHERS);
-            let more = if more == 0 {
-                String::new()
-            } else {
-                format!(" and {more} more")
-            };
-            let also = format!(
-                "\nAlso standing still in this tree: {}{more}.",
-                named.join(", ")
-            );
+            let titles: Vec<String> = others.iter().map(|o| o.title.clone()).collect();
+            let also = format!("\nAlso standing still in this tree: {}.", named(&titles));
             body.push_str(&also);
         }
         tracing::warn!(task = s.task, why = ?s.why, "a task stands still; telling the person");
@@ -277,6 +292,7 @@ impl Watchdog {
             task_id: Some(s.task.clone()),
             run_id: s.why.run(),
             kind: Some(AskKind::Stuck),
+            reason: Some(AskReason::Stalled),
             route_to: Some("user".into()),
             ..CreateAskParams::default()
         };

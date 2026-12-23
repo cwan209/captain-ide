@@ -17,10 +17,12 @@ use futures_util::future::Shared;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::failing;
 use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
 use super::reads::Reads;
+use super::writers::Writers;
 use super::{GhOutput, Polled};
 use crate::clock::ms_from_iso;
 use crate::domain::{BoxFuture, Call};
@@ -28,6 +30,11 @@ use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::runtime::Runtime;
 use crate::store::Store;
+
+/// A PR seen this recently is not looked up again for an agent.
+const FRESH_MS: i64 = 20_000;
+/// How long an agent waits for that second look.
+const LOOK_AGAIN: Duration = Duration::from_secs(15);
 
 /// Runs one `gh` call: arguments and stdin.
 pub type GhFn = Arc<dyn Fn(Vec<String>, String) -> BoxFuture<'static, GhOutput> + Send + Sync>;
@@ -80,6 +87,7 @@ pub struct Sources {
     poll_timeout: Duration,
     in_flight: Mutex<HashMap<String, PollFuture>>,
     pub reads: Reads,
+    writers: Writers,
 }
 
 impl std::fmt::Debug for Sources {
@@ -142,6 +150,13 @@ fn changes_since(
     Ok(changes)
 }
 
+/// Not reported yet, and not history of an item only now followed.
+fn is_new(prev: &BTreeMap<String, ItemState>, c: &ObservedChange) -> bool {
+    let key = c.change.get("observationKey").and_then(Value::as_str);
+    let seen = prev.get(&c.item_key).map(|s| &s.seen_keys);
+    !c.old && !seen.is_some_and(|seen| key.is_some_and(|k| seen.iter().any(|x| x == k)))
+}
+
 fn with_item_key(change: &Value, item_key: &str) -> Value {
     let mut o = change.as_object().cloned().unwrap_or_default();
     o.insert("itemKey".into(), item_key.into());
@@ -158,6 +173,7 @@ impl Sources {
             poll_timeout,
             in_flight: Mutex::new(HashMap::new()),
             reads: Reads::default(),
+            writers: Writers::default(),
         })
     }
 
@@ -200,7 +216,33 @@ impl Sources {
         self.store.query(captain_core::Core::source_list)
     }
 
-    /// `source.pr`: what the github-pr sources last saw of one PR. Reads only; never calls GitHub.
+    /// `source.pr`. An agent repeats the answer to the person, who may have merged the PR a minute
+    /// ago: Captain told them to go and merge four that were merged (real use, 12/23). So for an
+    /// agent an open PR is looked up again first. The app and the CLI ask often and get the last
+    /// poll's answer at once.
+    pub async fn pr_for(
+        self: &Arc<Self>,
+        call: &Call,
+        input: &str,
+    ) -> Result<PrResult, CaptainError> {
+        let known = self.pr(input)?;
+        let open = known.status.as_ref().is_some_and(|s| s.state == "OPEN");
+        let at = known.polled_at.as_deref().and_then(ms_from_iso);
+        let old = at.is_none_or(|t| self.rt.clock.now_ms() - t > FRESH_MS);
+        let Some(source) = known.source.as_deref().filter(|_| open && old) else {
+            return Ok(known);
+        };
+        if call.caller.run.is_none() {
+            return Ok(known);
+        }
+        // A failed or slow look leaves the old answer, which says how old it is.
+        match tokio::time::timeout(LOOK_AGAIN, self.poll(source, false)).await {
+            Ok(Ok(_)) => self.pr(input),
+            _ => Ok(known),
+        }
+    }
+
+    /// What the github-pr sources last saw of one PR. Reads only; never calls GitHub.
     pub fn pr(&self, input: &str) -> Result<PrResult, CaptainError> {
         let key = pr_key_of(input).ok_or_else(|| {
             CaptainError::new(
@@ -306,23 +348,20 @@ impl Sources {
                 && !prev.contains_key(&c.item_key)
                 && task_prs.iter().any(|p| p.key == c.item_key && p.reopened);
         }
+        let baseline = source.last_polled_at.is_none();
+        let new = changes.iter_mut().filter(|c| !baseline && is_new(&prev, c));
+        let now = self.rt.clock.now_ms();
+        self.writers
+            .check(&self.gh, self.poll_timeout, now, &cfg.trusted_logins, new)
+            .await;
+        let new = changes.iter_mut().filter(|c| !baseline && is_new(&prev, c));
+        failing::name(&self.gh, self.poll_timeout, new).await;
         if dry_run {
-            let baseline = source.last_polled_at.is_none();
-            let fresh = if baseline {
-                Vec::new()
-            } else {
-                changes
-                    .iter()
-                    .filter(|c| {
-                        let key = c.change.get("observationKey").and_then(Value::as_str);
-                        !c.old
-                            && !prev.get(&c.item_key).is_some_and(|s| {
-                                key.is_some_and(|k| s.seen_keys.iter().any(|x| x == k))
-                            })
-                    })
-                    .map(|c| with_item_key(&c.change, &c.item_key))
-                    .collect()
-            };
+            let fresh = changes
+                .iter()
+                .filter(|c| !baseline && is_new(&prev, c))
+                .map(|c| with_item_key(&c.change, &c.item_key))
+                .collect();
             return Ok(PollOutcome {
                 items: polled.len(),
                 baseline,

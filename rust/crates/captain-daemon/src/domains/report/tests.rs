@@ -442,6 +442,33 @@ fn a_trial_s_variants_are_not_rework() {
 }
 
 #[test]
+fn an_eval_of_opus_is_no_waste_to_save() {
+    let mut r = run("r_1", "t_a", 0, 1, Some(60), 0.62);
+    r.model = "opus".into();
+    let input = RunInput {
+        run: r,
+        steps: Some(vec![step(StepKind::Llm, 2, 9, "done", Some((1000, 100)))]),
+        asks: vec![],
+    };
+    let (run, segs) = build_run(&input, 0, 400);
+    let t = task("t_a", None);
+    let told = |trial| {
+        let view = RunView {
+            run: &run,
+            segs: &segs,
+            task: Some(&t),
+            trial,
+            lang: Lang::Zh,
+        };
+        hints(&[view], None, Lang::Zh)
+            .iter()
+            .any(|h| h.rule == "big_model_small_task")
+    };
+    assert!(told(false));
+    assert!(!told(true));
+}
+
+#[test]
 fn fixed_segment_labels_read_in_english() {
     use super::english::label;
     assert_eq!(label("启动 agent"), "Starting the agent");

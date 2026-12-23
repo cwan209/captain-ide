@@ -71,6 +71,11 @@ impl Runs {
             state: agent_state(run.state),
             plan: &plan,
         };
+        let child = self.is_from_a_child(&run, raw);
+        // The child waits for the person's answer, and nobody else would show its question.
+        if child && name != "PermissionRequest" {
+            return Vec::new();
+        }
         let events = adapter.translate(raw, &ctx);
         if let RawSignal::Hook { name, data } = raw
             && name == "PostToolUseFailure"
@@ -117,7 +122,9 @@ impl Runs {
                 ),
                 _ => format!("{source}:{name}"),
             };
+            // A child's question does not stop the run, and no later hook would set it going again.
             let moved = state_after(run.state, event)
+                .filter(|_| !child)
                 .and_then(|next| self.transition(&id, next, confidence, &signal, None));
             if run.state == RunState::Errored && moved.is_some() {
                 self.close_failed_turn(&id);

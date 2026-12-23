@@ -331,3 +331,15 @@ pub fn readable_body(body: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// The body under the page's title: agents often open it with the title once more.
+#[must_use]
+pub fn body_under_title(page: &Page) -> String {
+    let body = readable_body(&page.body);
+    let mut rest = body.trim_start().splitn(2, '\n');
+    let first = rest.next().and_then(|l| l.strip_prefix("# "));
+    if first.is_some_and(|l| l.trim() == page.summary.title.trim()) {
+        return rest.next().unwrap_or_default().trim_start().to_owned();
+    }
+    body
+}

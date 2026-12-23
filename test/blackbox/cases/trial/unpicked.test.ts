@@ -2,7 +2,7 @@
 // parent, with nothing in Needs you. Rust only: the TS daemon is frozen.
 import type { Ask, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { approve, approvedTree, node, sleep, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -31,7 +31,7 @@ async function planned(verifier: string): Promise<{ w: World; kid: string; trial
   return { w, kid, trial };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a planned task whose eval ended',
   { timeout: 120_000 },
   () => {

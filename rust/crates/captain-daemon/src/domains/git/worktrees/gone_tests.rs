@@ -98,3 +98,30 @@ async fn commits_after_the_branch_was_deleted_still_merge() {
     assert_eq!(names, "one.txt\ntwo.txt");
     sh_git(&t.repo(), &["merge", "-q", "--ff-only", &t.branch]);
 }
+
+/// Its uncommitted work was offered for deletion, and starting the task said "move it away".
+#[tokio::test]
+async fn a_moved_captain_folder_keeps_its_work_and_says_how_to_go_on() {
+    let t = task().await;
+    std::fs::write(t.dir.join("unsaved.txt"), "work\n").unwrap();
+    // The row of a daemon whose Captain folder was at another place then.
+    let old = "/gone/.captain/worktrees/x";
+    let p = captain_core::RecordWorktreeParams {
+        task_id: t.id.clone(),
+        repo: t.repo().to_string_lossy().into_owned(),
+        path: old.to_owned(),
+        branch: t.branch.clone(),
+        base_sha: String::new(),
+    };
+    t.f.store
+        .command_as("system", |c, ctx| c.worktree_record(ctx, &p))
+        .unwrap();
+    assert!(t.f.wt.orphans().unwrap().is_empty());
+    let e = t.f.wt.ensure(&t.id).await.unwrap_err();
+    assert!(
+        e.to_string().contains("was moved from /gone/.captain"),
+        "{e}"
+    );
+    assert!(e.body.hint.unwrap().contains("'/gone/.captain'"));
+    assert!(t.dir.join("unsaved.txt").exists());
+}

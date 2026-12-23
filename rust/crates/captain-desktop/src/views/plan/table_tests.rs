@@ -26,7 +26,11 @@ fn open_table(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>,
     (handle, page, store)
 }
 
-fn act(cx: &mut TestAppContext, h: WindowHandle<Root>, f: impl FnOnce(&mut Window, &mut App)) {
+pub(super) fn act(
+    cx: &mut TestAppContext,
+    h: WindowHandle<Root>,
+    f: impl FnOnce(&mut Window, &mut App),
+) {
     cx.update_window(h.into(), |_, w, cx| {
         w.render_frame(cx);
         f(w, cx);

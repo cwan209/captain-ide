@@ -4,10 +4,9 @@
 import type { CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 // v1 runs Captain headless behind the dock; v2 runs it as interactive Claude in a pty (V2-RUST §5).
-const MODE = IMPL === 'rust' ? 'terminal' : 'headless';
 
 afterEach(closeAllWorlds);
 
@@ -56,7 +55,7 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     );
     const status = await w.capJson<Status>`captain status`;
     expect(status.run?.role).toBe('captain');
-    expect(status.mode).toBe(MODE);
+    expect(status.mode).toBe('terminal');
 
     // A worker finishing is an agent turn: tagged, answered, folded in the UI.
     const { task } = await w.capJson<{ task: Task }>`task new ${'Add login'}`;
@@ -112,28 +111,16 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     const answered = await answers();
     await w.capJson`captain send ${'still there?'}`;
     await until(async () => (await answers()) > answered, 'answer after resume');
-    if (MODE === 'headless') {
-      // The raw view reads the run log; the result line lands just after the Stop hook.
-      await until(async () => {
-        const raw = await w.capJson<{
-          events: { data: { type?: string } }[];
-        }>`captain raw --limit 50`;
-        return raw.events.some((e) => e.data.type === 'result');
-      }, 'raw result event');
-    } else {
-      // A terminal Captain has no stream to read: the message was typed into the resumed process.
-      const resumedPid = w
+    // A terminal Captain has no stream to read: the message was typed into the resumed process.
+    const resumedPid = w.agentLog().find((e) => e.t === 'start' && e['runId'] === resumed.id)?.pid;
+    expect(
+      w
         .agentLog()
-        .find((e) => e.t === 'start' && e['runId'] === resumed.id)?.pid;
-      expect(
-        w
-          .agentLog()
-          .some(
-            (e) =>
-              e.t === 'input' && e.pid === resumedPid && String(e['text']).includes('still there?'),
-          ),
-      ).toBe(true);
-    }
+        .some(
+          (e) =>
+            e.t === 'input' && e.pid === resumedPid && String(e['text']).includes('still there?'),
+        ),
+    ).toBe(true);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

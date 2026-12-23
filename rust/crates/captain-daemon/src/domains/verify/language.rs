@@ -4,13 +4,13 @@
 
 use std::path::Path;
 
-use crate::domains::git::Worktrees;
+use crate::domains::git::{RepoWrites, Worktrees};
 
 /// Lines shown at most: enough to act on, short enough for a brief.
 const MAX_LINES: usize = 12;
 
 pub async fn language_section(wt: &Worktrees, task_id: &str, cwd: &str, base: &str) -> String {
-    if wt.repo_writes_chinese(task_id).await != Some(false) {
+    if wt.repo_writes(task_id).await != Some(RepoWrites::NoChinese) {
         return String::new();
     }
     let found = wt.chinese_added(Path::new(cwd), base, MAX_LINES).await;

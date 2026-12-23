@@ -2,7 +2,7 @@
 // blocked, done) were news. The person's changes to the task list reach Captain now too.
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -22,7 +22,7 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000)
 const seen = (w: World, text: string) =>
   until(async () => (await bodies(w)).some((b) => b.includes(text)) || false, text);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'changes to the task list are news for Captain',
   { timeout: 90_000 },
   () => {

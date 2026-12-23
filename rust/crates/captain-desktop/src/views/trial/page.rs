@@ -33,6 +33,8 @@ pub struct TrialPage {
     pub(super) custom: bool,
     pub(super) variants: Entity<InputState>,
     pub(super) budget: Entity<InputState>,
+    /// What is wrong with the models or the budget typed, said under them.
+    pub(super) form_error: Option<String>,
     /// The task whose half-written form was given back.
     pub(super) resumed: Option<String>,
     _typed: [Subscription; 2],
@@ -88,6 +90,7 @@ impl TrialPage {
             custom: false,
             variants,
             budget,
+            form_error: None,
             resumed: None,
             _typed: typed,
             ticking: false,
@@ -252,13 +255,16 @@ impl TrialPage {
             .trim_start_matches('$')
             .parse::<f64>()
             .unwrap_or(0.0);
+        self.form_error = None;
         match self.state.eval_custom(&typed, None, budget) {
             Ok(reqs) => {
                 self.custom = false;
                 self.send(reqs, cx);
             }
             Err(e) => {
-                self.state.notice = Some(Notice::Error(e));
+                // Above the page it pushed the form down, and the next click on 估算花费 landed on
+                // a preset's 开始: an eval nobody asked for, at once (12/23).
+                self.form_error = Some(e);
                 cx.notify();
             }
         }
