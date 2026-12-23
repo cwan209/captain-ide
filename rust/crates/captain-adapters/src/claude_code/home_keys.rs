@@ -74,8 +74,8 @@ pub fn open_to_commands(home: &str) -> Vec<String> {
         .collect()
 }
 
-/// Permission rules for the Read tool. Claude closes what they name to the sandbox as well, even
-/// where the sandbox opens it: so no `id_*`, which would take the public keys along.
+/// Permission rules for the Read tool. Claude refuses a command that names such a file too, whatever
+/// the sandbox opens: so no `id_*`, which would take the public keys along (2.1.357).
 pub fn read_rules(home: &str) -> Vec<String> {
     let mut keys = ssh_names(home, |n| {
         n.starts_with("id_")

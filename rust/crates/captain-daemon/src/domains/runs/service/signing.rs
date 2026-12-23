@@ -19,7 +19,8 @@ fn has_keys(user_home: &Path) -> bool {
 
 impl Runs {
     /// `gpg` starts its agent when none runs. Started by a sandboxed command it could not read the
-    /// keys, and would stay as the agent of the person's own `gpg` too. Does nothing when one runs.
+    /// keys, and would stay as the agent of the person's own `gpg`, which then cannot sign either
+    /// (Mac mini 12/23). Does nothing when one runs.
     pub(super) async fn start_gpg_agent(&self) {
         let Some(home) = self.opts.sandbox.as_ref().map(|s| s.user_home.clone()) else {
             return;
