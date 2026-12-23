@@ -1,6 +1,6 @@
 //! What a verifier is told.
 
-use super::{Verify, findings, person};
+use super::{Verify, findings, person, told};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
 use crate::domains::verify::uncommitted::sections;
@@ -161,14 +161,7 @@ impl Verify {
             format!("## The task as the worker got it\n\n{task_brief}"),
             // Dogfood #302: the person told the worker in its terminal to drop an example; the
             // verifier never saw it and returned partial for the missing example.
-            if person.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, sent it a message (themselves or through Captain), or answered an agent's question, about the task or one of its subtasks. Where it narrows or changes the brief or a criterion, judge against the person's words. Each thing they ask the result to have or do counts as one more acceptance criterion, also when the list below the task does not name it: a request made after the task was first done is what this round is about. A later request replaces an earlier one it contradicts. Questions, answers to a \"may I\", and remarks on how to work are not criteria.\n{}",
-                    person.join("\n")
-                )
-            },
+            told::section(&person),
             check,
             report,
         ]
