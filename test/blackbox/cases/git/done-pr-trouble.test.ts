@@ -109,6 +109,37 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect(creates(w)).toHaveLength(1);
     });
 
+    test('commits somebody pushed to the PR come along, in the merge and to the agent', async () => {
+      const { w, task, branch, git, merge, trouble } = await delivered();
+      git('checkout', '-q', branch);
+      git('commit', '-q', '--allow-empty', '-m', 'Apply suggestion');
+      git('push', '-q', 'origin', branch);
+      const theirs = git('rev-parse', 'HEAD');
+      git('checkout', '-q', 'main');
+      merge('theirs.txt');
+      await trouble({ mergeable: 'CONFLICTING' });
+      await until('the merge to be noted', async () =>
+        (await notes(w, task.id)).some((t) => t.includes('merged main in and pushed')),
+      );
+      git('fetch', '-q');
+      git('merge-base', '--is-ancestor', theirs, `origin/${branch}`);
+      git('merge-base', '--is-ancestor', 'origin/main', `origin/${branch}`);
+      expect(await openAsks(w)).toEqual([]);
+    });
+
+    test('a PR pointed at another branch does not get main merged into it', async () => {
+      const { w, task, branch, git, merge, trouble } = await delivered();
+      git('push', '-q', 'origin', 'main:release');
+      merge('only-on-main.txt');
+      await trouble({ mergeable: 'CONFLICTING', baseRef: 'release' });
+      await until('the agent to be told', async () =>
+        Promise.resolve(told(w).some((t) => t.includes('it conflicts with release'))),
+      );
+      git('fetch', '-q');
+      expect(git('ls-tree', '--name-only', `origin/${branch}`)).not.toContain('only-on-main');
+      expect((await notes(w, task.id)).join('\n')).not.toContain('merged main in');
+    });
+
     test('failing CI too; after two tries the person is asked', async () => {
       const { w, task, trouble } = await delivered();
       for (const round of [1, 2]) {

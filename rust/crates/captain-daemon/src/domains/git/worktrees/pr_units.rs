@@ -73,7 +73,12 @@ impl Worktrees {
         self.is_ancestor(repo, &o, &b).await
     }
 
-    pub(super) async fn is_ancestor(&self, repo: &Path, older: &str, newer: &str) -> bool {
+    pub(in crate::domains::git) async fn is_ancestor(
+        &self,
+        repo: &Path,
+        older: &str,
+        newer: &str,
+    ) -> bool {
         let r = self
             .raw(repo, &["merge-base", "--is-ancestor", older, newer])
             .await;

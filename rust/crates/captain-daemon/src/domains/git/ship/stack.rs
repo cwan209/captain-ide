@@ -100,8 +100,8 @@ impl ShipTrees {
         branch: &str,
         url: &str,
     ) -> Result<(), CaptainError> {
-        if let Err(why) = self.push_branch(repo_p, branch).await {
-            return self.ask(task, &why);
+        if !self.pushed(task, repo_p, branch).await? {
+            return Ok(());
         }
         let base = self.base_of(task, repo_p).await?.branch;
         // Not `gh pr edit`: older versions also ask for Projects (classic), which GitHub removed,

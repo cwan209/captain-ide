@@ -99,6 +99,30 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       git('merge', '-q', '--no-edit', `origin/${branch}`);
     });
 
+    test('reverted after the merge: the new PR has all of the work again', async () => {
+      const { w, task, branch } = await shipped();
+      const git = hubOf(w);
+      const merged = git('rev-parse', `origin/${branch}`);
+      const files = git('diff', '--name-only', `origin/main...${merged}`).split('\n');
+      git('checkout', '-q', 'main');
+      git('merge', '-q', '--squash', merged);
+      git('commit', '-q', '-m', 'Greeting (#1)');
+      const mergeSha = git('rev-parse', 'HEAD');
+      git('revert', '--no-edit', 'HEAD');
+      git('push', '-q', 'origin', 'main');
+      w.github?.set([{ ...past(branch, 'MERGED', merged), mergeSha }]);
+
+      await oneMore(w, task);
+      await until('the second PR', () => Promise.resolve(creates(w).length === 2));
+      await until('it to be noted', async () =>
+        (await notes(w, task.id)).some((t) => t.includes('merged and then reverted on main')),
+      );
+      git('fetch', '-q');
+      const shown = git('diff', '--name-only', `origin/main...origin/${branch}`).split('\n');
+      expect(shown).toEqual(expect.arrayContaining(files));
+      git('merge', '-q', '--no-edit', `origin/${branch}`);
+    });
+
     test('closed without merging: a new PR; still open: the same one', async () => {
       const { w, task, branch } = await shipped();
       const git = hubOf(w);
