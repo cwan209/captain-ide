@@ -152,21 +152,7 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
             ),
             t!("取消任务", "Cancel task"),
         ),
-        Item::Done if open_below(d, n) > 0 => ask(
-            tf!(
-                "「{t}」还有 {} 个子任务没做完，仍然标为完成？正在跑的 agent 会停下，剩下的不再开始；没做完的改动留在各自的分支上，不会交付。",
-                "“{t}” has {} unfinished subtasks. Mark it done anyway? Running agents stop and the rest never start; unfinished changes stay on their own branches and are not delivered.",
-                open_below(d, n)
-            ),
-            t!("标为完成", "Mark done"),
-        ),
-        Item::Done if live => ask(
-            tf!(
-                "把「{t}」标为完成？正在进行的运行会被停掉。",
-                "Mark “{t}” done? Its running run will be stopped."
-            ),
-            t!("标为完成", "Mark done"),
-        ),
+        Item::Done => done(d, n, live),
         Item::Archive => ask(
             tf!(
                 "归档{what}{stops}？以后能从归档页恢复，没提交的改动也会留着。{}",
@@ -194,6 +180,30 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         }),
         _ => None,
     }
+}
+
+/// Asks before marking `n` done when that stops an agent or leaves subtasks unfinished.
+fn done(d: &Data, n: &Node, live: bool) -> Option<Confirm> {
+    let t = &n.title;
+    let open = open_below(d, n);
+    let text = if open > 0 {
+        tf!(
+            "「{t}」还有 {open} 个子任务没做完，仍然标为完成？正在跑的 agent 会停下，剩下的不再开始；没做完的改动留在各自的分支上，不会交付。",
+            "“{t}” has {open} unfinished subtasks. Mark it done anyway? Running agents stop and the rest never start; unfinished changes stay on their own branches and are not delivered."
+        )
+    } else if live {
+        tf!(
+            "把「{t}」标为完成？正在进行的运行会被停掉。",
+            "Mark “{t}” done? Its running run will be stopped."
+        )
+    } else {
+        return None;
+    };
+    Some(Confirm {
+        text,
+        button: t!("标为完成", "Mark done"),
+        preview: None,
+    })
 }
 
 /// Subtasks at any depth that end unfinished when `n` is marked done. A draft nobody started was
