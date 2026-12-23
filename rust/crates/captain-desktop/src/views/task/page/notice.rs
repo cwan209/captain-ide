@@ -20,7 +20,8 @@ impl TaskPage {
         cx: &mut Context<Self>,
     ) {
         let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
-        self.notice = Some((text.into(), tone));
+        // Empty words take a waiting line away.
+        self.notice = (!text.is_empty()).then(|| (text.into(), tone));
         cx.notify();
         self.fade_notice(cx);
     }

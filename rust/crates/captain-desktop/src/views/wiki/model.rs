@@ -172,9 +172,9 @@ pub fn list_items(v: Value) -> Result<Vec<Item>, CaptainError> {
 }
 
 /// The words of a hit on one line: its marks, code fences and line starts (`#`, `-`, `>`) say
-/// nothing in a list row.
+/// nothing in a list row, and neither do the marks of bold and code.
 fn one_line(snippet: &str) -> String {
-    let words = snippet.replace(['[', ']'], "");
+    let words = snippet.replace(['[', ']'], "").replace("**", "");
     let lines = words
         .lines()
         .map(str::trim)
@@ -188,7 +188,7 @@ fn one_line(snippet: &str) -> String {
             }
         })
         .filter(|l| !l.is_empty());
-    lines.collect::<Vec<_>>().join(" ")
+    lines.collect::<Vec<_>>().join(" ").replace('`', "")
 }
 
 /// Search hits keep the daemon's rank. The daemon wraps each hit in `[` `]` (FTS5 `snippet`);

@@ -290,7 +290,8 @@ pub fn open_edit(
         if failed {
             against.set(now(&store, &node, cx).version.max(against.get()));
         }
-        let moved = failed && against.get() != node.version;
+        let here = store.read(cx).data().node(&node.id).is_some();
+        let moved = failed && here && against.get() != node.version;
         form(dialog, e != Edit::of(&node), &state)
             .title(heading.clone())
             .w(gpui_kit::px(560.))
