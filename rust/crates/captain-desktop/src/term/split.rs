@@ -39,6 +39,16 @@ impl Layout {
         split_in(&mut self.root, at, axis, new)
     }
 
+    /// Puts `new`, which is not in the layout, left of everything else.
+    pub fn put_first(&mut self, new: PaneId) {
+        if let Node::Split(Axis::Row, children) = &mut self.root {
+            children.insert(0, Node::Pane(new));
+        } else {
+            let rest = std::mem::replace(&mut self.root, Node::Pane(new));
+            self.root = Node::Split(Axis::Row, vec![Node::Pane(new), rest]);
+        }
+    }
+
     /// Removes `id`; a group left with one child becomes that child. False when `id` is the last
     /// pane (the caller decides what an empty area means) or not here.
     pub fn close(&mut self, id: PaneId) -> bool {
@@ -141,6 +151,18 @@ mod tests {
         );
         assert!(l.split(1, Axis::Row, 4), "inserted right after 1");
         assert_eq!(l.panes(), vec![1, 4, 2, 3]);
+    }
+
+    #[test]
+    fn a_pane_put_first_is_left_of_the_rest() {
+        let mut l = Layout::single(1);
+        l.split(1, Axis::Column, 2);
+        l.put_first(0);
+        assert_eq!(l.panes(), vec![0, 1, 2]);
+        assert!(l.close(0));
+        l.split(1, Axis::Row, 3);
+        l.put_first(0);
+        assert_eq!(l.panes(), vec![0, 1, 3, 2]);
     }
 
     #[test]

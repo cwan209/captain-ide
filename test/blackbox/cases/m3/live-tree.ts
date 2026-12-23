@@ -74,10 +74,10 @@ export async function child(w: World, parent: string, title: string, extra: stri
 }
 
 /** A world with the scheduler on, gated workers and an idle leader. */
-export const liveWorld = (maxWorkers: number) =>
+export const liveWorld = (maxWorkers: number, env: Record<string, string> = {}) =>
   world({
-    agents: { worker: 'gated-task', leader: 'idle' },
-    env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_MAX_WORKERS: String(maxWorkers) },
+    agents: { worker: 'gated-task', leader: 'idle', verifier: 'verify-pass' },
+    env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_MAX_WORKERS: String(maxWorkers), ...env },
   });
 
 /** A draft root with these children, approved. */

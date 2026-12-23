@@ -18,6 +18,7 @@ use super::worktrees::{MergeProblem, Worktrees};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
+use crate::domains::heard::Heard;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
@@ -54,13 +55,15 @@ pub(super) fn asks_for_order(a: &captain_core::Ask) -> bool {
 }
 
 pub struct Integration {
-    rt: Arc<Runtime>,
+    pub(super) rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
     pub(super) worktrees: Arc<Worktrees>,
     asks: Arc<Asks>,
     /// How long to wait for a finished task's worker to stop before resuming its session.
     pub stop_wait: Duration,
     subs: Mutex<Vec<Subscription>>,
+    /// Moved tasks whose work was brought along.
+    pub(super) brought: Heard,
 }
 
 impl std::fmt::Debug for Integration {
@@ -77,8 +80,10 @@ impl Integration {
         worktrees: &Arc<Worktrees>,
         asks: Arc<Asks>,
     ) -> Arc<Self> {
+        let brought = Heard::named(&rt.config.home, "moved-heard.json");
         let me = Arc::new(Self {
             rt,
+            brought,
             store,
             worktrees: Arc::clone(worktrees),
             asks,
@@ -96,16 +101,7 @@ impl Integration {
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
-        for e in batch.0.iter() {
-            if e.json.get("type").and_then(|v| v.as_str()) == Some("task.moved") {
-                let (me, id) = (Arc::clone(self), e.entity_id.clone());
-                tokio::spawn(async move {
-                    if let Err(e) = me.moved(&id).await {
-                        tracing::warn!(task = id, error = %e, "could not bring a moved task's work along");
-                    }
-                });
-            }
-        }
+        self.on_moved(batch);
         let done = finished(batch);
         if done.is_empty() {
             return;
@@ -310,6 +306,9 @@ impl Domain for Integration {
             self.rt.bus.on(move |r: &RunChanged| b.on_run_changed(&r.0)),
         ];
         *self.subs.lock().unwrap_or_else(PoisonError::into_inner) = subs;
+        if let Err(e) = self.catch_up_moved() {
+            tracing::warn!(error = %e, "could not look for moved tasks whose work stayed behind");
+        }
         Box::pin(async { Ok(()) })
     }
 

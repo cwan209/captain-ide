@@ -7,6 +7,7 @@
 pub mod control;
 pub mod editor;
 pub mod env;
+pub mod report;
 pub mod settings;
 pub mod terminal;
 

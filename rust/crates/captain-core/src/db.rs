@@ -114,6 +114,17 @@ fn restore_steps(db: &str, backup: &str) -> String {
     )
 }
 
+/// The newest backup this build can open, for the steps above. A daily one does not say its schema.
+fn backup_for(dir: &Path, latest: i64) -> String {
+    list_backups(dir)
+        .iter()
+        .find(|b| b.schema_version.is_some_and(|v| v <= latest))
+        .map_or_else(
+            || format!("a backup this version made from \"{}\"", dir.display()),
+            |b| format!("\"{}\"", b.path.display()),
+        )
+}
+
 /// A missing or empty database beside backups of one is an accident (a cleanup tool, a half-done
 /// restore), not a new install. Started empty, the daemon shows no tasks and says nothing, and
 /// after a week its daily backups of the empty database have replaced every good one.
@@ -124,17 +135,61 @@ fn refuse_lost_database(path: &Path, backups: &Path) -> Result<()> {
     let Some(newest) = list_backups(backups).into_iter().next() else {
         return Ok(());
     };
-    let db = path.display().to_string();
+    let db = path.display();
     Err(err(
         ErrorCode::NotFound,
         format!("the database \"{db}\" is missing or empty, but there are backups of it"),
     )
     .hint(format!(
-        "restore the newest one (everything after {} is lost): {}. To start empty on purpose, move \"{}\" away",
-        newest.at,
-        restore_steps(&db, &format!("\"{}\"", newest.path.display())),
+        "{}. To start empty on purpose, move \"{}\" away",
+        restore_newest(path, &newest),
         backups.display()
     )))
+}
+
+/// Every step back to the backup `newest` of the database at `path`.
+#[must_use]
+pub fn restore_newest(path: &Path, newest: &BackupInfo) -> String {
+    format!(
+        "restore the newest one (everything after {} is lost): {}",
+        newest.at,
+        restore_steps(
+            &path.display().to_string(),
+            &format!("\"{}\"", newest.path.display())
+        )
+    )
+}
+
+/// What `SQLite` finds wrong with the file, if it is damaged rather than busy or unreadable.
+fn damage(path: &Path) -> Option<String> {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let conn = Connection::open_with_flags(path, flags).ok()?;
+    match conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)) {
+        Ok(said) => (said != "ok").then_some(said),
+        Err(e) => {
+            let damaged = matches!(e.sqlite_error_code(), Some(NotADatabase | DatabaseCorrupt));
+            damaged.then(|| e.to_string())
+        }
+    }
+}
+
+/// `e` as it is, unless the file is damaged: "file is not a database" named neither the file nor
+/// the backups beside it (exploratory I65, 12/23).
+#[must_use]
+pub fn damaged(e: CaptainError, path: &Path, backups: &Path) -> CaptainError {
+    let Some(what) = damage(path) else {
+        return e;
+    };
+    let said = format!("the database \"{}\" is damaged: {what}", path.display());
+    match list_backups(backups).into_iter().next() {
+        Some(newest) => err(ErrorCode::Internal, format!("{said}; there are backups of it"))
+            .hint(restore_newest(path, &newest)),
+        None => err(ErrorCode::Internal, said).hint(format!(
+            "there is no backup in \"{}\"; keep the file and any copy of it, for example from Time Machine",
+            backups.display()
+        )),
+    }
 }
 
 /// The daemon is restarted after this error and would copy the database again each time, so the
@@ -185,7 +240,10 @@ impl Core {
         let conn = Connection::open(path).or_internal()?;
         // Before anything is written: SQLite gives the -wal and -shm files the database's mode.
         private_file(path)?;
-        let opened = Self::init(conn, opts)?;
+        let opened = Self::init(conn, opts).map_err(|e| match &opts.backups_dir {
+            Some(backups) => damaged(e, path, backups),
+            None => e,
+        })?;
         // Files left by an older build that made them 0644.
         for suffix in ["-wal", "-shm"] {
             let mut side = path.as_os_str().to_owned();
@@ -237,7 +295,7 @@ impl Core {
                         "upgrade captain, or restore a backup made by this version (everything after it is lost): {}",
                         restore_steps(
                             conn.path().unwrap_or("captain.db"),
-                            &format!("the backup from \"{}\"", dir.display())
+                            &backup_for(dir, latest)
                         )
                     )));
             }

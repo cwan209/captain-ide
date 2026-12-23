@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::Command;
 use crate::fields::{FieldInfo, ValueKind, describe_field, kebab, object_shape};
-use crate::file_args::{Given, read_file_arg, twice};
+use crate::file_args::{Given, dash_is_no_text, read_file_arg, twice};
 
 /// Flags every command understands; they are not method params.
 #[derive(Debug, Clone, Default)]
@@ -271,6 +271,7 @@ pub fn parse_params(
             &params,
             files,
         )?;
+        dash_is_no_text(flag, &spec, &value)?;
         if again && let Some(prev) = get_in(&params, &flag.target) {
             value = twice(flag, prev, value)?;
         }
@@ -295,6 +296,7 @@ pub fn parse_params(
                     .join(" ")
             )
         };
+        let hint = format!("{hint}{}", given.options_left(&spec));
         return Err(usage(format!("unexpected argument: {extra}")).with_hint(hint));
     }
     for (raw, (key, field)) in positional.iter().zip(&spec.positional) {

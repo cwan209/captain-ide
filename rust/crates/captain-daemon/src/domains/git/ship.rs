@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
 use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent};
-use captain_protocol::{AskReason, CaptainError};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
@@ -38,6 +38,7 @@ pub(crate) use unverified::UNVERIFIED_MARK;
 
 pub(super) mod again;
 mod cards;
+mod gh_read;
 mod heard;
 mod landing;
 pub mod late;
@@ -227,7 +228,7 @@ impl ShipTrees {
         let repo_p = Path::new(repo);
         let branch = branch_of(&task.id);
         let base = &self.worktrees.default_branch(repo_p).await;
-        if !self.has_commits(repo_p, &branch, base).await {
+        if !self.has_commits(repo_p, &branch, base).await? {
             if self.finish_landed(task, repo_p, &branch, base).await? {
                 return Ok(None);
             }
@@ -237,12 +238,21 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
-        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await {
+        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await? {
             self.ask(task, &which_remote(repo_p, &branch, base, &names))?;
             return Ok(None);
         }
-        if has_no_origin(&self.worktrees, repo_p).await {
+        if has_no_origin(&self.worktrees, repo_p).await? {
             self.land_tree(task, repo_p, &branch, base).await?;
+            return Ok(None);
+        }
+        let answer = if self.worktrees.local_origin_dir(repo_p).await.is_some() {
+            unverified::MERGE
+        } else {
+            unverified::OPEN_PR
+        };
+        let tip = format!("refs/heads/{branch}");
+        if self.late(task, repo_p, &tip, base, answer).await? {
             return Ok(None);
         }
         if !self.pushed(task, repo_p, &branch).await? {
@@ -255,7 +265,12 @@ impl ShipTrees {
         self.open_pr(task, repo_p, &branch, &base, mode).await
     }
 
-    async fn has_commits(&self, repo_p: &Path, branch: &str, base: &str) -> bool {
+    async fn has_commits(
+        &self,
+        repo_p: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<bool, CaptainError> {
         let base = self.worktrees.branch_ref(repo_p, base).await;
         let range = format!("{base}..refs/heads/{branch}");
         let ahead = Box::pin(git(
@@ -264,7 +279,14 @@ impl ShipTrees {
             &self.worktrees.git_options(repo_p),
         ))
         .await;
-        ahead.code == 0 && ahead.stdout.trim() != "0"
+        if ahead.code != 0 {
+            let why = ahead.stderr.trim();
+            return Err(CaptainError::new(
+                ErrorCode::Internal,
+                format!("could not compare {branch} with {base}: {why}"),
+            ));
+        }
+        Ok(ahead.stdout.trim() != "0")
     }
 
     /// Never forced: commits on origin that the branch lacks make it fail, with git's reason.
@@ -287,12 +309,17 @@ impl ShipTrees {
     }
 
     /// The newest PR from `branch` in `state` (gh's `--state`).
-    async fn pr_of(&self, repo_p: &Path, branch: &str, state: &str) -> Option<String> {
+    async fn pr_of(
+        &self,
+        repo_p: &Path,
+        branch: &str,
+        state: &str,
+    ) -> Result<Option<String>, CaptainError> {
         let args = [
             "pr", "list", "--head", branch, "--state", state, "--json", "url", "--limit", "1",
         ];
-        let found = Box::pin(run_gh(&args, &self.gh(repo_p).await)).await;
-        (found.code == 0).then(|| pr_url(&found.stdout)).flatten()
+        let found = gh_read::ask(&args, &self.gh(repo_p).await).await?;
+        Ok(found.as_deref().and_then(pr_url))
     }
 
     async fn gh<'a>(&self, repo_p: &'a Path) -> GhOptions<'a> {
@@ -332,7 +359,7 @@ impl ShipTrees {
                 self.note(&task.id, note)?;
                 record_pr(&self.store, &task.id, &url);
                 match goes_to {
-                    Some(b) if self.base_is_gone(repo_p, &b, base).await => {
+                    Some(b) if self.base_is_gone(repo_p, &b, base).await? => {
                         self.point_at(task, repo_p, base, &url).await?;
                     }
                     Some(_) => self.refresh_text(task, repo_p, base, &url).await,
@@ -360,7 +387,7 @@ impl ShipTrees {
         // The `gh` of a daemon that was killed runs on, and can open the PR between the look above
         // and here; one that timed out may have opened it too.
         if created.is_err()
-            && let Some(url) = self.pr_of(repo_p, branch, "open").await
+            && let Ok(Some(url)) = self.pr_of(repo_p, branch, "open").await
         {
             created = Ok(url);
         }

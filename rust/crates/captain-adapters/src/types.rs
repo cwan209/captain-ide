@@ -712,8 +712,8 @@ pub trait Adapter: Send + Sync {
         InputState::Unknown
     }
     /// As [`Self::input_state`], for a message from anyone, given to the agent at `since` (ISO).
-    fn message_state(&self, _log: &str, _text: &str, _since: &str) -> InputState {
-        InputState::Unknown
+    fn message_states(&self, _log: &str, messages: &[(&str, &str)]) -> Vec<InputState> {
+        vec![InputState::Unknown; messages.len()]
     }
     /// Messages pulled back out of the queue in this stretch of the session log.
     fn pulled_back(&self, _log: &str) -> Vec<String> {
@@ -728,6 +728,11 @@ pub trait Adapter: Send + Sync {
     /// Never one that names Captain's own secrets under `captain_home`.
     fn asks_only_to_read(&self, _signal: &str, _payload: &Value, _captain_home: &Path) -> bool {
         false
+    }
+    /// The processes a command ends that `signal` asks permission for and that does nothing else;
+    /// empty for any other. Whose they are is the caller's to check.
+    fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
+        Vec::new()
     }
     /// What makes two requests to leave the sandbox the same call (the directory and the exact
     /// command), or `None` when `signal` is no such request.

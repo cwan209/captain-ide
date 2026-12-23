@@ -33,6 +33,22 @@ fn positional_nested_and_numbers() {
 }
 
 #[test]
+fn a_stray_word_names_the_option_it_belongs_to() {
+    let hint = |line: &str| parse(line).unwrap_err().body.hint.unwrap();
+    assert!(hint("ask answer a_1 red").ends_with("option: --text"));
+    assert!(hint("code tree t_1").contains("--task-id"));
+    assert!(!hint("task new a b").contains("option:"));
+}
+
+#[test]
+fn a_dash_is_read_only_where_a_file_is_meant() {
+    let e = parse("task new T --brief -").unwrap_err();
+    assert!(e.body.hint.unwrap().contains("--brief-file -"));
+    assert!(parse("task new T --brief-file -").is_ok());
+    assert!(parse("task new -").is_ok());
+}
+
+#[test]
 fn a_param_given_twice_differently_is_refused() {
     let e = parse("comment add t_root --task-id t_child --field node --body hi").unwrap_err();
     assert!(e.to_string().contains("given twice"), "{e}");

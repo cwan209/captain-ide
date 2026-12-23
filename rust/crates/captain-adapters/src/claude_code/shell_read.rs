@@ -13,21 +13,21 @@ use captain_protocol::reads::plain_url;
 
 use super::gh_read::gh_reads;
 use super::jq_read;
-use super::shell_words::commands;
+use super::shell_words::{Simple, commands};
 
 /// Whether `command` does nothing but look something up.
 #[must_use]
 pub fn only_reads(command: &str) -> bool {
-    commands(command).is_some_and(|list| {
-        list.iter().all(|c| {
-            let words: Vec<&str> = c.words.iter().map(String::as_str).collect();
-            if c.piped {
-                filters(&words)
-            } else {
-                looks(&words)
-            }
-        })
-    })
+    commands(command).is_some_and(|list| list.iter().all(reads_one))
+}
+
+pub(super) fn reads_one(c: &Simple) -> bool {
+    let words: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    if c.piped {
+        filters(&words)
+    } else {
+        looks(&words)
+    }
 }
 
 /// Every place a word of `command` may name when it runs in `cwd`: as it stands, as the value of an

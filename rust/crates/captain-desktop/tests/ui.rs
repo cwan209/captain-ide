@@ -64,6 +64,8 @@ mod home_ui;
 mod launch_ui;
 #[path = "newtask_ui.rs"]
 mod newtask_ui;
+#[path = "notify_ui.rs"]
+mod notify_ui;
 #[path = "problems_send.rs"]
 mod problems_send;
 #[path = "problems_ui.rs"]
@@ -104,6 +106,8 @@ mod task_page_ui;
 mod task_prs_ui;
 #[path = "task_runs_ui.rs"]
 mod task_runs_ui;
+#[path = "task_shells_ui.rs"]
+mod task_shells_ui;
 #[path = "task_text_ui.rs"]
 mod task_text_ui;
 #[path = "term_ime_keys.rs"]

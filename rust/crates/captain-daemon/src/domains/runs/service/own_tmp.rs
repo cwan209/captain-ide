@@ -4,20 +4,20 @@ use captain_core::Run;
 
 use super::{Runs, lock};
 use crate::clock::ms_from_iso;
-use crate::domains::run_tmp;
+use crate::domains::run_tmp::{self, Need};
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
 /// A finished task is often spoken to again in the days after, and then its files are of use.
 const KEEP_MS: i64 = 7 * 24 * HOUR_MS;
 
-fn needed(run: &Run, now_ms: i64) -> bool {
+fn need(run: &Run, now_ms: i64) -> Need {
     // An end that cannot be read is no reason to delete.
-    run.state.is_live()
-        || run
-            .ended_at
-            .as_deref()
-            .and_then(ms_from_iso)
-            .is_none_or(|end| now_ms - end < KEEP_MS)
+    let end = run.ended_at.as_deref().and_then(ms_from_iso);
+    match end.filter(|_| !run.state.is_live()) {
+        Some(end) if now_ms - end >= KEEP_MS => Need::Nothing,
+        Some(end) if now_ms - end >= HOUR_MS => Need::Small,
+        _ => Need::All,
+    }
 }
 
 impl Runs {
@@ -31,7 +31,8 @@ impl Runs {
             .map(|d| d.display().to_string())
     }
 
-    /// Once an hour, removes the directories of runs that ended a week ago.
+    /// Once an hour, removes the directories of runs that ended a week ago, and the huge files
+    /// of those that ended an hour ago.
     pub fn sweep_tmp(&self) {
         let now = self.rt.clock.now_ms();
         {
@@ -46,7 +47,7 @@ impl Runs {
             run_tmp::sweep(&runs_dir, |id| {
                 store
                     .query(|c| c.run_get(id))
-                    .map_or(true, |r| needed(&r.run, now))
+                    .map_or(Need::All, |r| need(&r.run, now))
             });
         });
     }

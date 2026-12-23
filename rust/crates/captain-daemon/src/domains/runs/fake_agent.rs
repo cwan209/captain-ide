@@ -110,8 +110,12 @@ impl Adapter for FakeAgent {
     fn recall_keys(&self) -> Option<captain_adapters::RecallKeys> {
         self.inner.recall_keys()
     }
-    fn message_state(&self, log: &str, text: &str, since: &str) -> captain_adapters::InputState {
-        self.inner.message_state(log, text, since)
+    fn message_states(
+        &self,
+        log: &str,
+        messages: &[(&str, &str)],
+    ) -> Vec<captain_adapters::InputState> {
+        self.inner.message_states(log, messages)
     }
 
     fn input_state(&self, log: &str, text: &str) -> captain_adapters::InputState {
@@ -130,6 +134,9 @@ impl Adapter for FakeAgent {
         captain_home: &std::path::Path,
     ) -> bool {
         self.inner.asks_only_to_read(signal, payload, captain_home)
+    }
+    fn only_ends(&self, signal: &str, payload: &serde_json::Value) -> Vec<i32> {
+        self.inner.only_ends(signal, payload)
     }
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)

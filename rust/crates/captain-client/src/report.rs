@@ -1,9 +1,11 @@
-//! What `task.report` answers, as far as the drawing needs it.
+//! `task.report`'s answer (TECH_DESIGN §22, protocol 1.20.0), parsed leniently, and its short
+//! figures: one reading of it for `capi task report` and the desktop app. How it looks and which
+//! language it speaks is each one's own.
+
+pub mod figures;
 
 use serde::Deserialize;
 use serde_json::Value;
-
-use super::Tone;
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -91,6 +93,61 @@ pub struct Run {
     pub totals: Totals,
     pub segments: Vec<Segment>,
     pub segments_merged: u64,
+    /// 1.34.0: the session's first model call.
+    pub startup: Option<Startup>,
+    pub rewarm: Option<Rewarm>,
+    /// 1.35.0: the opening prompt in parts.
+    pub context: Option<Context>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Startup {
+    pub tokens: Tokens,
+    pub cost_usd: Option<f64>,
+    pub warm: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rewarm {
+    pub calls: u64,
+    pub tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContextPart {
+    pub kind: String,
+    pub name: String,
+    pub tokens: u64,
+    pub start_usd: Option<f64>,
+    pub carry_usd: Option<f64>,
+    pub used: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Context {
+    pub tokens: u64,
+    pub parts: Vec<ContextPart>,
+    pub unused_usd: Option<f64>,
+    pub skills_listed: Vec<String>,
+    pub skills_used: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RoleCost {
+    pub role: String,
+    pub plan_check: bool,
+    pub runs: u64,
+    pub tokens: Tokens,
+    pub cost_usd: f64,
+    pub cost_is_estimate: bool,
+    pub startup_usd: f64,
+    pub rewarm_usd: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -128,6 +185,9 @@ pub struct Report {
     pub tasks: Vec<Task>,
     pub runs: Vec<Run>,
     pub hints: Vec<Hint>,
+    /// 1.34.0: the tree's plan checks, kept out of `runs`.
+    pub planning: Option<Totals>,
+    pub by_role: Vec<RoleCost>,
 }
 
 impl Report {
@@ -136,10 +196,23 @@ impl Report {
     pub fn parse(v: &Value) -> Result<Self, String> {
         Self::deserialize(v).map_err(|e| e.to_string())
     }
+
+    #[must_use]
+    pub fn root(&self) -> Option<&Task> {
+        self.tasks
+            .iter()
+            .find(|t| t.id == self.root_id)
+            .or(self.tasks.first())
+    }
+
+    #[must_use]
+    pub fn task(&self, id: &str) -> Option<&Task> {
+        self.tasks.iter().find(|t| t.id == id)
+    }
 }
 
 /// What a stretch of time was spent on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Llm,
     Tool,
@@ -171,55 +244,5 @@ impl Kind {
             "idle" => Self::Idle,
             _ => return None,
         })
-    }
-
-    /// Every icon is two cells wide in every terminal, so the columns after it line up.
-    #[must_use]
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Llm => "🧠",
-            Self::Tool => "🔧",
-            Self::Subagent => "🤖",
-            Self::WaitPerson => "✋",
-            Self::Captain => "🧭",
-            Self::Idle => "💤",
-        }
-    }
-
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Llm => "LLM",
-            Self::Tool => "脚本·工具",
-            Self::Subagent => "子 agent",
-            Self::WaitPerson => "等人",
-            Self::Captain => "Captain",
-            Self::Idle => "空闲",
-        }
-    }
-
-    /// The bar's glyph when there is no colour to tell kinds apart.
-    #[must_use]
-    pub fn glyph(self) -> char {
-        match self {
-            Self::Llm => '█',
-            Self::Tool => '▓',
-            Self::Subagent => '▒',
-            Self::WaitPerson => '░',
-            Self::Captain => '▪',
-            Self::Idle => '·',
-        }
-    }
-
-    #[must_use]
-    pub fn tone(self) -> Tone {
-        match self {
-            Self::Llm => Tone::Llm,
-            Self::Tool => Tone::Tool,
-            Self::Subagent => Tone::Subagent,
-            Self::WaitPerson => Tone::Wait,
-            Self::Captain => Tone::Captain,
-            Self::Idle => Tone::Idle,
-        }
     }
 }

@@ -127,7 +127,7 @@ impl ShipTrees {
         repo_p: &Path,
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
-        if has_no_origin(&self.worktrees, repo_p).await {
+        if has_no_origin(&self.worktrees, repo_p).await? {
             return Ok(None);
         }
         if !self.on_branch(task).await? {
@@ -136,14 +136,14 @@ impl ShipTrees {
         let branch = branch_of(&task.id);
         for lower in self.worktrees.stacked_on(repo_p, task).await? {
             let below = branch_of(&lower.id);
-            if self.pr_of(repo_p, &below, "merged").await.is_some()
+            if self.pr_of(repo_p, &below, "merged").await?.is_some()
                 && !self.restacked(task, &lower, repo_p).await?
             {
                 return Ok(None);
             }
         }
         let base = self.base_of(task, repo_p).await?;
-        if !self.has_commits(repo_p, &branch, &base.branch).await {
+        if !self.has_commits(repo_p, &branch, &base.branch).await? {
             self.note(
                 &task.id,
                 format!(
@@ -168,8 +168,8 @@ impl ShipTrees {
             for below in self.worktrees.stacked_on(repo_p, task).await? {
                 let branch = branch_of(&below.id);
                 self.settled(&below.id).await;
-                if !self.has_commits(repo_p, &branch, &default).await
-                    || self.pr_of(repo_p, &branch, "merged").await.is_some()
+                if !self.has_commits(repo_p, &branch, &default).await?
+                    || self.pr_of(repo_p, &branch, "merged").await?.is_some()
                 {
                     continue;
                 }
@@ -177,7 +177,7 @@ impl ShipTrees {
                     base.also.push(branch);
                     continue;
                 }
-                let pr = self.pr_of(repo_p, &branch, "open").await;
+                let pr = self.pr_of(repo_p, &branch, "open").await?;
                 // GitHub needs the base branch; without a PR it may not have been pushed.
                 if pr.is_none()
                     && let Err(why) = self.push_branch(repo_p, &branch).await
@@ -232,7 +232,7 @@ impl ShipTrees {
         root: &Task,
         repo_p: &Path,
     ) -> Result<bool, CaptainError> {
-        if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await {
+        if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await? {
             return Ok(false);
         }
         let tree = self.store.query(|c| {

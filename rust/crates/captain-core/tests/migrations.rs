@@ -168,6 +168,22 @@ fn newer_database_is_refused() {
         assert!(hint.contains(part), "{part} not in: {hint}");
     }
     assert!(!hint.contains("docs/"), "{hint}");
+
+    // Of several, the one to copy is named: the newest that this build can open.
+    let backups = dir.path().join("backups");
+    fs::create_dir_all(&backups).unwrap();
+    for v in [
+        "v3-premigrate-20261220",
+        "v9-premigrate-20261221",
+        "v98-premigrate-20261222",
+    ] {
+        fs::write(backups.join(format!("captain-{v}T030000Z.db")), b"x").unwrap();
+    }
+    let hint = Core::open(&path, &opts).unwrap_err().body.hint.unwrap();
+    assert!(
+        hint.contains("copy \"") && hint.contains("captain-v9-premigrate"),
+        "{hint}"
+    );
 }
 
 #[test]
@@ -354,4 +370,49 @@ fn rust_only_migrations_add_only_their_tables() {
         ]),
         "{cols:?}"
     );
+}
+
+#[test]
+fn a_damaged_database_says_so_and_names_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, backups) = (dir.path().join("captain.db"), dir.path().join("backups"));
+    let opts = OpenOptions {
+        backups_dir: Some(backups.clone()),
+        ..OpenOptions::default()
+    };
+    let (core, _) = Core::open(&path, &opts).unwrap();
+    core.close().unwrap();
+    let good = std::fs::read(&path).unwrap();
+    let mut no_header = good.clone();
+    no_header[..16].fill(b'x');
+    let mut holes = good.clone();
+    for byte in holes.iter_mut().skip(4096).step_by(997) {
+        *byte ^= 0xff;
+    }
+    let refused = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        let e = Core::open(&path, &opts).err().unwrap().body;
+        assert!(
+            e.message.contains("captain.db\" is damaged: "),
+            "{}",
+            e.message
+        );
+        // The file is all there is: it is left as it was.
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        e.hint.unwrap()
+    };
+    assert!(refused(&no_header).starts_with("there is no backup in "));
+
+    std::fs::write(&path, &good).unwrap();
+    let (core, _) = Core::open(&path, &opts).unwrap();
+    let copy = core
+        .backup(&backups, "2026-12-22T00:00:00.000Z", None)
+        .unwrap()
+        .0;
+    core.close().unwrap();
+    for bytes in [&no_header[..], &good[..good.len() / 2], &holes[..]] {
+        let hint = refused(bytes);
+        assert!(hint.starts_with("restore the newest one"), "{hint}");
+        assert!(hint.contains(&copy.path.display().to_string()), "{hint}");
+    }
 }

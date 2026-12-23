@@ -131,6 +131,20 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
     shell
 }
 
+/// Does `f`, which changes the page, unless a dialog waits for an answer.
+pub fn unless_asking(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
+    let front = cx.active_window().or_else(|| cx.windows().first().copied());
+    // Deferred: a key that fired this is still being handled inside that window.
+    cx.defer(move |cx| {
+        let asked = front
+            .and_then(|w| w.update(cx, |_, w, cx| w.has_active_dialog(cx)).ok())
+            .unwrap_or(false);
+        if !asked {
+            f(cx);
+        }
+    });
+}
+
 /// Handles a key or menu item that changes the page. It does nothing while a dialog waits for an
 /// answer: ⌘N put the new task's page behind the dialog and the cursor in its box, so what was
 /// typed went there and Escape no longer closed the dialog (exploration, 12/23).
@@ -138,16 +152,7 @@ pub fn on_page_key<A: Action + Clone>(cx: &mut App, f: impl Fn(&A, &mut App) + '
     let f = Rc::new(f);
     cx.on_action(move |a: &A, cx| {
         let (a, f) = (a.clone(), Rc::clone(&f));
-        let front = cx.active_window().or_else(|| cx.windows().first().copied());
-        // Deferred: the key that fired this is still being handled inside that window.
-        cx.defer(move |cx| {
-            let asked = front
-                .and_then(|w| w.update(cx, |_, w, cx| w.has_active_dialog(cx)).ok())
-                .unwrap_or(false);
-            if !asked {
-                f(&a, cx);
-            }
-        });
+        unless_asking(cx, move |cx| f(&a, cx));
     });
 }
 

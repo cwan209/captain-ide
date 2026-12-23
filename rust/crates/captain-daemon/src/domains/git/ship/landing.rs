@@ -22,6 +22,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::other_captain;
 use super::retry::RETRY;
+use super::unverified::MERGE;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{
     LANDED_NOTE, Landing, by_hand, checkout_on, kept, land, no_host, ready,
@@ -114,7 +115,7 @@ impl ShipTrees {
                 Some(CatchUp::Conflicts(_, files)) => return Ok(Some(Problem::Conflicts(files))),
             }
             // `tip` is what lands: a commit made from here on is not in it.
-            if self.late(task, repo, tip.trim(), base).await? {
+            if self.late(task, repo, tip.trim(), base, MERGE).await? {
                 return Ok(None);
             }
             // Reopened while it waited or while the commands ran: it lands when it is done again.
@@ -133,7 +134,11 @@ impl ShipTrees {
                     self.landed(task, note, sha, base, checked.as_deref())?;
                     return Ok(None);
                 }
-                Landing::Moved => {}
+                Landing::Moved => {
+                    if !self.can_catch_up(task, repo, branch, base).await? {
+                        return Ok(None);
+                    }
+                }
                 Landing::Blocked(why) => {
                     self.ask(task, &why)?;
                     return Ok(None);
@@ -150,6 +155,32 @@ impl ShipTrees {
             ),
         )?;
         Ok(None)
+    }
+
+    /// Whether the tree has a folder to bring its branch up to date in; makes one that is missing.
+    /// An archive while the tree waited for its turn took it away, and the card then blamed new
+    /// commits on the default branch (exploratory I58, 12/23). `false`: the person is asked.
+    async fn can_catch_up(
+        &self,
+        task: &Task,
+        repo: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<bool, CaptainError> {
+        if self.current(task)?.archived_at.is_none() {
+            self.worktrees.ensure(&task.id).await?;
+            return Ok(true);
+        }
+        self.ask(
+            task,
+            &format!(
+                "{} the task was archived before its turn came, and other work landed on {base} first. Captain merges it once the task is unarchived and you choose Try again. {} To merge it: {}",
+                no_host(base),
+                kept(branch, base),
+                by_hand(repo, branch)
+            ),
+        )?;
+        Ok(false)
     }
 
     pub(super) fn current(&self, task: &Task) -> Result<Task, CaptainError> {

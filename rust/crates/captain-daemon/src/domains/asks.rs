@@ -181,6 +181,7 @@ impl Asks {
         {
             return Ok(self.store.command(call, |c, ctx| c.ask_advise(ctx, p))?.ask);
         }
+        super::verify::service::answers::only_the_person_accepts(&before, p, &call.caller.actor)?;
         let for_model =
             before.state == AskState::Open && super::runs::service::asks_for_model(&before);
         if for_model {

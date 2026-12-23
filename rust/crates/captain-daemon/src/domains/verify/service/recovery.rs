@@ -20,15 +20,15 @@ impl Verify {
         }
         let missed = self.store.query(|c| {
             let mut out = Vec::new();
-            for n in c.task_nodes()?.into_values() {
-                let t = n.task;
+            for n in c.task_nodes()?.values() {
+                let t = &n.task;
                 if t.intent == TaskIntent::Verify
                     && t.archived_at.is_none()
                     && !pending.contains_key(&t.id)
                     && !c.trial_active_for_task(&t.id)?
                     && let Some(seq) = unanswered_handover(c, &t.id)?
                 {
-                    out.push(Seen::HandedOver(t.id, seq));
+                    out.push(Seen::HandedOver(t.id.clone(), seq));
                 }
             }
             Ok::<_, CaptainError>(out)
@@ -94,7 +94,7 @@ impl Verify {
         if answered {
             let place = self.worktrees.place(task_id).await?;
             let unchanged = match &saved.before {
-                Some(b) => self.worktrees.state_of(&place).await == *b,
+                Some(b) => self.worktrees.state_of(&place).await? == *b,
                 None => true,
             };
             if unchanged {

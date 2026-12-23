@@ -22,6 +22,41 @@ pub(super) fn first_line(patch: &str) -> u32 {
         .map_or(1, |(_, n)| n)
 }
 
+/// The lines of the new file that a patch shows, with their numbers.
+fn new_side(patch: &str) -> Vec<(u32, &str)> {
+    let mut at = None;
+    let mut out = Vec::new();
+    for l in patch.lines() {
+        if let Some(header) = l.strip_prefix("@@ ") {
+            at = hunk_starts(header).map(|(_, n)| n);
+        } else if let Some(n) = at.as_mut()
+            && let Some(text) = l.strip_prefix([' ', '+'])
+        {
+            out.push((*n, text));
+            *n += 1;
+        }
+    }
+    out
+}
+
+/// The line of the new patch to scroll to so that the text at line `top` of the old one is on top
+/// again: found by it and the two lines after it, the nearest if there are several, else by its
+/// number. `hidden`: the rows a scroll leaves free over its line for the sticky headers.
+#[must_use]
+pub fn same_place(old: &str, new: &str, top: u32, hidden: usize) -> Option<u32> {
+    let (old, new) = (new_side(old), new_side(new));
+    let from = old.partition_point(|(n, _)| *n < top);
+    let here = &old[from..old.len().min(from + 3)];
+    let at = new
+        .windows(here.len().max(1))
+        .enumerate()
+        .filter(|(_, w)| w.iter().map(|l| l.1).eq(here.iter().map(|l| l.1)))
+        .min_by_key(|(_, w)| w[0].0.abs_diff(top))
+        .map_or_else(|| new.partition_point(|(n, _)| *n < top), |(i, _)| i);
+    new.get((at + hidden).min(new.len().checked_sub(1)?))
+        .map(|(n, _)| *n)
+}
+
 /// The new file's line that stands where line `old` of the old file was: the line it was replaced
 /// by, else the one that now follows the deletion. `None` when the patch does not show `old`.
 #[must_use]
@@ -97,6 +132,22 @@ mod tests {
         }
         let emptied = "@@ -1,2 +0,0 @@\n-a\n-b\n";
         assert_eq!(new_line_for_old(emptied, 2), Some(1));
+    }
+
+    #[test]
+    fn the_text_being_read_is_found_where_it_moved_to() {
+        let was = "@@ -0,0 +1,6 @@\n+a\n+b\n+c\n+d\n+e\n+f\n";
+        let pushed = "@@ -0,0 +1,8 @@\n+x\n+y\n+a\n+b\n+c\n+d\n+e\n+f\n";
+        assert_eq!(same_place(was, pushed, 3, 0), Some(5));
+        assert_eq!(same_place(was, pushed, 3, 2), Some(7));
+        assert_eq!(same_place(was, was, 3, 0), Some(3));
+        assert_eq!(same_place(was, was, 5, 2), Some(6), "no line below it");
+        let gone = "@@ -0,0 +1,2 @@\n+z\n+z\n";
+        assert_eq!(same_place(was, gone, 3, 0), Some(2));
+        assert_eq!(same_place(was, "@@ -1,2 +0,0 @@\n-a\n-b\n", 3, 0), None);
+        // The same lines more than once: the nearest.
+        let twice = "@@ -0,0 +1,7 @@\n+c\n+d\n+e\n+x\n+c\n+d\n+e\n";
+        assert_eq!(same_place(was, twice, 3, 0), Some(1));
     }
 
     #[test]

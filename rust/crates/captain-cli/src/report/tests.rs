@@ -19,6 +19,26 @@ fn an_estimated_cost_says_why_it_is_one() {
     assert!(!lines(100, false).contains("~$ 是估算"));
 }
 
+/// They are in no run and no task's figures, so the total said less than was spent.
+#[test]
+fn plan_checks_are_named_with_what_everything_cost() {
+    let mut v = fixtures::report();
+    v["tasks"][0]["subtree"]["costUsd"] = serde_json::json!(1.5);
+    let mut plan = v["tasks"][0]["subtree"].clone();
+    plan["runs"] = serde_json::json!(2);
+    plan["costUsd"] = serde_json::json!(0.25);
+    v["planning"] = plan;
+    let Ok(r) = Report::parse(&v) else {
+        panic!("fixture parses")
+    };
+    let text = plain(&render(&r, 100, false));
+    assert!(
+        text.contains("另有 2 次计划检查 $0.25 · 加上共 $1.75"),
+        "{text}"
+    );
+    assert!(!lines(100, false).contains("计划检查"), "none, no line");
+}
+
 #[test]
 fn the_fixture_matches_the_protocol_snapshot() {
     let Ok(api) = captain_protocol::Api::get() else {

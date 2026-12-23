@@ -22,5 +22,6 @@ steps:
       THREAD=$(capi comment list --root-id "$ROOT" --state open --json | $J data.threads.0.id)
       capi comment reply "$THREAD" --body "added: Login API blocks Login page" --json
       capi comment resolve "$THREAD" --json
+      capi plan submit "$ROOT" --note "two steps, the API first" --json
       capi task log "$ROOT" --kind note --text "captain heard the plan check" --json
   - stop: 'Fixed the order the check found.'

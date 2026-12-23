@@ -615,7 +615,7 @@ impl Verify {
     /// The whole panel has answered: check the worktree, retry once if needed, else judge.
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
-        let state = self.worktrees.state_of(&place).await;
+        let state = self.worktrees.state_of(&place).await?;
         // Its verifiers have answered, but the task moved on before the verdict was acted on.
         if self.withdrawn(task_id, flight.since)? {
             return self.note_dropped(task_id);

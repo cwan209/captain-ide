@@ -67,7 +67,7 @@ impl ShipTrees {
         };
         let repo = Path::new(repo);
         let (branch, from) = (branch_of(&task.id), format!("^{}", back.from));
-        let Some(pr) = self.last_pr(repo, &branch).await else {
+        let Some(pr) = self.last_pr(repo, &branch).await? else {
             return Ok(());
         };
         if pr.state != "OPEN" {

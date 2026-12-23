@@ -104,7 +104,7 @@ fn show(problem: Problem, picture: RgbaImage, window: &mut Window, cx: &mut App)
     let input = compose.read(cx).input.focus_handle(cx);
     shelf::shelf(cx).update(cx, |s, _| s.open = Some(weak));
     window.open_dialog(cx, move |dialog, window, cx| {
-        let me = compose.clone();
+        let (me, leaving) = (compose.clone(), compose.clone());
         let w = fit(&compose.read(cx).picture, window).0;
         dialog
             .title(t!("报告问题", "Report a problem"))
@@ -117,6 +117,8 @@ fn show(problem: Problem, picture: RgbaImage, window: &mut Window, cx: &mut App)
                 me.update(cx, |c, cx| c.save(window, cx));
                 false
             })
+            // Escape and the ✕. 取消 closes at once.
+            .on_cancel(move |_, _, cx| leaving.update(cx, Compose::may_leave))
             .child(compose.clone())
     });
     // Only now: closing gives the keyboard back to what had it when the box opened.
@@ -137,6 +139,8 @@ pub struct Compose {
     at: Rc<Cell<Bounds<Pixels>>>,
     input: Entity<TextareaState>,
     saving: bool,
+    /// Escape was pressed once with something to lose.
+    leaving: bool,
     notice: Option<String>,
     _sub: Subscription,
 }
@@ -157,8 +161,14 @@ impl Compose {
                 .placeholder(t!("写一句话：哪里不对", "One sentence: what is wrong here"))
         });
         let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = ev {
-                this.save(window, cx);
+            match ev {
+                InputEvent::PressEnter { shift: false, .. } => this.save(window, cx),
+                // Going on: a later Escape asks again.
+                InputEvent::Change if std::mem::take(&mut this.leaving) => {
+                    this.notice = None;
+                    cx.notify();
+                }
+                _ => {}
             }
         });
         Self {
@@ -171,6 +181,7 @@ impl Compose {
             at: Rc::default(),
             input,
             saving: false,
+            leaving: false,
             notice: None,
             _sub: sub,
         }
@@ -196,7 +207,7 @@ impl Compose {
         }
         // What shows black must be black on disk, also while the button is still down.
         self.end_drag(cx);
-        self.notice = None;
+        (self.notice, self.leaving) = (None, false);
         let text = self.input.read(cx).value().trim().to_owned();
         if text != self.problem.text {
             // New words have not gone out, whatever the old ones did.
@@ -237,6 +248,25 @@ impl Compose {
         })
         .detach();
         cx.notify();
+    }
+
+    /// One Escape threw away the sentence and a picture of a moment that is gone (exploration,
+    /// 12/23): with something to lose, only the second one closes.
+    fn may_leave(&mut self, cx: &mut Context<Self>) -> bool {
+        let written = self.input.read(cx).value().trim() != self.problem.text;
+        if self.leaving || (!written && self.areas.is_empty()) {
+            return true;
+        }
+        self.leaving = true;
+        self.notice = Some(
+            t!(
+                "还没存下。再按一次 Esc 就丢掉",
+                "Not kept yet. Press Esc again to throw it away"
+            )
+            .to_owned(),
+        );
+        cx.notify();
+        false
     }
 
     /// Keeps what the drag covers. Every way a drag can end comes here, or the picture would show
@@ -321,6 +351,7 @@ impl Render for Compose {
         let small = |text: String| div().text_xs().text_color(muted).child(text);
         v_flex()
             .id("problem-box")
+            .test_support()
             .gap_2()
             // On the whole box, so a drag may end beside the picture.
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {

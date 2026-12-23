@@ -260,7 +260,7 @@ impl Trials {
                     .await;
             }
             // What the cut verifier left there is not the variant's work.
-            if self.worktrees.state(Path::new(&row.worktree_path)).await != j.before {
+            if self.worktrees.state(Path::new(&row.worktree_path)).await? != j.before {
                 let undo = self
                     .worktrees
                     .undo(&variant_place(full, row), &full.trial.task_id, &j.before)
