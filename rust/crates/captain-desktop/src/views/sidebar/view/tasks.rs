@@ -9,7 +9,7 @@ use gpui_kit::component::{Icon, IconName, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, FontWeight, Hsla, MouseButton, SharedString, TestSupportExt as _, TextRun,
-    Window, div, px, radians,
+    Window, div, point, px, radians,
 };
 
 use super::super::rollup::Rollup;
@@ -55,6 +55,11 @@ pub(super) struct Place {
 impl Place {
     pub(super) const fn new(y: f32, height: f32) -> Self {
         Self { y, height }
+    }
+
+    /// The least scrolling from `top` that shows all of it in a list `view` high.
+    fn in_view(self, top: f32, view: f32) -> f32 {
+        top.max(self.y + self.height - view).min(self.y)
     }
 
     fn towards(self, to: Self, t: f32) -> Self {
@@ -162,7 +167,16 @@ impl Sidebar {
         }
         // The list may have become shorter than it is scrolled; GPUI sees to that after this.
         let view = f32::from(self.room.height) / scale;
-        let top = -f32::from(self.scroll.offset().y) / scale;
+        let mut top = -f32::from(self.scroll.offset().y) / scale;
+        if self.reveal {
+            if let Some((_, row)) = &chosen {
+                top = row.in_view(top, view);
+                let x = self.scroll.offset().x;
+                self.scroll.set_offset(point(x, px(-top * scale)));
+            }
+            // Trees that open or shut still move the row.
+            self.reveal = self.shares.values().any(|s| *s > 0. && *s < 1.);
+        }
         let top = top.min(TASKS + height - view).max(0.) - TASKS;
         let shown: Vec<Shown> = (lines.iter())
             .filter(|l| l.bottom() > top && l.y < top + view)

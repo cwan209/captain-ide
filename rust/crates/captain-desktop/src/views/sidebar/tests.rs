@@ -52,7 +52,14 @@ fn only_the_current_main_task_is_unfolded_and_moving_away_folds_it_back() {
     r.toggle(&d, "b");
     assert_eq!(shown(&r, &d), ["a", "b"]);
     assert_eq!(r.selected(&d).map(|n| n.id.as_str()), Some("b"));
-    r.step(&d, false);
+    let beside = |r: &Rows, id: &str, down| r.beside(&d, id, down).map(|n| n.id.clone());
+    assert_eq!(beside(&r, "b", false).as_deref(), Some("a"));
+    assert_eq!(beside(&r, "b", true), None);
+    // Its row is folded away: up is the task it is folded into.
+    assert_eq!(beside(&r, "b1", false).as_deref(), Some("b"));
+    r.select(&d, "a");
+    assert_eq!(beside(&r, "a", false), None);
+    assert_eq!(beside(&r, "a", true).as_deref(), Some("a1"));
     assert_eq!(shown(&r, &d), ["a", " a1", "b"]);
     assert_eq!(r.current_root(&d).as_deref(), Some("a"));
     let rows = r.rows(&d);

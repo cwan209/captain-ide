@@ -72,6 +72,9 @@ pub struct Sidebar {
     /// How far each tree on screen is open, 0 to 1, as last drawn.
     shares: HashMap<String, f32>,
     pill: Pill,
+    /// The task of the page, and whether its row still has to be scrolled into view.
+    on: Option<String>,
+    reveal: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -98,6 +101,7 @@ impl Sidebar {
                 cx.notify();
             }),
         ];
+        crate::app::task_keys::follow(cx.entity().downgrade(), cx);
         let mut unseen = Unseen::default();
         unseen.update(store.read(cx).data());
         Self {
@@ -114,6 +118,8 @@ impl Sidebar {
             room: size(px(crate::app::sidebar_width::DEFAULT - 16.), px(600.)),
             shares: HashMap::new(),
             pill: Pill::default(),
+            on: None,
+            reveal: false,
             _subs: subs,
         }
     }
@@ -167,9 +173,25 @@ impl Sidebar {
         let d = store.data();
         if d.node(id).is_some() {
             self.rows.go(d, id);
+            if self.on.as_deref() != Some(id) {
+                self.on = Some(id.to_owned());
+                self.reveal = true;
+            }
             let root = d.root_of(id).to_owned();
             self.unseen.seen(&root);
         }
+    }
+
+    /// Where the task in the next row opens, or in the one over it. From a page that is no task's,
+    /// back to the task the person was on.
+    #[must_use]
+    pub fn beside(&self, down: bool, cx: &App) -> Option<Route> {
+        let d = self.store.read(cx).data();
+        let to = match self.nav.read(cx).current() {
+            Route::Task { id, .. } => self.rows.beside(d, id, down)?,
+            _ => self.rows.selected(d)?,
+        };
+        Some(Route::opening(d, &to.id))
     }
 
     /// The row over the tasks. The pill marks it on its page.
