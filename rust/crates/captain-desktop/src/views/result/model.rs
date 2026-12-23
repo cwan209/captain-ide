@@ -337,8 +337,10 @@ mod tests {
             parent_id: Some(parent.into()),
             ..node("running", "")
         };
-        let mut d = Data::default();
-        d.nodes = vec![below("mid", "t"), below("leaf", "mid")];
+        let mut d = Data {
+            nodes: vec![below("mid", "t"), below("leaf", "mid")],
+            ..Data::default()
+        };
         d.loose_asks.push(Ask {
             task_id: Some("leaf".into()),
             ..Ask::default()
