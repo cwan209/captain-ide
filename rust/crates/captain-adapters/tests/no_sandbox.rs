@@ -140,3 +140,43 @@ fn a_verifier_in_the_loose_sandbox_reaches_no_terminal_and_cannot_leave_it() {
     assert_eq!(verifier["sandbox"]["allowUnsandboxedCommands"], false);
     assert_eq!(worker["sandbox"]["allowUnsandboxedCommands"], true);
 }
+
+/// Bash as well as the file tools, for which the hook decides (12/23).
+#[test]
+fn captains_files_and_other_tasks_are_closed_to_the_commands_of_a_loose_sandbox() {
+    let dir = std::env::temp_dir().join(format!("captain-home-files-{}", std::process::id()));
+    let own = dir.join("worktrees/t_own");
+    for d in ["worktrees/t_own", "worktrees/t_other", "new-in-later"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::fs::write(dir.join("desktop-chat-draft.json"), "{}").unwrap();
+    let socket = std::os::unix::net::UnixListener::bind(dir.join("captaind.sock")).unwrap();
+    let home = dir.display().to_string();
+    let mut spec = worker_spec();
+    spec.cwd = own.display().to_string();
+    spec.policy.confine = Some(Confine::Personal);
+    spec.sandbox
+        .as_mut()
+        .unwrap()
+        .captain_home
+        .clone_from(&home);
+    let s = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    drop(socket);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let closed = s["sandbox"]["filesystem"]["denyWrite"].as_array().unwrap();
+    let has = |f: &str| closed.contains(&json!(format!("{home}/{f}")));
+    for f in [
+        "user.key",
+        // Not there yet: whoever adds a sign-in is the person after the next daemon start.
+        "web-sessions.json",
+        "desktop-chat-draft.json",
+        "new-in-later",
+        "worktrees/t_other",
+    ] {
+        assert!(has(f), "{f}");
+    }
+    // Its own work, what holds it, and the way to the daemon.
+    for f in ["worktrees/t_own", "worktrees", "captaind.sock"] {
+        assert!(!has(f), "{f}");
+    }
+}

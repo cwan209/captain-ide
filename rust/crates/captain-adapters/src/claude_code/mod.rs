@@ -5,6 +5,7 @@ pub mod closing_log;
 pub mod context_log;
 mod draft;
 mod gh_read;
+mod home_files;
 mod input;
 mod jq_read;
 pub mod launch;
