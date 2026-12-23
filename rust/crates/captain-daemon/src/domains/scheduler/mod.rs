@@ -454,8 +454,9 @@ mod tests {
         let task = h.store.query(|c| c.task_get(&a)).unwrap().task.task;
         let err = CaptainError::new(captain_protocol::ErrorCode::Validation, "no repository")
             .with_hint("capi task set --repo");
-        for _ in 0..2 {
-            raise_start_failure(&h.store, &a, &task.title, &task.updated_at, "", &err).unwrap();
+        // The daemon's own stop is not the task's failure.
+        for e in [&crate::run_control::stopping(), &err, &err] {
+            raise_start_failure(&h.store, &a, &task.title, &task.updated_at, "", e).unwrap();
         }
         let asks = open_asks(&h, &a);
         assert_eq!(asks.len(), 1);
