@@ -22,7 +22,8 @@ use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
 use super::go_on::{self, GO_ON};
-use super::stalled::{Outside, Still, Why, still};
+use super::next_step::Outside;
+use super::stalled::{Still, Why, still};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::text::clip;
