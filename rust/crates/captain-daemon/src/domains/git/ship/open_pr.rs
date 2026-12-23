@@ -97,8 +97,8 @@ impl ShipTrees {
                 "commit and hand the task over: Captain lands it on the default branch once it passes",
             ));
         }
-        let base = self.base_of(task, repo_p).await?;
-        let (stack, base) = (base.note(), base.branch.as_str());
+        let on = self.base_of(task, repo_p).await?;
+        let (stack, base) = (on.note(), on.branch.as_str());
         if !self.has_commits(repo_p, &branch, base).await {
             return Err(refuse(
                 format!("{branch} has no commits beyond {base}"),
@@ -122,15 +122,12 @@ impl ShipTrees {
         let url = if let Some(url) = known {
             url
         } else {
-            let body = match &p.body {
-                Some(b) => b.clone(),
-                None => self.body(task)?,
-            };
-            let body = format!("{stack}{body}");
+            let text = self.pr_text(task, repo_p, &branch, &on).await?;
+            let body = format!("{stack}{}", p.body.as_ref().unwrap_or(&text.body));
             let new = NewPr {
                 branch: &branch,
                 base,
-                title: p.title.as_deref().unwrap_or(&task.title),
+                title: p.title.as_deref().unwrap_or(&text.title),
                 body: &body,
                 draft,
             };

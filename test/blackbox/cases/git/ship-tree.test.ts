@@ -50,7 +50,10 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
     expect(creates[0]).toEqual(
       expect.arrayContaining(['--draft', '--head', branch, '--base', 'main']),
     );
-    expect(creates[0]).toContain('Add greeting');
+    // The PR says what the commit says, not what the task told the worker (real use, 12/23).
+    expect(creates[0]).toContain(`work on ${task.id}`);
+    expect(creates[0]).not.toContain('Add greeting');
+    expect(creates[0]?.at(-2)).toMatch(/^## What changed\n/);
   });
 
   test('an origin on this disk that gh cannot open a PR for: pushed and noted, nobody asked', async () => {
