@@ -14,7 +14,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, relative,
 };
 
-use super::doc::Doc;
+use super::doc::{Doc, NOTICE_FOR};
 use super::file::{Read, Stamp, read, stamp};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
@@ -41,6 +41,8 @@ enum Shown {
         doc: Entity<Doc>,
         /// Made at the first look at the source, which has the window an editor needs.
         editor: Option<Entity<EditorState>>,
+        /// The editor holds an older text.
+        stale: bool,
     },
     Note(&'static str),
 }
@@ -125,20 +127,23 @@ impl ReaderPage {
     fn show(&mut self, got: Read, cx: &mut Context<Self>) {
         self.shown = match got {
             Read::Text(text) => {
-                let doc = if let Shown::Text { source, doc, .. } = &self.shown {
-                    if *source == text {
-                        return;
+                if let Shown::Text {
+                    source, doc, stale, ..
+                } = &mut self.shown
+                {
+                    if *source != text {
+                        doc.update(cx, |d, cx| d.set(text.clone(), cx));
+                        *source = text;
+                        *stale = true;
                     }
-                    doc.update(cx, |d, cx| d.set(text.clone(), cx));
-                    doc.clone()
-                } else {
-                    let base = self.path.parent().map(Path::to_owned);
-                    cx.new(|cx| Doc::new(text.clone(), base, cx))
-                };
+                    return;
+                }
+                let base = self.path.parent().map(Path::to_owned);
                 Shown::Text {
+                    doc: cx.new(|cx| Doc::new(text.clone(), base, cx)),
                     source: text,
-                    doc,
                     editor: None,
+                    stale: false,
                 }
             }
             Read::TooLong => Shown::Note(t!(
@@ -158,6 +163,17 @@ impl ReaderPage {
         }
     }
 
+    /// How far the source has been scrolled, once it has been looked at.
+    #[must_use]
+    pub fn source_scroll(&self, cx: &App) -> Option<f32> {
+        match &self.shown {
+            Shown::Text { editor, .. } => {
+                Some(f32::from(-editor.as_ref()?.read(cx).scroll_offset().y))
+            }
+            _ => None,
+        }
+    }
+
     fn edit(&mut self, cx: &mut Context<Self>) {
         let opened = open_path::edit(self.path.clone(), cx);
         cx.spawn(async move |this, cx| {
@@ -165,6 +181,14 @@ impl ReaderPage {
             let _ = this.update(cx, |this, cx| {
                 this.notice = notice.map(|(text, tone)| (text.into(), tone));
                 cx.notify();
+            });
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                // Why it failed stays.
+                if matches!(this.notice, Some((_, Tone::Muted))) {
+                    this.notice = None;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -234,7 +258,21 @@ impl ReaderPage {
             Shown::Reading => note(t!("读取中…", "Loading…"), cx),
             Shown::Note(text) => note(text, cx),
             Shown::Text { doc, .. } if !self.source => doc.clone().into_any_element(),
-            Shown::Text { source, editor, .. } => {
+            Shown::Text {
+                source,
+                editor,
+                stale,
+                ..
+            } => {
+                // In place: a report that is still being written is read at the same time.
+                if let Some(editor) = editor.as_ref().filter(|_| *stale) {
+                    editor.update(cx, |e, cx| {
+                        let place = e.scroll_offset();
+                        e.set_value(source.clone(), window, cx);
+                        e.set_scroll_offset(place, cx);
+                    });
+                }
+                *stale = false;
                 let editor = editor.get_or_insert_with(|| {
                     cx.new(|cx| {
                         EditorState::new(window, cx)

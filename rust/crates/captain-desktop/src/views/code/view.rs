@@ -493,7 +493,7 @@ impl CodeView {
                 EditorState::new(window, cx)
                     .language(lang)
                     .line_number(true)
-                    .soft_wrap(false)
+                    .soft_wrap(is_markdown(Path::new(path)))
                     .default_value(text)
             }));
         }
@@ -501,7 +501,10 @@ impl CodeView {
 
     /// Above an open diff: the comments not sent yet, and side by side or unified.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let patch = !matches!(self.shown, Shown::Text { .. });
+        // The bar says how to comment on a line, and a rendered page has none; what was not sent
+        // yet stays in sight.
+        let unsent = !self.notes.read(cx).drafts(cx).is_empty();
+        let patch = !matches!(self.shown, Shown::Text { .. }) && (unsent || !self.as_page());
         h_flex()
             .p_1()
             .pl_3()
