@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::store::model::{Data, Node, ago, unix_seconds};
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::{Check, Mark, check_line};
+use crate::views::sidebar::rollup::Rollup;
 use crate::views::status::Status;
 use crate::views::task::detail::{Evidence, detail};
 use crate::views::task::menu::calls::Call;
@@ -83,7 +84,8 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             Headline { text, tone, by }
         }
         None => {
-            let status = Status::of(d, n);
+            // As its row says it: a subtask that waits for the person makes the whole task wait.
+            let status = Rollup::new(d).status(d, n);
             let text = if n.display_state == "done" {
                 t!("做完了，没有验收记录", "Done, with no check on record").to_owned()
             } else if cancelled {
@@ -220,12 +222,13 @@ pub struct Sub {
 
 #[must_use]
 pub fn subtasks(d: &Data, task: &str, replies: &[Reply]) -> Vec<Sub> {
+    let rollup = Rollup::new(d);
     d.children(task)
         .filter(|n| !n.is_option)
         .map(|n| Sub {
             id: n.id.clone(),
             title: n.title.clone(),
-            status: Status::of(d, n),
+            status: rollup.status(d, n),
             said: replies
                 .iter()
                 .find(|r| r.task_id == n.id)
@@ -284,7 +287,7 @@ pub fn without_images(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::model::Verdict as NodeVerdict;
+    use crate::store::model::{Ask, Verdict as NodeVerdict};
 
     fn node(state: &str, acceptance: &str) -> Node {
         Node {
@@ -324,6 +327,29 @@ mod tests {
         assert_eq!(say(&gone), "已取消（之前验收通过 2/2）");
         assert_eq!(headline(&d, &gone).tone, Tone::Muted);
         assert_eq!(say(&node("cancelled", "")), "已取消");
+    }
+
+    /// The row said "needs you" and the page "idle" (exploratory test, 12/23).
+    #[test]
+    fn a_question_below_is_in_the_headline_and_in_the_row_of_its_subtask() {
+        let below = |id: &str, parent: &str| Node {
+            id: id.into(),
+            parent_id: Some(parent.into()),
+            ..node("running", "")
+        };
+        let mut d = Data::default();
+        d.nodes = vec![below("mid", "t"), below("leaf", "mid")];
+        d.loose_asks.push(Ask {
+            task_id: Some("leaf".into()),
+            ..Ask::default()
+        });
+        let root = Node {
+            id: "t".into(),
+            ..node("running", "")
+        };
+        let waits = Status::NeedsYou.label();
+        assert_eq!(headline(&d, &root).text, format!("还没做完：{waits}"));
+        assert_eq!(subtasks(&d, "t", &[])[0].status, Status::NeedsYou);
     }
 
     #[test]
