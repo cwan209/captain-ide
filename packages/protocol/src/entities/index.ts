@@ -7,5 +7,6 @@ export * from './source.ts';
 export * from './verdict.ts';
 export * from './comment.ts';
 export * from './report.ts';
+export * from './result.ts';
 export * from './trial.ts';
 export * from './wiki.ts';

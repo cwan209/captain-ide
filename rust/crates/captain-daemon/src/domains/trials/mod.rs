@@ -85,7 +85,7 @@ pub(crate) struct Live {
     pub tool_calls: i64,
     /// The adapter reported a `--max-budget-usd` stop.
     pub budget_hit: bool,
-    /// Idle with its own question open: shown as `asked`, not ended.
+    /// Its own question is open: shown as `asked`, not ended.
     pub asked: bool,
     /// What Claude said when an error ended the worker's or the verifier's turn.
     pub error: Option<String>,
@@ -112,6 +112,8 @@ pub struct Trials {
     pub(crate) command_timeout: Duration,
     pub(crate) state: Mutex<State>,
     pub(crate) report: OnceLock<Arc<Report>>,
+    /// Held while one variant's `asked` is worked out and written.
+    pub(crate) asking: Mutex<()>,
 }
 
 impl Trials {
@@ -130,6 +132,7 @@ impl Trials {
             command_timeout,
             state: Mutex::new(State::default()),
             report: OnceLock::new(),
+            asking: Mutex::new(()),
         })
     }
 
@@ -270,6 +273,10 @@ impl Domain for Trials {
             .on(move |m: &AgentEventMsg| me.on_agent_event(m));
         let me = Arc::clone(&self);
         let on_commit = self.rt.bus.on(move |b: &Committed| {
+            if runner::asking::touches_asks(b) && !me.lock().variants.is_empty() {
+                let me = Arc::clone(&me);
+                tokio::spawn(async move { me.asks_changed() });
+            }
             let answered = me.answered_pending(b);
             if !answered.is_empty() {
                 let me = Arc::clone(&me);

@@ -20,6 +20,8 @@ use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
 use crate::testkit::{FakeRuns, RunCall, create, runtime_with, settle};
 
+mod task_prs;
+
 /// A run with a session, waiting for input.
 fn live_run(store: &Store, task: Option<&str>, role: RunRole) -> captain_core::Run {
     let run = crate::testkit::live_run(store, task, role);

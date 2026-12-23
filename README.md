@@ -96,7 +96,10 @@ Right-click almost anything (tasks, tree boxes, cards) for its menu.
 | `⌘N`        | new top-level task                |
 | `⌘K`        | find a task by name               |
 | `⌘J`        | Captain: chat ↔ terminal          |
+| `⌘1` … `⌘9` | a task page's tabs, in order      |
 | `⌘,`        | settings (theme: dark by default) |
+| `⌘+` / `⌘-` | larger / smaller text             |
+| `⌥⌘0`       | text at its normal size           |
 | `]`         | next card that needs you          |
 
 ## Command line

@@ -11,6 +11,7 @@ pub mod local;
 pub mod meta;
 pub mod output;
 pub mod report;
+pub mod result;
 pub mod text;
 pub mod upkeep;
 pub mod version;
