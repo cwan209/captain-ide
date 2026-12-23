@@ -1,6 +1,7 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
 use super::checkout::checkout;
+use super::theirs;
 use super::undelivered::undelivered;
 use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
@@ -179,6 +180,11 @@ fn delivery(rest: &str) -> Option<Said> {
             "任务做完了，但代码没能交付：{why}。代码还在任务的分支上。",
             "The work is done, but it could not be delivered: {why}. It is still on the task's branch."
         )
+    } else if let Some(text) = theirs::rewritten(rest) {
+        text
+    } else if let Some(text) = theirs::conflicting(rest) {
+        next = Next::OpenTask;
+        text
     } else if rest.starts_with(PUSH) {
         let why = reason(rest.split_once(" to origin: ")?.1);
         tf!(
