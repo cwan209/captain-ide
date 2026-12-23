@@ -84,7 +84,7 @@ pub(super) fn intent(h: &Harness, id: &str) -> TaskIntent {
     h.store.query(|c| c.task_get(id)).unwrap().task.task.intent
 }
 
-fn asks(h: &Harness, id: &str) -> Vec<captain_core::Ask> {
+pub(super) fn asks(h: &Harness, id: &str) -> Vec<captain_core::Ask> {
     h.store
         .query(|c| {
             c.ask_list(&AskListParams {
