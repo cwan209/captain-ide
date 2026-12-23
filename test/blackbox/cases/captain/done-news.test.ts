@@ -1,0 +1,83 @@
+// Real use 12/23: half of Captain's "done" messages ended on "its checks still run", and when they
+// had passed nobody said so. The news waits for the checks, and only then.
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { CaptainMessage, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { node, until } from '../m3/live-tree.ts';
+
+afterEach(closeAllWorlds);
+
+/** A task whose PR is open, in a repository with or without checks. */
+async function delivered(checks: boolean) {
+  const w = await world({
+    github: { viewer: 'luke' },
+    agents: { captain: 'captain', worker: 'commit-task', verifier: 'verify-pass' },
+    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+  });
+  const gh = w.github;
+  if (gh === null) throw new Error('no fake GitHub');
+  if (checks) {
+    mkdirSync(join(w.repo, '.github/workflows'), { recursive: true });
+    writeFileSync(join(w.repo, '.github/workflows/ci.yml'), 'on: push\n');
+    const git = (...args: string[]) => execFileSync('git', ['-C', w.repo, ...args]);
+    git('add', '.github');
+    git('-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'Add CI');
+    git('push', '-q', 'origin', 'HEAD:main');
+  }
+  await w.capJson`captain send ${'hello'}`;
+  await w.capJson`source add gh-mine --kind github-pr`;
+  gh.set([]);
+  await w.capJson`source poll gh-mine`;
+  const { task } = await w.capJson<{
+    task: Task;
+  }>`task new Greeting --phase approved --brief hi --acceptance ok`;
+  const look = async (state: string) => {
+    gh.set([{ repo: 'acme/app', number: 1, headRef: `captain/${task.id}`, checks: state }]);
+    await w.capJson`source poll gh-mine`;
+  };
+  await w.capJson`run start ${task.id}`;
+  await until('the PR', () =>
+    Promise.resolve(gh.calls().some((a) => a[0] === 'pr' && a[1] === 'create')),
+  );
+  await until('the task to be done', async () => (await node(w, task.id)).intent === 'done');
+  await look('PENDING');
+  const news = async () =>
+    (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items
+      .filter((m) => m.origin === 'agent' && m.kind === 'user_text')
+      .map((m) => m.body)
+      .filter((b) => b.includes('"Greeting"') && b.includes('is now done'));
+  return { w, look, news };
+}
+
+describe.skipIf(!realDaemonAvailable())(
+  'the news that a task is done',
+  { timeout: 120_000 },
+  () => {
+    test('comes together with the result of the checks', async () => {
+      const { look, news } = await delivered(true);
+      expect(await news()).toEqual([]);
+      await look('SUCCESS');
+      await until('the news', async () => (await news()).length > 0);
+      expect((await news())[0]).toContain('The checks of its PR passed: https://github.com/');
+    });
+
+    test('comes after a while without one, and once more when they have passed', async () => {
+      const { w, look, news } = await delivered(true);
+      await w.clock.advance('11m');
+      await until('the news', async () => (await news()).length === 1);
+      expect((await news())[0]).toContain('still run');
+      await look('SUCCESS');
+      await until('the rest', async () => (await news()).length === 2);
+      expect((await news()).some((b) => b.includes('have passed; you told'))).toBe(true);
+    });
+
+    test('does not wait in a repository without checks', async () => {
+      const { news } = await delivered(false);
+      await until('the news', async () => (await news()).length === 1);
+      expect((await news())[0]).not.toContain('checks');
+    });
+  },
+);
