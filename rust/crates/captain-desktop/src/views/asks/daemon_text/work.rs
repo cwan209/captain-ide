@@ -29,6 +29,8 @@ const UNVERIFIED: &str = " was marked done without passing verification. ";
 const OFFER: &str = "Its commits are only on the branch ";
 /// Commits that came after the person was asked: the daemon asks again and names them.
 const SINCE_ASKED: &str = " Added since you were asked: ";
+/// Subtasks left unfinished when the person marked the tree done, and where their work is.
+const LEFT_OPEN: &str = " Unfinished subtasks keep their commits on their own branches: ";
 /// The answers that have the daemon deliver such work after all.
 const OPEN_PR: &str = "Open the PR";
 const MERGE_IT: &str = "Merge it";
@@ -128,6 +130,7 @@ pub(super) fn work(b: &str) -> Option<Said> {
         && let Some((_, rest)) = b.split_once(UNVERIFIED).or_else(|| b.split_once(PASSED))
     {
         return super::prs::needs_you(rest)
+            .or_else(|| left_open(rest))
             .or_else(|| offer(rest, b.contains(UNVERIFIED)))
             .or_else(|| delivery(rest));
     }
@@ -194,8 +197,22 @@ pub fn command(text: &str) -> Option<&str> {
         .last()
 }
 
+fn left_open(rest: &str) -> Option<Said> {
+    // The mark before it ends in the space this one starts with.
+    let left = rest.trim_start().strip_prefix(LEFT_OPEN.trim_start())?;
+    some(
+        t!("有没做完的改动", "Unfinished changes"),
+        tf!(
+            "任务标成了完成，但有子任务没做完，改动留在它们自己的分支上，不会交付：\n{left}\n要接着做，重新打开这个任务。",
+            "The task is marked done with unfinished subtasks. Their changes stay on their own branches and are not delivered:\n{left}\nTo go on with them, reopen the task."
+        ),
+        Next::OpenTask,
+    )
+}
+
 /// Only verified work goes out by itself; for the rest the person decides here.
 fn offer(rest: &str, unverified: bool) -> Option<Said> {
+    let (rest, left) = rest.split_once(LEFT_OPEN).unwrap_or((rest, ""));
     let (branch, base) = rest.strip_prefix(OFFER)?.split_once(", not in ")?;
     let (base, late) = base.split_once(SINCE_ASKED).unwrap_or((base, ""));
     let base = base.trim_end_matches('.');
@@ -205,6 +222,14 @@ fn offer(rest: &str, unverified: bool) -> Option<Said> {
         tf!(
             "\n上次问你以后又多了提交，所以没有合并，再问你一次：{late}",
             "\nCommits were added since you were last asked, so nothing was merged and you are asked again: {late}"
+        )
+    };
+    let late = if left.is_empty() {
+        late
+    } else {
+        tf!(
+            "{late}\n没做完的子任务，改动留在各自的分支上，不会一起交付：\n{left}",
+            "{late}\nUnfinished subtasks keep their changes on their own branches; those are not delivered:\n{left}"
         )
     };
     if !unverified {

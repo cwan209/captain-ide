@@ -235,6 +235,18 @@ impl Core {
         .map(|r| r.run))
     }
 
+    /// Whether [`Self::captain_resumable_run`] would find `session` once its run has ended: the
+    /// person has spoken in it.
+    pub fn captain_session_resumes(&self, session: &str) -> Result<bool> {
+        let said = scalar(
+            &self.conn,
+            "SELECT COUNT(*) FROM runs r JOIN captain_messages m ON m.run_id = r.id
+             WHERE m.kind = 'user_text' AND r.session_ref = ?1 AND r.started_at IS NOT NULL",
+            &[&session],
+        )?;
+        Ok(said.as_i64().unwrap_or(0) > 0)
+    }
+
     /// What a run was doing when it exited or the daemon that ran it went away; `None` if neither
     /// happened. Its row only says `exited` or `interrupted` afterwards.
     pub fn run_state_before_its_end(&self, run_id: &str) -> Result<Option<String>> {

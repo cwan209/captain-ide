@@ -115,7 +115,7 @@ pub fn load_to_spend(home: &Path) -> Result<TrialsConfig, CaptainError> {
 }
 
 /// One variant: a model and an optional effort.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VariantSpec {
     pub model: String,
     pub effort: Option<String>,
@@ -162,7 +162,7 @@ pub fn parse_variants(items: &[String]) -> Result<Vec<VariantSpec>, CaptainError
 }
 
 /// What one trial start asks for, once presets are resolved.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Resolved {
     pub variants: Vec<VariantSpec>,
     pub verifier: String,

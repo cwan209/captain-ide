@@ -67,10 +67,6 @@ pub struct Integration {
     pub(super) brought: Heard,
 }
 
-/// A done task got the work of a subtask that finished after it. Whoever delivers it looks again.
-#[derive(Debug, Clone)]
-pub struct MergedLate(pub String);
-
 impl std::fmt::Debug for Integration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Integration").finish_non_exhaustive()
@@ -130,12 +126,7 @@ impl Integration {
                 }
             }
             for parent in parents {
-                let ended = me.store.query(|c| c.task_row(&parent));
                 me.integrate(&parent).await;
-                // A subtask that was being checked while the person ended the tree.
-                if ended.is_ok_and(|t| t.intent == TaskIntent::Done) {
-                    me.rt.bus.emit(&MergedLate(parent));
-                }
             }
         });
     }

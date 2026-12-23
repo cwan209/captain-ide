@@ -26,6 +26,18 @@ pub(super) const NEVER_STARTED: &str = "reconciler:never_started";
 
 /// The newest agent that did the task's work itself, in no eval.
 pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    last_run(c, task, RunRole::Worker)
+}
+
+/// The newest leader of a task that is still a draft: it was to write the plan.
+pub(super) fn last_planner(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    if c.task_get(task)?.task.task.phase != TaskPhase::Draft {
+        return Ok(None);
+    }
+    last_run(c, task, RunRole::Leader)
+}
+
+fn last_run(c: &Core, task: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
     let runs = c
         .run_list(&RunListParams {
             task_id: Some(task.to_owned()),
@@ -35,7 +47,7 @@ pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainEr
         .items;
     Ok(runs
         .into_iter()
-        .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
+        .filter(|r| r.role == role && r.trial_id.is_none())
         .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
 }
 
@@ -242,7 +254,7 @@ impl<'a> Look<'a> {
         }
         // A draft somebody worked on all the same is checked like any other task.
         if t.phase != TaskPhase::Approved && t.intent != TaskIntent::Verify {
-            return Ok(Next::Wait(Wait::Person));
+            return self.not_planned(n);
         }
         let above = self.above(n);
         let on_hold = |p: &&TaskNode| {
@@ -337,6 +349,48 @@ impl<'a> Look<'a> {
                 .map_or(Next::HandOver, Next::stuck));
         }
         self.leaf(n)
+    }
+
+    /// A draft is the person's, unless its leader ended by itself while it wrote the plan. A review
+    /// the person closed since is an answer; one they sent back went to Captain, which may be
+    /// working on it.
+    fn not_planned(&self, n: &TaskNode) -> Result<Next, CaptainError> {
+        let t = &n.task;
+        let theirs = Next::Wait(Wait::Person);
+        if t.parent_id.is_some() || t.intent == TaskIntent::Blocked {
+            return Ok(theirs);
+        }
+        if (self.out.preparing)(&t.id) {
+            return Ok(Next::Wait(Wait::Start));
+        }
+        if !self.tree_is_quiet(n) {
+            return Ok(theirs);
+        }
+        let Some(run) = last_planner(self.c, &t.id)?
+            .filter(|r| !r.state.is_live() && r.state != RunState::Killed)
+        else {
+            return Ok(theirs);
+        };
+        let ended = run.ended_at.as_ref().unwrap_or(&run.created_at);
+        let since = self
+            .last_review(&t.id)?
+            .filter(|a| a.answered_at.as_ref().unwrap_or(&a.created_at) > ended);
+        Ok(match since {
+            Some(a) if a.state == AskState::Dismissed => theirs,
+            Some(_) => Next::stuck_slow(Why::NotPlanned(run.id)),
+            None => Next::stuck(Why::NotPlanned(run.id)),
+        })
+    }
+
+    fn last_review(&self, task: &str) -> Result<Option<Ask>, CaptainError> {
+        let asks = self.c.ask_all(&AskListParams {
+            task_id: Some(task.to_owned()),
+            ..AskListParams::default()
+        })?;
+        Ok(asks
+            .into_iter()
+            .filter(|a| a.kind == AskKind::PlanReview)
+            .max_by(|a, b| a.created_at.cmp(&b.created_at)))
     }
 
     /// The check of a task that failed after its last subtask was finished.
@@ -530,7 +584,13 @@ impl<'a> Look<'a> {
             }
         };
         let last = last_worker(self.c, &n.task.id)?;
-        for r in self.runs_of(&n.task.id).iter().chain(last.iter()) {
+        let planner = last_planner(self.c, &n.task.id)?;
+        if planner.is_some() {
+            let review = self.last_review(&n.task.id)?;
+            see(review.and_then(|a| a.answered_at).as_ref());
+        }
+        let runs = self.runs_of(&n.task.id).iter();
+        for r in runs.chain(&last).chain(&planner) {
             see(Some(&r.created_at));
             see(r.ended_at.as_ref());
             see(r.last_signal_at.as_ref());

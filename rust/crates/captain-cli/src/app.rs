@@ -374,6 +374,9 @@ fn call_method(
         confirmed: cmd.spec.destructive && globals.yes,
     };
     let conn = connect(&ctx.env)?;
+    if !globals.yes && !globals.dry_run {
+        crate::ends_tree::ask_first(&conn, &cmd.method, &params)?;
+    }
     let mut result = conn.call(&cmd.method, &params, &opts)?;
     if !globals.json {
         printable(&mut result);

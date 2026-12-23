@@ -217,6 +217,10 @@ impl Worktrees {
             return Ok(());
         };
         let repo_p = Path::new(&repo);
+        if force && !exists(&path.join(".git")) {
+            // git was deleting it when it was cut off, and refuses what is left.
+            remove_all(path)?;
+        }
         if exists(path) {
             let p = path.to_string_lossy();
             let mut args = vec!["worktree", "remove"];
@@ -249,6 +253,15 @@ impl Worktrees {
                 .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
         }
         Ok(state.live.len())
+    }
+
+    /// The rest of a [`Self::remove_subtree`] that a daemon stop cut off, for one task.
+    pub async fn finish_removing(&self, task_id: &str) -> Result<(), CaptainError> {
+        let state = SubtreeWorktrees {
+            live: self.record_of(task_id)?.into_iter().collect(),
+            ..SubtreeWorktrees::default()
+        };
+        self.remove_subtree(&state).await.map(|_| ())
     }
 
     /// `<repo>::<branch>` from [`branch_target`], or a bare branch name of the workspace's

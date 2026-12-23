@@ -11,7 +11,7 @@ use captain_core::domains::trials::{
 };
 use captain_core::{AskKind, CreateAskParams, Run, RunRole, Size, TaskIntent, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Role};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -37,7 +37,7 @@ pub struct StartParams {
 }
 
 /// A leader's trial over its cap, kept until the person answers its ask.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pending {
     pub task_id: String,
     pub resolved: Resolved,
@@ -231,8 +231,8 @@ impl Trials {
             .store
             .command(call, |c, ctx| c.ask_create(ctx, &p))?
             .ask;
-        self.lock().pending.insert(
-            ask.id.clone(),
+        self.pending.set(
+            &ask.id,
             Pending {
                 task_id: task_id.to_owned(),
                 resolved: r.clone(),
@@ -244,9 +244,10 @@ impl Trials {
     }
 
     pub(crate) async fn on_pending_answer(self: &Arc<Self>, ask_id: &str, answer: &str) {
-        let Some(p) = self.lock().pending.remove(ask_id) else {
+        let Some(p) = self.pending.get(ask_id) else {
             return;
         };
+        self.pending.forget(ask_id);
         let note = if is_yes(answer) {
             match self.launch(&p.task_id, &p.resolved, &p.actor).await {
                 Ok(t) => format!(
@@ -265,11 +266,14 @@ impl Trials {
                 short_id(&p.task_id)
             )
         };
-        if !p.leader_run.is_empty()
+        // After a restart its leader goes on as another run.
+        let leader = self.store.query(|c| c.run_carrying_on(&p.leader_run));
+        let leader = leader.ok().flatten().map_or(p.leader_run, |r| r.id);
+        if !leader.is_empty()
             && let Err(e) = self
                 .rt
                 .run_control()
-                .send_to_run(&p.leader_run, &note, Origin::System)
+                .send_to_run(&leader, &note, Origin::System)
                 .await
         {
             tracing::warn!(error = %e, "could not tell the leader about its trial");

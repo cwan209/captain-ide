@@ -296,6 +296,40 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(heard.some((t) => t.includes('README 不用改') && t.includes('Rank results'))).toBe(true);
   });
 
+  test('it is checked again too when Captain restarts in the middle of that leader’s turn', async () => {
+    const w = await world({
+      agents: { leader: 'slow-on-failed-check', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`task verify ${task.id}`;
+    const failed = async () =>
+      (await asksOf(w, task.id)).find((a) => a.kind === 'verify_fail' && a.state === 'open');
+    await until('a failed check', async () => (await failed()) !== undefined);
+    const ask = await failed();
+    await w.capJson`ask route ${ask?.id ?? ''} --route-to user`;
+    await w.capJson`ask answer ${ask?.id ?? ''} --text ${'Check it once more'}`;
+    await until('the leader to hear', () =>
+      Promise.resolve(
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes('once more')),
+      ),
+    );
+    await w.daemon.stop();
+    await w.daemon.start();
+    await until(
+      'a second check',
+      async () =>
+        (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+          (r) => r.role === 'verifier' && r.taskId === task.id,
+        ).length === 2,
+    );
+  });
+
   test('a change a verifier leaves behind is undone and the task checked again', async () => {
     const w = await world({ agents: { verifier: 'verify-edits-once' } });
     const { task } = await w.capJson<{

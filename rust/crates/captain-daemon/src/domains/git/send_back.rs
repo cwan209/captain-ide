@@ -69,15 +69,24 @@ impl SendBack<'_> {
         role: RunRole,
         note: &str,
     ) -> Result<Run, CaptainError> {
-        let reopen = UpdateParams {
-            id: task.id.clone(),
-            expect_version: task.version,
-            patch: TaskPatch {
-                intent: Some(TaskIntent::Todo),
-                ..TaskPatch::default()
-            },
-        };
-        if task.intent != TaskIntent::Todo {
+        // Since `task` was read, its branch was fetched and its leader's end was waited for: Captain
+        // or the person can have reopened it by now, and the agent they gave it to is told instead
+        // of asking the person about a conflict of versions (real use, 12/23).
+        let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
+        let same = now.intent == task.intent && now.archived_at == task.archived_at;
+        if now.intent == TaskIntent::Todo {
+            if !same && let Some(r) = self.told(&task.id, role, note).await? {
+                return Ok(r);
+            }
+        } else {
+            let reopen = UpdateParams {
+                id: task.id.clone(),
+                expect_version: if same { now.version } else { task.version },
+                patch: TaskPatch {
+                    intent: Some(TaskIntent::Todo),
+                    ..TaskPatch::default()
+                },
+            };
             self.store
                 .command_as("system", |c, ctx| c.task_update(ctx, &reopen))?;
         }
@@ -172,7 +181,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testkit::{FakeRuns, RunCall, create, live_run, runtime_with, store};
+    use crate::testkit::{FakeRuns, RunCall, create, live_run, runtime_with, set_intent, store};
 
     #[tokio::test]
     async fn a_leader_the_scheduler_started_first_is_told() {
@@ -193,5 +202,32 @@ mod tests {
         assert_eq!(run.id, leader.id);
         let told = RunCall::Send(leader.id, "it conflicts with main".into());
         assert_eq!(runs.calls().last(), Some(&told));
+    }
+
+    #[tokio::test]
+    async fn a_task_reopened_meanwhile_is_not_reopened_again_and_its_agent_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_with(dir.path(), &[]);
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let task = create(&st, json!({"title": "task"}));
+        let read = set_intent(&st, &task.id, TaskIntent::Done);
+        let reopened = set_intent(&st, &task.id, TaskIntent::Todo);
+        let worker = live_run(&st, Some(&task.id), RunRole::Worker);
+        let back = SendBack {
+            rt: &rt,
+            store: &st,
+            stop_wait: Duration::ZERO,
+        };
+        let run = back
+            .send(&read, "log".into(), "it conflicts with main")
+            .await
+            .unwrap();
+        assert_eq!(run.id, worker.id);
+        let told = RunCall::Send(worker.id, "it conflicts with main".into());
+        assert_eq!(runs.calls(), vec![told]);
+        let now = st.query(|c| c.task_get(&task.id)).unwrap().task.task;
+        assert_eq!(now.version, reopened.version);
     }
 }
