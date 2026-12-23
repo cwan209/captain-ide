@@ -1,5 +1,6 @@
 //! The task page (DESKTOP-PLAN mockup, screen 2): tabs on top; the 工作区 tab is the task's agent
-//! terminal (title bar, input box under it) with its detail and links on the right. The task tree
+//! terminal (title bar, input box under it) with its code changes on the right, or its detail and
+//! links ([`work`]). The task tree
 //! is the sidebar's (Luke 12/21: the page's own tree list showed the same tree twice): a click
 //! there opens that task's page, and its right-click menu is the one every page shares. The other tabs belong to R/C/E: until they
 //! register a view in [`tab_view`], the tab says so.
@@ -116,8 +117,10 @@ pub struct TaskPage {
     seen: bool,
     focus: FocusHandle,
     detail: Entity<DetailPanel>,
-    /// The right column's saved width when the page opened ([`side_width`]).
+    /// The right column's width when the page opened ([`side_width`]).
     side: f32,
+    /// Which of the two the right column shows ([`work`]).
+    beside: work::Beside,
     links: Entity<LinksPanel>,
     /// The PRs of this task and those under it, above every tab.
     prs: Entity<PrStrip>,
@@ -169,7 +172,9 @@ impl TaskPage {
         let say: Say = Rc::new(move |text, failed, cx| {
             let _ = say_to.update(cx, |p, cx| p.say(text, failed, cx));
         });
-        let side = side_width::load(&side_width::path(&Env::from_process().captain_home()));
+        let saved = side_width::load(&side_width::path(&Env::from_process().captain_home()));
+        let window_width = f32::from(window.viewport_size().width);
+        let side = side_width::fit(saved, window_width);
         detail.update(cx, |d, cx| {
             d.set_say(say);
             d.set_width(side, cx);
@@ -203,6 +208,7 @@ impl TaskPage {
             focus: cx.focus_handle(),
             detail,
             side,
+            beside: work::Beside::new(side_width::roomy(window_width)),
             links,
             prs,
             asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
@@ -244,11 +250,12 @@ impl TaskPage {
                 let tab = tab.on(self.is_main());
                 let back = tab == TaskTab::Work && self.tab != TaskTab::Work;
                 self.tab = tab;
-                // Files change without any event; someone who opens the tab wants today's list.
-                if let (TaskTab::Code, Some(code)) = (tab, &self.tabs.code) {
-                    code.update(cx, |c, cx| c.refresh(true, cx));
+                let returned = std::mem::take(&mut self.away);
+                if returned {
+                    self.beside.again();
                 }
-                if std::mem::take(&mut self.away) {
+                self.watch_code(cx);
+                if returned {
                     // Its tree may have been archived while another page was up.
                     self.data_changed(cx);
                     self.focus_terminal(window, cx);
@@ -260,6 +267,7 @@ impl TaskPage {
             }
             _ => {
                 self.away = true;
+                self.watch_code(cx);
                 self.prs.update(cx, |p, cx| p.follow(false, cx));
                 if let Some(files) = self.detail.read(cx).files().cloned() {
                     files.update(cx, |f, _| f.rest());
@@ -543,12 +551,8 @@ impl TaskPage {
                 v.into_any_element()
             }
             TaskTab::Code => {
-                let v = self
-                    .tabs
-                    .code
-                    .get_or_insert_with(|| cx.new(|cx| CodeView::new(sel.clone(), cx)))
-                    .clone();
-                v.update(cx, |c, cx| c.set_task(&sel, cx));
+                let v = self.code(cx);
+                v.update(cx, |c, cx| c.set_stacked(false, cx));
                 v.into_any_element()
             }
             TaskTab::Result => {

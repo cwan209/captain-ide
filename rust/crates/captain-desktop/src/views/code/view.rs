@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
+use super::live::Watch;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::note::diff_note;
 use super::notes::Notes;
@@ -74,8 +75,13 @@ pub struct CodeView {
     state: CodeState,
     shown: Shown,
     mode: DiffMode,
-    /// The person picked `mode`; until then the room beside the list decides.
-    picked: bool,
+    /// The mode the person picked, and whether the page was stacked then: what suits the wide page
+    /// does not suit the column beside the terminal. Until then the room decides.
+    picked: Option<(bool, DiffMode)>,
+    /// The file list is over the diff: beside the terminal there is no room for it at the left.
+    pub(super) stacked: bool,
+    /// Set by the page that holds this view; [`CodeView::watch`] also reads again.
+    pub(crate) watch: Watch,
     /// The open file as a document, and which files are shown as one.
     page: Option<page::Page>,
     pages: page::AsPage,
@@ -115,7 +121,7 @@ impl CodeView {
         let subs = vec![
             cx.observe(&store, |this, store, cx| {
                 let n = task_events(store.read(cx));
-                if n != this.seen {
+                if n != this.seen && this.watch != Watch::Away {
                     this.seen = n;
                     // Clicked while the daemon was down: the file is still the one wanted.
                     if let (Shown::Error(_), Some(path)) = (&this.shown, this.selected.clone()) {
@@ -132,7 +138,9 @@ impl CodeView {
             state: CodeState::default(),
             shown: Shown::Nothing,
             mode: DiffMode::Split,
-            picked: false,
+            picked: None,
+            stacked: false,
+            watch: Watch::Open,
             page: None,
             pages: page::AsPage {
                 diffs: false,
@@ -154,7 +162,7 @@ impl CodeView {
     }
 
     /// The first list for this node is on its way: nothing to pick from yet.
-    fn reading(&self) -> bool {
+    pub(super) fn reading(&self) -> bool {
         self.asking() && self.state.diff(&self.task_id).is_none()
     }
 
@@ -239,6 +247,7 @@ impl CodeView {
             if follow && here {
                 this.follow(cx);
             }
+            this.open_first(cx);
             this.prefetch(cx);
         });
     }
@@ -258,7 +267,7 @@ impl CodeView {
         &self.notes
     }
 
-    fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         let task = self.task_id.clone();
         self.select(&path, cx);
         if self.state.is_plain(&task) {
@@ -334,7 +343,24 @@ impl CodeView {
         cx.notify();
     }
 
-    fn rows(&self) -> Vec<Row> {
+    /// The page changed its shape: the mode picked for this one is back.
+    pub(super) fn mode_again(&mut self, cx: &mut Context<Self>) {
+        if let Some((stacked, mode)) = self.picked
+            && stacked == self.stacked
+        {
+            self.set_mode(mode, cx);
+        }
+    }
+
+    pub(super) fn open_path(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    pub(super) fn is_plain(&self) -> bool {
+        self.state.is_plain(&self.task_id)
+    }
+
+    pub(super) fn rows(&self) -> Vec<Row> {
         if self.state.is_plain(&self.task_id) {
             return self
                 .state
@@ -406,17 +432,23 @@ impl CodeView {
                 .aria_label(label.clone())
                 .px_3()
                 .py_1()
+                // One line a file over the diff, two in the narrow column at the left.
+                .when(self.stacked, |d| {
+                    d.flex().items_center().justify_between().gap_2()
+                })
                 .cursor_pointer()
                 .when(selected, |d| d.bg(Tone::Selected.hsla(cx)))
                 .hover(|d| d.bg(Tone::Selected.hsla(cx)))
                 .child(
                     div()
+                        .min_w_0()
                         .font_family(crate::ui::mono(cx))
                         .text_color(Tone::Text.hsla(cx))
                         .child(label),
                 )
                 .when(!meta.is_empty(), |d| {
-                    d.child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(meta))
+                    let meta = div().text_xs().text_color(Tone::Muted.hsla(cx)).child(meta);
+                    d.child(meta.when(self.stacked, Styled::flex_none))
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(p) = path.clone() {
@@ -439,13 +471,16 @@ impl CodeView {
         v_flex()
             .id("code-files")
             // Fixed: as a flex child it shrank to fit whatever diff was open.
-            // A share of a narrow window: 320 px left the diff a few letters a line there.
-            .w(relative(0.36))
-            .max_w(px(320.))
             .flex_none()
-            .h_full()
+            .map(|d| {
+                if self.stacked {
+                    d.w_full().max_h(relative(0.3)).border_b_1()
+                } else {
+                    // A share of a narrow window: 320 px left the diff a few letters a line there.
+                    d.w(relative(0.36)).max_w(px(320.)).h_full().border_r_1()
+                }
+            })
             .overflow_y_scroll()
-            .border_r_1()
             .border_color(Tone::Border.hsla(cx))
             .children(note.map(|n| {
                 div()
@@ -548,6 +583,16 @@ impl CodeView {
             .child(div().flex_none().child(self.view_switch(cx)))
     }
 
+    fn nothing_open(&self) -> &'static str {
+        if self.reading() {
+            t!("正在读取改动…", "Loading the changes…")
+        } else if self.stacked {
+            t!("在上面选一个文件", "Pick a file above")
+        } else {
+            t!("在左边选一个文件", "Pick a file on the left")
+        }
+    }
+
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let markdown = matches!(&self.shown, Shown::Text { path, body: Body::Text(_), .. }
             if is_markdown(Path::new(path)));
@@ -556,11 +601,7 @@ impl CodeView {
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
-                .child(if self.reading() {
-                    t!("正在读取改动…", "Loading the changes…")
-                } else {
-                    t!("在左边选一个文件", "Pick a file on the left")
-                })
+                .child(self.nothing_open())
                 .into_any_element(),
             Shown::Loading => div()
                 .p_6()
@@ -640,7 +681,13 @@ impl CodeView {
             // Without it a long diff line widens the column past the window and pushes the
             // view switch out of sight.
             .min_w_0()
-            .h_full()
+            .map(|d| {
+                if self.stacked {
+                    d.w_full().min_h_0()
+                } else {
+                    d.h_full()
+                }
+            })
             .when(
                 markdown || matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
                 |d| d.child(self.header(cx)),
@@ -660,10 +707,17 @@ impl Render for CodeView {
         self.ensure_editor(window, cx);
         self.place_notes(cx);
         self.notes.read(cx).header_cards.borrow_mut().clear(); // the cards say so again as they are laid out
-        h_flex()
+        div()
             .id("code")
             .size_full()
-            .items_start()
+            .flex()
+            .map(|d| {
+                if self.stacked {
+                    d.flex_col()
+                } else {
+                    d.items_start()
+                }
+            })
             .child(self.list(cx))
             .child(self.detail(cx))
     }
