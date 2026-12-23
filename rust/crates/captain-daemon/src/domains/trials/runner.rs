@@ -23,12 +23,13 @@ use crate::clock::ms_from_iso;
 use crate::domain::Call;
 use crate::domains::git::worktrees::{Kept, TaskPlace};
 use crate::domains::verify::service::worker_jail;
-use crate::domains::verify::service::{RecordParams, told, verifier_policy};
+use crate::domains::verify::service::{RecordParams, verifier_policy};
 use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
 pub(super) mod asking;
+mod brief;
 mod stop;
 mod views;
 
@@ -334,10 +335,7 @@ impl Trials {
             trial_id: trial_id.clone(),
             variant: k,
         };
-        let told = self
-            .store
-            .query(|c| told::to_version(c, &full.trial.task_id, &version))?;
-        let brief = verifier_brief(&full.brief_snapshot, &told, &full.trial.base_sha, commands);
+        let brief = self.version_brief(full, &version, commands)?;
         let mut req = StartRunRequest::new(
             &full.trial.task_id,
             RunRole::Verifier,
@@ -396,6 +394,9 @@ impl Trials {
         p: &RecordParams,
     ) -> Option<Result<Verdict, CaptainError>> {
         run.trial_id.as_ref()?;
+        if let Err(e) = self.check_total(run, p.total) {
+            return Some(Err(e));
+        }
         let key = self.lock().by_run.get(&run.id).cloned();
         let judged = Judged {
             result: p.result,
@@ -691,36 +692,6 @@ impl Trials {
     }
 }
 
-/// The verifier's brief: the frozen task, how to look at the change, how to report. It never says
-/// which model did the work (§21.2). `told`: what the person told this version, or empty.
-#[must_use]
-pub fn verifier_brief(snapshot: &str, told: &str, base_sha: &str, commands: &[String]) -> String {
-    let ran = if commands.is_empty() {
-        "- No verify commands are configured for this repository.".to_owned()
-    } else {
-        format!(
-            "- These already passed here: {}.",
-            commands
-                .iter()
-                .map(|c| format!("`{c}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    };
-    [
-        "# Verify a trial result".to_owned(),
-        "An agent did this task in this directory (a git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned(),
-        format!("## The task as the agent got it\n\n{snapshot}"),
-        told.to_owned(),
-        format!("## How to check\n- What changed: `git status`, `git log --oneline {base_sha}..HEAD`, `git diff {base_sha}` (includes uncommitted work).\n{ran}"),
-        "## Report\n\nCount the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context. For each, decide from what you read whether it holds. Then run exactly once:\n\n`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`\n\npass = every criterion holds; partial = some do; fail = none do, or the work is missing. Judge only what the criteria and the person's quoted requests say. You may run the code to check it; do not change, create or commit any file in this directory: a verifier that changed it has its verdict thrown away. Always record a verdict before you stop.".to_owned(),
-    ]
-    .into_iter()
-    .filter(|s| !s.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n\n")
-}
-
 fn changed_while_judged(kept: Option<&Kept>) -> String {
     let kept = kept.map_or_else(String::new, |k| {
         format!("; what was undone is on branch {}", k.branch)
@@ -740,20 +711,5 @@ mod tests {
         assert_eq!(classify(RunState::Idle, false, Some(1.99), 2.0), OverBudget);
         assert_eq!(classify(RunState::Killed, false, None, 2.0), Failed);
         assert_eq!(classify(RunState::Errored, false, Some(0.1), 2.0), Failed);
-    }
-
-    #[test]
-    fn verifier_brief_names_no_model() {
-        let b = verifier_brief(
-            "# Add login\n\n## Done when\n\n- a form",
-            "",
-            "abc123",
-            &["pnpm test".into()],
-        );
-        assert!(b.contains("git diff abc123"));
-        assert!(b.contains("`pnpm test`"));
-        for m in ["opus", "sonnet", "haiku", "model"] {
-            assert!(!b.to_lowercase().contains(m), "{m}");
-        }
     }
 }

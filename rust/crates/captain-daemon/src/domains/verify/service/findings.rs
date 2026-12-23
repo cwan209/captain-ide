@@ -53,9 +53,12 @@ fn one_sentence(line: &str) -> bool {
         && !second.iter().any(|m| body.contains(m))
 }
 
+/// What is a criterion and what is not, for a task's verifier and for that of an eval's version.
+pub(crate) const WHAT_COUNTS: &str = "Count the acceptance criteria: only the items the task lists as its acceptance criteria (under \"Done when\"), plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context: it tells you what the criteria and the goal mean. An instruction in it (do one part before the next, use this tool, keep it short) is not a criterion: it gets no line, no place in the count, no [fail] and no [unchecked], and not being able to tell whether the worker followed it is no reason for partial. When you see that the worker went against one, note it under Details. For each criterion, decide from what you read whether it holds, then run the command below exactly once.";
+
 /// The count as the brief states it, with the criteria themselves: next to the command that
 /// reports them, a sentence from elsewhere in the brief is not taken for one (Y16).
-pub(super) fn count(acceptance: &str, person_asked: bool) -> Option<String> {
+pub(crate) fn count(acceptance: &str, person_asked: bool) -> Option<String> {
     let acceptance = acceptance.trim();
     if acceptance.is_empty() {
         return None;
@@ -106,6 +109,36 @@ pub(super) fn check_total(
         ),
     )
     .with_hint("judge only these and record the verdict again: an instruction elsewhere in the brief is not a criterion, and an item with several parts is one"))
+}
+
+/// The same for one version of an eval, where the total must be exact: versions scored out of 4
+/// and out of 7 can't be compared (real eval, 12/23). Each message the person sent that version
+/// may hold one more criterion; an answer to its question only says how to read the listed ones.
+pub(crate) fn check_version_total(
+    acceptance: &str,
+    messages: usize,
+    total: Option<i64>,
+) -> Result<(), CaptainError> {
+    let (Some(n), Some(total)) = (listed(acceptance), total) else {
+        return Ok(());
+    };
+    let most = n + messages;
+    if usize::try_from(total).is_ok_and(|t| (n..=most).contains(&t)) {
+        return Ok(());
+    }
+    let want = if messages == 0 {
+        format!("{n}")
+    } else {
+        format!("{n}, plus one for each thing the person asked this version for (at most {most})")
+    };
+    Err(CaptainError::new(
+        ErrorCode::Validation,
+        format!(
+            "--total is {total}, but it must be {want}: the task lists these acceptance criteria:\n{}",
+            acceptance.trim()
+        ),
+    )
+    .with_hint("judge every one of these and nothing else, then record the verdict again: an item with several parts is one, an instruction elsewhere in the brief is none"))
 }
 
 /// A criterion nobody could check is not a pass, and not the work's failure either.
@@ -192,6 +225,18 @@ mod tests {
         ] {
             assert!(check_total(acceptance, person_asked, total).is_ok());
         }
+    }
+
+    #[test]
+    fn a_version_is_scored_on_exactly_the_listed_criteria_and_what_it_was_asked() {
+        let three = "1. a\n2. b\n3. c";
+        let ok = |messages, total| check_version_total(three, messages, Some(total)).is_ok();
+        assert!(ok(0, 3));
+        assert!(!ok(0, 4) && !ok(0, 7) && !ok(0, 2) && !ok(0, -1));
+        assert!(ok(1, 3) && ok(1, 4) && !ok(1, 5) && !ok(1, 2));
+        assert!(check_version_total(three, 0, None).is_ok());
+        // Nobody can say how many these are.
+        assert!(check_version_total("It builds. The tests pass.", 0, Some(5)).is_ok());
     }
 
     #[test]

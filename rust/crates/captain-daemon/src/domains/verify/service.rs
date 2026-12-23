@@ -25,7 +25,7 @@ pub mod answers;
 mod brief;
 mod changed;
 mod died;
-mod findings;
+pub(crate) mod findings;
 mod judge;
 mod leader;
 mod left_out;

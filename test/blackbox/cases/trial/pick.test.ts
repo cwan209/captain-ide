@@ -193,7 +193,8 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout
 
   test('picking a variant that did not pass records that on the task', async () => {
     const w = await world({ agents: { worker: 'trial-work', verifier: 'verify-partial' } });
-    const { task, id } = await doneTrial(w);
+    const two = '1. work.txt exists\n2. README is updated';
+    const { task, id } = await doneTrial(w, 'approved', 'test -f work.txt', two);
     await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'closest'}`;
     const v = await w.capJson<{
       items: { result: string; summary: string }[];

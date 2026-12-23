@@ -18,14 +18,23 @@ pub(super) fn section(lines: &[String]) -> String {
     )
 }
 
-/// The section for one version of an eval: only what that version was told. Its verifier read the
+/// What the person told one version of an eval.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    /// The brief's section, or empty.
+    pub section: String,
+    /// Messages sent to it or typed in its terminal, without its answered questions.
+    pub messages: usize,
+}
+
+/// The words for one version of an eval: only what that version was told. Its verifier read the
 /// frozen task alone, so a version that did what the person had answered it could lose a criterion
 /// for it (12/23).
 pub(crate) fn to_version(
     c: &Core,
     task_id: &str,
     version: &RunTrial,
-) -> Result<String, CaptainError> {
+) -> Result<Told, CaptainError> {
     let mut runs = Vec::new();
     let mut cursor = None;
     loop {
@@ -54,10 +63,14 @@ pub(crate) fn to_version(
         .filter(|i| of_one(&runs, "", &i.text))
         .filter_map(|i| Some(format!("- {}", i.text.strip_prefix("note: ")?)))
         .collect();
+    let messages = lines.len();
     let mut asks = answered(c, task_id)?;
     asks.retain(|a| a.run_id.as_ref().is_some_and(|r| runs.contains(r)));
     lines.extend(answers(&asks).into_iter().map(|a| format!("- {a}")));
-    Ok(section(&lines))
+    Ok(Told {
+        section: section(&lines),
+        messages,
+    })
 }
 
 #[cfg(test)]
@@ -214,6 +227,8 @@ mod tests {
                 variant,
             };
             let told = h.store.query(|c| to_version(c, &t, &one)).unwrap();
+            assert_eq!(told.messages, 2);
+            let told = told.section;
             assert!(!told.contains(other), "{told}");
             assert!(told.contains(&format!("only {said}")), "{told}");
             assert!(told.contains(&format!("really {said}")), "{told}");
@@ -224,7 +239,8 @@ mod tests {
             trial_id: trial.clone(),
             variant: 3,
         };
-        assert_eq!(h.store.query(|c| to_version(c, &t, &nobody)).unwrap(), "");
+        let none = h.store.query(|c| to_version(c, &t, &nobody)).unwrap();
+        assert_eq!((none.section.as_str(), none.messages), ("", 0));
 
         let stop = StopTrialParams {
             trial_id: trial.clone(),
