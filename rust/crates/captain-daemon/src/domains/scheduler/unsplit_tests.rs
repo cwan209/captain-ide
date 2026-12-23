@@ -199,3 +199,21 @@ async fn subtasks_added_after_the_planning_leader_ended_get_a_leader() {
         ]
     );
 }
+
+/// Cancelling or pausing it ended the leader, setting it to done did not (exploratory test 12/23).
+#[tokio::test]
+async fn a_task_without_subtasks_set_to_done_ends_its_leader() {
+    let h = Harness::new(true).await;
+    let (task, leader) = planned(&h).await;
+    let s = scheduler(&h);
+    s.pass().await;
+    assert!(!stops(&h, &leader), "it is still planning");
+    let v = h.ok("task.get", json!({"id": task})).await["task"]["version"].clone();
+    h.ok(
+        "task.update",
+        json!({"id": task, "expectVersion": v, "patch": {"intent": "done"}}),
+    )
+    .await;
+    s.pass().await;
+    assert!(stops(&h, &leader));
+}

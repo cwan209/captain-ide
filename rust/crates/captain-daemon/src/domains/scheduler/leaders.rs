@@ -247,7 +247,8 @@ impl Leaders {
         roots.sort_by(|a, b| a.task.id.cmp(&b.task.id));
         for root in roots {
             let below = subtree(&root.task.id);
-            if below.is_empty() {
+            // Finished, its leader ends below like that of any tree.
+            if below.is_empty() && !finished(root.task.intent) {
                 self.end_planning(root).await?;
                 continue;
             }

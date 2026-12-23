@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
-use captain_core::{Ask, AskKind, AskListParams, AskState, Core, RunRole, TaskNode, TaskPhase};
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, Core, RunRole, TaskIntent, TaskNode, TaskPhase,
+};
 use captain_protocol::CaptainError;
 
 use super::{is_live_node, planner, top_of};
@@ -70,10 +72,12 @@ pub(super) fn draft_roots(c: &Core) -> Result<HashMap<String, DraftTree>, Captai
         // A leader on an approved tree approves Captain's drafts under it; a leader on a draft
         // tree is writing its plan, which the person reviews like Captain's.
         let leads_run = led.contains(&root.task.id) && root.task.phase == TaskPhase::Approved;
-        if !is_live_node(root) || leads_run || out.contains_key(&top) {
+        // Someone who set it to done wants no plan of it any more.
+        let done = |n: &TaskNode| n.task.intent == TaskIntent::Done;
+        if !is_live_node(root) || done(root) || leads_run || out.contains_key(&top) {
             continue;
         }
-        if n.task.phase == TaskPhase::Draft && is_live_node(n) {
+        if n.task.phase == TaskPhase::Draft && is_live_node(n) && !done(n) {
             out.insert(
                 top,
                 DraftTree {
