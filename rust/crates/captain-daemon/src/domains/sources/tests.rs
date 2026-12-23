@@ -404,6 +404,40 @@ async fn an_ended_pr_keeps_its_last_state_only_when_it_is_a_tasks() {
     assert_eq!(h.events("source.observed").len(), 2);
 }
 
+/// Real use, 12/23: Captain told the person to go and merge four PRs they had merged minutes ago.
+#[tokio::test]
+async fn an_agent_asking_about_an_open_pr_gets_a_fresh_answer() {
+    let gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    h.ok("source.poll", json!({"source": "mine"})).await;
+    let mut captain = Caller::user();
+    captain.actor = "captain".into();
+    captain.kind = captain_protocol::Role::Captain;
+    captain.run = Some(crate::caller::CallerRun {
+        id: "r_1".into(),
+        role: captain_protocol::Role::Captain,
+        task_id: None,
+        trial_id: None,
+    });
+    let state = async |who: &Caller| {
+        let call = crate::testkit::call(&h.rt, who.clone());
+        let seen = h.domain.service.pr_for(&call, "acme/app#12").await.unwrap();
+        seen.status.unwrap().state
+    };
+    gh.set(answer(vec![pr(json!({"state": "MERGED"}))]));
+    assert_eq!(state(&captain).await, "OPEN");
+    assert_eq!(gh.calls(), 1, "seen a moment ago");
+    h.rt.clock.advance(60_000);
+    assert_eq!(state(&Caller::user()).await, "OPEN");
+    assert_eq!(gh.calls(), 1, "the app asks often");
+    assert_eq!(state(&captain).await, "MERGED");
+    h.rt.clock.advance(60_000);
+    assert_eq!(state(&captain).await, "MERGED");
+    assert_eq!(gh.calls(), 2, "it cannot change any more");
+}
+
 /// Luke's work Mac 12/23: the task was open and its PR was not among "my open PRs", so nothing
 /// ever read it and the task page said "not read yet" for good.
 #[tokio::test(start_paused = true)]

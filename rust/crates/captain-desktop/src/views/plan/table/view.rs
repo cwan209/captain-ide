@@ -3,15 +3,17 @@
 //! click size, model or effort to step through the choices. What each edit sends is decided in
 //! `ops.rs`/`shape.rs`; the page that owns the table sends it (`TableEvent::Edit`).
 
+use std::cell::Cell as Shared;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, KeyDownEvent, MouseButton, Pixels, Subscription,
-    TestSupportExt as _, Window, div, px,
+    App, Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, MouseButton, Pixels, Point,
+    Subscription, TestSupportExt as _, Window, canvas, div, px,
 };
 
 use super::super::data::PlanData;
@@ -85,6 +87,8 @@ pub enum TableEvent {
     Notice(String, bool),
     /// The person wants to comment on this task.
     Comment(String),
+    /// The person clicked the count of a task's open comments, here.
+    Talk(String, Point<Pixels>),
     /// The person wants the form with this task's brief, done-when lines, model and effort.
     Form(String),
 }
@@ -101,6 +105,10 @@ pub struct TaskTable {
     /// What the cell being edited is kept under.
     kept_as: String,
     add: Entity<InputState>,
+    /// Where the box that adds a task ends, as last drawn.
+    add_ends: Rc<Shared<Pixels>>,
+    /// Rows came since the page last looked.
+    grown: bool,
     /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
     /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
     pub(in crate::views::plan) menu_row: Option<String>,
@@ -163,6 +171,8 @@ impl TaskTable {
             resume,
             kept_as,
             add,
+            add_ends: Rc::default(),
+            grown: false,
             menu_row: None,
             open: HashSet::new(),
             _subs: subs,
@@ -172,7 +182,9 @@ impl TaskTable {
 
     /// The tree as last read. An edit in progress stays open unless its task is gone.
     pub fn set(&mut self, data: PlanData, cx: &mut Context<Self>) {
+        let before = self.rows.len();
         self.rows = rows(&data);
+        self.grown |= self.rows.len() > before;
         let was = std::mem::replace(&mut self.data, data);
         if let Some(target) = self.editing.take() {
             let text = self.editor.read(cx).value().to_string();
@@ -248,6 +260,16 @@ impl TaskTable {
             s.select_all(window, cx);
         });
         cx.notify();
+    }
+
+    /// Whether rows came above the box that adds a task while the person types in it: they push it
+    /// out of the window, and the next title was typed unseen (12/23).
+    pub(in crate::views::plan) fn pushed_add(&mut self, window: &Window, cx: &App) -> bool {
+        std::mem::take(&mut self.grown) && self.add.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    pub(in crate::views::plan) fn add_ends(&self) -> Pixels {
+        self.add_ends.get()
     }
 
     /// A cell changed and not kept yet, or a new task's title not added yet.
@@ -364,6 +386,7 @@ impl TaskTable {
 impl Render for TaskTable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
+        let ends = Rc::clone(&self.add_ends);
         let rows: Vec<_> = self
             .rows
             .clone()
@@ -404,8 +427,14 @@ impl Render for TaskTable {
             .children(rows)
             .child(
                 div()
+                    .relative()
                     .pt_2()
                     .w(px(NUMBER_W + TITLE_W + 200.))
+                    .child(
+                        canvas(move |b, _, _| ends.set(b.bottom()), |_, (), _, _| ())
+                            .absolute()
+                            .size_full(),
+                    )
                     .child(Input::new(&self.add).id("table-add").small()),
             )
     }

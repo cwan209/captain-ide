@@ -323,7 +323,11 @@ class FakeAgent {
     for (const { command, timeoutMs } of commandsFor(this.settings, event, toolName)) {
       const r = await runHook(command, payload, {
         cwd: process.cwd(),
-        env: { ...process.env, CLAUDE_PROJECT_DIR: process.cwd() },
+        env: {
+          ...process.env,
+          CLAUDE_PROJECT_DIR: process.cwd(),
+          CLAUDE_PID: String(process.pid),
+        },
         timeoutMs,
         ...(kill === undefined ? {} : { kill }),
         // The hook leads its own group, so killing the agent's group misses it; the harness reads

@@ -7,9 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::costs::{Part, breakdown, run_parts};
 use super::fmt::{dur, epoch_ms, pct, small_money};
-use super::ledger::{active_ms, kind_phrase};
-use super::model::{Kind, Report, Run, Totals};
+use super::ledger::{active_ms, kind_phrase, run_model};
+use super::model::{Kind, Report, Run, Totals, role_name};
 use super::timeline::{Lane, layout};
+use crate::tf;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum View {
@@ -135,6 +136,20 @@ pub struct Item {
     pub bars: Vec<Bar>,
     pub active_ms: u64,
     pub idle_ms: u64,
+}
+
+/// What the run did for its task. An eval runs the task many times under one title, so its runs
+/// also say whose they are: `评测 #1 opus 执行`.
+#[must_use]
+pub fn part_of(run: &Run, variant: Option<u32>) -> String {
+    let role = role_name(&run.role);
+    match variant {
+        Some(n) if run.role == "worker" => {
+            tf!("评测 #{n} {} {role}", "Eval #{n} {} {role}", run_model(run))
+        }
+        Some(n) => tf!("评测 #{n} {role}", "Eval #{n} {role}"),
+        None => role.to_owned(),
+    }
 }
 
 impl Item {

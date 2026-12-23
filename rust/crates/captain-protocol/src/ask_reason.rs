@@ -27,6 +27,18 @@ pub enum AskReason {
     DiskWasFull,
     /// The web port cannot be opened.
     PortTaken,
+    /// The agent program cannot use the chosen model; the answer is a model's name.
+    BadModel,
+    /// An error of the agent program ended its turn, and it waits.
+    FailedTurn,
+    /// Captain is in safe mode after repeated crashes and did not resume this run.
+    SafeMode,
+    /// The agent waits for the person in its terminal and no other card said so.
+    BlockedInTerminal,
+    /// A message could not be given to the agent.
+    NotDelivered,
+    /// Files on disk belong to no task or run.
+    OrphanFiles,
 }
 
 impl AskReason {
@@ -42,6 +54,12 @@ impl AskReason {
             Self::DiskLow => "disk_low",
             Self::DiskWasFull => "disk_was_full",
             Self::PortTaken => "port_taken",
+            Self::BadModel => "bad_model",
+            Self::FailedTurn => "failed_turn",
+            Self::SafeMode => "safe_mode",
+            Self::BlockedInTerminal => "blocked_in_terminal",
+            Self::NotDelivered => "not_delivered",
+            Self::OrphanFiles => "orphan_files",
         }
     }
 }
@@ -62,6 +80,12 @@ mod tests {
             AskReason::DiskLow,
             AskReason::DiskWasFull,
             AskReason::PortTaken,
+            AskReason::BadModel,
+            AskReason::FailedTurn,
+            AskReason::SafeMode,
+            AskReason::BlockedInTerminal,
+            AskReason::NotDelivered,
+            AskReason::OrphanFiles,
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());
         }

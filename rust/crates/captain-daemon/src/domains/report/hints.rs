@@ -355,7 +355,8 @@ fn cache_rebuild(v: &RunView<'_>, out: &mut Vec<Hint>) {
 
 fn big_model_small_task(v: &RunView<'_>, out: &mut Vec<Hint>) {
     let model = v.run.model.to_lowercase();
-    if !model.contains("opus") || v.run.role != RunRole::Worker {
+    // An eval runs a model on purpose, to see what it is worth.
+    if v.trial || !model.contains("opus") || v.run.role != RunRole::Worker {
         return;
     }
     let small = v.task.is_some_and(|t| t.size == Some(Size::S))

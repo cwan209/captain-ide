@@ -94,9 +94,9 @@ fn moves() {
 }
 
 #[test]
-fn dropping_a_row_puts_it_above_the_target() {
+fn dropping_a_row_puts_it_in_the_targets_place() {
     let d = three();
-    let a = place_before(&d, &d.nodes[4], &d.nodes[1]).unwrap_or_else(|e| unreachable!("{e}"));
+    let a = place_at(&d, &d.nodes[4], &d.nodes[1]).unwrap_or_else(|e| unreachable!("{e}"));
     valid(&a);
     assert_eq!(
         (
@@ -105,11 +105,16 @@ fn dropping_a_row_puts_it_above_the_target() {
         ),
         (Some("t_0001"), Some("t_000a"))
     );
+    // From above it goes below: onto the next row, and to the very end.
+    let a = place_at(&d, &d.nodes[1], &d.nodes[2]).unwrap_or_else(|e| unreachable!("{e}"));
+    assert_eq!(a.call.params["before"], "t_000c");
+    let a = place_at(&d, &d.nodes[1], &d.nodes[4]).unwrap_or_else(|e| unreachable!("{e}"));
+    assert!(a.call.params.get("before").is_none());
     // Into another parent's children.
-    let a = place_before(&d, &d.nodes[1], &d.nodes[3]).unwrap_or_else(|e| unreachable!("{e}"));
+    let a = place_at(&d, &d.nodes[1], &d.nodes[3]).unwrap_or_else(|e| unreachable!("{e}"));
     assert_eq!(a.call.params["newParentId"], "t_000b");
-    assert!(place_before(&d, &d.nodes[2], &d.nodes[3]).is_err());
-    assert!(place_before(&d, &d.nodes[0], &d.nodes[1]).is_err());
+    assert!(place_at(&d, &d.nodes[2], &d.nodes[3]).is_err());
+    assert!(place_at(&d, &d.nodes[0], &d.nodes[1]).is_err());
 }
 
 #[test]

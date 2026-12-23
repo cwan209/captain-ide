@@ -89,10 +89,31 @@ impl PlanPage {
             }
             match words {
                 Some(r) => self.doc.reveal(&r, cx),
-                None if in_table => self.doc.reveal_tasks(),
+                // Opened from its row: the table must not move away under the box.
+                None if in_table && at.is_none() => self.doc.reveal_tasks(),
                 None => {}
             }
             self.highlights_stale = true;
+        }
+    }
+
+    /// The newest open comment on a task, at `at`. The count in the task's row opened an empty box
+    /// for another comment, and the ones it counts were far below the table (12/23).
+    pub(super) fn open_talk(
+        &mut self,
+        task: &str,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.data.threads.iter().rev();
+        let id = open
+            .filter(|t| t.task_id == task && !t.resolved())
+            .map(|t| t.id.clone())
+            .next();
+        match id {
+            Some(id) => self.open_thread(id, Some(at), window, cx),
+            None => self.start(Draft::Node(task.to_owned()), window, cx),
         }
     }
 
