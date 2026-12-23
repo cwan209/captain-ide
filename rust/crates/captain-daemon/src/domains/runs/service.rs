@@ -44,6 +44,7 @@ mod recall;
 mod records;
 mod recovery;
 mod safe_mode;
+mod session_home;
 mod signals;
 mod start;
 mod start_again;
