@@ -23,8 +23,9 @@ const PAUSES: [Duration; 7] = [
     Duration::from_secs(10 * 60),
 ];
 
-/// How git, ssh and gh say that they did not get through to the other side, in lower case.
-const OFFLINE: [&str; 16] = [
+/// How git, ssh and gh say that they did not get through to the other side, or that it is down or
+/// wants to be left alone for a while, in lower case.
+const OFFLINE: [&str; 24] = [
     "could not resolve host",
     "could not resolve proxy",
     "temporary failure in name resolution",
@@ -41,6 +42,14 @@ const OFFLINE: [&str; 16] = [
     "network is unreachable",
     "network is down",
     "no route to host",
+    "timed out after",
+    "http 500",
+    "http 502",
+    "http 503",
+    "http 504",
+    "returned error: 50",
+    "rate limit exceeded",
+    "secondary rate limit",
 ];
 
 /// Words of an answer from the other side: it was reached, so trying again changes nothing.
@@ -52,7 +61,7 @@ const ANSWERED: [&str; 5] = [
     "returned error: 40",
 ];
 
-fn is_offline(why: &str) -> bool {
+pub(super) fn is_offline(why: &str) -> bool {
     let why = why.to_lowercase();
     OFFLINE.iter().any(|w| why.contains(w)) && !ANSWERED.iter().any(|w| why.contains(w))
 }
@@ -136,7 +145,7 @@ impl ShipTrees {
             if n == 1 {
                 self.note(
                     &task.id,
-                    format!("The network was away, so Captain tries again by itself. {why}"),
+                    format!("GitHub did not answer, or the network was away: Captain tries again by itself. {why}"),
                 )?;
             }
             return Ok(());

@@ -11,7 +11,8 @@ use captain_protocol::CaptainError;
 use serde::Deserialize;
 
 use super::ShipTrees;
-use crate::domains::git::cmd::{GhOptions, GitOptions, git, git_ok, run_gh};
+use super::gh_read;
+use crate::domains::git::cmd::{GhOptions, GitOptions, git, git_ok};
 use crate::domains::git::worktrees::{Restacked, Worktrees};
 
 /// One PR as `gh pr list --json` describes it.
@@ -58,40 +59,38 @@ fn newest(prs: Vec<Pr>) -> Option<Pr> {
         .max_by_key(|p| (p.state == "OPEN", p.number))
 }
 
-/// Whether the newest PR of `branch` is merged. `false` also when nobody can tell.
+/// Whether the newest PR of `branch` is merged. `false` also where there are no PRs.
 pub(in crate::domains::git) async fn delivered(
     worktrees: &Worktrees,
     repo: &Path,
     branch: &str,
-) -> bool {
+) -> Result<bool, CaptainError> {
     let gh = GhOptions {
         cwd: Some(repo),
         git_pin: worktrees.git_options(repo).pin,
         repo: worktrees.gh_repo(repo).await,
         ..GhOptions::default()
     };
-    let last = newest_pr(branch, &gh).await;
-    last.is_some_and(|p| p.state == "MERGED")
+    let last = newest_pr(branch, &gh).await?;
+    Ok(last.is_some_and(|p| p.state == "MERGED"))
 }
 
-async fn newest_pr(branch: &str, gh: &GhOptions<'_>) -> Option<Pr> {
-    newest(all_prs(branch, gh).await)
+async fn newest_pr(branch: &str, gh: &GhOptions<'_>) -> Result<Option<Pr>, CaptainError> {
+    Ok(newest(all_prs(branch, gh).await?))
 }
 
-/// None when gh does not answer.
-async fn all_prs(branch: &str, gh: &GhOptions<'_>) -> Vec<Pr> {
+async fn all_prs(branch: &str, gh: &GhOptions<'_>) -> Result<Vec<Pr>, CaptainError> {
     let fields = "number,url,state,headRefOid,baseRefName,mergeCommit,isCrossRepository";
     let args = [
         "pr", "list", "--head", branch, "--state", "all", "--json", fields, "--limit", "50",
     ];
-    let found = Box::pin(run_gh(&args, gh)).await;
-    if found.code != 0 {
-        return Vec::new();
-    }
-    serde_json::from_str(&found.stdout).unwrap_or_else(|e| {
+    let Some(found) = gh_read::ask(&args, gh).await? else {
+        return Ok(Vec::new());
+    };
+    Ok(serde_json::from_str(&found).unwrap_or_else(|e| {
         tracing::warn!(branch, error = %e, "gh pr list answered something else");
         Vec::new()
-    })
+    }))
 }
 
 impl ShipTrees {
@@ -105,7 +104,7 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<Past, CaptainError> {
-        let Some(last) = self.last_pr(repo_p, branch).await else {
+        let Some(last) = self.last_pr(repo_p, branch).await? else {
             return Ok(Past::Needs(None));
         };
         let has = |note: String| {
@@ -126,7 +125,7 @@ impl ShipTrees {
         let full = format!("refs/heads/{branch}");
         self.fetch_head(repo_p, &last).await;
         let inside = ["merge-base", "--is-ancestor", &full, &last.head_ref_oid];
-        let missed = self.missed_main(repo_p, &last).await;
+        let missed = self.missed_main(repo_p, &last).await?;
         if !missed && Box::pin(git(repo_p, &inside, &opts)).await.code == 0 {
             return has(format!(
                 "No new PR: everything on {branch} was in {}, which is {was}.",
@@ -190,7 +189,7 @@ impl ShipTrees {
         repo_p: &Path,
         branch: &str,
     ) -> Result<bool, CaptainError> {
-        let Some(last) = self.last_pr(repo_p, branch).await else {
+        let Some(last) = self.last_pr(repo_p, branch).await? else {
             return Ok(!self.prs_under(&task.id)?.is_empty());
         };
         self.fetch_head(repo_p, &last).await;
@@ -202,13 +201,21 @@ impl ShipTrees {
 
     /// The newest merged PR of `branch`, also when it has a newer one that is open: that one is
     /// about the work since.
-    pub(super) async fn merged_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        let mut prs = all_prs(branch, &self.gh(repo_p).await).await;
+    pub(super) async fn merged_pr(
+        &self,
+        repo_p: &Path,
+        branch: &str,
+    ) -> Result<Option<Pr>, CaptainError> {
+        let mut prs = all_prs(branch, &self.gh(repo_p).await).await?;
         prs.retain(|p| p.state == "MERGED");
-        newest(prs)
+        Ok(newest(prs))
     }
 
-    pub(super) async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
+    pub(super) async fn last_pr(
+        &self,
+        repo_p: &Path,
+        branch: &str,
+    ) -> Result<Option<Pr>, CaptainError> {
         newest_pr(branch, &self.gh(repo_p).await).await
     }
 
