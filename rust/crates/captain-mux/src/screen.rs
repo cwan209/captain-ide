@@ -14,7 +14,6 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
 use crate::status::{self, Osc7501, ProgramStatus};
-use crate::style::{Style, cell_style, sgr};
 
 mod conversation;
 
@@ -516,47 +515,6 @@ impl Screen {
         }
         let start = logical.len().saturating_sub(last_n);
         logical[start..].join("\n")
-    }
-
-    /// One row with its colours and attributes; whether it goes on in the next one.
-    fn row_ansi(&self, y: i32, out: &mut String) -> bool {
-        let grid = self.term.grid();
-        let cols = grid.columns();
-        let row = &grid[Line(y)];
-        let wrapped = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
-        // Trailing default blanks are left out unless the row wraps: the wrap only happens if
-        // the full width is written.
-        let mut end = cols;
-        if !wrapped {
-            while end > 0 && is_blank(&row[Column(end - 1)]) {
-                end -= 1;
-            }
-        }
-        let mut style: Option<Style> = None;
-        let mut x = 0;
-        while x < end {
-            let c = &row[Column(x)];
-            if c.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                x += 1;
-                continue;
-            }
-            let s = cell_style(c, &self.term);
-            if style != Some(s) {
-                sgr(out, s);
-                style = Some(s);
-            }
-            let ch = if c.c == '\0' || c.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
-                ' '
-            } else {
-                c.c
-            };
-            out.push(ch);
-            if let Some(zw) = c.zerowidth() {
-                out.extend(zw.iter());
-            }
-            x += 1;
-        }
-        wrapped
     }
 
     /// Bytes that rebuild this screen in a fresh terminal of the same size: scrollback (optional),
