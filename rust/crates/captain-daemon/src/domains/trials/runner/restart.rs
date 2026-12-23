@@ -114,7 +114,12 @@ impl Trials {
             })
         })?;
         let mut open = Vec::new();
+        let mut cancelled = false;
         for full in running {
+            if self.task_cancelled(&full)? {
+                cancelled = true;
+                continue;
+            }
             for row in full
                 .variants
                 .iter()
@@ -135,6 +140,9 @@ impl Trials {
                 );
                 open.push((full.clone(), row.clone(), was));
             }
+        }
+        if cancelled {
+            tokio::spawn(Arc::clone(self).stop_cancelled());
         }
         // Whatever is left belongs to trials that are over.
         self.saved
@@ -204,7 +212,9 @@ impl Trials {
         };
         match self.rt.run_control().resume_variant(&last.id, policy).await {
             Ok(run) => {
-                self.follow(id, k, &run);
+                if !self.started_too_late(id, &run.id).await {
+                    self.follow(id, k, &run);
+                }
                 Ok(())
             }
             Err(e) if cut_off(&e) || self.rt.shutdown.is_cancelled() => Ok(()),

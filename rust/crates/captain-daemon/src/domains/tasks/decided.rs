@@ -68,11 +68,26 @@ pub(crate) fn last_decision(
 /// it, or someone cancelled one (`scheduler/finished.rs`). A daemon that died before it stopped the
 /// tree's agents had them all carried on by the next (exploratory C18, 12/23).
 pub(crate) fn halted_after(c: &Core, task_id: &str, since: &str) -> Result<bool, CaptainError> {
+    let halts = [TaskIntent::Cancelled, TaskIntent::Blocked];
+    set_after(c, task_id, since, &halts)
+}
+
+/// Whether the task or one above it was cancelled at `since` or later.
+pub(crate) fn cancelled_after(c: &Core, task_id: &str, since: &str) -> Result<bool, CaptainError> {
+    set_after(c, task_id, since, &[TaskIntent::Cancelled])
+}
+
+fn set_after(
+    c: &Core,
+    task_id: &str,
+    since: &str,
+    halts: &[TaskIntent],
+) -> Result<bool, CaptainError> {
     let mut seen = HashSet::new();
     let mut at = Some(task_id.to_owned());
     while let Some(id) = at.filter(|id| seen.insert(id.clone())) {
         let task = c.task_row(&id)?;
-        if matches!(task.intent, TaskIntent::Cancelled | TaskIntent::Blocked)
+        if halts.contains(&task.intent)
             && let Some((when, person)) = last_decision(c, &id)?
             && (person || task.intent == TaskIntent::Cancelled)
             && when.as_str() >= since

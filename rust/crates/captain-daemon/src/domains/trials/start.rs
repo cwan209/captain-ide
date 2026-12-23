@@ -355,6 +355,9 @@ impl Trials {
         brief: &str,
     ) {
         let (trial_id, k) = (full.trial.id.as_str(), row.variant);
+        if self.is_closing(trial_id) {
+            return;
+        }
         let mut req = StartRunRequest::new(
             &full.trial.task_id,
             RunRole::Worker,
@@ -376,7 +379,11 @@ impl Trials {
             ..RunPolicy::default()
         });
         match self.rt.run_control().start_run(req, "system").await {
-            Ok(run) => self.follow(trial_id, k, &run),
+            Ok(run) => {
+                if !self.started_too_late(trial_id, &run.id).await {
+                    self.follow(trial_id, k, &run);
+                }
+            }
             Err(e) => {
                 tracing::error!(trial_id, variant = k, error = %e, "a trial variant failed to start");
                 self.end_unstarted(trial_id, k, &e.to_string()).await;
