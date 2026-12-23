@@ -2,6 +2,8 @@
 //! gets a few seconds before it is stopped; handing over in that time turned "cancelled" back into
 //! "verify", and the work was checked and merged (exploratory V1, 12/22).
 
+use std::collections::HashSet;
+
 use captain_core::{Core, Event, ReadEventsParams, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 
@@ -60,6 +62,26 @@ pub(crate) fn last_decision(
         let person = e.actor != "system" && !e.actor.starts_with("run:");
         (e.ts, person)
     }))
+}
+
+/// Whether a run started at `since` was to stop: after that the person paused its task or one above
+/// it, or someone cancelled one (`scheduler/finished.rs`). A daemon that died before it stopped the
+/// tree's agents had them all carried on by the next (exploratory C18, 12/23).
+pub(crate) fn halted_after(c: &Core, task_id: &str, since: &str) -> Result<bool, CaptainError> {
+    let mut seen = HashSet::new();
+    let mut at = Some(task_id.to_owned());
+    while let Some(id) = at.filter(|id| seen.insert(id.clone())) {
+        let task = c.task_row(&id)?;
+        if matches!(task.intent, TaskIntent::Cancelled | TaskIntent::Blocked)
+            && let Some((when, person)) = last_decision(c, &id)?
+            && (person || task.intent == TaskIntent::Cancelled)
+            && when.as_str() >= since
+        {
+            return Ok(true);
+        }
+        at = task.parent_id;
+    }
+    Ok(false)
 }
 
 /// Refuses an agent's change of status away from one that is not its to undo. Called in the same
@@ -127,6 +149,7 @@ mod tests {
     use captain_protocol::{ErrorBody, ErrorCode};
     use serde_json::{Value, json};
 
+    use super::halted_after;
     use crate::caller::Caller;
     use crate::domain::CallOptions;
     use crate::testkit::Harness;
@@ -164,6 +187,29 @@ mod tests {
             set(&h, &Caller::user(), &t, "todo").await.unwrap();
             set(&h, &w, &t, "verify").await.unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn a_run_is_halted_by_a_later_stop_of_its_task_or_one_above() {
+        let h = Harness::new(true).await;
+        let root = task(&h, "root", None).await;
+        let kid = task(&h, "kid", Some(&root)).await;
+        let halted = |since: &str| h.store.query(|c| halted_after(c, &kid, since)).unwrap();
+        let (early, late) = ("2000-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z");
+        assert!(!halted(early));
+        for id in [&root, &kid] {
+            for state in ["blocked", "cancelled"] {
+                set(&h, &Caller::user(), id, state).await.unwrap();
+                assert!(halted(early), "{state}");
+                // Started in spite of it.
+                assert!(!halted(late), "{state}");
+                set(&h, &Caller::user(), id, "todo").await.unwrap();
+            }
+        }
+        // A worker that waits for something says so itself, and is no pause.
+        let w = h.agent(RunRole::Worker, Some(&kid));
+        set(&h, &w, &kid, "blocked").await.unwrap();
+        assert!(!halted(early));
     }
 
     #[tokio::test]
