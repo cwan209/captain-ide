@@ -145,10 +145,12 @@ impl ShipTrees {
     }
 
     /// Whether the default branch has the work, here or as last fetched from origin.
-    async fn is_in(&self, repo: &Path, branch: &str, base: &str) -> bool {
-        if self.holds(repo, branch, base).await {
-            return true;
-        }
+    pub(super) async fn is_in(&self, repo: &Path, branch: &str, base: &str) -> bool {
+        self.holds(repo, branch, base).await || self.on_origin(repo, branch, base).await
+    }
+
+    /// Whether `base` on origin has all of `branch`, as last fetched or pushed.
+    pub(super) async fn on_origin(&self, repo: &Path, branch: &str, base: &str) -> bool {
         let (tip, theirs) = (
             format!("refs/heads/{branch}"),
             self.worktrees.remote_ref(repo, base).await,

@@ -63,6 +63,7 @@ mod pr_text_tests;
 mod retry;
 mod reverted;
 mod rewritten;
+mod sent_by_hand;
 mod skipped_hook;
 mod stack;
 mod submodules;
