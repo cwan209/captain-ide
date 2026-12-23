@@ -43,20 +43,21 @@ pub fn money(usd: f64, estimate: bool) -> String {
     } else {
         format!("${usd:.2}")
     };
-    if estimate && usd > 0.0 {
+    // "Less than a cent" is no exact figure as it is.
+    if estimate && usd >= 0.005 {
         format!("~{t}")
     } else {
         t
     }
 }
 
-/// A share of a run's cost, which can be a fraction of a cent: `~$0.004`, `~<$0.001`.
+/// A share of a run's cost, which can be a fraction of a cent: `~$0.004`, `<$0.001`.
 #[must_use]
 pub fn small_money(usd: f64) -> String {
     if usd <= 0.0 {
         "$0".to_owned()
     } else if usd < 0.0005 {
-        "~<$0.001".to_owned()
+        "<$0.001".to_owned()
     } else if usd < 0.01 {
         format!("~${usd:.3}")
     } else {

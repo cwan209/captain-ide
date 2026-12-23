@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, VerdictResult};
+use captain_core::{AskKind, CreateAskParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
@@ -32,6 +32,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 use again::Past;
 use units::Base;
+pub(crate) use unverified::UNVERIFIED_MARK;
 
 mod again;
 mod cards;
@@ -54,6 +55,7 @@ mod submodules;
 mod theirs;
 mod unfinished;
 mod units;
+mod unverified;
 
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
@@ -124,6 +126,18 @@ impl ShipTrees {
 
     /// What of a finished task has to go out, and how; `None` when nothing does.
     fn due(&self, root_id: &str) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
+        let Some(found) = self.finished_tree(root_id)? else {
+            return Ok(None);
+        };
+        let goes = self.passed(root_id)? || self.told_to_deliver(&found.0)?;
+        Ok(goes.then_some(found))
+    }
+
+    /// A done task that goes out by itself, not inside its parent; verified or not.
+    fn finished_tree(
+        &self,
+        root_id: &str,
+    ) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
         let mut mode = auto_pr(&self.rt.config);
         let task = self.store.query(|c| c.task_get(root_id))?.task.task;
         let unit = self.worktrees.is_pr_unit(&task)?;
@@ -137,20 +151,12 @@ impl ShipTrees {
         if (task.parent_id.is_some() && !unit) || task.intent != TaskIntent::Done {
             return Ok(None);
         }
-        let passed = self
-            .store
-            .query(|c| c.verdict_list(root_id))?
-            .first()
-            .is_some_and(|v| v.result == VerdictResult::Pass);
-        if !passed {
-            return Ok(None);
-        }
         let rec = self.store.query(|c| c.worktree_for_task(root_id))?;
         Ok(rec.map(|r| (task, r.repo, mode)))
     }
 
     pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
-        let Some((task, repo, mode)) = self.due(root_id)? else {
+        let Some((task, repo, mode)) = self.finished_tree(root_id)? else {
             return Ok(None);
         };
         if !self
@@ -164,7 +170,11 @@ impl ShipTrees {
         // Before the first push: from here on the next daemon finishes what this one can't.
         self.begun(&task.id);
         self.waits.begin(&task.id);
-        let out = self.send(&task, &repo, mode).await;
+        let out = match self.due(root_id) {
+            Ok(Some(_)) => self.send(&task, &repo, mode).await,
+            Ok(None) => self.offer(&task, &repo).await.map(|()| None),
+            Err(e) => Err(e),
+        };
         // A failure nobody hears of would leave the task done and its work on its branch. When not
         // even the card can be written (the daemon is stopping), the next daemon tries again.
         let told = match &out {
@@ -376,9 +386,10 @@ impl ShipTrees {
             route_to: Some("user".into()),
             task_id: Some(task.id.clone()),
             body: format!(
-                "Task {} \"{}\" passed verification. {text}",
+                "Task {} \"{}\"{}{text}",
                 short_id(&task.id),
-                task.title
+                task.title,
+                self.mark(&task.id)?
             ),
             run_id: None,
             request_id: None,
@@ -415,7 +426,7 @@ impl ShipTrees {
         tokio::spawn(async move {
             // All of them first: shipping one can take minutes, and the others wait for it.
             for id in &done {
-                if matches!(me.due(id), Ok(Some(_))) {
+                if matches!(me.finished_tree(id), Ok(Some(_))) {
                     me.begun(id);
                 }
             }
