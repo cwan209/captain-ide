@@ -232,7 +232,7 @@ fn undoing_a_save_over_a_newer_edit_changes_nothing_and_says_so(cx: &mut TestApp
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("strip-words").label(),
-            Some("没有撤销：别人又改过这页")
+            Some("没有撤销：别人又改过「新决定」")
         );
     });
 }

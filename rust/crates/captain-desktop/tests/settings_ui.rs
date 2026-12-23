@@ -6,6 +6,7 @@ mod support;
 
 use std::path::Path;
 
+use captain_desktop::app::routes::Route;
 use captain_desktop::views::settings::Settings;
 use captain_desktop::views::settings::view::SettingsPage;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -85,6 +86,33 @@ fn a_narrow_window_scrolls_to_the_line(cx: &mut TestAppContext) {
         let file = w.find("settings-file").bounds();
         let line = w.find("settings-line-lit").bounds();
         assert!(line.top() >= file.top() && line.bottom() <= file.bottom());
+    })
+    .unwrap();
+}
+
+/// The page is kept between visits; the file may have changed meanwhile.
+#[gpui_kit::test]
+fn coming_back_to_the_page_reads_the_file_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(&path, r#"{"git": {"pullRequest": "ready"}}"#).unwrap();
+    let app = support::open(cx, support::sample());
+    let handle = cx.open_window(
+        size(px(1280.), px(1400.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| {
+                let page = SettingsPage::new(Settings::load(&path));
+                page.follow(window, cx);
+                page
+            });
+            Root::new(view, window, cx)
+        },
+    );
+    std::fs::write(&path, r#"{"git": {"pullRequest": "off"}}"#).unwrap();
+    app.go(cx, Route::Settings);
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(w.find("setting-git.pullRequest").label(), Some("off"));
     })
     .unwrap();
 }

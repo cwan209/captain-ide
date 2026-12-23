@@ -336,9 +336,11 @@ impl WikiView {
             match draft.on_save(reply) {
                 Saved::Ok => {
                     let (back, page) = (draft.undo_call(&before), cx.weak_entity());
+                    let title = this.shown.as_ref().map(|s| s.page.summary.title.clone());
+                    let title = title.unwrap_or_default();
                     strip::done(
                         t!("已保存", "Saved"),
-                        move |cx| put_back(&back, page, cx),
+                        move |cx| put_back(&back, title, page, cx),
                         cx,
                     );
                     this.close_editor(cx);
@@ -374,7 +376,7 @@ impl WikiView {
 }
 
 /// 撤销 after a save: the text from before, unless someone has changed the page since.
-fn put_back(call: &Call, page: WeakEntity<WikiView>, cx: &mut App) {
+fn put_back(call: &Call, title: String, page: WeakEntity<WikiView>, cx: &mut App) {
     let store = nav::store(cx);
     let sent = store
         .read(cx)
@@ -386,9 +388,10 @@ fn put_back(call: &Call, page: WeakEntity<WikiView>, cx: &mut App) {
                 let _ = page.update(cx, WikiView::read_again);
             }
             Err(e) if e.code() == ErrorCode::Conflict => strip::failed(
-                t!(
-                    "没有撤销：别人又改过这页",
-                    "Not undone: someone has changed this page since"
+                // It stays until it is closed, also over other pages: it names its own.
+                tf!(
+                    "没有撤销：别人又改过「{title}」",
+                    "Not undone: someone has changed “{title}” since"
                 ),
                 cx,
             ),

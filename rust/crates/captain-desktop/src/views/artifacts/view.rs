@@ -7,7 +7,7 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Entity, ScrollHandle, SharedString, Subscription,
-    TestSupportExt as _, Window, base::text::TextView,
+    TestSupportExt as _, Window,
 };
 use serde_json::json;
 
@@ -285,7 +285,7 @@ impl ArtifactsView {
         }
         let body = match &self.body {
             Body::Reading => library::note(t!("读取中…", "Loading…"), cx),
-            Body::Text(text) => TextView::new(text).into_any_element(),
+            Body::Text(text) => library::text(text, cx).into_any_element(),
             Body::Note(n) => gpui_kit::div()
                 .id("output-note")
                 .test_support()

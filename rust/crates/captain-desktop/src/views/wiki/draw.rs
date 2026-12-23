@@ -4,10 +4,7 @@
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, SharedString, TestSupportExt as _, Window, base::text::TextView, div,
-    px,
-};
+use gpui_kit::{AnyElement, App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::model::{Link, Summary, Target, link_groups, superseded_banner};
 use super::view::WikiView;
@@ -93,7 +90,7 @@ impl WikiView {
             self.editor(cx),
             self.theirs(cx),
             (self.editing.is_none())
-                .then(|| self.body.as_ref().map(TextView::new))
+                .then(|| self.body.as_ref().map(|b| library::text(b, cx)))
                 .flatten()
                 .map(IntoElement::into_any_element),
             library::related(links(&s.links, cx), cx),
@@ -140,7 +137,7 @@ impl WikiView {
                     .text_color(Tone::Muted.hsla(cx))
                     .child(t!("他们刚保存的版本", "The version they just saved")),
             )
-            .child(TextView::new(theirs));
+            .child(library::text(theirs, cx));
         Some(block.into_any_element())
     }
 }
