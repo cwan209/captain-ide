@@ -85,6 +85,35 @@ fn enter_on_cancel_keeps_nothing(cx: &mut TestAppContext) {
     assert!(kept(cx).is_empty());
 }
 
+/// One Escape threw the sentence and the picture away.
+#[gpui_kit::test]
+fn escape_asks_before_it_throws_words_away(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = open(tmp.path(), cx);
+    let there = |cx: &mut TestAppContext| {
+        support::wait(cx, 500);
+        app.window(cx, |w, _| w.try_find("problem-box").is_some())
+    };
+    app.window(cx, |w, cx| w.press(REPORT, cx));
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(!there(cx), "nothing to lose");
+    app.window(cx, |w, cx| w.press(REPORT, cx));
+    assert!(there(cx), "a new box");
+    app.window(cx, |w, cx| w.input("字太小", cx));
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(there(cx));
+    app.window(cx, |w, cx| {
+        let said = w.find("problem-notice").label().map(str::to_owned);
+        assert!(said.is_some_and(|s| s.contains("再按一次 Esc")));
+        w.input("了", cx);
+    });
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(there(cx), "written on: asked again");
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(!there(cx));
+    assert!(kept(cx).is_empty());
+}
+
 #[gpui_kit::test]
 fn a_drag_blacks_out_that_part_and_undo_takes_it_back(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
