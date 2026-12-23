@@ -248,7 +248,7 @@ impl CaptainPanel {
             Some(Switch::Say(text)) => {
                 self.said_at = Some(Instant::now());
                 self.show(false, window, cx);
-                self.send_text(text, window, cx);
+                self.send_text(&text, window, cx);
                 self.list.to_end(cx);
             }
             None => {}

@@ -5,7 +5,7 @@ use gpui_kit::{Context, ExternalPaths, Window};
 use serde_json::json;
 use std::time::Instant;
 
-use super::super::chat::{Line, Sent, Who};
+use super::super::chat::{self, Line, Sent, Who};
 use super::super::{marks, picker, recall, trust};
 use super::history::markdown;
 use super::{CaptainPanel, SENT_GRACE, captain_run};
@@ -110,11 +110,12 @@ impl CaptainPanel {
         }
         let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.send_text(text, window, cx);
+        self.send_text(&text, window, cx);
         self.list.to_end(cx);
     }
 
-    pub(super) fn send_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = chat::plain(text);
         // A live Captain gets the words in its terminal; with none, captain.send starts one.
         let d = self.store.read(cx).data();
         let (method, params) = trust::route(d, captain_run(d), &text);
