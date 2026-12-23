@@ -351,7 +351,7 @@ impl ReportTab {
             .tip
             .and_then(|(i, b)| {
                 let item = l.items.get(i)?;
-                Some(tip(r, item, item.bars.get(b)?))
+                Some(tip(r, l, item, item.bars.get(b)?))
             })
             .unwrap_or_else(|| how_to_read(l, mode.view));
         let tab = cx.entity();
