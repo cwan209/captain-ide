@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use captain_adapters::{Adapter, AgentEvent, ClaudeCode, Origin};
 use captain_core::domains::tasks::SetLeaderParams;
-use captain_core::{RunListParams, RunRole, TaskPhase};
+use captain_core::{RunListParams, RunRole, Task, TaskPhase, TaskTreeParams};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde_json::{Value, json};
 
@@ -253,6 +253,28 @@ impl RunsDomain {
         self.runs.rt()
     }
 
+    /// Who works on `task` when the caller names no role: a top-level task with subtasks has a
+    /// leader. A worker started there did the tree's work again until the scheduler replaced it:
+    /// its question closed with it, and its uncommitted file was in the way of a subtask's merge
+    /// (real Claude, 12/23).
+    fn role_for(&self, task: &Task) -> Result<RunRole, CaptainError> {
+        if task.parent_id.is_some() {
+            return Ok(RunRole::Worker);
+        }
+        let tree = self.store.query(|c| {
+            c.task_tree(&TaskTreeParams {
+                root_id: Some(task.id.clone()),
+                ..TaskTreeParams::default()
+            })
+        })?;
+        let split = tree.nodes.iter().any(|n| n.task.id != task.id);
+        Ok(if split {
+            RunRole::Leader
+        } else {
+            RunRole::Worker
+        })
+    }
+
     async fn run_start(&self, p: StartParams, call: &Call) -> Result<Value, CaptainError> {
         if call.opts.dry_run {
             return Err(CaptainError::new(
@@ -263,7 +285,10 @@ impl RunsDomain {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
         p.model.as_deref().map_or(Ok(()), check_model)?;
         p.effort.as_deref().map_or(Ok(()), check_effort)?;
-        let role = p.role.unwrap_or(RunRole::Worker);
+        let role = match p.role {
+            Some(role) => role,
+            None => self.role_for(&task)?,
+        };
         draft::may_start(&self.store, &task, role, call.caller.kind)?;
         // Before any work and before it counts against a limit; checked again when the row is made.
         // A leader or verifier may join a worker.
