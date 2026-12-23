@@ -200,7 +200,8 @@ impl PlanPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let this = cx.entity().downgrade();
-        let view = self.doc.view(i).map(look).map(|v| {
+        let style = crate::ui::markdown::style(cx);
+        let view = self.doc.view(i).map(|v| look(v.style(style))).map(|v| {
             // Task text is plain words, not HTML: `<name>` must show as written.
             v.markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
                 .selectable(true)

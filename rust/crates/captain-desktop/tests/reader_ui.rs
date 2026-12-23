@@ -281,3 +281,32 @@ fn an_empty_file_says_so(cx: &mut TestAppContext) {
     look_again(cx);
     assert!(shows(&app, "有字了", cx));
 }
+
+/// The last columns of a table wider than the page were cut off, with no way to them (12/23).
+#[gpui_kit::test]
+fn a_wide_table_scrolls_to_its_last_column(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("wide.md");
+    let row = |what: &str| (0..40).map(|i| format!("| {what}{i} ")).collect::<String>() + "|\n";
+    std::fs::write(
+        &file,
+        row("col") + &"|---".repeat(40) + "|\n" + &row("v").repeat(60),
+    )
+    .unwrap();
+    let app = open(cx, &file);
+    let last = |cx: &mut TestAppContext| {
+        app.window(cx, |_, _| ());
+        app.window(cx, |w, _| {
+            let page = w.find("reader-text").bounds().right();
+            let all = texts(w);
+            let cell = all.iter().find(|t| t.text() == "v39").unwrap();
+            cell.bounds().right() <= page
+        })
+    };
+    assert!(!last(cx));
+    app.window(cx, |w, cx| {
+        let by = ScrollDelta::Pixels(point(px(-9000.), px(0.)));
+        w.scroll("reader-text", by, cx);
+    });
+    assert!(last(cx));
+}
