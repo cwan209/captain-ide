@@ -282,6 +282,20 @@ async fn a_subtask_its_agent_set_blocked_counts_once_the_tree_is_quiet() {
     assert_eq!(c.found(), vec![(kid.clone(), Why::Ended(run))]);
     let stopped = c.run(&kid, RunRole::Worker, &["working", "idle", "killed"]);
     assert_eq!(c.found(), vec![], "{stopped}: someone stopped it");
+    c.moved(&leader, "exited", None);
+    let id = serde_json::from_value(json!({"id": root})).unwrap();
+    let store = &c.h.store;
+    store
+        .command_as("user", |x, ctx| x.task_archive(ctx, &id))
+        .unwrap();
+    store
+        .command_as("user", |x, ctx| x.task_unarchive(ctx, &id))
+        .unwrap();
+    assert_eq!(
+        c.found(),
+        vec![(kid.clone(), Why::Ended(stopped))],
+        "it was stopped to archive the tree, which is back"
+    );
     set("user", "todo");
     set("user", "blocked");
     assert_eq!(c.found(), vec![], "the person paused it");

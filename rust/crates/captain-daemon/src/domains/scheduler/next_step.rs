@@ -423,15 +423,19 @@ impl<'a> Look<'a> {
         let by_agent = self
             .last_set(&t.id)?
             .is_some_and(|(who, _)| who.starts_with("run:"));
-        // Stopped by someone since: on purpose.
-        let last = last_worker(self.c, &t.id)?.filter(|r| by_agent && r.state != RunState::Killed);
+        let Some(last) = last_worker(self.c, &t.id)?.filter(|_| by_agent) else {
+            return Ok(Next::Wait(Wait::Person));
+        };
+        // Stopped by someone since: on purpose, unless it was stopped to archive the tree, which is
+        // back now (exploratory P62b, 12/23).
+        if last.state == RunState::Killed && !self.c.reopened_since_run(&t.id, &last.id)? {
+            return Ok(Next::Wait(Wait::Person));
+        }
         // Words for an agent that ended reach nobody; that card lets it go on.
-        Ok(last.map_or(Next::Wait(Wait::Person), |r| {
-            Next::stuck_slow(if r.state.is_live() {
-                Why::Blocked(r.id)
-            } else {
-                Why::Ended(r.id)
-            })
+        Ok(Next::stuck_slow(if last.state.is_live() {
+            Why::Blocked(last.id)
+        } else {
+            Why::Ended(last.id)
         }))
     }
 
