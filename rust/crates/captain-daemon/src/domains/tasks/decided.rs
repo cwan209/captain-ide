@@ -48,6 +48,13 @@ fn last_set(c: &Core, task_id: &str) -> Result<Option<Event>, CaptainError> {
         }))
 }
 
+/// The daemon blocks a task for one reason: somebody closed its PR without merging it
+/// (`subscriptions/pr_links.rs`). That is a decision made on GitHub, not bookkeeping: the agent
+/// mending the PR handed over all the same, and Captain opened another PR (exploratory LD49, 12/23).
+fn closed_pr(e: &Event) -> bool {
+    e.actor == "system" && e.payload["after"]["intent"] == TaskIntent::Blocked.as_str()
+}
+
 /// Whether the person (or Captain for them) gave the task the status it has, not a check or an agent.
 pub(crate) fn by_person(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
     Ok(last_decision(c, task_id)?.is_some_and(|(_, person)| person))
@@ -59,7 +66,7 @@ pub(crate) fn last_decision(
     task_id: &str,
 ) -> Result<Option<(String, bool)>, CaptainError> {
     Ok(last_set(c, task_id)?.map(|e| {
-        let person = e.actor != "system" && !e.actor.starts_with("run:");
+        let person = closed_pr(&e) || (e.actor != "system" && !e.actor.starts_with("run:"));
         (e.ts, person)
     }))
 }
@@ -132,8 +139,9 @@ pub(super) fn refuse_undoing(
     else {
         return Ok(());
     };
-    // The daemon's own moves are bookkeeping, not decisions.
-    if set.actor == "system" {
+    let by_pr = closed_pr(&set);
+    // The daemon's other moves are bookkeeping, not decisions.
+    if set.actor == "system" && !by_pr {
         return Ok(());
     }
     let by_agent = set.actor.starts_with("run:");
@@ -148,10 +156,15 @@ pub(super) fn refuse_undoing(
         return Ok(());
     }
     let state = task.intent.as_str();
-    let who = if by_agent { "its leader" } else { "the person" };
+    let why = if by_pr {
+        format!("its PR was closed without merging, which set this task to {state}")
+    } else {
+        let who = if by_agent { "its leader" } else { "the person" };
+        format!("{who} set this task to {state}")
+    };
     Err(CaptainError::new(
         ErrorCode::Conflict,
-        format!("{who} set this task to {state}, and that holds"),
+        format!("{why}, and that holds"),
     )
     .with_hint(
         "leave the status as it is and end your turn; what you committed stays on the task's branch",
@@ -225,6 +238,29 @@ mod tests {
         let w = h.agent(RunRole::Worker, Some(&kid));
         set(&h, &w, &kid, "blocked").await.unwrap();
         assert!(!halted(early));
+    }
+
+    #[tokio::test]
+    async fn a_pr_somebody_closed_holds_against_the_worker_mending_it() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "its PR is closed", None).await;
+        let w = h.agent(RunRole::Worker, Some(&t));
+        let version = h.ok("task.get", json!({"id": t})).await["task"]["version"].as_i64();
+        let blocked = serde_json::from_value(json!({
+            "id": t, "expectVersion": version, "patch": {"intent": "blocked"}
+        }));
+        h.store
+            .command_as("system", |c, ctx| c.task_update(ctx, &blocked.unwrap()))
+            .unwrap();
+        let refused = set(&h, &w, &t, "verify").await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        assert!(
+            refused
+                .message
+                .contains("its PR was closed without merging")
+        );
+        set(&h, &Caller::user(), &t, "todo").await.unwrap();
+        set(&h, &w, &t, "verify").await.unwrap();
     }
 
     #[tokio::test]

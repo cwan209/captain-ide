@@ -6,6 +6,8 @@ use captain_core::{Task, TaskIntent};
 
 use super::Subscriptions;
 use crate::domains::git::ship::auto_pr;
+use crate::domains::sources::pr_status::pr_status_of;
+use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::workspace_config::PullRequestMode;
 
 /// Ends the news in a line to an agent; what follows are its orders.
@@ -14,25 +16,43 @@ pub(super) const HANDLING: &str = ". You are handling this;";
 const CI_FAILED: &str = ": CI failed on ";
 
 impl Subscriptions {
-    /// `lines` without failed CI of a commit that handed-over work has left behind: CI of the newer
-    /// one is news of its own.
+    /// `lines` without news of a PR that was merged or closed since, and without failed CI of a
+    /// commit that handed-over work has left behind: CI of the newer one is news of its own.
     pub(super) async fn still_true(&self, task: Option<&Task>, lines: &[String]) -> Vec<String> {
+        let lines: Vec<String> = lines.iter().filter(|l| !self.ended(l)).cloned().collect();
         let handed_over = task.filter(|t| {
             matches!(t.intent, TaskIntent::Verify | TaskIntent::Done)
                 // Else nobody pushes the newer commit.
                 && auto_pr(&self.rt.config) != PullRequestMode::Off
         });
         let (Some(task), Some(head_of)) = (handed_over, &self.head_of) else {
-            return lines.to_vec();
+            return lines;
         };
         if !lines.iter().any(|l| l.contains(CI_FAILED)) {
-            return lines.to_vec();
+            return lines;
         }
         let Some(head) = head_of(task.id.clone()).await else {
-            return lines.to_vec();
+            return lines;
         };
         let now = lines.iter().filter(|l| !left_behind(l, &head));
         now.cloned().collect()
+    }
+
+    /// Whether the PR `line` is about is no longer open, as last polled. A review of a PR merged a
+    /// minute before asked the person to look after it (exploratory LD50, 12/23).
+    fn ended(&self, line: &str) -> bool {
+        let Some((key, _)) = prs_in(line).into_iter().next() else {
+            return false;
+        };
+        let states = self.store.query(|c| {
+            let mut states = Vec::new();
+            for source in c.source_list()? {
+                let items = c.source_items(&source.id)?;
+                states.extend(items.get(&key).and_then(|i| pr_status_of(&i.snapshot)));
+            }
+            Ok(states)
+        });
+        states.is_ok_and(|s| !s.is_empty() && s.iter().all(|s| s.state != "OPEN"))
     }
 }
 
