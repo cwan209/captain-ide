@@ -217,6 +217,8 @@ fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
 /// (12/22). What was sent or cancelled does not come back.
 #[gpui_kit::test]
 fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
     let app = support::open(cx, support::sample());
     let again = |cx: &mut TestAppContext| {
         cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));

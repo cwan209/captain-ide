@@ -264,7 +264,7 @@ fn a_draft_waits_for_the_next_start(cx: &mut TestAppContext) {
     };
     let tag = "看 [重写登录流程](captain://task/t_root) 这个";
     std::fs::write(&file, json!({"text": draft(tag)}).to_string()).unwrap();
-    cx.update(|cx| captain_desktop::views::captain::draft::install(home.path(), cx));
+    cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
     let p = Panel::open(cx);
     p.step(cx, |w, _| {
         assert!(w.try_find("captain-image-0").is_some(), "its picture");
