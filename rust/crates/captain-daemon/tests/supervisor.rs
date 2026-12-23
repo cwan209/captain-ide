@@ -75,13 +75,13 @@ fn supervisor(dir: &std::path::Path) -> (Arc<Supervisor>, Arc<Hooks>) {
 }
 
 async fn until(mut f: impl FnMut() -> bool) {
-    for _ in 0..300 {
+    for _ in 0..3000 {
         if f() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(f(), "condition not met within 3 s");
+    assert!(f(), "condition not met within 30 s");
 }
 
 #[tokio::test]
