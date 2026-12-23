@@ -17,7 +17,7 @@ use super::labels::{
 };
 use super::model::{TrialView, Variant};
 use super::page::TrialPage;
-use super::race::{Lane, Stage, clock, criteria, lanes};
+use super::race::{Lane, Stage, clock, criteria, lanes, own_cost};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::ui::parts;
@@ -131,7 +131,13 @@ fn stages(s: Stage) -> [Segment; 3] {
 impl Card {
     fn of(t: &TrialView, v: &Variant, lane: Lane, acceptance: &str) -> Self {
         let (word, look) = word(v, lane.stage);
-        let (cost, cost_look) = cost_label(v);
+        let (cost, cost_look) = match v.cost_usd {
+            // Claude says what a turn cost when it ends, not on the way.
+            None if lane.stage.live() => {
+                (t!("做完才知道", "Known when done").to_owned(), Look::Dim)
+            }
+            _ => cost_label(v),
+        };
         let passed = lane.stage == Stage::Passed;
         let total = v.verify.as_ref().and_then(|x| x.total);
         // Short of the done-when, the counts do not say which line failed: the report does.
@@ -393,7 +399,7 @@ impl TrialPage {
                     .into_any_element(),
             )
         } else {
-            t.pickable().then(|| {
+            t.can_pick(v).then(|| {
                 self.pick_button(n, best(t) == Some(n), cx)
                     .into_any_element()
             })
@@ -424,8 +430,16 @@ impl TrialPage {
                 "A third tick replaces the first one."
             ),
         };
-        let node = t.baseline.as_ref().and(self.node(cx));
-        let own_cost = node.map(|n| n.badges.own_cost_usd).filter(|c| *c > 0.0);
+        let picked = self.node(cx).and_then(|n| n.picked_run_id.as_deref());
+        let own_cost = t
+            .baseline
+            .as_ref()
+            .and_then(|_| own_cost(&self.state.runs, picked));
+        let asking: Vec<String> = self
+            .data(cx)
+            .asks()
+            .filter_map(|a| a.run_id.clone())
+            .collect();
         let acceptance = self.node(cx).map(|n| n.acceptance.clone());
         let acceptance = acceptance.unwrap_or_default();
         let now = std::time::SystemTime::now()
@@ -433,7 +447,7 @@ impl TrialPage {
             .ok()
             .and_then(|d| i64::try_from(d.as_secs()).ok())
             .unwrap_or(0);
-        let lanes = lanes(t, &self.state.runs, own_cost, now);
+        let lanes = lanes(t, &self.state.runs, &asking, own_cost, now);
         let mut cards = Vec::new();
         if let Some(b) = &t.baseline {
             let own = super::baseline::card(t, b, own_cost, &acceptance);
