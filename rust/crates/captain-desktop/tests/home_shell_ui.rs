@@ -185,3 +185,53 @@ fn dragging_the_edge_resizes_it_within_the_window(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// Counts instead of quitting, so the test sees what would have happened.
+static LEFT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[gpui_kit::test]
+fn quitting_asks_once_while_a_program_runs(cx: &mut TestAppContext) {
+    use captain_desktop::term::source::Source;
+    use captain_desktop::views::home::quit;
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let app = support::open(cx, support::sample());
+    let quit = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            quit::ask_first(
+                |_| {
+                    LEFT.fetch_add(1, SeqCst);
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    };
+    press(&app, cx, shell::KEY);
+    quit(cx);
+    assert_eq!(LEFT.load(SeqCst), 1, "a shell at its prompt asks nothing");
+
+    // A real program: `set -m` gives it the terminal, as an interactive shell does.
+    let argv = ["/bin/sh", "-c", "set -m; sleep 30; :"].map(str::to_owned);
+    let (source, _output) = Source::shell(&argv, None, 80, 24).unwrap();
+    let started = std::time::Instant::now();
+    while !source.runs_something() {
+        assert!(started.elapsed().as_secs() < 10);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let pane = panes(cx).remove(0);
+    cx.update(|cx| pane.read(cx).shared.borrow_mut().source = Some(source));
+    // Hidden, it still runs.
+    press(&app, cx, shell::KEY);
+    quit(cx);
+    quit(cx);
+    assert_eq!(LEFT.load(SeqCst), 1, "it waits for the answer");
+    app.window(cx, |w, cx| w.click("cancel", cx));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("ok").is_none(), "one question, not two")
+    });
+    assert_eq!(LEFT.load(SeqCst), 1);
+    quit(cx);
+    app.window(cx, |w, cx| w.click("ok", cx));
+    assert_eq!(LEFT.load(SeqCst), 2);
+}

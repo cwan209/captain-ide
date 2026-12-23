@@ -127,6 +127,13 @@ impl Dock {
             .unwrap_or_default()
     }
 
+    /// How many shells are running a program now.
+    #[must_use]
+    pub fn running(&self, cx: &App) -> usize {
+        let panes = self.panes(cx);
+        panes.iter().filter(|p| p.read(cx).runs_something()).count()
+    }
+
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_open(true, cx);
         self.start(window, cx);

@@ -133,10 +133,13 @@ impl Frame {
             data.daemon_build.as_deref(),
         ) {
             bar = bar.child(parts::secondary("outdated", note, cx).on_click(|_, _, cx| {
-                let env = captain_client::Env::from_process();
-                if crate::store::start::reopen_after_quit(&env).is_ok() {
-                    cx.quit();
-                }
+                let reopen = |cx: &mut App| {
+                    let env = captain_client::Env::from_process();
+                    if crate::store::start::reopen_after_quit(&env).is_ok() {
+                        cx.quit();
+                    }
+                };
+                crate::views::home::quit::ask_first(reopen, cx);
             }));
         }
         bar = bar.child(
