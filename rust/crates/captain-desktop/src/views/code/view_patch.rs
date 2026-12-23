@@ -7,8 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, TestSupportExt as _, div};
 
 use super::super::editor_line::first_line;
+use super::super::flipped;
 use super::super::grammars::with_languages;
-use super::super::model::{DiffResult, DiffView, diff_call, parse};
+use super::super::model::{Body, DiffResult, DiffView, diff_call, parse};
 use super::super::patches::{Patch, Sig, has_lines, sig_in};
 use super::{BUILT_MAX, CodeView, Shown};
 use crate::ui::tone::Tone;
@@ -144,6 +145,32 @@ impl CodeView {
                 .text_sm()
                 .text_color(Tone::NeedsYou.hsla(cx))
                 .child(text),
+        )
+    }
+
+    /// Said over code that may read differently from what runs.
+    pub(super) fn flipped_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let line = match &self.shown {
+            Shown::Patch { text, .. } => flipped::in_patch(text),
+            Shown::Text {
+                body: Body::Text(text),
+                ..
+            } => flipped::in_text(text),
+            _ => None,
+        }?;
+        Some(
+            div()
+                .id("code-flipped")
+                .test_support()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .text_color(Tone::NeedsYou.hsla(cx))
+                .child(tf!(
+                    "第 {} 行有看不见的字符，会打乱显示的顺序：看到的可能和真正运行的不一样",
+                    "Line {} has hidden characters that change the order text is shown in: what you see may not be what runs",
+                    line
+                )),
         )
     }
 
