@@ -5,6 +5,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use captain_desktop::store::model::Data;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px};
@@ -72,6 +74,36 @@ fn a_number_answers_no_card_out_of_sight(cx: &mut TestAppContext) {
     let sent: Vec<_> = sent.iter().filter(|c| c.method == "ask.decide").collect();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].params["id"], "a_15");
+}
+
+/// A busy app drew the card half open and then looked no more: its buttons stayed below the window
+/// (Mac mini 12/23).
+#[gpui_kit::test]
+fn a_card_opened_while_the_app_is_slow_ends_in_view(cx: &mut TestAppContext) {
+    let mut d = many();
+    // Every other card is much taller than the one that closes above it.
+    for ask in d.loose_asks.iter_mut().skip(1).step_by(2) {
+        ask.kind = "question".into();
+        ask.options = (0..4)
+            .map(|i| format!("{i} {}", "很长的选项".repeat(6)))
+            .collect();
+    }
+    let app = support::open(cx, d);
+    let page = "tray-cards";
+    for i in 1..=15 {
+        app.window(cx, |w, cx| w.press("]", cx));
+        // One late frame, then the usual ones.
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        support::wait(cx, 200);
+        assert!(in_view(&app, cx, page, i), "card {i}");
+    }
+    // The person scrolls while the next one opens: it does not pull the page back.
+    app.window(cx, |w, cx| w.press("]", cx));
+    support::wait(cx, 50);
+    wheel(&app, cx, page, 5000.);
+    support::wait(cx, 1000);
+    assert!(in_view(&app, cx, page, 0));
 }
 
 /// The card answered elsewhere took the half-written answer with it (12/22).

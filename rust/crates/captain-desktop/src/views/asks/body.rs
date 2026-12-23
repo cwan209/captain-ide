@@ -248,8 +248,9 @@ pub fn evidence(
             .id(SharedString::from(format!("ask-{}-details", c.ask_id)))
             .test_support()
             .aria_label(SharedString::from(c.details.clone()))
-            .max_h(px(EVIDENCE_H))
-            .overflow_y_scroll()
+            // A command is read to its end before it is allowed: its last line was cut off with
+            // nothing to say so (Mac mini 12/23). The buttons are above it either way.
+            .when(!is_raw(c), |d| d.max_h(px(EVIDENCE_H)).overflow_y_scroll())
             .gap_1()
             .mt_1()
             .pt_1()

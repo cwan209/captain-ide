@@ -384,6 +384,8 @@ impl Frame {
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.pages.last().map(|(_, v)| v.clone());
+        // That page is the cards already.
+        let tray = self.tray_open && self.slot != Route::NeedsYou.slot();
         tell_cmd(v_flex().id("frame"))
             .relative()
             .size_full()
@@ -414,11 +416,15 @@ impl Render for Frame {
                             .child(self.edge(cx)),
                     )
                     .child(div().id("page").flex_1().min_w_0().h_full().children(page))
-                    // That page is the cards already.
-                    .when(self.tray_open && self.slot != Route::NeedsYou.slot(), |b| {
-                        b.child(self.tray.clone())
-                    }),
+                    .when(tray, |b| b.child(self.tray.clone())),
             )
-            .child(self.strip.clone())
+            // Beside the tray, not over it: a failure lay on the open card's buttons (12/23).
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .when(tray, |d| d.right(rems(tray::WIDTH / 16.)))
+                    .child(self.strip.clone()),
+            )
     }
 }
