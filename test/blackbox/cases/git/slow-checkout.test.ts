@@ -124,7 +124,8 @@ describe.skipIf(!realDaemonAvailable())('a slow checkout', { timeout: 120_000 },
       await until('git to be done', () => Promise.resolve(!existsSync(lock)));
       expect(git(w.repo, 'status', '--porcelain')).toBe('');
       expect(await asks(w)).toEqual([]);
-      expect(readdirSync(note)).toEqual([]);
+      // Taken away after main has moved, so a slow machine may still have it for a moment.
+      await until('its notes to go', () => Promise.resolve(readdirSync(note).length === 0));
     },
   );
 
