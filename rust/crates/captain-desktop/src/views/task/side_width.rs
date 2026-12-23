@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ui::saved;
+
 pub const DEFAULT: f32 = 280.0;
 pub const MIN: f32 = 220.0;
 pub const MAX: f32 = 640.0;
@@ -23,9 +25,7 @@ pub fn path(captain_home: &Path) -> PathBuf {
 /// The saved width, kept inside [`MIN`]..=[`MAX`]; [`DEFAULT`] when none was saved or it is garbage.
 #[must_use]
 pub fn load(file: &Path) -> f32 {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
+    saved::read::<Saved>(file)
         .map(|s| s.width)
         .filter(|w| w.is_finite())
         .map_or(DEFAULT, |w| w.clamp(MIN, MAX))
@@ -33,12 +33,7 @@ pub fn load(file: &Path) -> f32 {
 
 /// Best effort: a read-only home only costs the next start its width.
 pub fn save(file: &Path, width: f32) {
-    if let Ok(text) = serde_json::to_string(&Saved { width }) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
+    saved::write(file, &Saved { width });
 }
 
 #[cfg(test)]
