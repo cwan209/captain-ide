@@ -732,3 +732,18 @@ fn a_main_build_is_not_replaced_by_an_older_release() {
     );
     assert!(fx.ran_install_sh());
 }
+
+#[test]
+fn the_folder_of_a_killed_upgrade_goes_and_that_of_a_running_one_stays() {
+    let d = tempfile::tempdir().unwrap();
+    let mut gone = Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    let of = |pid: u32| d.path().join(format!(".update.{pid}"));
+    std::fs::create_dir(of(gone.id())).unwrap();
+    std::fs::create_dir(of(std::process::id())).unwrap();
+    std::fs::create_dir(d.path().join("daemon")).unwrap();
+    remove_leftovers(d.path());
+    assert!(!of(gone.id()).exists());
+    assert!(of(std::process::id()).exists());
+    assert!(d.path().join("daemon").exists());
+}
