@@ -4,7 +4,8 @@
 //! person's language and the cards' words, and macOS shows the notification under its name.
 //!
 //! Cards that come close together make one notification, and the next one comes [`PAUSE_S`] later
-//! at the earliest. `"notifications": { "whenClosed": false }` in `config.json` turns it off.
+//! at the earliest. What the person was not told of yet is on disk, for a daemon that ends first.
+//! `"notifications": { "whenClosed": false }` in `config.json` turns it off.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use captain_core::AskState;
+use captain_core::{AskListParams, AskState};
 use captain_protocol::CaptainError;
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,6 +22,7 @@ use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
+use super::verify::in_flight::InFlightFile;
 use super::workspace_config;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
@@ -66,15 +68,18 @@ impl Drop for AppHere {
 pub struct AbsentNotices {
     rt: Arc<Runtime>,
     store: Arc<Store>,
+    untold: InFlightFile<()>,
     sub: Mutex<Option<Subscription>>,
 }
 
 impl AbsentNotices {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
+        let untold = InFlightFile::named(&rt.config.home, "untold-cards.json");
         Arc::new(Self {
             rt,
             store,
+            untold,
             sub: Mutex::default(),
         })
     }
@@ -87,10 +92,12 @@ impl AbsentNotices {
         let gather = self.wait("CAPTAIN_NOTIFY_GATHER_S", GATHER_S);
         let pause = self.wait("CAPTAIN_NOTIFY_PAUSE_S", PAUSE_S);
         let again = self.wait("CAPTAIN_NOTIFY_AGAIN_S", AGAIN_S);
-        let mut waiting = BTreeSet::new();
+        let mut waiting = self.still_untold();
         let mut quiet_until = Instant::now();
-        let mut due: Option<Instant> = None;
+        let mut due = (!waiting.is_empty()).then(|| Instant::now() + gather);
         loop {
+            self.untold
+                .update(|m| *m = waiting.iter().map(|id| (id.clone(), ())).collect());
             let at = due.unwrap_or_else(Instant::now);
             tokio::select! {
                 () = self.rt.shutdown.cancelled() => return,
@@ -110,6 +117,29 @@ impl AbsentNotices {
                 }
             }
         }
+    }
+
+    /// What the last daemon had not told yet, and the cards that this one's start has made: the other
+    /// domains start first, and safe mode is such a card.
+    fn still_untold(&self) -> BTreeSet<String> {
+        let mut cards: BTreeSet<String> = self.untold.load().into_keys().collect();
+        let open = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })
+        });
+        match open {
+            Ok(open) => {
+                let new = open
+                    .into_iter()
+                    .filter(|a| a.created_at >= self.rt.started_at);
+                cards.extend(new.map(|a| a.id));
+            }
+            Err(e) => tracing::warn!(error = %e, "could not look for cards from the start"),
+        }
+        cards
     }
 
     /// Tells the person of what still waits. Whether a notification went out; what is left in

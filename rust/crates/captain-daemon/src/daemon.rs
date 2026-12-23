@@ -530,13 +530,14 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         Arc::clone(&store),
     ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
-    // and the reply style policy keeps checking (as in TS).
-    let always: [Arc<dyn Domain>; 5] = [
+    // and the reply style policy keeps checking (as in TS). Somebody has to tell them of it, too.
+    let always: [Arc<dyn Domain>; 6] = [
         Arc::clone(&tasks.asks) as Arc<dyn Domain>,
         Arc::clone(&tasks.tasks) as Arc<dyn Domain>,
         Arc::clone(&tasks.code) as Arc<dyn Domain>,
         Arc::clone(&tasks.reply_style) as Arc<dyn Domain>,
         Arc::clone(&tasks.report) as Arc<dyn Domain>,
+        Arc::clone(&tasks.absent) as Arc<dyn Domain>,
     ];
     let names: Vec<&str> = always.iter().map(|d| d.name()).collect();
     for d in tasks.domains() {
