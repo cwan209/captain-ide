@@ -34,11 +34,11 @@ pub(super) fn report() -> Report {
             {"id": "t_b", "parentId": "t_a", "depth": 1, "title": "子"}],
         "runs": [
             {"runId": "r_w", "taskId": "t_b", "role": "worker", "createdAt": "2026-12-21T07:02:00.000Z",
-             "endedAt": "2026-12-21T07:08:00.000Z", "totals": {"costUsd": 0.4},
+             "endedAt": "2026-12-21T07:08:00.000Z", "totals": {"llmMs": 120_000, "toolMs": 240_000, "costUsd": 0.4},
              "startup": {"costUsd": 0.1}, "rewarm": {"calls": 1, "tokens": 9, "costUsd": 0.05},
              "segments": [seg("llm", 2, 4, "→ Read"), seg("tool", 4, 8, "pytest")]},
             {"runId": "r_l", "taskId": "t_a", "role": "leader", "createdAt": "2026-12-21T07:00:00.000Z",
-             "endedAt": "2026-12-21T07:10:00.000Z", "totals": {"costUsd": 0.1},
+             "endedAt": "2026-12-21T07:10:00.000Z", "totals": {"llmMs": 120_000, "idleMs": 480_000, "costUsd": 0.1},
              "segments": [seg("llm", 0, 2, "想"), seg("idle", 2, 10, "waiting for subtasks")]},
             {"runId": "r_v", "taskId": "t_b", "role": "verifier", "createdAt": "2026-12-21T07:08:00.000Z",
              "endedAt": "2026-12-21T07:09:00.000Z",
@@ -195,4 +195,42 @@ fn the_legend_adds_up_in_each_view() {
 fn an_empty_report_has_no_rows() {
     let l = build(&Report::default(), 0);
     assert!(l.items.is_empty() && l.total.is_empty());
+}
+
+/// Two tools side by side, and a tool that asks: a question from 07:06 to 07:08.
+fn overlapping() -> List {
+    let mut r = report();
+    let run = &mut r.runs[0];
+    let segments = json!([
+        seg("tool", 2, 4, "cat a"),
+        seg("tool", 2, 5, "cat b"),
+        seg("tool", 5, 8, "ask"),
+        seg("wait_person", 6, 8, "which one?")
+    ]);
+    run.segments = serde_json::from_value(segments).unwrap();
+    run.totals.llm_ms = 0;
+    run.totals.tool_ms = 240_000;
+    run.totals.wait_person_ms = 120_000;
+    build(&r, 0)
+}
+
+#[test]
+fn steps_side_by_side_count_once() {
+    let l = overlapping();
+    let run = &l.items[1];
+    assert_eq!(run.ms(TIME), 360_000);
+    let wide = |i: usize| bar(run, |w| matches!(w, What::Stretch(_, n) if n == i)).place(TIME);
+    near(wide(0), 0.0, 2.0 / 6.0);
+    near(wide(1), 2.0 / 6.0, 1.0 / 6.0);
+    near(wide(2), 3.0 / 6.0, 1.0 / 6.0);
+    near(wide(3), 4.0 / 6.0, 2.0 / 6.0);
+}
+
+#[test]
+fn a_wait_lies_over_the_tool_that_asked() {
+    let l = overlapping();
+    let run = &l.items[1];
+    // 07:07 on the ten-minute axis.
+    let i = run.hit(LINE, 0.7, 1000.0).unwrap();
+    assert_eq!(run.bars[i].what, What::Stretch(Some(Kind::WaitPerson), 3));
 }

@@ -80,7 +80,7 @@ fn draws_a_row_per_run_in_three_views(cx: &mut TestAppContext) {
     step(cx, &mut |window, cx| {
         let tip = label(window, "report-tip");
         assert!(
-            tip.contains("在跑命令：Bash pnpm test · 1m00s · 失败了"),
+            tip.contains("在跑命令 1m00s，失败了：Bash pnpm test"),
             "{tip}"
         );
         window.click("row-r_1", cx);
