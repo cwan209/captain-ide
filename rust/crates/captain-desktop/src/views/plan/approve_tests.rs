@@ -8,6 +8,7 @@ use gpui_kit::{
     Window, WindowHandle, base::Root,
 };
 
+use super::data::fixtures::node;
 use super::data::{Comment, Field, Thread};
 use super::page::PlanPage;
 use super::page_tests::{calls, open, plan};
@@ -456,4 +457,32 @@ fn what_was_wrong_with_one_box_does_not_show_in_the_next(cx: &mut TestAppContext
     assert_eq!(p.notice(cx), "");
     p.window(cx, |w, cx| w.click("table-talk-t_0002", cx));
     assert_eq!(p.notice(cx), "");
+}
+
+/// A task added while the person read was approved with the rest, unseen (exploratory test 12/23).
+#[gpui_kit::test]
+fn a_plan_changed_by_others_says_so_before_it_is_approved(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    let bar = |cx: &mut TestAppContext| {
+        let mut text = String::new();
+        p.window(cx, |w, _| {
+            text = w.find("plan-bar").label().unwrap_or_default().to_owned();
+        });
+        text
+    };
+    assert!(!bar(cx).contains("你打开这页后"));
+    let mut d = plan();
+    d.nodes.push(node("t_0003", Some("t_0001"), "清空旧库"));
+    cx.update(|cx| p.view.update(cx, |v, cx| v.show(d, cx)));
+    let text = bar(cx);
+    assert!(
+        text.contains("你打开这页后计划又变了：加了「清空旧库」"),
+        "{text}"
+    );
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    assert_eq!(p.approved(cx), 0, "it changed under the pointer");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    assert_eq!(p.approved(cx), 1);
 }

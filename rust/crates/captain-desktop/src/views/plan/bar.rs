@@ -122,6 +122,9 @@ impl PlanPage {
             )
             .clone_into(&mut b.lines[0]);
         }
+        if let Some(line) = self.news.line().filter(|_| !approving) {
+            b.lines.insert(1, line);
+        }
         let asked = self.questions(cx);
         if asked > 0 && !checking {
             b.lines.insert(1, asked_line(asked, wait));

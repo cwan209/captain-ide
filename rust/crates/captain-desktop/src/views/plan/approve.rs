@@ -12,6 +12,9 @@ use crate::app::strip;
 use crate::t;
 use crate::ui::typing::in_box;
 
+/// A change of the plan this fresh was not seen by someone who presses the button now.
+const UNSEEN: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The plan whose approval the daemon has not answered yet. It belongs to the app: on a page made
 /// anew meanwhile the button would offer the same approval again.
 #[derive(Default)]
@@ -50,6 +53,18 @@ impl PlanPage {
     /// Approves at once (Luke 12/23: no time to take it back). Refused, the bar offers it again.
     fn approve(&mut self, a: Action, cx: &mut Context<Self>) {
         if self.approving(cx) {
+            return;
+        }
+        let now = cx.background_executor().now();
+        if self
+            .news_at
+            .is_some_and(|at| now.duration_since(at) < UNSEEN)
+        {
+            let why = t!(
+                "没有批准：计划刚刚变了，看一眼上面写的改动，再批准",
+                "Not approved: the plan has just changed; look at the change named above, then approve"
+            );
+            self.say((why.to_owned(), true), cx);
             return;
         }
         let root = self.data.root_id.clone();

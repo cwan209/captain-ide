@@ -38,6 +38,7 @@ impl PlanPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.touch(cx);
         if let Some(m) = e.merges {
             return self.run_merge(m, cx);
         }

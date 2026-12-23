@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod model;
+pub mod news;
 pub mod parts;
 pub mod pieces;
 pub mod table;

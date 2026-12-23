@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
+use std::time::Instant;
 
 use captain_client::CallOptions;
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -20,6 +21,7 @@ use super::data::PlanData;
 use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
+use super::news::News;
 use super::popover::Pop;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
@@ -30,6 +32,9 @@ use crate::ui::kept;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
 use crate::views::problem::was_offline;
+
+/// How long after an edit of the person's a change of the plan still counts as that edit's.
+const OWN: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long a notice that something worked stays up.
 const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
@@ -85,6 +90,11 @@ pub struct PlanPage {
     pub(super) handed: Option<String>,
     /// The comments as last read, in the order of the text.
     pub(super) talk: Vec<Card>,
+    /// What others changed since the person began to read, when that last happened, and when the
+    /// person last changed something here.
+    pub(super) news: News,
+    pub(super) news_at: Option<Instant>,
+    pub(super) own_at: Option<Instant>,
     /// Too narrow for a comment column beside the text.
     pub(super) narrow: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
@@ -202,6 +212,9 @@ impl PlanPage {
             swaps: Vec::new(),
             handed: None,
             talk: Vec::new(),
+            news: News::default(),
+            news_at: None,
+            own_at: None,
             narrow: false,
             focus: cx.focus_handle(),
             store,
@@ -293,6 +306,11 @@ impl PlanPage {
             self.handed = None;
             self.swaps.clear();
         }
+        let now = cx.background_executor().now();
+        let own = self.own_at.is_some_and(|at| now.duration_since(at) < OWN);
+        if self.news.read(&self.data, own) {
+            self.news_at = Some(now);
+        }
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.talk = cards(&self.data);
@@ -313,6 +331,10 @@ impl PlanPage {
     pub(super) fn say(&mut self, notice: (String, bool), cx: &mut Context<Self>) {
         self.said += 1;
         let (said, bad) = (self.said, notice.1);
+        if !bad {
+            // Every edit that worked ends here, those of the form and of a merge too.
+            self.touch(cx);
+        }
         self.notice = Some(notice);
         cx.notify();
         if bad {
@@ -328,6 +350,11 @@ impl PlanPage {
             });
         })
         .detach();
+    }
+
+    /// The person changes the plan here: what the next reading brings is not news to them.
+    pub(super) fn touch(&mut self, cx: &Context<Self>) {
+        self.own_at = Some(cx.background_executor().now());
     }
 
     /// Sends an action; the notice says how it went. The store's events bring the new state.
