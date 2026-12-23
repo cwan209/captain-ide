@@ -110,3 +110,15 @@ async fn a_repository_committed_as_a_pointer_blocks_too() {
     let state = f.wt.inspect(&t.id).await.unwrap();
     assert_eq!(state.dirty[0].files, ["inner (commits not pushed)"]);
 }
+
+#[tokio::test]
+async fn a_cache_a_test_run_leaves_in_a_submodule_is_no_change() {
+    let s = sub().await;
+    let w = s.lib.parent().unwrap();
+    let before = s.f.wt.state(w).await;
+    std::fs::create_dir(s.lib.join("__pycache__")).unwrap();
+    std::fs::write(s.lib.join("__pycache__/x.pyc"), "x").unwrap();
+    assert_eq!(s.f.wt.state(w).await, before);
+    std::fs::write(s.lib.join("new.txt"), "x").unwrap();
+    assert_ne!(s.f.wt.state(w).await, before);
+}
