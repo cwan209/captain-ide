@@ -643,8 +643,9 @@ pub trait Adapter: Send + Sync {
     fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
         Vec::new()
     }
-    /// What makes two requests to leave the sandbox the same call (the directory and the exact
-    /// command), or `None` when `signal` is no such request.
+    /// What makes two requests to leave the sandbox the same call: the directory and the exact
+    /// command, or the repository when all they do is commit there. `None` when `signal` is no
+    /// such request.
     fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {
         None
     }
