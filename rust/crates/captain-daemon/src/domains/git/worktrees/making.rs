@@ -136,7 +136,7 @@ fn refused(e: GitError, path: &Path) -> CaptainError {
 }
 
 /// Git's own directory for the worktree at `path`, when it has one under that name.
-fn admin_dir(repo: &Path, path: &Path) -> Option<PathBuf> {
+pub(super) fn admin_dir(repo: &Path, path: &Path) -> Option<PathBuf> {
     let Ok(GitPin::At { common_dir, .. }) = pin_repo(repo) else {
         return None;
     };
@@ -147,7 +147,7 @@ fn admin_dir(repo: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether the registration is `path`'s, or was cut off before it said whose it is.
-fn is_for(admin: &Path, path: &Path) -> bool {
+pub(super) fn is_for(admin: &Path, path: &Path) -> bool {
     std::fs::read_to_string(admin.join("gitdir")).map_or(true, |back| {
         Path::new(back.trim())
             .parent()
