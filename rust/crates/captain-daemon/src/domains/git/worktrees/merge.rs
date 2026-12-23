@@ -9,6 +9,7 @@ use captain_protocol::CaptainError;
 
 use super::{IntegrationMode, MergeProblem, OnBranch, Worktrees, lock_for};
 use crate::domain::BoxFuture;
+use crate::domains::git::hiccup;
 use crate::domains::git::land::has_no_origin;
 
 /// What a tree's branch met when it was brought up to date (`catch_up`).
@@ -52,7 +53,7 @@ impl Worktrees {
         let _held = lock.lock().await;
         let aside = self.copy_aside(task_id, cwd, &default).await?;
         let ff = ["merge", "--ff-only", "--quiet", &default];
-        if self.raw(cwd, &ff).await.code == 0 {
+        if self.merge_whole(cwd, &default, &ff).await?.code == 0 {
             self.keep_aside(task_id, base, aside)?;
             return Ok(Some(CatchUp::Merged(base.to_owned())));
         }
@@ -329,7 +330,7 @@ impl Worktrees {
             from.to_owned(),
         ]);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let r = self.raw(cwd, &arg_refs).await;
+        let r = self.merge_whole(cwd, from, &arg_refs).await?;
         if r.code == 0 {
             self.keep_aside(task_id, branch, aside)?;
             return Ok(None);
@@ -347,8 +348,12 @@ impl Worktrees {
             .raw(cwd, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])
             .await;
         if merging.code == 0 {
-            self.raw(cwd, &["merge", "--abort"]).await;
+            let undone = self.raw(cwd, &["merge", "--abort"]).await;
+            // Else every later merge says "you have not concluded your merge", and not why.
+            hiccup::looked(cwd, &undone)?;
         }
+        // On a full disk nothing conflicts: a worker sent to resolve it would find nothing to do.
+        hiccup::looked(cwd, &r)?;
         Ok(Some((
             conflicts,
             format!("{}{}", r.stdout, r.stderr).trim().to_owned(),

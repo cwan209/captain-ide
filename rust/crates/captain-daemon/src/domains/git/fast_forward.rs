@@ -450,6 +450,23 @@ async fn differing(
     Ok(found)
 }
 
+/// Undoes what a git that was bringing the checkout from `prev` to `sha` wrote before it failed.
+pub(super) async fn put_back(
+    repo: &Path,
+    prev: &str,
+    sha: &str,
+    opts: &GitOptions,
+) -> Result<(), Left> {
+    let m = Moving {
+        repo: repo.to_path_buf(),
+        prev: prev.to_owned(),
+        sha: sha.to_owned(),
+        there: Vec::new(),
+        stage: None,
+    };
+    undo(repo, &m, opts).await
+}
+
 async fn undo(repo: &Path, m: &Moving, opts: &GitOptions) -> Result<(), Left> {
     // All files and the index were written, and only the branch did not move (D9): git itself can
     // go back, and refuses if anything was changed since.
