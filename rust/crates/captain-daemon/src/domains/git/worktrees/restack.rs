@@ -22,11 +22,17 @@ pub enum Restacked {
     Busy(String),
 }
 
+/// git's reflog text for a remote branch that was pushed from this repository.
+const BY_PUSH: &str = "update by push";
+
 /// What became of commits that origin's copy of a task's branch has and the task lacks.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Theirs {
     /// This many are in the task's branch now.
     Merged(String),
+    /// They were the task's own, pushed from here and rewritten since (`git commit --amend`). The
+    /// branch keeps them in its history, so that it can be pushed, and its files as they are.
+    Own,
     /// Nothing changed; these files need an agent.
     Conflicts(Vec<String>),
     /// Nothing changed: the worktree could not take the merge.
@@ -102,7 +108,7 @@ impl Worktrees {
         let full = format!("refs/heads/{branch}");
         let theirs = format!("refs/remotes/origin/{branch}");
         // Before the fetch: every commit this repository has seen that branch at so far.
-        let seen = ["log", "-g", "--format=%H", &theirs, "--"];
+        let seen = ["log", "-g", "--format=%H %gs", &theirs, "--"];
         let seen = self.raw(repo, &seen).await;
         let opts = GitOptions {
             network: true,
@@ -113,13 +119,35 @@ impl Worktrees {
         if fetched.code != 0 || seen.code != 0 || seen.stdout.trim().is_empty() {
             return Ok(Theirs::Unknown);
         }
-        for sha in seen.stdout.lines() {
+        let seen = seen.stdout.lines().filter_map(|l| l.split_once(' '));
+        for (sha, _) in seen.clone() {
             if !self.is_ancestor(repo, sha, &theirs).await {
                 let now = self.g(repo, &["rev-parse", &theirs]).await?;
                 return Ok(Theirs::Rewritten(now));
             }
         }
-        let old = self.g(repo, &["rev-parse", &full]).await?;
+        let mut old = self.g(repo, &["rev-parse", &full]).await?;
+        // Merged like somebody's, they would bring back what the agent took out.
+        let own = seen.clone().find(|(_, why)| *why == BY_PUSH);
+        if let Some((own, _)) = own
+            && !self.is_ancestor(repo, own, &old).await
+        {
+            let tree = format!("{old}^{{tree}}");
+            let message = format!("Replace the earlier version of {branch}");
+            let mut args = self.ident(repo).await;
+            args.extend(
+                ["commit-tree", &tree, "-p", &old, "-p", own, "-m", &message].map(str::to_owned),
+            );
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let new = self.g(repo, &args).await?;
+            if let Restacked::Busy(why) = self.advance(repo, unit, &full, &old, &new).await? {
+                return Ok(Theirs::Busy(why));
+            }
+            old = new;
+            if self.is_ancestor(repo, &theirs, own).await {
+                return Ok(Theirs::Own);
+            }
+        }
         let range = format!("{old}..{theirs}");
         let count = self.g(repo, &["rev-list", "--count", &range]).await?;
         let message = format!("Merge origin/{branch}");

@@ -44,6 +44,9 @@ pub struct Dock {
     splits: Option<Entity<TermSplits>>,
     /// One per shell, to notice its exit.
     watched: HashMap<EntityId, Subscription>,
+    /// The shell last typed in: it gets the keys when the dock opens again. By id, for a pane that
+    /// is held on to does not end its program.
+    last: Option<EntityId>,
     /// Where the pointer took the top edge, and the height then.
     drag: Option<(f32, f32)>,
 }
@@ -66,6 +69,7 @@ pub fn dock(cx: &mut App) -> Entity<Dock> {
         place,
         splits: None,
         watched: HashMap::new(),
+        last: None,
         drag: None,
     });
     cx.set_global(Kept(dock.clone()));
@@ -105,8 +109,9 @@ fn new_pane(dir: Option<PathBuf>, cx: &mut App) -> Entity<TermPane> {
         Box::new(|_, _| Ok(Source::fed()))
     };
     cx.new(|cx| {
-        TermPane::new(t!("终端", "Terminal").into(), connect, cx)
-            .with_roots(open_path::captain_roots)
+        let pane = TermPane::new(t!("终端", "Terminal").into(), connect, cx);
+        pane.shared.borrow_mut().own = true;
+        pane.with_roots(open_path::captain_roots)
     })
 }
 
@@ -135,17 +140,28 @@ impl Dock {
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_open(true, cx);
         self.start(window, cx);
-        if let Some(first) = self.panes(cx).first() {
-            let focus = first.read(cx).focus_handle().clone();
+        let panes = self.panes(cx);
+        let last = panes.iter().find(|p| Some(p.entity_id()) == self.last);
+        if let Some(pane) = last.or_else(|| panes.first()) {
+            let focus = pane.read(cx).focus_handle().clone();
             window.focus(&focus, cx);
         }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_where_keys_go(window, cx);
         let typing = self.has_keys(window, cx);
         self.set_open(false, cx);
         if typing {
             cx.emit(Closed);
+        }
+    }
+
+    fn look_where_keys_go(&mut self, window: &Window, cx: &App) {
+        let mut panes = self.panes(cx).into_iter();
+        let on = panes.find(|p| p.read(cx).focus_handle().contains_focused(window, cx));
+        if let Some(pane) = on {
+            self.last = Some(pane.entity_id());
         }
     }
 
@@ -233,6 +249,7 @@ impl Dock {
 
     /// ⌘W with one shell left hides the dock: it must not end what runs there.
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_where_keys_go(window, cx);
         let k = &ev.keystroke;
         if k.modifiers.platform && k.key == "w" && self.panes(cx).len() == 1 {
             cx.stop_propagation();

@@ -75,10 +75,14 @@ interface Started {
 
 const show = (w: World, id: string) => w.capJson<TrialView>`trial show ${id}`;
 
-async function leafTask(w: World, title = 'Add a greeting'): Promise<Task> {
+async function leafTask(
+  w: World,
+  title = 'Add a greeting',
+  acceptance = 'work.txt exists',
+): Promise<Task> {
   const { task } = await w.capJson<{
     task: Task;
-  }>`task new ${title} --brief ${'write work.txt'} --acceptance ${'work.txt exists'}`;
+  }>`task new ${title} --brief ${'write work.txt'} --acceptance ${acceptance}`;
   return task;
 }
 
@@ -99,7 +103,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         },
       });
       config(w, { verify: { commands: ['test -f work.txt'] } });
-      const task = await leafTask(w);
+      const task = await leafTask(w, 'Add a greeting', '1. work.txt exists\n2. it is committed');
 
       const started =
         await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet:medium,haiku'} --budget ${'2'} --verifier ${'opus'}`;

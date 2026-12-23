@@ -5,7 +5,8 @@
 
 use captain_desktop::store::{
     Store,
-    model::{Ask, Data},
+    model::{Ask, Data, Node},
+    picks,
 };
 use captain_desktop::views::asks::held;
 use captain_desktop::views::trial::page::TrialPage;
@@ -118,6 +119,39 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
             window.find("trial-banner").label(),
             Some("☆ 建议选 #1 haiku")
         );
+    })
+    .unwrap();
+}
+
+/// The finished eval is itself an ask on the task, which must not take the way past it away.
+#[gpui_kit::test]
+fn a_task_that_waits_for_a_pick_can_start_without_one(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    cx.update(|cx| {
+        log.update(cx, |s, cx| {
+            let node = Node {
+                id: "t_1".into(),
+                display_state: "ready".into(),
+                ..Node::default()
+            };
+            let row = picks::Row {
+                id: "tr_1".into(),
+                task_id: "t_1".into(),
+                ..picks::Row::default()
+            };
+            let d = Data {
+                nodes: vec![node],
+                picks: vec![picks::ask(row)],
+                ..Data::default()
+            };
+            assert_eq!(d.asks().count(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("trial-none").visible());
     })
     .unwrap();
 }

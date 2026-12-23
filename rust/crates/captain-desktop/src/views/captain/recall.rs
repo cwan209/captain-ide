@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, Window, div};
 
+use super::attach;
 use super::chat::{Line, Sent};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -80,7 +81,13 @@ impl Recall {
                             "撤回这条，文字放回输入框。Captain 已经开始做的话会停下，做过的事不会撤销",
                             "Take this message back into the input box. If Captain has started on it, it stops; what it already did stays done"
                         ))
-                        .on_click(move |_, window, cx| on(text.clone(), window, cx)),
+                        .on_click(move |ev: &ClickEvent, window, cx| {
+                            // The second half of a double click: the message before this one has
+                            // the button by then, and Captain may be at work on it.
+                            if ev.click_count() == 1 {
+                                on(text.clone(), window, cx);
+                            }
+                        }),
                 )
                 .into_any_element(),
         )
@@ -89,12 +96,22 @@ impl Recall {
 
 /// Enough of a message to know it by.
 fn start_of(text: &str) -> String {
-    let line = text.lines().next().unwrap_or_default();
+    let (words, images) = attach::pictures(text);
+    let quoted = |l: &&str| l.is_empty() || l.starts_with('>');
+    let own = words.lines().map(str::trim).find(|l| !quoted(l));
+    let Some(line) = own else {
+        let only = if images.is_empty() {
+            t!("引用", "quote")
+        } else {
+            t!("图片", "image")
+        };
+        return only.to_owned();
+    };
     let start: String = line.chars().take(NAMED).collect();
-    if start.len() < text.len() {
-        format!("{start}…")
-    } else {
+    if words.ends_with(&start) {
         start
+    } else {
+        format!("{start}…")
     }
 }
 
@@ -128,5 +145,9 @@ mod tests {
             start_of("一二三四五六七八九十一二三"),
             "一二三四五六七八九十一二…"
         );
+        // By the person's own words, not by the quote above them or an image's path.
+        assert_eq!(start_of("> Captain: 开始吗？\n\n先别"), "先别");
+        assert_eq!(start_of("看图\n\n![image](/tmp/a.png)"), "看图");
+        assert_eq!(start_of("![image](/tmp/a.png)"), "图片");
     }
 }

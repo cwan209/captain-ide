@@ -22,11 +22,12 @@ export async function doneTrial(
   w: World,
   phase = 'approved',
   command = 'test -f work.txt',
+  acceptance = 'work.txt exists',
 ): Promise<{ task: Task; id: string }> {
   verifyWith(w, command);
   const { task } = await w.capJson<{
     task: Task;
-  }>`task new ${'Add a greeting'} --brief ${'write work.txt'} --acceptance ${'work.txt exists'} --size ${'M'} --phase ${phase}`;
+  }>`task new ${'Add a greeting'} --brief ${'write work.txt'} --acceptance ${acceptance} --size ${'M'} --phase ${phase}`;
   const started = await w.capJson<{
     trial: { id: string } | null;
   }>`trial start ${task.id} --variants ${'sonnet:medium,haiku:high'} --budget ${'2'} --verifier ${'opus'}`;

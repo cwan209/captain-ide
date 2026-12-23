@@ -16,6 +16,7 @@ use crate::domains::sources::WatchDomains;
 use crate::domains::system::{AgentLimits, System};
 use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
+use crate::server::home_lock::{self, Taken};
 use crate::server::socket::{Acquired, acquire_socket, still_owner};
 use crate::server::{ConnectionOptions, serve_connection};
 use crate::store::Store;
@@ -276,6 +277,8 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         .thread_name("captaind")
         .build()
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("tokio runtime: {e}")))?;
+    let mut home_lock = None;
+    let held = &mut home_lock;
     let end = runtime.block_on(async move {
         let rt = Runtime::new(config, Clock::system())?;
         let shutdown = rt.shutdown.clone();
@@ -285,6 +288,19 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
             shutdown.cancel();
             tracing::info!(signal, "shutting down");
         });
+        let start_failure = StartFailure(rt.config.home.join(StartFailure::NAME));
+        let taken = tokio::select! {
+            () = rt.shutdown.cancelled() => return Ok(End::Exit),
+            t = home_lock::take(&rt.config.home, &rt.config.socket_path, home_lock::PATIENCE) => {
+                t.inspect_err(|e| start_failure.write(e))?
+            }
+        };
+        let Taken::Ours(lock) = taken else {
+            tracing::info!("another daemon is running; exiting");
+            return Ok(End::Exit);
+        };
+        *held = Some(lock);
+        // A daemon from before the lock may still serve.
         let Some(bound) = Daemon::bind(&rt).await? else {
             tracing::info!("another daemon is running; exiting");
             return Ok::<_, CaptainError>(End::Exit);
@@ -292,7 +308,6 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         // The socket is ours: say which process serves it, so `capi daemon stop` can stop a
         // daemon that launchd does not manage (one run in the foreground).
         let pid_file = PidFile::write(&rt.config.home);
-        let start_failure = StartFailure(rt.config.home.join(StartFailure::NAME));
         let (daemon, store) = assemble(&rt).inspect_err(|e| start_failure.write(e))?;
         start_failure.clear();
         let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
@@ -320,6 +335,7 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         })
     })?;
     drop(runtime);
+    drop(home_lock);
     Ok(match end {
         End::Exit => 0,
         End::StartAgain => start_again(),

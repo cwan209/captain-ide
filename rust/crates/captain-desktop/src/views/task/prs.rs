@@ -320,7 +320,10 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, 
         unread_words(p, look)
     } else {
         let failing = p.source_state.as_deref().is_some_and(|s| s != "ok");
-        let why = p.source_error.as_ref().filter(|_| failing && rank < ENDED);
+        // Refreshing by hand does not change what the daemon says of its source: without this its
+        // old reason stayed ("no network" after the login expired) and the button seemed dead.
+        let why = look.failed.as_ref().or(p.source_error.as_ref());
+        let why = why.filter(|_| failing && rank < ENDED);
         let note = why.map(|e| (unread::explain(e), Tone::Caution));
         ((state.0.to_owned(), state.1), note)
     };
@@ -331,7 +334,8 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, 
         place: place(repo, &p.task_id, page, title),
         facts: open.map_or_else(Vec::new, |s| facts(s, yours)),
         doing: open.and_then(|_| doing(p, now_s)),
-        busy: (open.is_some() && p.doing.state == "working") || (unread && look.busy),
+        busy: (open.is_some() && p.doing.state == "working")
+            || ((unread || note.is_some()) && look.busy),
         act: Act::Open(p.url.clone()),
         refresh: p.key.is_some() && (unread || note.is_some()),
         note,

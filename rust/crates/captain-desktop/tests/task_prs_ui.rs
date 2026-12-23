@@ -178,6 +178,30 @@ fn a_look_reads_with_the_persons_own_source_and_says_what_stopped_it(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_pr_that_could_not_be_read_is_read_again_on_a_press(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1280.);
+    let mut failed = pr(7, "t_root", &Value::Null);
+    failed["sourceError"] = json!("gh: no network");
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    // Followed since the first look, by the desktop's own source alone.
+                    "source.list" => json!({"items": [{"name": "desktop-prs", "kind": "github-pr",
+                        "enabled": true, "config": {"mine": false, "prs": ["o/r#7"]}}]}),
+                    "task.prs" => json!({"items": [failed], "failed": []}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    let before = methods(&app, cx).len();
+    app.window(cx, |w, cx| w.click("pr-refresh-0", cx));
+    assert_eq!(methods(&app, cx)[before..], ["source.list", "source.poll"]);
+}
+
+#[gpui_kit::test]
 fn a_narrow_window_keeps_the_button_in_sight(cx: &mut TestAppContext) {
     let mut one = pr(7, "t_root", &state("OPEN"));
     one["title"] = json!("一个很长很长的标题".repeat(12));

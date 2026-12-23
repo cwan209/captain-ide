@@ -31,6 +31,7 @@ impl NeedsYou {
         let store = nav::store(cx);
         let cards = cx.new(|cx| Cards::new(None, cx));
         window.focus(&cards.read(cx).focus_handle(cx), cx);
+        cards.update(cx, |cards, cx| cards.turn(cx));
         let subs = vec![cx.observe(&store, |_, _, cx| cx.notify())];
         Self {
             store,

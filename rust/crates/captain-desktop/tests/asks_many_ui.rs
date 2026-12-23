@@ -25,6 +25,15 @@ fn many() -> Data {
     d
 }
 
+/// The app on Home with the person at the tray's cards: opened by itself, it leaves the keyboard to
+/// the chat.
+fn at_the_cards(cx: &mut TestAppContext, d: Data) -> support::TestApp {
+    let app = support::open(cx, d);
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app
+}
+
 /// All of card `i` is inside the box that scrolls.
 fn in_view(app: &support::TestApp, cx: &mut TestAppContext, page: &'static str, i: usize) -> bool {
     app.window(cx, |w, _| {
@@ -46,10 +55,30 @@ fn wheel(app: &support::TestApp, cx: &mut TestAppContext, page: &'static str, dy
     app.window(cx, |w, cx| w.dispatch_event(PlatformInput::Scroll(ev), cx));
 }
 
+/// Of two questions the closed one said only "Captain asks you" (exploratory 12/23).
+#[gpui_kit::test]
+fn a_closed_card_shows_its_question(cx: &mut TestAppContext) {
+    let mut d = many();
+    d.loose_asks.truncate(2);
+    d.loose_asks[1].body = "发布说明写中文还是英文？".into();
+    let app = at_the_cards(cx, d);
+    let gist = |cx: &mut TestAppContext, i: usize| {
+        app.window(cx, |w, _| {
+            w.try_find(format!("ask-a_{i}-gist"))
+                .and_then(|g| g.label().map(str::to_owned))
+        })
+    };
+    assert_eq!(gist(cx, 0), None);
+    assert_eq!(gist(cx, 1).as_deref(), Some("发布说明写中文还是英文？"));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    assert!(gist(cx, 0).is_some());
+    assert_eq!(gist(cx, 1), None);
+}
+
 /// `]` opened a card below the window and the next key answered it unseen (12/22).
 #[gpui_kit::test]
 fn a_number_answers_no_card_out_of_sight(cx: &mut TestAppContext) {
-    let app = support::open(cx, many());
+    let app = at_the_cards(cx, many());
     let page = "tray-cards";
     let press = |cx: &mut TestAppContext, key: &str| {
         app.window(cx, |w, cx| w.press(key, cx));
@@ -88,7 +117,7 @@ fn a_card_opened_while_the_app_is_slow_ends_in_view(cx: &mut TestAppContext) {
             .map(|i| format!("{i} {}", "很长的选项".repeat(6)))
             .collect();
     }
-    let app = support::open(cx, d);
+    let app = at_the_cards(cx, d);
     let page = "tray-cards";
     for i in 1..=15 {
         app.window(cx, |w, cx| w.press("]", cx));
@@ -159,7 +188,7 @@ fn the_tray_shows_the_words_when_no_card_is_left(cx: &mut TestAppContext) {
 /// In a small window, whatever happens around the open card (Mac mini 12/23, 900×700).
 #[gpui_kit::test]
 fn the_open_card_stays_in_view_until_the_person_scrolls(cx: &mut TestAppContext) {
-    let app = support::open(cx, many());
+    let app = at_the_cards(cx, many());
     let page = "tray-cards";
     for _ in 0..12 {
         app.window(cx, |w, cx| w.press("]", cx));
@@ -196,7 +225,7 @@ fn a_card_taller_than_the_window_shows_from_its_top(cx: &mut TestAppContext) {
     d.loose_asks[1].options = (0..4)
         .map(|i| format!("{i} {}", "很长".repeat(200)))
         .collect();
-    let app = support::open(cx, d);
+    let app = at_the_cards(cx, d);
     app.window(cx, |w, cx| w.press("]", cx));
     support::wait(cx, 400);
     app.window(cx, |w, _| {
@@ -212,7 +241,7 @@ fn a_card_taller_than_the_window_shows_from_its_top(cx: &mut TestAppContext) {
 fn the_box_of_a_card_taller_than_the_window_shows(cx: &mut TestAppContext) {
     let mut d = many();
     d.loose_asks[1].body = "很长的说明".repeat(300);
-    let app = support::open(cx, d);
+    let app = at_the_cards(cx, d);
     app.window(cx, |w, cx| w.press("]", cx));
     support::wait(cx, 600);
     app.window(cx, |w, cx| w.press("2", cx));

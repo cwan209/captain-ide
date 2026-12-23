@@ -86,6 +86,8 @@ pub struct CaptainPanel {
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
+    /// When a new task's words last came from its page.
+    said_at: Option<Instant>,
     /// Since when Captain has been working, as far as this panel saw it.
     busy_since: Option<Instant>,
     /// The last thing Captain did in the turn it is in.
@@ -110,6 +112,9 @@ pub struct CaptainPanel {
 /// How long a sent message shows Captain thinking before Captain reports working: a Captain that never reports
 /// (no OSC 7501) must not think forever, and a new one takes a few seconds to start.
 const SENT_GRACE: Duration = Duration::from_secs(15);
+
+/// How long ⌘↵ sends nothing after a new task was handed over with it.
+const SETTLE: Duration = Duration::from_millis(1000);
 
 /// Captain's live run, if it has one.
 #[must_use]
@@ -158,7 +163,12 @@ impl CaptainPanel {
                 cx.notify();
             }),
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { shift: false, .. } = ev {
+                if let InputEvent::PressEnter {
+                    shift: false,
+                    secondary,
+                } = ev
+                    && !(*secondary && this.just_said())
+                {
                     this.send(window, cx);
                 }
             }),
@@ -205,6 +215,7 @@ impl CaptainPanel {
             pending: Vec::new(),
             notice: None,
             sent_at: None,
+            said_at: None,
             busy_since: None,
             step: None,
             run: None,
@@ -225,13 +236,19 @@ impl CaptainPanel {
         this
     }
 
+    /// ⌘↵ pressed twice on the new-task page: the second one is not for the draft that waits here.
+    fn just_said(&self) -> bool {
+        self.said_at.is_some_and(|at| at.elapsed() < SETTLE)
+    }
+
     fn take_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match mode::take(cx) {
             Some(Switch::Toggle) => self.show(!self.terminal, window, cx),
             Some(Switch::Terminal) => self.show(true, window, cx),
             Some(Switch::Say(text)) => {
+                self.said_at = Some(Instant::now());
                 self.show(false, window, cx);
-                self.send_text(text, window, cx);
+                self.send_text(&text, window, cx);
                 self.list.to_end(cx);
             }
             None => {}

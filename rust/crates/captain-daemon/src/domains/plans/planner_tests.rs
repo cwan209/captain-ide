@@ -168,3 +168,66 @@ async fn a_plan_its_leader_kept_whole_is_sent_back_to_it() {
     let heard = sent_to(&h, &run).join("\n");
     assert!(heard.contains("say which file"), "{heard}");
 }
+
+/// Exploratory test 12/23: with the leader gone, the root the person created was the only draft, so
+/// the plan passed for the person's own and their note went to nobody.
+#[tokio::test]
+async fn a_note_on_a_plan_whose_leader_is_gone_goes_to_captain() {
+    let h = Harness::new(true).await;
+    let root = h
+        .ok(
+            "task.create",
+            json!({"title": "Typo", "brief": "b", "acceptance": "a", "phase": "draft"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let l = h.agent(RunRole::Leader, Some(&root));
+    let run = l.run.as_ref().unwrap().id.clone();
+    let review = as_leader(&h, &l, "plan.submit", json!({"id": root})).await["ask"].clone();
+    let end = serde_json::from_value(json!({"id": run, "to": "exited", "confidence": "certain"}))
+        .unwrap();
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &end))
+        .unwrap();
+    h.ok(
+        "ask.answer",
+        json!({"id": review["id"], "text": "say which file"}),
+    )
+    .await;
+    settle().await;
+    let heard = to_captain(&h).join("\n");
+    assert!(heard.contains("say which file"), "{heard}");
+}
+
+/// The send-back lists the open comments, so one still waiting to go out is not sent again.
+#[tokio::test]
+async fn a_comment_written_just_before_a_send_back_reaches_the_leader_once() {
+    let h = Harness::new(true).await;
+    let root = h
+        .ok(
+            "task.create",
+            json!({"title": "Typo", "brief": "b", "acceptance": "a", "phase": "draft"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let l = h.agent(RunRole::Leader, Some(&root));
+    let run = l.run.as_ref().unwrap().id.clone();
+    let review = as_leader(&h, &l, "plan.submit", json!({"id": root})).await["ask"].clone();
+    h.ok(
+        "comment.add",
+        json!({"taskId": root, "field": "node", "body": "make it smaller"}),
+    )
+    .await;
+    settle().await;
+    h.ok("ask.answer", json!({"id": review["id"], "text": "revise"}))
+        .await;
+    settle().await;
+    h.domains.comments.flush().await;
+    settle().await;
+    let heard = sent_to(&h, &run).join("\n");
+    assert_eq!(heard.matches("make it smaller").count(), 1, "{heard}");
+}

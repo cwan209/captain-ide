@@ -500,6 +500,7 @@ impl Worktrees {
         if let Some(r) = &rec
             && r.removed_at.is_none()
             && !self.unfinished(Path::new(&r.path))
+            && gone::still_there(Path::new(&r.repo), Path::new(&r.path))?
             && self.is_worktree(Path::new(&r.path)).await
         {
             return Ok(EnsuredWorktree {
@@ -605,6 +606,9 @@ fn clear_stale_dir(path: &Path) -> Result<(), CaptainError> {
             .map_err(|e| internal(format!("rmdir {}: {e}", path.display())))?;
         return Ok(());
     }
+    if gone::remove_hollow(path)? {
+        return Ok(());
+    }
     Err(CaptainError::new(
         ErrorCode::Conflict,
         format!(
@@ -638,6 +642,7 @@ mod artifacts;
 mod aside;
 mod cleanup;
 mod exclude;
+mod gone;
 mod language;
 mod left_out;
 mod made_here;

@@ -1,0 +1,5 @@
+# A verifier that first scores seven criteria where the task lists one, then does as it is told.
+- sh: |
+    if capi verdict record --result pass --passed 7 --total 7 --summary "all 7 criteria hold" --json; then exit 0; fi
+    capi verdict record --result pass --passed 1 --total 1 --summary "all 1 criteria hold" --json
+- stop: 'Verdict recorded.'

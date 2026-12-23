@@ -54,6 +54,8 @@ pub struct Tray {
     /// Copies on their way.
     saving: usize,
     notice: Option<String>,
+    /// The notice says to wait for a copy, so it goes when the last one is there.
+    waits: bool,
 }
 
 impl Tray {
@@ -71,6 +73,7 @@ impl Tray {
             items: Vec::new(),
             saving: 0,
             notice: None,
+            waits: false,
         }
     }
 
@@ -80,6 +83,7 @@ impl Tray {
 
     fn add(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
         self.notice = None;
+        self.waits = false;
         for source in sources {
             self.saving += 1;
             let dir = self.dir.clone();
@@ -90,7 +94,13 @@ impl Tray {
                     this.saving -= 1;
                     match saved {
                         Ok(image) => this.items.push(Item::new(image, true)),
-                        Err(e) => this.notice = Some(e),
+                        Err(e) => {
+                            this.notice = Some(e);
+                            this.waits = false;
+                        }
+                    }
+                    if this.saving == 0 && std::mem::take(&mut this.waits) {
+                        this.notice = None;
                     }
                     cx.notify();
                 });
@@ -141,6 +151,7 @@ impl Tray {
     /// The message to send with `text`, emptying the tray; `None` while a copy is on its way.
     pub fn take(&mut self, text: &str, cx: &mut Context<Self>) -> Option<String> {
         if self.saving > 0 {
+            self.waits = true;
             self.notice = Some(
                 t!(
                     "图片还没加好，稍等再发",
@@ -170,6 +181,19 @@ impl Tray {
         let back = images.into_iter().map(|image| Item::new(image, false));
         self.items.splice(0..0, back);
         cx.notify();
+        text
+    }
+
+    /// A draft's words, as [`Self::message`] wrote it down. Its images return here, unless the
+    /// tray still has them.
+    pub fn reopen(&mut self, draft: &str, cx: &mut Context<Self>) -> String {
+        let (text, images) = attach::split(draft, &self.dir);
+        if images.is_empty() {
+            return draft.to_owned();
+        }
+        if self.items.is_empty() {
+            return self.put_back(draft, cx);
+        }
         text
     }
 
