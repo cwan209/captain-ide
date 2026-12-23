@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use captain_core::domains::tasks::TaskNodes;
 use captain_core::domains::trials::{TrialFull, TrialListParams};
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, Core, ReadEventsParams, Run, RunRole, RunState,
@@ -74,7 +75,7 @@ pub(super) struct Outside<'a> {
 struct Look<'a> {
     c: &'a Core,
     out: &'a Outside<'a>,
-    nodes: HashMap<String, TaskNode>,
+    nodes: TaskNodes,
     kids: HashMap<String, Vec<String>>,
     runs: HashMap<String, Vec<Run>>,
     /// Open cards the person sees, without the watchdog's own.

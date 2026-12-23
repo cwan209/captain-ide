@@ -73,6 +73,7 @@ type NewCmdId = Box<dyn FnMut() -> String + Send>;
 /// The only door into the database (§4.3). Send, not Sync: the daemon keeps it behind a lock.
 pub struct Core {
     conn: Connection,
+    nodes: domains::tasks::NodesCache,
     new_id: NewId,
     new_cmd_id: NewCmdId,
 }
@@ -89,6 +90,7 @@ impl Core {
     fn with_conn(conn: Connection) -> Self {
         Self {
             conn,
+            nodes: domains::tasks::NodesCache::default(),
             new_id: Box::new(|kind| Id::new(kind).to_string()),
             new_cmd_id: Box::new(uuid_v4_like),
         }

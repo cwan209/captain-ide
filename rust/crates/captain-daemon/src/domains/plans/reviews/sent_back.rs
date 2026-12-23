@@ -79,7 +79,7 @@ impl PlanReviews {
             else {
                 return Ok(None);
             };
-            let Some(root) = c.task_nodes()?.remove(task_id) else {
+            let Some(root) = c.task_nodes()?.get(task_id).cloned() else {
                 return Ok(None);
             };
             // The card decides, not who drafted what is there now: with its leader gone, a plan
