@@ -255,10 +255,8 @@ mod tests {
                 "sources/github_pr.rs",
                 &["\"PR {at}: {summary}\"", "\"new {} by @{}\""],
             ),
-            (
-                "subscriptions/service.rs",
-                &[NOT_TRUSTED, NO_SIGN, STORM, REPORTED],
-            ),
+            ("subscriptions/service.rs", &[NOT_TRUSTED, STORM, REPORTED]),
+            ("subscriptions/service/escalate.rs", &[NO_SIGN]),
             ("git/ship/outgrown.rs", &[NEEDS_YOU, TRIED, ANSWERED]),
         ]);
     }

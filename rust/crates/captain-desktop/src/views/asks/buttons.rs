@@ -238,15 +238,7 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             .collect(),
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     };
-    let work = [
-        Next::Start { leader: false },
-        Next::Start { leader: true },
-        Next::Verify,
-        Next::Deliver,
-        Next::Offer,
-        Next::OpenTask,
-    ];
-    if work.contains(&said.next) && captain_hears(a) {
+    if captain_hears(a, said.next) {
         let tell = button(
             t!("告诉 Captain…", "Tell Captain…"),
             Act::Text(TextKind::Answer),
@@ -256,10 +248,14 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
     out
 }
 
-/// Words typed on such a card go to Captain: no agent is behind it (the daemon's
+/// Words typed on a card about stuck work go to Captain when no agent is behind it (the daemon's
 /// `heard_by_nobody`).
-fn captain_hears(a: &Ask) -> bool {
-    a.run_id.is_none() && matches!(a.kind.as_str(), "event" | "stuck")
+fn captain_hears(a: &Ask, next: Next) -> bool {
+    let work = matches!(
+        next,
+        Next::Start { .. } | Next::Verify | Next::Deliver | Next::Offer | Next::OpenTask
+    );
+    work && a.run_id.is_none() && matches!(a.kind.as_str(), "event" | "stuck")
 }
 
 /// Captain waits for this card to be closed.
