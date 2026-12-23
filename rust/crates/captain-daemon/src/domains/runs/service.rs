@@ -35,6 +35,7 @@ mod lifecycle;
 mod limit;
 mod network;
 mod never_started;
+mod own_process;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
@@ -286,6 +287,8 @@ struct State {
     unread: HashMap<String, Vec<unread::Sent>>,
     /// Per run, the message typed last; held while one is typed (`unread.rs`).
     typing: HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>,
+    /// Per run, its own Claude process, as its hooks name it (`own_process.rs`).
+    claude_pids: HashMap<String, i32>,
     /// Runs whose process ended with this daemon: the next one resumes them.
     left_for_next: HashSet<String>,
     /// Runs whose terminal cannot take the person's words now: they wait in `queued` (`drafts.rs`).

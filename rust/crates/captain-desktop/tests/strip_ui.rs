@@ -90,3 +90,25 @@ fn a_failure_is_beside_the_tray_not_on_it(cx: &mut TestAppContext) {
         assert!(said.left() >= gpui_kit::px(0.));
     });
 }
+
+/// It covered the image button of Captain's box, cut off after three lines, until closed by hand
+/// (real Claude, 12/23).
+#[gpui_kit::test]
+fn a_failure_is_whole_off_captains_box_and_goes_by_itself(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let bounds = |cx: &mut TestAppContext| app.window(cx, |w, _| w.find("strip-words").bounds());
+    cx.update(|cx| strip::failed("没送出：没连上", cx));
+    let short = bounds(cx).size.height;
+    cx.update(|cx| strip::failed("批准没成功：这个计划还缺完成条件。".repeat(8), cx));
+    wait(cx, 300);
+    let said = bounds(cx);
+    assert!(said.size.height > short * 2., "{said:?}");
+    let image = app.window(cx, |w, _| w.find("captain-image").bounds());
+    assert!(said.bottom() <= image.top(), "{said:?} {image:?}");
+    // Behind other windows nobody has read it.
+    wait(cx, 60_000);
+    assert!(label(&app, cx, "strip-words").is_some());
+    app.window(cx, |w, _| w.activate_window());
+    wait(cx, 32_000);
+    assert!(label(&app, cx, "strip-words").is_none());
+}

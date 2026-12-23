@@ -286,6 +286,27 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
+/// 时长 can count the idle time too, when there was any.
+fn idle_toggle(r: &Report, mode: Mode, tab: &Entity<ReportTab>) -> Option<AnyElement> {
+    let idle = r.root().map_or(0, |t| t.subtree.idle_ms);
+    if mode.view != View::Time || idle == 0 {
+        return None;
+    }
+    let tab = tab.clone();
+    let toggle = Checkbox::new("report-with-idle")
+        .label(tf!(
+            "把空闲也算进来（{}）",
+            "Count idle time too ({})",
+            dur(idle)
+        ))
+        .checked(mode.idle)
+        .on_click(move |on: &bool, _, cx| {
+            let idle = *on;
+            tab.update(cx, |t, cx| t.show(Mode { idle, ..t.mode }, cx));
+        });
+    Some(toggle.into_any_element())
+}
+
 impl ReportTab {
     /// What a live run is doing; else the state of the row's task, and nothing for a run that is
     /// over while its task goes on.
@@ -303,6 +324,12 @@ impl ReportTab {
         };
         let id = gpui_kit::SharedString::from(format!("report-mark-{}", run.run_id));
         Some(StatusMark::new(id, status))
+    }
+
+    /// Which version of an eval a row's run is; the report itself does not say.
+    fn variant(&self, r: &Report, item: &Item, cx: &App) -> Option<u32> {
+        let id = &r.runs.get(item.run?)?.run_id;
+        self.store.read(cx).data().runs.get(id)?.variant
     }
 
     fn list(&mut self, shown: &Shown, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -343,6 +370,7 @@ impl ReportTab {
                 open: key.is_some_and(|k| self.open.is_open(k)),
                 dim: self.hot.is_some_and(|h| h != i),
                 mark: self.mark(r, item, cx),
+                variant: self.variant(r, item, cx),
                 report: r,
                 list: l,
                 slide,
@@ -354,22 +382,7 @@ impl ReportTab {
             );
         }
         let cash = mode.view == View::Cost;
-        let idle = r.root().map_or(0, |t| t.subtree.idle_ms);
-        let toggle = (mode.view == View::Time && idle > 0).then(|| {
-            let tab = tab.clone();
-            Checkbox::new("report-with-idle")
-                .label(tf!(
-                    "把空闲也算进来（{}）",
-                    "Count idle time too ({})",
-                    dur(idle)
-                ))
-                .checked(mode.idle)
-                .on_click(move |on: &bool, _, cx| {
-                    let idle = *on;
-                    tab.update(cx, |t, cx| t.show(Mode { idle, ..t.mode }, cx));
-                })
-                .into_any_element()
-        });
+        let toggle = idle_toggle(r, mode, &tab);
         let title = if cash {
             t!("钱花在哪", "Where the money went")
         } else {

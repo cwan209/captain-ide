@@ -368,6 +368,14 @@ impl Ask {
     pub fn is_for(&self, reason: captain_protocol::AskReason) -> bool {
         self.reason.as_deref() == Some(reason.as_str())
     }
+
+    /// [`Ask::is_for`], and also true of a card from before cards had a reason that starts with
+    /// `old_lead`: those stay open across an upgrade.
+    #[must_use]
+    pub fn is_card(&self, reason: captain_protocol::AskReason, old_lead: &str) -> bool {
+        self.is_for(reason)
+            || (self.reason.is_none() && self.author == "system" && self.body.starts_with(old_lead))
+    }
 }
 
 /// One tree's open asks (`ask.trees`).

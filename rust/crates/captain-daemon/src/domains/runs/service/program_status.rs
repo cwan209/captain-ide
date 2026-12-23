@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use captain_core::{AgentStatus, AgentStatusKind, AskKind, Run, RunState, UpdateRunParams};
 use captain_mux::status::{ProgramStatus, StatusKind, StatusState};
+use captain_protocol::AskReason;
 
 use super::{ANSWER_IN_TERMINAL, Runs};
 
@@ -97,7 +98,13 @@ impl Runs {
         let said = msg.map_or_else(String::new, |m| format!(" It says: \"{m}\""));
         let body = format!("{BLOCKED_IN_TERMINAL}, {what}.{said} {ANSWER_IN_TERMINAL}");
         tracing::info!(run_id = %run.id, "agent blocked with no ask: asking the person");
-        self.ask(&run.id, run.task_id.clone(), ask_kind, body, None);
+        self.card(
+            run,
+            ask_kind,
+            AskReason::BlockedInTerminal,
+            body,
+            Vec::new(),
+        );
     }
 
     pub(super) fn close_blocked_asks(&self, run_id: &str) {
@@ -106,7 +113,7 @@ impl Runs {
             .query(|c| c.ask_open_of_run(run_id))
             .unwrap_or_default();
         for a in open {
-            if a.body.starts_with(BLOCKED_IN_TERMINAL) {
+            if a.is_card(AskReason::BlockedInTerminal, BLOCKED_IN_TERMINAL) {
                 self.dismiss(&a.id, "The agent moved on.");
             }
         }

@@ -1,4 +1,4 @@
-//! Words written for a card that was answered elsewhere meanwhile. The card goes and took them with
+//! Words written for a card that was answered elsewhere meanwhile, or with one of its buttons. The card goes and took them with
 //! it without a word (exploratory test 12/22, U3): they stay in its place, to be copied or closed.
 
 use gpui_kit::component::input::TextareaState;
@@ -34,12 +34,22 @@ impl Cards {
         let mut lefts: Vec<_> = self
             .lefts(cx)
             .into_iter()
-            .map(|t| (t.at, t.ask_id.clone(), t.title.clone(), t.state.clone()))
+            .map(|t| {
+                (
+                    t.at,
+                    t.ask_id.clone(),
+                    t.title.clone(),
+                    t.state.clone(),
+                    t.chose,
+                )
+            })
             .collect();
         lefts.sort_by_key(|(at, ..)| *at);
         lefts
             .into_iter()
-            .map(|(at, id, title, state)| (at, Self::left_element(&id, title, &state, cx)))
+            .map(|(at, id, title, state, chose)| {
+                (at, Self::left_element(&id, title, &state, chose, cx))
+            })
             .collect()
     }
 
@@ -47,13 +57,21 @@ impl Cards {
         id: &str,
         title: String,
         state: &Entity<TextareaState>,
+        chose: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (words, closed) = (state.clone(), id.to_owned());
-        let why = t!(
-            "你写的时候，这张卡片已经在别处处理了。这段话没有发出去：",
-            "This card was answered elsewhere while you were writing. Your words were not sent:"
-        );
+        let why = if chose {
+            t!(
+                "你的选择已经送出，写的这段话没有发出去：",
+                "Your choice was sent; the words you wrote were not:"
+            )
+        } else {
+            t!(
+                "你写的时候，这张卡片已经在别处处理了。这段话没有发出去：",
+                "This card was answered elsewhere while you were writing. Your words were not sent:"
+            )
+        };
         v_flex()
             .id(SharedString::from(format!("ask-{id}-left")))
             .test_support()

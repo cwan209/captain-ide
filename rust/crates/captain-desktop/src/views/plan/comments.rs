@@ -9,7 +9,9 @@ use captain_client::CallOptions;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{
+    AnyElement, Context, Entity, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px,
+};
 
 use super::actions::{Action, comment, comment_node, reply, send_back, toggle_resolved};
 use super::anchor::quote_at;
@@ -185,7 +187,8 @@ impl PlanPage {
                     return;
                 }
                 self.close_pop(window, cx);
-                self.notice.take_if(|(_, bad)| *bad);
+                // Whatever it says is about something else.
+                self.notice = None;
                 // One box serves both: its placeholder still said to select text and comment
                 // while the person was sending the plan back (Mac mini 12/21).
                 let placeholder = match &d {
@@ -254,6 +257,12 @@ impl PlanPage {
         };
         v_flex()
             .gap_2()
+            .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    p.drop_draft(window, cx);
+                }
+            }))
             .child(div().text_xs().text_color(muted).child(hint))
             .child(
                 div()
@@ -270,20 +279,21 @@ impl PlanPage {
                     )
                     .children(
                         matches!(self.drafting, Draft::SendBack(_) | Draft::Node(_)).then(|| {
-                            parts::secondary("plan-cancel", t!("取消", "Cancel"), cx).on_click(
-                                cx.listener(|p, _, window, cx| {
-                                    p.drafting = Draft::Comment;
-                                    // Dropped, as the popover's 取消 does: words left in a box that is
-                                    // gone would hold back ⌘↵ with nothing to see.
-                                    p.draft.update(cx, |s, cx| s.set_value("", window, cx));
-                                    window.focus(&p.focus, cx);
-                                    cx.notify();
-                                }),
-                            )
+                            parts::secondary("plan-cancel", t!("取消", "Cancel"), cx)
+                                .on_click(cx.listener(|p, _, window, cx| p.drop_draft(window, cx)))
                         }),
                     ),
             )
             .children(self.notice_line(cx))
+    }
+
+    /// Closes the box, as 取消 and Esc do in the popover. Its words go too: left in a box that is gone
+    /// they would hold back ⌘↵ with nothing to see.
+    fn drop_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drafting = Draft::Comment;
+        self.draft.update(cx, |s, cx| s.set_value("", window, cx));
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// The last notice, in whichever box is open, else at the top of the column.
@@ -317,9 +327,7 @@ impl PlanPage {
     /// Something to act on in the comment column. An empty or a settled one took half of a narrow
     /// window from the plan (Mac mini 12/22, 900 px).
     fn has_talk(&self) -> bool {
-        self.talk.iter().any(|c| !c.resolved)
-            || self.notice.is_some()
-            || !matches!(self.drafting, Draft::Comment)
+        self.talk.iter().any(|c| !c.resolved) || !matches!(self.drafting, Draft::Comment)
     }
 
     /// The box and the notice as they show outside the popover and the bar: (box, notice).
@@ -353,7 +361,7 @@ impl PlanPage {
     /// no room for the column (P9, 12/22: at 900 px it cut the table's columns off).
     pub(super) fn strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.has_talk().then(|| {
-            let (boxed, loose) = self.loose_parts();
+            let (boxed, _) = self.loose_parts();
             v_flex()
                 .id("plan-strip")
                 .test_support()
@@ -366,9 +374,34 @@ impl PlanPage {
                 .border_color(Tone::Border.hsla(cx))
                 .child(self.count(cx))
                 .children(boxed.then(|| self.composer(cx)))
-                .children(loose.then(|| self.notice_line(cx)).flatten())
                 .into_any_element()
         })
+    }
+
+    /// The notice over the plan's corner where there is no column for it. In the strip it pushed
+    /// the whole table down after every edit and let it jump back when it faded, so the next click
+    /// or drag met another row (12/23).
+    pub(super) fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (_, loose) = self.loose_parts();
+        let line = loose.then(|| self.notice_line(cx)).flatten()?;
+        Some(
+            div()
+                .id("plan-toast")
+                .absolute()
+                .top_2()
+                .right_5()
+                .max_w(px(480.))
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(Tone::Border.hsla(cx))
+                .bg(Tone::Surface.hsla(cx))
+                .shadow_lg()
+                .occlude()
+                .child(line)
+                .into_any_element(),
+        )
     }
 
     /// The comments that belong under a row, as cards.

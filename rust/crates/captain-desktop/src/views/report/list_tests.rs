@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
 use super::costs::Part;
-use super::list::{Bar, Item, List, Mode, Place, View, What, build, legend};
-use super::model::{Kind, Report};
+use super::list::{Bar, Item, List, Mode, Place, View, What, build, legend, part_of};
+use super::model::{Kind, Report, Run};
 
 pub(super) const LINE: Mode = Mode {
     view: View::Line,
@@ -244,4 +244,19 @@ fn a_short_command_shows_on_the_turn_it_ran_in() {
     let run = &l.items[1];
     let i = run.hit(LINE, 0.45, 1000.0).unwrap();
     assert_eq!(run.bars[i].what, What::Stretch(Some(Kind::Tool), 1));
+}
+
+/// An eval's runs all stood there as 「执行」 or 「验收」 of one task (12/23).
+#[test]
+fn an_evals_runs_say_whose_they_are() {
+    let mut run = Run {
+        role: "worker".into(),
+        model: "opus".into(),
+        ..Run::default()
+    };
+    assert_eq!(part_of(&run, None), "执行");
+    assert_eq!(part_of(&run, Some(1)), "评测 #1 opus 执行");
+    // A verifier's own model is not the version's.
+    run.role = "verifier".into();
+    assert_eq!(part_of(&run, Some(1)), "评测 #1 验收");
 }

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
 use super::stalled::{Outside, Still, Why, still};
@@ -26,7 +26,7 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-/// How the card starts: how the daemon finds its own again, and what the desktop app reads.
+/// How the card starts: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LEAD: &str = "Nothing is moving \"";
 /// Passes a task must stand still through.
 const PASSES: u32 = 4;
@@ -36,7 +36,7 @@ const SLOW_PASSES: u32 = 5 * PASSES;
 const MAX_OTHERS: usize = 5;
 
 pub(super) fn is_ours(a: &Ask) -> bool {
-    a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
+    a.is_card(AskReason::Stalled, LEAD)
 }
 
 impl Why {
@@ -277,6 +277,7 @@ impl Watchdog {
             task_id: Some(s.task.clone()),
             run_id: s.why.run(),
             kind: Some(AskKind::Stuck),
+            reason: Some(AskReason::Stalled),
             route_to: Some("user".into()),
             ..CreateAskParams::default()
         };
