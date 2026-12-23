@@ -15,6 +15,7 @@ pub mod output;
 pub mod report;
 pub mod result;
 pub mod text;
+pub mod tree;
 pub mod upkeep;
 pub mod version;
 pub mod wiki;
