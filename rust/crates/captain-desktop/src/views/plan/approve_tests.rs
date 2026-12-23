@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 
 use super::page::PlanPage;
-use super::page_tests::{calls, open, plan};
+use super::page_tests::{calls, hold_ends, open, plan};
 use super::popover::Pop;
 use crate::store::Store;
 use crate::store::model::{Ask, Data, Node};
@@ -104,6 +104,7 @@ fn cmd_enter_sends_the_request_for_changes(cx: &mut TestAppContext) {
     p.window(cx, |w, cx| w.click("plan-send-back", cx));
     p.window(cx, |w, cx| w.input("先别做，换成 pytest", cx));
     p.press(cx, SEND);
+    hold_ends(cx);
     let answer = calls(cx, &p.store, "ask.answer");
     assert_eq!(answer.len(), 1);
     assert_eq!(answer[0].params["text"], "先别做，换成 pytest");
@@ -151,6 +152,7 @@ fn cmd_enter_while_composing_neither_sends_nor_approves(cx: &mut TestAppContext)
     assert!(calls(cx, &p.store, "ask.answer").is_empty());
     p.window(cx, |w, cx| commit(&draft, "先别做", w, cx));
     p.press(cx, SEND);
+    hold_ends(cx);
     let answer = calls(cx, &p.store, "ask.answer");
     assert_eq!(answer.len(), 1);
     assert_eq!(answer[0].params["text"], "先别做");
@@ -250,7 +252,7 @@ fn cmd_enter_in_a_questions_answer_only_answers(cx: &mut TestAppContext) {
     cx.update(|cx| p.store.update(cx, |s, cx| s.set_data(data, cx)));
     cx.run_until_parked();
     cx.update(|cx| p.view.update(cx, |p, cx| p.show(plan(), cx)));
-    p.window(cx, |w, cx| w.click("ask-a_0002-0", cx));
+    p.window(cx, |w, cx| w.click("ask-a_0002-input", cx));
     p.window(cx, |w, cx| w.input("四个", cx));
     p.leave_box(cx);
     p.press(cx, SEND);
@@ -258,6 +260,7 @@ fn cmd_enter_in_a_questions_answer_only_answers(cx: &mut TestAppContext) {
     assert!(p.notice(cx).contains("回答还没发出"), "{}", p.notice(cx));
     p.window(cx, |w, cx| w.click("ask-a_0002-input", cx));
     p.press(cx, SEND);
+    hold_ends(cx);
     let answer = calls(cx, &p.store, "ask.answer");
     assert_eq!(answer.len(), 1);
     assert_eq!(answer[0].params["text"], "四个");

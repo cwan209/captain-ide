@@ -40,14 +40,11 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::Home);
     app.window(cx, |w, cx| w.press(KEYS[1], cx));
     assert_eq!(app.route(cx), tree);
+    // The cards come to the page, not the other way round.
+    app.window(cx, |w, _| assert!(w.try_find("tray").is_none()));
     app.window(cx, |w, cx| w.click("needs-you", cx));
-    assert_eq!(app.route(cx), Route::NeedsYou);
-    // Only the cards there: no task table, no Captain.
-    app.window(cx, |w, _| {
-        assert!(w.try_find("ask-a_1").is_some());
-        assert!(w.try_find("home-needs-you").is_none());
-        assert!(w.try_find("captain-title").is_none());
-    });
+    assert_eq!(app.route(cx), tree);
+    app.window(cx, |w, _| assert!(w.try_find("tray").is_some()));
     // No asks: no red counter. Disconnected: the reason shows, in grey.
     let mut d = support::sample();
     d.loose_asks.clear();
@@ -55,7 +52,7 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     d.error = Some("captaind is not running".into());
     app.set_data(cx, d);
     app.window(cx, |w, _| {
-        assert!(w.try_find("needs-you").is_none());
+        assert_eq!(w.find("needs-you").label(), Some("没有等你的事"));
         assert_eq!(
             w.find("connection").label(),
             Some("未连接：Captain 后台没在运行")
@@ -238,7 +235,10 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     let answer = |cx: &mut TestAppContext| {
         app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
         app.window(cx, |w, cx| w.press("enter", cx));
+        support::wait(cx, 3100);
         let last = app.calls(cx).pop().expect("sent");
+        // The daemon never closes this ask, so its card comes back.
+        support::wait(cx, 5100);
         last.params["message"].as_str().unwrap_or("").to_owned()
     };
     assert_eq!(answer(cx), "别动生产库");
@@ -297,6 +297,7 @@ fn a_double_click_on_a_button_of_the_bar_does_not_zoom_the_window(cx: &mut TestA
     app.window(cx, |w, cx| w.double_click("home", cx));
     assert_eq!(app.route(cx), Route::Home);
     app.window(cx, |w, cx| w.double_click("report-problem", cx));
+    app.window(cx, |w, cx| w.double_click("needs-you", cx));
 }
 
 /// At a larger text size the title bar holds its buttons: they hung out below it.

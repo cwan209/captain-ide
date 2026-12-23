@@ -1,5 +1,5 @@
 //! A card's text: what it says, a failed check's criteria one a line, and what is folded until
-//! clicked. Never folds a permission: the command it allows must be in sight.
+//! clicked. A permission's command is always in sight, a long one cut short (`super::quiet`).
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -10,6 +10,7 @@ use super::texts::Texts;
 use super::verdict::{self, Check};
 use super::view::Cards;
 use crate::t;
+use crate::ui::mono;
 use crate::ui::tone::Tone;
 
 /// The most a card's unfolded evidence takes before it scrolls.
@@ -40,10 +41,11 @@ pub fn body(
         .iter()
         .map(String::as_str)
         .chain(c.checks.iter().map(|k| k.text.as_str()))
+        .chain(Some(c.command.as_str()).filter(|s| !s.is_empty()))
         .collect();
     let label = SharedString::from(said.join("\n"));
-    // What a permission allows shows exactly as it runs.
-    let raw = matches!(c.kind, Kind::Permission | Kind::TerminalPermission);
+    // What a permission allows is never read as Markdown.
+    let raw = is_raw(c);
     let drawn: Vec<AnyElement> = lines
         .into_iter()
         .enumerate()
@@ -78,11 +80,34 @@ pub fn body(
         .children(lines.next())
         .children(checks)
         .children(lines)
+        .when(!c.command.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .font_family(mono(cx))
+                    .text_color(Tone::Muted.hsla(cx))
+                    .whitespace_normal()
+                    .child(c.command.clone()),
+            )
+        })
+        .when(c.outside, |d| {
+            let text = t!(
+                "⚠ 能改到任务文件夹以外的东西",
+                "⚠ Can change things outside the task's folder"
+            );
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(Tone::Caution.hsla(cx))
+                    .child(text),
+            )
+        })
         .when(folds, |d| {
-            let text = match (open, verdict) {
+            let text = match (open, c.kind) {
                 (true, _) => t!("收起 ▴", "Show less ▴"),
-                (false, true) => t!("看证据 ▾", "Show evidence ▾"),
-                (false, false) => t!("展开 ▾", "Show more ▾"),
+                (false, Kind::VerifyFail) => t!("看证据 ▾", "Show evidence ▾"),
+                (false, _) if raw => t!("看完整内容 ▾", "Show all of it ▾"),
+                (false, _) => t!("展开 ▾", "Show more ▾"),
             };
             d.child(
                 h_flex().child(
@@ -102,6 +127,10 @@ pub fn body(
         .into_any_element()
 }
 
+fn is_raw(c: &Card) -> bool {
+    matches!(c.kind, Kind::Permission | Kind::TerminalPermission)
+}
+
 /// The unfolded evidence. It goes under the card's buttons, so opening it never moves them: above,
 /// it pushed them out of a narrow window even in a box of its own (Mac mini 12/22).
 pub fn evidence(
@@ -113,7 +142,15 @@ pub fn evidence(
     if !open || c.details.is_empty() {
         return None;
     }
-    let details = texts.markdown(&c.details, cx);
+    let details = if is_raw(c) {
+        div()
+            .font_family(mono(cx))
+            .whitespace_normal()
+            .child(c.details.clone())
+            .into_any_element()
+    } else {
+        texts.markdown(&c.details, cx).into_any_element()
+    };
     Some(
         v_flex()
             .id(SharedString::from(format!("ask-{}-details", c.ask_id)))
