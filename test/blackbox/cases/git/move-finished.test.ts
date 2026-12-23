@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -64,6 +65,24 @@ describe.skipIf(!realDaemonAvailable())(
       await move();
       await until('its work', () => Promise.resolve(existsSync(join(cwd, 'kid.txt'))));
       expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
+    // C19 (12/23): the move was stored, and the daemon stopped before it brought the work along.
+    test.each(['kill9', 'stop'] as const)('also when the daemon stops at once, %s', async (how) => {
+      const { w, to, move } = await started();
+      const cwd = await visit(w, to);
+      const db = new DatabaseSync(join(w.home, 'captain.db'), { readOnly: true });
+      const stored = db.prepare("SELECT 1 FROM events WHERE type = 'task.moved'");
+      const moving = move().catch(() => undefined);
+      const end = Date.now() + 30_000;
+      while (stored.get() === undefined && Date.now() < end) {
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      db.close();
+      await w.daemon[how]();
+      await moving;
+      await w.daemon.start();
+      await until('its work', () => Promise.resolve(existsSync(join(cwd, 'kid.txt'))));
     });
 
     test('does so too when the new parent starts later', async () => {

@@ -1,13 +1,47 @@
 //! A finished subtask moved under another task (exploratory D20, 12/22): it showed done there while
 //! the new parent's branch had none of its commits, and nobody was told.
 
+use std::sync::Arc;
+
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, TaskIntent};
+use captain_core::{AskKind, Core, CreateAskParams, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::integration::Integration;
+use crate::domains::heard::since;
+use crate::events::{Committed, PublishedEvent};
 
 impl Integration {
+    /// Bus listener, under the store lock: only reads the batch.
+    pub(super) fn on_moved(self: &Arc<Self>, batch: &Committed) {
+        let moved =
+            |e: &&PublishedEvent| e.json.get("type").and_then(|v| v.as_str()) == Some("task.moved");
+        for e in batch.0.iter().filter(moved) {
+            self.brought.begin(e.seq);
+            let (me, id, seq) = (Arc::clone(self), e.entity_id.clone(), e.seq);
+            tokio::spawn(async move {
+                if let Err(e) = me.moved(&id).await {
+                    tracing::warn!(task = id, error = %e, "could not bring a moved task's work along");
+                }
+                // While the daemon stops, git and the store refuse: the next one does it.
+                if !me.rt.shutdown.is_cancelled() {
+                    me.brought.saved(seq);
+                }
+            });
+        }
+    }
+
+    /// What was moved just before the last daemon stopped (exploratory C19, 12/23).
+    pub(super) fn catch_up_moved(self: &Arc<Self>) -> Result<(), CaptainError> {
+        let head = self.store.query(Core::last_seq)?;
+        // None: the first start with this mark, and nobody knows what became of older ones.
+        if let Some(mark) = self.brought.before {
+            self.on_moved(&since(&self.store, mark, "task")?);
+        }
+        self.brought.saved(u64::try_from(head).unwrap_or(0));
+        Ok(())
+    }
+
     pub(super) async fn moved(&self, id: &str) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_row(id))?;
         let (TaskIntent::Done, Some(parent)) = (task.intent, &task.parent_id) else {
