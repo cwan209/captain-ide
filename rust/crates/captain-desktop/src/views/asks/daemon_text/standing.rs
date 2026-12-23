@@ -2,6 +2,7 @@
 //! subtasks' work, start an agent, use a connector.
 
 use super::checkout::half_merged;
+use super::start::cause;
 use super::work::bullets;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
@@ -261,10 +262,11 @@ fn still(rest: &str) -> Option<Said> {
 
 /// The person let the agent go on, and it could not.
 fn not_resumed(why: &str) -> Option<String> {
-    let why = reason(between(why, NOT_RESUMED, LET_IT)?);
+    let (why, how) = cause(between(why, NOT_RESUMED, LET_IT)?);
+    let how = how.map_or_else(String::new, |h| format!("{h}\n"));
     Some(tf!(
-        "刚才没能让 agent 接着做：{why}。\n解决后再点「接着做」。",
-        "The agent could not go on: {why}.\nOnce that is settled, click “Go on” again."
+        "刚才没能让 agent 接着做：{why}。\n{how}解决后再点「接着做」。",
+        "The agent could not go on: {why}.\n{how}Once that is settled, click “Go on” again."
     ))
 }
 

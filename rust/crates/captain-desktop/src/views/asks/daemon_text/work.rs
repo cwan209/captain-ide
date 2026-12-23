@@ -1,6 +1,7 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
 use super::checkout::checkout;
+use super::start::cause;
 use super::theirs;
 use super::undelivered::undelivered;
 use super::unfinished::unfinished;
@@ -55,14 +56,19 @@ pub(super) fn work(b: &str) -> Option<Said> {
     if let Some(rest) = b.strip_prefix(START) {
         let why = rest.split_once("\": ")?.1;
         let why = why.split_once(START_END).map_or(why, |(w, _)| w);
-        // The hint is a `capi` command for an agent; the page's own controls do the same.
-        let why = reason(why.split_once(" Fix: ").map_or(why, |(w, _)| w));
-        return some(
-            t!("启动不了", "Couldn't start"),
-            tf!(
+        let text = match cause(why) {
+            (why, Some(how)) => tf!(
+                "原因：{why}。\n{how}\n然后点「重试」。",
+                "Why: {why}.\n{how}\nThen click “Try again”."
+            ),
+            (why, None) => tf!(
                 "原因：{why}。\n在任务页改好，再点「重试」。",
                 "Why: {why}.\nFix it on the task page, then click “Try again”."
             ),
+        };
+        return some(
+            t!("启动不了", "Couldn't start"),
+            text,
             Next::Start {
                 leader: rest.starts_with(LEADER_OF),
             },
