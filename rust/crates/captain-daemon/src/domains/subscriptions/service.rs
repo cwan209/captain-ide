@@ -474,13 +474,13 @@ impl Subscriptions {
                                 }
                                 continue;
                             }
-                            let key = format!(
-                                "{}|{}|{}",
-                                sub.task_id.as_deref().unwrap_or_default(),
-                                o.item_key,
-                                o.change.observation_key
-                            );
-                            if asked.insert(key) {
+                            let key = ask_key(sub, o, &o.change.observation_key);
+                            // The card "changes requested" shows the words of that review: a second
+                            // one said the same (Mac mini 12/23).
+                            let told = review.is_some_and(|id| {
+                                asked.contains(&ask_key(sub, o, &format!("changes_requested@{id}")))
+                            });
+                            if !told && asked.insert(key) {
                                 self.ask_user(sub.task_id.as_deref(), o)?;
                             }
                             done.push("ask_user".into());
@@ -545,21 +545,18 @@ impl Subscriptions {
             lines.push(url.to_owned());
         }
         lines.extend(failing::line(d));
-        if o.change.kind == "pr.commented" {
-            if let Some(item) = self.item_comment(o) {
-                let who = format!(
-                    "GitHub @{} ({})",
-                    js_string(d.get("author")),
-                    js_string(d.get("association"))
-                );
-                lines.push(fence(&who, &item, 1200));
-            }
-            if d.get("trusted") != Some(&Value::Bool(true)) && task_id.is_some() {
-                lines.push(
-                    "GitHub does not say that the author can push to this repository, so no agent was woken. Forward it if it matters."
-                        .into(),
-                );
-            }
+        if let Some((association, text)) = self.item_comment(o) {
+            let who = format!("GitHub @{} ({association})", js_string(d.get("author")));
+            lines.push(fence(&who, &text, 1200));
+        }
+        if o.change.kind == "pr.commented"
+            && d.get("trusted") != Some(&Value::Bool(true))
+            && task_id.is_some()
+        {
+            lines.push(
+                "GitHub does not say that the author can push to this repository, so no agent was woken. Forward it if it matters."
+                    .into(),
+            );
         }
         let p = event_ask(lines.join("\n"), task_id.map(str::to_owned));
         self.store
@@ -569,24 +566,37 @@ impl Subscriptions {
         Ok(())
     }
 
-    /// The comment text from the item snapshot (it is not in the event, which stays
-    /// template-only).
-    fn item_comment(&self, o: &Observed) -> Option<String> {
+    /// Who wrote the comment, or the review that asks for changes, to GitHub, and its text from the
+    /// item snapshot (it is not in the event, which stays template-only). `None` without words.
+    fn item_comment(&self, o: &Observed) -> Option<(String, String)> {
         let snap = self
             .store
             .query(|c| c.source_item(&o.source_id, &o.item_key))
             .ok()?
             .snapshot;
-        let id = o.change.data.get("commentId")?;
+        let d = &o.change.data;
         let comments = snap.get("comments")?.as_array()?;
-        Some(comment_text(
-            comments.iter().find(|c| c.get("id") == Some(id))?,
-        ))
+        let c = if let Some(id) = d.get("commentId") {
+            comments.iter().find(|c| c.get("id") == Some(id))?
+        } else {
+            let id = d.get("reviewId").filter(|id| !id.is_null())?;
+            let review = |c: &&Value| c.get("kind").and_then(Value::as_str) == Some("review");
+            (comments.iter().filter(review)).find(|c| c.get("id") == Some(id))?
+        };
+        let association = d.get("association").or_else(|| c.get("association"));
+        let text = comment_text(c);
+        (!text.is_empty()).then(|| (js_string(association), text))
     }
 
     fn run(&self, id: &str) -> Option<Run> {
         self.store.query(|c| c.run_get(id)).ok().map(|r| r.run)
     }
+}
+
+/// One card per task, item and change.
+fn ask_key(sub: &Watch, o: &Observed, observation_key: &str) -> String {
+    let task = sub.task_id.as_deref().unwrap_or_default();
+    format!("{task}|{}|{observation_key}", o.item_key)
 }
 
 /// Whether a subscription is about particular items, by their key, number or URL.

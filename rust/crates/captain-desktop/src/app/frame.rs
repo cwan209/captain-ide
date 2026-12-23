@@ -391,6 +391,11 @@ impl Frame {
         if !self.resizing {
             return;
         }
+        if ev.pressed_button != Some(MouseButton::Left) {
+            // Let go outside the window or on the title bar.
+            self.end_resize(cx);
+            return;
+        }
         // The sidebar starts at the window's left edge.
         let w = sidebar_width::clamp(f32::from(ev.position.x));
         if (w - self.sidebar_w).abs() >= 1.0 {
@@ -400,6 +405,10 @@ impl Frame {
     }
 
     fn drop_edge(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.end_resize(cx);
+    }
+
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.resizing) {
             return;
         }

@@ -245,6 +245,15 @@ impl ShipTrees {
             self.land_tree(task, repo_p, &branch, base).await?;
             return Ok(None);
         }
+        let answer = if self.worktrees.local_origin_dir(repo_p).await.is_some() {
+            unverified::MERGE
+        } else {
+            unverified::OPEN_PR
+        };
+        let tip = format!("refs/heads/{branch}");
+        if self.late(task, repo_p, &tip, base, answer).await? {
+            return Ok(None);
+        }
         if !self.pushed(task, repo_p, &branch).await? {
             return Ok(None);
         }
