@@ -31,7 +31,7 @@ fn file(path: &str) -> Value {
 fn diff(view: &str, path: Option<&str>) -> Value {
     json!({"taskId": "t_a", "view": view, "base": null, "head": null, "truncated": false,
         "note": null, "patch": path.map(|_| PATCH),
-        "files": if view == "none" { json!([]) } else { json!([file("src/a.rs")]) },
+        "files": if view == "none" { json!([]) } else { json!([file(if view == "markdown" { "notes/todo.md" } else { "src/a.rs" })]) },
         "pending": if view == "none" { json!([]) } else {
             json!([{"taskId": "t_b", "title": "写测试", "files": [file("tests/a.rs")]}]) },
         "overlaps": []})
@@ -130,7 +130,33 @@ fn a_task_without_a_repository_lists_and_reads_its_files(cx: &mut TestAppContext
     let methods: Vec<&str> = calls[before..].iter().map(|c| c.method.as_str()).collect();
     assert!(methods.contains(&"code.read"), "{methods:?}");
     assert!(methods.contains(&"code.tree"), "{methods:?}");
+    // Markdown is there to be read; its source is one click away, and stays the choice.
+    with(cx, h, |w, _| {
+        assert!(w.try_find("reader-text").is_some());
+        assert_eq!(w.find("code-page").selected(), Some(true));
+    });
+    with(cx, h, |w, cx| w.click("code-source", cx));
     with(cx, h, |w, _| assert!(w.try_find("code-text").is_some()));
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, _| assert!(w.try_find("reader-text").is_none()));
+}
+
+#[gpui_kit::test]
+fn a_markdown_diff_can_be_read_as_a_document(cx: &mut TestAppContext) {
+    let (_app, h) = open(cx, "markdown");
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    // A review starts with the diff.
+    with(cx, h, |w, _| assert!(w.try_find("code-diff").is_some()));
+    with(cx, h, |w, cx| w.click("code-page", cx));
+    with(cx, h, |w, _| {
+        assert!(w.try_find("reader-text").is_some() && w.try_find("code-diff").is_none());
+        assert_eq!(w.find("code-split").selected(), Some(false));
+    });
+    with(cx, h, |w, cx| w.click("code-unified", cx));
+    with(cx, h, |w, _| {
+        assert!(w.try_find("code-diff").is_some());
+        assert_eq!(w.find("code-page").selected(), Some(false));
+    });
 }
 
 #[gpui_kit::test]
