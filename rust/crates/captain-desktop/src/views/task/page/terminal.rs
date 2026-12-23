@@ -73,7 +73,7 @@ impl TaskPage {
                     Err(_) => Err(CaptainError::new(ErrorCode::Internal, "the page is gone")),
                 }
             };
-            let got = replay::load(call, &run, &state, exit_code, boxed).await;
+            let got = replay::load(call, &run, &state, exit_code).await;
             let _ = this.update(cx, |this, cx| {
                 if this.replays != turn {
                     return;
@@ -85,13 +85,16 @@ impl TaskPage {
                     return;
                 };
                 p.unread = got.is_err();
+                let note = if p.unread {
+                    String::new()
+                } else {
+                    replay::end_line(&state, boxed)
+                };
                 let events = got.unwrap_or_else(|e| replay::unread(&e, &state, exit_code));
                 p.first.update(cx, |t, cx| {
                     // A clean screen: an earlier try may have left its reason there.
                     t.feed(TermEvent::Output(b"\x1bc".to_vec()), cx);
-                    for ev in events {
-                        t.feed(ev, cx);
-                    }
+                    t.feed_ended(events, &note, cx);
                 });
                 cx.notify();
             });
