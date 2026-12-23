@@ -2,6 +2,7 @@
 // stacked on the subtask it waits for or based on the default branch, and the top-level task opens
 // none on top.
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -131,5 +132,59 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(git('diff', '--name-only', 'origin/main', `origin/captain/${c.id}`).trim()).toBe(
       `${c.id}.txt`,
     );
+  });
+
+  // Exploratory 12/23: the card told the person to order two subtasks that were in order, and to
+  // merge the upper one's work into the lower one's PR.
+  test('the lower of two stacked subtasks changes: the upper one takes it in', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
+      ).task;
+    const [a, b] = [await sub('A'), await sub('B')];
+    await w.capJson`task block ${a.id} ${b.id}`;
+    const opened = async (t: Task) =>
+      (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft'));
+    for (const t of [a, b]) {
+      await w.cap`run start ${t.id}`;
+      await until(`the PR of ${t.title}`, () => opened(t));
+    }
+    const git = (t: Task, ...args: string[]) =>
+      execFileSync('git', ['-C', join(w.home, 'worktrees', t.id), ...args], { encoding: 'utf8' });
+    const both = async (t: Task) => {
+      const { task } = await w.capJson<{ task: Task }>`task get ${t.id}`;
+      await w.capJson`task set ${t.id} --intent todo --expect-version ${task.version}`;
+      const file = join(w.home, 'worktrees', t.id, 'same.txt');
+      writeFileSync(file, `from ${t.title}\n`);
+      git(t, 'add', '-A');
+      git(t, '-c', 'user.name=w', '-c', 'user.email=w@example.com', 'commit', '-qm', 'more');
+      const { task: now } = await w.capJson<{ task: Task }>`task get ${t.id}`;
+      await w.capJson`task set ${t.id} --intent done --expect-version ${now.version}`;
+    };
+    await both(b);
+    await until('the upper one to be merged', () => {
+      const files = execFileSync(
+        'git',
+        ['-C', w.repo, 'ls-tree', '--name-only', `captain/${root.id}`],
+        { encoding: 'utf8' },
+      );
+      return Promise.resolve(files.includes('same.txt'));
+    });
+    await both(a);
+    await until('the upper one to go back to its agent', async () =>
+      (await notes(w, b.id)).some((n) => n.includes('sent back to a worker')),
+    );
+    const { items } = await w.capJson<{ items: { body: string }[] }>`ask list --state open`;
+    expect(items.filter((i) => i.body.includes('Pick which goes first'))).toEqual([]);
   });
 });

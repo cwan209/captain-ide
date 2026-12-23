@@ -5,14 +5,14 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
 const TEXT = 'please mind the gap';
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a message sent again because the daemon stopped before it answered',
   { timeout: 120_000 },
   () => {

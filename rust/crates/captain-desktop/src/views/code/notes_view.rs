@@ -10,12 +10,13 @@ use gpui_kit::{
 };
 use serde_json::json;
 
+use super::half;
 use super::notes::{Notes, Writing, diff_side};
 use super::place::place;
 use super::review::{Drafts, Spot, Thread};
 use crate::app::nav;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{kept, parts};
 use crate::views::Call;
 use crate::{t, tf};
 
@@ -308,7 +309,7 @@ impl Notes {
                     cx,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let begun = this.begun.get(&reply).cloned().unwrap_or_default();
+                    let begun = kept::get::<String>(&half::reply(&reply), cx).unwrap_or_default();
                     this.open(Writing::Reply(reply.clone()), &begun, window, cx);
                 })),
             )

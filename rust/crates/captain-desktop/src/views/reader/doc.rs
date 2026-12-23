@@ -7,9 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::base::MarkdownExtensions;
-use gpui_kit::base::text::{
-    CaretAffinity, TextView, TextViewState, TextViewStyle, editor_host::RenderContext,
-};
+use gpui_kit::base::text::{CaretAffinity, TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -306,11 +304,8 @@ impl Doc {
 
 /// Links are blue: the theme gives them the text's colour.
 fn style(cx: &App) -> TextViewStyle {
-    RenderContext::from_app(cx)
-        .style()
-        .clone()
+    crate::ui::markdown::style(cx)
         .with_link(Tone::Series(0).hsla(cx))
-        .with_table_head(StyleRefinement::default().text_color(Tone::Text.hsla(cx)))
         .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
 }
 

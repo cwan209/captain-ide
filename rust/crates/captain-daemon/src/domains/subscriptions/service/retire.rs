@@ -3,10 +3,41 @@
 use std::collections::HashMap;
 
 use captain_core::{Ask, AskKind, AskListParams, AskState};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use serde_json::Value;
 
 use super::{Observed, Subscriptions, ci_failed_line, pr_key_in_body};
+use crate::domains::git::ship::outgrown::NEEDS_YOU;
+
+/// The trouble `a` tells of, when it is a card about the PR at `url`.
+fn trouble<'a>(a: &'a Ask, source_id: &str, url: &str) -> Option<&'a str> {
+    if a.state != AskState::Open || a.kind != AskKind::Event || url.is_empty() {
+        return None;
+    }
+    if a.author.strip_prefix("source:") == Some(source_id) {
+        let mut lines = a.body.split('\n');
+        let first = lines.next()?;
+        return (lines.next() == Some(url)).then_some(first);
+    }
+    // Shipping's own, when an agent could not help. What the agent said comes after it.
+    if !a.is_for(AskReason::PrNeedsYou) || !a.body.lines().any(|l| l == url) {
+        return None;
+    }
+    let rest = a.body.split_once(NEEDS_YOU)?.1;
+    rest.split([',', '.']).next()
+}
+
+/// Whether a change of this kind settles it.
+fn settles(kind: &str, trouble: &str) -> bool {
+    match kind {
+        "pr.merged" | "pr.closed" => true,
+        "pr.ci_passed" => ci_failed_line(trouble) || trouble.contains("its CI fails"),
+        "pr.approved" => [": changes requested", "asked for changes"]
+            .iter()
+            .any(|w| trouble.contains(w)),
+        _ => false,
+    }
+}
 
 impl Subscriptions {
     fn open_user_asks(&self) -> Result<Vec<Ask>, CaptainError> {
@@ -33,41 +64,19 @@ impl Subscriptions {
         Ok(())
     }
 
-    /// Needs-you items a later change made moot: a merged or closed PR retires every open ask
-    /// its source filed about it, and passing CI retires the "CI failed" ones. Matched by the
-    /// PR's URL in the ask body and the source as author, so nothing a person or an agent wrote
-    /// is ever closed here.
+    /// Needs-you items a later change made moot: a merged or closed PR retires every open card the
+    /// daemon filed about it, passing CI and an approval those about that. Nothing a person or an
+    /// agent wrote is ever closed here.
     pub(super) fn retire_stale(&self, observed: &[Observed]) -> Result<(), CaptainError> {
-        let moot: Vec<&Observed> = observed
-            .iter()
-            .filter(|o| {
-                matches!(
-                    o.change.kind.as_str(),
-                    "pr.merged" | "pr.closed" | "pr.ci_passed"
-                )
-            })
-            .collect();
-        if moot.is_empty() {
+        const SETTLING: [&str; 4] = ["pr.merged", "pr.closed", "pr.ci_passed", "pr.approved"];
+        let settling = |o: &&Observed| SETTLING.contains(&o.change.kind.as_str());
+        if !observed.iter().any(|o| settling(&o)) {
             return Ok(());
         }
         let mut open = self.open_user_asks()?;
-        for o in moot {
-            let url = o.url();
-            if url.is_empty() {
-                continue;
-            }
-            let all = o.change.kind != "pr.ci_passed";
-            let author = format!("source:{}", o.source_id);
+        for o in observed.iter().filter(settling) {
             for a in &mut open {
-                if a.state != AskState::Open || a.kind != AskKind::Event || a.author != author {
-                    continue;
-                }
-                let mut lines = a.body.split('\n');
-                let first = lines.next().unwrap_or_default();
-                if lines.next() != Some(url) {
-                    continue;
-                }
-                if !all && !ci_failed_line(first) {
+                if !trouble(a, &o.source_id, o.url()).is_some_and(|t| settles(&o.change.kind, t)) {
                     continue;
                 }
                 self.dismiss(

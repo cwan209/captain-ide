@@ -20,6 +20,7 @@ use captain_core::{RunRole, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
+use super::other_captain;
 use super::retry::RETRY;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{LANDED_NOTE, Landing, by_hand, kept, land, no_host, ready};
@@ -55,8 +56,10 @@ impl ShipTrees {
     ) -> Result<(), CaptainError> {
         let turn = lock_for(&self.landing, &repo.display().to_string());
         let held = turn.lock().await;
+        let common = self.worktrees.common_dir(repo).await;
+        let alone = other_captain::turn(common.as_deref()).await;
         let out = self.land_in_turn(task, repo, branch, base).await;
-        drop(held);
+        drop((alone, held));
         let Some(problem) = out? else {
             return Ok(());
         };

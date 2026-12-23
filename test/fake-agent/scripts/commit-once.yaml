@@ -1,0 +1,21 @@
+# `commit-more`, but only the first message brings a commit: later ones log why nothing changed.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sh: |
+                  set -e
+                  J="node $FAKE_AGENT_DIR/jget.ts"
+                  TASK=$(capi whoami --json | $J data.taskId)
+                  if [ -e "$TASK.txt" ]; then
+                    capi task log "$TASK" --kind evidence --text "Names are never empty here." --json
+                  else
+                    echo "$TASK" >> "$TASK.txt"
+                    git add -A
+                    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+                  fi
+                  VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+                  capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+              - stop: 'Committed and handed over.'

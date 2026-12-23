@@ -6,13 +6,13 @@
 //! With no PR host (no origin, or one on this disk), the tree lands on the default branch instead
 //! (`land.rs`, #347).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent};
+use captain_protocol::{AskReason, CaptainError};
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
@@ -23,6 +23,7 @@ use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::subscriptions::pr_links::record_pr;
+use crate::domains::subscriptions::service::Observed;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::events::Committed;
@@ -34,7 +35,7 @@ use pr_refresh::{By, signed};
 use units::Base;
 pub(crate) use unverified::UNVERIFIED_MARK;
 
-mod again;
+pub(super) mod again;
 mod cards;
 mod heard;
 mod landing;
@@ -44,6 +45,7 @@ mod news;
 mod no_default_tests;
 mod offline;
 mod open_pr;
+mod other_captain;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
@@ -58,6 +60,7 @@ mod skipped_hook;
 mod stack;
 mod submodules;
 mod theirs;
+mod unanswered;
 mod unfinished;
 mod units;
 mod unverified;
@@ -85,6 +88,8 @@ pub struct ShipTrees {
     store: Arc<Store>,
     worktrees: Arc<Worktrees>,
     in_flight: Mutex<HashSet<String>>,
+    /// PRs that conflicted while their task was open (`outgrown.rs`).
+    conflicts: Mutex<HashMap<String, Observed>>,
     /// One landing at a time per repository (`landing.rs`).
     landing: Locks,
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
@@ -127,6 +132,7 @@ impl ShipTrees {
             store,
             worktrees,
             in_flight: Mutex::default(),
+            conflicts: Mutex::default(),
             landing: Mutex::default(),
             saved,
             heard,
@@ -188,6 +194,11 @@ impl ShipTrees {
             Ok(None) => self.offer(&task, &repo).await.map(|()| None),
             Err(e) => Err(e),
         };
+        if out.is_ok()
+            && let Err(e) = self.unanswered(&task, &repo).await
+        {
+            tracing::error!(task = task.id, error = %e, "nobody hears that a PR stays in trouble");
+        }
         // A failure nobody hears of would leave the task done and its work on its branch. When not
         // even the card can be written (the daemon is stopping), the next daemon tries again.
         let told = match &out {
@@ -397,8 +408,18 @@ impl ShipTrees {
     }
 
     fn ask_offering(&self, task: &Task, text: &str, options: &[&str]) -> Result<(), CaptainError> {
+        self.card(task, text, options, None)
+    }
+
+    fn card(
+        &self,
+        task: &Task,
+        text: &str,
+        options: &[&str],
+        reason: Option<AskReason>,
+    ) -> Result<(), CaptainError> {
         let p = CreateAskParams {
-            reason: None,
+            reason,
             options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),
@@ -412,6 +433,17 @@ impl ShipTrees {
             run_id: None,
             request_id: None,
         };
+        // Its PR conflicts, is looked at again and still does: the person has that card already.
+        let open = AskListParams {
+            task_id: Some(task.id.clone()),
+            state: Some(AskState::Open),
+            limit: Some(200),
+            ..AskListParams::default()
+        };
+        let open = self.store.query(|c| c.ask_list(&open))?.items;
+        if open.iter().any(|a| a.body == p.body) {
+            return Ok(());
+        }
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
         self.note(&task.id, text.to_owned())
@@ -444,6 +476,9 @@ impl ShipTrees {
                 }
                 if let Err(e) = me.ship(&id).await {
                     tracing::error!(task = id, error = %e, "shipping a finished tree failed");
+                }
+                if let Err(e) = me.kept_conflict(&id).await {
+                    tracing::error!(task = id, error = %e, "nobody mends a finished task's PR");
                 }
             }
         });

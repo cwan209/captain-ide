@@ -115,7 +115,11 @@ impl Cdp {
             Ok(Err(_)) => Err(cdp_error("the browser has exited")),
             Err(_) => {
                 self.forget(id);
-                Err(cdp_error(format!("{method}: no answer from the browser")))
+                Err(
+                    cdp_error(format!("{method}: no answer from the browser")).with_hint(
+                        "the page may be stuck in a script: close the tab and open it again",
+                    ),
+                )
             }
         }
     }

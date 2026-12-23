@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use captain_core::{RunRole, Task, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use serde_json::Value;
 
 use super::landing::STOP_WAIT;
@@ -25,20 +25,25 @@ use crate::run_control::short_id;
 use crate::store::Store;
 
 /// How often an agent gets one kind of trouble before the person is asked.
-const MAX_FIXES: usize = 2;
+pub(super) const MAX_FIXES: usize = 2;
 /// Every merge beside it can make a PR conflict anew, and each time its agent fixed it is a success;
 /// but not without end.
-const MAX_ROUNDS: usize = 8;
+pub(super) const MAX_ROUNDS: usize = 8;
 /// Every review asks for something new, so a second one does not mean the agent failed.
 const MAX_REVIEWS: usize = 5;
 /// Starts the note of each time, before the kind of trouble.
 pub(super) const BACK_NOTE: &str = "its PR needs work:";
 /// Starts the note of a merge that git could make.
 pub(super) const MERGED_NOTE: &str = "Its PR conflicted with ";
-/// Starts the card, and the note of it.
-pub(super) const NEEDS_YOU: &str = "Its PR needs you: ";
 /// Ends that note, before the commit the PR's base was at.
-const AT_BASE: &str = "; its base was at ";
+pub(super) const AT_BASE: &str = "; its base was at ";
+/// Stands before that, with the commit its branch was at.
+pub(super) const FROM: &str = "; its branch was at ";
+/// Starts the card when an agent could not help.
+pub const NEEDS_YOU: &str = "Its PR needs you: ";
+
+/// How GitHub's source words it (`github_pr`).
+const CONFLICTS: &str = ": conflicts with its base";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trouble {
@@ -98,12 +103,23 @@ pub fn looks_after(config: &DaemonConfig, store: &Store, o: &Observed) -> Option
     ours.then_some(task)
 }
 
+/// Whether `lines`, news for the agent of `task` that ended before it heard, are about a conflict
+/// that shipping looks at again (`kept_conflict`): then nobody else needs to hear.
+#[must_use]
+pub fn hears_later(config: &DaemonConfig, task: &Task, lines: &[String]) -> bool {
+    task.intent == TaskIntent::Done
+        && task.archived_at.is_none()
+        && auto_pr(config) != PullRequestMode::Off
+        && lines.iter().all(|l| l.contains(CONFLICTS))
+}
+
 impl ShipTrees {
     pub(super) async fn on_trouble(&self, o: &Observed) -> Result<(), CaptainError> {
         let (Some(trouble), Some(task)) = (
             Trouble::of(&o.change.kind),
             looks_after(&self.rt.config, &self.store, o),
         ) else {
+            self.keep_for_later(o);
             return Ok(());
         };
         self.settled(&task.id).await;
@@ -123,6 +139,33 @@ impl ShipTrees {
         out.or_else(|e| self.ask_about(&task, o, &format!(" {}", e.body.message)))
     }
 
+    /// A conflict met while the task is open is its agent's to hear about, but one that has handed
+    /// the task over hears nothing any more: looked at again when the task is done.
+    fn keep_for_later(&self, o: &Observed) {
+        let head = o.change.data.get("headRef").and_then(Value::as_str);
+        if Trouble::of(&o.change.kind) == Some(Trouble::Conflict)
+            && let Some(id) = head.and_then(task_of_branch)
+        {
+            self.conflicts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id.to_owned(), o.clone());
+        }
+    }
+
+    /// `id` is done and shipped: whether its PR conflicted before, and still does.
+    pub(super) async fn kept_conflict(&self, id: &str) -> Result<(), CaptainError> {
+        let kept = self
+            .conflicts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+        match kept {
+            Some(o) => self.on_trouble(&o).await,
+            None => Ok(()),
+        }
+    }
+
     async fn mend(&self, task: &Task, trouble: Trouble, o: &Observed) -> Result<(), CaptainError> {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&task.id))? else {
             return self.ask_about(task, o, "");
@@ -134,7 +177,9 @@ impl ShipTrees {
         if !self.pushed(task, repo, &branch).await? {
             return Ok(());
         }
-        let base = self.pr_base(task, repo).await?;
+        let Some(base) = self.pr_base(task, repo).await? else {
+            return Ok(());
+        };
         let what = match trouble {
             Trouble::Ci => "its CI fails".to_owned(),
             Trouble::Review => match o.change.data.get("author").and_then(Value::as_str) {
@@ -144,6 +189,12 @@ impl ShipTrees {
             Trouble::Conflict => {
                 let onto = format!("refs/remotes/origin/{base}");
                 let own = base == self.worktrees.default_branch(repo).await;
+                self.worktrees.fetch_branch(repo, &base).await?;
+                // Resolved and pushed since GitHub looked.
+                let mine = format!("refs/heads/{branch}");
+                if self.worktrees.is_ancestor(repo, &onto, &mine).await {
+                    return Ok(());
+                }
                 let merged = if own {
                     self.worktrees.follow(repo, task, &onto).await?
                 } else {
@@ -193,8 +244,9 @@ impl ShipTrees {
         };
         let opts = self.worktrees.git_options(repo);
         let at = Box::pin(git_ok(repo, &["rev-parse", "--short=12", &onto], &opts)).await?;
+        let head = Box::pin(git_ok(repo, &["rev-parse", "--short=12", &branch], &opts)).await?;
         let log = format!(
-            "{mark} {what}; sent back to its agent ({} of {}){AT_BASE}{at}",
+            "{mark} {what}; sent back to its agent ({} of {}){FROM}{head}{AT_BASE}{at}",
             failed + 1,
             trouble.max()
         );
@@ -210,17 +262,28 @@ impl ShipTrees {
     }
 
     /// The person can point a PR at another branch on GitHub: merging the default branch would put
-    /// everything on it into that PR.
-    pub(super) async fn pr_base(&self, task: &Task, repo: &Path) -> Result<String, CaptainError> {
-        Ok(match self.last_pr(repo, &branch_of(&task.id)).await {
+    /// everything on it into that PR. `None`: the PR is merged or closed.
+    pub(super) async fn pr_base(
+        &self,
+        task: &Task,
+        repo: &Path,
+    ) -> Result<Option<String>, CaptainError> {
+        let base = match self.last_pr(repo, &branch_of(&task.id)).await {
             Some(pr) if pr.state == "OPEN" => pr.base_ref_name,
-            _ => self.base_of(task, repo).await?.branch,
-        })
+            Some(_) => return Ok(None),
+            None => self.base_of(task, repo).await?.branch,
+        };
+        // Merged below, its branch deleted: GitHub is just pointing this PR at the default branch.
+        Ok(Some(if self.worktrees.gone_on_origin(repo, &base).await {
+            self.worktrees.default_branch(repo).await
+        } else {
+            base
+        }))
     }
 
     /// How often an agent got this trouble for nothing, and how often in all. A conflict was solved
     /// when the branch has the commit it conflicted with: what conflicts now came after that.
-    async fn tries(
+    pub(super) async fn tries(
         &self,
         task: &Task,
         repo: &Path,
@@ -249,7 +312,7 @@ impl ShipTrees {
 
     fn ask_about(&self, task: &Task, o: &Observed, more: &str) -> Result<(), CaptainError> {
         let checks = failing::line(&o.change.data).map_or_else(String::new, |l| format!("\n{l}"));
-        self.ask_offering(
+        self.card(
             task,
             &format!(
                 "{NEEDS_YOU}{}.{more} Reopen the task and say what to do, or fix the PR yourself.\n{}{checks}",
@@ -257,6 +320,7 @@ impl ShipTrees {
                 o.url()
             ),
             &[],
+            Some(AskReason::PrNeedsYou),
         )
     }
 }

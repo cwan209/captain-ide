@@ -3,7 +3,7 @@
 //! each one where [`Notes::marks`] puts it, through [`Notes::card`].
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use captain_client::CallOptions;
@@ -14,6 +14,7 @@ use gpui_kit::{App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{Value, json};
 
 use super::editor_line::new_line_for_old;
+use super::half;
 use super::place::{Near, near, quote};
 use super::review::{Draft, Drafts, Side, Spot, Thread, send_call, threads};
 use crate::app::nav;
@@ -35,8 +36,6 @@ pub struct Notes {
     pub(super) threads: Vec<Thread>,
     pub(super) writing: Option<Writing>,
     pub(super) input: Option<(Entity<TextareaState>, Subscription)>,
-    /// Replies begun in a thread and left for another box.
-    pub(super) begun: HashMap<String, String>,
     /// Resolved threads the person unfolded.
     pub(super) unfolded: HashSet<String>,
     /// Drafts on their way, by id.
@@ -97,7 +96,6 @@ impl Notes {
             threads: Vec::new(),
             writing: None,
             input: None,
-            begun: HashMap::new(),
             unfolded: HashSet::new(),
             sending: Vec::new(),
             busy: false,
@@ -245,6 +243,7 @@ impl Notes {
                 // The box grows with its words.
                 if matches!(ev, InputEvent::Change) {
                     this.reveal.set(true);
+                    this.keep_words(cx);
                 }
                 if !matches!(ev, InputEvent::PressEnter { shift: true, .. })
                     && sends(ev, input, window, cx)
@@ -283,33 +282,40 @@ impl Notes {
         kept
     }
 
-    fn keep(&mut self, cx: &mut App) -> Option<u64> {
-        let text = self.text(cx);
-        self.input = None;
-        let w = self.writing.take()?;
-        let d = match w {
-            Writing::Reply(id) => {
-                if text.is_empty() {
-                    self.begun.remove(&id);
-                } else {
-                    self.begun.insert(id, text);
-                }
-                return None;
-            }
-            // Emptied while editing: the comment stays as it was; 删掉 deletes.
-            _ if text.is_empty() => return None,
-            Writing::New(at, quote, near) => Draft {
+    /// The comment in the open box, if it says anything.
+    fn written(&self, cx: &App) -> Option<Draft> {
+        let body = Some(self.text(cx)).filter(|t| !t.is_empty())?;
+        match self.writing.as_ref()? {
+            Writing::Reply(_) => None,
+            Writing::New(at, quote, near) => Some(Draft {
                 id: 0,
-                at,
-                quote,
-                near,
-                body: text,
-            },
+                at: at.clone(),
+                quote: quote.clone(),
+                near: near.clone(),
+                body,
+            }),
             Writing::Draft(id) => {
-                let old = self.drafts(cx).iter().find(|d| d.id == id)?.clone();
-                Draft { body: text, ..old }
+                let old = self.drafts(cx).iter().find(|d| d.id == *id)?.clone();
+                Some(Draft { body, ..old })
             }
-        };
+        }
+    }
+
+    fn keep_words(&self, cx: &mut App) {
+        match &self.writing {
+            Some(Writing::Reply(id)) => half::keep_reply(id, self.text(cx), cx),
+            _ => half::keep(&self.task, self.written(cx), cx),
+        }
+    }
+
+    fn keep(&mut self, cx: &mut App) -> Option<u64> {
+        // Emptied while editing: the comment stays as it was; 删掉 deletes.
+        let draft = self.written(cx);
+        self.keep_words(cx);
+        self.input = None;
+        self.writing = None;
+        let d = draft?;
+        half::keep(&self.task, None, cx);
         let known = d.id;
         let task = self.task.clone();
         cx.default_global::<Drafts>().put(&task, d);
@@ -321,10 +327,10 @@ impl Notes {
 
     /// 取消: closes the box and drops what was typed in it.
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
-        if let Some(Writing::Reply(id)) = self.writing.take() {
-            self.begun.remove(&id);
-        }
         self.input = None;
+        // Without the box there are no words to keep.
+        self.keep_words(cx);
+        self.writing = None;
         self.changed(cx);
     }
 

@@ -7,6 +7,7 @@ import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -63,9 +64,15 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function install(home: string, from: string, env: Readonly<Record<string, string>> = {}) {
+function install(
+  home: string,
+  from: string,
+  env: Readonly<Record<string, string>> = {},
+  cwd?: string,
+) {
   return spawnSync('sh', [INSTALL, '--from', from, '--no-launchd'], {
     encoding: 'utf8',
+    cwd,
     env: {
       PATH: process.env['PATH'] ?? '/usr/bin:/bin',
       HOME: home,
@@ -111,6 +118,62 @@ describe('install.sh', () => {
       expect(readdirSync(join(home, '.captain')).filter((f) => f.startsWith('.install'))).toEqual(
         [],
       );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("someone else's capi stays; a relative CAPTAIN_HOME works from everywhere", () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      const bin = join(home, '.local', 'bin');
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, 'capi'), '#!/bin/sh\necho mine\n');
+      const refused = install(home, tarball);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("is not Captain's");
+      expect(readFileSync(join(bin, 'capi'), 'utf8')).toContain('echo mine');
+      expect(existsSync(join(home, '.captain'))).toBe(false);
+
+      rmSync(join(bin, 'capi'));
+      const relative = install(home, tarball, { CAPTAIN_HOME: 'data/captain' }, home);
+      expect(relative.stderr).toBe('');
+      const cap = spawnSync(join(bin, 'capi'), ['--help'], { cwd: '/', encoding: 'utf8' });
+      expect(cap.status).toBe(0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('a build older than the data is refused, and the installed one stays', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      const header = Buffer.alloc(4096);
+      header.write('SQLite format 3\0', 'latin1');
+      header.writeUInt32BE(70_000, 60);
+      writeFileSync(join(home, '.captain', 'captain.db'), header);
+      const current = join(home, '.captain', 'daemon', 'current');
+      const live = readlinkSync(current);
+      // The od of macOS ends with an empty line: every install over data was refused there.
+      const od = join(home, 'bsd');
+      mkdirSync(od);
+      writeFileSync(join(od, 'od'), '#!/bin/sh\n/usr/bin/od "$@" && echo\n', { mode: 0o755 });
+      const bsd = { PATH: `${od}:${process.env['PATH'] ?? ''}` };
+      const r = install(home, tarball, bsd);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('older than your data');
+      expect(r.stderr).toContain('(schema v70000, it');
+      expect(readlinkSync(current)).toBe(live);
+      expect(existsSync(join(live, 'bin', 'capi'))).toBe(true);
+
+      header.writeUInt32BE(1, 60);
+      writeFileSync(join(home, '.captain', 'captain.db'), header);
+      for (const env of [{}, bsd]) {
+        const again = install(home, tarball, env);
+        expect(again.stderr).toBe('');
+        expect(again.status).toBe(0);
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

@@ -333,6 +333,7 @@ impl Core {
     ) -> Result<CommandOutput<PlanResult>> {
         self.command("plan.setParts", ctx, p, |tx| {
             let parts = p.parts.tidied();
+            parts.check()?;
             write_plan(tx, &p.id, p.expect_version, &parts.prose(), Some(&parts))
         })
     }

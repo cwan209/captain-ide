@@ -7,6 +7,7 @@ pub mod checks;
 pub mod desktop_app;
 pub mod doctor;
 pub mod foreground;
+pub mod job;
 pub mod launchd;
 pub mod layout;
 pub mod self_update;
@@ -134,6 +135,10 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
     let domain = format!("gui/{}", current_uid());
     let target = format!("{domain}/{label}");
     let plist = launchd::plist_path(&ctx.env, &label);
+    // Whatever the verb, it would act on the other home's daemon.
+    if let Some(other) = other_home_of(&l.home, &target, &plist) {
+        return Err(job::refuse(&label, &other));
+    }
     match verb {
         "install" => {
             let logs = l.home.join("logs");
@@ -154,7 +159,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
                 home: l.home.clone(),
                 logs_dir: logs,
                 // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
-                path: launchd::daemon_path(&ctx.env),
+                path: launchd::path_keeping(&ctx.env, &before),
                 extra_env: launchd::plist_extra_env(&ctx.env, &before),
             });
             launchd::write_plist(&plist, &content).map_err(|e| {
@@ -184,16 +189,24 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
                     format!("launchctl bootstrap failed: {}", r.1.trim())
                 },
             );
+            if launchd::plist_env_value(&content, "CAPTAIN_WORKSPACE").is_none() {
+                say(ctx.out, NO_WORKSPACE);
+            }
             Ok(i32::from(!r.0))
         }
         "uninstall" => {
             // "not loaded" is expected when nothing was installed.
+            let before = std::fs::read_to_string(&plist).unwrap_or_default();
             let _ = launchd::launchctl(&["bootout", &target]);
             // The daemon is still shutting down (stopping agents, writing captain-resume.json);
             // callers delete its home next, so wait until the job is gone.
             let _ = launchd::wait_until_unloaded(&target, None, 150, Duration::from_millis(100));
             let _ = std::fs::remove_file(&plist);
             say(ctx.out, &format!("removed {label}"));
+            // The plist was the only place that knew it.
+            if let Some(ws) = launchd::plist_env_value(&before, "CAPTAIN_WORKSPACE") {
+                say(ctx.out, &format!("its workspace was {ws}"));
+            }
             Ok(0)
         }
         "start" | "restart" => {
@@ -209,7 +222,18 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
             // settings, which an upgrade's daemon then finds in place and exits for.
             // Loaded by the time kickstart failed (an install's bootstrap landed in between):
             // RunAtLoad starts it, so that is a start too.
-            let unknown = !r.0 && r.1.contains("Could not find service") && plist.exists();
+            let not_loaded = !r.0 && r.1.contains(job::NO_SERVICE);
+            if not_loaded && !plist.exists() {
+                return Err(CaptainError::new(
+                    ErrorCode::NotFound,
+                    format!(
+                        "{} {label}: this home is not set up to start at login",
+                        job::NO_SERVICE
+                    ),
+                )
+                .with_hint("CAPTAIN_WORKSPACE=<your repositories> capi daemon install"));
+            }
+            let unknown = not_loaded;
             if unknown && launchd::launchctl(&["print", &target]).0 {
                 r = (true, format!("{label} was loaded meanwhile"));
             } else if unknown {
@@ -254,6 +278,18 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
         }
         _ => Err(usage(format!("unknown daemon command {verb}")).with_hint(DAEMON_USAGE)),
     }
+}
+
+const NO_WORKSPACE: &str = "no workspace is set, so Captain finds no repositories. Set it with: CAPTAIN_WORKSPACE=<a repository, or the folder they are in> capi daemon install";
+
+fn other_home_of(
+    home: &std::path::Path,
+    target: &str,
+    plist: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let (loaded, print) = launchd::launchctl(&["print", target]);
+    let file = std::fs::read_to_string(plist).unwrap_or_default();
+    job::other_home(home, if loaded { &print } else { "" }, &file)
 }
 
 /// `capi daemon stop` by the daemon's pid file: a foreground daemon, or launchd's (a SIGTERM exits
@@ -349,7 +385,15 @@ pub fn run_uninstall(
     if purge {
         uninstall::check_purge_home(&ctx.env)?;
     }
-    let plan = uninstall::plan_uninstall(&ctx.env, purge, cfg!(target_os = "macos"));
+    let mut plan = uninstall::plan_uninstall(&ctx.env, purge, cfg!(target_os = "macos"));
+    if plan.launchd {
+        // Another home's daemon under our label goes on running: this one never was launchd's.
+        let home = layout::install_layout(&ctx.env).home;
+        let label = launchd::label_for(&home);
+        let target = format!("gui/{}/{label}", current_uid());
+        let plist = launchd::plist_path(&ctx.env, &label);
+        plan.launchd = other_home_of(&home, &target, &plist).is_none();
+    }
     if g.json && (g.dry_run || !g.yes) {
         if !g.dry_run {
             return Err(uninstall::confirm_error(&plan, purge));
@@ -381,6 +425,11 @@ pub fn run_uninstall(
         say(ctx.out, &format!("removed {}", p.display()));
     }
     for p in &plan.keep {
+        // `--purge` needs a capi, and that is what just went.
+        let p = p.replace(
+            "; --purge removes)",
+            "; delete the folder when you do not need it)",
+        );
         say(ctx.out, &format!("kept    {p}"));
     }
     say(ctx.out, "Captain is uninstalled");

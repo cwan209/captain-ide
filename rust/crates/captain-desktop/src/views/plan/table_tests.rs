@@ -466,11 +466,16 @@ fn a_split_carries_the_waits_it_can(cx: &mut TestAppContext) {
     assert!(notice(cx, &page).is_some_and(|n| n.contains("等待关系没接到")));
 }
 
-/// Switching the language builds the page again; a half-edited cell went with the old one (12/22).
+/// Switching the language builds the page again, and so does the next start: a half-edited cell
+/// went with the old one (12/22).
 #[gpui_kit::test]
-fn a_half_edited_cell_survives_the_page_being_built_again(cx: &mut TestAppContext) {
+fn a_half_edited_cell_survives_a_restart(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    cx.update(|cx| crate::ui::draft::install(home.path(), cx));
     let (h, _, store) = open_table(cx);
     let again = |cx: &mut TestAppContext, acceptance: &str| {
+        // Forgets what is in memory and reads the file.
+        cx.update(|cx| crate::ui::draft::install(home.path(), cx));
         let page = h
             .update(cx, |root, window, cx| {
                 let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));

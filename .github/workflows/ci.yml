@@ -12,6 +12,11 @@ on:
     - cron: '17 * * * *'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      retest:
+        description: PRs' head commits; only `rust` runs, on all of them merged into main (retest.yml)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -74,8 +79,10 @@ jobs:
           SHA: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          RETEST: ${{ inputs.retest }}
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
+          if [ -n "$RETEST" ]; then out ts false; out heavy false; out rust true; exit 0; fi
           # The PR's `mac-mini` status, unless the check on the Mac already reported on this commit. It is
           # required, so a PR left without one waits forever: fail instead, a re-run writes it. A fork's
           # token cannot write one; whoever merges the fork's PR decides about it by hand.
@@ -306,11 +313,33 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.retest && '0' || '1' }}
+      # GitHub's own merge commit of a PR (refs/pull/N/merge) stays on the main it was made with.
+      - id: retest
+        if: inputs.retest
+        env:
+          RETEST: ${{ inputs.retest }}
+        working-directory: .
+        run: |
+          git config user.name retest && git config user.email retest@localhost
+          git fetch -q origin main && git checkout -q --detach origin/main
+          for head in $RETEST; do
+            git fetch -q origin "$head"
+            # merge.ts leaves it out too: GitHub reports the conflict once the ones before it landed.
+            git merge -q --no-ff --no-edit "$head" || { git merge --abort; echo "::warning::$head conflicts, left out"; }
+          done
+          [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ] || exit 1
+          git diff --name-only origin/main HEAD > "$RUNNER_TEMP/changed-files"
+          echo "main $(git rev-parse origin/main) + $RETEST" >> "$GITHUB_STEP_SUMMARY"
+          echo "list=$RUNNER_TEMP/changed-files" >> "$GITHUB_OUTPUT"
       # rustup reads rust/rust-toolchain.toml and installs the pinned toolchain on first use.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          # A re-test runs on main's ref: code nobody merged must not fill main's cache.
+          save-if: ${{ !inputs.retest }}
       - run: cargo fmt --all --check
       # The files a PR changes, for the two steps that judge only those. Without a list (not a PR, or
       # GitHub did not answer) they judge everything.
@@ -328,14 +357,14 @@ jobs:
       # Small files keep parallel lines out of each other's way (scripts/file-size.sh).
       - run: scripts/file-size.sh
         env:
-          CHANGED_FILES: ${{ steps.changed.outputs.list }}
+          CHANGED_FILES: ${{ steps.changed.outputs.list || steps.retest.outputs.list }}
       # Nothing outside captain-adapters may lean on one agent program (scripts/agent-neutral.sh).
       - run: scripts/agent-neutral.sh
       # On a PR, only the crates it changed and every crate depending on them; anything the script
       # cannot place in one crate means the whole workspace (.github/scripts/rust-scope.py).
       - id: scope
         env:
-          LIST: ${{ steps.changed.outputs.list }}
+          LIST: ${{ steps.changed.outputs.list || steps.retest.outputs.list }}
         working-directory: .
         run: |
           pkgs=--workspace

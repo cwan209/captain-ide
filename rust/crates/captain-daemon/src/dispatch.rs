@@ -135,6 +135,7 @@ impl Dispatcher {
             // As zod did in TS: what the method does not declare is dropped, so the permission
             // check and the handler read the same call.
             strip_unknown(&spec.params, &spec.params, &mut params);
+            drop_nul(&mut params);
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
             refuse_trial_writes(caller, method, spec.mutates)?;
@@ -185,6 +186,17 @@ impl Dispatcher {
             ));
         }
         Ok(result)
+    }
+}
+
+/// Takes NUL characters out of a call's words. One pasted into a brief or a message is invisible,
+/// yet no program takes it as an argument: the task's agent, or Captain, could never start again.
+fn drop_nul(value: &mut Value) {
+    match value {
+        Value::String(s) if s.contains('\0') => s.retain(|c| c != '\0'),
+        Value::Array(items) => items.iter_mut().for_each(drop_nul),
+        Value::Object(map) => map.values_mut().for_each(drop_nul),
+        _ => {}
     }
 }
 
@@ -323,6 +335,13 @@ pub fn safe_mode(config: &DaemonConfig) -> CaptainError {
 mod strip_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn nul_characters_go_wherever_they_are() {
+        let mut v = json!({"text": "a\0b", "list": ["\0", {"x": "ok"}], "n": 1});
+        drop_nul(&mut v);
+        assert_eq!(v, json!({"text": "ab", "list": ["", {"x": "ok"}], "n": 1}));
+    }
 
     #[test]
     fn strips_like_zod() {

@@ -37,6 +37,11 @@ impl Scan<'_> {
     }
 
     fn within(&self, max_dirs: usize) -> Vec<String> {
+        // No workspace was set: launchd starts the daemon in `/`. Looking through the whole disk
+        // took 90 seconds and made macOS ask the person about removable volumes.
+        if self.workspace.parent().is_none() {
+            return Vec::new();
+        }
         // Inside a repository, only its direct children are looked at: what is deeper is its own
         // content (submodules, vendored code).
         let max_depth = if looks_like_repo(self.workspace) {

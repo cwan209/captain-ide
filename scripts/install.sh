@@ -78,8 +78,17 @@ captain_install() {
     workspace=$(cd "$workspace" && pwd)
   fi
 
+  # A command of the same name that Captain did not write is the person's own (this is the test
+  # `capi doctor` and `capi uninstall` use for our shim).
+  shim="$HOME/.local/bin/capi"
+  if [ -e "$shim" ] && ! head -c 4096 "$shim" | grep -aq 'CAPTAIN_HOME=.*/daemon/current/bin/cap'; then
+    die "$shim is there already and is not Captain's: rename or remove it, then run this again (nothing was changed)"
+  fi
+
   home="${CAPTAIN_HOME:-$HOME/.captain}"
   mkdir -p "$home"
+  # Absolute: the shim and launchd use it from other directories.
+  home=$(cd "$home" && pwd)
   chmod 700 "$home"
   work="$home/.install.$$"
   rm -rf "$work"
@@ -221,6 +230,17 @@ captain_install() {
   fi
   "$1/bin/capi" --help >/dev/null 2>&1 || die "the new capi does not run on this machine"
 
+  # A daemon refuses a database newer than itself, and launchd would start it for ever. `capi upgrade`
+  # refuses too, and says how to go back. The schema is PRAGMA user_version: four bytes, big-endian,
+  # at byte 60 of the file. The od of macOS prints an empty line after them.
+  if [ -f "$1/SCHEMA" ] && [ -s "$home/captain.db" ]; then
+    knows=$(cat "$1/SCHEMA")
+    case "$knows" in *[!0-9]* | '') die "bad SCHEMA in the tarball" ;; esac
+    has=$(od -An -tu1 -j60 -N4 "$home/captain.db" | awk 'NF == 4 { print (($1 * 256 + $2) * 256 + $3) * 256 + $4 }')
+    [ "$has" -le "$knows" ] \
+      || die "this build is older than your data in $home (schema v$has, it knows up to v$knows): it could not start. Install a newer one (nothing was changed)"
+  fi
+
   dest="$home/daemon/$hash"
   mkdir -p "$home/daemon"
   # Reinstalling the build that is live: swap the directory, never delete it under the daemon.
@@ -242,6 +262,9 @@ captain_install() {
 
   bindir="$HOME/.local/bin"
   mkdir -p "$bindir"
+  if [ -f "$shim" ] && ! grep -qF "CAPTAIN_HOME=\"$home\" exec" "$shim"; then
+    say "note: $shim was for another Captain home; it is now for $home"
+  fi
   cat >"$bindir/capi.new" <<EOF
 #!/bin/sh
 CAPTAIN_HOME="$home" exec "$cur/bin/capi" "\$@"

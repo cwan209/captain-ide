@@ -1,0 +1,34 @@
+name: Re-test
+# scripts/merge.ts finds its run by this name.
+run-name: Re-test ${{ inputs.label }}
+
+# The Linux `rust` job on PRs' heads merged into main as it is now. A PR's own run tested the main of
+# its last push; PRs that were green alone broke main together three times on 12/23.
+
+on:
+  workflow_dispatch:
+    inputs:
+      heads:
+        description: The PRs' head commits (full shas, separated by spaces)
+        required: true
+        type: string
+      label:
+        description: What the run is called
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    uses: ./.github/workflows/ci.yml
+    with:
+      retest: ${{ inputs.heads }}
+    # What ci.yml's jobs ask for; the one that runs the PR's code only reads.
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      statuses: write
+      issues: write
