@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use captain_core::domains::runs::TransitionParams;
+use captain_core::domains::tasks::IdParams;
 use captain_core::{AskListParams, Confidence, RecordVerdictParams, RunRole, RunState, TaskIntent};
 use serde_json::json;
 
@@ -300,4 +301,33 @@ async fn a_card_closes_once_the_person_merged_the_work_or_the_task_is_open_again
     set_intent(&s.st, &b.id, TaskIntent::Todo);
     s.ship.close_settled_cards().await.unwrap();
     assert!(open().is_empty());
+}
+
+#[tokio::test]
+async fn a_task_archived_before_its_turn_says_so_and_lands_once_it_is_back() {
+    let s = Setup::new();
+    let a = s.work("a", "a.txt", "a\n").await;
+    let b = s.work("b", "b.txt", "b\n").await;
+    s.passed(&b);
+    let id = IdParams::new(b.id.clone());
+    s.st.command_as("user", |c, ctx| c.task_archive(ctx, &id))
+        .unwrap();
+    let state = s.wt.inspect(&b.id).await.unwrap();
+    assert_eq!(s.wt.remove_subtree(&state).await.unwrap(), 1);
+    s.pass(&a).await;
+    s.ship.ship(&b.id).await.unwrap();
+    let asks = s.asks();
+    assert_eq!(asks.len(), 1);
+    assert!(
+        asks[0].contains("was archived before its turn"),
+        "{}",
+        asks[0]
+    );
+    assert!(!asks[0].contains("kept getting new commits"), "{}", asks[0]);
+
+    s.st.command_as("user", |c, ctx| c.task_unarchive(ctx, &id))
+        .unwrap();
+    s.ship.ship(&b.id).await.unwrap();
+    assert_eq!(s.on_main("a.txt"), "a");
+    assert_eq!(s.on_main("b.txt"), "b");
 }

@@ -35,6 +35,7 @@ const NO_HOST: &str = "There is no PR host, so Captain ";
 const UNDELIVERED: &str = "Captain could not deliver it: ";
 /// The answer that has the daemon deliver the work again.
 pub const RETRY: &str = "Try again";
+const ARCHIVED: &str = "the task was archived before its turn came";
 const REWRITTEN: &str = " was rewritten while the task ran.";
 const BACK: &str = "merging would bring them back: ";
 const ALSO_ADDS: &str = "that this work also adds: ";
@@ -202,6 +203,21 @@ pub fn deliver(offered: &[String]) -> (&'static str, &'static str) {
     }
 }
 
+fn rewritten(back: &str, by_hand: &str) -> String {
+    let back = bullets(back.trim_end_matches('.'));
+    if by_hand.is_empty() {
+        tf!(
+            "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\nCaptain 分不清哪些是任务自己的提交，需要你手动把它们挑到主分支上。",
+            "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nCaptain cannot tell the task's own commits apart, so pick them onto the main branch by hand."
+        )
+    } else {
+        tf!(
+            "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\n只合入任务自己的提交，运行：{by_hand}",
+            "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nTo land only the task's own commits, run:{by_hand}"
+        )
+    }
+}
+
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
     if let Some(said) = undelivered(rest) {
@@ -262,18 +278,12 @@ fn delivery(rest: &str) -> Option<Said> {
             .then(|| what.split_once(BACK))
             .flatten()
         {
-            let back = bullets(back.trim_end_matches('.'));
-            if by_hand.is_empty() {
-                tf!(
-                    "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\nCaptain 分不清哪些是任务自己的提交，需要你手动把它们挑到主分支上。",
-                    "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nCaptain cannot tell the task's own commits apart, so pick them onto the main branch by hand."
-                )
-            } else {
-                tf!(
-                    "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\n只合入任务自己的提交，运行：{by_hand}",
-                    "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nTo land only the task's own commits, run:{by_hand}"
-                )
-            }
+            rewritten(back, &by_hand)
+        } else if what.contains(ARCHIVED) {
+            tf!(
+                "任务做完了，但还没轮到它合并就被归档了，而别的改动已经先合进主分支，所以没有合入。取消归档后点「再试一次」，或者自己合并：{by_hand}",
+                "The work is done, but the task was archived before its turn to be merged, and other work landed first, so it is not merged. Unarchive it and click “Try again”, or merge it yourself:{by_hand}"
+            )
         } else if what.contains("has uncommitted changes") {
             tf!(
                 "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。{warn}先提交或 stash，再点「再试一次」，或者自己运行：{by_hand}",
