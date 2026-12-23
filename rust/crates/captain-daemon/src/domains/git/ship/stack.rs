@@ -14,6 +14,7 @@ use super::ShipTrees;
 use super::landing::STOP_WAIT;
 use super::outgrown::{AT_BASE, BACK_NOTE, MAX_FIXES, MAX_ROUNDS};
 use super::pr_refresh::api_path;
+use super::units::Base;
 use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
 use crate::domains::git::integration::asks_for_order;
@@ -182,6 +183,25 @@ impl ShipTrees {
             return Ok(());
         }
         let on = self.base_of(task, repo_p).await?;
+        self.point_at(task, repo_p, &on, url).await
+    }
+
+    /// The open PR of `task` goes against a branch whose own PR is merged: merged there, its work
+    /// reaches nobody. It was so when its agent had to resolve a conflict first (real use, 12/23).
+    /// A base that the person chose stays.
+    pub(super) async fn base_is_gone(&self, repo_p: &Path, goes_to: &str, on: &Base) -> bool {
+        goes_to != on.branch
+            && task_of_branch(goes_to).is_some()
+            && self.pr_of(repo_p, goes_to, "merged").await.is_some()
+    }
+
+    pub(super) async fn point_at(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        on: &Base,
+        url: &str,
+    ) -> Result<(), CaptainError> {
         let base = &on.branch;
         let path = api_path(url);
         let field = format!("base={base}");
@@ -199,7 +219,7 @@ impl ShipTrees {
             );
         }
         // It said that it is stacked on that one.
-        self.refresh_text(task, repo_p, &on, url).await;
+        self.refresh_text(task, repo_p, on, url).await;
         self.note(
             &task.id,
             format!("The PR below was merged: {url} now has {base} merged in and goes against it."),

@@ -232,7 +232,7 @@ impl Worktrees {
     }
 
     /// Moves a branch to `new`, a commit on top of it, with its files where it is checked out.
-    async fn advance(
+    pub(in crate::domains::git) async fn advance(
         &self,
         repo: &Path,
         unit: &Task,

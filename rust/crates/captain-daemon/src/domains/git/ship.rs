@@ -320,11 +320,15 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         match self.past_pr(task, repo_p, branch, &base.branch).await? {
-            Past::Has { url, note, open } => {
+            Past::Has { url, note, goes_to } => {
                 self.note(&task.id, note)?;
                 record_pr(&self.store, &task.id, &url);
-                if open {
-                    self.refresh_text(task, repo_p, base, &url).await;
+                match goes_to {
+                    Some(b) if self.base_is_gone(repo_p, &b, base).await => {
+                        self.point_at(task, repo_p, base, &url).await?;
+                    }
+                    Some(_) => self.refresh_text(task, repo_p, base, &url).await,
+                    None => {}
                 }
                 return Ok(Some(url));
             }

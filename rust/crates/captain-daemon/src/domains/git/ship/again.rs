@@ -42,8 +42,8 @@ pub(super) enum Past {
     Has {
         url: String,
         note: String,
-        /// It can still be merged, so its text matters.
-        open: bool,
+        /// Where it goes while it is open: it can still be merged, so its base and text matter.
+        goes_to: Option<String>,
     },
     /// No PR does. The one before, if any, for the note.
     Needs(Option<String>),
@@ -110,7 +110,7 @@ impl ShipTrees {
             Ok(Past::Has {
                 url: last.url.clone(),
                 note,
-                open: last.state == "OPEN",
+                goes_to: (last.state == "OPEN").then(|| last.base_ref_name.clone()),
             })
         };
         if last.state == "OPEN" {
