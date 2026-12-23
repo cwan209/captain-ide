@@ -154,3 +154,13 @@ fn a_tolerated_error_counts_as_success() {
 fn err(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Conflict, msg)
 }
+
+#[test]
+fn a_subtask_added_to_a_finished_task_says_that_it_opens_again() {
+    let mut d = tree();
+    let said = |n: &Node| child(n, "x").unwrap().ok;
+    d.nodes[0].intent = "todo".into();
+    assert!(!said(&d.nodes[0]).contains("重新打开"));
+    d.nodes[0].intent = "done".into();
+    assert!(said(&d.nodes[0]).contains("重新打开"));
+}

@@ -111,12 +111,7 @@ pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
         Pick::Move => Call::new(
             "task.move",
             json!({"id": n.id, "expectVersion": n.version, "newParentId": target.id}),
-            tf!(
-                "已把「{}」移到「{}」下面",
-                "Moved “{}” under “{}”",
-                n.title,
-                target.title
-            ),
+            moved(n, target),
         ),
         Pick::Dep if waits_on(d, &n.id, &target.id) => Call::new(
             "task.removeDep",
@@ -132,6 +127,22 @@ pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
             "task.addDep",
             json!({"blockerId": target.id, "blockedId": n.id}),
             now_waits(d, n, target),
+        ),
+    }
+}
+
+/// A move of open work into a finished task opens that again.
+fn moved(n: &Node, to: &Node) -> String {
+    let (what, title) = (&n.title, &to.title);
+    let open = n.phase != "draft" && !matches!(n.intent.as_str(), "done" | "cancelled");
+    match to.intent.as_str() {
+        "done" if open => tf!(
+            "已把「{what}」移到「{title}」下面，「{title}」因此重新打开，做完会再验收",
+            "Moved “{what}” under “{title}”, which is open again and is verified once more when it's done"
+        ),
+        _ => tf!(
+            "已把「{what}」移到「{title}」下面",
+            "Moved “{what}” under “{title}”"
         ),
     }
 }

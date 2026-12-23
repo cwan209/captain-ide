@@ -114,6 +114,12 @@ pub fn child(parent: &Node, title: &str) -> Option<Call> {
                     "Added subtask “{title}”; it starts once “{}” is reopened",
                     parent.title
                 ),
+                // Open work reopens what is above it, and an agent starts on it.
+                "done" => tf!(
+                    "已加子任务「{title}」，「{}」因此重新打开，做完会再验收",
+                    "Added subtask “{title}”; “{}” is open again and is verified once more when it's done",
+                    parent.title
+                ),
                 _ => tf!("已加子任务「{title}」", "Added subtask “{title}”"),
             },
         )
