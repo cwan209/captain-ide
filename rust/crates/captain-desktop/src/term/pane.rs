@@ -282,6 +282,12 @@ impl TermPane {
         sh.source.is_none() && sh.connect.is_none()
     }
 
+    /// Its program is gone; the last screen stays.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.shared.borrow().ended
+    }
+
     /// Connects at the next layout, in place of a try that failed: the pane keeps its focus and
     /// its splits.
     pub fn connect_again(&mut self, connect: Connect, cx: &mut Context<Self>) {

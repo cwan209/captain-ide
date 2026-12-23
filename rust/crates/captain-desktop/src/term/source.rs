@@ -3,19 +3,55 @@
 //! `captain_client::TermEvent`s on a channel, so the pane does not care which.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use super::holder::{self, Cmd};
 use std::thread;
+use std::time::Duration;
 
 use captain_client::{ClientOptions, TermEvent, TerminalConnection};
-use captain_mux::pty::{Env, Pty, PtySpec};
+use captain_mux::pty::{Env, ExitWatch, Pty, PtySpec};
 
 /// How far the daemon may run ahead of what the pane has parsed (protocol 1.26.0 credit). A
 /// flooding pane parses ~10 MB/s, so this is ~25 ms of work; past it the daemon drops output and
 /// sends the latest screen once the pane catches up.
 pub const CREDIT_WINDOW: u32 = 256 * 1024;
+
+/// The same limit for a program on our own pty: past it nothing is read, the pty fills up and the
+/// program waits. Without it Ctrl-C on `yes` showed 39 s later and the app grew to 1.7 GB (Mac
+/// mini, 12/23, debug build).
+#[derive(Debug, Default)]
+pub struct Credit {
+    ahead: Mutex<Ahead>,
+    changed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Ahead {
+    /// Read and not parsed yet.
+    bytes: usize,
+    /// The pane is gone.
+    over: bool,
+}
+
+impl Credit {
+    fn change(&self, f: impl FnOnce(&mut Ahead)) {
+        f(&mut self.ahead.lock().unwrap_or_else(PoisonError::into_inner));
+        self.changed.notify_all();
+    }
+
+    /// Waits until the pane has caught up; false when it is gone.
+    fn wait(&self) -> bool {
+        let ahead = self.ahead.lock().unwrap_or_else(PoisonError::into_inner);
+        let ahead = self
+            .changed
+            .wait_while(ahead, |a| !a.over && a.bytes >= CREDIT_WINDOW as usize)
+            .unwrap_or_else(PoisonError::into_inner);
+        !ahead.over
+    }
+}
 
 #[derive(Debug)]
 pub enum Source {
@@ -30,12 +66,11 @@ pub enum Source {
     },
     Local {
         pty: Arc<Mutex<Pty>>,
+        credit: Arc<Credit>,
     },
     /// No program: the owner feeds output with `TermPane::feed` (a recorded run's replay, tests).
     /// Keys go to `typed` when there is one (tests of what a key sends); resizes go nowhere.
-    Fed {
-        typed: Option<Arc<Mutex<Vec<u8>>>>,
-    },
+    Fed { typed: Option<Arc<Mutex<Vec<u8>>>> },
 }
 
 impl Source {
@@ -91,10 +126,41 @@ impl Source {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), String> {
+        Self::local_in(argv, None, Vec::new(), false, (cols, rows))
+    }
+
+    /// The person's own shell (`argv`) in `dir`, on a pty nothing but this app holds.
+    pub fn shell(
+        argv: &[String],
+        dir: Option<PathBuf>,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        let mut env = vec![("COLORTERM".into(), "truecolor".into())];
+        // An app started from the Dock has no locale, and zsh then shows Chinese as `<e4><b8>`.
+        if !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(set) {
+            env.push(("LANG".into(), "en_US.UTF-8".into()));
+        }
+        // A folder that is gone must not cost the person their terminal.
+        let dir = dir.filter(|d| d.is_dir());
+        Self::local_in(argv, dir, env, true, (cols, rows))
+    }
+
+    /// `ends_with_program`: over when `argv` exits, though a job it left behind still holds the
+    /// pty. Otherwise it is over when the last of them is gone.
+    fn local_in(
+        argv: &[String],
+        cwd: Option<PathBuf>,
+        mut env: Vec<(String, String)>,
+        ends_with_program: bool,
+        (cols, rows): (u16, u16),
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        env.push(("TERM".into(), "xterm-256color".into()));
         let spec = PtySpec {
             argv: argv.to_vec(),
-            cwd: None,
-            env: Env::Inherit(vec![("TERM".into(), "xterm-256color".into())]),
+            cwd,
+            env: Env::Inherit(env),
             cols,
             rows,
         };
@@ -103,11 +169,18 @@ impl Source {
         let pty = Arc::new(Mutex::new(pty));
         let (tx, rx) = mpsc::channel();
         let waiter = Arc::clone(&pty);
+        let credit = Arc::new(Credit::default());
+        let metered = Arc::clone(&credit);
+        let watch = ends_with_program.then(|| {
+            pty.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .exit_watch()
+        });
         thread::Builder::new()
             .name("local-pty".into())
-            .spawn(move || pump_local(reader, &tx, &waiter))
+            .spawn(move || pump_local(reader, &tx, &metered, &waiter, watch))
             .map_err(|e| e.to_string())?;
-        Ok((Self::Local { pty }, rx))
+        Ok((Self::Local { pty, credit }, rx))
     }
 
     /// A source fed by its owner; the receiver never yields.
@@ -142,7 +215,7 @@ impl Source {
     pub fn label(&self) -> String {
         match self {
             Self::Run { id, .. } => id.clone(),
-            Self::Local { pty } => format!(
+            Self::Local { pty, .. } => format!(
                 "local pid {}",
                 pty.lock().unwrap_or_else(PoisonError::into_inner).pid()
             ),
@@ -166,7 +239,7 @@ impl Source {
                 let _ = hold.send(Cmd::Input(bytes.to_vec()));
             }
             Self::Run { conn, .. } => conn.input(bytes),
-            Self::Local { pty } => {
+            Self::Local { pty, .. } => {
                 let _ = pty
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -182,10 +255,14 @@ impl Source {
         }
     }
 
-    /// The pane parsed `bytes` of output: the daemon may send that much more.
+    /// The pane parsed `bytes` of output: that much more may come.
     pub fn grant(&self, bytes: usize) {
-        if let Self::Run { conn, .. } = self {
-            conn.grant(bytes);
+        match self {
+            Self::Run { conn, .. } => conn.grant(bytes),
+            Self::Local { credit, .. } => {
+                credit.change(|a| a.bytes = a.bytes.saturating_sub(bytes));
+            }
+            Self::Fed { .. } => {}
         }
     }
 
@@ -202,7 +279,7 @@ impl Source {
     pub fn resize(&self, cols: u16, rows: u16) {
         match self {
             Self::Run { conn, .. } => conn.resize(cols, rows),
-            Self::Local { pty } => {
+            Self::Local { pty, .. } => {
                 let _ = pty
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -216,7 +293,8 @@ impl Source {
 impl Drop for Source {
     fn drop(&mut self) {
         // A local program dies with its pane; a daemon run keeps going (the connection detaches).
-        if let Self::Local { pty } = self {
+        if let Self::Local { pty, credit } = self {
+            credit.change(|a| a.over = true);
             let _ = pty
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -229,21 +307,121 @@ const fn libc_sighup() -> i32 {
     1
 }
 
-fn pump_local(mut reader: Box<dyn Read + Send>, tx: &Sender<TermEvent>, pty: &Mutex<Pty>) {
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if tx.send(TermEvent::Output(buf[..n].to_vec())).is_err() {
-                    return;
-                }
-            }
+/// How long the program's last words may take to arrive after it exited.
+const LAST_WORDS: Duration = Duration::from_millis(300);
+
+fn pump_local(
+    reader: Box<dyn Read + Send>,
+    tx: &Sender<TermEvent>,
+    credit: &Arc<Credit>,
+    pty: &Mutex<Pty>,
+    watch: Option<ExitWatch>,
+) {
+    if let Some(watch) = watch {
+        let (done, read_all) = mpsc::channel::<()>();
+        let out = tx.clone();
+        let metered = Arc::clone(credit);
+        let reading = thread::Builder::new()
+            .name("local-pty-read".into())
+            .spawn(move || {
+                forward_output(reader, &out, &metered);
+                drop(done);
+            });
+        if reading.is_ok() {
+            let _ = watch.wait();
+            // Nothing is ever sent: this ends when the reader does, or in time.
+            let _ = read_all.recv_timeout(LAST_WORDS);
         }
+    } else {
+        forward_output(reader, tx, credit);
     }
     let exit = pty.lock().unwrap_or_else(PoisonError::into_inner).wait();
     let _ = tx.send(TermEvent::Ended {
         state: "exited".into(),
         exit_code: exit.ok().and_then(|e| e.code).map(i64::from),
     });
+}
+
+/// Until nothing holds the pty any more, or nobody listens.
+fn forward_output(mut reader: Box<dyn Read + Send>, tx: &Sender<TermEvent>, credit: &Credit) {
+    let mut buf = vec![0u8; 64 * 1024];
+    while credit.wait() {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                credit.change(|a| a.bytes += n);
+                if tx.send(TermEvent::Output(buf[..n].to_vec())).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(script: &str, dir: Option<PathBuf>) -> String {
+        let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+        let (_source, rx) = Source::shell(&argv, dir, 200, 24).unwrap();
+        let mut out = Vec::new();
+        while let Ok(ev) = rx.recv_timeout(Duration::from_secs(20)) {
+            match ev {
+                TermEvent::Output(b) => out.extend(b),
+                TermEvent::Ended { exit_code, .. } => {
+                    assert_eq!(exit_code, Some(0));
+                    return String::from_utf8_lossy(&out).into_owned();
+                }
+                _ => {}
+            }
+        }
+        panic!("the shell did not end");
+    }
+
+    #[test]
+    fn a_shell_starts_in_its_folder_with_a_locale_and_colours() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().canonicalize().unwrap();
+        let script =
+            r#"pwd -P; echo "$TERM $COLORTERM"; [ -n "$LC_ALL$LC_CTYPE$LANG" ] && echo has-locale"#;
+        let out = run(script, Some(at.clone()));
+        assert!(out.contains(&*at.to_string_lossy()), "{out}");
+        assert!(out.contains("xterm-256color truecolor"), "{out}");
+        assert!(out.contains("has-locale"), "{out}");
+    }
+
+    /// `exit` with a server still running in the background left the pane open (Linux, 12/23).
+    #[test]
+    fn it_ends_with_the_shell_not_with_a_job_left_behind() {
+        let started = std::time::Instant::now();
+        assert!(run("sleep 12 & echo bye; exit 0", None).contains("bye"));
+        assert!(started.elapsed() < Duration::from_secs(8));
+    }
+
+    /// `yes` ran far ahead of the pane, which then took 39 s to show the Ctrl-C.
+    #[test]
+    fn a_flood_waits_for_the_pane() {
+        let argv = ["/bin/sh", "-c", "yes"].map(str::to_owned);
+        let (source, rx) = Source::shell(&argv, None, 80, 24).unwrap();
+        // All there is when nothing is parsed: silence for half a second.
+        let unread = || -> usize {
+            let next = || rx.recv_timeout(Duration::from_millis(500)).ok();
+            let size = |ev| match ev {
+                TermEvent::Output(b) => b.len(),
+                _ => 0,
+            };
+            std::iter::from_fn(next).map(size).sum()
+        };
+        let window = CREDIT_WINDOW as usize;
+        let first = unread();
+        assert!((window..window + 64 * 1024).contains(&first), "{first}");
+        source.grant(first);
+        assert!(unread() >= window, "it goes on once the pane caught up");
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_does_not_stop_the_shell() {
+        assert!(run("echo up", Some("/no/such/folder".into())).contains("up"));
+    }
 }
