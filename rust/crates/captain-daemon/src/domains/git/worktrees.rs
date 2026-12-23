@@ -583,7 +583,7 @@ impl Worktrees {
             .parent_id
             .filter(|_| self.mode() == IntegrationMode::Tree)
         else {
-            return self.default_sha(Path::new(repo)).await;
+            return self.fresh_default_sha(Path::new(repo)).await;
         };
         let parent = self.ensure(&parent_id).await?;
         self.integrate(&parent_id).await?;

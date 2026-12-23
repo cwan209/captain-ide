@@ -36,7 +36,7 @@ impl Worktrees {
         if !has_no_origin(self, repo).await && self.local_origin_dir(repo).await.is_none() {
             return Ok(None);
         }
-        let default = self.default_ref(repo).await;
+        let default = self.local_default_ref(repo).await;
         let Some(base) = default.strip_prefix("refs/heads/") else {
             return Ok(None);
         };

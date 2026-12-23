@@ -835,7 +835,7 @@ impl Code {
         }
         let Some(r) = task_ref else {
             let repo = self.worktrees.repo_for(None).await?;
-            let default = self.worktrees.default_ref(Path::new(&repo)).await;
+            let default = self.worktrees.local_default_ref(Path::new(&repo)).await;
             let rev = self
                 .g(&repo, &["rev-parse", &format!("{default}^{{commit}}")])
                 .await?;
