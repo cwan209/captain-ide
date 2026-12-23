@@ -251,7 +251,8 @@ impl Worktrees {
         };
         let cwd = Path::new(&rec.path);
         let aside = self.copy_aside(&unit.id, cwd, new).await?;
-        let r = self.raw(cwd, &["merge", "--ff-only", "--quiet", new]).await;
+        let ff = ["merge", "--ff-only", "--quiet", new];
+        let r = self.merge_whole(cwd, new, &ff).await;
         Ok(if r.code == 0 {
             self.keep_aside(&unit.id, "the default branch", aside)?;
             Restacked::Done

@@ -42,7 +42,7 @@ const READERS: [&str; 18] = [
 
 /// How the system says that it could not, in lower case. An answer about the repository has none
 /// of these.
-const MACHINE: [&str; 9] = [
+const MACHINE: [&str; 14] = [
     "input/output error",
     "cannot allocate memory",
     "out of memory",
@@ -52,6 +52,12 @@ const MACHINE: [&str; 9] = [
     "interrupted system call",
     "unable to create thread",
     "mmap failed",
+    // A full disk: git names the file and often not the reason.
+    "no space left on device",
+    "disk quota exceeded",
+    "couldn't write '",
+    "unable to write",
+    "write error",
 ];
 
 pub(super) fn only_reads(args: &[&str]) -> bool {
@@ -85,7 +91,7 @@ pub(super) fn looked(cwd: &Path, out: &Output) -> Result<(), CaptainError> {
         "" => format!("git was killed ({})", out.code),
         why => why.to_owned(),
     };
-    let what = format!("git could not look at {}: {why}", cwd.display());
+    let what = format!("git could not work in {}: {why}", cwd.display());
     Err(CaptainError::new(ErrorCode::Internal, what)
         .with_hint("nothing is wrong with the files there; the machine is short of something"))
 }
@@ -124,6 +130,8 @@ mod tests {
         assert!(is_hiccup(p, &out(128, "fatal: mmap failed: Bad address")));
         assert!(is_hiccup(p, &out(127, "Too many open files (os error 24)")));
         assert!(is_hiccup(p, &out(proc::KILLED_BY + 9, "")));
+        let full = "fatal: cannot update ref 'ORIG_HEAD': couldn't write '/r/.git/ORIG_HEAD.lock'";
+        assert!(is_hiccup(p, &out(128, full)));
     }
 
     /// A `git` that fails as a machine does until it was called `times` times.

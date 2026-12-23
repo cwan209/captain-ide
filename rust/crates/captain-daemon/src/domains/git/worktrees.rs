@@ -650,6 +650,7 @@ mod cleanup;
 mod closed;
 mod exclude;
 mod gone;
+mod half_merged;
 mod language;
 mod lazy;
 mod left_out;
