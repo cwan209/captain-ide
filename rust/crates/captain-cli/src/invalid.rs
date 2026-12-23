@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::args::{CommandSpec, command_spec, distance};
 use crate::commands::{Command, CommandTable};
+use crate::meant::meant;
 
 /// Validate shaped params against the method's schema; field errors exit 7 (§10.3).
 pub fn validate_params(api: &Api, cmd: &Command, params: &Value) -> Result<(), CaptainError> {
@@ -50,10 +51,11 @@ pub fn validate_params(api: &Api, cmd: &Command, params: &Value) -> Result<(), C
         ),
     };
     let help = format!("see `capi {command} --help`");
-    let from = if cmd.method.starts_with("wiki.") {
-        "capi wiki show <page>"
-    } else {
-        "capi task get <id>"
+    let from = match cmd.method.as_str() {
+        "wiki.edit" => "capi wiki show <page>",
+        // A plan's text has a version of its own, 0 before the first.
+        "plan.setProse" | "plan.setParts" => "capi plan show <id> --json",
+        _ => "capi task get <id>",
     };
     let hint = if missing.iter().any(|k| k == "expectVersion") {
         format!("--expect-version is the `version` that `{from}` shows; {help}")
@@ -81,6 +83,10 @@ fn word_for(spec: &CommandSpec, path: &str) -> String {
     if spec.positional.iter().any(|(k, _)| k == path) {
         return format!("<{path}>");
     }
+    // The object itself, which nobody types: each of its fields has an option.
+    if path == "patch" {
+        return "something to change (--title, --brief, --intent …)".to_owned();
+    }
     spec.flags
         .iter()
         .find(|f| !f.file && !f.duration && f.target.join(".") == path)
@@ -92,10 +98,10 @@ fn id_example(cmd: &Command, path: &str) -> &'static str {
     match (path, cmd.path.first().map(String::as_str)) {
         ("runId", _) | ("id", Some("run")) => "r_1a2b",
         ("threadId", _) => "ct_1a2b",
+        ("trialId", _) | ("id", Some("trial")) => "tr_1a2b",
         ("id", Some("ask")) => "a_1a2b",
         ("id", Some("artifact")) => "af_1a2b",
         ("id", Some("token")) => "tk_1a2b",
-        ("id", Some("trial")) => "tr_1a2b",
         ("id", Some("watch")) => "sb_1a2b",
         _ => "t_1a2b",
     }
@@ -104,10 +110,23 @@ fn id_example(cmd: &Command, path: &str) -> &'static str {
 /// The command a typo or a half-remembered name was meant to be: `taks list`, `tasks`, `new`.
 #[must_use]
 pub fn did_you_mean(table: &CommandTable, local: &[&[&str]], words: &[String]) -> Option<String> {
+    if let Some(c) = meant(words) {
+        return Some(c.to_owned());
+    }
     let first = words.first()?;
+    // Most short words are two letters from another: `done` is no typo of `move`, nor `get` of `set`.
     let close = |a: &str, b: &str| {
-        let most = if a.len().min(b.len()) < 4 { 1 } else { 2 };
-        a != b && distance(a, b) <= most
+        if a.len().min(b.len()) >= 5 {
+            return a != b && distance(a, b) <= 2;
+        }
+        let letters = |w: &str| {
+            let mut l: Vec<char> = w.chars().collect();
+            l.sort_unstable();
+            l
+        };
+        a != b
+            && a.chars().next() == b.chars().next()
+            && (distance(a, b) <= 1 || letters(a) == letters(b))
     };
     let known = |w: &[String]| table.matches(w).is_some() || table.guess(w).is_some();
     let firsts = table
@@ -180,6 +199,11 @@ mod tests {
         let (m, hint) = said("plan approve");
         assert_eq!(m, "plan approve needs <id> and --expect-version");
         assert!(hint.contains("capi task get"), "{hint}");
+        // Its own version, not the task's: that one would be refused as a conflict.
+        let (_, hint) = said("plan prose t_1a2b --prose x");
+        assert!(hint.contains("capi plan show"), "{hint}");
+        let (m, _) = said("task set t_1a2b");
+        assert!(m.ends_with("(--title, --brief, --intent …)"), "{m}");
         assert_eq!(
             said("artifact add").0,
             "artifact add needs --task-id, --kind and <ref>"
@@ -204,6 +228,9 @@ mod tests {
         assert_eq!(guess("task delte").as_deref(), Some("task delete"));
         assert_eq!(guess("doctr").as_deref(), Some("doctor"));
         assert_eq!(guess("new x").as_deref(), Some("task new"));
+        // Near in letters only, and `artifact set` would write.
+        assert_eq!(guess("artifact got"), None);
+        assert_eq!(guess("init"), None);
         assert_eq!(guess("frobnicate"), None);
         assert_eq!(guess("task"), None);
     }
