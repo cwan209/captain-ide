@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use super::picks;
 use crate::{t, tf};
 use serde::Deserialize;
 
@@ -311,6 +312,8 @@ pub struct Data {
     pub deps: Vec<Dep>,
     pub ask_trees: Vec<AskTree>,
     pub loose_asks: Vec<Ask>,
+    /// Evals that wait for a pick, as asks ([`super::picks`]).
+    pub picks: Vec<Ask>,
     pub runs: HashMap<String, Run>,
     pub connected: bool,
     pub loaded: bool,
@@ -385,6 +388,7 @@ impl Data {
     pub fn asks(&self) -> impl Iterator<Item = &Ask> {
         self.all_asks()
             .filter(|a| !a.is_note() && !self.told_by_failed_check(a) && !self.plan_not_ready(a))
+            .filter(|a| !picks::is_past(self, a))
     }
 
     /// A review of a plan that is still being checked or changed. Home asked for an approval that
@@ -449,6 +453,7 @@ impl Data {
             .iter()
             .flat_map(|t| t.asks.iter())
             .chain(self.loose_asks.iter())
+            .chain(self.picks.iter())
     }
 
     /// The run whose terminal a node shows: the live one, else the one that did the work.
