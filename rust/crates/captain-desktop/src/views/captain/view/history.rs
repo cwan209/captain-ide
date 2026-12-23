@@ -19,6 +19,10 @@ use crate::ui::bold::chinese_bold;
 impl CaptainPanel {
     /// Reads the conversation again when Captain's events moved since the last read.
     pub(in super::super) fn sync_chat(&mut self, cx: &mut Context<Self>) {
+        // A pull request is registered after Captain or its task named it.
+        if self.chat_at.is_some() {
+            self.links.read_prs(&self.store, cx);
+        }
         let at = self.store.read(cx).data().news("captain");
         // A fake store (tests, driver scripts) is read only once Captain has news: other pages'
         // tests count the calls their page makes.
