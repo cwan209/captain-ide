@@ -44,7 +44,18 @@ fn is_ours(a: &Ask) -> bool {
 }
 
 /// What the program said last: its last line about an error, else its last line.
-fn last_words(log: &Path) -> Option<String> {
+pub(super) fn last_words(log: &Path) -> Option<String> {
+    let text = end_of_log(log)?;
+    let lines = || text.lines().rev().map(str::trim).filter(|l| !l.is_empty());
+    // A crash prints its error first and a stack and a version after it.
+    let line = lines()
+        .find(|l| l.to_ascii_lowercase().contains("error"))
+        .or_else(|| lines().next())?;
+    Some(line.chars().take(MAX_WORDS).collect())
+}
+
+/// The screen the program left at the end of its log.
+pub(super) fn end_of_log(log: &Path) -> Option<String> {
     let mut f = std::fs::File::open(log).ok()?;
     let len = f.metadata().ok()?.len();
     f.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL))).ok()?;
@@ -53,13 +64,7 @@ fn last_words(log: &Path) -> Option<String> {
     // Wide, so that a long line stays one.
     let mut screen = MuxBackend.screen(500, 50, 0);
     screen.write(&bytes);
-    let text = screen.text(50);
-    let lines = || text.lines().rev().map(str::trim).filter(|l| !l.is_empty());
-    // A crash prints its error first and a stack and a version after it.
-    let line = lines()
-        .find(|l| l.to_ascii_lowercase().contains("error"))
-        .or_else(|| lines().next())?;
-    Some(line.chars().take(MAX_WORDS).collect())
+    Some(screen.text(50))
 }
 
 impl Runs {

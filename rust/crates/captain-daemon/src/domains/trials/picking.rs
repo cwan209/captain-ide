@@ -5,10 +5,11 @@
 //! task carries on from it, and the next daemon finishes what is still in there. Every step can be
 //! done again: `Worktrees::adopt_variant` goes on from where git stands.
 
+use std::path::Path;
 use std::sync::Arc;
 
-use captain_core::TaskIntent;
 use captain_core::domains::trials::{PickParams, TrialFull};
+use captain_core::{TaskIntent, TrialState};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +69,53 @@ impl TrialPicks {
             ));
         }
         refuse_moved_on(&self.store, &self.worktrees, full).await?;
-        refuse_own_work(&self.store, &self.worktrees, full, variant).await
+        refuse_own_work(&self.store, &self.worktrees, full, variant).await?;
+        self.refuse_empty(full, variant).await
+    }
+
+    /// A variant stopped before it wrote anything could be picked, and the task then said it used
+    /// that version (real eval, 12/22).
+    async fn refuse_empty(&self, full: &TrialFull, variant: i64) -> Result<(), CaptainError> {
+        let Some(v) = full.variant(variant) else {
+            return Ok(()); // `pick::apply` says so.
+        };
+        if full.trial.picked_variant == Some(variant) {
+            return Ok(());
+        }
+        let (dir, base) = (Path::new(&v.worktree_path), &full.trial.base_sha);
+        let task = &full.trial.task_id;
+        if !self
+            .worktrees
+            .variant_is_empty(task, dir, &v.branch, base)
+            .await?
+        {
+            return Ok(());
+        }
+        Err(CaptainError::new(
+            ErrorCode::Conflict,
+            format!("variant {variant} changed no files, so there is nothing to pick"),
+        )
+        .with_hint(format!(
+            "pick another variant, or start an ordinary worker: capi run start {task}"
+        )))
+    }
+
+    /// The directories of the task's earlier trials, which nobody picked from: they stayed for
+    /// good (real eval, 12/22). Their branches stay, so such a variant can still be compared.
+    async fn clear_earlier(&self, full: &TrialFull) {
+        let all = match self.store.query(|c| c.trials_of_task(&full.trial.task_id)) {
+            Ok(all) => all,
+            Err(e) => {
+                tracing::warn!(trial = full.trial.id, error = %e, "could not list the task's earlier trials");
+                return;
+            }
+        };
+        for t in all
+            .iter()
+            .filter(|t| t.trial.id < full.trial.id && t.trial.state != TrialState::Running)
+        {
+            pick::clear_others(&self.worktrees, &place_of(t), t.trial.picked_variant).await;
+        }
     }
 
     /// The pick itself: git, the record, then the task carries on. Also goes on from a pick an
@@ -108,7 +155,8 @@ impl TrialPicks {
                 &e,
             );
         }
-        pick::clear_others(&self.worktrees, &place_of(full), pick.variant).await;
+        pick::clear_others(&self.worktrees, &place_of(full), Some(pick.variant)).await;
+        self.clear_earlier(full).await;
         Ok(PickOut { trial, branch })
     }
 

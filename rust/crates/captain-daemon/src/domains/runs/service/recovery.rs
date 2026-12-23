@@ -8,12 +8,14 @@ use captain_core::{
 use serde_json::Value;
 
 use super::super::reaper::stuck_runs;
+use crate::domains::scheduler::handover_told;
 use crate::domains::scheduler::worker_handover::carried_over;
 use crate::run_control::StartRunRequest;
 use crate::supervisor;
 
 use super::never_started::starts_again;
 use super::quiet_resume::Later;
+use super::resume_again::Again;
 use super::{
     InterruptedRun, Queued, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
     RecoveryReport, Runs, lock, run_trial, task_brief,
@@ -174,10 +176,18 @@ impl Runs {
             let lossless = self.was_idle(&run.id, was) && !background;
             // Told to go on now, it would only run into the usage limit again.
             let limited = self.is_limited();
+            // The card a worker's stop left says it waits, also one from before that was kept.
+            let on_card = task.as_ref().is_some_and(|t| {
+                stuck
+                    .iter()
+                    .any(|a| carried_over(&a.body, t.intent, &run.id, &run.id).is_some())
+            });
             // An idle worker with a message waiting needs no other word to go on.
             let idle = lossless
                 && (self.nothing_to_act_on(&run)
                     || Self::handed_over(&run, task.as_ref())
+                    || on_card
+                    || self.waits_for_word(&run)
                     || (run.role == RunRole::Worker && !left.is_empty()));
             let quiet = limited || idle;
             let brief = task
@@ -193,11 +203,12 @@ impl Runs {
             } else {
                 RESUME_NOTE_LOSSY
             };
+            let again = Again::new(brief.clone(), note.to_owned());
             let req = StartRunRequest {
                 task_id: run.task_id.clone(),
                 role: run.role,
                 purpose: run.purpose,
-                brief: brief.clone(),
+                brief,
                 model: run.model.clone(),
                 effort: run.effort.clone(),
                 // A trial variant lives in its own worktree, not the task's place.
@@ -216,6 +227,7 @@ impl Runs {
             let checked = self.rt.clock.now_iso();
             let started = match self.prepare(req, "system", None).await {
                 Ok(p) => {
+                    handover_told::carry(&self.sup.run_dir(&run.id), &self.sup.run_dir(&p.run.id));
                     self.queue(&p.run.id, left);
                     self.passed_on(&run.id);
                     if quiet {
@@ -223,13 +235,13 @@ impl Runs {
                         self.note_quiet_resume(&next.id, &checked);
                         later.push(Later {
                             prepared: p,
-                            brief,
+                            again,
                             was: "idle",
                         });
                         Ok(next)
                     } else {
                         self.enter_gate(&p.run.id).await;
-                        self.launch_resumed(p, brief).await
+                        self.launch_resumed(p, again).await
                     }
                 }
                 Err(e) => {
@@ -247,14 +259,15 @@ impl Runs {
                     if run.role == RunRole::Leader {
                         self.reroute_leader(&run.id, &next.id);
                     }
-                    // Its task still waits on the person for what the worker stopped at.
-                    if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited) {
-                        for body in stuck
+                    // Its task still waits on the person for what the worker stopped at: one card,
+                    // the newest, where older daemons left one more at every restart.
+                    if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited)
+                        && let Some(body) = stuck
                             .iter()
-                            .filter_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
-                        {
-                            self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
-                        }
+                            .rev()
+                            .find_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
+                    {
+                        self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");
@@ -324,13 +337,14 @@ impl Runs {
         }
     }
 
-    /// The session could not be resumed (gone, corrupt): start fresh from the brief, and say so.
+    /// The session could not be resumed (gone, or it kept ending at once): start fresh from the brief, and say so.
     /// What was `waiting` for the run goes to the new one.
     pub(super) async fn resume_failed(&self, run: Run, brief: String, waiting: Vec<Queued>) {
         tracing::warn!(
             run_id = run.id,
             "resumed run exited at once; starting a fresh session"
         );
+        let brief = self.with_earlier_talk(&run, &brief);
         let req = StartRunRequest {
             task_id: run.task_id.clone(),
             role: run.role,

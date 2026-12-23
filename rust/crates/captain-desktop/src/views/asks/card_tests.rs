@@ -400,10 +400,14 @@ fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
         card(&d, a)
     };
     assert_eq!(keys(&of("a_1")), "ytn");
-    // Only Captain's mark is put in words: the purpose and the command stay as written.
+    let c = of("a_1");
     assert_eq!(
-        of("a_1").body.concat(),
-        "⚠ 能改到任务文件夹以外的东西：Clear the cache\n\nuv cache clean"
+        (c.body.concat().as_str(), c.outside),
+        ("Clear the cache", true)
+    );
+    assert_eq!(
+        (c.command.as_str(), c.details.as_str()),
+        ("uv cache clean", "")
     );
     let Act::Call(send) = &of("a_1").buttons[1].act else {
         panic!("a call")
@@ -540,4 +544,22 @@ fn two_cards_go_somewhere_other_than_the_task() {
         panic!("no call")
     };
     assert_eq!(send.call.method, "ask.dismiss");
+}
+
+/// Real app, 12/23: headed "Verification failed", with a button to take the result.
+#[test]
+fn unread_work_is_not_called_failed_and_cannot_be_accepted() {
+    let mut a = ask(
+        "a_9",
+        Some("t_1"),
+        "verify_fail",
+        "Verification of \"X\" fail:\nNothing was checked: /w/t_1 is on branch fix, not on captain/t_1. Only captain/t_1 is delivered. Leave it checked out.",
+    );
+    a.options = vec![verdict::ACCEPT.into()];
+    let d = data(vec![a]);
+    let c = &cards(&d)[0];
+    assert_eq!(c.label, "没法验收");
+    assert!(!c.buttons.iter().any(|b| b.label == "就这样接受"));
+    assert!(c.buttons.iter().any(|b| b.label == "重新验收"));
+    assert!(!c.body.join("\n").contains("接受"), "{:?}", c.body);
 }

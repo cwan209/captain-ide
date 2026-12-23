@@ -11,6 +11,8 @@ use crate::views::library::{self, Shelf};
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TaskTab {
+    /// The whole tree, on a main task's page only.
+    Tree,
     #[default]
     Work,
     Plan,
@@ -20,7 +22,8 @@ pub enum TaskTab {
 }
 
 impl TaskTab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Tree,
         Self::Work,
         Self::Plan,
         Self::Code,
@@ -28,9 +31,25 @@ impl TaskTab {
         Self::Trial,
     ];
 
+    /// The tabs a page has, in the order its bar shows them.
+    pub fn shown(main: bool) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |t| t.on(main) == *t)
+    }
+
+    /// The tab itself where the page has it: only a main task's has the tree.
+    #[must_use]
+    pub fn on(self, main: bool) -> Self {
+        if self == Self::Tree && !main {
+            Self::Work
+        } else {
+            self
+        }
+    }
+
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
+            Self::Tree => t!("任务树", "Task tree"),
             Self::Work => t!("工作区", "Workspace"),
             Self::Plan => t!("计划", "Plan"),
             Self::Code => t!("代码", "Code"),
@@ -61,10 +80,6 @@ pub enum Route {
         id: String,
         tab: TaskTab,
     },
-    /// The box-and-line diagram of the tree a task is in (D).
-    Tree {
-        id: String,
-    },
     /// The wiki list, or one page by slug: the library's 知识 shelf (C).
     Wiki {
         slug: Option<String>,
@@ -80,6 +95,19 @@ impl Route {
         }
     }
 
+    /// Where a click on a task leads: a main task opens on its tree, any other one, or a main task
+    /// nothing was split off yet, on its work.
+    #[must_use]
+    pub fn opening(data: &Data, id: &str) -> Self {
+        let main = data.node(id).is_some_and(|n| n.parent_id.is_none());
+        let tab = if main && data.children(id).next().is_some() {
+            TaskTab::Tree
+        } else {
+            TaskTab::Work
+        };
+        Self::Task { id: id.into(), tab }
+    }
+
     /// Stable id for driver scripts and page caches (`route-task-t_1-plan`).
     #[must_use]
     pub fn key(&self) -> String {
@@ -93,7 +121,6 @@ impl Route {
             Self::Problems => "problems".into(),
             Self::Settings => "settings".into(),
             Self::Task { id, tab } => format!("task-{id}-{tab:?}").to_lowercase(),
-            Self::Tree { id } => format!("tree-{id}"),
             Self::Wiki { slug: None } => "wiki".into(),
             Self::Wiki { slug: Some(s) } => format!("wiki-{s}"),
         }
@@ -118,7 +145,6 @@ impl Route {
             Self::Task { tab, .. } => {
                 format!("{} › {}", t!("任务页", "Task page"), tab.label())
             }
-            Self::Tree { .. } => t!("任务树", "Task tree").to_owned(),
             Self::Wiki { slug: Some(_) } => {
                 format!("{} › {}", library::name(), t!("页面", "Page"))
             }
@@ -150,12 +176,12 @@ impl Route {
             Self::NewTask => fixed(t!("新任务", "New task"), &mut out),
             Self::Problems => fixed(t!("问题报告", "Problem reports"), &mut out),
             Self::Settings => fixed(t!("设置", "Settings"), &mut out),
-            Self::Task { id, .. } | Self::Tree { id } => {
+            Self::Task { id, .. } => {
                 let mut chain = Vec::new();
                 let mut cur = data.node(id);
                 // A cycle in bad data must not hang the frame.
                 while let Some(n) = cur.filter(|_| chain.len() < 64) {
-                    chain.push((n.title.clone(), Self::task(n.id.clone())));
+                    chain.push((n.title.clone(), Self::opening(data, &n.id)));
                     cur = n.parent_id.as_deref().and_then(|p| data.node(p));
                 }
                 if chain.is_empty() {
@@ -163,14 +189,9 @@ impl Route {
                 }
                 chain.reverse();
                 out.extend(chain);
-                match self {
-                    Self::Tree { .. } => fixed(t!("任务树", "Task tree"), &mut out),
-                    // The page itself is the last crumb, at the tab it is on.
-                    _ => {
-                        if let Some(last) = out.last_mut() {
-                            last.1 = self.clone();
-                        }
-                    }
+                // The page itself is the last crumb, at the tab it is on.
+                if let Some(last) = out.last_mut() {
+                    last.1 = self.clone();
                 }
             }
             Self::Wiki { slug } => {
@@ -278,9 +299,18 @@ mod tests {
         let labels: Vec<_> = r.crumbs(&data).into_iter().map(|c| c.0).collect();
         assert_eq!(labels, ["主页", "T a", "T b", "T c"]);
         assert_eq!(r.crumbs(&data).last().map(|c| c.1.clone()), Some(r.clone()));
-        let tree = Route::Tree { id: "b".into() };
-        let labels: Vec<_> = tree.crumbs(&data).into_iter().map(|c| c.0).collect();
-        assert_eq!(labels, ["主页", "T a", "T b", "任务树"]);
+        // A main task opens on its tree, a part of it on its work.
+        let tree = Route::Task {
+            id: "a".into(),
+            tab: TaskTab::Tree,
+        };
+        assert_eq!(r.crumbs(&data)[1].1, tree);
+        assert_eq!(r.crumbs(&data)[2].1, Route::task("b"));
+        let alone = Data {
+            nodes: vec![node("a", None)],
+            ..Data::default()
+        };
+        assert_eq!(Route::opening(&alone, "a"), Route::task("a"));
         // Unknown task (not loaded yet): no id on screen.
         let lost = Route::task("zzz").crumbs(&Data::default());
         assert_eq!(lost[1].0, "任务");

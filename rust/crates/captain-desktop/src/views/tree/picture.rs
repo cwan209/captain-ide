@@ -22,7 +22,7 @@ use super::flow::{Layout, layout};
 use super::items::{Item, chain, items, nests, waits};
 use super::shape::{Flow, HEAD, Rect};
 use crate::app::nav;
-use crate::app::routes::Route;
+use crate::app::routes::{Route, TaskTab};
 use crate::store::model::Data;
 use crate::store::{Changed, Store};
 use crate::t;
@@ -37,11 +37,22 @@ mod node;
 mod overlay;
 mod scene;
 
-/// The task that was last asked for and whose tree has not shown it yet.
+/// The task [`show`] was last asked for and the tree of it has not shown yet.
 #[derive(Default)]
 struct Wanted(Option<String>);
 
 impl Global for Wanted {}
+
+/// Goes to the tree the task `id` is in and brings it into sight there.
+pub fn show(id: &str, cx: &mut App) {
+    let root = nav::store(cx).read(cx).data().root_of(id).to_owned();
+    cx.set_global(Wanted(Some(id.to_owned())));
+    let to = Route::Task {
+        id: root,
+        tab: TaskTab::Tree,
+    };
+    nav::go(to, cx);
+}
 
 /// How long the dot of a finished task runs.
 const RUN: Duration = Duration::from_millis(700);
@@ -74,6 +85,8 @@ pub struct TreeView {
     /// The opened task the camera aims at; the whole tree when none.
     looking: Option<String>,
     camera: Camera,
+    /// The app's text size at the last paint, 1 when normal. The boxes hold text, so they follow it.
+    text: f32,
     /// The next frame shows a move of the pointer itself, so the camera may not lag behind it.
     direct: bool,
     hover: Option<String>,
@@ -134,6 +147,7 @@ impl TreeView {
             selected: None,
             looking: None,
             camera: Camera::default(),
+            text: 1.,
             direct: false,
             hover: None,
             picture: None,
@@ -197,9 +211,9 @@ impl TreeView {
         .detach();
     }
 
-    /// Items and places for the data, what is open and the area's width.
+    /// Items and places for the data, what is open and the width there is for boxes of this size.
     fn picture(&mut self) -> Rc<Picture> {
-        let width = self.area.get().w;
+        let width = self.area.get().w / self.text;
         if let Some(p) = &self.picture
             && (p.width - width).abs() < 0.5
         {
@@ -226,6 +240,7 @@ impl TreeView {
             at: self.looking.as_deref().and_then(|id| p.place(id)),
             area: (area.w, area.h),
             flow: p.flow,
+            text: self.text,
         }
     }
 
@@ -350,6 +365,7 @@ impl Picture {
 
 impl Render for TreeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.text = crate::ui::text_size::scale(window);
         let p = self.picture();
         let empty = p.items.is_empty();
         let picture = if empty {

@@ -419,6 +419,12 @@ impl Runs {
             }
         }
 
+        self.note_config_dir(&plan.env);
+        if let Some(r) = &req.resume {
+            self.bring_session(adapter.as_ref(), &r.from, &plan.env, &cwd, &session_ref)
+                .await;
+        }
+
         Ok(Prepared {
             run: rec.run,
             task_id: req.task_id,

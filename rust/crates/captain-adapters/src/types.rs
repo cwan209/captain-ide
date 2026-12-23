@@ -602,6 +602,15 @@ pub struct SessionStep {
     pub key: Option<String>,
 }
 
+/// The words a session's last finished turn ended with. Untrusted agent output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClosingReply {
+    /// Markdown, as the agent wrote it.
+    pub text: String,
+    /// ISO-8601 UTC.
+    pub at: String,
+}
+
 /// The error type of adapters: a plan that cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanError(pub String);
@@ -723,6 +732,10 @@ pub trait Adapter: Send + Sync {
     }
     /// The parts of the session's opening prompt, when its log records them.
     fn session_context(&self, _log: &str) -> Option<SessionContext> {
+        None
+    }
+    /// What the agent said at the end of its last finished turn.
+    fn session_closing(&self, _log: &str) -> Option<ClosingReply> {
         None
     }
 }

@@ -3,20 +3,31 @@
 //! the task's state moves, the last change of a burst always read in the end. While an agent works
 //! and the page is on screen it is also read every [`LIVE`]: a wait for the person is no event.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Task, Window, div};
+use gpui_kit::{
+    AnyElement, App, Context, Entity, IntoElement, Render, ScrollAnchor, ScrollHandle,
+    Subscription, Task, TestSupportExt as _, Window, div, px,
+};
 use serde_json::json;
 
-use super::chart::ReportChart;
-use super::fmt::epoch_ms;
+use super::fmt::{dur, epoch_ms};
 use super::ledger::{Open, live};
+use super::list::{Item, List, Mode, View, build, legend};
+use super::list_view::{RowState, Slide, heading, row, total};
 use super::model::Report;
-use super::timeline::layout;
+use super::summary::{Go, hints};
+use super::tips::{how_to_read, tip};
 use crate::store::Store;
 use crate::ui::tone::Tone;
+use crate::ui::{motion, parts};
+use crate::views::status::Status;
+use crate::views::status_mark::StatusMark;
 use crate::views::trial::page::moves;
 use crate::{t, tf};
 
@@ -24,23 +35,39 @@ use crate::{t, tf};
 const EVERY: Duration = Duration::from_secs(5);
 /// How often a report of a working agent is read while it is on screen.
 const LIVE: Duration = Duration::from_secs(10);
+/// How long the bars take from one view to the next.
+const SLIDE: Duration = Duration::from_millis(550);
+/// A little longer than a fold takes to open.
+const UNFOLD: Duration = Duration::from_millis(320);
+const PAGE_W: f32 = 1120.0;
+const COSTS: &str = "costs";
+
+type Shown = (Rc<Report>, Rc<List>);
 
 pub struct ReportTab {
     store: Entity<Store>,
     seen: u64,
     _watch: Subscription,
     task: Option<String>,
-    report: Option<Result<Report, String>>,
+    report: Option<Result<Shown, String>>,
     last: Option<Instant>,
     /// A read is out, or one is waiting for [`EVERY`] to pass.
     busy: bool,
     due: bool,
     /// The timer for the next [`LIVE`] read, while one runs.
     ticking: Option<Task<()>>,
-    /// Rows of the ledger the person unfolded; reset when the page shows another task.
+    /// What the person unfolded; reset when the page shows another task.
     open: Open,
-    /// The time split counts idle too (off: working time only).
-    with_idle: bool,
+    mode: Mode,
+    /// The view before this one: where the bars slide from.
+    before: Mode,
+    /// The row pointed at, and what the bar under the pointer is.
+    hot: Option<usize>,
+    tip: Option<(usize, usize)>,
+    /// The run a hint's button leads to.
+    goal: Option<String>,
+    scroll: ScrollHandle,
+    anchor: ScrollAnchor,
 }
 
 impl std::fmt::Debug for ReportTab {
@@ -60,6 +87,7 @@ impl ReportTab {
                 tab.changed(cx);
             }
         });
+        let scroll = ScrollHandle::new();
         Self {
             seen: moves(&store, cx),
             store,
@@ -71,13 +99,14 @@ impl ReportTab {
             due: false,
             ticking: None,
             open: Open::default(),
-            with_idle: false,
+            mode: Mode::default(),
+            before: Mode::default(),
+            hot: None,
+            tip: None,
+            goal: None,
+            anchor: ScrollAnchor::for_handle(scroll.clone()),
+            scroll,
         }
-    }
-
-    #[must_use]
-    pub fn report(&self) -> Option<&Result<Report, String>> {
-        self.report.as_ref()
     }
 
     /// The task page shows `task`.
@@ -88,6 +117,7 @@ impl ReportTab {
         self.task = Some(task.to_owned());
         self.report = None;
         self.open = Open::default();
+        (self.hot, self.tip, self.goal) = (None, None, None);
         self.last = None;
         self.due = false;
         self.read(cx);
@@ -99,9 +129,58 @@ impl ReportTab {
         cx.notify();
     }
 
-    pub fn set_with_idle(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.with_idle = on;
+    pub fn show(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if mode != self.mode {
+            self.before = std::mem::replace(&mut self.mode, mode);
+            self.tip = None;
+            cx.notify();
+        }
+    }
+
+    /// Where a hint's button leads: its run unfolded on the timeline, or the cost detail.
+    pub fn go(&mut self, go: &Go, window: &mut Window, cx: &mut Context<Self>) {
+        let (view, key) = match go {
+            Go::Run(id) => (View::Line, id.as_str()),
+            Go::Costs => (View::Cost, COSTS),
+        };
+        self.show(Mode { view, ..self.mode }, cx);
+        self.open.open(key);
+        self.goal = Some(key.to_owned());
         cx.notify();
+        // Once it is unfolded: before that the page may be too short to scroll there.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(UNFOLD).await;
+            let _ = this.update_in(cx, |t, window, cx| {
+                t.anchor.scroll_to(window, cx);
+                // Moving the handle draws nothing by itself.
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The pointer came to row `i`, or left it.
+    pub fn hover(&mut self, i: usize, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.hot = Some(i);
+        } else if self.hot == Some(i) {
+            (self.hot, self.tip) = (None, None);
+        }
+        cx.notify();
+    }
+
+    /// The pointer is at `x` (0..=1) of row `i`'s bars, which are `wide` pixels.
+    pub fn point_at(&mut self, i: usize, x: f64, wide: f64, cx: &mut Context<Self>) {
+        let Some(Ok((_, list))) = &self.report else {
+            return;
+        };
+        let hit = list.items.get(i).and_then(|it| it.hit(self.mode, x, wide));
+        let tip = hit.map(|b| (i, b));
+        if tip != self.tip {
+            self.tip = tip;
+            cx.notify();
+        }
     }
 
     /// The task's state moved.
@@ -169,9 +248,16 @@ impl ReportTab {
                     return;
                 }
                 t.report = Some(match result {
-                    Ok(v) => Report::parse(&v),
+                    Ok(v) => Report::parse(&v).map(|r| {
+                        // A live run's line ends at the report's time, else now.
+                        let now = epoch_ms(&r.generated_at).unwrap_or_else(now_ms);
+                        let list = build(&r, now);
+                        (Rc::new(r), Rc::new(list))
+                    }),
                     Err(e) => Err(crate::views::problem::reason(&e)),
                 });
+                // Its rows may be others now.
+                (t.hot, t.tip) = (None, None);
                 if std::mem::take(&mut t.due) {
                     t.changed(cx);
                 }
@@ -188,11 +274,166 @@ fn now_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-impl Render for ReportTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if matches!(&self.report, Some(Ok(r)) if live(r)) {
-            self.tick(cx);
+impl ReportTab {
+    /// The state of the row's task; nothing for a run that is over while its task goes on.
+    fn mark(&self, r: &Report, item: &Item, cx: &App) -> Option<StatusMark> {
+        let run = r.runs.get(item.run?)?;
+        let status = if item.live {
+            Status::Running
+        } else {
+            let data = self.store.read(cx).data();
+            let s = Status::of(data, data.node(run.task_id.as_deref()?)?);
+            if matches!(s, Status::Running | Status::Idle | Status::Verifying) {
+                return None;
+            }
+            s
+        };
+        let id = gpui_kit::SharedString::from(format!("report-mark-{}", run.run_id));
+        Some(StatusMark::new(id, status))
+    }
+
+    fn list(&mut self, shown: &Shown, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let (r, l) = shown;
+        let mode = self.mode;
+        let slide = Slide {
+            from: self.before,
+            to: mode,
+            t: motion::once("report-slide", mode, SLIDE, window, cx),
+        };
+        let line = self
+            .tip
+            .and_then(|(i, b)| {
+                let item = l.items.get(i)?;
+                Some(tip(r, item, item.bars.get(b)?))
+            })
+            .unwrap_or_else(|| how_to_read(l, mode.view));
+        let tab = cx.entity();
+        let pick = tab.clone();
+        let views = parts::segmented(
+            "report-view",
+            [
+                t!("时间线", "Timeline"),
+                t!("时长", "Time"),
+                t!("花费", "Cost"),
+            ],
+            mode.view.index(),
+            move |i, _, cx| {
+                if let Some(view) = View::ALL.get(i).copied() {
+                    pick.update(cx, |t, cx| t.show(Mode { view, ..t.mode }, cx));
+                }
+            },
+        );
+        let mut rows = Vec::new();
+        for (i, item) in l.items.iter().enumerate() {
+            let key = item.run.and_then(|n| r.runs.get(n)).map(|x| &x.run_id);
+            let state = RowState {
+                open: key.is_some_and(|k| self.open.is_open(k, false)),
+                dim: self.hot.is_some_and(|h| h != i),
+                mark: self.mark(r, item, cx),
+                report: r,
+                list: l,
+                slide,
+            };
+            let goal = key.is_some() && key == self.goal.as_ref();
+            rows.extend(
+                row(i, state, &tab, window, cx)
+                    .map(|d| d.when(goal, |d| d.anchor_scroll(Some(self.anchor.clone())))),
+            );
         }
+        let cash = mode.view == View::Cost;
+        let idle = r.root().map_or(0, |t| t.subtree.idle_ms);
+        let toggle = (mode.view == View::Time && idle > 0).then(|| {
+            let tab = tab.clone();
+            Checkbox::new("report-with-idle")
+                .label(tf!(
+                    "把空闲也算进来（{}）",
+                    "Count idle time too ({})",
+                    dur(idle)
+                ))
+                .checked(mode.idle)
+                .on_click(move |on: &bool, _, cx| {
+                    let idle = *on;
+                    tab.update(cx, |t, cx| t.show(Mode { idle, ..t.mode }, cx));
+                })
+                .into_any_element()
+        });
+        let title = if cash {
+            t!("钱花在哪", "Where the money went")
+        } else {
+            t!("时间花在哪", "Where the time went")
+        };
+        v_flex()
+            .gap_6()
+            .when(!legend(l, mode).is_empty(), |d| {
+                d.child(total(l, slide, title, toggle, cx))
+            })
+            .child(
+                v_flex()
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .pb_2()
+                            .child(heading(t!("每个 agent", "Each agent")))
+                            .child(
+                                div()
+                                    .id("report-tip")
+                                    .test_support()
+                                    .aria_label(gpui_kit::SharedString::from(line.clone()))
+                                    .flex_1()
+                                    .min_w(px(200.0))
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(Tone::Muted.hsla(cx))
+                                    .child(line),
+                            )
+                            .child(views),
+                    )
+                    .children(rows),
+            )
+            .when(cash, |d| d.children(self.costs(r, window, cx)))
+            .into_any_element()
+    }
+
+    /// 花费明细: folded until asked for, so that the page stays one list.
+    fn costs(
+        &mut self,
+        r: &Rc<Report>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if super::costs::breakdown(r).is_empty() {
+            return None;
+        }
+        let open = self.open.is_open(COSTS, false);
+        let label = if open {
+            t!("收起花费明细", "Hide cost detail")
+        } else {
+            t!("花费明细", "Cost detail")
+        };
+        let (tab, keys, report) = (cx.entity(), self.open.clone(), Rc::clone(r));
+        let button = parts::secondary("report-costs-toggle", label, cx)
+            .on_click(cx.listener(|t, _, _, cx| t.toggle(COSTS, false, cx)));
+        let goal = self.goal.as_deref() == Some(COSTS);
+        Some(
+            v_flex()
+                .id("report-costs-fold")
+                .when(goal, |d| d.anchor_scroll(Some(self.anchor.clone())))
+                .child(h_flex().child(button))
+                .child(motion::fold(
+                    "report-costs-body",
+                    open,
+                    window,
+                    cx,
+                    move |_, cx| super::costs_view::detail(&report, &keys, &tab, cx),
+                ))
+                .into_any_element(),
+        )
+    }
+}
+
+impl Render for ReportTab {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let note = |t: String| {
             div()
                 .p_4()
@@ -201,21 +442,52 @@ impl Render for ReportTab {
                 .child(t)
                 .into_any_element()
         };
-        match &self.report {
-            None => note(t!("读取报告中…", "Loading report…").into()),
-            Some(Err(e)) => note(tf!("读不了报告：{e}", "Cannot read the report: {e}")),
-            Some(Ok(r)) => {
-                // A live run's lane runs to the report's time, else to now.
-                let now = epoch_ms(&r.generated_at).unwrap_or_else(now_ms);
-                ReportChart::new(
-                    r.clone(),
-                    layout(r, now),
-                    cx.entity(),
-                    self.open.clone(),
-                    self.with_idle,
-                )
-                .into_any_element()
-            }
+        let shown = match &self.report {
+            None => return note(t!("读取报告中…", "Loading report…").into()),
+            Some(Err(e)) => return note(tf!("读不了报告：{e}", "Cannot read the report: {e}")),
+            Some(Ok(shown)) => shown.clone(),
+        };
+        let r = &shown.0;
+        if live(r) {
+            self.tick(cx);
         }
+        if shown.1.items.is_empty() {
+            return parts::empty(
+                t!("还没有运行记录", "No runs yet"),
+                t!(
+                    "开工以后，时间和钱花在哪会出现在这里",
+                    "Once work starts, where the time and money went shows up here"
+                ),
+                cx,
+            )
+            .into_any_element();
+        }
+        let list = self.list(&shown, window, cx);
+        let tab = cx.entity();
+        div()
+            .id("report")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(PAGE_W))
+                    .mx_auto()
+                    .px_6()
+                    .pt_6()
+                    .pb_12()
+                    .gap_6()
+                    .children(super::summary_view::head(r, cx))
+                    .child(super::summary_view::tiles(r, cx))
+                    .children(super::summary_view::hints(
+                        &hints(r),
+                        self.open.is_open("hints", false),
+                        &tab,
+                        cx,
+                    ))
+                    .child(list),
+            )
+            .into_any_element()
     }
 }

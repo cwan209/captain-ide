@@ -207,6 +207,16 @@ fn sbpl_rule(out: &mut String, action: &str, paths: &[String]) {
     out.push_str(")\n");
 }
 
+/// Other terminals of the person's, their own shell in the desktop app included: without this a
+/// sandboxed test could open `/dev/ttysNNN`, take what they type there and write on their screen
+/// (Mac mini, 12/23). A pty that the sandbox makes itself still works, through the extension macOS
+/// gives it; and since a process can hand itself that extension for any tty, issuing it is closed.
+const OTHER_TTYS: &str = r#"(deny file-read* file-write* (regex #"^/dev/ttys[0-9]+$"))
+(allow file-read* file-write*
+  (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
+(deny file-issue-extension (extension-class "com.apple.sandbox.pty"))
+"#;
+
 /// A Seatbelt profile for `sandbox-exec -p` with the filesystem rules of [`fs_rules`]: the same
 /// secrets unreadable, writes only to `cwd`, the temporary directories and the rules' allowWrite,
 /// minus their denyWrite. Seatbelt matches resolved paths, so every path given here must already
@@ -232,6 +242,7 @@ pub fn seatbelt_profile(s: &SandboxSpec, cwd: &str, tmp_dirs: &[String]) -> Stri
     sbpl_rule(&mut out, "(allow file-write*", &writable);
     sbpl_rule(&mut out, "(deny file-write*", &rules.deny_write);
     sbpl_rule(&mut out, "(deny file-read*", &unreadable);
+    out.push_str(OTHER_TTYS);
     out
 }
 
@@ -411,6 +422,8 @@ mod tests {
         let allow = p.find("(allow file-write*").unwrap_or(usize::MAX);
         let deny = p.find("(deny file-write*\n").unwrap_or(0);
         assert!(allow < deny);
+        // After "/dev" was opened for writing, or that would win.
+        assert!(p.ends_with(OTHER_TTYS));
     }
 
     #[test]
@@ -431,7 +444,7 @@ mod tests {
             }
         }
         assert!(!in_str);
-        assert!(!code.contains("(allow file-read*"), "{code}");
+        assert!(!code.contains("(allow file-read* (subpath"), "{code}");
         let r = fs_rules(&s);
         let paths = 2 + r.allow_write.len() + r.deny_write.len() + r.secrets.len();
         assert_eq!(

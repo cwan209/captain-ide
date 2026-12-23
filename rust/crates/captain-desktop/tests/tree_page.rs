@@ -1,81 +1,265 @@
-//! Headless tests of the task tree page in the real frame on a fake store.
+//! Headless tests of the task tree in the real frame on a fake store.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod support;
 
-use captain_desktop::app::routes::Route;
-use gpui_kit::TestAppContext;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use std::time::Duration;
+
+use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::{Data, Dep};
+use captain_desktop::ui::text_size;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{Bounds, MouseButton, Pixels, ScrollDelta, TestAppContext, point, px};
+use support::{TestApp, node};
+
+/// 找原因 then 改代码, which has two subtasks of its own; the second waits for the person.
+fn nested() -> Data {
+    let mut d = support::sample();
+    d.nodes = vec![
+        node("t_root", None, "修好登录", "running"),
+        node("t_why", Some("t_root"), "找原因", "running"),
+        node("t_fix", Some("t_root"), "改代码", "running"),
+        node("t_a", Some("t_fix"), "加重试", "running"),
+        node("t_c", Some("t_fix"), "加提示", "todo"),
+    ];
+    d.deps = vec![Dep {
+        blocker_id: "t_why".into(),
+        blocked_id: "t_fix".into(),
+    }];
+    d
+}
+
+fn at(id: &str) -> Route {
+    Route::Task {
+        id: id.into(),
+        tab: TaskTab::Tree,
+    }
+}
+
+/// Lets what moves arrive.
+fn settle(app: &TestApp, cx: &mut TestAppContext) {
+    for _ in 0..90 {
+        app.window(cx, |_, _| {});
+        cx.executor().advance_clock(Duration::from_millis(16));
+    }
+}
+
+fn open(cx: &mut TestAppContext, width: f32, id: &str) -> TestApp {
+    let app = support::open_wide(cx, nested(), width);
+    app.go(cx, at(id));
+    settle(&app, cx);
+    app
+}
+
+fn place(app: &TestApp, cx: &mut TestAppContext, id: &'static str) -> Bounds<Pixels> {
+    app.window(cx, |w, _| w.find(id).bounds())
+}
+
+fn shows(app: &TestApp, cx: &mut TestAppContext, id: &'static str) -> bool {
+    app.window(cx, |w, _| w.try_find(id).is_some())
+}
 
 #[gpui_kit::test]
-fn the_page_draws_the_whole_tree_follows_pushes_and_opens_tasks(cx: &mut TestAppContext) {
-    let app = support::open(cx, support::sample());
-    app.go(cx, Route::Tree { id: "t_a".into() });
-    // A second frame: the first one measures the area.
-    app.window(cx, |_, _| {});
-    app.window(cx, |w, _| {
-        assert!(w.find("node-t_root").visible());
-        assert!(w.find_by_label("加重试 等你处理").visible());
-        assert!(w.find("node-t_b").bounds().top() > w.find("node-t_root").bounds().bottom());
-    });
-    let mut data = support::sample();
+fn work_runs_from_left_to_right_into_the_main_task(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    let (why, fix, root) = (
+        place(&app, cx, "node-t_why"),
+        place(&app, cx, "node-t_fix"),
+        place(&app, cx, "node-t_root"),
+    );
+    assert!(why.right() < fix.left() && fix.right() < root.left());
+    // Shut: what is inside does not show, but that it waits for the person does.
+    assert!(!shows(&app, cx, "node-t_a"));
+    let mut data = nested();
     data.nodes
-        .push(support::node("t_c", Some("t_root"), "改文档", "draft"));
+        .push(node("t_doc", Some("t_root"), "改文档", "draft"));
     app.set_data(cx, data);
+    settle(&app, cx);
     app.window(cx, |w, _| assert!(w.find_by_label("改文档 草稿").visible()));
-    app.window(cx, |w, cx| w.double_click("node-t_b", cx));
-    assert_eq!(app.route(cx), Route::task("t_b"));
+}
+
+#[gpui_kit::test]
+fn a_narrow_window_runs_from_top_to_bottom(cx: &mut TestAppContext) {
+    let app = open(cx, 820., "t_root");
+    let (why, fix, root) = (
+        place(&app, cx, "node-t_why"),
+        place(&app, cx, "node-t_fix"),
+        place(&app, cx, "node-t_root"),
+    );
+    assert!(why.bottom() < fix.top() && fix.bottom() < root.top());
+}
+
+#[gpui_kit::test]
+fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    let card = place(&app, cx, "node-t_fix");
+    app.window(cx, |w, cx| w.click("open-t_fix", cx));
+    // On its way: it comes out of the card and does not jump.
+    app.window(cx, |_, _| {});
+    let early = place(&app, cx, "frame-t_fix");
+    assert!((early.size.width - card.size.width).abs() < px(80.));
+    settle(&app, cx);
+    let frame = place(&app, cx, "frame-t_fix");
+    let inside = place(&app, cx, "node-t_a");
+    assert!(frame.contains(&inside.origin) && frame.contains(&inside.bottom_right()));
+    // The way back is on screen, and leads back.
+    app.window(cx, |w, cx| {
+        assert!(w.find("tree-look-t_fix").visible());
+        w.click("tree-look-all", cx);
+    });
+    settle(&app, cx);
+    assert!(!shows(&app, cx, "tree-path"));
+    assert!(place(&app, cx, "frame-t_fix").size.width < frame.size.width);
+    app.window(cx, |w, cx| w.click("shut-t_fix", cx));
+    settle(&app, cx);
+    assert!(!shows(&app, cx, "node-t_a"));
+    app.window(cx, |w, cx| w.click("tree-open-all", cx));
+    settle(&app, cx);
+    assert!(shows(&app, cx, "node-t_a"));
+}
+
+#[gpui_kit::test]
+fn a_click_shows_the_details_and_a_double_click_opens(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    assert!(!shows(&app, cx, "tree-panel"), "nothing is chosen yet");
+    app.window(cx, |w, cx| w.click("node-t_fix", cx));
+    settle(&app, cx);
+    let (panel, card) = (place(&app, cx, "tree-panel"), place(&app, cx, "node-t_fix"));
+    assert!(card.right() < panel.left(), "the details cover the card");
+    // What waits below can be answered right here.
+    assert!(shows(&app, cx, "task-asks"));
+    let beside = place(&app, cx, "tree-canvas").bottom_left() + point(px(20.), px(-20.));
+    app.window(cx, |w, cx| {
+        w.pointer_down(beside, MouseButton::Left, cx);
+        w.pointer_up(beside, MouseButton::Left, cx);
+    });
+    assert!(!shows(&app, cx, "tree-panel"));
+    // One with subtasks opens in place, any other one its page.
+    app.window(cx, |w, cx| w.double_click("node-t_fix", cx));
+    settle(&app, cx);
+    assert_eq!(app.route(cx), at("t_root"));
+    app.window(cx, |w, cx| w.double_click("node-t_c", cx));
+    assert_eq!(app.route(cx), Route::task("t_c"));
+}
+
+#[gpui_kit::test]
+fn a_task_deep_inside_is_shown_with_everything_above_it_opened(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    // From its own page, and again while the tree is up already.
+    app.go(cx, Route::task("t_c"));
+    app.window(cx, |w, cx| w.click("task-tree", cx));
+    settle(&app, cx);
+    assert_eq!(app.route(cx), at("t_root"));
+    assert!(shows(&app, cx, "node-t_c") && shows(&app, cx, "tree-panel"));
+}
+
+#[gpui_kit::test]
+fn a_dot_runs_once_from_a_task_that_just_got_done(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    assert!(!shows(&app, cx, "tree-dot"));
+    let mut data = nested();
+    data.nodes[1].display_state = "done".into();
+    app.set_data(cx, data.clone());
+    let start = place(&app, cx, "tree-dot").center();
+    assert!(start.x < place(&app, cx, "node-t_why").right() + px(12.));
+    settle(&app, cx);
+    assert!(!shows(&app, cx, "tree-dot"));
+    // Never again for the same task: neither a later change nor coming back replays it.
+    app.set_data(cx, data);
+    app.go(cx, Route::Home);
+    app.go(cx, at("t_root"));
+    assert!(!shows(&app, cx, "tree-dot"));
+}
+
+#[gpui_kit::test]
+fn the_picture_moves_with_the_wheel_and_a_drag_is_no_click(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    let before = place(&app, cx, "node-t_why");
+    let middle = before.center();
+    app.window(cx, |w, cx| {
+        w.scroll(
+            "tree-canvas",
+            ScrollDelta::Pixels(point(px(30.), px(-20.))),
+            cx,
+        );
+    });
+    // At once, with no lag behind the fingers.
+    assert_eq!(
+        place(&app, cx, "node-t_why").origin,
+        before.origin + point(px(30.), px(-20.))
+    );
+    let to = middle + point(px(90.), px(40.));
+    app.window(cx, |w, cx| {
+        w.pointer_down(middle, MouseButton::Left, cx);
+        w.pointer_move(to, Some(MouseButton::Left), cx);
+        w.pointer_up(to, MouseButton::Left, cx);
+    });
+    let after = place(&app, cx, "node-t_why");
+    assert_eq!(after.origin, before.origin + point(px(120.), px(20.)));
+    assert!(!shows(&app, cx, "tree-panel"));
+}
+
+#[gpui_kit::test]
+fn keys_work_as_soon_as_it_opens(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    // The main task first, then the card to its left (#663: nothing until a click).
+    app.window(cx, |w, cx| w.press("left", cx));
+    app.window(cx, |w, cx| w.press("left", cx));
+    app.window(cx, |w, cx| w.press("space", cx));
+    settle(&app, cx);
+    assert!(shows(&app, cx, "frame-t_fix"));
+    let wide = place(&app, cx, "frame-t_fix").size.width;
+    app.window(cx, |w, cx| w.press("-", cx));
+    settle(&app, cx);
+    assert!(place(&app, cx, "frame-t_fix").size.width < wide);
+    // Away and back: it takes them again.
+    app.go(cx, Route::Home);
+    app.go(cx, at("t_root"));
+    app.window(cx, |_, _| {});
+    app.window(cx, |w, cx| w.press("f", cx));
+    settle(&app, cx);
+    assert!(!shows(&app, cx, "tree-path"));
 }
 
 #[gpui_kit::test]
 fn the_task_menu_runs_its_calls_and_says_what_happened(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
-    app.go(
-        cx,
-        Route::Tree {
-            id: "t_root".into(),
-        },
-    );
+    app.go(cx, at("t_root"));
     app.window(cx, |_, _| {});
     app.window(cx, |w, cx| w.right_click("node-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
-    let calls = app.calls(cx);
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert_eq!(calls[0].method, "run.start");
-    assert_eq!(calls[0].params["taskId"], "t_b");
+    // The page's own reads came first.
+    let last = |cx: &mut TestAppContext| app.calls(cx).pop().unwrap();
+    let call = last(cx);
+    assert_eq!(call.method, "run.start");
+    assert_eq!(call.params["taskId"], "t_b");
     app.window(cx, |w, _| {
-        assert_eq!(w.find("tree-notice").label(), Some("已启动「写测试」"));
+        assert_eq!(w.find("task-notice").label(), Some("已启动「写测试」"));
     });
     // A form opens right here, as on the task page, and its calls run from here.
     app.window(cx, |w, cx| w.right_click("node-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
-    assert_eq!(
-        app.route(cx),
-        Route::Tree {
-            id: "t_root".into()
-        }
-    );
+    assert_eq!(app.route(cx), at("t_root"));
     app.window(cx, |w, cx| {
         w.click("form-title", cx);
         w.input("写文档", cx);
         w.click("form-ok", cx);
     });
-    let calls = app.calls(cx);
-    assert_eq!(calls.len(), 2, "{calls:?}");
-    assert_eq!(calls[1].params["parentId"], "t_b");
-    assert_eq!(calls[1].params["title"], "写文档");
+    let call = last(cx);
+    assert_eq!(call.params["parentId"], "t_b");
+    assert_eq!(call.params["title"], "写文档");
     // The browser says it opened, as elsewhere (it used to open silently here).
     app.window(cx, |w, cx| w.right_click("node-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
-    support::assert_browser_opened(&app, "tree-notice", "t_b", cx);
+    support::assert_browser_opened(&app, "task-notice", "t_b", cx);
     // It goes after a while, as on Home, and the diagram doesn't move when it does.
     let at = app.window(cx, |w, _| w.find("node-t_b").bounds().origin);
     cx.executor()
-        .advance_clock(std::time::Duration::from_secs(7));
+        .advance_clock(std::time::Duration::from_secs(9));
     cx.run_until_parked();
     app.window(cx, |w, _| {
-        assert!(w.try_find("tree-notice").is_none());
+        assert!(w.try_find("task-notice").is_none());
         assert_eq!(w.find("node-t_b").bounds().origin, at);
     });
 }
@@ -83,7 +267,7 @@ fn the_task_menu_runs_its_calls_and_says_what_happened(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_tree_that_goes_away_leaves_the_page(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
-    app.go(cx, Route::Tree { id: "t_b".into() });
+    app.go(cx, at("t_root"));
     app.window(cx, |_, _| {});
     // Archived (the store's tree leaves archived tasks out): an empty diagram says nothing.
     app.set_data(cx, captain_desktop::store::model::Data::default());
@@ -91,18 +275,18 @@ fn a_tree_that_goes_away_leaves_the_page(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::Home);
 }
 
-/// #663: keys did nothing until the canvas was clicked.
 #[gpui_kit::test]
-fn the_diagram_takes_keys_as_soon_as_it_opens(cx: &mut TestAppContext) {
-    let app = support::open(cx, support::sample());
-    app.go(cx, Route::Tree { id: "t_a".into() });
-    app.window(cx, |_, _| {});
-    app.window(cx, |w, cx| w.press("v", cx));
-    app.window(cx, |w, _| assert!(w.try_find("row-t_a").is_some()));
-    // Away and back: it takes them again.
-    app.go(cx, Route::Home);
-    app.go(cx, Route::Tree { id: "t_a".into() });
-    app.window(cx, |_, _| {});
-    app.window(cx, |w, cx| w.press("v", cx));
-    app.window(cx, |w, _| assert!(w.try_find("row-t_a").is_none()));
+fn the_tree_follows_the_text_size(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let app = open(cx, 1600., "t_root");
+    cx.update(|cx| text_size::install(text_size::path(home.path()), cx));
+    let normal = place(&app, cx, "node-t_why");
+    cx.update(|cx| text_size::set(text_size::larger(text_size::NORMAL), cx));
+    settle(&app, cx);
+    let grown = place(&app, cx, "node-t_why").size.width / normal.size.width;
+    assert!((grown - 1.1).abs() < 0.02, "{grown}");
+    cx.update(|cx| text_size::set(text_size::NORMAL, cx));
+    settle(&app, cx);
+    let back = place(&app, cx, "node-t_why").size.width / normal.size.width;
+    assert!((back - 1.).abs() < 0.02, "{back}");
 }

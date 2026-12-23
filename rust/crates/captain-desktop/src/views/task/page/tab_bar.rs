@@ -9,6 +9,7 @@ use gpui_kit::{Context, SharedString, div};
 use super::TaskPage;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
+use crate::app::tab_keys;
 use crate::t;
 use crate::ui::menu::{Pick, choose};
 use crate::ui::parts;
@@ -16,6 +17,7 @@ use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
+use crate::views::tree;
 
 impl TaskPage {
     pub(super) fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -29,7 +31,7 @@ impl TaskPage {
             .py_1()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
-            .children(TaskTab::ALL.map(|t| {
+            .children(TaskTab::shown(self.is_main()).map(|t| {
                 let id = sel.clone();
                 let id_ = SharedString::from(format!("tab-{t:?}").to_lowercase());
                 let b = if t == self.tab {
@@ -37,7 +39,10 @@ impl TaskPage {
                 } else {
                     parts::quiet(id_, t.label())
                 };
-                b.on_click(move |_, _, cx| {
+                b.when_some(tab_keys::show(t, self.is_main()), |b, key| {
+                    b.tooltip_with_action(t.label(), &key, None)
+                })
+                .on_click(move |_, _, cx| {
                     nav::go(
                         Route::Task {
                             id: id.clone(),
@@ -72,14 +77,13 @@ impl TaskPage {
                         ))
                         .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
                     )
-                    .child({
-                        let id = sel.clone();
-                        // A plain button, not a ghost: in the terminal every key goes to the agent, so
-                        // this is the way to the diagram from here (#604).
-                        parts::secondary("task-tree", t!("任务树图", "Task tree"), cx)
-                            .tooltip(t!("这棵任务树的方框图", "Box diagram of this task tree"))
-                            .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
-                    })
+            // In the terminal every key goes to the agent, so this is the way to the picture of all
+            // of it from here (#604).
+            .children((!self.is_main()).then(|| {
+                let id = sel.clone();
+                parts::secondary("task-tree", t!("在任务树里看", "Show in tree"), cx)
+                    .on_click(move |_, _, cx| tree::picture::show(&id, cx))
+            }))
             )
     }
 

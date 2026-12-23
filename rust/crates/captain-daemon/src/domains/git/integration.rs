@@ -31,6 +31,10 @@ pub const MAX_CONFLICT_FIXES: usize = 2;
 /// The task note that records each send-back; counting them bounds the retries across restarts.
 pub(crate) const CONFLICT_NOTE: &str = "merge conflict:";
 
+/// What a conflict card says in either form: how the daemon finds its own again.
+const DOES_NOT_MERGE: &str = "\" does not merge into ";
+const OWN_PR: &str = ") has its own PR, and it conflicts with another finished subtask";
+
 pub struct Integration {
     rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
@@ -200,7 +204,7 @@ impl Integration {
         };
         let body = if unit {
             format!(
-                "\"{}\" (branch {}) has its own PR, and it conflicts with another finished subtask of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
                 task.title,
                 p.branch,
                 p.into,
@@ -208,7 +212,7 @@ impl Integration {
             )
         } else {
             format!(
-                "\"{}\" does not merge into {} (branch {}): {what}.{after} Tasks cut from {} now will not have this work. Restart its worker with what to keep (`capi run start {}` after reopening it), or resolve it by hand; it merges on the next finish.",
+                "\"{}{DOES_NOT_MERGE}{} (branch {}): {what}.{after} Tasks cut from {} now will not have this work. Restart its worker with what to keep (`capi run start {}` after reopening it), or resolve it by hand; it merges on the next finish.",
                 task.title,
                 p.into,
                 p.branch,
@@ -216,6 +220,13 @@ impl Integration {
                 short_id(&p.task_id)
             )
         };
+        // After a restart the daemon meets the same conflict anew: a card more each time, seven of
+        // them on a Mac (12/23). One card a subtask, and it says how things are now.
+        let open = self.conflict_cards(Some(&p.task_id))?;
+        if open.iter().any(|a| a.body == body) {
+            return Ok(());
+        }
+        self.close(open, "the conflict changed")?;
         let cp = CreateAskParams {
             options: Vec::new(),
             kind: Some(AskKind::Stuck),
@@ -403,10 +414,7 @@ mod tests {
                 }
             } else {
                 assert_eq!(starts.len(), 2, "no third send-back");
-                let asks = st
-                    .query(|c| c.ask_list(&AskListParams::default()))
-                    .unwrap()
-                    .items;
+                let asks = open_cards(&st);
                 assert_eq!(asks.len(), 1);
                 assert!(
                     asks[0]
@@ -417,8 +425,57 @@ mod tests {
                 );
                 assert_eq!(asks[0].route_to, "user");
             }
+            if round == 3 {
+                a_restart_adds_no_card_and_a_merge_closes_it(&st, &wt, &integ, &root.id, &wa.path)
+                    .await;
+                return;
+            }
             // A new commit on the child moves its head, so the next attempt is reported again.
             commit_file(Path::new(&wa.path), "a.txt", &format!("{round}\n"));
         }
+    }
+
+    fn open_cards(st: &Store) -> Vec<captain_core::Ask> {
+        let p = AskListParams {
+            state: Some(captain_core::AskState::Open),
+            ..AskListParams::default()
+        };
+        st.query(|c| c.ask_list(&p)).unwrap().items
+    }
+
+    async fn a_restart_adds_no_card_and_a_merge_closes_it(
+        st: &Arc<Store>,
+        wt: &Arc<Worktrees>,
+        integ: &Integration,
+        root: &str,
+        child: &str,
+    ) {
+        let open = || open_cards(st);
+        let card = open().remove(0);
+        // A daemon that started since has not reported this conflict yet.
+        let p = wt.integrate(root).await.unwrap().remove(0);
+        integ.on_problem(p.clone()).await;
+        assert_eq!(open(), std::slice::from_ref(&card));
+        // Another conflict replaces it.
+        let other = MergeProblem {
+            conflicts: vec!["b.txt".into()],
+            ..p.clone()
+        };
+        integ.on_problem(other).await;
+        let now = open();
+        assert_eq!(now.len(), 1);
+        assert!(
+            now[0].body.contains("conflicts in b.txt"),
+            "{}",
+            now[0].body
+        );
+        integ.integrate(root).await;
+        assert_eq!(open().len(), 1, "it still conflicts");
+
+        commit_file(Path::new(child), "README.md", "from root\n");
+        let into = wt.integrate(root).await.unwrap();
+        assert!(into.is_empty(), "{into:?}");
+        integ.integrate(root).await;
+        assert!(open().is_empty(), "{:?}", open());
     }
 }
