@@ -6,11 +6,13 @@
 use unicode_width::UnicodeWidthStr;
 
 mod kind;
+mod lang;
 mod runs;
 
 use captain_client::report::figures::{count, dur, epoch_ms, money, pct, tokens};
 pub use captain_client::report::{Hint, Kind, Report, Run, Segment, Task, Tokens, Totals};
 use kind::{glyph, name, tone};
+pub use lang::Lang;
 use runs::runs;
 
 /// How a piece of text is meant to look; each output maps it to its own styles.
@@ -133,11 +135,14 @@ fn mini_bar(ms: u64, max: u64, cells: usize) -> String {
 /// The report as lines no wider than `cols` cells. `color` says the output can show colour: then
 /// the bar is solid and colour tells kinds apart, otherwise each kind has its own glyph.
 #[must_use]
-pub fn render(r: &Report, cols: usize, color: bool) -> Vec<RLine> {
+pub fn render(r: &Report, lang: Lang, cols: usize, color: bool) -> Vec<RLine> {
     let cols = cols.max(40);
     let mut out: Vec<RLine> = Vec::new();
     let Some(root) = r.tasks.first() else {
-        out.push(vec![p("这个任务还没有报告", Tone::Dim)]);
+        out.push(vec![p(
+            lang.t("这个任务还没有报告", "This task has no report yet"),
+            Tone::Dim,
+        )]);
         return out;
     };
     if r.runs.is_empty() {
@@ -146,23 +151,26 @@ pub fn render(r: &Report, cols: usize, color: bool) -> Vec<RLine> {
             p(cut(&root.title, cols.saturating_sub(3)), Tone::Head),
         ]);
         out.push(vec![p(
-            "还没开始执行：开始执行后，这里出现每个任务的时间线、LLM/工具/等待占比和花费。",
+            lang.t(
+                "还没开始执行：开始执行后，这里出现每个任务的时间线、LLM/工具/等待占比和花费。",
+                "No agent has worked on it yet. After that, each task's timeline, its share of LLM, tool and waiting time, and its cost are here.",
+            ),
             Tone::Dim,
         )]);
         out.push(Vec::new());
-        tree(&mut out, r, cols);
+        tree(&mut out, r, lang, cols);
         return out;
     }
-    header(&mut out, r, root, cols, color);
+    header(&mut out, r, root, lang, cols, color);
     out.push(Vec::new());
-    tree(&mut out, r, cols);
+    tree(&mut out, r, lang, cols);
     out.push(Vec::new());
-    runs(&mut out, r, cols);
-    hints(&mut out, r, cols);
+    runs(&mut out, r, lang, cols);
+    hints(&mut out, r, lang, cols);
     out
 }
 
-fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: bool) {
+fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, lang: Lang, cols: usize, color: bool) {
     let t = &root.subtree;
     out.push(vec![
         p("📊 ", Tone::Plain),
@@ -170,20 +178,23 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
     ]);
     let agent = t.agent_ms();
     let mut facts = vec![
-        format!("墙钟 {}", dur(t.wall_ms)),
-        format!("agent 时间 {}", dur(agent)),
-        format!("{} 次运行", t.runs),
-        format!("{} 次 LLM", t.llm_calls),
-        format!("{} 次工具", t.tool_calls),
+        format!("{} {}", lang.t("墙钟", "wall clock"), dur(t.wall_ms)),
+        format!("{} {}", lang.t("agent 时间", "agent time"), dur(agent)),
+        lang.count(t.runs, "次运行", "run"),
+        lang.count(t.llm_calls, "次 LLM", "LLM call"),
+        lang.count(t.tool_calls, "次工具", "tool call"),
     ];
     if r.tasks.len() > 1 {
-        facts.push(format!("{} 个任务", r.tasks.len()));
+        facts.push(lang.count(r.tasks.len(), "个任务", "task"));
     }
     wrap_words(out, &facts, " · ", cols, Tone::Plain);
     if agent > t.wall_ms && t.wall_ms > 0 {
         out.push(vec![p(
             cut(
-                "（运行有重叠：并行子任务或等验收，agent 时间比墙钟长）",
+                lang.t(
+                    "（运行有重叠：并行子任务或等验收，agent 时间比墙钟长）",
+                    "(runs overlap, so agent time is longer than the wall clock)",
+                ),
                 cols,
             ),
             Tone::Dim,
@@ -191,7 +202,10 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
     }
     let parts = t.by_kind();
     if agent == 0 {
-        out.push(vec![p("还没有运行记录", Tone::Dim)]);
+        out.push(vec![p(
+            lang.t("还没有运行记录", "Nothing is recorded yet"),
+            Tone::Dim,
+        )]);
     } else {
         let cells = shares(&parts, cols.min(72));
         let mut bar = Vec::new();
@@ -209,7 +223,7 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
                 legend.push(vec![
                     p(g.to_string(), tone(*k)),
                     p(
-                        format!(" {} {}% {}", name(*k), pct(ms, agent), dur(ms)),
+                        format!(" {} {}% {}", name(*k, lang), pct(ms, agent), dur(ms)),
                         Tone::Plain,
                     ),
                 ]);
@@ -217,13 +231,30 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
         }
         wrap_pieces(out, legend, "  ", cols);
     }
+    spent(out, r, t, lang, cols);
+}
+
+/// Tokens and money, plan checks beside them.
+fn spent(out: &mut Vec<RLine>, r: &Report, t: &Totals, lang: Lang, cols: usize) {
     let tk = &t.tokens;
     let facts = vec![
-        format!("token 输入 {}", count(tk.input)),
-        format!("输出 {}", count(tk.output)),
-        format!("缓存读 {}", count(tk.cache_read)),
-        format!("缓存写 {}", count(tk.cache_write)),
-        format!("花费 {}", money(t.cost_usd, t.cost_is_estimate)),
+        format!("{} {}", lang.t("token 输入", "tokens in"), count(tk.input)),
+        format!("{} {}", lang.t("输出", "out"), count(tk.output)),
+        format!(
+            "{} {}",
+            lang.t("缓存读", "cache read"),
+            count(tk.cache_read)
+        ),
+        format!(
+            "{} {}",
+            lang.t("缓存写", "cache write"),
+            count(tk.cache_write)
+        ),
+        format!(
+            "{} {}",
+            lang.t("花费", "cost"),
+            money(t.cost_usd, t.cost_is_estimate)
+        ),
     ];
     wrap_words(out, &facts, " · ", cols, Tone::Plain);
     // The daemon keeps plan checks out of the runs and the subtree's figures (protocol 1.34.0).
@@ -231,12 +262,14 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
         let est = plan.cost_is_estimate;
         let facts = [
             format!(
-                "另有 {} 次计划检查 {}",
-                plan.runs,
+                "{}{} {}",
+                lang.t("另有 ", "plus "),
+                lang.count(plan.runs, "次计划检查", "plan check"),
                 money(plan.cost_usd, est)
             ),
             format!(
-                "加上共 {}",
+                "{} {}",
+                lang.t("加上共", "together"),
                 money(t.cost_usd + plan.cost_usd, t.cost_is_estimate || est)
             ),
         ];
@@ -245,7 +278,10 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
     if t.cost_is_estimate {
         out.push(vec![p(
             cut(
-                "~$ 是估算：交互式会话只报估算花费，验收这类无头运行才有账单精确值",
+                lang.t(
+                    "~$ 是估算：交互式会话只报估算花费，验收这类无头运行才有账单精确值",
+                    "~$ is an estimate: only runs without a terminal, like checks, report the billed cost",
+                ),
                 cols,
             ),
             Tone::Dim,
@@ -292,7 +328,7 @@ const COST_W: usize = 7;
 /// Below this many columns the token and LLM-share columns are left out.
 const WIDE: usize = 72;
 
-fn tree(out: &mut Vec<RLine>, r: &Report, cols: usize) {
+fn tree(out: &mut Vec<RLine>, r: &Report, lang: Lang, cols: usize) {
     let wide = cols >= WIDE;
     let right_w = if wide {
         TIME_W + PCT_W + TOK_W + COST_W + 4
@@ -300,19 +336,26 @@ fn tree(out: &mut Vec<RLine>, r: &Report, cols: usize) {
         TIME_W + COST_W + 2
     };
     let title_w = cols.saturating_sub(right_w).max(10);
+    let (time, cost) = (lang.t("时间", "time"), lang.t("花费", "cost"));
     let head = if wide {
         format!(
             " {} {} {} {}",
-            right("时间", TIME_W),
+            right(time, TIME_W),
             right("LLM", PCT_W),
-            right("读→写 token", TOK_W),
-            right("花费", COST_W),
+            right(lang.t("读→写 token", "tokens r→w"), TOK_W),
+            right(cost, COST_W),
         )
     } else {
-        format!(" {} {}", right("时间", TIME_W), right("花费", COST_W))
+        format!(" {} {}", right(time, TIME_W), right(cost, COST_W))
     };
     out.push(vec![p(
-        format!("{}{head}", left(&cut("任务（含子任务）", title_w), title_w)),
+        format!(
+            "{}{head}",
+            left(
+                &cut(lang.t("任务（含子任务）", "Task (with subtasks)"), title_w),
+                title_w
+            )
+        ),
         Tone::Dim,
     )]);
     let base = r.tasks.first().map_or(0, |t| t.depth);
@@ -340,13 +383,22 @@ fn tree(out: &mut Vec<RLine>, r: &Report, cols: usize) {
     }
 }
 
-fn hints(out: &mut Vec<RLine>, r: &Report, cols: usize) {
+fn hints(out: &mut Vec<RLine>, r: &Report, lang: Lang, cols: usize) {
     out.push(Vec::new());
     if r.hints.is_empty() {
-        out.push(vec![p("💡 没看出明显可以优化的地方", Tone::Dim)]);
+        out.push(vec![p(
+            lang.t(
+                "💡 没看出明显可以优化的地方",
+                "💡 Nothing stands out to improve",
+            ),
+            Tone::Dim,
+        )]);
         return;
     }
-    out.push(vec![p("💡 可以优化的地方", Tone::Head)]);
+    out.push(vec![p(
+        lang.t("💡 可以优化的地方", "💡 What could be better"),
+        Tone::Head,
+    )]);
     for h in &r.hints {
         let warn = h.severity == "warn";
         let mut saving = Vec::new();
@@ -361,7 +413,10 @@ fn hints(out: &mut Vec<RLine>, r: &Report, cols: usize) {
             .as_deref()
             .filter(|id| Some(*id) != r.tasks.first().map(|t| t.id.as_str()))
             .and_then(|id| r.tasks.iter().find(|t| t.id == id))
-            .map(|t| format!("［{}］", t.title))
+            .map(|t| match lang {
+                Lang::Zh => format!("［{}］", t.title),
+                Lang::En => format!("[{}] ", t.title),
+            })
             .unwrap_or_default();
         let mut line = vec![
             p(
@@ -371,7 +426,12 @@ fn hints(out: &mut Vec<RLine>, r: &Report, cols: usize) {
             p(format!("{task}{}", h.message), Tone::Plain),
         ];
         if !saving.is_empty() {
-            line.push(p(format!("（约可省 {}）", saving.join(" / ")), Tone::Warn));
+            let saving = saving.join(" / ");
+            let said = match lang {
+                Lang::Zh => format!("（约可省 {saving}）"),
+                Lang::En => format!(" (could save about {saving})"),
+            };
+            line.push(p(said, Tone::Warn));
         }
         wrap_line(out, line, cols, 4);
     }
