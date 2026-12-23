@@ -116,3 +116,47 @@ fn coming_back_to_the_page_reads_the_file_again(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// macOS threw away what the app posted, and nothing said so (Mac mini, 12/23).
+#[gpui_kit::test]
+fn it_says_when_macos_does_not_let_captain_notify(cx: &mut TestAppContext) {
+    use captain_desktop::app::{closed, permission, strip};
+
+    let home = tempfile::tempdir().unwrap();
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        cx.set_global(closed::File(closed::path(home.path())));
+        captain_desktop::app::nav::go(Route::Settings, cx);
+    });
+    let shown = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        app.window(cx, |w, cx| {
+            w.render_frame(cx);
+            w.try_find("settings-notify-denied").is_some()
+        })
+    };
+    assert!(!shown(cx));
+    cx.update(|cx| permission::found(false, cx));
+    assert!(shown(cx));
+    let words = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        app.window(cx, |w, cx| {
+            w.render_frame(cx);
+            let said = w.try_find("strip-words");
+            said.and_then(|s| s.label().map(str::to_owned))
+        })
+    };
+    assert!(words(cx).is_some_and(|w| w.contains("macOS")));
+    app.window(cx, |w, cx| w.click("settings-notify-allow", cx));
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some(permission::SYSTEM_SETTINGS)
+    );
+    cx.update(|cx| {
+        strip::say("x", cx);
+        permission::found(false, cx);
+    });
+    assert_eq!(words(cx).as_deref(), Some("x"), "said once");
+    cx.update(|cx| permission::found(true, cx));
+    assert!(!shown(cx));
+}
