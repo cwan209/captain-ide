@@ -1870,6 +1870,7 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   草稿任务（自己或上面任何一层是草稿）只有人能直接 `run.start`；agent 和外部令牌一律拒绝，Captain 只能给顶层草稿启动 leader 写计划（12/22）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
+  12/23 再改：人对这个 agent 说过话（给 Captain 发消息，或回答它的卡）就重新计数。上限防的是 agent 自己转圈，以前忙的一小时里连人的新要求也被拒，回了卡也没用。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
   实现（#102，协议 1.3.0）：`task.verify {id, model?}` 先在任务的 worktree 里依次跑 `verify.commands`（每条默认 600 秒超时），
   有命令配置就记一条 `stage=commands` 的 verdict；失败就不起 verifier。通过后起 verifier（默认 haiku，`CAPTAIN_VERIFIER_MODEL`），

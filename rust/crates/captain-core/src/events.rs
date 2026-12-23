@@ -252,6 +252,33 @@ impl Core {
             .or_internal()
     }
 
+    /// Tasks an actor created after a time, in any phase (a worker's or leader's limit, §10.4).
+    pub fn count_created_since(&self, actor: &str, since: &str) -> Result<i64> {
+        self.conn
+            .query_row(
+                "SELECT count(*) FROM events WHERE type = 'task.created' AND actor = ?1 AND ts >= ?2",
+                [actor, since],
+                |r| r.get(0),
+            )
+            .or_internal()
+    }
+
+    /// When the person last answered something `actor` asked, or, for Captain, last wrote to it.
+    pub fn person_last_told(&self, actor: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT max(at) FROM (
+                   SELECT max(answered_at) AS at FROM asks
+                    WHERE state = 'answered' AND closed_by = 'user' AND author = ?1
+                   UNION ALL
+                   SELECT max(created_at) FROM captain_messages
+                    WHERE origin = 'user' AND kind = 'user_text' AND ?1 = 'captain')",
+                [actor],
+                |r| r.get(0),
+            )
+            .or_internal()
+    }
+
     /// Rebuild state tables from the event log (§5.1) into this empty, migrated database.
     ///
     /// Deliberately not rebuilt: run tokens (secrets never enter the log) and the liveness columns
