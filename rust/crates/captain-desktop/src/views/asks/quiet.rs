@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::card::{ANSWER_IN_TERMINAL, Kind, OUTSIDE_SANDBOX};
+use super::card::{ANSWER_IN_TERMINAL, Card, Kind, OUTSIDE_SANDBOX};
 use crate::store::model::{Ask, Data};
 use crate::{t, tf};
 
@@ -59,6 +59,34 @@ pub fn shorten(
         *details = words;
     }
     (shown, Wish::default())
+}
+
+/// What a closed card asks, on a line of its own: of two of Captain's questions the second said
+/// only who asks (exploratory 12/23). `None` where the heading already says it all.
+#[must_use]
+pub fn gist(c: &Card) -> Option<String> {
+    let first = || c.body.iter().flat_map(|b| b.lines());
+    let line = match c.kind {
+        // What a permission runs is never read as Markdown. Its reason for the terminal is first.
+        Kind::Permission => return said(first().next()?),
+        Kind::TerminalPermission => return said(first().last()?),
+        Kind::Question
+        | Kind::TerminalQuestion
+        | Kind::VerifyFail
+        | Kind::Blocked
+        | Kind::Handover => match &c.asked {
+            Some(q) => q.question.clone(),
+            None => first().find(|l| !l.trim().is_empty())?.to_owned(),
+        },
+        _ => return None,
+    };
+    let line = line.replace("**", "").replace('`', "");
+    said(line.trim_start_matches(['#', '-', '>', ' ']))
+}
+
+fn said(line: &str) -> Option<String> {
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!line.is_empty()).then_some(line)
 }
 
 /// The ask without the `[trial tr_…]` the daemon puts before what a version of an eval asks:
@@ -248,6 +276,28 @@ pub fn columns(s: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::asks::card::card;
+
+    #[test]
+    fn a_closed_card_says_what_it_asks() {
+        let gist = |kind: &str, body: &str| {
+            let a = Ask {
+                kind: kind.into(),
+                body: body.into(),
+                ..Ask::default()
+            };
+            gist(&card(&Data::default(), &a))
+        };
+        // The question, not what stands before it; its marks are not drawn there.
+        let asks = "两个价目表不一样。用**哪一份**？\nA. 新的\nB. 旧的";
+        assert_eq!(gist("question", asks).as_deref(), Some("用哪一份？"));
+        let told = "\n## 数据库  没有\n细节";
+        assert_eq!(gist("question", told).as_deref(), Some("数据库 没有"));
+        // A command keeps its own marks.
+        let runs = "Deletes `*` in **build**";
+        assert_eq!(gist("permission", runs).as_deref(), Some(runs));
+        assert_eq!(gist("plan_review", "Plan is ready"), None);
+    }
 
     #[test]
     fn a_permission_is_a_sentence_and_a_short_command_with_all_of_it_kept() {
