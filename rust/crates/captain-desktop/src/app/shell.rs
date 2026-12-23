@@ -94,6 +94,7 @@ pub fn install(cx: &mut App) {
 /// Runs `f` in the front window; the first one when none is active (headless tests, a just-opened
 /// app).
 fn in_window(cx: &mut App, f: fn(&mut Window, &mut App)) {
+    super::main_window::show(cx);
     if let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) {
         // Deferred: the key that fired this is still being handled inside that window.
         cx.defer(move |cx| {
