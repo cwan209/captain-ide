@@ -216,23 +216,26 @@ impl Core {
     }
 
     /// Whether a subtask was finished under the task, or the task came out of the archive, after
-    /// its own last status change. One that was finished elsewhere and moved in later doesn't
+    /// its own last status change; or that change was someone resuming it (blocked back to todo:
+    /// paused with every subtask done, a tree stood still for good, 12/23). One that was finished elsewhere and moved in later doesn't
     /// count, nor does a tree the person took up again with nothing new done in it.
     pub fn news_since_last_status(&self, task_id: &str) -> Result<bool> {
         let v = crate::sql::scalar(
             &self.conn,
             "WITH ev AS (
-                 SELECT seq, entity_id, type,
+                 SELECT seq, entity_id, type, actor,
                         coalesce(json_extract(payload, '$.before.intent'), '') AS was,
                         coalesce(json_extract(payload, '$.after.intent'), '') AS now
                  FROM events WHERE entity = 'task' AND
                    (entity_id = ?1 OR entity_id IN (SELECT id FROM tasks WHERE parent_id = ?1)))
              SELECT 1 FROM ev e
              WHERE ((e.entity_id = ?1 AND e.type = 'task.unarchived')
+                    OR (e.entity_id = ?1 AND e.type = 'task.updated' AND e.actor <> 'system'
+                        AND e.was = 'blocked' AND e.now = 'todo')
                     OR (e.entity_id <> ?1 AND e.type = 'task.updated' AND e.now = 'done' AND e.was <> 'done'
                         AND NOT EXISTS (SELECT 1 FROM ev m WHERE m.entity_id = e.entity_id
                                         AND m.type = 'task.moved' AND m.seq > e.seq)))
-               AND e.seq > coalesce((SELECT max(seq) FROM ev o WHERE o.entity_id = ?1
+               AND e.seq >= coalesce((SELECT max(seq) FROM ev o WHERE o.entity_id = ?1
                                      AND o.type = 'task.updated' AND o.was <> o.now), 0)
              LIMIT 1",
             &[&task_id],

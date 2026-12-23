@@ -11,6 +11,7 @@ import {
   finish,
   live,
   liveWorld,
+  node,
   setIntent,
   sleep,
   until,
@@ -47,6 +48,22 @@ describe.skipIf(!realDaemonAvailable())('pausing a running tree', { timeout: 120
     expect(await workers(w, a)).toHaveLength(2);
     expect(await workers(w, b)).toHaveLength(2);
     expect(await workers(w, c)).toHaveLength(1);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  // Explored 12/23: resumed with nothing left to start, the tree stood still for good.
+  test('a tree paused after its last subtask is checked once it is resumed', async () => {
+    const w = await liveWorld(1, { CAPTAIN_AUTO_VERIFY: '1' });
+    const { root, kids } = await approvedTree(w, ['a']);
+    await approve(w, root);
+    const a = kid(kids, 'a');
+    await until('a to work', () => working(w, a));
+
+    await setIntent(w, root.id, 'blocked');
+    await until('a to stop', () => stopped(w, a));
+    await setIntent(w, a, 'done');
+    await setIntent(w, root.id, 'todo');
+    await until('the tree to pass', async () => (await node(w, root.id)).intent === 'done');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
