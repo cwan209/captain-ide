@@ -180,14 +180,18 @@ pub(super) fn bullets(files: &str) -> String {
     lines.join("\n")
 }
 
-/// The command a card ends in, for its copy button.
+/// The last command on a line of its own, for the card's copy button. What to do after it may
+/// follow; what a failed command printed does not count.
 #[must_use]
 pub fn command(text: &str) -> Option<&str> {
-    text.lines().last().filter(|l| {
-        ["git -C ", "git cherry-pick "]
-            .iter()
-            .any(|c| l.starts_with(c))
-    })
+    let mut output = false;
+    text.lines()
+        .filter(|l| {
+            output ^= l.starts_with("```");
+            let known = ["git -C ", "git cherry-pick ", "ln -s ", "rm "];
+            !output && known.iter().any(|c| l.starts_with(c))
+        })
+        .last()
 }
 
 /// Only verified work goes out by itself; for the rest the person decides here.

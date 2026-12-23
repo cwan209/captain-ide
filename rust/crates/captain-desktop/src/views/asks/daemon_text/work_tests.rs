@@ -332,3 +332,15 @@ fn checked_work_is_not_said_to_have_failed_its_check() {
     };
     assert_ne!(body(PASSED), body(UNVERIFIED));
 }
+
+/// Three cards had words after their command, and no button to copy it (seen in the app, 12/23).
+#[test]
+fn a_command_is_copied_also_when_more_follows() {
+    let copied = super::command;
+    assert_eq!(
+        copied("Link it:\nln -s a b\nThen try again."),
+        Some("ln -s a b")
+    );
+    assert_eq!(copied("Then:\nrm /w/l\nIt goes on."), Some("rm /w/l"));
+    assert_eq!(copied("It failed:\n```\ngit -C /w status\n```"), None);
+}
