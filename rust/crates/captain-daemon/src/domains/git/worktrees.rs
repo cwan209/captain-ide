@@ -670,7 +670,7 @@ pub use language::{NOT_CHINESE_REPO, has_han};
 pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
-pub use repos::RepoOf;
+pub use repos::{NO_DEFAULT, RepoOf};
 pub use state::is_build_junk;
 pub use still_ships::StillShips;
 pub use stray::OnBranch;
