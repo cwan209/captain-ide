@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, ElementId, IntoElement, Pixels, RenderOnce, Window};
 
-use super::status::Status;
+use super::status::{Status, counting, done_of};
 use crate::store::model::{Data, Node};
 use crate::ui::progress::Segment;
 use crate::ui::status_ring::{Ring, StatusRing};
@@ -53,14 +53,7 @@ fn ring(status: Status) -> Ring {
 /// Cancelled subtasks and options not taken are no part of the work, so they are left out.
 #[must_use]
 pub fn steps(d: &Data, id: &str) -> Vec<Segment> {
-    let part = |n: &Node| {
-        let status = Status::of(d, n);
-        let gone = matches!(
-            status,
-            Status::Cancelled | Status::Option | Status::Archived
-        );
-        (!gone).then(|| step(status, share(n)))
-    };
+    let part = |n: &Node| counting(d, n).map(|status| step(status, share(d, n)));
     let kids: Vec<Segment> = d.children(id).filter_map(part).collect();
     if kids.is_empty() {
         d.node(id).and_then(part).into_iter().collect()
@@ -71,8 +64,8 @@ pub fn steps(d: &Data, id: &str) -> Vec<Segment> {
 
 /// The share of a task's own subtasks that is done, when it has any.
 #[allow(clippy::cast_precision_loss)] // subtask counts are far below f32's exact range.
-fn share(n: &Node) -> Option<f32> {
-    (n.badges.total > 0).then(|| n.badges.done as f32 / n.badges.total as f32)
+fn share(d: &Data, n: &Node) -> Option<f32> {
+    done_of(d, n).map(|(done, total)| done as f32 / total as f32)
 }
 
 /// Nobody knows how far an agent has come, so a task without subtasks fills by stage: at work
@@ -128,5 +121,26 @@ mod tests {
         );
         assert_eq!(steps(&d, "a"), [part(Tone::Success, 1.)]);
         assert!(steps(&d, "gone").is_empty());
+    }
+
+    #[test]
+    fn the_count_is_of_the_bars_parts_not_of_every_level() {
+        let mut d = Data {
+            nodes: vec![
+                node("t", None, "running"),
+                node("a", Some("t"), "done"),
+                node("a1", Some("a"), "done"),
+                node("b", Some("t"), "running"),
+                node("c", Some("t"), "cancelled"),
+            ],
+            ..Data::default()
+        };
+        // As the daemon counts: a, a1, b and c.
+        (d.nodes[0].badges.done, d.nodes[0].badges.total) = (2, 4);
+        (d.nodes[1].badges.done, d.nodes[1].badges.total) = (1, 1);
+        assert_eq!(done_of(&d, &d.nodes[0]), Some((1, 2)));
+        assert_eq!(steps(&d, "t").len(), 2);
+        assert_eq!(done_of(&d, &d.nodes[1]), Some((1, 1)));
+        assert_eq!(done_of(&d, &d.nodes[3]), None);
     }
 }

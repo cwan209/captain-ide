@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::store::model::{Data, Node, usd};
 use crate::views::sidebar::rollup::Rollup;
-use crate::views::status::Status;
+use crate::views::status::{Status, done_of};
 
 /// One card, or one frame when it is [`Item::open`].
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +17,7 @@ pub struct Item {
     pub status: Status,
     /// Something under it waits for the person while it is shut, so the card has to say so.
     pub needs_inside: bool,
-    /// Done and all subtasks.
+    /// How many of its own subtasks are done, and of how many.
     pub progress: Option<(u32, u32)>,
     /// How many subtasks it can open to; 0 for a task without any.
     pub kids: u32,
@@ -56,8 +56,7 @@ pub fn items<S: std::hash::BuildHasher>(
             parent,
             status: rollup.under_way(data, n),
             needs_inside: parent.is_some() && !open && waiting.contains(n.id.as_str()),
-            progress: (n.badges.total > 0)
-                .then_some((n.badges.done.min(n.badges.total), n.badges.total)),
+            progress: done_of(data, n),
             kids: u32::try_from(under.len()).unwrap_or(u32::MAX),
             open,
             meta: meta(n),

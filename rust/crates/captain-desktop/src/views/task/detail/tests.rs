@@ -18,7 +18,8 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
     let t = &detail(&d, get(&d, "t_1")).tiles;
     assert_eq!(
         (t[0].value.as_str(), t[0].label.as_str()),
-        ("1/3", "子任务完成")
+        ("0/2", "子任务完成"),
+        "of its own subtasks, not of every level"
     );
     d.nodes[3].verdict = Some(Verdict {
         stage: "commands".into(),
