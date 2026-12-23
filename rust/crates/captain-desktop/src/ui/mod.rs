@@ -27,6 +27,7 @@ pub mod menu;
 pub mod motion;
 #[cfg(test)]
 mod motion_scan;
+pub mod nesting;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod open_path;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

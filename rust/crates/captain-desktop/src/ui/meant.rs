@@ -7,9 +7,10 @@
 //! - A bare address with Chinese right after it, which Markdown reads as part of the address.
 //! - Code that starts on a list item's own line and goes on without its indent. Markdown ends the
 //!   code there, and the parser panics when the next line starts with `-`.
-//! - A line of hundreds of `>`: a quote for each overflows the parser's stack.
+//! - Hundreds of quotes or lists in one another, which overflow the parser's stack.
 
 use super::marks::code_spans;
+use super::nesting::Nesting;
 use super::paths::{percent_decode, reads_as_file};
 
 const NOTHING: char = '\u{200B}';
@@ -20,6 +21,7 @@ pub fn as_meant(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     // What closes the code we are in, and the spaces its lines and its end lack.
     let mut fence: Option<(&str, [usize; 2])> = None;
+    let mut nesting = Nesting::default();
     let mut rest = text;
     for line in text.split_inclusive('\n') {
         rest = &rest[line.len()..];
@@ -41,16 +43,15 @@ pub fn as_meant(text: &str) -> String {
             out.push_str(line);
             continue;
         }
-        if start.starts_with(TOO_DEEP) {
+        let rest = nesting.too_deep(line).map_or(line, |at| {
+            out.push_str(&line[..at]);
             out.push('\\');
-        }
-        out.push_str(&bold_line(&address_line(&link_line(line))));
+            &line[at..]
+        });
+        out.push_str(&bold_line(&address_line(&link_line(rest))));
     }
     out
 }
-
-/// More quotes in quotes than anyone writes.
-const TOO_DEEP: &str = ">>>>>>>>>>>>>>>>";
 
 fn fence_of(line: &str) -> Option<&'static str> {
     let start = line.trim_start();
@@ -371,7 +372,7 @@ mod tests {
     #[test]
     fn a_line_of_quote_signs_is_text() {
         let line = ">".repeat(300);
-        assert_eq!(as_meant(&line), format!("\\{line}"));
+        assert_eq!(as_meant(&line), format!("{}\\{}", &line[..32], &line[32..]));
         assert_eq!(as_meant(">>>>>>> main"), ">>>>>>> main");
     }
 

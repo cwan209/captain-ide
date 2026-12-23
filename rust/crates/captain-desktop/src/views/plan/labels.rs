@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+use crate::ui::nesting::Nesting;
+
 /// Whole lines `plan.get` writes, and what the page shows instead.
 const LABELS: [(&str, &str); 6] = [
     ("## Plan", "## 计划"),        // lang: as-is
@@ -60,6 +62,7 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
     let mut out = Shown::default();
     let blocks: Vec<Range<usize>> = plain.iter().flat_map(|r| blocks(md, r)).collect();
     let mut fenced = false;
+    let mut nesting = Nesting::default();
     let mut src = 0;
     for raw in md.split_inclusive('\n') {
         let line = raw.trim_end_matches(['\n', '\r']);
@@ -72,6 +75,7 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
         if line.trim_start().starts_with("```") && !plain.iter().any(|r| r.contains(&src)) {
             fenced = !fenced;
         }
+        let deep = (!fenced).then(|| nesting.too_deep(line)).flatten();
         match (!fenced).then(|| swap(line)).flatten() {
             Some(to) => {
                 out.swaps.push(Swap {
@@ -83,7 +87,9 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                 out.text.push_str(&to);
                 out.text.push_str(&raw[line.len()..]);
             }
-            None if plain.is_empty() && !raw.contains("__") => out.text.push_str(raw),
+            None if plain.is_empty() && deep.is_none() && !raw.contains("__") => {
+                out.text.push_str(raw);
+            }
             None => {
                 let code = crate::ui::marks::code_spans(line);
                 let dash = bullet(line);
@@ -109,6 +115,7 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                     let mark = dash == Some(i) || code.iter().any(|c| c.contains(&i));
                     if (ch.is_ascii_punctuation() && inside && !mark)
                         || names.contains(&i)
+                        || deep == Some(i)
                         || hard_break
                     {
                         out.swaps.push(Swap {
@@ -273,6 +280,16 @@ mod tests {
         let at = md.find("和").unwrap_or_default();
         assert_eq!(s.to_source(s.to_shown(at)), at);
         assert_eq!(&s.text[s.to_shown(at)..][..3], "和");
+    }
+
+    #[test]
+    fn prose_nested_too_deep_is_text_and_keeps_its_offsets() {
+        let md = "> ".repeat(500) + "end\n";
+        let s = shown(&md);
+        assert_eq!(s.text.len(), md.len() + 1);
+        assert_eq!(s.text.find('\\'), Some(64));
+        assert_eq!(&s.text[s.to_shown(1000)..], "end\n");
+        assert_eq!(s.to_source(s.to_shown(1000)), 1000);
     }
 
     const MD: &str =
