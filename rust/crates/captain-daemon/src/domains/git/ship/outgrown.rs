@@ -1,5 +1,5 @@
-//! News about the PR of a task that is done: it conflicts with its base, or its CI fails. A task's
-//! PR opens when the task is done, and from then on nobody owned it: the person got a card with no
+//! News about the PR of a task that is done: it conflicts with its base, its CI fails, or a
+//! reviewer wants changes. A task's PR opens when the task is done, and from then on nobody owned it: the person got a card with no
 //! button, whose answer reached no one (real use, 12/23). It is the work of the task's agent, as
 //! while the task was open (Luke 12/17): what git can merge is merged here, the rest reopens the
 //! task and goes to its agent. The person is asked when that did not help.
@@ -24,6 +24,8 @@ use crate::store::Store;
 
 /// How often an agent gets one kind of trouble before the person is asked.
 const MAX_FIXES: usize = 2;
+/// Every review asks for something new, so a second one does not mean the agent failed.
+const MAX_REVIEWS: usize = 5;
 /// Starts the note of each time, before the kind of trouble.
 const BACK_NOTE: &str = "its PR needs work:";
 
@@ -31,6 +33,7 @@ const BACK_NOTE: &str = "its PR needs work:";
 enum Trouble {
     Conflict,
     Ci,
+    Review,
 }
 
 impl Trouble {
@@ -38,6 +41,7 @@ impl Trouble {
         match kind {
             "pr.conflict" => Some(Self::Conflict),
             "pr.ci_failed" => Some(Self::Ci),
+            "pr.changes_requested" => Some(Self::Review),
             _ => None,
         }
     }
@@ -46,6 +50,14 @@ impl Trouble {
         match self {
             Self::Conflict => "conflict",
             Self::Ci => "CI",
+            Self::Review => "review",
+        }
+    }
+
+    const fn max(self) -> usize {
+        match self {
+            Self::Conflict | Self::Ci => MAX_FIXES,
+            Self::Review => MAX_REVIEWS,
         }
     }
 }
@@ -58,7 +70,11 @@ pub(super) fn is_trouble(kind: &str) -> bool {
 /// leave it alone. Without automatic PRs nothing pushes a reopened task's work, so the person hears
 /// about it as before.
 pub fn looks_after(config: &DaemonConfig, store: &Store, o: &Observed) -> Option<Task> {
-    Trouble::of(&o.change.kind)?;
+    let trouble = Trouble::of(&o.change.kind)?;
+    // A stranger's words move no agent (§14.5): the person hears about those.
+    if trouble == Trouble::Review && o.change.data.get("trusted") != Some(&Value::Bool(true)) {
+        return None;
+    }
     let head = o.change.data.get("headRef").and_then(Value::as_str)?;
     let id = task_of_branch(head)?;
     if auto_pr(config) == PullRequestMode::Off {
@@ -102,6 +118,10 @@ impl ShipTrees {
         let base = self.base_of(task, repo).await?.branch;
         let what = match trouble {
             Trouble::Ci => "its CI fails".to_owned(),
+            Trouble::Review => match o.change.data.get("author").and_then(Value::as_str) {
+                Some(who) => format!("@{who} asked for changes"),
+                None => "its reviewer asked for changes".to_owned(),
+            },
             Trouble::Conflict => {
                 let onto = format!("refs/remotes/origin/{base}");
                 let own = base == self.worktrees.default_branch(repo).await;
@@ -144,8 +164,11 @@ impl ShipTrees {
             .iter()
             .filter(|t| t.starts_with(&logged_mark))
             .count();
-        if tries >= MAX_FIXES {
-            let more = format!(" An agent already tried to fix it {tries} times.");
+        if tries >= trouble.max() {
+            let more = match trouble {
+                Trouble::Review => format!(" An agent already answered {tries} reviews."),
+                _ => format!(" An agent already tried to fix it {tries} times."),
+            };
             return self.ask_about(task, o, &more);
         }
         let back = SendBack {
@@ -154,8 +177,9 @@ impl ShipTrees {
             stop_wait: STOP_WAIT,
         };
         let log = format!(
-            "{mark} {what}; sent back to its agent ({} of {MAX_FIXES})",
-            tries + 1
+            "{mark} {what}; sent back to its agent ({} of {})",
+            tries + 1,
+            trouble.max()
         );
         let note = agent_note(&now, back.role(&now)?, trouble, &base, &what, o);
         let run = back.send(&now, log, &note).await?;
@@ -197,6 +221,10 @@ fn agent_note(
         ),
         Trouble::Ci => format!(
             "Find out which check fails and why ({}), fix the cause here and commit. If the failure has nothing to do with this task's change, change nothing and say so in the evidence.",
+            o.detail_hint()
+        ),
+        Trouble::Review => format!(
+            "Read the review and its comments on the code ({}). Do what the reviewer asks if it is in this task's scope and commit; where you disagree, change nothing there and say why in the evidence.",
             o.detail_hint()
         ),
     };
