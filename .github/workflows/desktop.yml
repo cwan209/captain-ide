@@ -84,22 +84,47 @@ jobs:
             echo "nothing here can break the app"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
-      # It takes under a minute. On 12/23 it hung three times for as long as it was let,
-      # and running the job again helped: each command gets 100 s, then the next try starts.
+      # The packages come from the cache: Ubuntu's mirror hung four times on 12/23 for as long as it was
+      # let, the last time through three tries of 100 s.
       - if: steps.retest.outputs.skip != 'true'
+        id: image
+        run: echo "key=desktop-debs-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - if: steps.retest.outputs.skip != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/debs/*.deb
+          key: ${{ steps.image.outputs.key }}
+          # Those of an older runner image mostly fit; dpkg refuses them when not.
+          restore-keys: desktop-debs-
+      - if: steps.retest.outputs.skip != 'true'
+        id: apt
         timeout-minutes: 7
         run: |
+          if ls ~/debs/*.deb >/dev/null 2>&1; then
+            sudo dpkg -i ~/debs/*.deb >/dev/null && exit 0
+            echo "::warning::the cached packages do not fit this runner any more"
+            rm -f ~/debs/*.deb
+          fi
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/80-retry
           packages='libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev
             libvulkan-dev mesa-vulkan-drivers fonts-noto-cjk'
+          mkdir -p ~/debs/partial
           for try in 1 2 3; do
             # shellcheck disable=SC2086 # one word per package
             sudo dpkg --configure -a &&
               sudo timeout -k 10 100 apt-get update -qq &&
-              sudo timeout -k 10 100 apt-get install -y -qq $packages && exit 0
+              sudo timeout -k 10 100 apt-get install -f -y -qq -o Dir::Cache::Archives="$HOME/debs" \
+                -o APT::Keep-Downloaded-Packages=true $packages &&
+              echo "fetched=true" >> "$GITHUB_OUTPUT" && exit 0
             echo "::warning::apt-get failed or hung (try $try)"
           done
           exit 1
+      # Now, not after the job: a re-test runs on main's ref, and code nobody merged must not add to it.
+      - if: steps.apt.outputs.fetched == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/debs/*.deb
+          key: ${{ steps.image.outputs.key }}
       - if: steps.retest.outputs.skip != 'true'
         run: rustup show active-toolchain || rustup toolchain install
       - if: steps.retest.outputs.skip != 'true'
