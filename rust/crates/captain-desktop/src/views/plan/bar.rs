@@ -56,10 +56,10 @@ impl PlanPage {
                     "Captain is at work and will take up your comments"
                 )
             } else {
-                // The daemon gathers comments for 8 seconds before it hands them over.
+                // The daemon gathers them while the plan is under review (`plans/comments.rs`).
                 t!(
-                    "你的评论还没有回复；发出几秒后会一起交给写计划的 agent",
-                    "No reply to your comments yet; they go to the plan's writer together after a few seconds"
+                    "你的评论还没有回复；你停写一分钟后，会一起交给写计划的 agent。点「要求修改」马上交",
+                    "No reply to your comments yet; they go to the plan's writer together once you pause for a minute, or now with “Request changes”"
                 )
             }
             .to_owned(),

@@ -477,8 +477,8 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
             p.start(super::comments::Draft::Node("t_0002".into()), window, cx);
         });
         window.render_frame(cx);
-        let draft = window.find("plan-draft").bounds();
-        let send = window.find("plan-submit").bounds();
+        let draft = window.find("plan-pop-input").bounds();
+        let send = window.find("plan-pop-send").bounds();
         let height = window.viewport_size().height;
         assert!(draft.bottom() <= height, "box {draft:?} below {height:?}");
         assert!(send.bottom() <= height, "发送 {send:?} below {height:?}");
@@ -631,6 +631,18 @@ fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext
         assert!(window.try_find("plan-card-th_1").is_some());
         let talk = window.find("table-talk-t_0002").bounds();
         assert!(talk.right() <= px(900.), "{talk:?}");
+    })
+    .unwrap();
+    // Room for both again: the column is back, and still nothing of the table is behind it.
+    cx.simulate_window_resize(handle.into(), size(px(1010.), px(700.)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        let column = window.find("plan-column").bounds();
+        let talk = window.find("table-talk-t_0002").bounds();
+        assert!(talk.right() <= column.left(), "{talk:?} {column:?}");
     })
     .unwrap();
 }
