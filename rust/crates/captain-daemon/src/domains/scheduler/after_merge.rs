@@ -3,7 +3,7 @@
 //! task to be done, and then starts by itself. What stands in the database decides, so that a merge
 //! during a restart is not missed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use captain_core::domains::tasks::{HistoryParams, LogParams};
@@ -28,6 +28,8 @@ const PR_COMES_MS: i64 = 10 * 60_000;
 enum Stand {
     Waits,
     Merged,
+    /// Merged into the branch of a PR that had been merged before: it needs another PR.
+    Late,
     Never(&'static str),
 }
 
@@ -78,12 +80,67 @@ fn carriers(c: &Core, key: &str) -> Result<Option<Vec<String>>, CaptainError> {
     Ok(Some(prs.into_iter().map(|(key, _)| key).collect()))
 }
 
-/// How the work of the PR `key` stands. GitHub says "merged" also of one that went into the branch
+/// A PR that was merged into the branch of another task.
+#[derive(Debug, PartialEq, Eq)]
+struct Leg {
+    key: String,
+    /// The task it belongs to.
+    task: String,
+    repo: String,
+    into: String,
+    made: String,
+    /// What the merged PRs of that branch had last.
+    heads: Vec<String>,
+}
+
+/// The merges into other tasks' branches on the way of `task`'s work to the default branch.
+fn legs(c: &Core, task: &str) -> Result<Vec<Leg>, CaptainError> {
+    let mut left = prs_of(c, task)?;
+    let (mut past, mut out) = (HashSet::new(), Vec::new());
+    while let Some((key, owner)) = left.pop() {
+        if !past.insert(key.clone()) {
+            continue;
+        }
+        let Some(pr) = last_seen(c, &key)?.filter(|s| s.state == "MERGED") else {
+            continue;
+        };
+        let trees = c.worktrees_all()?;
+        let Some(tree) = trees.into_iter().find(|w| w.branch == pr.base_ref) else {
+            continue;
+        };
+        let further = prs_under(c, &tree.task_id)?;
+        let mut heads = Vec::new();
+        for (k, _) in &further {
+            let seen = last_seen(c, k)?.filter(|s| s.state == "MERGED");
+            heads.extend(seen.map(|s| s.head_sha));
+        }
+        left.extend(further);
+        if let Some(made) = pr.merge_commit {
+            out.push(Leg {
+                key,
+                task: owner,
+                repo: tree.repo,
+                into: tree.branch,
+                made,
+                heads,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// How the work of the PR `key` stands; `late`: those merged too late to be brought along. GitHub says "merged" also of one that went into the branch
 /// of a PR still open below it, and a task that waited for it started without that work (random
 /// test, 12/24).
-fn reached(c: &Core, key: &str, past: &mut Vec<String>) -> Result<Stand, CaptainError> {
+fn reached(
+    c: &Core,
+    key: &str,
+    late: &HashSet<String>,
+    past: &mut Vec<String>,
+) -> Result<Stand, CaptainError> {
     past.push(key.to_owned());
     match last_seen(c, key)?.map(|s| s.state).as_deref() {
+        Some("MERGED") if late.contains(key) => return Ok(Stand::Late),
         Some("MERGED") => {}
         Some("CLOSED") => return Ok(Stand::Never("its PR was closed without a merge")),
         _ => return Ok(Stand::Waits),
@@ -94,18 +151,29 @@ fn reached(c: &Core, key: &str, past: &mut Vec<String>) -> Result<Stand, Captain
     if further.is_empty() {
         return Ok(Stand::Waits);
     }
-    let mut out = Stand::Never("its PR was merged into a branch whose own PR was closed");
+    let mut stands = Vec::new();
     for key in further {
-        if past.contains(&key) {
-            continue;
-        }
-        match reached(c, &key, past)? {
-            Stand::Waits => return Ok(Stand::Waits),
-            Stand::Merged => out = Stand::Merged,
-            Stand::Never(_) => {}
+        if !past.contains(&key) {
+            stands.push(reached(c, &key, late, past)?);
         }
     }
-    Ok(out)
+    let closed = Stand::Never("its PR was merged into a branch whose own PR was closed");
+    Ok(match together(stands) {
+        Some(Stand::Never(_)) | None => closed,
+        Some(how) => how,
+    })
+}
+
+/// How the work of one task stands, which has these PRs. One that was closed is left out by the
+/// person, and one that was merged too late has been followed by another: the others bring the work.
+fn together(mut stands: Vec<Stand>) -> Option<Stand> {
+    for how in [Stand::Waits, Stand::Merged] {
+        if stands.contains(&how) {
+            return Some(how);
+        }
+    }
+    let never = stands.iter().position(|s| *s != Stand::Late);
+    (!stands.is_empty()).then(|| stands.swap_remove(never.unwrap_or(0)))
 }
 
 /// The PRs whose merge a task waits for: their sources are looked at often.
@@ -185,7 +253,12 @@ fn without_pr(c: &Core, task: &str) -> Result<Option<Vec<Task>>, CaptainError> {
     Ok(any.then_some(out))
 }
 
-fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
+fn stand(
+    c: &Core,
+    dep: &TaskDep,
+    late: &HashSet<String>,
+    now_ms: i64,
+) -> Result<Stand, CaptainError> {
     let first = c.task_row(&dep.blocker_id)?;
     match first.intent {
         TaskIntent::Cancelled => return Ok(Stand::Never("it was cancelled")),
@@ -228,7 +301,7 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
                 blocker_id: above.clone(),
                 ..dep.clone()
             };
-            return stand(c, &dep, now_ms);
+            return stand(c, &dep, late, now_ms);
         }
         // Without a repository there is nothing to merge, and Captain may have merged it itself.
         if tree.is_none_or(|w| w.merged_sha.is_some()) {
@@ -240,18 +313,19 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
             Stand::Waits
         });
     }
-    let mut stands = Vec::new();
-    for (key, _) in &prs {
-        stands.push(reached(c, key, &mut Vec::new())?);
+    let mut by_task: BTreeMap<&str, Vec<Stand>> = BTreeMap::new();
+    for (key, task) in &prs {
+        let how = reached(c, key, late, &mut Vec::new())?;
+        by_task.entry(task).or_default().push(how);
     }
-    // One that was closed is left out by the person; the others bring the work.
-    Ok(if stands.contains(&Stand::Waits) {
-        Stand::Waits
-    } else if stands.contains(&Stand::Merged) {
-        Stand::Merged
-    } else {
-        stands.swap_remove(0)
-    })
+    let mut each: Vec<Stand> = by_task.into_values().filter_map(together).collect();
+    // The next PR of a task that was merged too late is on its way.
+    for how in &mut each {
+        if *how == Stand::Late {
+            *how = Stand::Waits;
+        }
+    }
+    Ok(together(each).unwrap_or(Stand::Waits))
 }
 
 /// A branch that may have grown since its PRs were merged.
@@ -325,6 +399,24 @@ impl Scheduler {
         Ok(false)
     }
 
+    /// The PRs on the way of `task`'s work that were merged into a branch after its own PR was: the
+    /// work is not on the default branch, though each of them is merged (exploratory TQ95, 12/24).
+    async fn merged_late(&self, task: &str) -> Result<HashSet<String>, CaptainError> {
+        let mut out = HashSet::new();
+        let Some(trees) = &self.worktrees else {
+            return Ok(out);
+        };
+        for l in self.store.query(|c| legs(c, task))? {
+            let repo = Path::new(&l.repo);
+            if trees.merged_after(repo, &l.into, &l.made, &l.heads).await
+                && trees.has_more(repo, &l.task, &[]).await
+            {
+                out.insert(l.key);
+            }
+        }
+        Ok(out)
+    }
+
     /// Lets the tasks go whose PR is merged, and says once which will wait in vain.
     pub(super) async fn settle_merges(&self) -> Result<(), CaptainError> {
         let now = self.rt.clock.now_ms();
@@ -333,13 +425,19 @@ impl Scheduler {
             for dep in c.deps_until_merged()? {
                 let then = c.task_row(&dep.blocked_id)?;
                 if then.archived_at.is_none() && then.intent == TaskIntent::Todo {
-                    out.push((stand(c, &dep, now)?, dep));
+                    out.push((stand(c, &dep, &HashSet::new(), now)?, dep));
                 }
             }
             Ok::<_, CaptainError>(out)
         })?;
         let mut looked = Vec::new();
         for (mut how, dep) in deps {
+            if how == Stand::Merged {
+                let late = self.merged_late(&dep.blocker_id).await?;
+                if !late.is_empty() {
+                    how = self.store.query(|c| stand(c, &dep, &late, now))?;
+                }
+            }
             if how == Stand::Merged && self.grew(&dep.blocker_id).await? {
                 let first = self.store.query(|c| c.task_row(&dep.blocker_id))?;
                 how = if done_long_ago(&first, now) {
@@ -349,7 +447,7 @@ impl Scheduler {
                 };
             }
             let note = match how {
-                Stand::Waits => continue,
+                Stand::Waits | Stand::Late => continue,
                 Stand::Merged => None,
                 Stand::Never(why) => Some(self.store.query(|c| never(c, &dep, why))?),
             };

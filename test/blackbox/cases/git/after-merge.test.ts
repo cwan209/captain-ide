@@ -51,6 +51,35 @@ async function waiting() {
   return { w, first, then, look };
 }
 
+/** Two PRs, one on top of the other, and a task that waits for the merge of the upper one. */
+async function stacked() {
+  const w = await world({
+    github: { viewer: 'luke' },
+    agents: { worker: 'commit-task', verifier: 'verify-pass' },
+    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
+  });
+  const make = async (title: string, ...more: string[]) => {
+    const args = ['task', 'new', title, '--phase', 'approved', '--brief', 'go'];
+    const out = await w.capArgv([...args, '--acceptance', 'ok', '--yes', '--json', ...more]);
+    return (JSON.parse(out.stdout) as { data: { task: Task } }).data.task;
+  };
+  const root = await make('Root', '--pr-per-subtask');
+  const [low, up] = [await make('Low', '--parent', root.id), await make('Up', '--parent', root.id)];
+  const then = await make('Then');
+  await w.capJson`task block ${low.id} ${up.id}`;
+  await w.capJson`task block ${up.id} ${then.id} --until-merged`;
+  await w.capJson`source add gh-mine --kind github-pr`;
+  await w.capJson`run start ${low.id}`;
+  for (const t of [low, up])
+    await until(`the PR of ${t.title}`, async () => {
+      const past = await w.capJson<{ items: { text: string }[] }>`task history ${t.id}`;
+      return past.items.some((i) => i.text.includes('opened by Quoll, draft'));
+    });
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', w.remote, ...args], { encoding: 'utf8' }).trim();
+  return { w, low, up, then, git };
+}
+
 describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000 }, () => {
   test('starts by itself once the PR is merged, not when the first task is done', async () => {
     const { w, then, look } = await waiting();
@@ -136,40 +165,14 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
 
   // GitHub says "merged", but the work is in the branch of a PR that is still open (random test, 12/24).
   test('waits on when the PR was merged into the one below it, until that is merged too', async () => {
-    const w = await world({
-      github: { viewer: 'luke' },
-      agents: { worker: 'commit-task', verifier: 'verify-pass' },
-      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
-    });
-    const make = async (title: string, ...more: string[]) => {
-      const args = ['task', 'new', title, '--phase', 'approved', '--brief', 'go'];
-      const out = await w.capArgv([...args, '--acceptance', 'ok', '--yes', '--json', ...more]);
-      return (JSON.parse(out.stdout) as { data: { task: Task } }).data.task;
-    };
-    const root = await make('Root', '--pr-per-subtask');
-    const [low, up] = [
-      await make('Low', '--parent', root.id),
-      await make('Up', '--parent', root.id),
-    ];
-    const then = await make('Then');
-    await w.capJson`task block ${low.id} ${up.id}`;
-    await w.capJson`task block ${up.id} ${then.id} --until-merged`;
-    await w.capJson`source add gh-mine --kind github-pr`;
-    await w.capJson`run start ${low.id}`;
-    for (const t of [low, up])
-      await until(`the PR of ${t.title}`, async () => {
-        const past = await w.capJson<{ items: { text: string }[] }>`task history ${t.id}`;
-        return past.items.some((i) => i.text.includes('opened by Quoll, draft'));
-      });
+    const { w, low, up, then, git } = await stacked();
     const see = async (below: 'OPEN' | 'MERGED') => {
       const pr = (number: number, t: Task, baseRef: string) => ({
         repo: 'acme/app',
         number,
         headRef: branchOf(t),
         baseRef,
-        headSha: execFileSync('git', ['-C', w.remote, 'rev-parse', branchOf(t)], {
-          encoding: 'utf8',
-        }).trim(),
+        headSha: git('rev-parse', branchOf(t)),
       });
       w.github?.set([
         { ...pr(1, low, 'main'), state: below },
@@ -184,6 +187,54 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     await until('the waiting task to start', async () => {
       const now = await node(w, then.id);
       return now.currentRunId !== null || now.intent === 'done';
+    });
+  });
+
+  // Merged into the lower branch after that one's own PR was merged: both PRs say "merged", and the
+  // work is not on main. The task started without it, before the next PR was there (random test, 12/24).
+  test('waits for the next PR when the lower one had been merged before', async () => {
+    const { w, low, up, then, git } = await stacked();
+    const heads = [low, up].map((t) => git('rev-parse', branchOf(t)));
+    const [lowHead = '', upHead = ''] = heads;
+    const land = (head: string, onto: string) => {
+      const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
+      const tree = git('rev-parse', `${head}^{tree}`);
+      const made = git(...who, 'commit-tree', tree, '-p', onto, '-m', 'merged');
+      git('update-ref', `refs/heads/${onto}`, made);
+      return made;
+    };
+    const merged = { repo: 'acme/app', state: 'MERGED' as const };
+    const one = { ...merged, number: 1, headRef: branchOf(low), baseRef: 'main', headSha: lowHead };
+    const two = { ...merged, number: 2, headRef: branchOf(up), headSha: upHead };
+    // The first look is only remembered; what changes after it is news.
+    const open = { state: 'OPEN' as const };
+    w.github?.set([
+      { ...one, ...open },
+      { ...two, ...open, baseRef: branchOf(low) },
+    ]);
+    await w.capJson`source poll gh-mine`;
+    const lower = { ...one, mergeSha: land(lowHead, 'main') };
+    const upper = { ...two, baseRef: branchOf(low), mergeSha: land(upHead, branchOf(low)) };
+    w.github?.set([lower, upper]);
+    await w.capJson`source poll gh-mine`;
+    const idle = async () => {
+      const now = await node(w, then.id);
+      expect([now.intent, now.currentRunId]).toEqual(['todo', null]);
+    };
+    await until('the next PR', async () => {
+      await idle();
+      const past = await w.capJson<{ items: { text: string }[] }>`task history ${up.id}`;
+      return past.items.some((i) => i.text.includes('/pull/3'));
+    });
+    await new Promise((r) => setTimeout(r, 3000));
+    await idle();
+    const head = git('rev-parse', branchOf(up));
+    const third = { ...two, number: 3, headSha: head, baseRef: 'main' };
+    w.github?.set([lower, upper, { ...third, mergeSha: land(head, 'main') }]);
+    await w.capJson`source poll gh-mine`;
+    await until('the waiting task to start', async () => {
+      const last = await node(w, then.id);
+      return last.currentRunId !== null || last.intent === 'done';
     });
   });
 });

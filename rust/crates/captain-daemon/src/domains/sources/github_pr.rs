@@ -118,6 +118,9 @@ pub struct PrItem {
     #[serde(default)]
     pub base_ref: String,
     pub head_sha: String,
+    /// The commit the merge made on `base_ref`.
+    #[serde(default)]
+    pub merge_commit: Option<String>,
     pub mergeable: String,
     pub review_decision: Option<String>,
     pub checks: Option<String>,
@@ -154,6 +157,7 @@ pub fn split_ref(r: &str) -> Option<(&str, &str, u64)> {
 
 const PR_FIELDS: &str = "
   number url title state isDraft headRefName baseRefName headRefOid mergeable reviewDecision
+  mergeCommit { oid }
   author { login }
   repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -289,6 +293,10 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
         head_ref: str_or(node, "headRefName", ""),
         base_ref: str_or(node, "baseRefName", ""),
         head_sha: str_or(node, "headRefOid", ""),
+        merge_commit: node
+            .pointer("/mergeCommit/oid")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         mergeable: str_or(node, "mergeable", "UNKNOWN"),
         review_decision: node
             .get("reviewDecision")
