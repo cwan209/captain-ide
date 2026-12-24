@@ -111,6 +111,7 @@ fn the_record_tells_what_went_wrong_and_what_the_person_said() {
     for text in [
         "Read the form",
         "PR attached (opened by Quoll): https://x/1",
+        "Pushed quoll/form-1a2b; it already has a PR: https://x/1",
     ] {
         let p = LogParams {
             id: kid.clone(),
@@ -126,6 +127,7 @@ fn the_record_tells_what_went_wrong_and_what_the_person_said() {
     assert!(r.text.contains("Read the form") && r.text.contains("deploy.md misses"));
     assert_eq!(r.fresh, None, "read for the first time");
     assert!(!r.text.contains("adds up") && !r.text.contains("PR attached"));
+    assert!(!r.text.contains("Pushed"));
     read(&mut c, &root, 3);
     let again = c.lesson_record(&root).unwrap();
     assert!(!again.telling, "nothing since it was read");
