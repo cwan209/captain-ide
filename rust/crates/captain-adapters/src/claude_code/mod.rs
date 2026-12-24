@@ -362,7 +362,7 @@ impl Adapter for ClaudeCode {
         Some(question::plan(q))
     }
 
-    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, String> {
+    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, crate::types::NoAnswer> {
         question::answer(stdout)
     }
 
