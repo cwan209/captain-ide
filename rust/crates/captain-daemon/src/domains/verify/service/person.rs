@@ -486,6 +486,44 @@ mod tests {
         );
     }
 
+    /// Real Claude, 12/25: "a draft PR is open" could not be checked, as the PR opens only after the
+    /// check; the PR that the brief named had been merged.
+    #[tokio::test]
+    async fn a_pr_that_opens_after_the_check_is_no_open_question() {
+        let h = Harness::with_vars(&[("CAPTAIN_AUTO_PR", "1")]).await;
+        let later = "opens after this check";
+        let root = task(&h, None).await;
+        let part = task(&h, Some(&root)).await;
+        assert!(!brief(&h, &part).contains(later), "goes out with its tree");
+        let p = json!({"title": "r", "prPerSubtask": true, "acceptance": "ok"});
+        let root = h.ok("task.create", p).await["task"]["id"].clone();
+        let t = task(&h, root.as_str()).await;
+        assert!(brief(&h, &t).contains(later));
+
+        let text = "PR attached (opened by its worker, draft): https://github.com/a/b/pull/7";
+        let note = json!({"id": t, "kind": "note", "text": text});
+        h.ok("task.log", note).await;
+        let there = "so it exists: https://github.com/a/b/pull/7.";
+        assert!(brief(&h, &t).contains(there));
+        let p = serde_json::from_value(json!({"name": "gh", "kind": "github-pr"})).unwrap();
+        let added = h.store.command_as("user", |c, ctx| c.source_add(ctx, &p));
+        let source = added.unwrap().source.id;
+        for (state, open) in [("OPEN", true), ("MERGED", false)] {
+            let p = serde_json::from_value(json!({
+                "source": source, "changes": [], "keep": [],
+                "items": [{"key": "a/b#7", "snapshot": {"state": state}}],
+            }))
+            .unwrap();
+            h.store
+                .command_as(&format!("source:{source}"), |c, ctx| {
+                    c.source_observe(ctx, &p)
+                })
+                .unwrap();
+            let b = brief(&h, &t);
+            assert_eq!((b.contains(there), b.contains(later)), (open, !open), "{b}");
+        }
+    }
+
     /// Luke 12/24: GitHub was out of reach for Captain, and the check failed finished work for it.
     #[tokio::test]
     async fn the_brief_leaves_the_push_to_captain() {
