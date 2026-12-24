@@ -224,7 +224,7 @@ fn an_action_during_a_sign_in_does_not_take_its_answer() {
     let said = |p: &Page| p.notice.clone().unwrap().0;
     assert_eq!(
         said(&p),
-        "jira：给 leader, worker。正在跑的 leader 要重跑才用得上"
+        "jira：给 leader, worker。正在跑的 leader 停下后，你再给它发消息时才用得上"
     );
     for (roles, words) in [
         (json!(["worker"]), "jira：给 worker"),

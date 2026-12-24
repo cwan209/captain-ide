@@ -288,8 +288,8 @@ impl Page {
     }
 }
 
-/// Who has `name` after `role` was switched. Captain gets it with the next message; any other agent
-/// reads its connectors once, when it starts.
+/// Who has `name` after `role` was switched. Claude reads its connectors once, when it
+/// starts: Captain, and an agent at rest, starts again for a new one with the person's next message.
 fn given(name: &str, role: &str, roles: &[&str]) -> String {
     let list = roles.join(", ");
     if roles.is_empty() {
@@ -299,8 +299,8 @@ fn given(name: &str, role: &str, roles: &[&str]) -> String {
         )
     } else if role != "captain" && roles.contains(&role) {
         tf!(
-            "{name}：给 {list}。正在跑的 {role} 要重跑才用得上",
-            "{name}: for {list}. A {role} already running gets it only when run again"
+            "{name}：给 {list}。正在跑的 {role} 停下后，你再给它发消息时才用得上",
+            "{name}: for {list}. A {role} already running gets it with your next message once it has stopped working"
         )
     } else {
         tf!("{name}：给 {list}", "{name}: for {list}")
