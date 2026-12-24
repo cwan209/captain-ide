@@ -12,11 +12,18 @@ use captain_protocol::{CaptainError, ErrorCode};
 /// Together they stay under what Claude shows of one command's output (30,000 characters).
 const BODY_MAX: usize = 6_000;
 const COMMENT_MAX: usize = 1_000;
-const COMMENTS_MAX: usize = 6;
+/// Of all comments together, and never fewer than the newest one.
+const COMMENTS_MAX: usize = 6_000;
 const FILES_MAX: usize = 40;
 const DIFF_MAX: usize = 14_000;
 
 const FIELDS: &str = "title,body,state,isDraft,author,baseRefName,headRefName,additions,deletions,changedFiles,files,comments,reviews";
+
+/// The comments on lines of the code. `gh pr view` leaves them out, and what a reviewer objects to
+/// mostly stands there: "did anyone object?" was answered with no (exploratory HS154, 12/24).
+const ON_LINES: &str = "query($url: URI!) { resource(url: $url) { ... on PullRequest {
+  reviewThreads(last: 50) { totalCount nodes { isResolved path line
+    comments(first: 20) { totalCount nodes { author { login } body createdAt } } } } } } }";
 
 #[derive(Debug, Deserialize)]
 pub struct ReadPr {
@@ -62,6 +69,55 @@ struct Comment {
     /// `submittedAt` on a review; a pending one has none.
     #[serde(alias = "submittedAt", rename = "createdAt")]
     at: Option<String>,
+    /// Of a review.
+    #[serde(default)]
+    state: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page<T> {
+    total_count: usize,
+    nodes: Vec<T>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Thread {
+    is_resolved: bool,
+    path: String,
+    line: Option<u64>,
+    comments: Page<Comment>,
+}
+
+/// What `gh api graphql` answers to [`ON_LINES`], and whether that is all of it.
+fn on_lines(answer: &str) -> Option<(Vec<Comment>, bool)> {
+    let answer: Value = serde_json::from_str(answer).ok()?;
+    let threads = answer.pointer("/data/resource/reviewThreads")?;
+    let threads: Page<Thread> = serde_json::from_value(threads.clone()).ok()?;
+    let mut whole = threads.total_count == threads.nodes.len();
+    let mut out = Vec::new();
+    for t in threads.nodes {
+        whole &= t.comments.total_count == t.comments.nodes.len();
+        let line = t.line.map(|l| format!(":{l}")).unwrap_or_default();
+        let settled = if t.is_resolved { ", resolved" } else { "" };
+        for c in t.comments.nodes {
+            let body = format!("[{}{line}{settled}] {}", t.path, c.body);
+            out.push(Comment { body, ..c });
+        }
+    }
+    Some((out, whole))
+}
+
+/// What a comment says; `None` when that is nothing. A review can object without a word of its own.
+fn words(c: &Comment) -> Option<String> {
+    let verdict = match c.state.as_deref() {
+        Some("CHANGES_REQUESTED") => "[requested changes]",
+        Some("APPROVED") => "[approved]",
+        _ => "",
+    };
+    let said = format!("{verdict} {}", c.body.trim());
+    Some(said.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 /// GitHub shows somebody whose account is gone as "ghost".
@@ -77,7 +133,8 @@ fn cut(text: &str, max: usize) -> (&str, bool) {
     }
 }
 
-fn shown(url: &str, seen: Seen, diff: Option<&str>) -> Value {
+/// `lines`: the comments on the code, and whether they are all; `None` when they could not be read.
+fn shown(url: &str, seen: Seen, lines: Option<(Vec<Comment>, bool)>, diff: Option<&str>) -> Value {
     let mut not_whole = Vec::new();
     let (body, short) = cut(&seen.body, BODY_MAX);
     if short {
@@ -92,21 +149,29 @@ fn shown(url: &str, seen: Seen, diff: Option<&str>) -> Value {
         .take(FILES_MAX)
         .map(|f| json!({ "path": f.path, "additions": f.additions, "deletions": f.deletions }))
         .collect();
-    let mut said: Vec<Comment> = seen.comments.into_iter().chain(seen.reviews).collect();
-    said.retain(|c| !c.body.trim().is_empty());
-    said.sort_by(|a, b| a.at.cmp(&b.at));
+    let mut short = !lines.as_ref().is_some_and(|(_, whole)| *whole);
+    let lines = lines.map(|(l, _)| l).unwrap_or_default();
+    let mut said: Vec<Comment> = seen.comments;
+    said.extend(seen.reviews.into_iter().chain(lines));
+    said.sort_by(|a, b| b.at.cmp(&a.at));
     // The newest say how it stands.
-    let older = said.len().saturating_sub(COMMENTS_MAX);
-    let mut short = older > 0;
-    let comments: Vec<Value> = said
-        .into_iter()
-        .skip(older)
-        .map(|c| {
-            let (body, less) = cut(&c.body, COMMENT_MAX);
-            short |= less;
-            json!({ "author": login(c.author), "at": c.at.unwrap_or_default(), "body": body })
-        })
-        .collect();
+    let mut left = COMMENTS_MAX;
+    let mut comments = Vec::new();
+    for c in said {
+        let Some(words) = words(&c) else { continue };
+        let (body, less) = cut(&words, COMMENT_MAX);
+        short |= less;
+        let long = body.chars().count();
+        if long > left {
+            short = true;
+            break;
+        }
+        left -= long;
+        comments.push(
+            json!({ "author": login(c.author), "at": c.at.unwrap_or_default(), "body": body }),
+        );
+    }
+    comments.reverse();
     if short {
         not_whole.push("comments");
     }
@@ -155,7 +220,20 @@ impl Captain {
         } else {
             None
         };
-        Ok(shown(&p.url, seen, diff.as_deref()))
+        let host = p.url.split('/').nth(2).unwrap_or("github.com");
+        let (query, url) = (format!("query={ON_LINES}"), format!("url={}", p.url));
+        let ask = [
+            "api",
+            "graphql",
+            "--hostname",
+            host,
+            "-f",
+            &query,
+            "-f",
+            &url,
+        ];
+        let lines = gh(&ask).await.ok().and_then(|o| on_lines(&o.stdout));
+        Ok(shown(&p.url, seen, lines, diff.as_deref()))
     }
 }
 
@@ -182,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_small_pr_is_shown_whole() {
-        let v = shown("u", seen("Why", 2), None);
+        let v = shown("u", seen("Why", 2), Some((Vec::new(), true)), None);
         assert_eq!((&v["state"], &v["cut"]), (&json!("draft"), &json!([])));
         assert_eq!(v["comments"][0]["body"], "First");
         assert_eq!(v["comments"][1]["author"], "ghost");
@@ -195,11 +273,43 @@ mod tests {
         let v = shown(
             "u",
             seen(&"字".repeat(BODY_MAX + 1), 60),
+            Some((Vec::new(), true)),
             Some(&"é".repeat(DIFF_MAX + 1)),
         );
         assert_eq!(v["cut"], json!(["body", "files", "diff"]));
         assert_eq!(v["body"].as_str().unwrap().chars().count(), BODY_MAX);
         assert_eq!(v["files"].as_array().unwrap().len(), FILES_MAX);
         assert_eq!(v["changedFiles"], 60);
+    }
+    #[test]
+    fn an_objection_on_a_line_or_without_words_is_told() {
+        let mut pr = seen("Why", 1);
+        let review = json!({"author": {"login": "eve"}, "body": "", "state": "CHANGES_REQUESTED",
+            "submittedAt": "2026-12-24T04:00:00Z"});
+        pr.reviews.push(serde_json::from_value(review).unwrap());
+        let on = |path: &str, resolved: bool, body: &str| {
+            json!({"isResolved": resolved, "path": path, "line": 7, "comments": {"totalCount": 1,
+                "nodes": [{"author": {"login": "eve"}, "body": body,
+                    "createdAt": "2026-12-24T05:00:00Z"}]}})
+        };
+        let answer = |total: usize| {
+            let nodes = [on("a.rs", false, "Leaks"), on("b.rs", true, "Typo")];
+            let threads = json!({"totalCount": total, "nodes": nodes});
+            json!({"data": {"resource": {"reviewThreads": threads}}}).to_string()
+        };
+        let v = shown("u", pr, on_lines(&answer(2)), None);
+        let said = v["comments"].as_array().unwrap().iter();
+        let said: Vec<&str> = said.map(|c| c["body"].as_str().unwrap()).collect();
+        assert_eq!(said[..3], ["First", "Second", "[requested changes]"]);
+        assert!(said.contains(&"[a.rs:7] Leaks") && said.contains(&"[b.rs:7, resolved] Typo"));
+        assert_eq!(v["cut"], json!([]));
+
+        // Some missing, or none read at all: it says that it did not see them all.
+        for lines in [on_lines(&answer(60)), on_lines("{}")] {
+            assert_eq!(
+                shown("u", seen("Why", 1), lines, None)["cut"],
+                json!(["comments"])
+            );
+        }
     }
 }

@@ -103,6 +103,25 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     const plain = await asCaptain(w, `capi captain read-pr ${PR} --json`);
     expect(plain).toContain('Wider rows');
     expect(plain).not.toContain('8px');
+    w.github?.set([
+      {
+        repo: 'acme/app',
+        number: 41,
+        comments: [
+          {
+            id: 1,
+            author: 'eve',
+            body: '',
+            review: 'CHANGES_REQUESTED',
+            inline: [{ path: 'app.css', line: 3, body: 'Breaks on phones' }],
+          },
+        ],
+      },
+    ]);
+    const objected = await asCaptain(w, `capi captain read-pr ${PR} --json`);
+    expect(objected).toContain('[requested changes]');
+    expect(objected).toContain('[app.css:3] Breaks on phones');
+    w.github?.set([{ repo: 'acme/app', number: 41, diff: '+gap: 8px' }]);
     expect(await asCaptain(w, `capi captain read-pr ${PR} --diff`)).toContain('+gap: 8px');
     expect(writes(w)).toEqual([]);
     expect((await w.cap`captain read-pr ${PR}`).code).not.toBe(0);
