@@ -206,7 +206,7 @@ mod tests {
         for text in [
             "[the plan](docs/a.md) and and/or",
             "[docs/a.md `b.rs`](https://a.b/c.html)",
-            "![shot](/tmp/a.png)",
+            "see ![shot](/tmp/a.png)",
             "https://a.b/x/c.html and https://a.b/x_(y/c.html)",
             "[docs/a.md]: x",
             "run `cat /tmp/a.md` now",
