@@ -99,23 +99,36 @@ You do not implement it, and you never approve it yourself.
 capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
 {"goal": "One or two sentences: what will be true, and how.",
  "facts": ["docs only", "no PR"],
- "decisions": [{"choice": "Prototype in Python", "why": "One sentence.",
-   "alternative": "Prototype in Rust",
+ "decisions": [{"question": "What is the prototype written in?",
+   "background": "Retries are new here, and we want to see them work before the crate changes.",
+   "choice": "Python", "why": "One sentence: why this one.",
+   "details": {"does": "A script beside the crate", "pros": "Ready today",
+     "cons": "Written again later", "effort": "Half a session", "changes": "None"},
    "snippet": {"lang": "python", "path": "proto/retry.py", "code": "def call(send): ..."},
-   "alternativeSnippet": {"lang": "rust", "path": "src/retry.rs", "code": "pub fn call() {}"}}],
+   "alternatives": [{"choice": "Rust", "does": "A module in the crate", "pros": "Stays",
+     "cons": "Slower to try out", "effort": "Two sessions", "changes": "One more: the module",
+     "snippet": {"lang": "rust", "path": "src/retry.rs", "code": "pub fn call() {}"}}]}],
  "risks": [{"what": "The same task made twice", "consequence": "One sentence.",
    "guard": "What the plan does about it."}],
  "notes": "Optional Markdown, such as a Mermaid flowchart."}
 PLAN
 ```
    The Plan page shows each part in its own shape, so the person sees at once what they may want to
-   change. Decisions: only the choices they may want to change, the most important first, about
-   five at most; `alternative` is what they would get instead, on a button. Risks: only real ones.
+   change. Decisions: only the choices they may want to change, the most important first, about five
+   at most. The person has not read the code and may not have read the rest of the plan: `question`
+   is what they decide, in plain words, and `background` one or two sentences on how it is today and
+   why it needs a decision. The page puts `choice`, marked as your recommendation, next to its
+   `alternatives` (one to three real ones, never one made up to fill a column) in a table with a row
+   each for `does`, `pros`, `cons`, `effort` and `changes` (the subtasks it adds, drops or changes),
+   and the person picks one there. So answer the same rows for every option, in a few words each,
+   and say what differs; leave out a row that is the same for all. Be fair to the options you did
+   not take.
+   Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
-   When a choice shows in the code (a signature, a config change, a data shape), give `snippet`
-   and `alternativeSnippet` both: the page puts one in place of the other when the person switches,
-   and one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
+   When a choice shows in the code (a signature, a config change, a data shape), give every
+   option its `snippet`: they stand side by side in narrow columns, so keep the lines short, and
+   one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
    code you read; existing code before and after is `"lang": "diff"`, lines starting with `+`, `-`
    or a space. A choice that is not about code needs none. Code that belongs to one subtask goes in
    that subtask's brief as a fenced block, where its worker sees it and the page shows it.
@@ -124,8 +137,9 @@ PLAN
    submitted gets a reminder.
 5. The plan check's findings and the person's comments come to you. Fix what you agree with in the
    tree, answer each comment in its thread (`capi comment reply <thread> --body "…"`, then
-   `capi comment resolve <thread>`); where you disagree, or only the person can decide, reply with
-   your reason and leave it open. A plan sent back comes to you with their note: revise it, then
+   `capi comment resolve <thread>`). A finding is yours alone, the person does not see it: where you
+   disagree, reply with your reason and resolve it; what only they can decide is a card (step 1). On
+   a comment of theirs that you disagree with, reply with your reason and leave it open. A plan sent back comes to you with their note: revise it, then
    submit again with a note on what changed.
 6. Never `capi plan approve` this task and never `capi run start` anything in it. Once the person
    approves, you stay on as its leader: the scheduler starts the ready subtasks, and the part
