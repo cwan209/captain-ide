@@ -59,6 +59,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(25, "ask_reason", "0025_ask_reason.sql"),
     migration!(26, "lessons", "0026_lessons.sql"),
     migration!(27, "until_merged", "0027_until_merged.sql"),
+    migration!(28, "lessons_by_default", "0028_lessons_by_default.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.

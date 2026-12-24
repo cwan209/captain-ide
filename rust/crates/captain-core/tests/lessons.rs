@@ -1,19 +1,20 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-//! Lessons from finished tasks: only the person keeps or drops one, and a dropped one is gone from
+//! Lessons from finished tasks: only the person rewords or drops one, and a dropped one is gone from
 //! the log too.
 
 use captain_core::domains::lessons::{
     KeepParams, Lesson, LessonListParams, LessonRef, NewLesson, ProposeParams,
 };
 use captain_core::domains::tasks::{DeleteParams, TaskCreateParams};
-use captain_core::{Core, Ctx, ReadEventsParams};
+use captain_core::{Core, Ctx, MIGRATIONS, OpenOptions, ReadEventsParams};
 use captain_protocol::ErrorCode;
+use rusqlite::Connection;
 
 fn by(actor: &str) -> Ctx {
     Ctx::new(actor, "2026-12-24T02:00:00.000Z")
 }
 
-fn proposed(core: &mut Core, titles: &[&str]) -> (String, Vec<Lesson>) {
+fn noted(core: &mut Core, titles: &[&str]) -> (String, Vec<Lesson>) {
     let p = TaskCreateParams {
         title: "High chairs".into(),
         ..TaskCreateParams::default()
@@ -57,9 +58,9 @@ fn log(core: &Core) -> String {
 }
 
 #[test]
-fn the_person_alone_decides_and_in_their_own_words() {
+fn a_lesson_is_kept_until_the_person_alone_rewords_or_drops_it() {
     let mut c = Core::open_in_memory().unwrap();
-    let (_, made) = proposed(&mut c, &["one", "two"]);
+    let (_, made) = noted(&mut c, &["one", "two"]);
     let id = &made[0].id;
     for actor in ["captain", "run:r_0000000000000000000000000000000a"] {
         let no = c.lesson_keep(&by(actor), &keep(id, None)).unwrap_err();
@@ -71,17 +72,15 @@ fn the_person_alone_decides_and_in_their_own_words() {
     c.lesson_keep(&by("user"), &keep(id, Some("Only for staff pages. ")))
         .unwrap();
     let kept = list(&c, Some("kept"));
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].body, "Only for staff pages.");
-    let all: Vec<String> = list(&c, None).into_iter().map(|l| l.title).collect();
-    assert_eq!(all, ["two", "one"], "what waits for the person comes first");
+    assert_eq!(kept.len(), 2);
+    assert!(kept.iter().any(|l| l.body == "Only for staff pages."));
     assert_eq!(c.check_state().unwrap().replay, Vec::<String>::new());
 }
 
 #[test]
 fn a_dropped_lesson_leaves_nothing_behind() {
     let mut c = Core::open_in_memory().unwrap();
-    let (_, made) = proposed(&mut c, &["one", "two"]);
+    let (_, made) = noted(&mut c, &["one", "two"]);
     let it = LessonRef {
         id: made[0].id.clone(),
     };
@@ -93,13 +92,34 @@ fn a_dropped_lesson_leaves_nothing_behind() {
     assert_eq!(c.check_state().unwrap().replay, Vec::<String>::new());
 }
 
+/// Two lessons, the second noted while a lesson still waited for the person.
+fn one_waits(path: &std::path::Path) -> (Core, String) {
+    let mut c = Core::open(path, &OpenOptions::default()).unwrap().0;
+    let (task, made) = noted(&mut c, &["one", "two"]);
+    drop(c);
+    let conn = Connection::open(path).unwrap();
+    let id = &made[1].id;
+    conn.execute("UPDATE lessons SET state = 'proposed' WHERE id = ?1", [id])
+        .unwrap();
+    conn.execute(
+        "UPDATE events SET payload = replace(payload, '\"state\":\"kept\"', '\"state\":\"proposed\"')
+         WHERE entity_id = ?1",
+        [id],
+    )
+    .unwrap();
+    drop(conn);
+    let c = Core::open(path, &OpenOptions::default()).unwrap().0;
+    (c, task)
+}
+
 #[test]
-fn deleting_a_task_takes_what_was_not_kept_and_the_rest_when_asked() {
+fn one_that_waited_still_does_and_goes_with_its_task() {
     for drop in [None, Some(true)] {
-        let mut c = Core::open_in_memory().unwrap();
-        let (task, made) = proposed(&mut c, &["one", "two"]);
-        c.lesson_keep(&by("user"), &keep(&made[0].id, None))
-            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut c, task) = one_waits(&dir.path().join("captain.db"));
+        let all: Vec<String> = list(&c, None).into_iter().map(|l| l.title).collect();
+        assert_eq!(all, ["two", "one"], "what waits comes first");
+        assert_eq!(list(&c, Some("kept")).len(), 1);
         let p = DeleteParams {
             id: task,
             delete_branches: None,
@@ -113,4 +133,32 @@ fn deleting_a_task_takes_what_was_not_kept_and_the_rest_when_asked() {
         assert_eq!(left, want);
         assert_eq!(c.check_state().unwrap().replay, Vec::<String>::new());
     }
+}
+
+#[test]
+fn what_finished_before_lessons_were_on_by_default_is_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let before = OpenOptions {
+        migrations: Some(&MIGRATIONS[..27]),
+        ..OpenOptions::default()
+    };
+    let mut c = Core::open(&path, &before).unwrap().0;
+    let p = TaskCreateParams {
+        title: "Menu".into(),
+        ..TaskCreateParams::default()
+    };
+    let id = c.task_create(&by("user"), &p).unwrap().result.task.id;
+    drop(c);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute(
+        "UPDATE tasks SET phase = 'approved', intent = 'done' WHERE id = ?1",
+        [&id],
+    )
+    .unwrap();
+    drop(conn);
+    let unread = |c: &Core| c.lesson_unread("9999").unwrap().len();
+    assert_eq!(unread(&Core::open(&path, &before).unwrap().0), 1);
+    let now = Core::open(&path, &OpenOptions::default()).unwrap().0;
+    assert_eq!(unread(&now), 0);
 }
