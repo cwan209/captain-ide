@@ -107,6 +107,22 @@ fn a_long_question_keeps_its_start_and_its_last_sentence() {
     assert!(s.chars().count() < 500, "{s}");
 }
 
+/// In use, 12/24: the mark stood alone under the list, and the last sentence was drawn as part of
+/// the list's last point.
+#[test]
+fn a_folded_list_ends_before_the_last_sentence() {
+    let more = "Later ones follow. ".repeat(40);
+    let long = format!(
+        "Three start at once:\n\n- lint\n- unit tests\n- docs\n- release\n- site\n\n{more}Merge by hand."
+    );
+    let s = squeeze(&long).unwrap_or_default();
+    assert!(s.contains("- unit tests\n- docs"), "{s}");
+    assert!(s.ends_with(" …\n\nMerge by hand."), "{s}");
+    let code = format!("Run:\n```\na\nb\nc\nd\ne\nf\n```\n{more}Merge by hand.");
+    let s = squeeze(&code).unwrap_or_default();
+    assert!(s.ends_with("\n…\n```\n\nMerge by hand."), "{s}");
+}
+
 /// Real app, 12/22 (exploratory G35): English in the Chinese app, cut before the reason.
 #[test]
 fn work_on_another_branch_says_so_first() {

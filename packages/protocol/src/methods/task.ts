@@ -150,7 +150,7 @@ export const taskMethods = defineMethods('task', {
     cli: { positional: ['id'], examples: ['capi task prs t_9c1d --json'] },
   }),
 
-  /** Since 1.55.0. */
+  /** Since 1.57.0. */
   mergePr: method({
     summary:
       "Merge an open PR of the task, or of one under it, on GitHub with the person's gh login. The person only: no agent may merge. Uses the way of merging gh would offer first in that repository.",
@@ -175,7 +175,7 @@ export const taskMethods = defineMethods('task', {
     },
   }),
 
-  /** Since 1.55.0. */
+  /** Since 1.57.0. */
   readyPr: method({
     summary:
       "Mark a draft PR of the task, or of one under it, as ready for review, with the person's gh login. GitHub then asks its reviewers.",
@@ -402,6 +402,8 @@ export const taskMethods = defineMethods('task', {
       id: IdRefSchema,
       deleteBranches: z.boolean().optional(),
       force: z.boolean().optional(),
+      /** Also the lessons the person kept from it; those not kept yet always go. Since 1.56. */
+      dropLessons: z.boolean().optional(),
     }),
     result: z.object({
       tasks: z.int().nonnegative(),
@@ -415,6 +417,8 @@ export const taskMethods = defineMethods('task', {
       /** The plain directory of a tree without a repository (§15.2), else null. Since 1.17.0. */
       dir: z.string().nullable().optional(),
       stillShips: StillShipsSchema.nullable().optional(),
+      /** Lessons the person kept from it, which stay unless `dropLessons`. Since 1.56. */
+      lessons: z.int().nonnegative().optional(),
     }),
     mutates: true,
     destructive: true,

@@ -21,6 +21,10 @@ pub const NOT_REPLAYED: &[(&str, &str)] = &[
         "cleanup_jobs",
         "file-removal bookkeeping after a delete; no events",
     ),
+    (
+        "lesson_looks",
+        "which finished trees were read for lessons; no events",
+    ),
     ("worktrees", "git working copies on disk; no events"),
     ("task_commits", "observed from git branches; no events"),
     (
