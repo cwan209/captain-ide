@@ -25,6 +25,9 @@ const SAID: &str = " It said: ";
 const REOPEN: &str = "\nReopen the task and say what to do";
 const ITS_CI: &str = "its CI fails";
 const IT_CONFLICTS: &str = "it conflicts with ";
+const BROKEN: &str = "Its PR no longer passes with what was merged in";
+const MERGED_BROKEN: &str = "It is merged already, so the default branch fails too";
+const SAY_WHAT: &str = ". Reopen the task and say what to do.";
 const NO_SIGN: &str = " shows no sign of handling it, and no leader can take it over.";
 const STORM: &str = " changes in one poll. Agents were not woken for them (storm guard)";
 const REPORTED: &str = " reported ";
@@ -178,6 +181,9 @@ pub(super) fn prs(b: &str) -> Option<Said> {
 
 /// The PR of finished work that its agent could not bring in order (`git/ship/outgrown.rs`).
 pub(super) fn needs_you(rest: &str) -> Option<Said> {
+    if let Some(rest) = rest.strip_prefix(BROKEN) {
+        return broken(rest);
+    }
     let rest = rest.strip_prefix(NEEDS_YOU)?;
     if let Some((what, said)) = rest.split_once(NOTHING) {
         return changed_nothing(what, said);
@@ -204,6 +210,28 @@ pub(super) fn needs_you(rest: &str) -> Option<Said> {
         tf!(
             "任务做完了，但 {what}。{tried}{checks}\n重新打开任务，写清楚怎么办，或者自己改这个 PR。\n{url}",
             "The task is done, but {what}.{tried}{checks}\nReopen the task and say what to do, or fix the PR yourself.\n{url}"
+        ),
+        Next::OpenTask,
+    )
+}
+
+/// It passed alone, and not with what Captain merged into it since (`git/ship/recheck.rs`).
+fn broken(rest: &str) -> Option<Said> {
+    let (state, why) = rest.split_once(SAY_WHAT)?;
+    let why = why.trim();
+    let so = if state.contains(MERGED_BROKEN) {
+        t!(
+            "这个 PR 已经合并了，所以主分支现在也不通过。",
+            "The PR is merged already, so the default branch fails too."
+        )
+    } else {
+        t!("先别合并这个 PR。", "Do not merge this PR yet.")
+    };
+    some(
+        t!("合到一起不通过", "Fails together"),
+        tf!(
+            "任务单独验收时通过了，但 Captain 把别的改动合进它的 PR 之后，两边放在一起不通过。{so}\n重新打开任务，写清楚怎么办。\n验收说：{why}",
+            "The task passed on its own, but not together with what Captain has merged into its PR since. {so}\nReopen the task and say what to do.\nThe check said: {why}"
         ),
         Next::OpenTask,
     )
@@ -305,6 +333,16 @@ mod tests {
             "@ann",
             Next::OpenTask,
         ));
+        for state in [
+            ", so do not merge it yet",
+            ". It is merged already, so the default branch fails too",
+        ] {
+            cases.push((
+                format!("Task t_1 \"x\" passed verification. {BROKEN}{state}{SAY_WHAT}\n`make test` fails in a.rs"),
+                "`make test` fails in a.rs",
+                Next::OpenTask,
+            ));
+        }
         cases.push((
             "github reported 14 changes in one poll. Agents were not woken for them (storm guard); review with capi events tail --entity source --entity-id s_1.".into(),
             "14",
@@ -349,7 +387,25 @@ mod tests {
                 &[NEEDS_YOU, TRIED, ANSWERED, ITS_CI, IT_CONFLICTS],
             ),
             ("git/ship/unanswered.rs", &[NOTHING, SAID]),
+            (
+                "git/ship/recheck.rs",
+                &[
+                    BROKEN.trim_start_matches("Its PR "),
+                    "\"Its PR {BROKEN}{}. Reopen the task and say what to do.",
+                    MERGED_BROKEN,
+                ],
+            ),
         ]);
+    }
+
+    #[test]
+    fn a_pr_that_fails_with_what_was_merged_into_it_says_whether_it_is_too_late() {
+        let text = |state: &str| {
+            let b = format!("Task t_1 \"x\" passed verification. {BROKEN}{state}{SAY_WHAT}\nwhy");
+            said(&ask("event", None, &b)).unwrap().text
+        };
+        assert!(text(", so do not merge it yet").contains("先别合并"));
+        assert!(text(&format!(". {MERGED_BROKEN}")).contains("主分支现在也不通过"));
     }
 
     #[test]
