@@ -33,6 +33,7 @@ pub mod early_exit;
 mod early_signal;
 mod failed_turn;
 mod follow_up;
+mod held;
 mod last_answer;
 mod lifecycle;
 mod limit;
@@ -264,7 +265,8 @@ struct State {
     cut_variants: HashMap<String, RunState>,
     /// Runs told to stop, until they end: what they still do in that time changes no status.
     stopping: HashSet<String>,
-    /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).
+    /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20),
+    /// and a leader's unread messages wait (`held.rs`).
     stopped_by_person: HashSet<String>,
     queued: HashMap<String, Vec<Queued>>,
     probing: HashSet<String>,

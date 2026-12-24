@@ -71,6 +71,8 @@ pub(super) struct Item {
 struct Batch {
     target: Target,
     items: Vec<Item>,
+    /// Its run was at work when the person commented. To a stopped one, a comment says "go on".
+    to_live: bool,
     /// Bumped by every new item: only the newest timer sends, so five comments in a row make one
     /// message.
     generation: u64,
@@ -259,11 +261,13 @@ impl CommentRouting {
             }
         };
         let key = target.key();
+        let to_live = matches!(&target, Target::Run(id) if !self.has_ended(id));
         let generation = {
             let mut st = self.lock();
             let batch = st.pending.entry(key.clone()).or_insert_with(|| Batch {
                 target,
                 items: Vec::new(),
+                to_live,
                 generation: 0,
             });
             batch.items.push(item);
@@ -388,6 +392,14 @@ impl CommentRouting {
                 return self.dealt_with(&batch.items);
             }
         };
+        // They commented and then stopped the leader: that is no wish to have it go on.
+        if let Target::Run(id) = &batch.target
+            && batch.to_live
+            && self.has_ended(id)
+            && self.rt.run_control().keep_for_go_on(id, &text)
+        {
+            return self.dealt_with(&batch.items);
+        }
         let words: Vec<&str> = batch.items.iter().map(|it| it.body.as_str()).collect();
         let target = self.target_now(&batch);
         self.deliver(&target, key, &text, &words.join("\n")).await;
