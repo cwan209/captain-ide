@@ -73,6 +73,11 @@ fn what_waits_for_the_person_says_for_what() {
     says(&d, "t_1", "等你处理", "Needs you");
     d.loose_asks = vec![ask("t_3", "permission")];
     says(&d, "t_3", "等你处理 · 要你批准", "Needs you · permission");
+    d.loose_asks = vec![ask("t_3", "question")];
+    says(&d, "t_3", "等你处理 · 回答问题", "Needs you · question");
+    // The daemon asks nothing there: a conflict, a check that could not start.
+    d.loose_asks = vec![ask("t_3", "stuck")];
+    says(&d, "t_3", "等你处理 · 看卡片", "Needs you · see the card");
 }
 
 /// "还没开始" on a task whose agent the person had just stopped (12/24).

@@ -112,8 +112,12 @@ fn a_parent_loop_in_bad_data_still_ends() {
 fn a_task_between_two_subtasks_is_under_way() {
     let mut d = nested();
     d.loose_asks.clear();
+    // The one after b1, which starts by itself.
+    d.nodes
+        .push(serde_json::from_value(json!({"id": "b2", "parentId": "b"})).unwrap());
     for n in &mut d.nodes {
-        n.display_state = "todo".into();
+        let parent = ["m", "a", "b"].contains(&n.id.as_str());
+        n.display_state = if parent { "todo" } else { "ready" }.into();
     }
     d.nodes[5].display_state = "done".into();
     let status = |id: &str| {

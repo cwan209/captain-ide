@@ -57,6 +57,8 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
         .asks()
         .find(|a| a.task_id.as_deref() == Some(n.id.as_str()))?;
     Some(match Kind::of(d, ask) {
+        // Cards of the daemon, not of an agent: a conflict, a check that could not start.
+        Kind::Question if ask.kind != "question" => t!("看卡片", "see the card"),
         Kind::Permission | Kind::TerminalPermission => t!("要你批准", "permission"),
         Kind::PlanReview => t!("看计划", "review plan"),
         Kind::PickVersion => t!("选版本", "pick a version"),

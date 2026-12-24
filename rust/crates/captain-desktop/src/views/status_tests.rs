@@ -156,3 +156,37 @@ fn each_colour_means_one_thing() {
     let labels: HashSet<_> = all.iter().map(|s| s.label()).collect();
     assert_eq!(labels.len(), all.len());
 }
+
+/// The daemon's "todo" and "draft" stand for more than their words (12/24).
+#[test]
+fn not_started_is_said_only_of_what_nobody_touched_and_nothing_holds() {
+    let mut d = Data {
+        nodes: vec![
+            node("first", "ready", 0),
+            node("then", "todo", 0),
+            node("above", "todo", 1),
+            node("below", "todo", 0),
+            node("plan", "draft", 0),
+        ],
+        ..Data::default()
+    };
+    d.nodes[3].parent_id = Some("above".into());
+    let of = |d: &Data, i: usize| Status::of(d, &d.nodes[i]);
+    assert_eq!(of(&d, 0), Status::Todo);
+    assert_eq!(of(&d, 1), Status::Todo);
+    d.deps
+        .push(crate::views::task::fixtures::dep("first", "then"));
+    assert_eq!(of(&d, 1), Status::Blocked, "waits for the first");
+    d.nodes[2].intent = "blocked".into();
+    assert_eq!(of(&d, 3), Status::Blocked, "what is above it is paused");
+    let (id, mut stopped) = run("r", "first", "worker", "killed");
+    d.runs.insert(id.clone(), stopped.clone());
+    assert_eq!(of(&d, 0), Status::Idle, "stopped halfway");
+    stopped.variant = Some(1);
+    d.runs.insert(id, stopped);
+    assert_eq!(of(&d, 0), Status::Todo, "an eval's version is not its work");
+    d.nodes[4].intent = "cancelled".into();
+    assert_eq!(of(&d, 4), Status::Cancelled);
+    d.nodes[4].intent = "done".into();
+    assert_eq!(of(&d, 4), Status::Done);
+}
