@@ -179,6 +179,7 @@ pub struct PrStatus {
     pub checks: Option<String>,
     pub review: Option<String>,
     pub mergeable: String,
+    pub head_sha: Option<String>,
 }
 
 #[cfg(test)]

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::menu::calls::Call;
 use super::pr_track;
 use super::prs::{self, Act, Look, Pr, Prs, Row, Words};
+use super::prs_buttons::Pressed;
 use super::prs_failed::Cards;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -38,8 +39,8 @@ const MARK_WIDE: f32 = 1.375;
 pub struct PrStrip {
     pub(super) store: Entity<Store>,
     /// The page's task.
-    task: String,
-    prs: Prs,
+    pub(super) task: String,
+    pub(super) prs: Prs,
     look: Look,
     /// The PRs it already looked for by itself since the page opened.
     looked: HashSet<String>,
@@ -47,6 +48,7 @@ pub struct PrStrip {
     /// Its page is on screen.
     pub(super) here: bool,
     pub(super) cards: Cards,
+    pub(super) pressed: Pressed,
     /// Counts the reads, so a slow one never lands on a newer one.
     reads: u64,
     /// The store's news when it was last read.
@@ -101,6 +103,7 @@ impl PrStrip {
             open: false,
             here: true,
             cards: Cards::default(),
+            pressed: Pressed::default(),
             reads: 0,
             at: None,
             _clock: clock,
@@ -143,7 +146,8 @@ impl PrStrip {
                 if this.reads != read {
                     return;
                 }
-                let next = prs::read(&v);
+                let mut next = prs::read(&v);
+                this.pressed.apply(&mut next);
                 if this.prs != next {
                     let whys = |p: &prs::Prs| -> Vec<Option<String>> {
                         p.items.iter().map(|p| p.source_error.clone()).collect()
@@ -167,7 +171,7 @@ impl PrStrip {
     /// Looks at GitHub for the PRs nobody has read: with the sources that may read them,
     /// then, for one they say nothing about, by following it ([`pr_track`]). Once per PR for each
     /// time the page opens; 刷新状态 does it again.
-    fn look(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn look(&mut self, cx: &mut Context<Self>) {
         if self.look.busy {
             return;
         }
@@ -185,6 +189,7 @@ impl PrStrip {
                     busy: false,
                     failed,
                 };
+                this.pressed.read_again();
                 cx.notify();
             });
         })
@@ -267,8 +272,10 @@ impl PrStrip {
         }
     }
 
-    pub(super) fn row(n: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn row(&self, n: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
         let id = |what: &str| SharedString::from(format!("pr-{what}-{n}"));
+        let going = self.pressed.under_way(r);
+        let r = going.as_ref().unwrap_or(r);
         // The words beside it give way before the title does.
         let beside = h_flex().min_w_0().flex_shrink(8.).gap_3().children(
             std::iter::once(&(r.place.clone(), Tone::Muted))
@@ -313,6 +320,7 @@ impl PrStrip {
             .child(div().flex_1())
             .children(doing)
             .children(refresh)
+            .children(self.press_buttons(n, r, cx))
             .child(act.xsmall());
         let note = r.note.as_ref().map(|(text, tone)| {
             div()
@@ -371,7 +379,7 @@ impl Render for PrStrip {
         let lines: Vec<AnyElement> = rows[..up]
             .iter()
             .enumerate()
-            .map(|(n, r)| self.block(n, r, cx).unwrap_or_else(|| Self::row(n, r, cx)))
+            .map(|(n, r)| self.block(n, r, cx).unwrap_or_else(|| self.row(n, r, cx)))
             .collect();
         let fold = (hidden > 0).then(|| {
             let label = if self.open {

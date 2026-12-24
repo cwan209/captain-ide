@@ -275,3 +275,42 @@ fn a_failed_push_says_why_in_a_few_words() {
     );
     assert_eq!(why("remote: permission denied\nmore"), "permission denied");
 }
+
+#[test]
+fn the_persons_step_is_offered_where_github_would_do_it() {
+    let press = |status: &Value, state: &str| {
+        let doing = doing(state, &Value::Null);
+        rows_of(&[item(1, status, &doing)], &json!([]))[0]
+            .press
+            .clone()
+    };
+    let green = json!({"checks": "SUCCESS", "mergeable": "MERGEABLE"});
+    let with = |more: &Value| {
+        let mut s = green.clone();
+        for (k, v) in more.as_object().into_iter().flatten() {
+            s[k] = v.clone();
+        }
+        open(&s)
+    };
+    let merge = Some(Press::Merge {
+        sha: Some("a".into()),
+    });
+    assert_eq!(press(&open(&green), "none"), merge);
+    assert_eq!(press(&with(&json!({"review": "APPROVED"})), "you"), merge);
+    assert_eq!(
+        press(&with(&json!({"draft": true})), "watching"),
+        Some(Press::Ready)
+    );
+    for no in [
+        json!({"checks": "PENDING"}),
+        json!({"checks": "FAILURE"}),
+        json!({"mergeable": "CONFLICTING"}),
+        json!({"mergeable": "UNKNOWN"}),
+        json!({"review": "REVIEW_REQUIRED"}),
+        json!({"review": "CHANGES_REQUESTED"}),
+        json!({"state": "MERGED"}),
+    ] {
+        assert_eq!(press(&with(&no), "none"), None, "{no}");
+    }
+    assert_eq!(press(&open(&green), "working"), None);
+}

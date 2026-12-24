@@ -12,8 +12,11 @@ use super::menu::calls::Call;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+mod buttons;
 mod standing;
 mod unread;
+
+pub use buttons::Press;
 
 /// More open PRs than this fold away, so the strip leaves the page its room.
 const AT_ONCE: usize = 3;
@@ -160,6 +163,8 @@ pub struct Row {
     pub act: Act,
     /// It has no state, or an old one, and 刷新状态 could read it.
     pub refresh: bool,
+    /// The person's own step on it.
+    pub press: Option<Press>,
     /// The ask about it, for a failure.
     pub ask: Option<String>,
 }
@@ -169,6 +174,18 @@ impl Row {
     #[must_use]
     pub const fn ended(&self) -> bool {
         self.rank >= ENDED
+    }
+
+    /// The row while what the person pressed on it is under way.
+    #[must_use]
+    pub fn under_way(&self, state: &str) -> Self {
+        Self {
+            state: (state.to_owned(), Tone::Running),
+            doing: None,
+            busy: true,
+            press: None,
+            ..self.clone()
+        }
     }
 
     /// All of it in one line, for screen readers and tests.
@@ -300,6 +317,7 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, 
             || ((unread || note.is_some()) && look.busy),
         act: Act::Open(p.url.clone()),
         refresh: p.key.is_some() && (unread || note.is_some()),
+        press: open.and_then(|s| Press::of(p, s)),
         ask: None,
         note,
     }
@@ -326,19 +344,8 @@ fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) ->
             f.task_id.clone()
         }),
         refresh: false,
+        press: None,
         ask: f.ask_id.clone(),
-    }
-}
-
-/// A failure's row while what the person pressed on it is under way.
-#[must_use]
-pub fn trying_again(r: &Row) -> Row {
-    Row {
-        state: (t!("正在再试", "Trying again").to_owned(), Tone::Running),
-        facts: Vec::new(),
-        doing: None,
-        busy: true,
-        ..r.clone()
     }
 }
 

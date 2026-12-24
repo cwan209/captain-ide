@@ -11,7 +11,7 @@ use gpui_kit::{
     TestSupportExt as _, div, px,
 };
 
-use super::prs::{Row, trying_again};
+use super::prs::Row;
 use super::prs_view::{PrStrip, mark};
 use crate::t;
 use crate::ui::kept;
@@ -107,7 +107,7 @@ impl PrStrip {
     pub(super) fn block(&self, n: usize, r: &Row, cx: &mut Context<Self>) -> Option<AnyElement> {
         let ask = r.ask.clone().filter(|id| held::is_in_strip(id, cx))?;
         if self.cards.trying.contains(&ask) {
-            return Some(Self::row(n, &trying_again(r), cx));
+            return Some(self.row(n, &r.under_way(t!("正在再试", "Trying again")), cx));
         }
         let c = self.card_of(&ask, cx)?;
         let id = |what: &str| SharedString::from(format!("pr-{what}-{n}"));
