@@ -45,7 +45,10 @@ fn open(cx: &mut TestAppContext, items: Vec<Value>) -> (support::TestApp, Book) 
                     "lesson.drop" => all.retain(|l| l["id"] != p["id"]),
                     _ => {}
                 }
-                Ok(json!({ "items": *all }))
+                let removed = p.get("state") == Some(&json!("removed"));
+                let shown = |l: &&Value| (l["state"] == "removed") == removed;
+                let items: Vec<&Value> = all.iter().filter(shown).collect();
+                Ok(json!({ "items": items }))
             });
         });
     });
@@ -201,5 +204,28 @@ fn a_task_shows_the_lessons_it_got_and_leads_to_them(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert!(w.try_find(("detail-lesson", 0_usize)).is_some());
         assert!(w.try_find(("detail-lesson", 1_usize)).is_none(), "dropped");
+    });
+}
+
+/// Luke 12/24: what the weekly tidy-up removes is listed for him, and he can have it back.
+#[gpui_kit::test]
+fn what_the_tidy_up_removed_says_why_and_comes_back(cx: &mut TestAppContext) {
+    let mut old = lesson("l_2", "旧的收银台", "removed");
+    old["removedWhy"] = json!("代码里已经没有了");
+    let (app, book) = open(cx, vec![lesson("l_1", "价格带 A$", "kept"), old]);
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("sidebar-library").label(), Some("资料"));
+        w.click(("lesson-row", 1_usize), cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let why = w.find("lesson-why").label().map(str::to_owned);
+        assert!(why.is_some_and(|w| w.ends_with("代码里已经没有了")));
+    });
+    click(&app, "lesson-keep", cx);
+    assert_eq!(book.lock().unwrap()[1]["state"], "kept");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("lesson-why").is_none());
+        assert!(w.try_find("lesson-keep").is_none());
     });
 }
