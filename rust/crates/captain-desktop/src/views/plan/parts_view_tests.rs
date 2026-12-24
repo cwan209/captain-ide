@@ -178,21 +178,52 @@ fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
-    let show = |id: &str, cx: &mut TestAppContext| {
+    let show = |id: &str, follows: bool, cx: &mut TestAppContext| {
         let mut ask = ask.clone();
         ask.id = id.into();
         cx.update(|cx| {
             page.update(cx, |p, cx| {
                 let mut d = p.data.clone();
                 d.reviews = vec![ask];
+                if follows {
+                    let parts = d
+                        .doc
+                        .as_mut()
+                        .unwrap()
+                        .plan
+                        .as_mut()
+                        .unwrap()
+                        .parts
+                        .as_mut();
+                    parts.unwrap().decisions[1].choice = "按名字猜".into();
+                }
                 p.show(d, cx);
-                p.swapped()
+                let second = p
+                    .data
+                    .doc
+                    .as_ref()
+                    .unwrap()
+                    .plan
+                    .as_ref()
+                    .unwrap()
+                    .parts
+                    .as_ref();
+                let second = second.unwrap().decisions[1].clone();
+                (p.swapped(), p.unmet(&second))
             })
         })
     };
-    assert_eq!(show(&ask.id, cx), 1, "a late read of the old review");
-    assert_eq!(show("ask_next", cx), 0, "submitted again");
-    let _ = handle;
+    let late = show(&ask.id, false, cx);
+    assert_eq!(late, (1, false), "a late read of the old review");
+    // Without the pick in it, the main button must not turn into 批准.
+    assert_eq!(show("ask_next", false, cx), (1, true), "not followed");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plan-approve").is_none());
+        assert!(window.try_find("plan-picked-1").is_some());
+    })
+    .unwrap();
+    assert_eq!(show("ask_last", true, cx), (0, false), "followed");
 }
 
 /// Mac mini 12/23: an open comment in the brief opened it, its button said it was closed, and a
