@@ -70,14 +70,20 @@ pub(super) async fn record(h: &Harness, run_id: &str, task: &str, v: serde_json:
 }
 
 /// Spawned work here runs git: give it real time, not just yields.
-/// Half a minute at most: on a busy machine five seconds were too few.
-pub(super) async fn until(mut cond: impl FnMut() -> bool) {
-    for _ in 0..1500 {
-        if cond() {
-            return;
+/// Half a minute at most: on a busy machine five seconds were too few. What never comes is no wait:
+/// a test that let the time run out took all of it.
+#[track_caller]
+pub(super) fn until(mut cond: impl FnMut() -> bool) -> impl Future<Output = ()> {
+    let from = std::panic::Location::caller();
+    async move {
+        for _ in 0..1500 {
+            if cond() {
+                return;
+            }
+            settle().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        settle().await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        panic!("it never came: {from}");
     }
 }
 
@@ -363,7 +369,11 @@ async fn once_the_person_decides_the_worker_is_not_sent_round_again() {
     };
     for round in 1..=MAX_FAILED_CHECKS {
         let ask = partial(&h, &id, "lint fails").await;
-        until(|| fixes() >= round).await;
+        if round < MAX_FAILED_CHECKS {
+            until(|| fixes() >= round).await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
         assert_eq!(fixes(), round.min(MAX_FAILED_CHECKS - 1));
         assert_eq!(
             ask.body.contains("this comes to you"),
@@ -473,10 +483,7 @@ async fn an_answer_to_a_failed_check_reaches_the_next_check() {
         json!({"id": ask.id, "text": "that page is gone on purpose"}),
     )
     .await;
-    until(|| started(&h).len() == 2).await;
-    if started(&h).len() < 2 {
-        h.ok("task.verify", json!({"id": id})).await;
-    }
+    h.ok("task.verify", json!({"id": id})).await;
     let brief = started(&h).pop().unwrap().brief;
     assert!(
         brief.contains("an earlier check reported: Verification of \"t\" partial (0/1): the old page still 404s The person answered: that page is gone on purpose"),

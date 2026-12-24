@@ -10,9 +10,65 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::{Remote, Worktrees};
+use crate::domains::git::land::has_no_origin;
 use crate::domains::git::ship::again::delivered;
 
+/// How many of the person's own commits are named; the rest is a number.
+const NAMED: usize = 5;
+
 impl Worktrees {
+    /// What the agent of `task_id` is told about commits the person has on their default branch and
+    /// did not push: the branch starts without them (`fresh_default_sha`).
+    pub async fn persons_commits(&self, repo: &Path, task_id: &str) -> Option<String> {
+        if has_no_origin(self, repo).await.unwrap_or(true)
+            || self.local_origin_dir(repo).await.is_some()
+        {
+            return None;
+        }
+        let (name, branch) = (self.default_branch(repo).await, self.branch_of(task_id));
+        let mine = format!("refs/heads/{branch}");
+        if !self.on_origin(repo, &name).await
+            || !self.branch_exists(repo, &name).await
+            || !self.branch_exists(repo, &branch).await
+        {
+            return None;
+        }
+        // The same change under another commit, merged on the host, is there.
+        let theirs = self.remote_ref(repo, &name).await;
+        let range = format!("{theirs}...refs/heads/{name}");
+        let args = [
+            "log",
+            "--cherry-pick",
+            "--right-only",
+            "--no-merges",
+            "--format=%h %s",
+            &range,
+        ];
+        let got = self.raw(repo, &args).await;
+        let mut all: Vec<&str> = Vec::new();
+        for line in got.stdout.lines().filter(|_| got.code == 0) {
+            // Taken in before, with the person's word.
+            let sha = line.split(' ').next().unwrap_or_default();
+            if !self.is_ancestor(repo, sha, &mine).await {
+                all.push(line);
+            }
+        }
+        if all.is_empty() {
+            return None;
+        }
+        let mut text = format!(
+            "The person has commits on their own {name} that they did not push. Your branch starts from {name} on origin and does not have them:\n"
+        );
+        for line in all.iter().take(NAMED) {
+            let _ = writeln!(text, "- {line}");
+        }
+        if all.len() > NAMED {
+            let _ = writeln!(text, "- and {} more", all.len() - NAMED);
+        }
+        text.push_str("Never merge, rebase onto or cherry-pick them on your own: your pull request would publish them. If your task cannot be done without them, say so and ask the person first. Otherwise leave them alone.");
+        Some(text)
+    }
+
     /// What the agent of `task_id` is told about finished work it waited for and does not have.
     pub async fn work_not_here(&self, repo: &Path, task_id: &str) -> Option<String> {
         let missing = match self.missing(repo, task_id).await {

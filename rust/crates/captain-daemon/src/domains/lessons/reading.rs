@@ -38,13 +38,13 @@ const DOCS: [&str; 4] = ["README.md", "CONTRIBUTING.md", "CLAUDE.md", "AGENTS.md
 const DOC_CHARS: usize = 9000;
 
 pub struct Reading {
-    rt: Arc<Runtime>,
-    store: Arc<Store>,
-    worktrees: Arc<Worktrees>,
+    pub(super) rt: Arc<Runtime>,
+    pub(super) store: Arc<Store>,
+    pub(super) worktrees: Arc<Worktrees>,
     adapters: HashMap<String, Arc<dyn Adapter>>,
 }
 
-fn failed(why: impl Into<String>) -> CaptainError {
+pub(super) fn failed(why: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, why)
 }
 
@@ -107,7 +107,7 @@ impl Reading {
             }
             return self.read(&tree).await;
         }
-        Ok(())
+        self.tidy().await
     }
 
     /// Done, but its work may still be sent back.
@@ -145,7 +145,7 @@ impl Reading {
         let noted: Vec<Lesson> = noted.items;
         let docs = self.docs(Path::new(&repo)).await;
         let prompt = distil::prompt(&tree.title, &record, &docs, &noted);
-        let found = match self.ask(prompt).await {
+        let found = match self.ask(distil::SYSTEM, prompt).await {
             Ok(a) => distil::lessons(&a.text, &record, &noted).map(|l| (l, a.cost_usd)),
             // It would fail for any task: read this one once that is over, however long it takes.
             Err(no) if no.passes => return Err(failed(no.why)),
@@ -218,10 +218,10 @@ impl Reading {
         out.join("\n\n")
     }
 
-    async fn ask(&self, prompt: String) -> Result<Answer, NoAnswer> {
+    pub(super) async fn ask(&self, system: &str, prompt: String) -> Result<Answer, NoAnswer> {
         let cfg = &self.rt.config;
         let q = Question {
-            system: distil::SYSTEM.into(),
+            system: system.into(),
             prompt,
             model: cfg.var("CAPTAIN_LESSONS_MODEL").unwrap_or("sonnet").into(),
             max_cost_usd: MAX_COST_USD,

@@ -3,7 +3,7 @@
 //! the log too.
 
 use captain_core::domains::lessons::{
-    KeepParams, Lesson, LessonListParams, LessonRef, NewLesson, ProposeParams,
+    KeepParams, Lesson, LessonListParams, LessonRef, NewLesson, ProposeParams, Removal,
 };
 use captain_core::domains::tasks::{DeleteParams, TaskCreateParams};
 use captain_core::{Core, Ctx, MIGRATIONS, OpenOptions, ReadEventsParams};
@@ -191,4 +191,36 @@ fn what_a_task_got_goes_with_the_lesson_and_with_the_task() {
     c.task_delete(&by("user"), &p).unwrap();
     assert_eq!(given(&c).unwrap_err().code(), ErrorCode::NotFound);
     assert_eq!(list(&c, None).len(), 1, "the lesson itself stays");
+}
+
+#[test]
+fn what_the_tidy_up_removed_is_listed_apart_and_comes_back_for_good() {
+    let mut c = Core::open_in_memory().unwrap();
+    let (_, made) = noted(&mut c, &["one", "two", "three"]);
+    let mine = &made[2].id;
+    c.lesson_keep(&by("user"), &keep(mine, Some("Mine")))
+        .unwrap();
+    let all: Vec<Removal> = [&made[0].id, mine]
+        .into_iter()
+        .map(|id| Removal {
+            id: id.clone(),
+            why: "says the same".into(),
+        })
+        .collect();
+    let week = |c: &Core, day: u32| c.lesson_untidy(&format!("2026-12-{day}")).unwrap();
+    assert!(week(&c, 24).is_empty(), "its first lesson is not that old");
+    assert_eq!(week(&c, 25), ["osteria"]);
+    let at = "2026-12-31T00:00:00.000Z";
+    let tidy = |c: &mut Core| c.lesson_tidy(&by("system"), "osteria", at, &all);
+    assert_eq!(tidy(&mut c).unwrap().result, 1, "the person's own stays");
+    assert_eq!(list(&c, None).len(), 2);
+    assert!(week(&c, 99).is_empty(), "nothing new since");
+    let removed = list(&c, Some("removed"));
+    assert_eq!(removed[0].removed_why.as_deref(), Some("says the same"));
+    assert_eq!(c.check_state().unwrap().replay, Vec::<String>::new());
+    c.lesson_keep(&by("user"), &keep(&removed[0].id, None))
+        .unwrap();
+    assert_eq!(list(&c, None).len(), 3);
+    assert_eq!(tidy(&mut c).unwrap().result, 0);
+    assert_eq!(c.check_state().unwrap().replay, Vec::<String>::new());
 }

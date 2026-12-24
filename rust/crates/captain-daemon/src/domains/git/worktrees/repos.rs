@@ -421,6 +421,11 @@ impl Worktrees {
 
     /// [`Self::default_sha`] after a look at origin, for work about to start. Offline, or with
     /// nothing there, it starts from what this repository knows.
+    ///
+    /// Where work goes out as a pull request it starts from origin's branch even if the person has
+    /// commits of their own on theirs: those went to the host inside a task's PR without a word, and
+    /// what was merged since was missing (real Claude, 12/24). The agent hears of them
+    /// (`waited_for.rs`).
     pub(super) async fn fresh_default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
         if !has_no_origin(self, repo).await? {
             let name = self.default_branch(repo).await;
@@ -433,6 +438,9 @@ impl Worktrees {
                     why = got.stderr.trim(),
                     "could not look for newer work on origin"
                 );
+            }
+            if self.local_origin_dir(repo).await.is_none() && self.on_origin(repo, &name).await {
+                return self.g(repo, &["rev-parse", &onto]).await;
             }
         }
         self.default_sha(repo).await
@@ -482,7 +490,7 @@ impl Worktrees {
         name.to_owned()
     }
 
-    async fn on_origin(&self, repo: &Path, name: &str) -> bool {
+    pub(super) async fn on_origin(&self, repo: &Path, name: &str) -> bool {
         let full = self.remote_ref(repo, name).await;
         let r = self
             .raw(repo, &["rev-parse", "--verify", "--quiet", &full])

@@ -9,8 +9,10 @@ import { LessonIdSchema, TaskIdSchema } from '../ids.ts';
 export const LessonKindSchema = z.enum(['rule', 'pitfall', 'fact']);
 export type LessonKind = z.infer<typeof LessonKindSchema>;
 
-/** Only a kept one reaches later tasks; a proposed one, from before 12/24, waits for the person. A dropped lesson is gone, so it has no state. */
-export const LessonStateSchema = z.enum(['proposed', 'kept']);
+/** Only a kept one reaches later tasks; a proposed one, from before 12/24, waits for the person. `removed`, since
+ * 1.70: the weekly tidy-up took it out, and the person can bring it back. A dropped lesson is gone,
+ * so it has no state. */
+export const LessonStateSchema = z.enum(['proposed', 'kept', 'removed']);
 export type LessonState = z.infer<typeof LessonStateSchema>;
 
 /** What a finished task taught, for later tasks in the same repository. Since 1.56. */
@@ -29,5 +31,9 @@ export const LessonSchema = z.object({
   taskTitle: z.string(),
   createdAt: TimestampSchema,
   updatedAt: TimestampSchema,
+  /** The person kept, reworded or brought it back: the tidy-up leaves it alone. Since 1.70. */
+  byPerson: z.literal(true).optional(),
+  /** Why the tidy-up removed it. Since 1.70. */
+  removedWhy: z.string().optional(),
 });
 export type Lesson = z.infer<typeof LessonSchema>;

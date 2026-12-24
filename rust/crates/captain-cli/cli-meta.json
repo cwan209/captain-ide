@@ -1,5 +1,5 @@
 {
-  "protocol": "1.69.0",
+  "protocol": "1.70.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -465,14 +465,14 @@
       "hidden": false
     },
     "lesson.drop": {
-      "summary": "Delete a lesson for good, proposed or kept.",
+      "summary": "Delete a lesson for good.",
       "examples": [
         "capi lesson drop l_4a1b"
       ],
       "hidden": false
     },
     "lesson.keep": {
-      "summary": "Give a lesson to later tasks in its repository, in your own words with --title or --body. Also changes one you kept before.",
+      "summary": "Give a lesson to later tasks in its repository, in your own words with --title or --body. Also changes one you kept before, and brings back one the tidy-up removed.",
       "examples": [
         "capi lesson keep l_4a1b",
         "capi lesson keep l_4a1b --body \"Only for staff pages\""
@@ -480,10 +480,11 @@
       "hidden": false
     },
     "lesson.list": {
-      "summary": "What finished tasks taught, those waiting for you first.",
+      "summary": "What finished tasks taught, those waiting for you first. Without those the weekly tidy-up removed, unless --state removed.",
       "examples": [
         "capi lesson list",
-        "capi lesson list --given-to t_4a1b"
+        "capi lesson list --given-to t_4a1b",
+        "capi lesson list --state removed"
       ],
       "hidden": false
     },

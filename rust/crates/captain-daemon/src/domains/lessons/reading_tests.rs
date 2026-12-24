@@ -2,6 +2,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use captain_core::domains::lessons::{NewLesson, ProposeParams};
 use captain_core::{ReadEventsParams, TaskIntent};
 use serde_json::{Value, json};
 
@@ -189,4 +190,71 @@ async fn a_dropped_lesson_does_not_come_back_when_the_task_goes_on() {
     until("read again", || calls(&h) == 2 && unread(&h) == 0).await;
     let titles: Vec<Value> = list(&h).await.iter().map(|l| l["title"].clone()).collect();
     assert_eq!(titles, ["Dates"]);
+}
+
+/// Repeats and lessons about code that is gone go once a week, and the person can have them back.
+#[tokio::test]
+async fn once_a_week_the_lessons_are_tidied_up() {
+    let h = home().await;
+    commit_file(&h.ws, "till.js", "function total() {}");
+    let from = finished(&h, "Menu", None).await;
+    until("the quiet one", || unread(&h) == 0).await;
+    let note = |title: &str, body: &str| {
+        let p = ProposeParams {
+            task_id: from.clone(),
+            repo: h.ws.canonicalize().unwrap().display().to_string(),
+            read_at: h.rt.clock.now_iso(),
+            lessons: vec![NewLesson {
+                kind: "fact".into(),
+                title: title.into(),
+                body: body.into(),
+                evidence: String::new(),
+            }],
+        };
+        h.store
+            .command_as("system", |c, ctx| c.lesson_propose(ctx, &p))
+            .unwrap();
+        h.rt.clock.advance(1000);
+    };
+    note("Old till", "`oldTotal` counts twice.");
+    note("Till", "`total` rounds to 5 cents.");
+    let text = json!({ "remove": [
+        { "lesson": 2, "why": "gone", "say": "oldTotal is gone" },
+        { "lesson": 1, "why": "gone", "say": "wrong: total is there" },
+    ] });
+    let printed = json!({ "is_error": false, "result": text.to_string(), "total_cost_usd": 0.02 });
+    std::fs::write(there(&h, "answer"), printed.to_string()).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(calls(&h), 0, "not in the first week");
+    h.rt.clock.advance(8 * 24 * 3600 * 1000);
+    until("tidied", || calls(&h) == 1).await;
+    let removed = || async {
+        let l = h.ok("lesson.list", json!({ "state": "removed" })).await;
+        l["items"].as_array().unwrap().clone()
+    };
+    for _ in 0..100 {
+        if !removed().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let gone = removed().await;
+    assert_eq!(gone.len(), 1);
+    assert_eq!(gone[0]["title"], "Old till");
+    assert_eq!(gone[0]["removedWhy"], "oldTotal is gone");
+    assert_eq!(list(&h).await.len(), 1);
+    let asked = std::fs::read_to_string(there(&h, "asked")).unwrap();
+    assert!(
+        asked.contains("`oldTotal`: NOT IN THE REPOSITORY"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("`total`: till.js:1:function total() {}"),
+        "{asked}"
+    );
+    h.ok("lesson.keep", json!({ "id": gone[0]["id"] })).await;
+    assert_eq!(list(&h).await.len(), 2);
+    h.rt.clock.advance(8 * 24 * 3600 * 1000);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(calls(&h), 1, "no new one, so nothing to do");
 }
