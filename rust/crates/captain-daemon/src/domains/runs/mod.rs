@@ -34,6 +34,7 @@ use params::{
 
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::lessons::giving;
 use crate::domains::limits::Limiter;
 use crate::domains::run_tmp;
 use crate::domains::scheduler::SchedulerConfig;
@@ -300,7 +301,7 @@ impl RunsDomain {
         }
         let brief = match p.brief {
             Some(b) => b,
-            None => self.store.query(|c| c.task_brief(&task.id))?.brief,
+            None => giving::brief_for(self.runs.rt(), &self.store, &task.id, role)?,
         };
         // A leader started by hand gets the job a scheduled one gets; on a draft top-level task
         // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).

@@ -10,6 +10,7 @@ use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
 use captain_core::{Run, RunListParams, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
+use crate::domains::lessons::giving;
 use crate::run_control::{Resume, StartRunRequest};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -116,7 +117,7 @@ impl SendBack<'_> {
                 }
             }
         }
-        let brief = self.store.query(|c| c.task_brief(&task.id))?.brief;
+        let brief = giving::brief(self.rt, self.store, &task.id)?.brief;
         let mut req = base;
         req.brief = format!("{brief}\n\n{note}");
         match rc.start_run(req, "system").await {
