@@ -14,7 +14,6 @@ use serde_json::Value;
 use super::ShipTrees;
 use super::outgrown::{BACK_NOTE, MERGED_NOTE, NEEDS_YOU, Trouble, agent_note, is_trouble};
 use crate::domains::git::send_back::SendBack;
-use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::domains::subscriptions::service::Observed;
 use crate::events::PublishedEvent;
 use crate::runtime::Phase;
@@ -100,14 +99,14 @@ impl ShipTrees {
         since: &str,
     ) -> Result<(), CaptainError> {
         let head = o.change.data.get("headRef").and_then(Value::as_str);
-        let Some(id) = head.and_then(task_of_branch) else {
+        let Some(id) = self.task_of(head)? else {
             return Ok(());
         };
-        let Ok(got) = self.store.query(|c| c.task_get(id)) else {
+        let Ok(got) = self.store.query(|c| c.task_get(&id)) else {
             return Ok(()); // Another home's task.
         };
         let task = got.task.task;
-        let notes = self.notes_since(id, since)?;
+        let notes = self.notes_since(&id, since)?;
         let mended = trouble == Trouble::Conflict;
         if notes
             .iter()
@@ -129,7 +128,7 @@ impl ShipTrees {
         {
             return Ok(());
         }
-        let Some(rec) = self.store.query(|c| c.worktree_for_task(id))? else {
+        let Some(rec) = self.store.query(|c| c.worktree_for_task(&id))? else {
             return Ok(());
         };
         let Some(base) = self.pr_base(&task, Path::new(&rec.repo)).await? else {

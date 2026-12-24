@@ -209,12 +209,20 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             });
             in_order(start, copy, open, dismiss)
         }
-        Next::Verify => node
-            .map(|n| {
+        // First to say what is missing: checking the same work again costs a check.
+        Next::Verify => a
+            .run_id
+            .iter()
+            .map(|_| {
+                button(
+                    t!("给它留话", "Leave it a note"),
+                    Act::Text(TextKind::Answer),
+                )
+            })
+            .chain(node.map(|n| {
                 let params = json!({"id": n.id});
                 paid(t!("重新验收", "Verify again"), "task.verify", params)
-            })
-            .into_iter()
+            }))
             .chain(open)
             .chain([dismiss])
             .collect(),

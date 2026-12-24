@@ -14,7 +14,6 @@ use super::ShipTrees;
 use super::units::Base;
 use crate::domains::captain::checkpoint::hex_prefix;
 use crate::domains::git::cmd::run_gh;
-use crate::domains::git::worktrees::branch_of;
 
 const MARK: &str = "<!-- captain-pr-text ";
 /// Between a worker's words and what the check found.
@@ -194,7 +193,7 @@ impl ShipTrees {
     /// card when it fails: the work is in the PR either way.
     pub(super) async fn refresh_text(&self, task: &Task, repo_p: &Path, base: &Base, url: &str) {
         // Without any the title would be the task's, in the person's words.
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let own = self.commits(task, repo_p, &branch, &base.branch).await;
         if own.is_ok_and(|c| c.is_empty()) {
             return;

@@ -12,7 +12,7 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::pin::refs;
-use super::{MergeProblem, Worktrees, branch_of, internal};
+use super::{MergeProblem, Worktrees, internal};
 use crate::domains::git::land::has_no_origin;
 use crate::domains::git::ship::again::delivered;
 
@@ -40,7 +40,7 @@ impl Worktrees {
                 && at.id != unit.id
                 && at.intent != TaskIntent::Cancelled
                 && !found.iter().any(|t| t.id == at.id)
-                && self.branch_exists(repo, &branch_of(&at.id)).await
+                && self.branch_exists(repo, &self.branch_of(&at.id)).await
             {
                 found.push(at);
             }
@@ -50,11 +50,11 @@ impl Worktrees {
             let mut inside = false;
             for other in found.iter().filter(|o| o.id != t.id) {
                 inside |= self
-                    .contains(repo, &branch_of(&other.id), &branch_of(&t.id))
+                    .contains(repo, &self.branch_of(&other.id), &self.branch_of(&t.id))
                     .await
                     // Two branches at the same commit contain each other: keep the first.
                     && (!self
-                        .contains(repo, &branch_of(&t.id), &branch_of(&other.id))
+                        .contains(repo, &self.branch_of(&t.id), &self.branch_of(&other.id))
                         .await
                         || out.iter().any(|o: &Task| o.id == other.id));
             }
@@ -99,7 +99,7 @@ impl Worktrees {
     /// The task's branch has commits that its PR did not have when it was at `head`. Commits that
     /// somebody pushed to the PR, or that are unknown here, do not make it so.
     pub async fn ahead_of_pr(&self, repo: &Path, task_id: &str, head: &str) -> bool {
-        let tip = format!("refs/heads/{}", branch_of(task_id));
+        let tip = format!("refs/heads/{}", self.branch_of(task_id));
         let r = self
             .raw(repo, &["merge-base", "--is-ancestor", &tip, head])
             .await;
@@ -136,7 +136,7 @@ impl Worktrees {
         }
         let mut tips = Vec::new();
         for t in &on {
-            let branch = branch_of(&t.id);
+            let branch = self.branch_of(&t.id);
             let tip = format!("refs/heads/{branch}");
             tips.push((branch, self.g(repo, &["rev-parse", &tip]).await?));
         }
@@ -414,7 +414,7 @@ mod tests {
         tree.work(&a, "same.txt", "one\ntwo\nthree\n").await;
         let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
         assert!(all.is_empty(), "{all:?}");
-        let squash = ["merge", "--squash", &branch_of(&a.id)];
+        let squash = ["merge", "--squash", &tree.worktrees.branch_of(&a.id)];
         sh_git(&tree.repo, &squash);
         sh_git(&tree.repo, &["commit", "-q", "-m", "a (#1)"]);
         assert_eq!(
@@ -437,7 +437,10 @@ mod tests {
         let b = tree.task("b", &tree.root, &[&a]);
         let c = tree.task("c", &tree.root, &[]);
         let land = |t: &Task| {
-            sh_git(&tree.repo, &["merge", "--squash", &branch_of(&t.id)]);
+            sh_git(
+                &tree.repo,
+                &["merge", "--squash", &tree.worktrees.branch_of(&t.id)],
+            );
             sh_git(&tree.repo, &["commit", "-q", "-m", &t.title]);
         };
         commit_file(&tree.repo, "same.txt", "zero\n");
@@ -445,7 +448,10 @@ mod tests {
         tree.work(&b, "same.txt", "one\nTWO\nthree\n").await;
         tree.worktrees.integrate(&tree.root.id).await.unwrap();
         land(&a);
-        sh_git(&tree.repo, &["checkout", &branch_of(&b.id), "--", "."]);
+        sh_git(
+            &tree.repo,
+            &["checkout", &tree.worktrees.branch_of(&b.id), "--", "."],
+        );
         sh_git(&tree.repo, &["commit", "-q", "-m", "b"]);
         commit_file(&tree.repo, "same.txt", "one\nTWO, others\nthree\n");
         commit_file(&tree.repo, "same.txt", "one\nTWO, others\nthree\nfour\n");
@@ -467,7 +473,10 @@ mod tests {
         tree.work(&a, "a.txt", "a\n").await;
         tree.work(&b, "same.txt", "b\n").await;
         tree.worktrees.integrate(&tree.root.id).await.unwrap();
-        sh_git(&tree.repo, &["merge", "--squash", &branch_of(&a.id)]);
+        sh_git(
+            &tree.repo,
+            &["merge", "--squash", &tree.worktrees.branch_of(&a.id)],
+        );
         sh_git(&tree.repo, &["commit", "-q", "-m", "a (#1)"]);
         tree.work(&c, "same.txt", "c\n").await;
         let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
@@ -481,16 +490,22 @@ mod tests {
         let a = tree.task("a", &tree.root, &[]);
         let b = tree.task("b", &tree.root, &[]);
         tree.work(&a, "same.txt", "one\n").await;
-        sh_git(&tree.repo, &["merge", "--squash", &branch_of(&a.id)]);
+        sh_git(
+            &tree.repo,
+            &["merge", "--squash", &tree.worktrees.branch_of(&a.id)],
+        );
         sh_git(&tree.repo, &["commit", "-q", "-m", "a (#1)"]);
         assert_eq!(tree.work(&b, "same.txt", "two\n").await, ["same.txt"]);
         let w = &tree.worktrees;
         let tip = |t: &Task| {
-            let sha = sh_git(&tree.repo, &["rev-parse", &branch_of(&t.id)]);
-            (branch_of(&t.id), sha)
+            let sha = sh_git(&tree.repo, &["rev-parse", &tree.worktrees.branch_of(&t.id)]);
+            (tree.worktrees.branch_of(&t.id), sha)
         };
         let both = w.joined(&tree.repo, &[tip(&a), tip(&b)]).await.unwrap();
-        assert_eq!(both, Err((branch_of(&b.id), vec!["same.txt".to_owned()])));
+        assert_eq!(
+            both,
+            Err((tree.worktrees.branch_of(&b.id), vec!["same.txt".to_owned()]))
+        );
         // b has all of the default branch: nothing to add to it.
         let open = w.on_default(&tree.repo, vec![tip(&b)]).await.unwrap();
         assert_eq!(open, [tip(&b)]);
@@ -524,7 +539,14 @@ mod tests {
         assert_eq!(all[0].task_id, a.id);
 
         let at = tree.worktrees.ensure(&b.id).await.unwrap().path;
-        let merge = ["merge", "-q", "-X", "ours", "--no-edit", &branch_of(&a.id)];
+        let merge = [
+            "merge",
+            "-q",
+            "-X",
+            "ours",
+            "--no-edit",
+            &tree.worktrees.branch_of(&a.id),
+        ];
         sh_git(Path::new(&at), &merge);
         assert!(integrate().await.unwrap().is_empty());
     }
@@ -557,7 +579,7 @@ mod tests {
         assert!(
             !tree
                 .worktrees
-                .branch_exists(&tree.repo, &branch_of(&c.id))
+                .branch_exists(&tree.repo, &tree.worktrees.branch_of(&c.id))
                 .await
         );
     }
