@@ -1,5 +1,5 @@
 {
-  "protocol": "1.53.0",
+  "protocol": "1.56.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -449,6 +449,29 @@
       ],
       "hidden": false
     },
+    "lesson.drop": {
+      "summary": "Delete a lesson for good, proposed or kept.",
+      "examples": [
+        "capi lesson drop l_4a1b"
+      ],
+      "hidden": false
+    },
+    "lesson.keep": {
+      "summary": "Give a lesson to later tasks in its repository, in your own words with --title or --body. Also changes one you kept before.",
+      "examples": [
+        "capi lesson keep l_4a1b",
+        "capi lesson keep l_4a1b --body \"Only for staff pages\""
+      ],
+      "hidden": false
+    },
+    "lesson.list": {
+      "summary": "What finished tasks taught, those waiting for you first.",
+      "examples": [
+        "capi lesson list",
+        "capi lesson list --state proposed"
+      ],
+      "hidden": false
+    },
     "plan.approve": {
       "summary": "Approve a plan: check the draft subtree (briefs, acceptance, no deadlock) and turn it into runnable tasks in one step.",
       "examples": [
@@ -495,7 +518,7 @@
       "hidden": false
     },
     "plan.setParts": {
-      "summary": "Write the plan in parts: goal, decisions (each with its reason and the alternative), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.",
+      "summary": "Write the plan in parts: goal, decisions (each with its reason and the options it was chosen from), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.",
       "examples": [
         "capi plan write t_7f3a --parts-file plan.json --expect-version 0"
       ],

@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.53.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.56.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -381,6 +381,7 @@ pub fn takes_idempotency_key(method: &str) -> bool {
             "comment.",
             "wiki.",
             "artifact.",
+            "lesson.",
             "source.",
             "watch.",
         ]

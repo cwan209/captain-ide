@@ -3,7 +3,7 @@
 // is frozen.
 import type { Ask, Run, Task, Verdict } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { until } from '../m3/live-tree.ts';
 import { doneTrial, git, verifyWith } from './done-trial.ts';
 
@@ -62,7 +62,7 @@ describe.skipIf(!realDaemonAvailable())(
       );
       expect((await get(w, task.id)).intent).toBe('todo');
       expect(onMain(w)).not.toContain('work.txt');
-      expect(git(w.repo, 'branch', '--list', `captain/${task.id}`)).not.toBe('');
+      expect(git(w.repo, 'branch', '--list', branchOf(task))).not.toBe('');
     });
 
     test('a variant that failed the old ones can pass the new', async () => {

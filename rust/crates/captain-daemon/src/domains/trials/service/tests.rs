@@ -176,7 +176,7 @@ async fn pick_diff_stats_and_the_seven_day_sweep() {
         )
         .await
         .unwrap();
-    assert_eq!(out.branch, format!("captain/{task}"));
+    assert_eq!(out.branch, format!("captain/t-{}", &task[30..]));
     assert_eq!(out.trial.state, TrialState::Picked);
     assert!(Path::new(&f.wt.path_for(&task)).join("v1.txt").exists());
     assert!(

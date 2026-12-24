@@ -169,7 +169,7 @@ impl Doc {
             self.say(why, Tone::NeedsYou, cx);
             return;
         };
-        let opened = open_path::open(target, self.base.clone().into_iter().collect(), cx);
+        let opened = open_path::look(target, self.base.clone().into_iter().collect(), cx);
         cx.spawn(async move |this, cx| {
             let Some((text, tone)) = opened.await else {
                 return;

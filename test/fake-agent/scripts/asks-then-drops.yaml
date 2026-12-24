@@ -1,0 +1,9 @@
+# A worker that asks whether to go on, and closes its task when the answer says no.
+steps:
+  - sh: capi ask create "20 ms cannot be done. Go on?" --route-to user --options "Drop it" --json
+  - stop: 'Asked.'
+  - wait_input: { contains: 'Answer to your question', timeout: 60s }
+  - sh: |
+      TASK=$(capi whoami --json | node $FAKE_AGENT_DIR/jget.ts data.taskId)
+      capi task set "$TASK" --intent cancelled --expect-version "$(capi task get "$TASK" --json | node $FAKE_AGENT_DIR/jget.ts data.task.version)" --json
+  - stop: 'Dropped, as you said.'
