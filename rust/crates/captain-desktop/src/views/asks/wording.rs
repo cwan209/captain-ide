@@ -131,21 +131,11 @@ pub fn person_text(a: &Ask) -> Option<String> {
             t!("写计划的 agent", "The agent that wrote it")
         };
         let note = a.body.split_once(NOTE_MARK).map_or("", |(_, n)| n.trim());
-        // The daemon's own words under the agent's, the last ones first.
-        let (note, wide) = without_end(note, PLAN_WIDE);
-        let (note, gaps) = without_end(note, PLAN_GAPS);
+        let (note, warnings) = plan_note(note);
         let mut out = next.to_owned();
-        if gaps {
-            out.push_str(t!(
-                "\n这份计划不完整：帮你读懂它的介绍或图没写全。",
-                "\nThe plan is not complete: the introduction or drawings that help you read it are missing."
-            ));
-        }
-        if wide {
-            out.push_str(t!(
-                "\n这份计划有一层超过四个任务：写计划的 agent 被要求分组，但没有分。",
-                "\nMore than four tasks stand side by side in this plan: its agent was asked to group them and did not."
-            ));
+        for w in warnings {
+            out.push('\n');
+            out.push_str(w);
         }
         if !note.is_empty() {
             out.push_str(&tf!("\n{who}：{note}", "\n{who}: {note}"));
@@ -164,14 +154,32 @@ pub fn person_text(a: &Ask) -> Option<String> {
 
 /// How the daemon ends the note of a plan that lacks its introduction (`plans/reviews/gaps.rs`).
 const PLAN_GAPS: &str = "This plan is not complete: its leader left out what helps you to read it.";
+/// The same for a plan with too many tasks on one level; the rest of the sentence varies.
+const PLAN_WIDE: &str = "This plan has more than four tasks side by side";
 
-/// The same for a plan with too many tasks on one level.
-const PLAN_WIDE: &str = "This plan has more than four tasks side by side: its leader was asked to group them and did not.";
-
-/// `note` without `end`, and whether it ended so.
-fn without_end<'a>(note: &'a str, end: &str) -> (&'a str, bool) {
-    note.strip_suffix(end)
-        .map_or((note, false), |said| (said.trim_end(), true))
+/// The note of a plan's submitter, and what the daemon warns of below it, in the app's language.
+#[must_use]
+pub fn plan_note(note: &str) -> (&str, Vec<&'static str>) {
+    let mut said = note.trim();
+    let mut warnings = Vec::new();
+    loop {
+        let (above, last) = said.rsplit_once("\n\n").unwrap_or(("", said));
+        let warning = if last == PLAN_GAPS {
+            t!(
+                "这份计划不完整：帮你读懂它的介绍或图没写全。",
+                "The plan is not complete: the introduction or drawings that help you read it are missing."
+            )
+        } else if last.starts_with(PLAN_WIDE) {
+            t!(
+                "这份计划有一层超过四个任务，没有分组。",
+                "More than four tasks stand side by side in this plan, in no groups."
+            )
+        } else {
+            return (said, warnings);
+        };
+        warnings.insert(0, warning);
+        said = above.trim_end();
+    }
 }
 
 /// The same from an older Captain, whose cards stay open over an update: the reason was in brackets
@@ -285,8 +293,10 @@ mod tests {
         {
             let plan = person_text(&ask(&format!("{bare}{note}{PLAN_GAPS}")));
             assert_eq!(plan, Some(format!("{short}{more}")));
-            let plan = person_text(&ask(&format!("{bare}{note}{PLAN_GAPS}\n\n{PLAN_WIDE}")));
-            let wide = "\n这份计划有一层超过四个任务：写计划的 agent 被要求分组，但没有分。";
+            let plan = person_text(&ask(&format!(
+                "{bare}{note}{PLAN_GAPS}\n\n{PLAN_WIDE}, in no groups."
+            )));
+            let wide = "\n这份计划有一层超过四个任务，没有分组。";
             assert_eq!(plan, Some(format!("{short}{wide}{more}")));
         }
         daemon_text::testkit::daemon_writes(&[("plans/reviews/gaps.rs", &[PLAN_GAPS, PLAN_WIDE])]);
