@@ -60,11 +60,15 @@ pub struct ProposeParams {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LessonListParams {
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
     pub repo: Option<String>,
+    /// Only those the agents of this task got.
+    #[serde(default)]
+    pub given_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +136,11 @@ fn erase(tx: &mut Tx<'_>, id: &str) -> Result<()> {
         "DELETE FROM events WHERE entity = 'lesson' AND entity_id = ?1",
         &[&id],
     )?;
+    execute(
+        tx.conn,
+        "DELETE FROM lessons_given WHERE lesson_id = ?1",
+        &[&id],
+    )?;
     execute(tx.conn, "DELETE FROM lessons WHERE id = ?1", &[&id])?;
     tx.emit("lesson.dropped", "lesson", id, Obj::new())
         .map(drop)
@@ -154,11 +163,13 @@ pub(crate) fn forget_tasks(tx: &mut Tx<'_>, tasks_json: &str, kept_too: bool) ->
             erase(tx, &id)?;
         }
     }
-    execute(
-        tx.conn,
-        "DELETE FROM lesson_looks WHERE task_id IN (SELECT value FROM json_each(?1))",
-        &[&tasks_json],
-    )?;
+    for table in ["lesson_looks", "lessons_given"] {
+        execute(
+            tx.conn,
+            &format!("DELETE FROM {table} WHERE task_id IN (SELECT value FROM json_each(?1))"),
+            &[&tasks_json],
+        )?;
+    }
     Ok(kept)
 }
 
@@ -190,13 +201,20 @@ fn only_the_person(ctx: &Ctx) -> Result<()> {
 impl Core {
     /// Those waiting for the person first, then the newest.
     pub fn lesson_list(&self, p: &LessonListParams) -> Result<Lessons> {
+        let given_to = p
+            .given_to
+            .as_deref()
+            .map(|id| resolve_id(&self.conn, IdKind::Task, id))
+            .transpose()?;
         let items = select(
             &self.conn,
             &format!(
                 "{SELECT} WHERE (?1 IS NULL OR state = ?1) AND (?2 IS NULL OR repo = ?2)
+                 AND (?3 IS NULL
+                      OR id IN (SELECT lesson_id FROM lessons_given WHERE task_id = ?3))
                  ORDER BY state = 'kept', created_at DESC, id DESC"
             ),
-            &[&p.state, &p.repo],
+            &[&p.state, &p.repo, &given_to],
         )?;
         Ok(Lessons { items })
     }
@@ -228,6 +246,26 @@ impl Core {
                 items.push(l);
             }
             Ok(Lessons { items })
+        })
+    }
+
+    /// The agents of a task are about to get these.
+    pub fn lesson_give(
+        &mut self,
+        ctx: &Ctx,
+        task_id: &str,
+        lessons: &[String],
+    ) -> Result<CommandOutput<()>> {
+        self.command("lesson.give", ctx, &(task_id, lessons), |tx| {
+            for id in lessons {
+                execute(
+                    tx.conn,
+                    "INSERT OR IGNORE INTO lessons_given (task_id, lesson_id, given_at)
+                     SELECT t.id, l.id, ?3 FROM tasks t, lessons l WHERE t.id = ?1 AND l.id = ?2",
+                    &[&task_id, id, &tx.now()],
+                )?;
+            }
+            Ok(())
         })
     }
 

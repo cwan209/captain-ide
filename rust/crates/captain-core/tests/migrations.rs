@@ -348,6 +348,8 @@ fn rust_only_migrations_add_only_their_tables() {
             // v26
             "lesson_looks",
             "lessons",
+            // v29
+            "lessons_given",
             "lessons_repo",
             "lessons_task",
         ]

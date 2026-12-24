@@ -234,7 +234,7 @@ impl Scheduler {
             .query(|c| changed_at(c, &task.task.id))
             .unwrap_or_else(|_| task.task.updated_at.clone());
         let started = async {
-            let brief = giving::brief(&self.rt, &self.store, &task.task.id)?.brief;
+            let brief = giving::hand(&self.rt, &self.store, &task.task.id, RunRole::Worker)?;
             let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
                 &self.store,
                 &task.task,

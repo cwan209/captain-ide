@@ -139,7 +139,7 @@ impl Reading {
         let noted = self.store.query(|c| {
             c.lesson_list(&LessonListParams {
                 repo: Some(repo.clone()),
-                state: None,
+                ..LessonListParams::default()
             })
         })?;
         let noted: Vec<Lesson> = noted.items;

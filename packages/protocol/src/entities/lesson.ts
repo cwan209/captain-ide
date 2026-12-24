@@ -9,7 +9,7 @@ import { LessonIdSchema, TaskIdSchema } from '../ids.ts';
 export const LessonKindSchema = z.enum(['rule', 'pitfall', 'fact']);
 export type LessonKind = z.infer<typeof LessonKindSchema>;
 
-/** Only what the person kept reaches later tasks. A dropped lesson is gone, so it has no state. */
+/** Only a kept one reaches later tasks; a proposed one, from before 12/24, waits for the person. A dropped lesson is gone, so it has no state. */
 export const LessonStateSchema = z.enum(['proposed', 'kept']);
 export type LessonState = z.infer<typeof LessonStateSchema>;
 

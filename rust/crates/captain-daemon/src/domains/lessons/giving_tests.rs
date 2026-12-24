@@ -1,8 +1,8 @@
 use captain_core::RunRole;
-use captain_core::domains::lessons::{NewLesson, ProposeParams};
+use captain_core::domains::lessons::{LessonListParams, LessonRef, NewLesson, ProposeParams};
 use serde_json::json;
 
-use super::{brief, brief_for};
+use super::{brief, hand};
 use crate::testkit::{Harness, create};
 
 async fn home() -> Harness {
@@ -43,7 +43,7 @@ async fn later_tasks_in_the_repository_get_them_unless_it_is_off() {
     let root = create(&h.store, json!({ "title": "Menu" }));
     let kid = create(&h.store, json!({ "title": "Form", "parentId": root.id }));
     let none = create(&h.store, json!({ "title": "Letter", "noRepo": true }));
-    let of = |id: &str| brief_for(&h.rt, &h.store, id, RunRole::Worker).unwrap();
+    let of = |id: &str| hand(&h.rt, &h.store, id, RunRole::Worker).unwrap();
     for off in [
         r#"{"lessons":{"enabled":false}}"#,
         r#"{"lessons":{"enable":false}}"#,
@@ -64,7 +64,7 @@ async fn later_tasks_in_the_repository_get_them_unless_it_is_off() {
     let id = create(&test_run.store, json!({ "title": "First" })).id;
     let plain = brief(&test_run.rt, &test_run.store, &id).unwrap().brief;
     assert!(!plain.contains("memory file"), "a test run did not ask");
-    let judge = brief_for(&h.rt, &h.store, &root.id, RunRole::Verifier).unwrap();
+    let judge = hand(&h.rt, &h.store, &root.id, RunRole::Verifier).unwrap();
     assert!(!judge.contains("Lessons"));
     assert!(!of(&none.id).contains("Lessons"), "no repository");
     std::fs::create_dir_all(h.ws.join("other/.git")).unwrap();
@@ -94,4 +94,35 @@ async fn of_many_the_three_nearest_to_the_task() {
         );
     }
     assert!(got.contains("(2 more: `capi lesson list --state kept --repo /"));
+}
+
+#[tokio::test]
+async fn every_agent_of_a_task_gets_the_lessons_its_page_shows() {
+    let h = home().await;
+    let id = create(&h.store, json!({ "title": "Menu prices" })).id;
+    let worker = || hand(&h.rt, &h.store, &id, RunRole::Worker).unwrap();
+    let given = || {
+        let p = LessonListParams {
+            given_to: Some(id.clone()),
+            ..LessonListParams::default()
+        };
+        h.store.query(|c| c.lesson_list(&p)).unwrap().items
+    };
+    worker();
+    assert!(given().is_empty(), "there were none yet");
+    lessons(&h, &["Prices with A$"]);
+    brief(&h.rt, &h.store, &id).unwrap();
+    assert!(given().is_empty(), "somebody only read the brief");
+    worker();
+    assert_eq!(given().len(), 1);
+    lessons(&h, &["Menu prices are whole numbers"]);
+    assert!(!worker().contains("whole numbers"));
+    let it = LessonRef {
+        id: given().remove(0).id,
+    };
+    h.store
+        .command_as("user", |c, ctx| c.lesson_drop(ctx, &it))
+        .unwrap();
+    assert!(given().is_empty());
+    assert!(worker().contains("whole numbers"));
 }

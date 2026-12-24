@@ -5,8 +5,9 @@ import { READ_ANY, USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
 /**
- * Lessons from finished tasks, since 1.56. The daemon proposes them (`lessons.enabled` in
- * config.json, off by default); only the person decides, or a wrong one would steer every later task.
+ * Lessons from finished tasks, since 1.56. The daemon notes them unless `lessons.enabled`
+ * is false in config.json; only the person rewords or drops one, or a wrong one would steer every
+ * later task.
  */
 export const lessonMethods = defineMethods('lesson', {
   list: method({
@@ -14,11 +15,13 @@ export const lessonMethods = defineMethods('lesson', {
     params: z.object({
       state: LessonStateSchema.optional(),
       repo: z.string().min(1).optional(),
+      /** Only those the agents of this task got. Since 1.69. */
+      givenTo: IdRefSchema.optional(),
     }),
     result: z.object({ items: z.array(LessonSchema) }),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['capi lesson list', 'capi lesson list --state proposed'] },
+    cli: { examples: ['capi lesson list', 'capi lesson list --given-to t_4a1b'] },
   }),
 
   keep: method({

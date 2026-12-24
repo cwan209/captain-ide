@@ -19,19 +19,23 @@ const MAX_GIVEN: usize = 3;
 /// file (seen 12/24).
 const NOTED: &str = "What the person asks for beyond this task (“from now on …”) is noted when the task is finished, for later tasks. Follow it in this task, and do not write it to a memory file.";
 
-/// What an agent started in `role` gets. A verifier judges by the task alone. (An eval does not come
-/// here: its variants must all get the same.)
-pub fn brief_for(
-    rt: &Runtime,
-    store: &Store,
-    id: &str,
-    role: RunRole,
-) -> Result<String, CaptainError> {
-    let made = match role {
-        RunRole::Verifier => store.query(|c| c.task_brief(id)),
-        _ => brief(rt, store, id),
-    };
-    Ok(made?.brief)
+/// What an agent about to start in `role` gets; the lessons in it are noted as given. A verifier
+/// judges by the task alone. (An eval does not come here: its variants must all get the same.)
+pub fn hand(rt: &Runtime, store: &Store, id: &str, role: RunRole) -> Result<String, CaptainError> {
+    if role == RunRole::Verifier {
+        return Ok(store.query(|c| c.task_brief(id))?.brief);
+    }
+    if on(rt)
+        && let Some(root) = store.query(|c| in_repo(c, id))?
+    {
+        let given = store.query(|c| {
+            let task = c.task_get(id)?.task.task;
+            choose(c, &task, &repo_of(rt, &root))
+        })?;
+        let ids: Vec<String> = given.0.into_iter().map(|l| l.id).collect();
+        store.command_as("system", |c, ctx| c.lesson_give(ctx, id, &ids))?;
+    }
+    Ok(brief(rt, store, id)?.brief)
 }
 
 /// `task.brief` with the lessons, while they are on.
@@ -52,25 +56,45 @@ fn on(rt: &Runtime) -> bool {
     super::here(rt) && cfg.usable("lessons").is_ok() && cfg.lessons.enabled
 }
 
-fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, CaptainError> {
-    let task = core.task_get(id)?.task.task;
-    let mut root = task.clone();
+/// The top of the tree, when it works in a repository.
+fn in_repo(core: &Core, id: &str) -> Result<Option<Task>, CaptainError> {
+    let mut root = core.task_get(id)?.task.task;
     while let Some(up) = root.parent_id.take() {
         root = core.task_get(&up)?.task.task;
     }
-    if root.no_repo {
-        return Ok(None);
-    }
-    let kept = core.lesson_list(&LessonListParams {
+    Ok(Some(root).filter(|r| !r.no_repo))
+}
+
+/// The lessons for a task, and how many its repository has. Once some were given they stay the
+/// same, so that each agent of the task works by those its page shows.
+fn choose(core: &Core, task: &Task, repo: &Path) -> Result<(Vec<Lesson>, usize), CaptainError> {
+    let kept = LessonListParams {
         state: Some("kept".into()),
-        repo: Some(repo_of(rt, &root).display().to_string()),
+        repo: Some(repo.display().to_string()),
+        given_to: None,
+    };
+    let all = core.lesson_list(&kept)?.items;
+    let given = core.lesson_list(&LessonListParams {
+        given_to: Some(task.id.clone()),
+        ..kept
     })?;
-    if kept.items.is_empty() {
-        return Ok(Some(NOTED.to_owned()));
+    let n = all.len();
+    if !given.items.is_empty() {
+        return Ok((given.items, n));
     }
     let about = format!("{} {} {}", task.title, task.brief, task.acceptance);
-    let all = kept.items.len();
-    let given = nearest(&about, kept.items);
+    Ok((nearest(&about, all), n))
+}
+
+fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, CaptainError> {
+    let Some(root) = in_repo(core, id)? else {
+        return Ok(None);
+    };
+    let task = core.task_get(id)?.task.task;
+    let (given, all) = choose(core, &task, &repo_of(rt, &root))?;
+    if given.is_empty() {
+        return Ok(Some(NOTED.to_owned()));
+    }
     let mut lines: Vec<String> = given
         .iter()
         .map(|l| format!("- **{}** {}", one_line(&l.title), one_line(&l.body)))

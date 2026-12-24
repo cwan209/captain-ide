@@ -118,7 +118,7 @@ impl SendBack<'_> {
                 }
             }
         }
-        let brief = giving::brief(self.rt, self.store, &task.id)?.brief;
+        let brief = giving::hand(self.rt, self.store, &task.id, role)?;
         let mut req = base;
         req.brief = format!("{brief}\n\n{note}");
         match rc.start_run(req, "system").await {
