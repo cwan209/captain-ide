@@ -2,6 +2,8 @@
 //! custom block whose text is still the code (so the page's text and comment offsets don't move
 //! and select-all copies the source). A block that does not parse stays a code block.
 
+use std::sync::Arc;
+
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, markdown_ast as mdast,
 };
@@ -13,9 +15,10 @@ use gpui_kit::{
 };
 
 use super::compound::layout;
-use super::fit::{Fit, Picture, scale, unit};
+use super::fit::{Fit, Open, Picture, scale, unit};
 use super::layout::{Placed, Rect};
 use super::parse::{Dir, Edge, Graph, Shape, Stroke, parse};
+use super::sequence::Sequence;
 use super::sequence_view;
 use crate::ui::tone::Tone;
 
@@ -25,12 +28,30 @@ pub(super) const LINE: f32 = 16.;
 pub(super) const LABEL_FONT: f32 = 11.;
 const ARROW: f32 = 8.;
 
+/// What a Mermaid block says, read.
+#[derive(Debug)]
+pub enum Drawing {
+    Flow(Graph),
+    Sequence(Sequence),
+}
+
+/// A click on a diagram.
+pub type OnOpen = Arc<dyn Fn(Arc<Drawing>, &mut App) + Send + Sync>;
+
 /// Adds the diagram block to `ext`.
 #[must_use]
 pub fn with_diagrams(ext: MarkdownExtensions) -> MarkdownExtensions {
     ext.block_parser(read)
-        .block_renderer(NAME, draw)
-        .block_renderer(sequence_view::NAME, sequence_view::draw)
+        .block_renderer(NAME, |node, window, cx| draw(node, None, window, cx))
+}
+
+/// The same, where a click opens one larger.
+#[must_use]
+pub fn with_opening_diagrams(ext: MarkdownExtensions, on_open: OnOpen) -> MarkdownExtensions {
+    ext.block_parser(read)
+        .block_renderer(NAME, move |node, window, cx| {
+            draw(node, Some(&on_open), window, cx)
+        })
 }
 
 fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
@@ -41,46 +62,59 @@ fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNod
         return None;
     }
     let source = cx.node_source(node).unwrap_or(&code.value).to_owned();
-    let node = match parse(&code.value) {
-        Ok(graph) => MarkdownNode::new(NAME, graph),
-        Err(_) => MarkdownNode::new(
-            sequence_view::NAME,
-            super::sequence::parse(&code.value).ok()?,
-        ),
+    let drawing = match parse(&code.value) {
+        Ok(graph) => Drawing::Flow(graph),
+        Err(_) => Drawing::Sequence(super::sequence::parse(&code.value).ok()?),
     };
+    let node = MarkdownNode::new(NAME, Arc::new(drawing));
     Some(node.text(code.value.clone()).markdown(source))
 }
 
-fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
-    let Some(graph) = node.data::<Graph>() else {
-        return div().into_any_element();
-    };
-    let mut pictures = vec![picture(graph, window, cx)];
-    // A row of boxes that is too wide for a narrow panel still fits as a column.
-    let turned = match graph.dir {
-        Dir::Right => Some(Dir::Down),
-        Dir::Left => Some(Dir::Up),
-        Dir::Down | Dir::Up => None,
-    };
-    if let Some(dir) = turned {
+impl Drawing {
+    /// As its author wrote it, however wide.
+    pub(super) fn picture(&self, window: &Window, cx: &App) -> Picture {
+        match self {
+            Self::Flow(graph) => picture(graph, window, cx),
+            Self::Sequence(seq) => sequence_view::picture(seq, window, cx),
+        }
+    }
+
+    /// A row of boxes that is too wide for a narrow panel still fits as a column.
+    fn turned(&self, window: &Window, cx: &App) -> Option<Picture> {
+        let Self::Flow(graph) = self else {
+            return None;
+        };
+        let dir = match graph.dir {
+            Dir::Right => Dir::Down,
+            Dir::Left => Dir::Up,
+            Dir::Down | Dir::Up => return None,
+        };
         let graph = Graph {
             dir,
             ..graph.clone()
         };
-        pictures.push(picture(&graph, window, cx));
+        Some(picture(&graph, window, cx))
     }
-    show(node, pictures, window, cx)
 }
 
 /// Puts a diagram in the document; its id tells it from the others there.
-pub(super) fn show(
+fn draw(
     node: &MarkdownNode,
-    pictures: Vec<Picture>,
+    on_open: Option<&OnOpen>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Some(drawing) = node.data::<Arc<Drawing>>() else {
+        return div().into_any_element();
+    };
+    let mut pictures = vec![drawing.picture(window, cx)];
+    pictures.extend(drawing.turned(window, cx));
     let start = node.source_range().map_or(0, |r| r.start);
-    Fit::new(format!("diagram-{start}"), pictures, window, cx).into_any_element()
+    let open = on_open.map(|open| {
+        let (open, drawing) = (Arc::clone(open), Arc::clone(drawing));
+        Box::new(move |cx: &mut App| open(Arc::clone(&drawing), cx)) as Open
+    });
+    Fit::new(format!("diagram-{start}"), pictures, open, window, cx).into_any_element()
 }
 
 fn picture(graph: &Graph, window: &Window, cx: &App) -> Picture {
