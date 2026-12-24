@@ -330,6 +330,10 @@ pub struct PersonTyped {
     pub sent: bool,
 }
 
+/// A tool call of a verifier (its run id) started or ended.
+#[derive(Debug, Clone)]
+pub struct ToolHeard(pub String, pub captain_adapters::ToolTalk);
+
 /// A worker or verifier started or ended a command that checks the code of its task.
 #[derive(Debug, Clone)]
 pub struct CheckSeen {

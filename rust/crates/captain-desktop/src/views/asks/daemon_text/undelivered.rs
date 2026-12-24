@@ -124,8 +124,8 @@ fn elsewhere(rest: &str) -> Option<Said> {
         let (base, below) = what.split_once(REOPEN)?;
         next = Next::OpenTask;
         tf!(
-            "它的 PR 合进了 {into}，但 {into} 自己的 PR 已经关掉了，所以这些代码不在 {base} 里。\n{url}\n要让两边都进 {base}，重新打开下面这个 PR 并合并：\n{below}\n只要这一个任务的代码，就告诉 Captain。",
-            "Its PR was merged into {into}, but the PR of {into} was closed, so this work is not in {base}.\n{url}\nTo bring both into {base}, reopen this PR and merge it:\n{below}\nIf you want only this task's work, tell Captain."
+            "它的 PR 合进了 {into}，但 {into} 自己的 PR 已经关掉了，所以这些代码不在 {base} 里。\n{url}\n要让两边都进 {base}，重新打开下面这个 PR 并合并：\n{below}\n只要这一个任务的代码，就告诉 Quoll。",
+            "Its PR was merged into {into}, but the PR of {into} was closed, so this work is not in {base}.\n{url}\nTo bring both into {base}, reopen this PR and merge it:\n{below}\nIf you want only this task's work, tell Quoll."
         )
     } else {
         let (url, what) = rest.split_once(MERGED_INTO)?;

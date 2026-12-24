@@ -125,10 +125,11 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`run stop ${run.id} --yes`;
       await inState(w, run.id, 'killed');
       await w.capJson`run send ${run.id} --text ${'and use tabs'}`;
-      const woken = await carriedOn(w, run.id);
-      expect(got(w, woken, 'use tabs')).toBe(0);
+      // At once: on a busy machine the agent is up before one more command has answered.
       await w.daemon.kill9();
       await w.daemon.start();
+      const woken = await carriedOn(w, run.id);
+      expect(got(w, woken, 'use tabs')).toBe(0);
       const next = await carriedOn(w, woken);
       await until('the message', () => Promise.resolve(got(w, next, 'use tabs') === 1));
       await inState(w, next, 'idle');

@@ -32,7 +32,7 @@ pub fn verifying(v: &Variant) -> bool {
 #[must_use]
 pub fn outcome_label(v: &Variant) -> (&'static str, Look) {
     if verifying(v) {
-        return (t!("跑完/验收中…", "Finished/in acceptance…"), Look::Plain);
+        return (t!("跑完/验收中…", "Finished/verifying…"), Look::Plain);
     }
     match v.outcome.as_str() {
         "running" => (t!("运行中", "Running"), Look::Plain),

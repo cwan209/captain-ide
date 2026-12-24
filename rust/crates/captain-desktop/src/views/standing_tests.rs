@@ -7,10 +7,12 @@ use crate::views::task::fixtures::{dep, get, tree};
 
 fn both(d: &Data, id: &str) -> (Option<String>, Option<String>) {
     let n = get(d, id);
-    let status = Rollup::new(d).status(d, n);
-    let zh = standing(d, n, status, done_of(d, n));
+    let below = Rollup::new(d);
+    let status = below.status(d, n);
+    let doing = below.doing(n, status);
+    let zh = standing(d, n, status, doing, done_of(d, n));
     set_for_this_thread(Some(true));
-    let en = standing(d, n, status, done_of(d, n));
+    let en = standing(d, n, status, doing, done_of(d, n));
     set_for_this_thread(None);
     (zh, en)
 }
@@ -48,14 +50,39 @@ fn a_task_says_how_far_it_is_and_nothing_once_done() {
     set(&mut d, "t_1", "done");
     assert_eq!(both(&d, "t_1"), (None, None));
     set(&mut d, "t_1", "verify");
-    says(&d, "t_1", "正在验收", "Checking the result");
+    says(&d, "t_1", "验收中", "Verifying");
+}
+
+#[test]
+fn work_says_what_kind_it_is_once_that_shows() {
+    let mut d = tree();
+    d.nodes[0].badges.total = 2;
+    set(&mut d, "t_1", "running");
+    for (activity, zh, en) in [
+        ("coding", "正在写代码 · 0/2", "Writing code · 0/2"),
+        ("testing", "正在测试 · 0/2", "Running tests · 0/2"),
+        ("debugging", "正在排查问题 · 0/2", "Debugging · 0/2"),
+        ("reading", "正在看代码 · 0/2", "Reading · 0/2"),
+        ("juggling", "进行中 · 0/2", "Working · 0/2"),
+    ] {
+        let run = Run {
+            id: "r".into(),
+            task_id: Some("t_2".into()),
+            role: "worker".into(),
+            state: "working".into(),
+            activity: Some(activity.into()),
+            ..Run::default()
+        };
+        d.runs.insert("r".into(), run);
+        says(&d, "t_1", zh, en);
+    }
 }
 
 #[test]
 fn a_task_nobody_is_at_says_so_and_what_is_left() {
     let mut d = tree();
     d.nodes[0].badges.total = 2;
-    let idle = |d: &Data, id| standing(d, get(d, id), Status::Idle, done_of(d, get(d, id)));
+    let idle = |d: &Data, id| standing(d, get(d, id), Status::Idle, None, done_of(d, get(d, id)));
     assert_eq!(idle(&d, "t_1").as_deref(), Some("没人在做 · 还剩 2 个"));
     assert_eq!(idle(&d, "t_3").as_deref(), Some("没人在做"));
     set(&mut d, "t_2", "done");
@@ -151,7 +178,7 @@ fn a_task_names_what_it_waits_for() {
 fn a_plan_changed_after_it_was_handed_in_says_so() {
     let mut d = tree();
     let status = Status::Planning;
-    let words = |d: &Data| standing(d, get(d, "t_3"), status, None);
+    let words = |d: &Data| standing(d, get(d, "t_3"), status, None, None);
     assert_eq!(words(&d).as_deref(), Some("正在写计划"));
     d.loose_asks = vec![ask("t_3", "plan_review")];
     assert_eq!(words(&d).as_deref(), Some("正在改计划"));

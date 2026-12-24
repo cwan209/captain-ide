@@ -1,0 +1,188 @@
+//! Headless tests of the check on a task's 工作区 tab: what its verifier does, read-only (Luke
+//! 12/24: "verifier session is not visible?").
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use captain_desktop::app::routes::Route;
+use captain_desktop::store::model::{Data, Run};
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+use serde_json::{Value, json};
+
+fn run(id: &str, role: &str, ended: bool) -> Run {
+    Run {
+        id: id.into(),
+        task_id: Some("t_a".into()),
+        role: role.into(),
+        model: "haiku".into(),
+        state: if ended { "exited" } else { "working" }.into(),
+        created_at: Some(format!("2026-12-24T06:0{}:00Z", id.len())),
+        ended_at: ended.then(|| "2026-12-24T06:09:00Z".into()),
+        ..Run::default()
+    }
+}
+
+/// `t_a` was worked on by `r_1`, and checked by `checks`.
+fn data(checks: &[Run]) -> Data {
+    let mut d = support::sample();
+    for r in [run("r_1", "worker", true)].iter().chain(checks) {
+        d.runs.insert(r.id.clone(), r.clone());
+    }
+    if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_a") {
+        n.current_run_id = Some("r_1".into());
+        n.acceptance = "1. It builds\n2. Tests pass".into();
+    }
+    d
+}
+
+type LogOf = Rc<RefCell<String>>;
+
+/// Opens `t_a` with `log` as what every verifier wrote so far.
+fn open(cx: &mut TestAppContext, d: Data, log: &LogOf) -> support::TestApp {
+    let app = support::open(cx, d);
+    let log = Rc::clone(log);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                Ok(match method {
+                    "run.log" => piece(&log.borrow(), params),
+                    "verdict.list" => json!({"items": [
+                        {"id": "v_2", "stage": "verifier", "result": "fail", "passed": 1, "total": 2,
+                         "summary": "- [fail] Tests pass: one fails", "verifierRunId": "r_old",
+                         "createdAt": "2026-12-24T06:08:00Z"},
+                        {"id": "v_1", "stage": "commands", "result": "pass",
+                         "summary": "verify commands passed: make lint",
+                         "createdAt": "2026-12-24T06:02:00Z"}]}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |_, _| ());
+    app
+}
+
+fn piece(log: &str, params: &Value) -> Value {
+    let from = usize::try_from(params["offset"].as_u64().unwrap()).unwrap();
+    json!({"data": STANDARD.encode(&log[from..]), "offset": from, "nextOffset": log.len(),
+        "size": log.len(), "eof": true})
+}
+
+fn call(id: &str, command: &str, why: &str) -> String {
+    let input = json!({"command": command, "description": why});
+    let v = json!({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": id, "name": "Bash", "input": input}]}});
+    format!("{v}\n")
+}
+
+fn result(id: &str, out: &str) -> String {
+    let v = json!({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": id, "content": out}]}});
+    format!("{v}\n")
+}
+
+fn reads(app: &support::TestApp, cx: &mut TestAppContext) -> usize {
+    let calls = app.calls(cx);
+    calls
+        .iter()
+        .filter(|c| c.method == "run.log" && c.params["id"] == "r_new")
+        .count()
+}
+
+#[gpui_kit::test]
+fn a_check_going_on_is_followed_without_a_place_to_write(cx: &mut TestAppContext) {
+    let log: LogOf = Rc::new(RefCell::new(call("a", "make", "[1] Build it")));
+    let app = open(cx, data(&[run("r_new", "verifier", false)]), &log);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("front-check").selected(), Some(true));
+        assert_eq!(w.find("check-head").label(), Some("haiku · 验收中"));
+        assert_eq!(
+            w.find("check-progress").label(),
+            Some("验到第 1 条，共 2 条：It builds")
+        );
+        assert_eq!(w.find(("check-step", 0usize)).label(), Some("Build it"));
+        assert!(w.try_find("check-commands").is_some());
+        assert!(w.try_find("term-pane").is_none() && w.try_find("term-input").is_none());
+    });
+    log.borrow_mut().push_str(&result("a", "ok"));
+    log.borrow_mut()
+        .push_str(&call("b", "make test", "[2] Run the tests"));
+    support::wait(cx, 1100);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("check-progress").label(),
+            Some("验到第 2 条，共 2 条：Tests pass")
+        );
+        assert_eq!(
+            w.find(("check-step", 1usize)).label(),
+            Some("Run the tests")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn nothing_is_read_for_a_check_that_is_not_on_screen(cx: &mut TestAppContext) {
+    let log: LogOf = Rc::default();
+    let app = open(cx, data(&[run("r_new", "verifier", false)]), &log);
+    assert!(reads(&app, cx) > 0);
+    app.window(cx, |w, cx| w.click("front-agent", cx));
+    app.window(cx, |w, _| assert!(w.try_find("term-pane").is_some()));
+    let before = reads(&app, cx);
+    support::wait(cx, 3000);
+    assert_eq!(reads(&app, cx), before);
+    app.window(cx, |w, cx| w.click("front-check", cx));
+    support::wait(cx, 1100);
+    let now = reads(&app, cx);
+    assert!(now > before);
+    app.go(cx, Route::Home);
+    support::wait(cx, 3000);
+    assert_eq!(reads(&app, cx), now);
+}
+
+#[gpui_kit::test]
+fn an_earlier_check_can_be_looked_back_at(cx: &mut TestAppContext) {
+    let log: LogOf = Rc::new(RefCell::new(
+        call("a", "make", "Build it") + &result("a", "ok"),
+    ));
+    let checks = [
+        run("r_old", "verifier", true),
+        run("r_newer", "verifier", true),
+    ];
+    let app = open(cx, data(&checks), &log);
+    // Over: the page opens with the agent's terminal, as ever.
+    app.window(cx, |w, _| assert!(w.try_find("term-pane").is_some()));
+    app.window(cx, |w, cx| w.click("front-check", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("check-head").label(), Some("haiku · 没有结论"));
+        assert!(w.try_find("check-verdict").is_none());
+    });
+    app.window(cx, |w, cx| w.click(("check-pick", 1usize), cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("check-pick", 1usize)).selected(), Some(true));
+        assert!(w.try_find("check-verdict").is_some());
+        assert_eq!(w.find(("check-step", 0usize)).label(), Some("Build it"));
+    });
+}
+
+/// A check that begins takes the terminal away from nobody.
+#[gpui_kit::test]
+fn a_check_that_starts_does_not_cover_the_terminal(cx: &mut TestAppContext) {
+    let app = open(cx, data(&[]), &Rc::default());
+    app.window(cx, |w, _| assert!(w.try_find("work-front").is_none()));
+    app.set_data(cx, data(&[run("r_new", "verifier", false)]));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-pane").is_some());
+        assert_eq!(w.find("front-check").selected(), Some(false));
+    });
+    app.go(cx, Route::Home);
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |w, _| assert!(w.try_find("check-view").is_some()));
+}

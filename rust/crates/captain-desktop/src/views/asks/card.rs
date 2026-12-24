@@ -15,6 +15,8 @@ use crate::{t, tf};
 
 /// How the daemon marks a command that asks to leave the sandbox (`approval.rs`).
 pub(super) const OUTSIDE_SANDBOX: &str = "⚠ OUTSIDE SANDBOX · ";
+/// How it marks any other command that asks.
+pub(super) const STOPPED: &str = "⚠ NEEDS YOUR YES · ";
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
 pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
