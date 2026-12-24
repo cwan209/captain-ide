@@ -2,7 +2,9 @@
 
 use serde_json::json;
 
-use super::card::{Act, Button, Kind, OUTSIDE_SANDBOX, Send, TextKind, accepts, leader_for, send};
+use super::card::{
+    Act, Button, Kind, OUTSIDE_SANDBOX, STOPPED, Send, TextKind, accepts, leader_for, send,
+};
 use super::choices::Asked;
 use super::daemon_text::{self, Next, Said};
 use super::{verdict, wording};
@@ -23,7 +25,10 @@ fn button(label: impl Into<String>, act: Act) -> Button {
 
 /// Allow or deny a command. "Once" only stands beside the wider allow: alone it adds nothing.
 fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
-    let for_task = a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX);
+    let for_task = a.task_id.is_some()
+        && [OUTSIDE_SANDBOX, STOPPED]
+            .iter()
+            .any(|m| a.body.starts_with(m));
     let mut out = vec![
         allow_button(
             if for_task {

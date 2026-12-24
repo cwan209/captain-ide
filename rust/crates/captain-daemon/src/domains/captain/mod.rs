@@ -16,9 +16,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::json;
 
-pub use service::{
-    Captain, CaptainOptions, Mode, PrOrder, ReadPr, captain_policy, drafts_dir, language_nudge,
-};
+pub use service::{Captain, CaptainOptions, Mode, PrOrder, ReadPr, captain_policy, drafts_dir};
 
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::runs::RunsDomain;

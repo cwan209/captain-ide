@@ -70,6 +70,17 @@ pub fn apply(choice: Language) {
 #[derive(Serialize, Deserialize)]
 struct Saved {
     language: Language,
+    /// What the choice came to here. The daemon has its agents write to the person in it
+    /// (`captain-daemon/src/domains/app_language.rs`) and cannot tell what `System` is.
+    #[serde(default)]
+    shows: Option<Shows>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Shows {
+    En,
+    Zh,
 }
 
 #[must_use]
@@ -85,7 +96,9 @@ pub fn load(file: &Path) -> Language {
 
 /// Best effort: a read-only home only costs the next start the choice.
 pub fn save(file: &Path, language: Language) {
-    saved::write(file, &Saved { language });
+    let english = language.is_english(sys_locale::get_locale().as_deref());
+    let shows = Some(if english { Shows::En } else { Shows::Zh });
+    saved::write(file, &Saved { language, shows });
 }
 
 /// "3 个文件" / "3 files" / "1 file".
@@ -155,6 +168,10 @@ mod choice {
     /// Reads the saved choice and applies it. Call before the first window opens.
     pub fn install(file: PathBuf, cx: &mut App) {
         let current = load(&file);
+        // macOS may speak another language since the choice was saved.
+        if current == Language::System {
+            save(&file, current);
+        }
         apply(current);
         cx.set_global(Choice { current, file });
     }
@@ -196,7 +213,12 @@ mod tests {
         for l in [Language::English, Language::System, Language::Chinese] {
             save(&f, l);
             assert_eq!(load(&f), l);
+            let shows = saved::read::<Saved>(&f).and_then(|s| s.shows);
+            assert!(shows.is_some(), "the daemon reads it");
         }
+        // As apps before 12/24 saved it.
+        std::fs::write(&f, "{\"language\":\"english\"}").unwrap_or(());
+        assert_eq!(load(&f), Language::English);
         std::fs::write(&f, "{\"language\":\"klingon\"}").unwrap_or(());
         assert_eq!(load(&f), Language::Chinese);
     }

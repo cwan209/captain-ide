@@ -3,8 +3,19 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::store::model::{Data, Node};
+use crate::store::model::{Data, Node, Run};
+use crate::ui::activity::Activity;
 use crate::views::status::Status;
+
+/// The order in which a tie between agents is settled.
+const ORDER: [Activity; 6] = [
+    Activity::Coding,
+    Activity::Testing,
+    Activity::Debugging,
+    Activity::Checking,
+    Activity::Planning,
+    Activity::Reading,
+];
 
 /// The parents that have something to say about what is below them. Made once per redraw in one
 /// pass over the tasks, for all rows.
@@ -14,6 +25,8 @@ pub struct Rollup<'a> {
     needs_you: HashSet<&'a str>,
     /// Work below has begun.
     begun: HashSet<&'a str>,
+    /// How many agents of a task and of what is below it do what, in [`ORDER`].
+    doing: HashMap<&'a str, [u32; ORDER.len()]>,
 }
 
 impl<'a> Rollup<'a> {
@@ -33,6 +46,17 @@ impl<'a> Rollup<'a> {
         for n in d.nodes.iter().filter(begun) {
             mark(&parents, &n.id, &mut out.begun);
         }
+        for r in d.runs.values() {
+            let does = activity(r).and_then(|a| ORDER.iter().position(|o| *o == a));
+            let (Some(at), Some(task)) = (does, r.task_id.as_deref()) else {
+                continue;
+            };
+            let mut up = Some(task);
+            while let Some(id) = up {
+                out.doing.entry(id).or_default()[at] += 1;
+                up = parents.get(id).copied();
+            }
+        }
         out
     }
 
@@ -47,6 +71,40 @@ impl<'a> Rollup<'a> {
             Status::Todo if self.begun.contains(n.id.as_str()) => Status::Running,
             own => own,
         }
+    }
+
+    /// What goes on in a task that is `status`: what most of its agents do. None when nothing
+    /// does, or when it does not show.
+    #[must_use]
+    pub fn doing(&self, n: &Node, status: Status) -> Option<Activity> {
+        match status {
+            Status::Planning => Some(Activity::Planning),
+            Status::Verifying | Status::PlanCheck => Some(Activity::Checking),
+            Status::Running => {
+                let counts = self.doing.get(n.id.as_str())?;
+                let most = counts.iter().max().filter(|most| **most > 0)?;
+                let first = counts.iter().position(|c| c == most)?;
+                ORDER.get(first).copied()
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What an agent does; None when it does not work or its tools do not say.
+fn activity(r: &Run) -> Option<Activity> {
+    if r.ended_at.is_some() || !r.at_work() {
+        return None;
+    }
+    if r.role == "verifier" {
+        return Some(Activity::Checking);
+    }
+    match r.activity.as_deref()? {
+        "coding" => Some(Activity::Coding),
+        "testing" => Some(Activity::Testing),
+        "debugging" => Some(Activity::Debugging),
+        "reading" => Some(Activity::Reading),
+        _ => None,
     }
 }
 
@@ -104,5 +162,49 @@ mod tests {
         }
         assert_eq!(state(&d, "a"), Some(Status::Done));
         assert_eq!(state(&d, "other"), Some(Status::Todo));
+    }
+
+    #[test]
+    fn a_task_shows_what_most_of_its_agents_do() {
+        let run = |id: &str, task: &str, role: &str, activity: Option<&str>| Run {
+            id: id.into(),
+            task_id: Some(task.into()),
+            role: role.into(),
+            state: "working".into(),
+            activity: activity.map(Into::into),
+            ..Run::default()
+        };
+        let mut d = Data {
+            nodes: vec![
+                node("t", None, "running"),
+                node("a", Some("t"), "running"),
+                node("b", Some("t"), "running"),
+                node("c", Some("t"), "running"),
+            ],
+            ..Data::default()
+        };
+        let doing = |d: &Data, id: &str| {
+            let n = d.node(id).unwrap();
+            Rollup::new(d).doing(n, Status::Running)
+        };
+        d.runs.insert("r_a".into(), run("r_a", "a", "worker", None));
+        assert_eq!(doing(&d, "t"), None);
+        for (id, task, does) in [("r_a", "a", "testing"), ("r_b", "b", "coding")] {
+            d.runs
+                .insert(id.into(), run(id, task, "worker", Some(does)));
+        }
+        assert_eq!(doing(&d, "t"), Some(Activity::Coding), "a tie");
+        assert_eq!(doing(&d, "a"), Some(Activity::Testing));
+        d.runs
+            .insert("r_c".into(), run("r_c", "c", "worker", Some("testing")));
+        assert_eq!(doing(&d, "t"), Some(Activity::Testing));
+        // Its turn is over.
+        d.runs.get_mut("r_c").unwrap().state = "idle".into();
+        d.runs.get_mut("r_a").unwrap().ended_at = Some("2026-12-24T00:00:00Z".into());
+        assert_eq!(doing(&d, "t"), Some(Activity::Coding));
+        let n = d.node("t").unwrap();
+        let r = Rollup::new(&d);
+        assert_eq!(r.doing(n, Status::NeedsYou), None);
+        assert_eq!(r.doing(n, Status::Verifying), Some(Activity::Checking));
     }
 }
