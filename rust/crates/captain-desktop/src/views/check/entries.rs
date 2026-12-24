@@ -164,15 +164,33 @@ pub fn entries(d: &Data, task: &str, verdicts: &[Verdict]) -> Vec<Entry> {
 
 /// `验到第 2 条，共 5 条：测试都通过`; `None` when the verifier did not say.
 #[must_use]
-pub fn progress(at: Option<usize>, acceptance: &str) -> Option<String> {
+pub fn progress(at: &[usize], acceptance: &str) -> Option<String> {
     let lines = crate::views::plan::table::rows::lines(acceptance);
-    let n = at?;
-    let text = &lines.get(n - 1)?.text;
     let of = lines.len();
-    Some(tf!(
-        "验到第 {n} 条，共 {of} 条：{text}",
-        "At criterion {n} of {of}: {text}"
-    ))
+    match at {
+        [] => None,
+        [n] => {
+            let text = &lines.get(n - 1)?.text;
+            Some(tf!(
+                "验到第 {n} 条，共 {of} 条：{text}",
+                "At criterion {n} of {of}: {text}"
+            ))
+        }
+        several => {
+            let all = several.iter().all(|n| *n <= of).then(|| numbers(several))?;
+            Some(tf!(
+                "同时验第 {all} 条，共 {of} 条",
+                "At criteria {all} of {of}"
+            ))
+        }
+    }
+}
+
+/// `1、2、3`.
+#[must_use]
+pub fn numbers(of: &[usize]) -> String {
+    let all: Vec<String> = of.iter().map(ToString::to_string).collect();
+    all.join(t!("、", ", "))
 }
 
 #[cfg(test)]
@@ -259,10 +277,15 @@ mod tests {
     fn the_criterion_it_is_at_is_named_only_when_the_task_has_it() {
         let two = "1. It builds\n2. Tests pass";
         assert_eq!(
-            progress(Some(2), two).as_deref(),
+            progress(&[2], two).as_deref(),
             Some("验到第 2 条，共 2 条：Tests pass")
         );
-        assert_eq!(progress(Some(3), two), None);
-        assert_eq!(progress(None, two), None);
+        assert_eq!(
+            progress(&[1, 2], two).as_deref(),
+            Some("同时验第 1、2 条，共 2 条")
+        );
+        assert_eq!(progress(&[3], two), None);
+        assert_eq!(progress(&[1, 3], two), None);
+        assert_eq!(progress(&[], two), None);
     }
 }

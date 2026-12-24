@@ -43,7 +43,6 @@ impl CheckView {
                 // Also when nothing changed: the time goes on.
                 if !got.is_empty() || !this.now.is_empty() {
                     this.now = got;
-                    this.stick();
                     cx.notify();
                 }
             });
@@ -70,7 +69,6 @@ impl CheckView {
                 if got.as_ref().is_none_or(Vec::is_empty) && this.just_started(&run) {
                     this.before.remove(&run);
                 } else if let Some(got) = got {
-                    this.stick();
                     this.before.insert(run, got);
                     cx.notify();
                 }
@@ -132,7 +130,7 @@ impl CheckView {
                         .child(div().flex_none().text_xs().text_color(muted).child(words)),
                 )
                 .when(!out.is_empty(), |d| {
-                    d.child(div().pl_6().child(output(out, cx)))
+                    d.child(div().pl_6().child(output(&out, cx)))
                 })
         };
         (!all.is_empty()).then(|| {
