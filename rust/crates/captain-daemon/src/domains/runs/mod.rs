@@ -441,7 +441,7 @@ impl Domain for RunsDomain {
             } else if me.runs.sent_before(&p.id, &p.text, origin) {
                 SendOutcome::Delivered
             } else {
-                me.runs.send_to_run(&p.id, &p.text, origin).await?
+                me.runs.send_with_tools(&p.id, &p.text, origin).await?
             };
             Ok::<_, CaptainError>(json!({ "outcome": outcome }))
         });

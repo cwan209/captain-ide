@@ -99,7 +99,14 @@ impl ShipTrees {
         lower: &Task,
         repo_p: &Path,
     ) -> Result<bool, CaptainError> {
-        let why = match self.worktrees.restack(repo_p, upper, lower).await? {
+        let mut done = self.worktrees.restack(repo_p, upper, lower).await?;
+        if matches!(done, Restacked::Conflicts(_)) {
+            let (_, onto) = self.worktrees.fetch_default(repo_p).await?;
+            if let Some(merged) = self.past_squashes(upper, repo_p, &onto).await? {
+                done = merged;
+            }
+        }
+        let why = match done {
             Restacked::Done => return Ok(true),
             Restacked::Conflicts(files) => {
                 if self.told_agent(upper, lower, repo_p, &files).await? {

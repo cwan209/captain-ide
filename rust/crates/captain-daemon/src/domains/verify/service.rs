@@ -27,7 +27,7 @@ mod changed;
 mod died;
 pub(crate) mod findings;
 mod handed_early;
-mod judge;
+pub(crate) mod judge;
 mod leader;
 mod left_out;
 mod not_checked;

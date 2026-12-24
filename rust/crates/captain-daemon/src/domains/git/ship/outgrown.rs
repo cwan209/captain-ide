@@ -235,7 +235,12 @@ impl ShipTrees {
                     return Ok(());
                 }
                 let merged = if own {
-                    self.worktrees.follow(repo, task, &onto).await?
+                    // First: git alone can also merge without a conflict and wrongly, a line
+                    // that is in both landing twice (round 7).
+                    match self.past_squashes(task, repo, &onto).await? {
+                        Some(merged) => merged,
+                        None => self.worktrees.follow(repo, task, &onto).await?,
+                    }
                 } else {
                     Restacked::Conflicts(Vec::new())
                 };

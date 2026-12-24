@@ -199,6 +199,37 @@ async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
     assert!(news.contains("No open asks for you."));
 }
 
+/// It read a plain "is now blocked" as a problem to solve; it cannot undo the pause.
+#[tokio::test]
+async fn the_leader_leaves_a_subtask_captain_paused() {
+    let h = Harness::new(true).await;
+    let (_, a, _) = plan(&h).await;
+    let s = scheduler(&h, 3);
+    s.pass().await;
+    let mark = h.store.query(captain_core::Core::last_seq).unwrap();
+    let v = h.ok("task.get", json!({"id": a})).await["task"]["version"].clone();
+    h.call_as(
+        &h.agent(RunRole::Captain, None),
+        "task.update",
+        json!({"id": a, "expectVersion": v, "patch": {"intent": "blocked"}}),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    let events: Vec<Arc<Value>> =
+        crate::events::EventLog::read(&*h.store, mark.try_into().unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|e| e.json)
+            .collect();
+    s.leaders.observe(&events).unwrap();
+    s.pass().await;
+    let heard = sent(&h)
+        .into_iter()
+        .any(|(_, t)| t.contains("\"a\" is now blocked. Captain paused it: leave it"));
+    assert!(heard);
+}
+
 #[tokio::test]
 async fn the_leader_hears_what_was_built_on_a_subtask_opened_again() {
     let h = Harness::new(true).await;
