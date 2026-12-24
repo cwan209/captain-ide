@@ -104,6 +104,17 @@ impl RepoView {
         if !self.listed {
             return Some(t!("正在读取文件…", "Loading the files…").into());
         }
+        if self.rows.is_empty() && self.cut {
+            // It may be among the rest.
+            return Some(
+                tf!(
+                    "前 {} 个文件里没有这个名字；文件太多，后面的没有列出",
+                    "Not among the first {} files; there are too many to list the rest",
+                    self.files.len()
+                )
+                .into(),
+            );
+        }
         if self.rows.is_empty() {
             return Some(t!("没有这个名字的文件", "No file with this name").into());
         }
@@ -153,6 +164,7 @@ impl RepoView {
                 div()
                     .id("repo-note")
                     .test_support()
+                    .aria_label(n.clone())
                     .px_3()
                     .pb_1()
                     .text_xs()

@@ -34,7 +34,7 @@ fn open(cx: &mut TestAppContext, content: &'static str, view: &'static str) -> s
                     "code.tree" => {
                         let mut files = vec!["README.md", "docs/a.md", "src/main.rs"];
                         files.extend((content != "deleted\n").then_some("src/api/a.rs"));
-                        json!({"root": {}, "truncated": false, "files": files})
+                        json!({"root": {}, "truncated": content == "many\n", "files": files})
                     }
                     "code.read" => {
                         let changed = params["path"] == "src/api/a.rs";
@@ -154,6 +154,26 @@ fn note(cx: &mut TestAppContext, content: &'static str) -> String {
         let note = w.find("repo-file-note").label().map(str::to_owned);
         note.unwrap_or_default()
     })
+}
+
+/// The daemon lists only so many files: one that is not among them may still be there.
+#[gpui_kit::test]
+fn a_name_not_found_in_a_cut_list_is_not_called_missing(cx: &mut TestAppContext) {
+    for (content, says) in [
+        ("many\n", "前 4 个文件里"),
+        ("keep\nnew\n", "没有这个名字的文件"),
+    ] {
+        let app = open(cx, content, "worktree");
+        click(&app, cx, "code-mode-repo");
+        app.window(cx, |w, cx| {
+            w.click("repo-filter", cx);
+            w.input("nothing", cx);
+        });
+        app.window(cx, |w, _| {
+            let note = w.find("repo-note").label().unwrap_or_default().to_owned();
+            assert!(note.starts_with(says), "{note}");
+        });
+    }
 }
 
 #[gpui_kit::test]
