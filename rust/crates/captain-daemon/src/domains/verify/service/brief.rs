@@ -34,6 +34,11 @@ fn pull_request(prs: &[String], opens_later: bool) -> String {
     String::new()
 }
 
+/// Only Captain can push the branch, and it does so after the pass. A check failed finished work
+/// because GitHub had been out of reach for Captain, and nobody in the tree could mend that (Luke
+/// 12/24).
+const CAPTAIN_PUSHES: &str = "- Pushing this branch is Captain's job, not the worker's: it does that after the check (a subtask goes out with its tree) and tries again by itself when the network was away. So a criterion that this work is pushed, on origin or in its pull request holds when it is committed on this branch. A push of this branch that is missing or failed, also when the task's log or a card says so, never lowers the result and is no step that did not run; leave it out of the summary.";
+
 /// A reopened task whose branch got other tasks' work since: the diff above shows the rest.
 fn landed_before(own: &OwnWork) -> String {
     if own.landed.is_empty() {
@@ -91,6 +96,7 @@ impl Verify {
             .store
             .query(|c| Ok((person::notes(c, &task.id)?, c.task_brief(&task.id)?.brief)))?;
         let base_sha = own.map(|o| o.base.as_str());
+        let delivers = base_sha.is_some() && auto_pr(&self.rt.config) != PullRequestMode::Off;
         let check = [
             "## How to check".to_owned(),
             base_sha.map_or_else(
@@ -132,7 +138,8 @@ impl Verify {
             } else {
                 format!("- The person allowed these commands to run outside the sandbox, so running them there is approved, not a way around it:\n{}", allowed.join("\n"))
             },
-            pull_request(&prs, base_sha.is_some() && task.parent_id.is_none() && auto_pr(&self.rt.config) != PullRequestMode::Off),
+            pull_request(&prs, delivers && task.parent_id.is_none()),
+            if delivers { CAPTAIN_PUSHES.to_owned() } else { String::new() },
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
