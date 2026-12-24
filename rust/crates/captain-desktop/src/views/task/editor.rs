@@ -147,11 +147,11 @@ mod gui {
         cx.spawn(async move |_| {
             let dir: Dir = match call.await.map(serde_json::from_value) {
                 Ok(Ok(d)) => d,
-                Ok(Err(e)) => return (format!("code.dir: {e}"), Tone::NeedsYou),
-                Err(e) => return (crate::views::failed(super::label(), &e), Tone::NeedsYou),
+                Ok(Err(e)) => return (format!("code.dir: {e}"), Tone::Failed),
+                Err(e) => return (crate::views::failed(super::label(), &e), Tone::Failed),
             };
             let Some(ed) = editor::for_env(&Env::from_process()) else {
-                return (no_editor(&dir.path), Tone::NeedsYou);
+                return (no_editor(&dir.path), Tone::Failed);
             };
             let target = Target {
                 dir: dir.path.clone().into(),
@@ -169,7 +169,7 @@ mod gui {
                         "Could not start {} ({e}): set editor in config.json to one you have",
                         ed.program.display()
                     ),
-                    Tone::NeedsYou,
+                    Tone::Failed,
                 ),
             }
         })

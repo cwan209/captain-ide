@@ -656,6 +656,13 @@ impl Captain {
 }
 
 impl crate::run_control::CaptainInbox for Captain {
+    fn send<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> crate::domain::BoxFuture<'a, Result<SendOutcome, CaptainError>> {
+        Box::pin(async move { Self::send(self, text).await.map(|(_, _, outcome)| outcome) })
+    }
+
     fn relay<'a>(
         &'a self,
         text: &'a str,

@@ -49,14 +49,18 @@ struct Seen {
     title: String,
     is_draft: bool,
     head_ref_oid: String,
-    head_ref_name: String,
-    head_repository: Option<Name>,
-    head_repository_owner: Option<Login>,
     base_ref_name: String,
+    #[serde(default)]
+    head_ref_name: String,
+    /// Of the repository it comes from, a fork maybe. None once that is deleted.
+    #[serde(default)]
+    head_repository: Option<Named>,
+    #[serde(default)]
+    head_repository_owner: Option<Login>,
 }
 
 #[derive(Debug, Deserialize)]
-struct Name {
+struct Named {
     name: String,
 }
 
@@ -231,8 +235,7 @@ pub(super) async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     }
 }
 
-/// Whether the PR got commits after `since_ms`: the person has not seen them then. A commit's own
-/// date is when it was made, and an agent commits, tests and pushes later: the last push counts.
+/// Whether the PR's newest commit came after `since_ms`: the person has not seen it then.
 async fn grew(url: &str, seen: &Seen, since_ms: i64) -> Result<bool, CaptainError> {
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     // `host/o/r` where it is not github.com.
@@ -240,41 +243,36 @@ async fn grew(url: &str, seen: &Seen, since_ms: i64) -> Result<bool, CaptainErro
         Some((host, rest)) if rest.contains('/') => (host, rest),
         _ => ("github.com", repo),
     };
-    let path = format!("repos/{repo}/commits/{}", seen.head_ref_oid);
+    let sha = &seen.head_ref_oid;
+    let path = format!("repos/{repo}/commits/{sha}");
     let date = ".commit.committer.date";
     let out = gh(&["api", &path, "--hostname", host, "--jq", date]).await?;
-    if ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms) {
-        return Ok(true);
-    }
-    let (Some(owner), Some(name)) = (&seen.head_repository_owner, &seen.head_repository) else {
-        return Ok(false);
-    };
-    // A fork the login cannot look into and an older GitHub Enterprise do not say: the commit's
-    // date has to do there.
-    let path = format!("repos/{}/{}/activity", owner.login, name.name);
+    let made_later = ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms);
+    Ok(made_later || pushed(host, seen).await.is_some_and(|t| t > since_ms))
+}
+
+/// When the PR's newest commit was pushed. An agent commits, tests and only then pushes, so a
+/// commit older than the person's words may still be one they never saw. None where GitHub does not
+/// tell: the commit's own date has to do, or no order for such a PR would ever be carried out.
+async fn pushed(host: &str, seen: &Seen) -> Option<i64> {
+    let (owner, repo) = (&seen.head_repository_owner, &seen.head_repository);
+    let (owner, repo) = (&owner.as_ref()?.login, &repo.as_ref()?.name);
+    let path = format!("repos/{owner}/{repo}/activity");
     let branch = format!("ref=refs/heads/{}", seen.head_ref_name);
-    let args = [
-        "api",
-        "--method",
-        "GET",
-        &path,
-        "--hostname",
-        host,
-        "-f",
-        &branch,
-        "-F",
-        "per_page=1",
-        "--jq",
-        ".[0].timestamp",
-    ];
-    let pushed = gh(&args).await.ok();
-    let pushed = pushed.and_then(|o| ms_from_iso(o.stdout.trim()));
-    Ok(pushed.is_some_and(|t| t > since_ms))
+    let of_it = format!(
+        ".[] | select(.after == \"{}\") | .timestamp",
+        seen.head_ref_oid
+    );
+    let get = ["api", "--method", "GET", &path, "--hostname", host];
+    let what = ["-f", &branch, "-f", "per_page=100", "--jq", &of_it];
+    let out = gh(&[&get[..], &what[..]].concat()).await.ok()?;
+    // Newest first.
+    ms_from_iso(out.stdout.lines().next()?.trim())
 }
 
 async fn look(url: &str) -> Result<Seen, CaptainError> {
     let fields =
-        "state,title,isDraft,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName";
+        "state,title,isDraft,headRefOid,baseRefName,headRefName,headRepository,headRepositoryOwner";
     let out = gh(&["pr", "view", url, "--json", fields]).await?;
     serde_json::from_str(&out.stdout)
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))
@@ -341,7 +339,7 @@ impl Captain {
         let url = p.url.as_str();
         let judged = matches!(p.action, Action::Merge | Action::Approve);
         if judged && grew(url, &seen, said_at).await? {
-            let why = "Not done: the PR got commits after the person's words.";
+            let why = "Not done: the PR has a commit from after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
         }
         let mut merged = false;

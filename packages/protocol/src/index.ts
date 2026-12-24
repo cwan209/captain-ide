@@ -8,8 +8,6 @@ export * from './ids.ts';
 export * from './methods/index.ts';
 export * from './permissions.ts';
 export * from './transitions.ts';
-export * from './transport.ts';
 export * from './version.ts';
 export * from './wire/index.ts';
-export { CSP_NONCE_PLACEHOLDER, contentSecurityPolicy, injectNonce } from './csp.ts';
 export * from './compat.ts';

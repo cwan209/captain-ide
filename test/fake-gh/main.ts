@@ -93,9 +93,11 @@ function main(): number {
   }
   const activity = /^repos\/(.+)\/activity$/.exec(args[3] ?? '');
   if (args[0] === 'api' && activity !== null) {
-    const branch = flag(args, '-f')?.replace('ref=refs/heads/', '');
-    const of = state.prs.find((p) => p.repo === activity[1] && p.headRef === branch);
-    process.stdout.write(`${of?.pushedAt ?? ''}\n`);
+    const of = state.prs.filter(
+      (p) => p.repo === activity[1] && args.includes(`ref=refs/heads/${p.headRef}`),
+    );
+    const pushed = of.filter((p) => args.at(-1)?.includes(`"${p.headSha}"`) === true);
+    process.stdout.write(pushed.map((p) => `${p.pushedAt ?? ''}\n`).join(''));
     return 0;
   }
   if (args[0] !== 'api' || args[1] !== 'graphql') {
@@ -192,12 +194,13 @@ function pr(
       return 1;
     }
     const { title = '', text: body, state: at, headSha: headRefOid, baseRef: baseRefName } = seen;
+    const [login = '', name = ''] = seen.repo.split('/');
     const about = {
       isDraft: seen.draft,
       author: { login: seen.author ?? state.viewer },
       headRefName: seen.headRef,
-      headRepository: { name: repo.split('/')[1] },
-      headRepositoryOwner: { login: repo.split('/')[0] },
+      headRepository: { name },
+      headRepositoryOwner: { login },
       additions: 0,
       deletions: 0,
       changedFiles: 0,

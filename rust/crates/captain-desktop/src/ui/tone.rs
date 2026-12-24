@@ -1,14 +1,14 @@
 //! The only place a page gets a colour from. Luke's rules: red means "went wrong" and amber "waits
 //! for you" (12/24: a plan to approve looked like a failure), green means "succeeded", light blue
 //! "being worked on" (12/22); everything else is greyscale plus shape. Pages
-//! name what a colour means (`Tone::NeedsYou`), never the colour, and a test below fails the build
+//! name what a colour means (`Tone::Failed`), never the colour, and a test below fails the build
 //! when `src/views/**` or `src/app/**` writes a colour by hand.
 
 /// What a colour means. Map to pixels with [`Tone::hsla`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tone {
     /// It went wrong and the person must look at it. Red.
-    NeedsYou,
+    Failed,
     /// Waits for an ordinary answer from the person: a plan to approve, a question, a permission.
     /// Amber.
     Waiting,
@@ -52,7 +52,7 @@ impl Tone {
     pub const fn is_status(self) -> bool {
         matches!(
             self,
-            Self::NeedsYou | Self::Waiting | Self::Success | Self::Running
+            Self::Failed | Self::Waiting | Self::Success | Self::Running
         )
     }
 }
@@ -70,7 +70,7 @@ mod paint {
         pub fn hsla(self, cx: &App) -> Hsla {
             let t = cx.theme();
             match self {
-                Self::NeedsYou => t.danger,
+                Self::Failed => t.danger,
                 // The theme's amber is too pale to read on white.
                 Self::Waiting if t.is_dark() => rgb(0x00ec_b04a).into(),
                 Self::Waiting => rgb(0x0096_5a00).into(),
@@ -206,6 +206,6 @@ mod tests {
         let hits: Vec<_> = colour_violations(src).into_iter().map(|h| h.0).collect();
         // Line 7: a path-qualified literal is still a literal.
         assert_eq!(hits, [1, 2, 3, 7]);
-        assert!(Tone::NeedsYou.is_status() && !Tone::DiffDelete.is_status());
+        assert!(Tone::Failed.is_status() && !Tone::DiffDelete.is_status());
     }
 }

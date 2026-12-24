@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { freePort } from '../../ports.ts';
 
 afterEach(closeAllWorlds);
 
@@ -166,20 +167,18 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
   'browser: shared Chrome per tree',
   () => {
     test('a worker reads, types and clicks on its dev server; guards hold; take-over stops it', async () => {
-      let webPort = 0;
+      const webPort = await freePort();
       const { server, port } = await devServer(() => webPort);
       try {
         const w = await world({
           agents: { worker: 'captain-exec' },
           env: {
-            CAPTAIN_WEB_PORT: '0',
+            CAPTAIN_WEB_PORT: String(webPort),
             CAPTAIN_CHROME: CHROME ?? '',
             CAPTAIN_BROWSER_HEADED: '0',
             CAPTAIN_TEST_BROWSER_HOST_RULES: 'MAP blocked.test 127.0.0.1',
           },
         });
-        const { url: login } = await w.capJson<{ url: string }>`web login`;
-        webPort = Number(new URL(login).port);
 
         const { task: root } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
         const { task: leaf } = await w.capJson<{

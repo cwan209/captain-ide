@@ -88,7 +88,7 @@ impl Status {
         match self {
             Self::NeedsYou => Tone::Waiting,
             Self::Done => Tone::Success,
-            Self::Failed => Tone::NeedsYou,
+            Self::Failed => Tone::Failed,
             Self::Running | Self::Verifying | Self::PlanCheck | Self::Planning => Tone::Running,
             _ => Tone::Text,
         }

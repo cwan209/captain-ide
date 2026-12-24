@@ -51,6 +51,17 @@ fn a_task_says_how_far_it_is_and_nothing_once_done() {
     assert_eq!(both(&d, "t_1"), (None, None));
     set(&mut d, "t_1", "verify");
     says(&d, "t_1", "验收中", "Verifying");
+    let mut now = |minutes, at: Option<(&str, i64)>| {
+        let at = at.map(|(what, n)| (what.to_owned(), n));
+        d.checking.insert("t_1".into(), CheckNow { minutes, at });
+        both(&d, "t_1").0.unwrap()
+    };
+    assert_eq!(now(0, None), "验收中");
+    assert_eq!(now(0, Some(("make", 0))), "验收中 · make");
+    assert_eq!(
+        now(21, Some(("make test", 6))),
+        "验收中 · 21 分钟 · make test（6 分钟）"
+    );
 }
 
 #[test]
@@ -87,7 +98,11 @@ fn a_task_nobody_is_at_says_so_and_what_is_left() {
     assert_eq!(idle(&d, "t_3").as_deref(), Some("没人在做"));
     set(&mut d, "t_2", "done");
     set(&mut d, "t_3", "done");
+    set(&mut d, "t_1", "running");
     assert_eq!(idle(&d, "t_1").as_deref(), Some("没人在做"));
+    // Taken up again after it was finished: "进行中 · 2/2" for good (12/24).
+    set(&mut d, "t_1", "todo");
+    says(&d, "t_1", "等你说还缺什么", "Say what is missing");
     assert_eq!(tone(Status::Idle), Tone::Muted);
 }
 

@@ -395,6 +395,16 @@ impl RunsDomain {
         origin: Origin,
     ) -> Result<SendOutcome, CaptainError> {
         let person = origin == Origin::User;
+        // After a restart the app names Captain's old run until it has heard of the new one: the
+        // words were refused with "this agent has ended" (a day with real Claude, 12/24).
+        if person
+            && let Some(captain) = self.captain.get()
+            && let run = self.runs.get(id)?
+            && run.role == RunRole::Captain
+            && run.state.is_terminal()
+        {
+            return captain.send(text).await;
+        }
         let request = !person && self.runs.reopens(id);
         let (outcome, run_id) = if self.runs.sent_before(id, text, origin) {
             (SendOutcome::Delivered, id.to_owned())

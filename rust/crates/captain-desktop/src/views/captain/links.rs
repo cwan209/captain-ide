@@ -161,7 +161,7 @@ pub fn follow(url: &str, base: Option<PathBuf>, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Some((text, tone)) = opened.await {
             cx.update(|cx| match tone {
-                Tone::NeedsYou => strip::failed(text, cx),
+                Tone::Failed => strip::failed(text, cx),
                 _ => strip::say(text, cx),
             });
         }
@@ -196,7 +196,7 @@ fn open_with(
         let full = refs::full_id(id, nodes.iter().map(|n| n.id.as_str())).map(str::to_owned);
         let Some(full) = full else {
             let text = tf!("找不到任务 {id}", "No such task: {id}");
-            return Task::ready(Some((text, Tone::NeedsYou)));
+            return Task::ready(Some((text, Tone::Failed)));
         };
         let to = Route::opening(store.read(cx).data(), &full);
         nav::go(to, cx);
@@ -209,7 +209,7 @@ fn open_with(
                 "只能打开任务、网页和文件，这个不行：{url}",
                 "Only tasks, web pages and files open, not {url}"
             ),
-            Tone::NeedsYou,
+            Tone::Failed,
         ))),
     }
 }

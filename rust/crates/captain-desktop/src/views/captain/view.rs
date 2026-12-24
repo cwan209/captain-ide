@@ -464,7 +464,7 @@ impl CaptainPanel {
             let Some((text, tone)) = said else {
                 return;
             };
-            let notice = Some((text, tone == Tone::NeedsYou));
+            let notice = Some((text, tone == Tone::Failed));
             let shown = this.update(cx, |this, cx| {
                 this.notice.clone_from(&notice);
                 cx.notify();

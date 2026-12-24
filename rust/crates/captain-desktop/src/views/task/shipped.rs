@@ -145,7 +145,7 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
                 "No PR host, and Quoll could not land it itself (see Needs you)"
             )
             .to_owned(),
-            Tone::NeedsYou,
+            Tone::Failed,
             None,
         ));
     }
@@ -168,7 +168,7 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
                     "Pushed, but opening the PR failed (see Needs you)"
                 )
                 .to_owned(),
-                Tone::NeedsYou,
+                Tone::Failed,
                 Some(branch.to_owned()),
             ));
         }
@@ -181,7 +181,7 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
                 "Push failed (see Needs you)"
             )
             .to_owned(),
-            Tone::NeedsYou,
+            Tone::Failed,
             Some(branch.to_owned()),
         ));
     }

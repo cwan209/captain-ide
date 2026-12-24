@@ -16,6 +16,7 @@ use crate::meta::TEST_ONLY_METHODS;
 use crate::output::{
     check_fields, exit_code_for_result, next_step, print_error, print_result, printable,
 };
+use crate::steps::instead_of;
 
 /// Everything a run of `capi` touches. Tests pass buffers and a fake environment.
 pub struct Ctx<'a> {
@@ -102,9 +103,13 @@ fn eval_is_trial(words: &[String]) -> Option<Vec<String>> {
     Some(w)
 }
 
-/// `capi tui` says where the terminal UI went: without this a person who
-/// still types it gets "unknown command" and a guess at a similar one.
+/// `capi tui` and `capi open` say where the terminal UI and the browser UI went: without this a
+/// person who still types it gets "unknown command" and a guess at a similar one.
 fn removed_command(words: &[String]) -> Option<CaptainError> {
+    if words.first().map(String::as_str) == Some("open") {
+        let gone = usage("capi open was removed: Quoll has no browser UI any more");
+        return Some(gone.with_hint("open Quoll.app; `capi help` lists the commands"));
+    }
     (words.first().map(String::as_str) == Some("tui")).then(|| {
         usage("capi tui was removed: Quoll has no terminal UI any more").with_hint(
             "open Quoll.app; `capi help` lists the commands, `capi run attach <run>` puts an agent's terminal in this one",
@@ -349,6 +354,7 @@ fn call_method(
         return Ok(0);
     }
     let api = Api::get()?;
+    let cmd = &instead_of(api, cmd, rest, globals)?;
     let params = parse_params(cmd, rest, globals, ctx.files)?;
     validate_params(api, cmd, &params)?;
     if let Some(note) = check_fields(cmd, globals.fields.as_deref().unwrap_or_default())? {
@@ -393,6 +399,7 @@ fn call_method(
         &globals.fields,
         crate::wiki::render(&cmd.method, &result)
             .or_else(|| crate::result::render(&cmd.method, &result))
+            .or_else(|| crate::steps::render(&cmd.method, &result))
             .or_else(|| {
                 let person = std::io::IsTerminal::is_terminal(&std::io::stdout());
                 person.then(|| {
@@ -457,6 +464,9 @@ mod tests {
             e.is_some_and(|b| b.message.contains("removed")
                 && b.hint.is_some_and(|h| h.contains("Quoll.app")))
         );
+        let open = removed_command(&w("open --print")).map(|e| e.body);
+        assert!(open.is_some_and(|b| b.message.contains("no browser UI")));
+        assert!(removed_command(&w("task open t_1")).is_none());
         assert!(removed_command(&w("task list")).is_none());
     }
 

@@ -197,7 +197,7 @@ impl ArtifactsView {
             Open::File(made) => {
                 let opened = open_path::open_made(made, cx);
                 cx.spawn(async move |this, cx| {
-                    let failed = opened.await.filter(|(_, tone)| *tone == Tone::NeedsYou);
+                    let failed = opened.await.filter(|(_, tone)| *tone == Tone::Failed);
                     let _ = this.update(cx, |this, cx| {
                         this.not_opened = failed.map(|(text, _)| text.into());
                         cx.notify();
@@ -297,7 +297,7 @@ impl ArtifactsView {
                     .id("output-not-opened")
                     .test_support()
                     .aria_label(e.clone())
-                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .text_color(Tone::Failed.hsla(cx))
                     .child(e)
                     .into_any_element()
             }),

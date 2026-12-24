@@ -256,11 +256,7 @@ impl Render for Strip {
                     .tooltip(t!("关掉这条提示", "Dismiss"))
                     .on_click(cx.listener(|s, _, _, cx| s.close_words(cx)))
             });
-            let edge = if w.failed {
-                Tone::NeedsYou
-            } else {
-                Tone::Border
-            };
+            let edge = if w.failed { Tone::Failed } else { Tone::Border };
             let side = div().children(close).into_any_element();
             boxed(("strip-words", w.turn), &w.text, edge, side, cx)
         });

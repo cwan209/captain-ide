@@ -1,5 +1,5 @@
-//! The loopback web port when another program holds it. Agents' connectors, Captain's MCP server
-//! and the browser version all live on it, so the daemon keeps trying, and tells the person.
+//! The loopback web port when another program holds it. Agents' connectors and Captain's MCP server
+//! live on it, so the daemon keeps trying, and tells the person.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,7 +40,7 @@ pub async fn listen(deps: WebDeps, port: u16, store: Option<Arc<Store>>) {
     tracing::warn!(
         error,
         port,
-        "browser version not started; trying again until the port is free"
+        "web port not open; trying again until the port is free"
     );
     tokio::spawn(async move {
         let mut told = false;
@@ -64,9 +64,9 @@ pub async fn listen(deps: WebDeps, port: u16, store: Option<Arc<Store>>) {
 }
 
 async fn open(deps: &WebDeps, port: u16, store: Option<&Store>) -> std::io::Result<()> {
-    let ports = start_web(deps.clone(), port).await?;
-    deps.rt.set_web_ports(ports);
-    tracing::info!(port = ports.port, confirm_port = ?ports.confirm_port, "browser version listening");
+    let port = start_web(deps.clone(), port).await?;
+    deps.rt.set_web_port(port);
+    tracing::info!(port, "web port listening");
     // Also one from an earlier run of the daemon.
     if let Some(Err(e)) = store.map(close_cards) {
         tracing::warn!(error = %e, "web port card not closed");
@@ -92,7 +92,7 @@ fn tell(store: &Store, port: u16, error: &str) -> Result<(), CaptainError> {
     }
     let p = CreateAskParams {
         body: format!(
-            "{LEAD} {port} ({error}). Until it can, agents start without connectors, and the browser version and outside MCP clients cannot connect. Usually another program holds the port: `lsof -nP -iTCP:{port} -sTCP:LISTEN` names it. Quit it and Quoll takes the port within seconds; this card closes by itself. Agents started before that need a restart to get their connectors."
+            "{LEAD} {port} ({error}). Until it can, agents start without connectors, and outside MCP clients cannot connect. Usually another program holds the port: `lsof -nP -iTCP:{port} -sTCP:LISTEN` names it. Quit it and Quoll takes the port within seconds; this card closes by itself. Agents started before that need a restart to get their connectors."
         ),
         kind: Some(AskKind::Stuck),
         reason: Some(AskReason::PortTaken),

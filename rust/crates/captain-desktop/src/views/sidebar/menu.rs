@@ -89,7 +89,7 @@ pub fn pick(
             let say = say.clone();
             cx.spawn(async move |cx| {
                 let (text, tone) = task.await;
-                cx.update(|cx| say(text, tone == Tone::NeedsYou, cx));
+                cx.update(|cx| say(text, tone == Tone::Failed, cx));
             })
             .detach();
         }
@@ -153,7 +153,7 @@ fn run(
         let outcome = task.await;
         if let Some(tell) = tell {
             let how = match &outcome {
-                Outcome::Notice(why, Tone::NeedsYou) => Err(why.clone()),
+                Outcome::Notice(why, Tone::Failed) => Err(why.clone()),
                 _ => Ok(()),
             };
             let failed = how.is_err();
@@ -163,7 +163,7 @@ fn run(
             }
         }
         match outcome {
-            Outcome::Notice(text, tone) => cx.update(|cx| say(text, tone == Tone::NeedsYou, cx)),
+            Outcome::Notice(text, tone) => cx.update(|cx| say(text, tone == Tone::Failed, cx)),
             Outcome::Leftovers(left, call) => {
                 cx.update(|cx| say(String::new(), false, cx));
                 let _ = cx.update_window(window, |_, window, cx| {

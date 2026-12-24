@@ -202,10 +202,9 @@ Slack has no dynamic client registration, so it needs a Slack app of your own:
 - `capi uninstall --yes` removes Quoll and its app; add `--purge` to delete its data too.
 - Logs are in `~/.captain/logs/`. DB backups are in `~/.captain/backups/`.
 
-## Older UI
+## Older UIs
 
-`capi open` (a browser UI) still ships, but it is no longer maintained: it gets no new features and
-no fixes. `capi tui`, the terminal UI, was removed. Use Quoll.app or `capi`.
+`capi open` (a browser UI) and `capi tui` (a terminal UI) were removed. Use Quoll.app or `capi`.
 
 ## Development
 
@@ -216,7 +215,7 @@ leaves `capi` in `rust/target/release/`. Run it again after a `git pull`, restar
 quit and reopen the app. Don't start `rust/target/release/captain-desktop` itself: without its
 bundle it has no icon and no name in the Dock. Don't point a source build at an older installed
 daemon, the app needs the same protocol version. How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
-`packages/` holds the protocol snapshot and the browser UI, in TypeScript.
+`packages/` holds the protocol and its snapshots, in TypeScript.
 
 ## License
 

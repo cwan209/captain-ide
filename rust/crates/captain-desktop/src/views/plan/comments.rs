@@ -179,7 +179,7 @@ impl PlanPage {
                     .aria_label(SharedString::from(text.clone()))
                     .text_xs()
                     .text_color(if *error {
-                        Tone::NeedsYou.hsla(cx)
+                        Tone::Failed.hsla(cx)
                     } else {
                         Tone::Muted.hsla(cx)
                     })

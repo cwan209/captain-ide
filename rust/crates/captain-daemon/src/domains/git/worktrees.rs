@@ -654,6 +654,7 @@ fn percent_decode(s: &str) -> String {
 
 mod artifacts;
 mod aside;
+mod build_output;
 mod checked;
 mod cleanup;
 mod closed;

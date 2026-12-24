@@ -1,7 +1,10 @@
 //! The library's 经验 shelf (route `Lessons`): what finished tasks taught, those waiting for the
 //! person first, and the open one on the right with what it was made from.
 
+use std::collections::HashMap;
+
 use captain_client::CallOptions;
+use captain_protocol::ErrorCode;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -27,7 +30,7 @@ pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| LessonsView::new(window, cx)).into()
 }
 
-/// The open lesson being reworded.
+/// A lesson being reworded.
 struct Editing {
     title: Entity<InputState>,
     body: Entity<TextareaState>,
@@ -41,7 +44,8 @@ pub struct LessonsView {
     listed: bool,
     /// The one on the right, by id.
     open: Option<String>,
-    editing: Option<Editing>,
+    /// By lesson: what was typed stays while the person looks at another one.
+    editing: HashMap<String, Editing>,
     /// 丢掉 was pressed on a kept one, which cannot be brought back: it asks once more.
     dropping: bool,
     busy: bool,
@@ -80,7 +84,7 @@ impl LessonsView {
             items: Vec::new(),
             listed: false,
             open: None,
-            editing: None,
+            editing: HashMap::new(),
             dropping: false,
             busy: false,
             error: None,
@@ -123,10 +127,19 @@ impl LessonsView {
         self.items.iter().find(|l| l.id == open)
     }
 
+    fn edited(&self) -> Option<&Editing> {
+        self.editing.get(self.open.as_deref()?)
+    }
+
+    fn stop_editing(&mut self) {
+        if let Some(id) = &self.open {
+            self.editing.remove(id);
+        }
+    }
+
     fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.open != id {
             self.open = id;
-            self.editing = None;
             self.dropping = false;
             self.error = None;
         }
@@ -140,13 +153,13 @@ impl LessonsView {
         let title = cx.new(|cx| InputState::new(window, cx).default_value(l.title));
         let body = cx.new(|cx| TextareaState::new(window, cx).default_value(l.body));
         body.update(cx, |s, cx| s.focus(window, cx));
-        self.editing = Some(Editing { title, body });
+        self.editing.insert(l.id, Editing { title, body });
         self.dropping = false;
         cx.notify();
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        let (Some(l), Some(e)) = (self.shown(), &self.editing) else {
+        let (Some(l), Some(e)) = (self.shown(), self.edited()) else {
             return;
         };
         let call = l.reword(&e.title.read(cx).value(), &e.body.read(cx).value());
@@ -191,7 +204,9 @@ impl LessonsView {
                 this.busy = false;
                 match reply {
                     Ok(_) => {
-                        this.editing = None;
+                        if let Some(id) = &id {
+                            this.editing.remove(id);
+                        }
                         this.dropping = false;
                         // The person may have opened another one meanwhile.
                         if waited && this.open == id {
@@ -205,7 +220,14 @@ impl LessonsView {
                         }
                         Self::load(cx);
                     }
-                    Err(e) => this.error = Some(failed(label, &e).into()),
+                    Err(e) => {
+                        if e.code() == ErrorCode::NotFound {
+                            // Dropped in a terminal meanwhile: pressing again would not help.
+                            this.items.retain(|l| Some(&l.id) != id.as_ref());
+                            waiting::seen(&this.items, cx);
+                        }
+                        this.error = Some(failed(label, &e).into());
+                    }
                 }
                 cx.notify();
             });
@@ -254,7 +276,7 @@ impl LessonsView {
                 .id("lesson-error")
                 .test_support()
                 .aria_label(e.clone())
-                .text_color(Tone::NeedsYou.hsla(cx))
+                .text_color(Tone::Failed.hsla(cx))
                 .child(e)
                 .into_any_element()
         });
@@ -290,7 +312,7 @@ impl LessonsView {
                 cx,
             )
         };
-        let content = if let Some(e) = &self.editing {
+        let content = if let Some(e) = self.edited() {
             vec![Self::editor(e), self.save_buttons(cx)]
         } else {
             let quote = (!l.evidence.is_empty()).then(|| evidence(&l.evidence, cx));
@@ -340,7 +362,7 @@ impl LessonsView {
             .child(
                 parts::secondary("lesson-cancel", t!("取消", "Cancel"), cx).on_click(cx.listener(
                     |this, _, _, cx| {
-                        this.editing = None;
+                        this.stop_editing();
                         this.error = None;
                         cx.notify();
                     },

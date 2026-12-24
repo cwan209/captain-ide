@@ -354,7 +354,7 @@ impl PrStrip {
 pub(super) fn mark(r: &Row) -> Ring {
     match r.state.1 {
         _ if r.busy => Ring::Running,
-        Tone::NeedsYou => Ring::Failed,
+        Tone::Failed => Ring::Failed,
         Tone::Waiting => Ring::NeedsYou,
         Tone::Success => Ring::Done,
         Tone::Running => Ring::Running,

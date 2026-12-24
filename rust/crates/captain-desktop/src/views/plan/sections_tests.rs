@@ -22,28 +22,32 @@ pub fn plan() -> PlanData {
 }
 
 #[test]
-fn every_part_is_a_section_and_what_is_in_none_is_one_more() {
+fn every_top_level_task_is_a_section_in_its_place() {
     let d = plan();
     let part = |id: &str| Section::Part(id.into());
     assert_eq!(
         sections(&d),
-        [Section::Overview, part("t_1"), part("t_3"), Section::Rest]
+        [Section::Overview, part("t_1"), part("t_2"), part("t_3")]
     );
     assert_eq!(of_task(&d, "t_0"), Section::Overview);
     assert_eq!(of_task(&d, "t_311"), part("t_3"));
-    assert_eq!(of_task(&d, "t_2"), Section::Rest);
-    // The colour goes by the place among the parts, not among all tasks.
-    assert_eq!(part_of(&d, "t_31"), Some(1));
-    assert_eq!(part_of(&d, "t_2"), None);
+    assert_eq!(of_task(&d, "t_2"), part("t_2"));
+    // `:::part3` in the drawing means number 3 in the list.
+    assert_eq!(part_of(&d, "t_31"), Some(2));
+    assert_eq!(part_of(&d, "t_2"), Some(1));
 }
 
 #[test]
 fn a_flat_plan_and_ways_to_split_are_one_page() {
     let mut d = plan();
     d.nodes[1].is_option = true;
+    assert!(sections(&d).is_empty() && part_of(&d, "t_3").is_none());
+    d.nodes[1].is_option = false;
+    d.nodes
+        .retain(|n| ["t_0", "t_1", "t_2"].contains(&n.id.as_str()));
     assert!(sections(&d).is_empty());
-    d.nodes.retain(|n| ["t_0", "t_2"].contains(&n.id.as_str()));
-    assert!(sections(&d).is_empty());
+    // The drawings of the opening colour what each task makes, so the list does too.
+    assert_eq!(part_of(&d, "t_2"), Some(1));
 }
 
 #[test]
@@ -78,8 +82,8 @@ fn a_cancelled_part_is_not_in_the_plan() {
         sections(&d),
         [
             Section::Overview,
-            Section::Part("t_3".into()),
-            Section::Rest
+            Section::Part("t_2".into()),
+            Section::Part("t_3".into())
         ]
     );
     let rows = super::super::table::rows::rows(&d);

@@ -261,6 +261,8 @@ pub enum StoppedBy {
 /// Captain's inbox as the runs domain forwards to it (the Captain domain implements it), so the
 /// business domains keep talking to [`RunControl`] alone.
 pub trait CaptainInbox: Send + Sync {
+    /// The person's own words, as they type them in the chat; starts Captain when it is off.
+    fn send<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<SendOutcome, CaptainError>>;
     /// The person's words wrapped by the daemon; starts Captain when it is off.
     fn relay<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
     /// Agent or daemon input; dropped when Captain is not running.

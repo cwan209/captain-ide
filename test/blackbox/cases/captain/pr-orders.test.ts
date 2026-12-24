@@ -142,11 +142,11 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     ]);
     await say(w, `approve ${STACKED}`);
     expect(await order(w, `approve ${STACKED} --words approve`)).toContain('after the person');
-    const stacked = { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' };
-    // Committed before their word and pushed after it: they have not seen that either.
-    w.github?.set([{ ...stacked, headRef: 'colours', pushedAt: '2999-01-01T00:00:00Z' }]);
+    // Made before their words, pushed after them.
+    const late = { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' };
+    w.github?.set([{ ...late, pushedAt: '2999-01-01T00:00:00Z' }]);
     expect(await order(w, `approve ${STACKED} --words approve`)).toContain('after the person');
-    w.github?.set([stacked]);
+    w.github?.set([{ ...late, pushedAt: '2026-01-01T00:00:00Z' }]);
 
     // Into another PR's branch it would go nowhere and still read as merged.
     await say(w, `merge ${STACKED}`);

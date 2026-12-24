@@ -88,7 +88,7 @@ fn problem(text: Option<&'static str>, cx: &App) -> Option<AnyElement> {
 /// Why the last try failed, while the form waits for another.
 fn refused(state: &Entity<FormState>, cx: &App) -> Option<AnyElement> {
     let why = state.read(cx).refused.clone()?;
-    Some(line("form-refused", why.into(), Tone::NeedsYou, cx))
+    Some(line("form-refused", why.into(), Tone::Failed, cx))
 }
 
 fn line(id: &'static str, text: SharedString, tone: Tone, cx: &App) -> AnyElement {

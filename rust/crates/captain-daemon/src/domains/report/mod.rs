@@ -11,6 +11,7 @@ pub mod result;
 pub mod startup;
 #[cfg(test)]
 mod tests;
+pub mod told;
 mod unbilled;
 
 use std::collections::{BTreeMap, HashMap};
@@ -282,6 +283,18 @@ impl Report {
         {
             return Some(v);
         }
+        let v = self.read_session(run, parse)?;
+        if run.ended_at.is_some() {
+            keep(&dir, &kept, &v);
+        }
+        Some(v)
+    }
+
+    fn read_session<T>(
+        &self,
+        run: &Run,
+        parse: impl Fn(&dyn Adapter, &str) -> Option<T>,
+    ) -> Option<T> {
         let adapter = self.adapters.get(&run.adapter)?;
         let session = run.session_ref.as_deref()?;
         // The agent sees the resolved directory (macOS: /var → /private/var).
@@ -292,11 +305,7 @@ impl Report {
         }
         paths.extend(adapter.session_log_paths(self.rt.config.vars(), &run.cwd, session));
         let text = read_log(&paths)?;
-        let v = parse(adapter.as_ref(), &text)?;
-        if run.ended_at.is_some() {
-            keep(&dir, &kept, &v);
-        }
-        Some(v)
+        parse(adapter.as_ref(), &text)
     }
 }
 
@@ -343,6 +352,11 @@ impl Domain for Report {
         reg.method("task.result", move |p: result::ResultParams, _: Call| {
             let me = Arc::clone(&me);
             off_thread(move || me.result(&p))
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("run.steps", move |p: told::StepsParams, _: Call| {
+            let me = Arc::clone(&me);
+            off_thread(move || me.steps(&p))
         })?;
         Ok(())
     }

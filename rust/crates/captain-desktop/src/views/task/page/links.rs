@@ -75,7 +75,7 @@ impl TaskPage {
                     if let Some((text, tone)) = opened.await {
                         let _ = this.update(cx, |p, cx| {
                             p.not_opened = Some(text.clone().into());
-                            p.say(text, tone == Tone::NeedsYou, cx);
+                            p.say(text, tone == Tone::Failed, cx);
                         });
                     }
                 })
