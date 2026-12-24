@@ -139,6 +139,15 @@ impl RunControl for RunsDomain {
         })
     }
 
+    fn mention_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(async move {
+            if let Some(c) = self.captain.get() {
+                c.mention(text);
+            }
+            Ok(())
+        })
+    }
+
     fn style_note_captain(&self, run_id: &str, text: &str) {
         if let Some(c) = self.captain.get() {
             c.style_note(run_id, text);

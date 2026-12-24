@@ -80,6 +80,7 @@ pub struct CaptainOptions {
     pub done_wait_ms: i64,
     /// The scheduler starts approved trees' leaders and workers.
     pub scheduler_on: bool,
+    pub auto_verify: bool,
     pub tick: Duration,
     /// Captain runs as interactive Claude in a pty from the start (V2-RUST §5): messages reach
     /// its terminal through the inbox, rotation is `/exit` + a primed fresh session. Off: the TS
@@ -105,12 +106,15 @@ impl CaptainOptions {
             state_file: cfg.home.join("captain-resume.json"),
             checkpoint_every_ms: (cfg.seconds("CAPTAIN_CHECKPOINT_EVERY_MIN", 120.0) * 60_000.0)
                 as i64,
+            // Every step reads the whole conversation again: at 70 that was 73% of what the chat
+            // cost in a busy half hour (12/24).
             checkpoint_at_ctx_pct: cfg
-                .seconds("CAPTAIN_CHECKPOINT_AT_CTX_PCT", 70.0)
+                .seconds("CAPTAIN_CHECKPOINT_AT_CTX_PCT", 40.0)
                 .min(100.0),
             ask_ttl_ms: (cfg.seconds("CAPTAIN_ASK_TTL_H", 72.0) * 3_600_000.0) as i64,
             done_wait_ms: (cfg.seconds("CAPTAIN_DONE_WAIT_S", 600.0) * 1000.0) as i64,
             scheduler_on: cfg.flag("CAPTAIN_SCHEDULER"),
+            auto_verify: cfg.flag("CAPTAIN_AUTO_VERIFY"),
             tick: Duration::from_millis(tick),
             terminal_default: cfg.flag("CAPTAIN_CAPTAIN_TERMINAL"),
         }
@@ -163,6 +167,8 @@ struct State {
     beside: Option<beside::Beside>,
     /// Words of the person's that `deliver` sent, until their prompt comes back by the hook.
     delivered: Vec<String>,
+    /// News that waits for the next message (`mention`).
+    mentions: Vec<String>,
     /// `(run, note)` from the reply style check, for the person's next message (`style_note`).
     style_note: Option<(String, String)>,
 }
@@ -245,6 +251,7 @@ impl Captain {
                 last_note: None,
                 beside: None,
                 delivered: Vec::new(),
+                mentions: Vec::new(),
                 style_note: None,
             }),
             serial: tokio::sync::Mutex::new(()),
@@ -571,9 +578,11 @@ impl Captain {
             .clone()
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let style = self.take_style_note(p.origin, talk.as_ref().map(|r| r.id.as_str()));
+        let mentions = self.take_mentions();
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
             digest.as_ref().map(|(_, note)| note.as_str()),
+            mentions.as_deref(),
             style.as_deref(),
             if p.origin == Origin::User {
                 language_nudge(&p.text, self.reply_language())
@@ -591,11 +600,7 @@ impl Captain {
             (!extra.is_empty()).then_some(extra.as_str()),
         );
         if p.origin == Origin::User {
-            let mut st = self.lock();
-            // A prompt without a hook (taken back, a run that died) must not pile up here.
-            let old = st.delivered.len().saturating_sub(7);
-            st.delivered.drain(..old);
-            st.delivered.push(wire.clone());
+            self.sent_whole(&wire);
         }
         self.lock().last_note = (!extra.is_empty()).then(|| (turn_id.clone(), extra));
         if let Some(live) = live {
@@ -697,6 +702,10 @@ impl crate::run_control::CaptainInbox for Captain {
         text: &'a str,
     ) -> crate::domain::BoxFuture<'a, Option<String>> {
         Box::pin(self.beside_words(run_id, text))
+    }
+
+    fn mention(&self, text: &str) {
+        Self::mention(self, Origin::System, text);
     }
 
     fn style_note(&self, run_id: &str, text: &str) {

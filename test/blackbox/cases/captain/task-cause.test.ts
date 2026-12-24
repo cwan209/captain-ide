@@ -23,8 +23,10 @@ describe.skipIf(!realDaemonAvailable())(
       const { nodes } = await w.capJson<{ nodes: TaskNode[] }>`task tree`;
       const root = nodes.find((n) => n.parentId === null);
       const { task } = await w.capJson<{ task: { id: string } }>`task new ${'By hand'}`;
+      // It hears of that one with its next message.
+      await w.capJson`captain send ${'thanks'}`;
       await expect
-        .poll(async () => (await rows()).some((m) => m.body.includes('"By hand" was created')))
+        .poll(() => w.agentLog().some((e) => String(e['text']).includes('"By hand" was created')))
         .toBe(true);
       const asked = (await rows()).find((m) => m.kind === 'user_text' && m.origin === 'user');
       const made = (await rows()).filter((m) => m.kind === 'event' && m.body.endsWith(' created'));

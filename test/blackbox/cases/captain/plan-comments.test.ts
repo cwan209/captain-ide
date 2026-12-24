@@ -186,9 +186,14 @@ describe.skipIf(!realDaemonAvailable())(
       const { task: r } = await w.capJson<{ task: Task }>`task get ${root.id}`;
       await w.capJson`plan submit ${root.id}`;
       await w.capJson`plan approve ${root.id} --expect-version ${r.version}`;
+      // Not a turn of its own: the news goes along with the next message.
       await until(async () => {
-        const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
-        return items.find((m) => m.body.includes('was approved'));
+        const { task } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+        return task.phase === 'approved' ? task : undefined;
+      }, 'the approval');
+      await until(async () => {
+        await w.capJson`captain send ${'and now?'}`;
+        return w.agentLog().find((e) => String(e['text']).includes('was approved'));
       }, 'Quoll told of the approval');
       // Still the same daemon answering.
       expect((await threads(w, root.id)).map((t) => t.state)).toEqual(['orphaned']);

@@ -19,8 +19,18 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000)
   }
 }
 
+const inputs = (w: World) =>
+  w
+    .agentLog()
+    .filter((e) => e.t === 'input')
+    .map((e) => String(e['text']));
+
+/** Such news needs no answer, so it goes along with the next message instead of waking Quoll. */
 const seen = (w: World, text: string) =>
-  until(async () => (await bodies(w)).some((b) => b.includes(text)) || false, text);
+  until(async () => {
+    await w.capJson`captain send ${'go on'}`;
+    return inputs(w).some((t) => t.startsWith('go on') && t.includes(text));
+  }, text);
 
 describe.skipIf(!realDaemonAvailable())(
   'changes to the task list are news for Quoll',
@@ -48,6 +58,23 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`task delete ${task.id} --yes`;
       await seen(w, `"KV store" was deleted by the person, by hand, with its subtask`);
       expect(kid.parentId).toBe(task.id);
+      expect(inputs(w).some((t) => t.startsWith('[agent]'))).toBe(false);
+    });
+
+    test('a small task is news once, when it is done', async () => {
+      const w = await world({
+        agents: { captain: 'captain', worker: 'commit-task', verifier: 'verify-pass' },
+        env: { CAPTAIN_AUTO_VERIFY: '1' },
+      });
+      await w.capJson`captain send ${'hello'}`;
+      await until(async () => (await bodies(w)).length >= 2 || false, 'first answer');
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Small'} --phase approved --brief go --acceptance ok`;
+      await w.cap`run start ${task.id}`;
+      const news = () => inputs(w).filter((t) => t.startsWith('[agent]'));
+      await until(() => Promise.resolve(news().some((t) => t.includes('is now done'))), 'the end');
+      expect(news()).toHaveLength(1);
     });
   },
 );
