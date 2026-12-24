@@ -25,6 +25,8 @@ pub(in crate::domains) const UNCHECKED: &str = "The two together were not verifi
 const CHECKING: &str = "Checked again together with what was merged in: this repository has no CI";
 /// Captain reads it too (`captain/service/recheck_news.rs`).
 pub(in crate::domains) const BROKEN: &str = "no longer passes with what was merged in";
+/// Follows [`BROKEN`] when the person merged the PR before that was known.
+pub(in crate::domains) const TOO_LATE: &str = ", and its PR is merged already";
 /// Several PRs merged in a row are one check.
 const QUIET_MS: i64 = 60_000;
 const TICK: Duration = Duration::from_secs(5);
@@ -184,7 +186,8 @@ impl ShipTrees {
         Ok(())
     }
 
-    /// Only work that had passed, whose PR somebody can still merge, and that no CI runs on.
+    /// Only work that had passed, whose PR can still be merged or was, and that no CI runs on. A PR
+    /// merged within the wait brought the two together to the default branch: nothing else tells.
     async fn wants_check(&self, task: &Task) -> Result<bool, CaptainError> {
         if !self.passed(&task.id)? || self.store.query(|c| checks_seen(c, &task.id))? {
             return Ok(false);
@@ -196,9 +199,22 @@ impl ShipTrees {
         if has_checks(repo) || has_checks(Path::new(&rec.path)) {
             return Ok(false);
         }
-        let branch = self.worktrees.branch_of(&task.id);
-        let pr = self.last_pr(repo, &branch).await?;
-        Ok(pr.is_some_and(|p| p.state == "OPEN"))
+        let state = self.pr_state(repo, &task.id).await?;
+        Ok(state.is_some_and(|s| s != "CLOSED"))
+    }
+
+    async fn pr_state(&self, repo: &Path, id: &str) -> Result<Option<String>, CaptainError> {
+        let branch = self.worktrees.branch_of(id);
+        Ok(self.last_pr(repo, &branch).await?.map(|p| p.state))
+    }
+
+    /// Whether the PR of `id` is merged. Not known: taken as open, the wait costs nothing.
+    async fn is_merged(&self, id: &str) -> bool {
+        let Ok(Some(rec)) = self.store.query(|c| c.worktree_for_task(id)) else {
+            return false;
+        };
+        let state = self.pr_state(Path::new(&rec.repo), id).await;
+        matches!(state, Ok(Some(s)) if s == "MERGED")
     }
 
     pub(super) async fn on_broke(&self, b: &Broke) -> Result<(), CaptainError> {
@@ -206,6 +222,8 @@ impl ShipTrees {
         if task.intent != TaskIntent::Done || task.archived_at.is_some() {
             return Ok(());
         }
+        let merged = self.is_merged(&task.id).await;
+        let late = if merged { TOO_LATE } else { "" };
         let past = self.store.query(|c| c.task_past(&task.id))?;
         let tries = past.iter().filter(|i| i.text.contains(BROKEN)).count();
         if tries < MAX_FIXES {
@@ -216,12 +234,18 @@ impl ShipTrees {
             };
             let id = &task.id;
             let log = format!(
-                "It {BROKEN}; sent back to its agent ({} of {MAX_FIXES})",
+                "It {BROKEN}{late}; sent back to its agent ({} of {MAX_FIXES})",
                 tries + 1
             );
             let note = format!(
-                "[captain] Task {id} \"{}\" was done and verified. Then Captain merged other work into its branch, without a conflict, and the two together fail:\n{}\n\nThe task is open again; mending this is your job. See what came in with `git log -m --first-parent`, keep what both sides meant, run the task's checks, commit, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
-                task.title, b.why
+                "[captain] Task {id} \"{}\" was done and verified. Then Captain merged other work into its branch, without a conflict, and the two together fail:\n{}\n\nThe task is open again; mending this is your job. See what came in with `git log -m --first-parent`, keep what both sides meant, run the task's checks, commit, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. {}\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
+                task.title,
+                b.why,
+                if merged {
+                    "Its PR is merged already, so the default branch fails the same way: Captain opens a new PR when you are done."
+                } else {
+                    "Captain updates the PR when it is done."
+                }
             );
             match back.send(&task, log, &note).await {
                 Ok(_) => return Ok(()),
@@ -233,7 +257,12 @@ impl ShipTrees {
         self.ask_offering(
             &task,
             &format!(
-                "Its PR {BROKEN}, so do not merge it yet. Reopen the task and say what to do.\n{}",
+                "Its PR {BROKEN}{}. Reopen the task and say what to do.\n{}",
+                if merged {
+                    ". It is merged already, so the default branch fails too"
+                } else {
+                    ", so do not merge it yet"
+                },
                 b.why
             ),
             &[],
