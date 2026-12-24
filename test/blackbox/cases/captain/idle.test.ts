@@ -81,6 +81,18 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     expect(inputs(w, 'Checkpoint time')).toBe(2);
   });
 
+  test('a conversation that begins as full as the last one is not replaced again', async () => {
+    const w = await world({
+      agents: { captain: 'captain-full' },
+      env: { CAPTAIN_CHECKPOINT_AT_CTX_PCT: '5', CAPTAIN_TEST_CAPTAIN_TICK_MS: '1000' },
+    });
+    const first = await w.capJson<{ runId: string }>`captain send ${'hello'}`;
+    const fresh = await idleCaptain(w, first.runId);
+    await new Promise((r) => setTimeout(r, 5_000));
+    expect(inputs(w, 'Checkpoint time')).toBe(1);
+    expect((await w.capJson<Status>`captain status`).run?.id).toBe(fresh.run?.id);
+  });
+
   test("Quoll's question goes to Needs you and expires unanswered", async () => {
     const w = await world({
       agents: { captain: 'captain-asks' },

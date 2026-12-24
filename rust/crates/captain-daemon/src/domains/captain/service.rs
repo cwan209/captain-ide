@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
@@ -60,6 +60,7 @@ use crate::config::DaemonConfig;
 use crate::domains::app_language::language_nudge;
 use crate::domains::runs::Runs;
 use crate::events::{Committed, PublishedEvent};
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -163,10 +164,13 @@ struct State {
     nudged: Option<String>,
     /// `(turn, note)`: what the daemon last added under a message of the person's. Taken back,
     /// the message takes the note with it, so the next one carries it again.
-    last_note: Option<(String, String)>,
+    last_note: Option<beside::LastNote>,
     beside: Option<beside::Beside>,
     /// Words of the person's that `deliver` sent, until their prompt comes back by the hook.
     delivered: Vec<String>,
+    /// The session that last began from a checkpoint (`None` while it is being started), and how
+    /// full it was then (`grown`).
+    afresh: Option<(Option<String>, Option<f64>)>,
     /// News that waits for the next message (`mention`).
     mentions: Vec<String>,
     /// `(run, note)` from the reply style check, for the person's next message (`style_note`).
@@ -251,6 +255,7 @@ impl Captain {
                 last_note: None,
                 beside: None,
                 delivered: Vec::new(),
+                afresh: None,
                 mentions: Vec::new(),
                 style_note: None,
             }),
@@ -263,8 +268,8 @@ impl Captain {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.st.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.st)
     }
 
     /// Start listening to agent events and committed events. Call once, before the socket serves.
@@ -523,6 +528,16 @@ impl Captain {
 
     /// Call with the serial lock held.
     async fn deliver(&self, p: Pending) -> Result<(String, String, SendOutcome), CaptainError> {
+        let before = self.last_noted();
+        let sent = self.deliver_now(p).await;
+        if sent.is_err() && self.last_noted() != before {
+            let note = self.lock().last_note.take();
+            self.mention_again(note.map(|n| n.mentions).unwrap_or_default());
+        }
+        sent
+    }
+
+    async fn deliver_now(&self, p: Pending) -> Result<(String, String, SendOutcome), CaptainError> {
         let mut live = self.live();
         // Held at Claude's trust dialog (the person must trust the workspace): try again now,
         // the person may have trusted it since. A queued run never starts by itself.
@@ -579,10 +594,11 @@ impl Captain {
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let style = self.take_style_note(p.origin, talk.as_ref().map(|r| r.id.as_str()));
         let mentions = self.take_mentions();
+        let mentioned = mentions.join("\n\n");
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
             digest.as_ref().map(|(_, note)| note.as_str()),
-            mentions.as_deref(),
+            (!mentions.is_empty()).then_some(mentioned.as_str()),
             style.as_deref(),
             if p.origin == Origin::User {
                 language_nudge(&p.text, self.reply_language())
@@ -602,7 +618,7 @@ impl Captain {
         if p.origin == Origin::User {
             self.sent_whole(&wire);
         }
-        self.lock().last_note = (!extra.is_empty()).then(|| (turn_id.clone(), extra));
+        self.noted(&turn_id, extra, mentions);
         if let Some(live) = live {
             self.record_logged(&live.id, &row);
             let outcome = self

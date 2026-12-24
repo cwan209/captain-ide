@@ -29,11 +29,12 @@ pub mod worker_handover;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use captain_core::{RunRole, RunState, TaskNode};
 use captain_protocol::CaptainError;
+use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
@@ -49,6 +50,7 @@ use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::lessons::giving;
 use crate::domains::runs::service::overtaken;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -150,8 +152,8 @@ impl Scheduler {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Schedule a pass after the settle delay; events inside it push it back.
@@ -201,18 +203,27 @@ impl Scheduler {
                 return;
             }
         };
+        self.pick_lessons(&picked).await;
         for task in picked {
-            // Before the look below, as it takes seconds.
-            let picked = giving::prepare(&self.rt, &self.store, &task.task.id, RunRole::Worker);
-            if let Err(err) = picked.await {
-                tracing::error!(error = %err, "scheduler could not pick a task's lessons");
-            }
             // Starts take their turn, seconds each. What the person cancelled, paused or archived
             // since the pick, the task or one above it, starts no more (exploratory D23).
             match self.still_startable(&task) {
                 Ok(true) => self.dispatch(&task).await,
                 Ok(false) => tracing::info!(task = task.task.id, "not started: no longer ready"),
                 Err(err) => tracing::error!(error = %err, "scheduler could not check a task"),
+            }
+        }
+    }
+
+    /// A model takes seconds for each, so all are asked about at once, and before the last look at
+    /// whether a task may still start.
+    async fn pick_lessons(&self, tasks: &[TaskNode]) {
+        let each = tasks
+            .iter()
+            .map(|t| giving::prepare(&self.rt, &self.store, &t.task.id, RunRole::Worker));
+        for done in join_all(each).await {
+            if let Err(err) = done {
+                tracing::error!(error = %err, "scheduler could not pick a task's lessons");
             }
         }
     }

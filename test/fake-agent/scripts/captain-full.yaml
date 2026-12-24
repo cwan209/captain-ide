@@ -1,0 +1,15 @@
+# Quoll whose every session is 10% full from its first turn on, and that checkpoints when told to.
+reply: 'Quoll: {input}'
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'Checkpoint time'
+                steps:
+                  - sh: capi captain checkpoint --note "nothing pending" --json
+                  - spend: 0.01
+                  - stop: 'Checkpoint written.'
+            default:
+              - spend: 0.01
+              - stop: 'Noted.'

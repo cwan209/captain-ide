@@ -20,7 +20,7 @@ pub use service::TrialPicks;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use captain_adapters::{AgentEvent, ErrorKind};
@@ -35,6 +35,7 @@ use crate::domains::report::Report;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::verify::verifier_model;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, RunChanged};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -154,8 +155,8 @@ impl Trials {
         let _ = self.report.set(report);
     }
 
-    pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     fn on_agent_event(self: &Arc<Self>, m: &AgentEventMsg) {

@@ -14,7 +14,7 @@
 //! manual mode every start is the person's.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_core::domains::asks::{DismissParams, RouteParams};
@@ -31,6 +31,7 @@ use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::text::clip;
 use crate::domains::verify::Verify;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -198,8 +199,8 @@ impl Watchdog {
         })
     }
 
-    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(super) fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     fn look(&self) -> Result<Vec<Still>, CaptainError> {
@@ -331,12 +332,14 @@ impl Watchdog {
     /// A task that was handed over and whose check is gone gets it once more, a pass after it was
     /// first seen that way: there is nothing for the person to decide.
     fn check_again(&self, found: &[Still]) {
-        let mut st = self.lock();
-        let waits = |id: &String| {
+        let mut again = std::mem::take(&mut self.lock().checked_again);
+        // Not under the lock (`store.rs` says why).
+        again.retain(|id| {
             let task = self.store.query(|c| c.task_get(id));
             task.is_ok_and(|t| t.task.task.intent == TaskIntent::Verify)
-        };
-        st.checked_again.retain(waits);
+        });
+        let mut st = self.lock();
+        st.checked_again = again;
         for s in found {
             let seen = st.seen.get(&s.task).is_some_and(|(at, _)| *at == s.moved);
             if s.why != Why::NotChecked || s.slow || !seen {

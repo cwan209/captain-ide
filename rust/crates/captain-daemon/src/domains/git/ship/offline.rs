@@ -5,7 +5,7 @@
 //! such as a refused push or a missing login, raises its card at once.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use captain_core::domains::asks::DismissParams;
@@ -15,6 +15,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::sent_by_hand::is_card;
 use super::unfinished::BROKE_OFF;
+use crate::own_lock::{self, OwnGuard};
 
 /// How long to wait before each new try. After the last one comes the card.
 pub(super) const PAUSES: [Duration; 7] = [
@@ -111,8 +112,8 @@ struct Wait {
 pub(super) struct Waits(Mutex<HashMap<String, Wait>>);
 
 impl Waits {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Wait>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, HashMap<String, Wait>> {
+        own_lock::lock(&self.0)
     }
 
     pub(super) fn begin(&self, task: &str) {

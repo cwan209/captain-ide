@@ -65,13 +65,15 @@ impl Verify {
             }
             let place = me.worktrees.place(&task_id).await?;
             me.merge_finished_kids(&task_id, &place).await;
+            // Before the look at the worktree: a worker that committed and ended its turn during that
+            // look would have ended it before the check, and its commit would be nobody's.
+            let seq = me.log_head();
             let before = me.worktrees.state_of(&place).await?;
             // The work was handed over anew while this one got ready: that check is the one to keep.
             let newer = |f: &Flight| f.since() > kept.since;
             if me.lock().in_flight.get(&task_id).is_some_and(newer) {
                 return Ok(Vec::new());
             }
-            let seq = me.log_head();
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
             me.saved.set(
                 &task_id,

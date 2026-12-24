@@ -20,7 +20,7 @@ mod tests;
 mod triggers_tests;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_core::domains::tasks::TaskTreeParams;
@@ -39,6 +39,7 @@ use super::is_live_node;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -126,8 +127,8 @@ impl Reshape {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// The reason a hint gives, and the task it is about; `None` when it is no reason.

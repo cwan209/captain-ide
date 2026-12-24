@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use base64::Engine;
@@ -18,6 +18,7 @@ use tokio::sync::{Semaphore, oneshot};
 use super::reaper::{Awake, ReaperLimits};
 use crate::domains::git::worktrees::Worktrees;
 use crate::domains::verify::in_flight::InFlightFile;
+use crate::own_lock::lock;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -405,10 +406,6 @@ impl SupervisorHooks for Hooks {
             });
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn conflict(msg: impl Into<String>) -> CaptainError {

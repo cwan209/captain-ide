@@ -17,6 +17,7 @@ pub mod events;
 pub mod files;
 pub mod mcp;
 mod open_files;
+pub mod own_lock;
 pub mod permissions;
 pub mod run_control;
 pub mod runtime;

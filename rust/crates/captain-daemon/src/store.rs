@@ -6,6 +6,10 @@
 //!
 //! Bus listeners for [`Committed`] run while the lock is held: a listener must never call back into
 //! the store; it collects what it needs from the events and hands the work to a task.
+//!
+//! Listeners, and reads such as the watchdog's, take a domain's own lock while they hold this one.
+//! So nobody may call the store while holding a domain's lock: the two then wait for each other, and
+//! the daemon answers nothing until it is killed (`own_lock.rs`).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -15,6 +19,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 
 use crate::domain::Call;
 use crate::events::{Committed, EventLog, PAGE, PublishedEvent};
+use crate::own_lock;
 use crate::permissions::{ScopeLookup, TaskRef};
 use crate::run_control::stopping;
 use crate::runtime::Runtime;
@@ -58,6 +63,7 @@ impl Store {
     }
 
     fn lock(&self) -> MutexGuard<'_, Option<Core>> {
+        own_lock::check_not_held();
         // A panic inside a core call left no half-written transaction (SQLite rolled it back).
         self.core.lock().unwrap_or_else(PoisonError::into_inner)
     }

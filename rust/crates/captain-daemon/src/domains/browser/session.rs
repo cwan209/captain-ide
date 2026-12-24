@@ -18,7 +18,7 @@ use events::event_loop;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use captain_protocol::{CaptainError, ErrorCode};
@@ -30,6 +30,7 @@ use super::cdp::Cdp;
 use super::chrome::{self, Chrome};
 use super::guards;
 use super::snapshot;
+use crate::own_lock::{self, OwnGuard};
 
 const CONSOLE_KEEP: usize = 500;
 /// How long a navigation may take before the call answers anyway (the page may still load).
@@ -262,8 +263,8 @@ impl Session {
         Ok(me)
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     #[must_use]

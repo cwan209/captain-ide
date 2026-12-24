@@ -12,7 +12,7 @@
 //! went away by themselves (real Claude, 12/23). The leader knows which it was.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use captain_adapters::{AgentEvent, Origin, QUESTIONS_NOT_ASKED};
 use captain_core::{
@@ -27,6 +27,7 @@ use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::plans::planner;
 use crate::domains::text::clip;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -60,8 +61,8 @@ impl LeaderQuestions {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Bus listener, under the store lock: returns the asks the person closed without an answer.
