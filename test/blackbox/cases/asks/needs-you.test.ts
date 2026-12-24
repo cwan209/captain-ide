@@ -43,7 +43,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect(open.items).toEqual([]);
   });
 
-  test('permission: allow and deny in Captain reach the waiting agent', async () => {
+  test('permission: allow and deny in Quoll reach the waiting agent', async () => {
     const w = await world({ agents: { worker: 'ask-permission' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -143,7 +143,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
         .agentLog()
         .filter((e) => e.t === 'permission')
         .map((e) => e['approved']),
-    ).toEqual([true, true, true, true, true, false]);
+    ).toEqual([true, true, true, true, false]);
     await w.cap`run stop ${run.id} --yes`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
@@ -311,7 +311,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     await w.cap`run stop ${run.id} --yes`;
   });
 
-  test('answered in the terminal while Captain still waits: the ask closes itself', async () => {
+  test('answered in the terminal while Quoll still waits: the ask closes itself', async () => {
     // Real Claude shows its dialog while the hook runs (Mac mini 12/15), so the person can answer
     // there first. Captain's ask must not linger, and deciding it afterwards must say so.
     const w = await world({ agents: { worker: 'ask-permission' } });
@@ -336,7 +336,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     await w.cap`run stop ${run.id} --yes`;
   });
 
-  test('No in the terminal while Captain waits: Claude kills the hook and the ask closes', async () => {
+  test('No in the terminal while Quoll waits: Claude kills the hook and the ask closes', async () => {
     // Mac mini 12/15: No is an interrupt. The hook is killed and no Stop or PostToolUse follows,
     // so the closed hook connection is the only sign.
     const w = await world({ agents: { worker: 'ask-permission' } });

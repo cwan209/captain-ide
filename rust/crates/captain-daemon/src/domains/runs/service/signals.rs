@@ -46,7 +46,7 @@ impl Runs {
                 AgentEvent::UserInput { text, origin, .. } => {
                     *origin = st.written.who(run_id, text);
                     if origin.is_none() {
-                        tracing::warn!(run_id, "Captain got a prompt that nobody here wrote");
+                        tracing::warn!(run_id, "Quoll got a prompt that nobody here wrote");
                     }
                 }
                 AgentEvent::TurnEnded { .. } | AgentEvent::Interrupted => {
@@ -111,6 +111,9 @@ impl Runs {
         if child && name != "PermissionRequest" {
             return Vec::new();
         }
+        if let Some(step) = adapter.tool_step(raw) {
+            self.note_step(&run, step);
+        }
         let mut events = adapter.translate(raw, &ctx);
         if run.role == RunRole::Captain {
             self.name_writers(&run.id, &mut events);
@@ -141,6 +144,7 @@ impl Runs {
             } = event
             {
                 self.note_turn_end(&id, *background_work, &at);
+                self.no_activity(&id);
                 if run.resumed_from.is_some() {
                     self.close_resume_notes(&run, "the resumed run carried on");
                 }
@@ -330,7 +334,7 @@ impl Runs {
                 run,
                 NeedsUser::WorkspaceTrust,
                 format!(
-                    "Claude is showing its workspace trust dialog in {cwd}. Captain does not answer it; take over the terminal and choose, or stop the run."
+                    "Claude is showing its workspace trust dialog in {cwd}. Quoll does not answer it; take over the terminal and choose, or stop the run."
                 ),
                 None,
             );

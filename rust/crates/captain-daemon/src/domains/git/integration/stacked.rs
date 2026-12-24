@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{Task, TaskIntent, TaskTreeParams};
+use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::Integration;
@@ -222,16 +222,9 @@ impl Integration {
         repo: &Path,
         lower: &Task,
     ) -> Result<Vec<(Task, Vec<Task>)>, CaptainError> {
-        let tree = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                root_id: lower.parent_id.clone(),
-                depth: Some(1),
-                ..TaskTreeParams::default()
-            })
-        })?;
         let mut left = Vec::new();
-        for t in tree.nodes.into_iter().map(|n| n.task) {
-            if t.parent_id == lower.parent_id && t.id != lower.id && t.archived_at.is_none() {
+        for t in self.worktrees.other_units(lower)? {
+            if t.archived_at.is_none() {
                 let on = self.worktrees.stacked_on(repo, &t).await?;
                 left.push((t, on));
             }

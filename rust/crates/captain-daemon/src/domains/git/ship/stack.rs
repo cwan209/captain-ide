@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::domains::worktrees::WorktreeRecord;
-use captain_core::{
-    AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent, TaskTreeParams,
-};
+use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
@@ -49,15 +47,8 @@ impl ShipTrees {
         self.went_first(&lower.id)?;
         let repo_p = Path::new(&rec.repo);
         self.catch_up(lower, repo_p).await?;
-        let siblings = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                root_id: lower.parent_id.clone(),
-                depth: Some(1),
-                ..TaskTreeParams::default()
-            })
-        })?;
-        for upper in siblings.nodes.into_iter().map(|n| n.task) {
-            if upper.parent_id != lower.parent_id || upper.intent != TaskIntent::Done {
+        for upper in self.worktrees.other_units(lower)? {
+            if upper.intent != TaskIntent::Done {
                 continue;
             }
             let on = self.worktrees.stacked_on(repo_p, &upper).await?;
@@ -132,7 +123,7 @@ impl ShipTrees {
             route_to: Some(asks.route_for(&upper.id)?),
             task_id: Some(upper.id.clone()),
             body: format!(
-                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Captain updates the PR when it passes again.",
+                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Quoll updates the PR when it passes again.",
                 lower.title, upper.title
             ),
             run_id: None,
@@ -174,7 +165,7 @@ impl ShipTrees {
         let id = &now.id;
         let remote = self.worktrees.remote_name(repo_p).await;
         let note = format!(
-            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            "[capi] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
             short_id(id),
             now.title,
             lower.title
