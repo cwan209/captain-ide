@@ -410,9 +410,14 @@ impl ShipTrees {
         // The `gh` of a daemon that was killed runs on, and can open the PR between the look above
         // and here; one that timed out may have opened it too.
         if created.is_err()
-            && let Ok(Some(url)) = self.pr_of(repo_p, branch, "open").await
+            && let Ok(Some(pr)) = self.last_pr(repo_p, branch).await
+            && pr.state == "OPEN"
         {
-            created = Ok(url);
+            // From before the PR below was merged, it can still go against that one's branch.
+            if self.base_is_gone(repo_p, &pr.base_ref_name, base).await? {
+                self.point_at(task, repo_p, base, &pr.url).await?;
+            }
+            created = Ok(pr.url);
         }
         let url = match created {
             Ok(url) => url,
