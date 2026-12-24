@@ -55,17 +55,29 @@ fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
             ..Run::default()
         },
     );
+    let mut busy = data.clone();
     let app = support::open(cx, data);
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("captain-title").label(),
-            Some("Captain ○ 空闲 opus · 上下文 12%")
+            Some("Captain opus · 上下文 12%"),
+            "idle says nothing"
         );
         // Captain is in the middle; the cards are in the column to its right.
         let captain = w.find("captain-input").bounds();
         let tasks = w.find("tray").bounds();
         assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
         assert!(captain.size.width > tasks.size.width);
+    });
+    if let Some(c) = busy.captain.as_mut() {
+        c.pending_turns = 1;
+    }
+    app.set_data(cx, busy);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("captain-title").label(),
+            Some("Captain ◐ 在忙 opus · 上下文 12%")
+        );
     });
 }
 

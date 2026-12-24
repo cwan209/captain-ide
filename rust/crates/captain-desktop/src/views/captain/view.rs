@@ -518,12 +518,13 @@ impl CaptainPanel {
     }
 }
 
-/// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.
+/// `Captain ◐ 在忙`, only `Captain` while it has nothing to do; held at Claude's trust check it
+/// says what it waits for instead.
 fn heading(state: State, held: bool) -> String {
     let state = match state {
         _ if held => t!("⚠ 等你信任工作区", "⚠ Needs workspace trust"),
         State::Busy => t!("◐ 在忙", "◐ Busy"),
-        State::Idle => t!("○ 空闲", "○ Idle"),
+        State::Idle => return "Captain".to_owned(),
         State::Off => t!("· 未启动", "· Not started"),
     };
     format!("Captain {state}")
