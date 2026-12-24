@@ -1,4 +1,5 @@
-//! One git worktree per task (issue #58, §19.3): `<worktreesDir>/<task>` on branch `captain/<task>`.
+//! One git worktree per task (issue #58, §19.3): `<worktreesDir>/<task>` on a branch named after it
+//! (`naming.rs`).
 //! A top-level task's branch is cut from the default branch and is its tree's integration branch; a
 //! subtask's is cut from its parent's, after every finished sibling has been merged into it, so a
 //! task that waits on another starts with that work (Mac mini 12/16: without it, workers
@@ -497,7 +498,6 @@ impl Worktrees {
     async fn do_ensure(&self, task_id: &str) -> Result<EnsuredWorktree, CaptainError> {
         let rec = self.record_of(task_id)?;
         let path = self.path_for(task_id);
-        let branch = self.branch_of(task_id);
         if let Some(r) = &rec
             && r.removed_at.is_none()
             && !self.unfinished(Path::new(&r.path))
@@ -517,6 +517,7 @@ impl Worktrees {
         };
         let repo_p = Path::new(&repo);
         let path_p = Path::new(&path);
+        let branch = self.branch_for(task_id, repo_p).await?;
         moved::check(rec.as_ref(), path_p)?;
         self.make_room(repo_p, path_p).await?;
         let base_sha = if self.branch_exists(repo_p, &branch).await {

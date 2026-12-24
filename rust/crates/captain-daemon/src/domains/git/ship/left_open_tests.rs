@@ -64,7 +64,7 @@ async fn alone_they_get_one_card_until_there_is_something_to_offer() {
     s.ship.ship(&top.id).await.unwrap();
     let cards = s.open_cards();
     assert_eq!(cards.len(), 1, "{cards:?}");
-    assert!(cards[0].body.contains(&half.id) && !super::is_card(&cards[0]));
+    assert!(cards[0].body.contains(&s.wt.branch_of(&half.id)) && !super::is_card(&cards[0]));
 }
 
 #[tokio::test]
