@@ -28,6 +28,7 @@ mod shell_own;
 mod shell_read;
 mod shell_words;
 pub mod tool_summary;
+mod tool_talk;
 pub mod translate;
 pub mod unchecked;
 
@@ -199,6 +200,10 @@ impl Adapter for ClaudeCode {
 
     fn tool_step(&self, raw: &RawSignal) -> Option<crate::types::ToolStep> {
         activity::tool_step(raw)
+    }
+
+    fn tool_talk(&self, raw: &RawSignal) -> Vec<crate::types::ToolTalk> {
+        tool_talk::tool_talk(raw)
     }
 
     fn check_call(&self, raw: &RawSignal) -> Option<crate::types::CheckCall> {

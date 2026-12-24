@@ -152,6 +152,7 @@ impl Verify {
                     retried: true,
                     pauses: 0,
                     died: Died::No,
+                    stood_still: None,
                     started: Instant::now(),
                     seq: i64::MAX,
                     since,

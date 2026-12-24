@@ -123,6 +123,12 @@ impl Verify {
         self.lock().in_flight.contains_key(task_id)
     }
 
+    /// As a fault would: nothing hears of it.
+    #[cfg(test)]
+    pub(crate) fn lose(&self, task_id: &str) {
+        self.lock().in_flight.remove(task_id);
+    }
+
     fn open_not_checked(&self, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
         let mut open = self.store.query(|c| {
             c.ask_all(&AskListParams {

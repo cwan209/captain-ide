@@ -31,7 +31,7 @@ fn moved_since(c: &Core, task_id: &str, since: i64) -> Result<bool, CaptainError
 }
 
 impl Flight {
-    const fn since(&self) -> i64 {
+    pub(super) const fn since(&self) -> i64 {
         match self {
             Self::Commands(since) => *since,
             Self::Panel(p) => p.since,
