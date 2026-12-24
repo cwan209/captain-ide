@@ -42,6 +42,7 @@ use captain_adapters::Origin;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
@@ -84,6 +85,8 @@ pub struct PlanReviews {
     sent_back: Mutex<HashMap<String, u32>>,
     /// Times each tree's leader was told what its plan lacks.
     told_gaps: Mutex<HashMap<String, gaps::Told>>,
+    /// Answers whose planner may not have them yet: the person's words, on no other card.
+    untold: InFlightFile<()>,
 }
 
 /// What a committed batch asks of the reviews, picked under the store lock.
@@ -100,10 +103,13 @@ struct Work {
 impl PlanReviews {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, comments: Arc<CommentRouting>) -> Arc<Self> {
+        let untold = InFlightFile::named(&rt.config.home, "sent-back-untold.json");
+        untold.load();
         Arc::new(Self {
             rt,
             store,
             comments,
+            untold,
             subs: Mutex::new(Vec::new()),
             reminded: Mutex::new(HashMap::new()),
             sent_back: Mutex::new(HashMap::new()),
@@ -458,11 +464,7 @@ impl PlanReviews {
         for id in &w.approved {
             self.forget_gaps(id);
         }
-        for id in &w.answered {
-            if let Err(err) = self.forward_sent_back(id).await {
-                tracing::warn!(error = %err, "could not forward a sent-back plan");
-            }
-        }
+        self.forward_all(&w.answered).await;
         if w.task_changed
             && let Err(err) = self.close_stale().await
         {
@@ -538,6 +540,7 @@ impl Domain for PlanReviews {
         let me = Arc::clone(&self);
         let on_commit = self.rt.bus.on(move |b: &Committed| {
             let w = Self::pick(b);
+            me.keep_untold(&w.answered);
             if w.task_changed || !w.answered.is_empty() || !w.approved.is_empty() {
                 tokio::spawn(Arc::clone(&me).on_batch(w));
             }
@@ -578,6 +581,7 @@ impl Domain for PlanReviews {
             if let Err(err) = self.close_stale().await {
                 tracing::warn!(error = %err, "could not close plan reviews");
             }
+            self.forward_untold();
             Ok(())
         })
     }

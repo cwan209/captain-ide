@@ -36,7 +36,6 @@ impl Captain {
             && let Some(me) = self.me.upgrade()
         {
             let (id, by) = (e.entity_id.clone(), actor.to_owned());
-            self.untold.set(&id, by.clone());
             // Takes the serial lock: never inside this listener, which delivers Captain's input.
             tokio::spawn(async move { me.on_ask_answered(&id, &by).await });
         }

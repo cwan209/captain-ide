@@ -295,7 +295,11 @@ impl Captain {
         let a = self.rt.bus.on(move |m: &AgentEventMsg| {
             let _ = agent_tx.send(Inbound::Agent(m.clone()));
         });
+        let me = Arc::downgrade(self);
         let c = self.rt.bus.on(move |m: &Committed| {
+            if let Some(me) = me.upgrade() {
+                me.keep_untold(m);
+            }
             let _ = tx.send(Inbound::Core(Arc::clone(&m.0)));
         });
         {
