@@ -1,0 +1,10 @@
+# Its tests fail, the person cuts the turn off and writes something: a new turn, with no tool yet.
+- sh: |
+    say() { printf '%s' "$2" | capi hook "$1"; }
+    say PostToolUseFailure '{"tool_name":"Bash","tool_input":{"command":"cargo test"},"session_id":"x"}'
+    while [ ! -f go-interrupt ]; do sleep 0.1; done
+    say Interrupt '{"session_id":"x"}'
+    while [ ! -f go-prompt ]; do sleep 0.1; done
+    say UserPromptSubmit '{"prompt":"leave the tests","session_id":"x"}'
+    while [ ! -f go-end ]; do sleep 0.1; done
+- stop: 'Done.'

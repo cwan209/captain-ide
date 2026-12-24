@@ -12,6 +12,7 @@ pub mod facts;
 pub mod fetch;
 pub mod fold;
 pub mod labels;
+pub mod marks;
 pub mod model;
 pub mod parts;
 pub mod pieces;
@@ -40,6 +41,10 @@ mod document_tests;
 pub use document::Document;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod flow;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod marked;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod marked_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

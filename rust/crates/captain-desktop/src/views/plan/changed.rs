@@ -8,13 +8,12 @@ use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use super::data::{Dep, PlanData, PlanNode};
+use super::marks::{Block, blocks};
 use super::parts::Decision;
 use super::plain;
 use crate::store::model::Hands;
 use crate::{t, tf};
 
-/// Lines shown of what went from one text, and of what came; the rest are counted.
-const SHOWN: usize = 6;
 /// Texts longer than this are not compared line by line: all of the old one went.
 const COMPARED: usize = 2_000;
 
@@ -41,6 +40,8 @@ pub enum Kind {
 pub struct Change {
     pub kind: Kind,
     pub what: String,
+    /// The task that is new or says something else; `None` for one that is gone.
+    pub task: Option<String>,
     pub lines: Vec<(Mark, String)>,
 }
 
@@ -50,6 +51,8 @@ pub struct Read {
     /// The review it was read for. A plan handed in again is a new one, read from the start.
     ask: String,
     prose: String,
+    /// The places of that text, to mark those that change.
+    pub blocks: Vec<Block>,
     pub(super) decisions: Vec<Decision>,
     pub(super) nodes: Vec<PlanNode>,
     deps: Vec<Dep>,
@@ -66,6 +69,7 @@ impl Read {
         Some(Self {
             ask: ask.id.clone(),
             prose: d.doc.as_ref().map_or("", |p| p.prose()).to_owned(),
+            blocks: blocks(d),
             decisions: d.decisions().to_vec(),
             nodes: d.live().cloned().collect(),
             deps: d.deps.clone(),
@@ -126,6 +130,7 @@ impl Read {
             out.push(Change {
                 kind: Kind::Text,
                 what: t!("计划正文", "The plan's text").into(),
+                task: None,
                 lines: diff(&self.prose, prose, true),
             });
         }
@@ -137,6 +142,7 @@ impl Read {
                 None => out.push(Change {
                     kind: Kind::Added,
                     what: tf!("加了「{}」", "Added “{}”", n.title),
+                    task: Some(n.id.clone()),
                     lines: [&n.brief, &n.acceptance]
                         .into_iter()
                         .flat_map(|x| diff("", x, false))
@@ -150,6 +156,7 @@ impl Read {
                 out.push(Change {
                     kind: Kind::Removed,
                     what: tf!("去掉了「{}」", "Removed “{}”", o.title),
+                    task: None,
                     lines: Vec::new(),
                 });
             }
@@ -185,6 +192,7 @@ impl Read {
         (!lines.is_empty()).then(|| Change {
             kind: Kind::Order,
             what: t!("先后顺序", "The order").into(),
+            task: None,
             lines,
         })
     }
@@ -241,18 +249,20 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
     (!lines.is_empty()).then(|| Change {
         kind: if moved { Kind::Moved } else { Kind::Edited },
         what: tf!("「{}」", "“{}”", o.title),
+        task: Some(n.id.clone()),
         lines,
     })
 }
 
 /// The lines that went and came, in the order they stand, as plain words (`plain.rs`).
-fn diff(was: &str, now: &str, prose: bool) -> Vec<(Mark, String)> {
+#[must_use]
+pub fn diff(was: &str, now: &str, prose: bool) -> Vec<(Mark, String)> {
     let (old, new) = (plain::lines(was, prose), plain::lines(now, prose));
     let mut out = Vec::new();
     if old.len().max(new.len()) > COMPARED {
         out.extend(old.into_iter().map(|(_, l)| (Mark::Removed, l)));
         out.extend(new.into_iter().map(|(_, l)| (Mark::Added, l)));
-        return cut(out);
+        return out;
     }
     // `common[row][col]`: how many lines `old[row..]` and `new[col..]` share, in order.
     let mut common = vec![vec![0_u32; new.len() + 1]; old.len() + 1];
@@ -277,7 +287,7 @@ fn diff(was: &str, now: &str, prose: bool) -> Vec<(Mark, String)> {
     let (mut row, mut col) = (0, 0);
     loop {
         match (old.get(row), new.get(col)) {
-            (None, None) => return cut(out),
+            (None, None) => return out,
             (Some(was), Some(now)) if was == now => (row, col) = (row + 1, col + 1),
             (Some(was), now)
                 if now.is_none() || at(&common, row + 1, col) >= at(&common, row, col + 1) =>
@@ -292,39 +302,6 @@ fn diff(was: &str, now: &str, prose: bool) -> Vec<(Mark, String)> {
             (Some(_), None) => row += 1,
         }
     }
-}
-
-/// Some of the lines that went and some of those that came: of a text written anew only what was
-/// gone showed.
-fn cut(lines: Vec<(Mark, String)>) -> Vec<(Mark, String)> {
-    let all = lines.len();
-    if all <= 2 * SHOWN {
-        return lines;
-    }
-    let (mut gone, mut came) = (0, 0);
-    let mut out: Vec<(Mark, String)> = lines
-        .into_iter()
-        .filter(|(m, _)| {
-            let n = if *m == Mark::Removed {
-                &mut gone
-            } else {
-                &mut came
-            };
-            *n += 1;
-            *n <= SHOWN
-        })
-        .collect();
-    let more = all - out.len();
-    if more > 0 {
-        out.push((
-            Mark::Note,
-            tf!(
-                "还有 {more} 行，在计划里看",
-                "{more} more lines, in the plan"
-            ),
-        ));
-    }
-    out
 }
 
 /// `plan.approve`'s `seen`: the part of `d` under `root`, as the page shows it.

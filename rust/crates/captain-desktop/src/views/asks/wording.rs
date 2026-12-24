@@ -149,7 +149,7 @@ pub fn person_text(a: &Ask) -> Option<String> {
             "⚠ Runs without the task's limits: {rest}"
         ));
     }
-    None
+    b.strip_prefix(super::card::STOPPED).map(str::to_owned)
 }
 
 /// How the daemon ends the note of a plan that lacks its introduction (`plans/reviews/gaps.rs`).

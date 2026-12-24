@@ -24,6 +24,7 @@ use serde_json::Value;
 pub mod answers;
 mod brief;
 mod changed;
+mod checks;
 mod commands;
 mod died;
 pub(crate) mod findings;
@@ -37,6 +38,7 @@ mod not_checked;
 mod off_branch;
 mod panel;
 mod person;
+mod progress;
 mod proven;
 mod record;
 mod recovery;
@@ -66,6 +68,7 @@ use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use checks::Checks;
 use died::{Died, Kept};
 use proven::Proven;
 
@@ -172,6 +175,8 @@ struct Panel {
     /// Tries after a pause so far (died.rs).
     pauses: usize,
     died: Died,
+    /// One got nowhere and was stopped (progress.rs), with its last command.
+    stood_still: Option<String>,
     /// When the check began: a person's words to the worker shortly before it (#392) mean the
     /// worker may still be acting on them.
     started: Instant,
@@ -210,6 +215,8 @@ struct State {
     in_flight: HashMap<String, Flight>,
     /// When the person last spoke to each task's worker (#392).
     spoke: HashMap<String, rework::Spoke>,
+    /// What each verifier does, by its run.
+    doing: HashMap<String, progress::Doing>,
     subs: Vec<Subscription>,
 }
 
@@ -246,6 +253,7 @@ pub struct Verify {
     state: Mutex<State>,
     trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
+    checks: Checks,
     /// What the daemon saw pass, for the verifier's brief.
     proven: Arc<Proven>,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
@@ -285,6 +293,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
+            checks: Checks::default(),
             proven,
             after_turn_of,
             acting: tokio::sync::RwLock::default(),
@@ -325,10 +334,8 @@ impl Verify {
         {
             let mut st = self.lock();
             if st.in_flight.contains_key(&task.id) {
-                return Err(CaptainError::new(
-                    ErrorCode::Conflict,
-                    format!("task {} is already being verified", task.id),
-                ));
+                drop(st);
+                return Err(self.already_checking(&task.id));
             }
             st.in_flight
                 .insert(task.id.clone(), Flight::Commands(since));
@@ -397,8 +404,9 @@ impl Verify {
         // alone. So it does where a light task changed no file.
         let untouched = self.light_and_untouched(task, own.as_ref(), &place).await?;
         let commands = self.checks_for(repo.as_deref().filter(|_| !untouched))?;
+        let live = self.checks.begin(&task.id, &commands, &self.rt.clock);
         let results = self
-            .run_commands(&task.id, Path::new(place.path()), &commands)
+            .run_commands(&task.id, Path::new(place.path()), &live)
             .await?;
         // Dropped while the commands ran: the task's status changed.
         self.drop_withdrawn(&task.id)?;
@@ -456,6 +464,7 @@ impl Verify {
         let runs = self
             .start_panel(&task.id, models, brief, Kept::first(since, worded), judge)
             .await?;
+        live.keep(&self.rt.config.runs_dir, &runs);
         Ok(VerifyOut {
             verdict: None,
             verifier_run_id: runs.first().cloned(),
@@ -675,7 +684,11 @@ impl Verify {
                 "verifier ended without a verdict; starting it again"
             );
             let kept = flight.again();
-            self.start_panel(task_id, flight.models, flight.brief, kept, None)
+            let brief = match &flight.stood_still {
+                Some(last) => progress::told_next(&flight.brief, last),
+                None => flight.brief,
+            };
+            self.start_panel(task_id, flight.models, brief, kept, None)
                 .await?;
             return Ok(());
         }
@@ -699,6 +712,7 @@ impl Domain for Verify {
                     .await
             }
         })?;
+        self.register_checks(reg)?;
         let me = Arc::clone(&self);
         reg.sync("verdict.record", move |p: RecordParams, call: &Call| {
             let run = call.caller.run.as_ref().ok_or_else(|| {
@@ -732,10 +746,11 @@ impl Domain for Verify {
             .rt
             .bus
             .on(move |MergedIn(task): &MergedIn| me.drop_merged(task));
+        let on_tool = self.watch_progress();
         let on_check = self.proven.listen(&self.rt.bus);
         self.lock()
             .subs
-            .extend([on_commit, on_run, on_late, on_merge, on_check]);
+            .extend([on_commit, on_run, on_late, on_merge, on_check, on_tool]);
         Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);

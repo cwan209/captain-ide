@@ -96,6 +96,8 @@ impl Dirty {
                 self.tree = true;
                 self.trials |= kind.starts_with("trial.");
             }
+            // An agent goes on to something else many times an hour; its task stays as it was.
+            "run" if kind == "run.activity_changed" => self.runs = true,
             // A run's state shows in its node's display state; Captain's run in its status, and an
             // eval variant's spend in Captain's title.
             "run" => {
@@ -445,6 +447,10 @@ mod tests {
         let mut d = Dirty::default();
         d.note(&json!({"entity": "task", "type": "trial.done"}), &mut data);
         assert!(d.tree && d.trials);
+        let mut d = Dirty::default();
+        let ev = json!({"entity": "run", "type": "run.activity_changed", "entityId": "r1"});
+        d.note(&ev, &mut data);
+        assert!(d.runs && !d.tree && !d.captain);
         let mut w = Dirty::default();
         w.note(&json!({"entity": "wiki"}), &mut data);
         assert_eq!(

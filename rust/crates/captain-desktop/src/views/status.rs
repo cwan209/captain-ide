@@ -127,7 +127,7 @@ impl Status {
             // A worker idles once its turn ends, which mostly waits on the tree, not on the
             // person (only an ask does): "等输入" read as "type something".
             Self::Idle => t!("没人在做", "Not running"),
-            Self::Verifying => t!("验收中", "Checking"),
+            Self::Verifying => t!("验收中", "Verifying"),
             Self::PlanCheck => t!("检查计划", "Checking plan"),
             Self::Planning => t!("写计划", "Planning"),
             Self::Failed => t!("失败", "Failed"),

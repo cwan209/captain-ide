@@ -20,6 +20,8 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::{Data, Node, usd};
 use crate::t;
+use crate::ui::activity::Activity;
+use crate::ui::activity_mark::ActivityMark;
 use crate::ui::menu::MenuExt;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, progress};
@@ -41,6 +43,9 @@ const LEAST_TITLE: f32 = 72.;
 const SIDE: f32 = 10.;
 const GAP: f32 = 9.;
 const MARK: f32 = 14.;
+/// The box of a main task's mark, beside both its lines, and the marks in it that keep still.
+const MAIN_MARK: f32 = 22.;
+const STILL: f32 = 18.;
 const TRIANGLE: f32 = 18.;
 const BAR: f32 = 4.;
 /// A subtask's row, and what a main task's has around its title: over it, under it, and over and
@@ -242,7 +247,7 @@ impl Sidebar {
     }
 
     fn height(&self, d: &Data, r: &Row, below: &Rollup, width: f32, window: &Window) -> f32 {
-        let words = self.under(d, r.node, r.depth, below.status(d, r.node));
+        let words = self.under(d, r.node, r.depth, below);
         if r.depth > 0 {
             return SUBTASK + words.map_or(0., |_| UNDER);
         }
@@ -259,14 +264,16 @@ impl Sidebar {
 
     /// The words under a main task's title; none under a finished one that has been seen. A subtask
     /// has its word at the right, too narrow for the name of what it waits for.
-    fn under(&self, d: &Data, n: &Node, depth: usize, status: Status) -> Option<String> {
+    fn under(&self, d: &Data, n: &Node, depth: usize, below: &Rollup) -> Option<String> {
         if depth > 0 {
-            return (status == Status::Blocked).then(|| held_by(d, n)).flatten();
+            let waits = below.status(d, n) == Status::Blocked;
+            return waits.then(|| held_by(d, n)).flatten();
         }
         if self.unseen.is_new(&n.id) {
             return Some(t!("刚完成", "Just done").to_owned());
         }
-        standing(d, n, status, done_of(d, n))
+        let status = below.status(d, n);
+        standing(d, n, status, below.doing(n, status), done_of(d, n))
     }
 
     /// What stands at the right end of a row: a subtask's state in a word, and under the pointer
@@ -316,7 +323,7 @@ impl Sidebar {
         let main = row.depth == 0;
         let open_id = id.clone();
         let (word, cost) = self.right(n, row, status, width, window);
-        let under = self.under(d, n, row.depth, status);
+        let under = self.under(d, n, row.depth, below);
         let word = word.filter(|_| under.is_none());
         let words = under.as_ref().map_or(0., |_| UNDER);
         let title = row.place.height - words - bar(row.has_children) - 2. * MAIN_PAD;
@@ -324,12 +331,14 @@ impl Sidebar {
         let head = h_flex()
             .items_start()
             .gap(sized(GAP))
-            .child(
-                div().mt(sized((LINE - MARK) / 2.)).child(
-                    StatusMark::new(SharedString::from(format!("mark-{id}")), status)
-                        .size(px(MARK * scale)),
-                ),
-            )
+            .child(mark(
+                &id,
+                status,
+                below.doing(n, status).filter(|_| main),
+                title + words,
+                main,
+                scale,
+            ))
             .child(self.title(n, two))
             .children(word.map(|w| small(format!("task-state-{id}"), w.into(), tone(status), cx)))
             .children(cost.map(|c| small(format!("task-cost-{id}"), c.into(), Tone::Muted, cx)))
@@ -373,7 +382,7 @@ impl Sidebar {
                 small(format!("task-standing-{id}"), text.into(), tone, cx)
                     .h(sized(UNDER))
                     .line_height(sized(UNDER))
-                    .pl(sized(MARK + GAP))
+                    .pl(sized(if main { MAIN_MARK } else { MARK } + GAP))
                     .truncate()
             }))
             .when(main && row.has_children, |l| {
@@ -381,7 +390,7 @@ impl Sidebar {
                 l.child(
                     div()
                         .pt(sized(BAR_PAD))
-                        .pl(sized(MARK + GAP))
+                        .pl(sized(MAIN_MARK + GAP))
                         .child(progress::segments(bar, steps(d, &id), px(BAR * scale))),
                 )
             });
@@ -515,6 +524,47 @@ fn small(
         .child(text)
 }
 
+/// A row's mark. A main task's stands in the middle of its first two lines, `text` high in all.
+fn mark(
+    id: &str,
+    status: Status,
+    doing: Option<Activity>,
+    text: f32,
+    main: bool,
+    scale: f32,
+) -> impl IntoElement + use<> {
+    let (wide, high, still) = if main {
+        (MAIN_MARK, text.min(LINE + UNDER), STILL)
+    } else {
+        (MARK, LINE, MARK)
+    };
+    let at = SharedString::from(format!("mark-{id}"));
+    let mark = h_flex()
+        .absolute()
+        .top_0()
+        .left_0()
+        .justify_center()
+        .w(sized(wide))
+        .h(sized(high))
+        .child(match doing {
+            Some(a) => div()
+                .id(SharedString::from(format!("doing-{id}")))
+                .test_support()
+                .child(ActivityMark::new(a, px(wide * scale)))
+                .into_any_element(),
+            None => StatusMark::new(at, status)
+                .size(px(still * scale))
+                .into_any_element(),
+        });
+    // It reaches past the title's line without making that any taller.
+    div()
+        .relative()
+        .flex_none()
+        .w(sized(wide))
+        .h(sized(LINE))
+        .child(mark)
+}
+
 /// What the bar of a main task with subtasks adds to its row.
 fn bar(has_children: bool) -> f32 {
     if has_children { BAR_PAD + BAR } else { 0. }
@@ -523,7 +573,8 @@ fn bar(has_children: bool) -> f32 {
 /// What a title has beside its mark and triangle, in a sidebar `width` wide.
 fn title_room(depth: usize, has_children: bool, width: f32) -> f32 {
     let triangle = if has_children { TRIANGLE + GAP } else { 0. };
-    width - indent(depth) - SIDE - MARK - GAP - triangle
+    let mark = if depth == 0 { MAIN_MARK } else { MARK };
+    width - indent(depth) - SIDE - mark - GAP - triangle
 }
 
 fn indent(depth: usize) -> f32 {
@@ -531,7 +582,7 @@ fn indent(depth: usize) -> f32 {
     if deep == 0 {
         SIDE
     } else {
-        32. + 16. * f32::from(deep - 1)
+        SIDE + MAIN_MARK + GAP + 16. * f32::from(deep - 1)
     }
 }
 

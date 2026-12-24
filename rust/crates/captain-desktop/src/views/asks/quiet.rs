@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::card::{ANSWER_IN_TERMINAL, Card, Kind, OUTSIDE_SANDBOX};
+use super::card::{ANSWER_IN_TERMINAL, Card, Kind, OUTSIDE_SANDBOX, STOPPED};
 use super::daemon_text::KEEPS_TRYING;
 use crate::store::model::{Ask, Data};
 use crate::{t, tf};
@@ -129,7 +129,8 @@ pub fn version(d: &Data, a: &Ask) -> Option<String> {
 pub fn wish(body: &str) -> Wish {
     let marked = body.strip_prefix(OUTSIDE_SANDBOX);
     let outside = marked.is_some();
-    let body = marked.unwrap_or(body);
+    // Nothing to say about the other mark: the card's heading asks for the yes already.
+    let body = marked.or(body.strip_prefix(STOPPED)).unwrap_or(body);
     let (first, runs) = body.split_once("\n\n").unwrap_or((body, ""));
     let (first, runs) = (first.trim(), runs.trim_end());
     let says = if first == "Bash" {

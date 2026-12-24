@@ -54,27 +54,12 @@ use super::checkpoint::prime_text;
 use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, write_seen};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
+use crate::domains::app_language::language_nudge;
 use crate::domains::runs::Runs;
 use crate::events::{Committed, PublishedEvent};
 use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
 use crate::store::Store;
-
-/// Haiku Captain wrote 5 of 7 notes between commands in English to a person writing Chinese, with
-/// the rule in its system prompt (Mac mini 12/17, #201). The person's own message carries it again.
-#[must_use]
-pub fn language_nudge(text: &str) -> Option<&'static str> {
-    let han = text.chars().filter(|c| is_han(*c)).take(2).count();
-    (han >= 2).then_some(
-        "(Quoll: write every line of this turn in Chinese, the short notes between commands too. 这一轮所有文字都用中文。)",
-    )
-}
-
-fn is_han(c: char) -> bool {
-    matches!(u32::from(c),
-        0x2E80..=0x2FDF | 0x3005 | 0x3007 | 0x3021..=0x3029 | 0x3038..=0x303B | 0x3400..=0x4DBF
-        | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x323AF)
-}
 
 /// Captain's knobs, the TS variables (`CAPTAIN_CHECKPOINT_EVERY_MIN` …).
 #[derive(Debug, Clone)]
@@ -583,7 +568,7 @@ impl Captain {
             digest.as_ref().map(|(_, note)| note.as_str()),
             style.as_deref(),
             if p.origin == Origin::User {
-                language_nudge(&p.text)
+                language_nudge(&p.text, self.reply_language())
             } else {
                 None
             },

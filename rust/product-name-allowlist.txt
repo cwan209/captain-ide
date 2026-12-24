@@ -1,0 +1,6 @@
+crates/captain-cli/src/upkeep/desktop_app.rs 1
+crates/captain-desktop/src/views/asks/daemon_text.rs 6
+crates/captain-desktop/src/views/captain/marks.rs 2
+crates/captain-desktop/src/views/captain/quote.rs 1
+crates/captain-desktop/src/views/task/requests.rs 5
+crates/captain-protocol/src/product.rs 17

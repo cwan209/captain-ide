@@ -26,4 +26,23 @@ describe.skipIf(!realDaemonAvailable())('what an agent works on', { timeout: 60_
     await expect.poll(async () => (await now()).state, { timeout: 20_000 }).not.toBe('working');
     expect((await now()).activity).toBeUndefined();
   });
+
+  test('a turn after one that was cut off starts with nothing known', async () => {
+    const w = await world({ agents: { worker: 'interrupted-then-told' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Mend it'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const now = async () => (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
+    const is = (what: 'state' | 'activity', value: string) =>
+      expect.poll(async () => (await now())[what], { timeout: 20_000 }).toBe(value);
+    const go = (on: string) => {
+      writeFileSync(join(run.cwd, `go-${on}`), '');
+    };
+    await is('activity', 'debugging');
+    go('interrupt');
+    await is('state', 'idle');
+    go('prompt');
+    await is('state', 'working');
+    expect((await now()).activity).toBeUndefined();
+    go('end');
+  });
 });
