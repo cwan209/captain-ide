@@ -62,6 +62,10 @@ impl Runs {
             self.on_limit(run, message);
             return;
         }
+        // The trial waits as long as it goes on (`trials/runner/pause.rs`).
+        if run.trial_id.is_some() && (!passes || self.try_again_later(run).is_none()) {
+            self.outage_is_over(&run.id);
+        }
         // Captain's errors show in its chat, a trial's in its table; a budget stop is no surprise;
         // an answer about a finished task is read in the terminal it failed in.
         let Some(task_id) = run.task_id.as_deref().filter(|_| {
@@ -73,7 +77,7 @@ impl Runs {
             return;
         };
         let next_try = if passes {
-            self.try_again_later(&run.id)
+            self.try_again_later(run)
         } else {
             self.outage_is_over(&run.id);
             None
