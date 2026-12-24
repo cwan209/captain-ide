@@ -316,7 +316,7 @@ fn call<T: DeserializeOwned>(
 ) -> Result<T, CaptainError> {
     let v = conn.call(method, params, &CallOptions::default())?;
     // External data: checked against the snapshot before it is trusted.
-    Api::get()?.check_result(method, &v)?;
+    Api::get()?.check_answer(method, &v)?;
     serde_json::from_value(v)
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
 }

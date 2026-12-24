@@ -4,7 +4,7 @@
 //! The shape is who belongs to whom: the main task at the left, its subtasks in a column beside
 //! it, the subtasks of an opened one in the next column. In a narrow window ([`Flow::Down`]) they
 //! stand below each other instead, each level further in. Who waits for whom is the order in the
-//! column and a second line between two subtasks.
+//! column and a second line between two tasks, also of different parts.
 
 use super::items::Item;
 use super::shape::{Flow, Rect};
@@ -71,8 +71,12 @@ pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
         }
     }
     let waits = needed(waits);
+    // A wait between tasks of two parts puts the parts in that order, too.
+    let order: Vec<_> = (waits.iter())
+        .filter_map(|w| side_by_side(items, *w))
+        .collect();
     for k in &mut kids {
-        *k = order::firsts_first(k, &waits);
+        *k = order::firsts_first(k, &order);
     }
     let rows = match flow {
         Flow::Across => kids.iter().filter(|k| k.is_empty()).count(),
@@ -91,12 +95,18 @@ pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
         boxes: vec![Rect::default(); items.len()],
     };
     plan.place(0, 0., 0.);
-    let lines = plan.lines(&waits);
+    let mut lines = plan.lines(&waits);
+    for w in waits {
+        if items[w.0].parent != items[w.1].parent {
+            let line = plan.across(w, &lines);
+            lines.push(line);
+        }
+    }
     let Plan { mut boxes, .. } = plan;
     let mut all = around(&boxes);
     for l in &lines {
         if let Tie::Around(out) = l.tie {
-            let right = boxes[l.from].x + boxes[l.from].w + out;
+            let right = right(&boxes[l.from]).max(right(&boxes[l.to])) + out;
             all.w = all.w.max(right - all.x);
         }
     }
@@ -216,6 +226,64 @@ impl Plan {
         }
         out
     }
+
+    /// The line of a wait between tasks of two parts: straight down where the one stands right
+    /// below the other, else beside everything between them, clear of the `lines` there already.
+    fn across(&self, (from, to): (usize, usize), lines: &[Line]) -> Line {
+        let (first, then) = (self.boxes[from], self.boxes[to]);
+        let below = then.y - (first.y + first.h);
+        if (first.x - then.x).abs() < 1. && below > 0. && below < self.apart + 1. {
+            return Line {
+                from,
+                to,
+                tie: Tie::Next,
+            };
+        }
+        let span = |a: &Rect, b: &Rect| (a.y.min(b.y), (a.y + a.h).max(b.y + b.h));
+        let (top, end) = span(&first, &then);
+        let between = |r: &&Rect| r.y < end && top < r.y + r.h;
+        let edge = right(&first).max(right(&then));
+        let most = (self.boxes.iter().filter(between).map(right)).fold(edge, f32::max);
+        let taken: Vec<f32> = (lines.iter().filter(|l| l.to != to))
+            .filter_map(|l| {
+                let Tie::Around(out) = l.tie else {
+                    return None;
+                };
+                let (from, to) = (&self.boxes[l.from], &self.boxes[l.to]);
+                let (start, stop) = span(from, to);
+                (start < end && top < stop).then(|| right(from).max(right(to)) + out)
+            })
+            .collect();
+        let mut x = most + OUT;
+        while x < most + OUT_MOST && taken.iter().any(|t| (t - x).abs() < OUT_MORE / 2.) {
+            x += OUT_MORE;
+        }
+        Line {
+            from,
+            to,
+            tie: Tie::Around(x - edge),
+        }
+    }
+}
+
+fn right(r: &Rect) -> f32 {
+    r.x + r.w
+}
+
+/// The two that `wait` puts in order: its own tasks, or what they are inside of under the task that
+/// holds both.
+fn side_by_side(items: &[Item], wait: (usize, usize)) -> Option<(usize, usize)> {
+    let line = |mut i: usize| {
+        let mut out = vec![i];
+        while let Some(p) = items[i].parent.filter(|&p| p < i) {
+            out.push(p);
+            i = p;
+        }
+        out.reverse();
+        out
+    };
+    let (a, b) = (line(wait.0), line(wait.1));
+    a.into_iter().zip(b).find(|(x, y)| x != y)
 }
 
 /// `waits` without those that follow from others: a before b before c already says a before c.

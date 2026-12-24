@@ -104,6 +104,34 @@ fn nothing_overlaps_and_everything_is_inside() {
 }
 
 #[test]
+fn a_wait_between_tasks_of_two_parts_runs_from_the_one_to_the_other() {
+    // 1 is opened to 2 and 3, 4 to 5 and 6.
+    let parents = [None, Some(0), Some(1), Some(1), Some(0), Some(4), Some(4)];
+    let items: Vec<Item> = parents.into_iter().map(|p| item("i", p)).collect();
+    let l = layout(&items, &[(3, 5), (2, 6)], Flow::Across);
+    // Right below it, though in the next part.
+    assert_eq!(tie(&l, 3, 5), Some(Tie::Next));
+    assert_eq!(tie(&l, 2, 6), Some(Tie::Around(OUT)));
+    // Two that lead to different tasks keep apart.
+    let l = layout(&items, &[(2, 5), (3, 6)], Flow::Across);
+    assert_eq!(tie(&l, 2, 5), Some(Tie::Around(OUT)));
+    assert_eq!(tie(&l, 3, 6), Some(Tie::Around(OUT + OUT_MORE)));
+    // The part that has the first one stands first.
+    let l = layout(&items, &[(5, 2)], Flow::Across);
+    assert!(l.boxes[4].y < l.boxes[1].y);
+    // From a task beside the parts, past the cards further right, and inside the picture.
+    let items = nested();
+    for flow in [Flow::Across, Flow::Down] {
+        let l = layout(&items, &[(2, 5)], flow);
+        let Some(Tie::Around(out)) = tie(&l, 2, 5) else {
+            unreachable!("{:?}", l.lines);
+        };
+        let x = right(&l.boxes[2]).max(right(&l.boxes[5])) + out;
+        assert!(l.boxes.iter().all(|b| right(b) < x) && x <= right(&l.all) + 0.01);
+    }
+}
+
+#[test]
 fn many_rows_get_low_cards() {
     let high = |n| layout(&wide(n), &[], Flow::Across).boxes[0].h;
     assert!((high(ROWS) - CARD_H).abs() < 0.01 && (high(ROWS + 1) - CARD_LOW).abs() < 0.01);

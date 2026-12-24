@@ -2,6 +2,7 @@
 //! changed files, a side-by-side diff, and a read-only file browser for a tree without a repository
 //! or for reading around a change.
 
+pub mod changed;
 pub mod editor_line;
 pub mod flipped;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -28,6 +29,7 @@ pub mod repo;
 pub mod repo_view;
 pub mod review;
 pub mod state;
+pub mod test_files;
 pub mod tree;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;

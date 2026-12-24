@@ -18,7 +18,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::captain::mode;
-use crate::views::captain::tray::{self, Tray};
+use crate::views::captain::tray::Tray;
 
 pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| NewTaskPage::new(window, cx)).into()
@@ -178,7 +178,7 @@ impl Render for NewTaskPage {
         let (paste, drop) = (self.images.clone(), self.images.clone());
         v_flex()
             .id("new-task")
-            .on_drag_move(tray::wake_mouse)
+            .on_drag_move(crate::ui::file_drop::wake_mouse)
             .on_drop(move |paths: &ExternalPaths, _, cx| {
                 drop.update(cx, |t, cx| t.add_files(paths.paths(), cx));
             })

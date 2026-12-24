@@ -138,8 +138,8 @@ pub fn person_text(a: &Ask) -> Option<String> {
     // The mark is Captain's, the rest is the command and the agent's words for it: left as written.
     if let Some(rest) = b.strip_prefix(super::card::OUTSIDE_SANDBOX) {
         return Some(tf!(
-            "⚠ 能改到任务文件夹以外的东西：{rest}",
-            "⚠ Can change things outside the task's folder: {rest}"
+            "⚠ 运行时不受任务的限制：{rest}",
+            "⚠ Runs without the task's limits: {rest}"
         ));
     }
     None

@@ -12,6 +12,13 @@ const START: &str = "Quoll could not start ";
 const START_END: &str = " Fix it and change the task (or start it by hand)";
 const LEADER_OF: &str = "the leader of ";
 const MERGE: &str = " does not merge into ";
+/// Two subtasks with a PR each, and the upper of two stacked ones (`git/integration.rs`).
+const OWN_PR: &str =
+    ") has its own PR, and it conflicts with another finished subtask of this plan: ";
+const OWN_PR_END: &str = " Whichever of the two PRs merges second";
+const ON_PR: &str = ") is stacked on the PR of ";
+const ON_PR_WHY: &str = ", which was changed since, and the two conflict: ";
+const ON_PR_END: &str = " The order is settled: ";
 const MERGE_END: &str = " Tasks cut from ";
 const TRIED: &str = " A worker already tried to resolve it ";
 const SILENT_VERIFIER: &str = " stopped without a verdict.";
@@ -108,6 +115,9 @@ pub(super) fn work(b: &str) -> Option<Said> {
     if b.starts_with('"') && b.contains(MERGE) {
         return merge(b);
     }
+    if b.starts_with('"') && (b.contains(OWN_PR) || b.contains(ON_PR)) {
+        return two_prs(b);
+    }
     if b.starts_with("Trial ") && b.contains(PICK) {
         let why = reason(between(b, PICK, PICK_END)?);
         return some(
@@ -152,9 +162,45 @@ pub(super) fn work(b: &str) -> Option<Said> {
     None
 }
 
+/// Subtasks with a PR each, whose work conflicts.
+fn two_prs(b: &str) -> Option<Said> {
+    if b.contains(OWN_PR) {
+        let (why, _) = conflict(between(b, OWN_PR, OWN_PR_END)?);
+        return some(
+            t!("两个 PR 冲突", "Two PRs conflict"),
+            tf!(
+                "它的 PR 和这个计划里另一个子任务的 PR 冲突：\n{why}\n先合并其中一个 PR，另一个的 agent 会接着解决冲突。",
+                "Its PR conflicts with the PR of another subtask of this plan:\n{why}\nMerge one of the two first; the other one's agent then resolves the conflict."
+            ),
+            Next::OpenTask,
+        );
+    }
+    let (why, tried) = conflict(between(b, ON_PR_WHY, ON_PR_END)?);
+    some(
+        t!("和下面的 PR 冲突", "Conflicts with the PR below"),
+        tf!(
+            "它的 PR 叠在另一个子任务的 PR 上，那个后来又改了，两边冲突：\n{why}{tried}\n重新打开任务，写清楚保留哪边，agent 会接着解决。",
+            "Its PR is stacked on another subtask's, which was changed since, and the two conflict:\n{why}{tried}\nReopen the task and say which side to keep; an agent takes it from there."
+        ),
+        Next::OpenTask,
+    )
+}
+
 fn merge(b: &str) -> Option<Said> {
     let what = b.split_once("): ")?.1;
-    let what = what.split_once(MERGE_END).map_or(what, |(w, _)| w);
+    let (why, tried) = conflict(what.split_once(MERGE_END).map_or(what, |(w, _)| w));
+    some(
+        t!("合并冲突", "Merge conflict"),
+        tf!(
+            "做完了，但合不进上一级任务的代码：\n{why}{tried}\n重新打开任务，写清楚保留哪边，agent 会接着解决。",
+            "Done, but it does not merge into the parent task's code:\n{why}{tried}\nReopen the task and say which side to keep; an agent takes it from there."
+        ),
+        Next::OpenTask,
+    )
+}
+
+/// What conflicts, and how often an agent tried to solve it.
+fn conflict(what: &str) -> (String, String) {
     let (what, tried) = match what.split_once(TRIED) {
         Some((w, n)) => (w, n.split(' ').next().unwrap_or_default()),
         None => (what, ""),
@@ -172,14 +218,7 @@ fn merge(b: &str) -> Option<Said> {
             "\nTries by an agent so far: {tried}."
         )
     };
-    some(
-        t!("合并冲突", "Merge conflict"),
-        tf!(
-            "做完了，但合不进上一级任务的代码：\n{why}{tried}\n重新打开任务，写清楚保留哪边，agent 会接着解决。",
-            "Done, but it does not merge into the parent task's code:\n{why}{tried}\nReopen the task and say which side to keep; an agent takes it from there."
-        ),
-        Next::OpenTask,
-    )
+    (why, tried)
 }
 
 pub(super) fn bullets(files: &str) -> String {

@@ -85,8 +85,20 @@ fn a_task_opens_in_place_and_says_what_waits_inside() {
     assert!(it[1].open && it[1].needs_inside && !it[0].open);
     // The one that asks waits itself.
     assert!(it[2].status == Status::NeedsYou && !it[2].needs_inside);
-    // The wait between a2 and b1 is one between their branches.
-    assert_eq!(waits(&d, &it), [(4, 1)]);
+    // b1 is inside b, which stands for it until it is open; both shut, it is between the two.
+    assert_eq!(waits(&d, &it), [(4, 3)]);
+    assert_eq!(waits(&d, &shut), [(2, 1)]);
+    let all = items(&d, "m", &open(&["a", "b"]));
+    assert_eq!(ids(&all), ["m", "a", "a1", "a2", "b", "b1"]);
+    assert_eq!(waits(&d, &all), [(5, 3)]);
+    // All of a waits for b anyway: that says it.
+    let mut both = d.clone();
+    let part = serde_json::from_value(json!({"blockerId": "b", "blockedId": "a"}));
+    both.deps.push(part.unwrap());
+    assert_eq!(waits(&both, &all), [(4, 1)]);
+    // One task waits for the whole of an open part: its lines leave no room beside it.
+    both.deps = serde_json::from_value(json!([{"blockerId": "b", "blockedId": "a2"}])).unwrap();
+    assert_eq!(waits(&both, &all), [(4, 1)]);
     assert_eq!(chain(&d, "a2"), ["a"]);
     assert!(chain(&d, "a").is_empty() && chain(&d, "m").is_empty());
     assert_eq!(nests(&d, "m"), ["a", "b"]);
