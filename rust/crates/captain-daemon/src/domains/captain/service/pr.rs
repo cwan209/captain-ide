@@ -4,6 +4,7 @@
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
 use captain_adapters::ReplyLanguage;
+use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{
     Ask, AskListParams, AskState, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin,
     Run, RunRole,
@@ -46,8 +47,22 @@ pub struct PrOrder {
 struct Seen {
     state: String,
     title: String,
+    is_draft: bool,
     head_ref_oid: String,
+    head_ref_name: String,
+    head_repository: Option<Name>,
+    head_repository_owner: Option<Login>,
     base_ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Name {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Login {
+    login: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,29 +231,58 @@ pub(super) async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     }
 }
 
-/// Whether the PR's newest commit is younger than `since_ms`: the person has not seen it then.
-async fn grew(url: &str, sha: &str, since_ms: i64) -> Result<bool, CaptainError> {
+/// Whether the PR got commits after `since_ms`: the person has not seen them then. A commit's own
+/// date is when it was made, and an agent commits, tests and pushes later: the last push counts.
+async fn grew(url: &str, seen: &Seen, since_ms: i64) -> Result<bool, CaptainError> {
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     // `host/o/r` where it is not github.com.
     let (host, repo) = match repo.split_once('/') {
         Some((host, rest)) if rest.contains('/') => (host, rest),
         _ => ("github.com", repo),
     };
-    let path = format!("repos/{repo}/commits/{sha}");
+    let path = format!("repos/{repo}/commits/{}", seen.head_ref_oid);
     let date = ".commit.committer.date";
     let out = gh(&["api", &path, "--hostname", host, "--jq", date]).await?;
-    Ok(ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms))
+    if ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms) {
+        return Ok(true);
+    }
+    let (Some(owner), Some(name)) = (&seen.head_repository_owner, &seen.head_repository) else {
+        return Ok(false);
+    };
+    // A fork the login cannot look into and an older GitHub Enterprise do not say: the commit's
+    // date has to do there.
+    let path = format!("repos/{}/{}/activity", owner.login, name.name);
+    let branch = format!("ref=refs/heads/{}", seen.head_ref_name);
+    let args = [
+        "api",
+        "--method",
+        "GET",
+        &path,
+        "--hostname",
+        host,
+        "-f",
+        &branch,
+        "-F",
+        "per_page=1",
+        "--jq",
+        ".[0].timestamp",
+    ];
+    let pushed = gh(&args).await.ok();
+    let pushed = pushed.and_then(|o| ms_from_iso(o.stdout.trim()));
+    Ok(pushed.is_some_and(|t| t > since_ms))
 }
 
 async fn look(url: &str) -> Result<Seen, CaptainError> {
-    let fields = "state,title,headRefOid,baseRefName";
+    let fields =
+        "state,title,isDraft,headRefOid,headRefName,headRepository,headRepositoryOwner,baseRefName";
     let out = gh(&["pr", "view", url, "--json", fields]).await?;
     serde_json::from_str(&out.stdout)
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))
 }
 
 /// Merges `url` the way its repository does; whether it is merged now (a merge queue takes longer).
-async fn merge(url: &str, seen: &Seen) -> Result<bool, CaptainError> {
+/// Quoll opens its own PRs as drafts (`own`), so the order to merge one makes it ready too.
+async fn merge(url: &str, seen: &Seen, own: bool) -> Result<bool, CaptainError> {
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     let fields = "viewerDefaultMergeMethod,defaultBranchRef";
     let about = gh(&["repo", "view", repo, "--json", fields]).await?.stdout;
@@ -254,6 +298,15 @@ async fn merge(url: &str, seen: &Seen) -> Result<bool, CaptainError> {
             "this PR would be merged into {}, not into {}: tell the person and leave it to them",
             seen.base_ref_name, r.default_branch_ref.name
         )));
+    }
+    if seen.is_draft {
+        if !own {
+            return Err(conflict(
+                "this PR is a draft that Quoll did not open: tell the person and leave it to them"
+                    .to_owned(),
+            ));
+        }
+        gh(&["pr", "ready", url]).await?;
     }
     let sha = seen.head_ref_oid.as_str();
     let done = gh(&["pr", "merge", url, how.flag(), "--match-head-commit", sha]).await;
@@ -287,13 +340,13 @@ impl Captain {
         }
         let url = p.url.as_str();
         let judged = matches!(p.action, Action::Merge | Action::Approve);
-        if judged && grew(url, &seen.head_ref_oid, said_at).await? {
-            let why = "Not done: the PR has a commit from after the person's words.";
+        if judged && grew(url, &seen, said_at).await? {
+            let why = "Not done: the PR got commits after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
         }
         let mut merged = false;
         match p.action {
-            Action::Merge => merged = merge(url, &seen).await?,
+            Action::Merge => merged = merge(url, &seen, self.opened(url)?).await?,
             Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
             Action::Close => drop(gh(&["pr", "close", url]).await?),
             Action::Comment => {
@@ -310,6 +363,19 @@ impl Captain {
         let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
+    }
+
+    /// Whether the PR at `url` is one the daemon opened for a task.
+    fn opened(&self, url: &str) -> Result<bool, CaptainError> {
+        let prs = self.store.query(|c| {
+            c.artifact_list(&ArtifactListParams {
+                kind: Some("pr".into()),
+                ..ArtifactListParams::default()
+            })
+        })?;
+        Ok(prs
+            .iter()
+            .any(|a| a.created_by == "system" && a.ref_ == url))
     }
 
     /// The chat agent's own run, when it is the caller.

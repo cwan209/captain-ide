@@ -290,6 +290,26 @@ pub fn takes_back(later: &str, action: Action) -> bool {
     matches(&NOT, &without(&PRAISE, &own))
 }
 
+/// `words` without the name of `url`'s repository where it says which PR is meant ("the site PR",
+/// "site #41", "site 那个 PR"), and whether it was there. Nowhere else: a repository can have the
+/// name of any word.
+fn without_repo(words: &str, url: &str) -> (String, bool) {
+    let words = spaced(words);
+    let mut parts = url.rsplit('/').skip(2);
+    let (Some(name), Some(owner)) = (parts.next(), parts.next()) else {
+        return (words, false);
+    };
+    let (name, owner) = (regex::escape(name), regex::escape(owner));
+    let pattern = format!(
+        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull request)\b)"
+    );
+    let Some(re) = regex(&pattern) else {
+        return (words, false);
+    };
+    let named = re.is_match(&words);
+    (re.replace_all(&words, "$1$2").into_owned(), named)
+}
+
 /// Why `said` is no order to do `action` on the PR at `url`; `None` when it plainly is one.
 /// `text` is the comment or the label.
 #[must_use]
@@ -303,13 +323,14 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         };
         words = all_words.replacen(given, " ", 1);
     }
+    let (words, repo_named) = without_repo(&words, url);
     if !action.asked_for(&spaced(&words)) {
         return Some("the person's words do not ask for this".to_owned());
     }
     if !is_plain(&words, action) {
         return Some("the person's words say more than a plain order to do this now".to_owned());
     }
-    which(said, &words, action, url)
+    which(said, &words, repo_named, action, url)
 }
 
 /// Why the person's `answer` to the card `question` is no order to do `action` on the PR at `url`.
@@ -364,8 +385,14 @@ fn numbers(own: &str, in_chat: &BTreeSet<String>) -> Vec<(Option<String>, String
 }
 
 /// Why it is not clear that `own`, the words of `said` without quotes and the text, is about the PR
-/// at `url`.
-fn which(said: &Said<'_>, own: &str, action: Action, url: &str) -> Option<String> {
+/// at `url`. `repo_named`: they named its repository, so the PRs of others are not in question.
+fn which(
+    said: &Said<'_>,
+    own: &str,
+    repo_named: bool,
+    action: Action,
+    url: &str,
+) -> Option<String> {
     const OTHER: &str = "the person named another PR";
     let (repo, number) = all(&URL)
         .and_then(|r| r.captures(url))
@@ -386,7 +413,12 @@ fn which(said: &Said<'_>, own: &str, action: Action, url: &str) -> Option<String
         }
         return mixed_up();
     }
-    let in_chat: BTreeSet<String> = said.before.iter().flat_map(|t| urls(t)).collect();
+    let in_question = |t: &str| {
+        let mut prs = urls(t);
+        prs.retain(|u| !repo_named || u.starts_with(&format!("https://{repo}/pull/")));
+        prs
+    };
+    let in_chat: BTreeSet<String> = said.before.iter().flat_map(|t| in_question(t)).collect();
     let numbers = numbers(&own, &in_chat);
     let this = |(r, n): &(Option<String>, String)| {
         *n == number && r.as_ref().is_none_or(|r| repo.ends_with(&format!("/{r}")))
@@ -409,10 +441,10 @@ fn which(said: &Said<'_>, own: &str, action: Action, url: &str) -> Option<String
     // "approve it": the PR in what they quote, else the one spoken of last, when it is one alone.
     let last = quoted(said.words).map_or_else(
         || {
-            let mut chat = said.before.iter().rev().map(|t| urls(t));
+            let mut chat = said.before.iter().rev().map(|t| in_question(t));
             chat.find(|u| !u.is_empty()).unwrap_or_default()
         },
-        |q| urls(&q),
+        |q| in_question(&q),
     );
     (last != BTreeSet::from([url.to_owned()]))
         .then(|| "it is not clear which PR the person means".to_owned())
@@ -593,6 +625,35 @@ mod tests {
         assert!(!ok("merge 41", &[], Action::Merge, None));
         let other = "https://github.com/acme/api/pull/41 is green";
         assert!(!ok("approve 41", &[other, &one], Action::Approve, None));
+    }
+
+    #[test]
+    fn the_repository_may_say_which() {
+        let site = format!("{PR} is ready");
+        let api = "https://github.com/acme/api/pull/41 and https://github.com/acme/api/pull/42";
+        let chat = [site.as_str(), api];
+        for words in [
+            "把 site 那个 PR 合了",
+            "合并 site #41",
+            "merge the site PR",
+            "把site的PR合了",
+        ] {
+            assert!(ok(words, &chat, Action::Merge, None), "{words}");
+        }
+        for words in [
+            "把 api 那个 PR 合了",
+            "合并 api #41",
+            "合并 site #42",
+            "merge the other-site PR",
+            "merge site",
+            "site 合并了",
+            "合并 site #41 和 api #42",
+        ] {
+            assert!(!ok(words, &chat, Action::Merge, None), "{words}");
+        }
+        let two = format!("{PR} and https://github.com/acme/site/pull/43 are ready");
+        assert!(!ok("把 site 那个 PR 合了", &[&two], Action::Merge, None));
+        assert!(!ok("把 site 那个 PR 合了", &[], Action::Merge, None));
     }
 
     #[test]

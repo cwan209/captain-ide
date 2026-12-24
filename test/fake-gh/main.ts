@@ -91,6 +91,13 @@ function main(): number {
     process.stdout.write(`${of?.headAt ?? ''}\n`);
     return of === undefined ? 1 : 0;
   }
+  const activity = /^repos\/(.+)\/activity$/.exec(args[3] ?? '');
+  if (args[0] === 'api' && activity !== null) {
+    const branch = flag(args, '-f')?.replace('ref=refs/heads/', '');
+    const of = state.prs.find((p) => p.repo === activity[1] && p.headRef === branch);
+    process.stdout.write(`${of?.pushedAt ?? ''}\n`);
+    return 0;
+  }
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
@@ -189,6 +196,8 @@ function pr(
       isDraft: seen.draft,
       author: { login: seen.author ?? state.viewer },
       headRefName: seen.headRef,
+      headRepository: { name: repo.split('/')[1] },
+      headRepositoryOwner: { login: repo.split('/')[0] },
       additions: 0,
       deletions: 0,
       changedFiles: 0,
