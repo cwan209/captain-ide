@@ -3,10 +3,10 @@
 
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div, relative};
+use gpui_kit::{AnyElement, Context, Div, SharedString, TestSupportExt as _, div, relative};
 
 use super::actions::Action;
-use super::model::{bar, open_line};
+use super::model::{Bar, bar, open_line};
 use super::page::PlanPage;
 use super::round::{Round, Stage};
 use super::round_bar::bar_head;
@@ -20,6 +20,9 @@ const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
 } else {
     "ctrl-enter"
 };
+
+/// A line of this many characters fits beside the buttons in most windows.
+const SHORT: usize = 40;
 
 fn say_checking(lines: &mut Vec<String>) {
     // Nothing for the person to do yet, so no colour asks them to.
@@ -119,10 +122,15 @@ impl PlanPage {
             Tone::Waiting
         };
         let tone = tone.hsla(cx);
-        let mut lines = b.lines.iter();
-        let head = lines.next().cloned().unwrap_or_default();
         let said = b.lines.iter().chain(&b.note).chain(&moved).cloned();
         let label = said.collect::<Vec<_>>().join("\n");
+        let (words, more) = self.words(
+            &b,
+            news,
+            moved,
+            bar_head(b.lines[0].clone(), wait, tone),
+            cx,
+        );
         Some(
             h_flex()
                 .id("plan-bar")
@@ -138,21 +146,8 @@ impl PlanPage {
                 .bg(tone.opacity(0.08))
                 .border_b_1()
                 .border_color(tone)
-                .child(
-                    v_flex()
-                        .id("plan-bar-text")
-                        .flex_1()
-                        .max_h_full()
-                        .overflow_y_scroll()
-                        // Long lines wrap here; the buttons keep their size and stay on screen.
-                        .min_w_0()
-                        .gap_1()
-                        .child(bar_head(head, wait, tone))
-                        .children(news)
-                        .children(lines.map(|l| div().text_sm().child(l.clone())))
-                        .children(b.note.clone().map(|n| self.note(n, cx)))
-                        .children(moved.map(|l| div().text_sm().child(l))),
-                )
+                .child(words)
+                .children(more.then(|| self.more_button(cx)))
                 .children(stopped.then(|| Self::go_on_button(cx)))
                 .child(Self::main_button(
                     b.approve.clone(),
@@ -163,20 +158,79 @@ impl PlanPage {
         )
     }
 
-    /// What the plan's writer wrote with it: two lines, and all of it after a click.
-    fn note(&self, note: String, cx: &Context<Self>) -> AnyElement {
-        div()
-            .id("plan-note")
-            .test_support()
-            .text_sm()
-            .text_color(Tone::Muted.hsla(cx))
-            .cursor_pointer()
-            .when(!self.note_open, |d| d.line_clamp(2).text_ellipsis())
+    /// What the bar says under its first line, and whether there is more of it than shows.
+    fn words(
+        &self,
+        b: &Bar,
+        news: Option<AnyElement>,
+        moved: Option<String>,
+        head: AnyElement,
+        cx: &Context<Self>,
+    ) -> (AnyElement, bool) {
+        // What stands in the way comes first; how many comments are open, the list at the right says.
+        let open = open_line(&self.data);
+        let lines = b.lines.iter().skip(1).cloned();
+        let (counted, first): (Vec<_>, Vec<_>) = lines.partition(|l| Some(l) == open.as_ref());
+        let brief = first
+            .first()
+            .cloned()
+            .or_else(|| self.news_brief().filter(|_| news.is_some()))
+            .or_else(|| counted.first().cloned())
+            .or_else(|| b.note.clone())
+            .or_else(|| moved.clone());
+        let cut = brief
+            .as_ref()
+            .is_some_and(|l| l.contains('\n') || l.chars().count() > SHORT);
+        let several = first.len() + counted.len() + usize::from(moved.is_some()) > 1;
+        let more = cut || several || news.is_some() || b.note.is_some();
+        let all = self.bar_open && more;
+        let words = v_flex()
+            .id("plan-bar-text")
+            .flex_1()
+            .max_h_full()
+            .overflow_y_scroll()
+            // Long lines wrap here; the buttons keep their size and stay on screen.
+            .min_w_0()
+            .gap_1()
+            .child(head)
+            .children(brief.filter(|_| !all).map(|l| {
+                let l = SharedString::from(l.replace('\n', " "));
+                div()
+                    .id("plan-bar-brief")
+                    .test_support()
+                    .aria_label(l.clone())
+                    .text_sm()
+                    .truncate()
+                    .child(l)
+            }))
+            .when(all, |d| {
+                d.children(first.into_iter().chain(counted).map(small))
+                    .children(news)
+                    .children(b.note.clone().map(|n| {
+                        small(n)
+                            .id("plan-note")
+                            .test_support()
+                            .text_color(Tone::Muted.hsla(cx))
+                    }))
+                    .children(moved.map(small))
+            });
+        (words.into_any_element(), more)
+    }
+
+    /// The bar grew with every round of comments, to a third of the window (Mac mini 12/24): it says
+    /// two lines, and the rest after a click.
+    fn more_button(&self, cx: &Context<Self>) -> AnyElement {
+        let label = if self.bar_open {
+            t!("收起", "Show less")
+        } else {
+            t!("展开", "Show more")
+        };
+        parts::quiet("plan-bar-more", label)
+            .flex_none()
             .on_click(cx.listener(|p, _, _, cx| {
-                p.note_open = !p.note_open;
+                p.bar_open = !p.bar_open;
                 cx.notify();
             }))
-            .child(note)
             .into_any_element()
     }
 
@@ -228,6 +282,10 @@ impl PlanPage {
         )
         .into_any_element()
     }
+}
+
+fn small(line: String) -> Div {
+    div().text_sm().child(line)
 }
 
 fn asked_line(asked: usize, wait: bool) -> String {

@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use crate::{t, tf};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PlanNode {
     pub id: String,
@@ -178,7 +178,7 @@ pub struct RunInfo {
 }
 
 /// `blocked` starts only after `blocker` is done (`task.tree` deps).
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Dep {
     pub blocker_id: String,

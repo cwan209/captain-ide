@@ -78,6 +78,8 @@ mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod read_plans;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod round_bar;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod round_bar_tests;

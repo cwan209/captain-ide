@@ -136,6 +136,29 @@ fn a_changed_task_and_a_new_one_are_marked_in_the_table(cx: &mut TestAppContext)
     });
 }
 
+/// A reason changed with a task, and the bar told of the task only (a real leader, 12/24).
+#[gpui_kit::test]
+fn words_that_changed_with_a_task_are_told_too(cx: &mut TestAppContext) {
+    let (_, page, _) = open_demo(1200., 3600., cx);
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            p.data.nodes.last_mut().unwrap().brief = "另一件事".into();
+            p.landed(cx);
+        });
+    });
+    let said = |cx: &mut TestAppContext| page.read_with(cx, |p, _| p.news_brief()).unwrap();
+    assert_eq!(said(cx), "任务：改了 1 个");
+    let new = [(
+        "一眼能看出哪些会重发，漏了的默认不重试。",
+        "漏了的默认不重试。",
+    )];
+    reword(&page, &new, cx);
+    assert_eq!(
+        said(cx),
+        "任务：改了 1 个 · 计划正文的文字也改了，改的地方有标记"
+    );
+}
+
 /// Nothing stands as it was: marks everywhere would say nothing.
 #[gpui_kit::test]
 fn another_plan_has_no_marks_on_everything(cx: &mut TestAppContext) {

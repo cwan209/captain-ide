@@ -42,6 +42,8 @@ fn a_task_to_break_down_goes_to_the_leader_at_once(cx: &mut TestAppContext) {
         }],
     }];
     assert!(is_asked(&d, "t_0002"));
+    assert_eq!(said(&d.threads[0].comments[0].body), "你按了「继续拆分」");
+    assert_eq!(said("先做\n后端"), "你说「先做 后端」");
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
     act(cx, h, |w, cx| w.click("table-down-t_0002", cx));
