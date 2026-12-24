@@ -9,6 +9,8 @@ pub mod grammars;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod half;
 pub mod inner;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod inner_draw;
 pub mod jump;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod live;

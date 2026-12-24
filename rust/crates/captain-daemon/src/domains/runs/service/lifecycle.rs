@@ -68,6 +68,7 @@ impl Runs {
                 st.finishing.remove(run_id),
             )
         };
+        lock(&self.activities).remove(run_id);
         if let Ok(run) = self.get(run_id)
             && let Ok(a) = self.adapter(&run.adapter)
         {

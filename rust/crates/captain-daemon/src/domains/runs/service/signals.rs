@@ -111,6 +111,9 @@ impl Runs {
         if child && name != "PermissionRequest" {
             return Vec::new();
         }
+        if let Some(step) = adapter.tool_step(raw) {
+            self.note_step(&run, step);
+        }
         let mut events = adapter.translate(raw, &ctx);
         if run.role == RunRole::Captain {
             self.name_writers(&run.id, &mut events);
@@ -141,6 +144,7 @@ impl Runs {
             } = event
             {
                 self.note_turn_end(&id, *background_work, &at);
+                self.no_activity(&id);
                 if run.resumed_from.is_some() {
                     self.close_resume_notes(&run, "the resumed run carried on");
                 }

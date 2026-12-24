@@ -151,7 +151,9 @@ PLAN
    each for `does`, `pros`, `cons`, `effort` and `changes` (what it adds to, drops from or changes
    in this plan), and the person picks one there. So answer the same rows for every option, in a
    few words each, and say what differs; leave out a row that is the same for all, but always give
-   the `effort`, since the person weighs it. Be fair to the options you did not take.
+   the `effort`, since the person weighs it: a size that says something by itself ("half a session",
+   "two sessions, one more worker"), never "included" or "a bit more". Be fair to the options you
+   did not take.
    A decision the person has taken, by picking an option or in words, is settled. A pick on the page
    comes to you as a comment on the question, "Go with “X” instead of “Y”" in their language: make
    it the `choice`, word for word, and keep every other option, the former choice too, among the
