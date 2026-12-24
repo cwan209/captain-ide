@@ -617,7 +617,7 @@ impl Runs {
         if !self.opts.safe_mode {
             self.close_early_exits();
         }
-        self.load_limit();
+        let limited = self.load_limit();
         self.load_unanswered();
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
@@ -643,6 +643,9 @@ impl Runs {
             self.forget_left_in_safe_mode();
             report
         };
+        if limited {
+            self.wait_for_limit();
+        }
         let out = serde_json::json!({
             "spooledSignals": replayed,
             "orphanedProcs": orphans,
