@@ -247,6 +247,9 @@ impl ShipTrees {
         on: &Base,
         url: &str,
     ) -> Result<(), CaptainError> {
+        // It said that it is stacked on that one. Before it goes against `base`: an order to merge it
+        // waits for that, and is carried out at once.
+        self.refresh_text(task, repo_p, on, url).await;
         let base = &on.branch;
         let path = api_path(url);
         let field = format!("base={base}");
@@ -263,8 +266,6 @@ impl ShipTrees {
                 &[],
             );
         }
-        // It said that it is stacked on that one.
-        self.refresh_text(task, repo_p, on, url).await;
         self.note(
             &task.id,
             format!("The PR below was merged: {url} now has {base} merged in and goes against it."),

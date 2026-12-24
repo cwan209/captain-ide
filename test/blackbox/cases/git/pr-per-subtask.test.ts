@@ -132,7 +132,12 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     w.github?.set([]);
     await w.capJson`source poll gh-mine`;
     // Merged before any poll saw it open (Mac mini 12/22): it is asked for by name.
-    w.github?.set([pr(a, n(a), 'MERGED'), pr(b, n(b), 'OPEN'), pr(c, n(c), 'OPEN')]);
+    const upper = { title: flag(stacked, '--title'), text: flag(stacked, '--body') };
+    w.github?.set([
+      pr(a, n(a), 'MERGED'),
+      pr(b, n(b), 'OPEN'),
+      { ...pr(c, n(c), 'OPEN'), ...upper },
+    ]);
     await w.capJson`source poll gh-mine`;
     await until('the stacked PR to follow', async () =>
       (await notes(w, c.id)).some((x) => x.includes('The PR below was merged')),
@@ -145,9 +150,12 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(await leaves(b)).toEqual([expect.stringMatching(new RegExp(`/pull/${n(b)}$`))]);
     expect(await leaves(root)).toHaveLength(2);
     const edits = (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH');
-    expect(edits).toHaveLength(1);
-    expect(edits[0]?.[3]).toBe(`repos/acme/app/pulls/${n(c)}`);
-    expect(flag(edits[0] ?? [], '-f')).toBe('base=main');
+    // The words first: an order to merge it is carried out as soon as it goes against main, and
+    // then its text came from a branch without commits of its own (real Claude, 12/25).
+    expect(edits.map((x) => x[3])).toEqual([1, 2].map(() => `repos/acme/app/pulls/${n(c)}`));
+    expect(edits[0]).toContain(`title=${upper.title}`);
+    expect(edits[0]?.join(' ')).not.toContain('Stacked on');
+    expect(flag(edits[1] ?? [], '-f')).toBe('base=main');
     git('fetch', '-q');
     expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(c)}`).trim()).toBe(
       `${c.id}.txt`,

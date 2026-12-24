@@ -113,6 +113,25 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
 static POINT: LazyLock<Option<Regex>> =
     LazyLock::new(|| regex(r"(?m)^[ \t]*\d+(?:[.)][ \t]|[、）．])"));
 
+/// How a card begins to ask.
+static MAY_I: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)^\s*(?:(?:shall|should|may|can) (?:i|we)\b|do you want (?:me|us) to\b|ok(?:ay)? to\b|要不要|是否|可以|要)",
+    )
+});
+
+/// The `answer` to the card `question` with `#` for the PRs it counts: "Merge both" is one of the
+/// choices on a card for two. `None` when it counts others.
+pub(super) fn answered(question: &str, answer: &str) -> Option<String> {
+    let answer = spaced(answer);
+    match several(&answer) {
+        None => Some(answer),
+        Some((words, HowMany::All)) => Some(words),
+        Some((words, HowMany::Count(n))) => (n == urls(question).len()).then_some(words),
+        Some((_, HowMany::Rest(_))) => None,
+    }
+}
+
 /// How many messages back a "not yet" that names no PR may still be about one of the rest.
 const LATELY: usize = 5;
 
@@ -184,10 +203,16 @@ pub(super) fn is_of_the_rest(
 
 /// Whether `question` asks for `action` on several PRs and says which: how many, with as many listed
 /// (the list may be cut short where the card is shown, the number is not), or each by its number,
-/// "Merge #1 and #2?".
+/// "Merge #1 and #2?". What else the card says about them, before or after its question, does not
+/// matter: one that added that both were checked was refused after the click (real Claude, 12/25).
 pub(super) fn is_list(question: &str, action: Action) -> bool {
     let prs = urls(question);
-    let asked = without(&URL, question);
+    let text = without(&URL, question);
+    let asked = match text.split_once(['?', '？']) {
+        Some((asked, _)) => asked.rsplit(['。', '！', '!', '；', ';', '\n']).next(),
+        None => None,
+    };
+    let asked = without(&MAY_I, asked.unwrap_or(&text));
     let asked =
         asked.trim_end_matches(|c: char| c.is_whitespace() || "-*、,，.。;；:：?？吗".contains(c));
     let asked = spaced(asked);
@@ -499,6 +524,16 @@ mod tests {
             );
             assert!(!yes(&question, "先不合") && !yes(&question, "Merge #42"));
         }
+        // The card and the choices of the real run.
+        let real = format!(
+            "要合并 #41 和 #42 吗？[#41 categories 加 --csv]({PR}) 和 [#42 reservations]({b}) 都检查过，与 main 没有冲突，互不依赖。"
+        );
+        for fine in ["两个都合并", "只合并 #41", "合并", "都合并", "Merge both"] {
+            assert!(yes(&real, fine), "{fine}");
+        }
+        for no in ["只合并 #42", "都先不合并", "三个都合并", "剩下的都合并"] {
+            assert!(!yes(&real, no), "{no}");
+        }
         for question in [
             format!("合并这 2 个 PR 吗？{PR} {b} {c}"),
             format!("合并这些 PR 吗？{PR} {b}"),
@@ -506,6 +541,8 @@ mod tests {
             format!("合并 #41 和 #43 吗？{PR} {b}"),
             format!("合并 #41 和 #42 吗？{PR} {b} {c}"),
             format!("Merge #41 on top of #42? {PR} {b}"),
+            format!("合并 #41 吗？它和 #42 一起检查过 {PR} {b}"),
+            format!("#41 和 #42 都好了。先看看吗？{PR} {b}"),
             format!("Merge {b}? It builds on {PR}"),
             format!("关闭这两个 PR 吗？{PR} {b}"),
             format!("合并这两个 PR 吗？{b} {c}"),

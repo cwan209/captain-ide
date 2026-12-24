@@ -22,7 +22,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use crate::domain::Call;
 use crate::events::{Committed, EventLog, PAGE, PublishedEvent};
 use crate::own_lock;
-use crate::permissions::{ScopeLookup, TaskRef};
+use crate::permissions::{CAPTAIN, ScopeLookup, TaskRef};
 use crate::run_control::stopping;
 use crate::runtime::Runtime;
 
@@ -160,12 +160,16 @@ impl ScopeLookup for Store {
     }
     fn run_that_asked(&self, ask_ref: &str) -> Result<Option<String>, CaptainError> {
         let ask = self.query(|c| c.ask_get(ask_ref))?.ask;
-        let Some(run) = ask.author.strip_prefix("run:") else {
-            return Ok(None);
-        };
         if ask.kind != captain_core::AskKind::Question {
             return Ok(None);
         }
+        // Quoll asks under one name, whichever of its sessions it is.
+        if ask.author == CAPTAIN {
+            return Ok(Some(ask.author));
+        }
+        let Some(run) = ask.author.strip_prefix("run:") else {
+            return Ok(None);
+        };
         // Asked before a daemon restart, it belongs to the run that goes on for that one.
         let now = self.query(|c| c.run_carrying_on(run))?;
         Ok(Some(now.map_or_else(|| run.to_owned(), |r| r.id)))

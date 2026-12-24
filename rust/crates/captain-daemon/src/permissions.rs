@@ -13,6 +13,9 @@ use serde_json::{Map, Value};
 
 use crate::caller::Caller;
 
+/// What the chat agent is called as the author of an ask.
+pub const CAPTAIN: &str = "captain";
+
 /// A task and its parent, as the scope walk needs them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRef {
@@ -171,9 +174,11 @@ pub fn authorize(
             };
             // A leader saw its worker had just asked the person the same, and could not take its
             // own card back (real Claude, 12/23).
+            // Quoll could not either, and told the person in the chat not to click (12/25).
             if method == "ask.dismiss"
                 && let Some(run) = &caller.run
-                && lookup.run_that_asked(ask)?.as_ref() == Some(&run.id)
+                && let Some(by) = lookup.run_that_asked(ask)?
+                && (by == run.id || (by == CAPTAIN && caller.kind == Role::Captain))
             {
                 return Ok(());
             }

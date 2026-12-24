@@ -12,6 +12,7 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// SHA-256 of every default this file shipped before, TS included (git history of
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
+    "4ed09e84752897fa8ce837922a07cd137d41200df94b1b326c8a3ea28c9a958e",
     "297c3e46d40b0031a2b5ad64eda9cbe632593455183d9062db6588a8cff6bfcc",
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
@@ -351,7 +352,7 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "4ed09e84752897fa8ce837922a07cd137d41200df94b1b326c8a3ea28c9a958e",
+            "98239d481cbe6c3fbc695d1f7ceaaa4e500699396e415bc8b840108ebd675003",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
         assert_eq!(
@@ -365,7 +366,11 @@ it waits for them. The
         let now = TASK_SIZING_SKILL;
         let start = now.find("### A question about a PR").unwrap();
         let end = now.find("## Simple: one task").unwrap();
-        let hash = sha256_hex(format!("{}{}", &now[..start], &now[end..]).as_bytes());
+        let old = format!("{}{}", &now[..start], &now[end..]).replace(
+            "Several PRs: run it once for each, the lower ones first. One that stood on a PR just merged needs no\ntask to point it at the default branch: Quoll does that, and `merge` waits for it.\n",
+            "",
+        );
+        let hash = sha256_hex(old.as_bytes());
         assert!(EARLIER_DEFAULTS.contains(&hash.as_str()), "{hash}");
     }
 

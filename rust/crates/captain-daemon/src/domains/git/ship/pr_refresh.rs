@@ -233,12 +233,6 @@ impl ShipTrees {
     /// After a push to a PR that is open: Captain's own text again, from the commits there now. No
     /// card when it fails: the work is in the PR either way.
     pub(super) async fn refresh_text(&self, task: &Task, repo_p: &Path, base: &Base, url: &str) {
-        // Without any the title would be the task's, in the person's words.
-        let branch = self.worktrees.branch_of(&task.id);
-        let own = self.commits(task, repo_p, &branch, &base.branch).await;
-        if own.is_ok_and(|c| c.is_empty()) {
-            return;
-        }
         let text = match self.whole_text(task, repo_p, base).await {
             Ok(t) => t,
             Err(e) => {
@@ -246,6 +240,14 @@ impl ShipTrees {
                 return;
             }
         };
+        // Without any the title would be the task's, in the person's words. Asked after the text was
+        // made: a PR merged in between lost its commits to the default branch, and a merged PR got
+        // the task's title and brief (real Claude, 12/25).
+        let branch = self.worktrees.branch_of(&task.id);
+        let own = self.commits(task, repo_p, &branch, &base.branch).await;
+        if own.is_ok_and(|c| c.is_empty()) {
+            return;
+        }
         let (title, body) = (Some(text.title.as_str()), Some(text.body.as_str()));
         let ours = self.store.query(|c| opened_by_quoll(c, &task.id, url));
         let checked = Checked {
