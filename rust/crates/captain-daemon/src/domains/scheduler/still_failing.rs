@@ -2,11 +2,12 @@
 //! that worker stops without handing the task over again, the person hears of the failure after all.
 
 use captain_core::{
-    Ask, AskKind, AskListParams, Core, CreateAskParams, ReadEventsParams, Run, Task, Verdict,
-    VerdictResult,
+    Ask, AskKind, AskListParams, AskState, Core, CreateAskParams, ReadEventsParams, Run, Task,
+    Verdict, VerdictResult,
 };
 use captain_protocol::CaptainError;
 
+use crate::domains::policies::typed_input::TYPED_MARK;
 use crate::domains::text::clip;
 use crate::domains::verify::service::{answers::ACCEPT, judge::headline};
 
@@ -55,6 +56,31 @@ pub(super) fn untold(c: &Core, task_id: &str) -> Result<Option<Verdict>, Captain
     Ok(Some(v))
 }
 
+/// Whether the person has a card about the failed check and nobody told the worker anything since.
+/// It waits for their answer then: reminded to hand over, it did, the same check failed once more,
+/// and the card went away under the person (exploratory test 12/24).
+pub(super) fn with_person(c: &Core, run: &Run, task_id: &str) -> Result<bool, CaptainError> {
+    let open = c.ask_all(&AskListParams {
+        task_id: Some(task_id.to_owned()),
+        state: Some(AskState::Open),
+        route_to: Some("user".into()),
+        ..AskListParams::default()
+    })?;
+    let cards = open.iter().filter(|a| a.kind == AskKind::VerifyFail);
+    let Some(card) = cards.max_by(|a, b| a.created_at.cmp(&b.created_at)) else {
+        return Ok(false);
+    };
+    let own = c.run_and_before(&run.id)?;
+    let told = |text: &str| {
+        let to = |id: &String| text.contains(&format!("{TYPED_MARK} worker {id} "));
+        own.iter().any(to)
+    };
+    let past = c.task_past(task_id)?;
+    Ok(!past
+        .iter()
+        .any(|i| i.ts >= card.created_at && told(&i.text)))
+}
+
 /// The card the check would have made, with what the worker said when it stopped.
 pub(super) fn card(task: &Task, run: &Run, v: &Verdict, last: &str) -> CreateAskParams {
     let last = clip(last.trim(), 800);
@@ -76,7 +102,10 @@ pub(super) fn card(task: &Task, run: &Run, v: &Verdict, last: &str) -> CreateAsk
 #[cfg(test)]
 mod tests {
     use captain_core::domains::verdicts::RecordVerdictParams;
-    use captain_core::{Ask, AskListParams, AskState, RunRole, VerdictResult, VerdictStage};
+    use captain_core::{
+        Ask, AskKind, AskListParams, AskState, CreateAskParams, RunRole, VerdictResult,
+        VerdictStage,
+    };
     use serde_json::json;
 
     use crate::testkit::Harness;
@@ -195,5 +224,31 @@ mod tests {
         let told = cards(&h, &t);
         assert_eq!(told.len(), 1);
         assert!(!told[0].body.contains("lint fails"), "{}", told[0].body);
+    }
+
+    /// Reminded to hand over, it did, and the card was gone before the person could answer it.
+    #[tokio::test]
+    async fn a_worker_whose_failed_check_is_with_the_person_is_left_alone() {
+        let h = Harness::new(true).await;
+        let t = task(&h).await;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        let wh = &h.domains.worker_handover;
+        fails(&h, &t, &w);
+        let p = CreateAskParams {
+            body: "lint fails again".into(),
+            task_id: Some(t.clone()),
+            kind: Some(AskKind::VerifyFail),
+            route_to: Some("user".into()),
+            ..CreateAskParams::default()
+        };
+        h.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap();
+        for _ in 0..3 {
+            wh.on_turn_ended(&w, "I can't mend it.").await.unwrap();
+        }
+        let open = cards(&h, &t);
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert!(open[0].body.contains("lint fails again"));
     }
 }
