@@ -26,14 +26,15 @@ fn main() {
 mod screens {
     use std::{
         future::Future as _,
-        path::PathBuf,
+        path::{Path, PathBuf},
         pin::pin,
         sync::Arc,
         task::{Context as TaskCx, Poll, Waker},
     };
 
     use super::compare::{compare_all, scratch};
-    use captain_desktop::demo::{self, DemoApp, plan};
+    use captain_desktop::app::nav;
+    use captain_desktop::demo::{self, DemoApp, plan, shop};
     use gpui_kit::{
         AnyWindowHandle, Entity, HeadlessAppContext,
         assets::Assets,
@@ -41,7 +42,7 @@ mod screens {
         driver::Session,
     };
 
-    pub fn run() {
+    fn context() -> HeadlessAppContext {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_kit::platform::current_platform(true).text_system(),
             Arc::new(Assets),
@@ -56,6 +57,11 @@ mod screens {
             };
             Theme::change(m, None, cx);
         });
+        cx
+    }
+
+    pub fn run() {
+        let mut cx = context();
         let (handle, app) = open(&mut cx);
         let mut session = Session::new();
         session.add_window(handle);
@@ -118,6 +124,7 @@ mod screens {
         run.line(&mut cx, "wait 300");
         run.shot(&mut cx, "04-diff-split");
 
+        run.shots.extend(parts(&run.out));
         let failures = compare_all(&run.shots, &run.out);
         assert!(
             failures.is_empty(),
@@ -125,6 +132,27 @@ mod screens {
             failures.join("\n")
         );
         println!("screens: {} screenshots match", run.shots.len());
+    }
+
+    /// A plan of several parts, one at a time beside its contents. In an app of its own: what the
+    /// other plan kept (picks, the plan as last seen) belongs to the same task id.
+    fn parts(out: &Path) -> Vec<String> {
+        let mut cx = context();
+        cx.update(|cx| nav::install(|_| shop::store(), cx));
+        let (handle, _) = open(&mut cx);
+        let mut session = Session::new();
+        session.add_window(handle);
+        let mut run = Run {
+            session,
+            shots: Vec::new(),
+            out: out.to_owned(),
+        };
+        run.shot(&mut cx, "05-plan-parts-overview");
+        run.line(&mut cx, &format!("click id:plan-go-{}", shop::id("10")));
+        run.line(&mut cx, "frame 2");
+        run.line(&mut cx, "scroll 700 500 0 900");
+        run.shot(&mut cx, "05b-plan-one-part");
+        run.shots
     }
 
     struct Run {
