@@ -314,7 +314,10 @@ impl Captain {
             while let Some(msg) = rx.recv().await {
                 let Some(me) = me.upgrade() else { break };
                 match msg {
-                    Inbound::Agent(m) => me.on_agent_event(&m),
+                    Inbound::Agent(m) => {
+                        me.note_read(&m).await;
+                        me.on_agent_event(&m);
+                    }
                     Inbound::Core(batch) => {
                         for e in batch.iter() {
                             me.on_core_event(e).await;

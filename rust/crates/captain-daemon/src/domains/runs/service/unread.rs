@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use captain_adapters::claude_code::recall::same_message;
+use captain_adapters::claude_code::recall::{self, same_message};
 use captain_adapters::{InputState, Origin};
-use captain_core::Run;
+use captain_core::{AgentStatus, Run, RunState};
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
@@ -244,11 +244,43 @@ impl Runs {
         self.save_unread(&st, run_id);
     }
 
+    /// Which of these messages the agent had read when its last turn ended, by its session log:
+    /// Claude takes them in at each step, also at one whose command a hook refused, which nothing
+    /// announces, and starts a turn with all that wait.
+    pub async fn read_by_last_answer(&self, run_id: &str, texts: Vec<String>) -> Vec<String> {
+        let Ok(run) = self.get(run_id) else {
+            return Vec::new();
+        };
+        let (log, _) = self.log_tail(&run, None).await;
+        tokio::task::spawn_blocking(move || recall::read_before_last_answer(&log, &texts))
+            .await
+            .unwrap_or_default()
+    }
+
+    /// At work on a message out of its queue, a turn no hook announces: the run still reads idle,
+    /// and what is typed now waits as it does in any other turn. Taken for the start of a turn, it
+    /// was forgotten when the daemon went away before its answer (exploratory I108, 12/24).
+    pub(super) fn on_its_queue(&self, run: &Run) -> bool {
+        if run.state != RunState::Idle || run.agent_status != Some(AgentStatus::Working) {
+            return false;
+        }
+        let st = lock(&self.st);
+        !st.rested.contains(&run.id)
+            && st.unread.get(&run.id).is_some_and(|v| {
+                v.iter().any(|s| {
+                    s.message.origin == Origin::User
+                        && s.busy
+                        && matches!(s.stage, Stage::InQueue | Stage::Used)
+                })
+            })
+    }
+
     /// A turn ended: what was sent before it is read, and Claude starts on its queue. That gives
     /// each message a turn of its own, so its log says which ones still wait.
     pub(super) fn queue_used(&self, run_id: &str) {
         {
             let mut st = lock(&self.st);
+            st.rested.remove(run_id);
             if !st.unread.contains_key(run_id) {
                 return;
             }

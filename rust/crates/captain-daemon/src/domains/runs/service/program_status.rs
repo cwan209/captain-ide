@@ -14,7 +14,7 @@ use captain_mux::status::{ProgramStatus, StatusKind, StatusState};
 use captain_protocol::AskReason;
 
 use super::early_exit::TOO_OLD;
-use super::{ANSWER_IN_TERMINAL, Runs};
+use super::{ANSWER_IN_TERMINAL, Runs, lock};
 
 /// How a blocked-without-hook ask begins: how it is found again to close.
 const BLOCKED_IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
@@ -36,6 +36,9 @@ impl Runs {
             return;
         }
         let (status, kind) = from_report(report);
+        if status != AgentStatus::Working {
+            lock(&self.st).rested.insert(run_id.to_owned());
+        }
         let Ok(run) = self.get(run_id) else { return };
         if run.state.is_terminal()
             || (run.agent_status == Some(status) && run.agent_status_kind == kind)
