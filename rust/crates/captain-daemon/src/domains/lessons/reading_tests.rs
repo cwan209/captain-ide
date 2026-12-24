@@ -1,0 +1,149 @@
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use captain_core::{ReadEventsParams, TaskIntent};
+use serde_json::{Value, json};
+
+use crate::testkit::{Harness, commit_file, set_intent};
+
+const ON: &str = r#"{"lessons":{"enabled":true}}"#;
+
+/// A daemon that reads at once, and whose `claude` writes down what it was asked and prints the
+/// file `answer`, as JSON the way `claude -p` does.
+async fn home() -> Harness {
+    let dir = tempfile::tempdir().unwrap().keep();
+    let claude = dir.join("claude");
+    let h = Harness::with_vars(&[
+        ("CAPTAIN_LESSONS", "1"),
+        ("CAPTAIN_LESSONS_SWEEP_S", "0.05"),
+        ("CAPTAIN_LESSONS_SETTLE_S", "0.001"),
+        ("CAPTAIN_LESSONS_PAUSE_S", "0.05"),
+        ("CAPTAIN_CLAUDE_PATH", claude.to_str().unwrap()),
+        ("HOME", dir.to_str().unwrap()),
+        ("PATH", &std::env::var("PATH").unwrap()),
+    ])
+    .await;
+    std::fs::create_dir_all(&h.rt.config.home).unwrap();
+    let script = "#!/bin/sh\ncd \"$HOME\" || exit 1\necho x >>calls\ncat >asked\ncat answer\n";
+    std::fs::write(&claude, script).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    h
+}
+
+fn there(h: &Harness, file: &str) -> PathBuf {
+    PathBuf::from(h.rt.config.var("HOME").unwrap()).join(file)
+}
+
+fn calls(h: &Harness) -> usize {
+    std::fs::read_to_string(there(h, "calls")).map_or(0, |s| s.lines().count())
+}
+
+fn answers(h: &Harness, lessons: &Value) {
+    let text = json!({ "lessons": lessons }).to_string();
+    let printed = json!({ "is_error": false, "result": text, "total_cost_usd": 0.04 });
+    std::fs::write(there(h, "answer"), printed.to_string()).unwrap();
+}
+
+fn switch(h: &Harness, config: &str) {
+    std::fs::write(h.rt.config.home.join("config.json"), config).unwrap();
+}
+
+/// A finished task the person had commented on.
+async fn finished(h: &Harness, title: &str, comment: Option<&str>) -> String {
+    let p = json!({ "title": title, "phase": "approved", "brief": "b", "acceptance": "a" });
+    let made = h.ok("task.create", p).await;
+    let id = made["task"]["id"].as_str().unwrap().to_owned();
+    if let Some(body) = comment {
+        let p = json!({ "taskId": id, "field": "brief", "quote": "b", "body": body });
+        h.ok("comment.add", p).await;
+    }
+    set_intent(&h.store, &id, TaskIntent::Done);
+    h.rt.clock.advance(1000);
+    id
+}
+
+fn log(h: &Harness) -> String {
+    let all = ReadEventsParams::default();
+    let page = h.store.query(|c| c.read_events(&all)).unwrap();
+    serde_json::to_string(&page).unwrap()
+}
+
+async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never: {what}");
+}
+
+fn unread(h: &Harness) -> usize {
+    let all = h.store.query(|c| c.lesson_unread("9999")).unwrap();
+    all.len()
+}
+
+async fn list(h: &Harness) -> Vec<Value> {
+    let l = h.ok("lesson.list", json!({})).await;
+    l["items"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn off_nothing_is_read_and_turning_it_on_is_about_later_tasks() {
+    let h = home().await;
+    finished(&h, "Before", Some("Prices with A$")).await;
+    until("passed over", || unread(&h) == 0).await;
+    switch(&h, ON);
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(calls(&h), 0);
+}
+
+#[tokio::test]
+async fn a_finished_task_is_read_and_its_lessons_wait_for_the_person() {
+    let h = home().await;
+    commit_file(&h.ws, "README.md", "Run it with make.");
+    answers(
+        &h,
+        &json!([
+            { "kind": "rule", "title": "Prices", "body": "Write A$.", "evidence": "Prices with A$" },
+            { "kind": "rule", "title": "Tabs", "body": "Use tabs.", "evidence": "tabs, please" },
+        ]),
+    );
+    switch(&h, ON);
+    finished(&h, "Quiet", None).await;
+    until("the quiet one", || unread(&h) == 0).await;
+    assert_eq!(calls(&h), 0, "nothing to learn from it");
+    finished(&h, "Menu", Some("Prices with A$")).await;
+    until("read", || unread(&h) == 0).await;
+    let all = list(&h).await;
+    assert_eq!(all.len(), 1, "nobody asked for tabs: {all:?}");
+    assert_eq!(all[0]["state"], "proposed");
+    assert_eq!(all[0]["repo"], json!(h.ws.canonicalize().unwrap()));
+    let asked = std::fs::read_to_string(there(&h, "asked")).unwrap();
+    assert!(asked.contains("Run it with make.") && asked.contains("Prices with A$"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(calls(&h), 1, "once");
+    let log = log(&h);
+    assert!(
+        log.contains("1 noted, for the person to keep or drop ($0.04)"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn it_gives_up_on_a_task_the_model_does_not_answer_for() {
+    let h = home().await;
+    let said = r#"{"is_error":true,"result":"You've hit your limit"}"#;
+    std::fs::write(there(&h, "answer"), said).unwrap();
+    switch(&h, ON);
+    finished(&h, "Menu", Some("Prices with A$")).await;
+    until("given up", || unread(&h) == 0).await;
+    assert_eq!(calls(&h), 3);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let log = log(&h);
+    assert!(
+        log.contains("could not read this task: You've hit your limit"),
+        "{log}"
+    );
+}

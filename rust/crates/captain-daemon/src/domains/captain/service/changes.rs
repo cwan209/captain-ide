@@ -81,6 +81,7 @@ impl Captain {
             | "task.moved" => self.structure_news(kind, &e.entity_id, j, actor),
             "ask.created" => self.ask_news(&e.entity_id),
             "ask.dismissed" if actor == "system" => self.last_question(&e.entity_id),
+            "task.logged" if actor == "system" => self.broken_news(&e.entity_id, j),
             "artifact.added" => self.part_pr_news(j),
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
@@ -178,7 +179,7 @@ impl Captain {
     }
 
     /// A task as Captain reads it in an event: with who created it (#194).
-    fn task_ref(&self, id: &str, title: &str) -> String {
+    pub(super) fn task_ref(&self, id: &str, title: &str) -> String {
         let by = self
             .store
             .query(|c| c.creator_of("task", id))
