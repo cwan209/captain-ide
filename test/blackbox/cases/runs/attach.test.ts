@@ -58,6 +58,6 @@ describe('capi tui', () => {
     const r = await w.cap`tui`;
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('capi tui was removed');
-    expect(r.stderr).toContain('Captain.app');
+    expect(r.stderr).toContain('Capi.app');
   });
 });

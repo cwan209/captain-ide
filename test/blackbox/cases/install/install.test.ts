@@ -102,7 +102,7 @@ describe('install.sh', () => {
 
       const cap = spawnSync(join(home, '.local', 'bin', 'capi'), ['--help'], { encoding: 'utf8' });
       expect(cap.status).toBe(0);
-      expect(cap.stdout).toMatch(/^capi: drive Captain/);
+      expect(cap.stdout).toMatch(/^capi: drive Capi/);
 
       // An install from before the rename left ~/.local/bin/cap; a repair removes ours, not others'.
       const bin = join(home, '.local', 'bin');
@@ -132,7 +132,7 @@ describe('install.sh', () => {
       writeFileSync(join(bin, 'capi'), '#!/bin/sh\necho mine\n');
       const refused = install(home, tarball);
       expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain("is not Captain's");
+      expect(refused.stderr).toContain("is not Capi's");
       expect(readFileSync(join(bin, 'capi'), 'utf8')).toContain('echo mine');
       expect(existsSync(join(home, '.captain'))).toBe(false);
 
@@ -228,7 +228,7 @@ describe('install.sh', () => {
       writeFileSync(join(shims, 'tar'), '#!/bin/sh\nkill -TERM $PPID\n', { mode: 0o755 });
       const path = `${shims}:${process.env['PATH'] ?? ''}`;
       const r = install(home, tarball, { PATH: path });
-      expect(r.stderr).toBe('captain: stopped, nothing was changed; run this again to finish\n');
+      expect(r.stderr).toBe('capi: stopped, nothing was changed; run this again to finish\n');
       expect(r.status).toBe(143);
       expect(readdirSync(join(home, '.captain'))).toEqual([]);
     } finally {
@@ -389,7 +389,7 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
 
   // Captain's session stays open all day: counted as a live run, it refused every upgrade (12/22).
   test.runIf(realDaemonAvailable())(
-    'upgrade does not wait for Captain sitting at its prompt',
+    'upgrade does not wait for Capi sitting at its prompt',
     async () => {
       const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
       try {
