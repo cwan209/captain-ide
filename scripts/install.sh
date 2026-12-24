@@ -82,9 +82,11 @@ captain_install() {
   # A command of the same name that Quoll did not write is the person's own (this is the test
   # `capi doctor` and `capi uninstall` use for our shim).
   shim="$HOME/.local/bin/capi"
-  if [ -e "$shim" ] && ! head -c 4096 "$shim" | grep -aq 'CAPTAIN_HOME=.*/daemon/current/bin/cap'; then
-    die "$shim is there already and is not Quoll's: rename or remove it, then run this again (nothing was changed)"
-  fi
+  for s in "$HOME/.local/bin/quoll" "$shim"; do
+    if [ -e "$s" ] && ! head -c 4096 "$s" | grep -aq 'CAPTAIN_HOME=.*/daemon/current/bin/cap'; then
+      die "$s is there already and is not Quoll's: rename or remove it, then run this again (nothing was changed)"
+    fi
+  done
 
   home="${CAPTAIN_HOME:-$HOME/.captain}"
   mkdir -p "$home"
@@ -325,17 +327,20 @@ captain_install() {
   if [ -f "$shim" ] && ! grep -qF "CAPTAIN_HOME=\"$home\" exec" "$shim"; then
     say "note: $shim was for another Quoll home; it is now for $home"
   fi
-  cat >"$bindir/capi.new" <<EOF
+  # `quoll` is the command; `capi`, its name until 12/24, goes on working: agents and scripts call it.
+  for name in quoll capi; do
+    cat >"$bindir/$name.new" <<EOF
 #!/bin/sh
 CAPTAIN_HOME="$home" exec "$cur/bin/capi" "\$@"
 EOF
-  chmod 755 "$bindir/capi.new"
-  mv -f "$bindir/capi.new" "$bindir/capi"
+    chmod 755 "$bindir/$name.new"
+    mv -f "$bindir/$name.new" "$bindir/$name"
+  done
   # The CLI was called `cap` until 12/15. Remove our old shim, and only ours: the one that execs
   # into this Quoll home.
   if [ -f "$bindir/cap" ] && grep -q "CAPTAIN_HOME=\"$home\" exec" "$bindir/cap" 2>/dev/null; then
     rm -f "$bindir/cap"
-    say "removed the old $bindir/cap shim; the command is now capi"
+    say "removed the old $bindir/cap shim; the command is now quoll"
   fi
   say "installed build $hash in $dest"
   stopped_at="build $hash is installed"

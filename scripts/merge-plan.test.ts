@@ -106,26 +106,33 @@ describe('ahead', () => {
     conclusion,
     updated_at: `2026-12-23T${ended}Z`,
   });
-  const of = (...workflow_runs: object[]) => ahead({ workflow_runs }, ['5', '6'], now);
+  const older = new Date('2026-12-23T09:50:00Z');
+  const since = new Date('2026-12-23T09:55:00Z');
+  const of = (...workflow_runs: object[]) => ahead({ workflow_runs }, ['5', '6'], since, now);
   it('takes what runs and what just passed', () => {
     expect(
       of(
-        run(labelOf(['12', '3'], ['9'], now), 'in_progress', null),
-        run(labelOf(['4'], [], now), 'completed', 'success'),
+        run(labelOf(['12', '3'], ['9'], older, 1), 'in_progress', null),
+        run(labelOf(['4'], [], older, 1), 'completed', 'success'),
       ),
     ).toEqual(['3', '4', '12']);
   });
   it('leaves out what failed, what is long over and its own PRs', () => {
     expect(
       of(
-        run(labelOf(['1'], [], now), 'completed', 'failure'),
-        run(labelOf(['2'], [], now), 'completed', 'success', '09:50:00'),
-        run(labelOf(['5'], [], now), 'queued', null),
+        run(labelOf(['1'], [], older, 1), 'completed', 'failure'),
+        run(labelOf(['2'], [], older, 1), 'completed', 'success', '09:50:00'),
+        run(labelOf(['5'], [], older, 1), 'queued', null),
       ),
     ).toEqual([]);
   });
-  it('does not wait for one that waits for it', () => {
-    expect(of(run(labelOf(['7'], ['6'], now), 'in_progress', null))).toEqual([]);
+  it('waits for older merges only, so that two never wait for each other', () => {
+    const younger = new Date('2026-12-23T09:56:00Z');
+    expect(of(run(labelOf(['7'], [], younger, 1), 'in_progress', null))).toEqual([]);
+    expect(of(run(labelOf(['7'], ['6'], older, 3), 'in_progress', null))).toEqual(['7']);
+  });
+  it('reads the label of a script from before the attempts', () => {
+    expect(of(run('#7 at 2026-12-23T09:50:00.000Z with #1', 'in_progress', null))).toEqual(['7']);
   });
 });
 

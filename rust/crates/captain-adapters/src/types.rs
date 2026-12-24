@@ -653,9 +653,20 @@ pub trait Adapter: Send + Sync {
     fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
         Vec::new()
     }
-    /// What makes two requests to leave the sandbox the same call: the directory and the exact
-    /// command, or the repository when all they do is commit there. `None` when `signal` is no
-    /// such request.
+    /// Whether `signal` asks to run, outside the sandbox, only what belongs to the repository at
+    /// `folder` (its make targets, scripts, tests and builds) or to read what holds no secrets.
+    fn runs_own_code(
+        &self,
+        _signal: &str,
+        _payload: &Value,
+        _folder: &Path,
+        _captain_home: &Path,
+    ) -> bool {
+        false
+    }
+    /// What makes two requests to leave the sandbox the same call: the directory and the command
+    /// without the lookups and log files around it, or the repository when all they do is commit
+    /// there. `None` when `signal` is no such request.
     fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {
         None
     }
@@ -672,6 +683,11 @@ pub trait Adapter: Send + Sync {
     /// What the prompt hook prints about a prompt that neither the person nor Captain wrote, so the
     /// agent does not take it for the person's; `None`: the agent knows by itself.
     fn stray_prompt_reply(&self, _prompt: &str) -> Option<String> {
+        None
+    }
+    /// What the prompt hook prints to have the agent read `note` beside the prompt; `None`: this
+    /// agent cannot be told anything there.
+    fn prompt_note_reply(&self, _note: &str) -> Option<String> {
         None
     }
     /// Drop per-run translation state once the run is over.

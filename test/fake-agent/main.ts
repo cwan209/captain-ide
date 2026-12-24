@@ -337,7 +337,16 @@ class FakeAgent {
         },
         logTo: this.logPath,
       });
-      this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
+      this.log({
+        t: 'hook',
+        event,
+        command,
+        exitCode: r.exitCode,
+        timedOut: r.timedOut,
+        payload,
+        // What the agent reads: a decision, or context beside a prompt.
+        ...(r.stdout.trim() === '' ? {} : { stdout: r.stdout }),
+      });
       outs.push(r.stdout);
     }
     if (commandsFor(this.settings, event, toolName).length === 0)

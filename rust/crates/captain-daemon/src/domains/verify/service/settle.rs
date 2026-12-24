@@ -48,7 +48,7 @@ impl Verify {
             self.drop_archived(&[task_id.to_owned()]);
             return Ok(());
         }
-        self.turn_over(task_id, panel).await?;
+        let over = self.turn_over(task_id, panel).await?;
         let _acting = self.acting.read().await;
         // Those who deliver a task that becomes done are about to stop too.
         if self.stopping() {
@@ -74,7 +74,11 @@ impl Verify {
                 _ => return Ok(()),
             }
         };
-        self.act_on(task_id, flight).await?;
+        if over || self.withdrawn(task_id, flight.since)? {
+            self.act_on(task_id, flight).await?;
+        } else {
+            self.never_ended(task_id).await?;
+        }
         // A new panel started in its place has its own entry; that one stays.
         self.over(task_id, panel, false);
         Ok(())

@@ -313,3 +313,17 @@ fn the_text_of_the_files_is_searched_too(cx: &mut TestAppContext) {
     click(&app, cx, "repo-places-close");
     app.window(cx, |w, _| assert!(w.try_find("repo-places").is_none()));
 }
+
+#[gpui_kit::test]
+fn a_patch_file_is_drawn_as_the_diff_it_holds(cx: &mut TestAppContext) {
+    let app = open(cx, PATCH, "worktree");
+    app.window(cx, |w, cx| w.click(("code-row", 0usize), cx));
+    click(&app, cx, "code-mode-repo");
+    let has =
+        |cx: &mut TestAppContext, id: &'static str| app.window(cx, |w, _| w.try_find(id).is_some());
+    assert!(has(cx, "patch-diff") && has(cx, "repo-next"));
+    click(&app, cx, "repo-raw");
+    assert!(has(cx, "repo-file") && !has(cx, "patch-diff"));
+    click(&app, cx, "repo-raw");
+    assert!(has(cx, "patch-diff"));
+}
