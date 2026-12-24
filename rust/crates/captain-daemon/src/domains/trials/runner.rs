@@ -32,6 +32,7 @@ pub(super) mod asking;
 mod brief;
 pub(super) mod cancelled;
 mod numbers;
+pub(super) mod pause;
 pub(super) mod restart;
 mod stop;
 pub(super) mod turn_end;
@@ -134,12 +135,15 @@ impl Trials {
     // ---- following runs ----------------------------------------------------------------------
 
     pub(crate) fn on_run_changed(self: &Arc<Self>, run: &Run) {
-        // `errored` too: Claude has given up on the turn and waits at its prompt, and nobody
-        // writes to a variant. Left running, it held the whole trial (exploratory P23, 12/22).
+        // `errored` too: Claude has given up on the turn and waits at its prompt. Left running, it
+        // held the whole trial (exploratory P23, 12/22). One that goes on by itself is waited for.
         let ended =
             matches!(run.state, RunState::Idle | RunState::Errored) || run.state.is_terminal();
         if !ended {
             self.follow_asks(run);
+            return;
+        }
+        if self.is_paused(run) {
             return;
         }
         let phase = {
@@ -695,7 +699,11 @@ impl Trials {
             trial_id: full.trial.id.clone(),
             variant: row.variant,
             cost_usd: cost_of(&runs),
-            duration_sec: self.seconds_worked(&runs),
+            duration_sec: self.seconds_worked(&runs).map(|s| {
+                (s - live.map_or(0.0, |l| l.pause.lost.as_secs_f64()))
+                    .max(0.0)
+                    .round()
+            }),
             // Claude's own count is one model call per tool call, plus the final answer.
             turns: run.map(|_| tool_calls + 1),
             asks: run.map(|r| i64::try_from(self.asks_of(r).len()).unwrap_or(0)),
