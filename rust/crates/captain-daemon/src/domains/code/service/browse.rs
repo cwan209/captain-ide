@@ -6,9 +6,9 @@ use std::time::Duration;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{
-    CODE_DEFAULT_MAX_BYTES, Code, PLAIN_SEARCH_BYTES, PLAIN_SEARCH_FILES, ReadOut, ReadParams,
-    Root, SEARCH_TEXT_MAX, SearchItem, SearchOut, SearchParams, TREE_LIMIT, TreeOut, TreeParams,
-    not_found, sorted_unique, under,
+    CODE_DEFAULT_MAX_BYTES, Code, DiffView, PLAIN_SEARCH_BYTES, PLAIN_SEARCH_FILES, ReadOut,
+    ReadParams, Root, SEARCH_TEXT_MAX, SearchItem, SearchOut, SearchParams, TREE_LIMIT, TreeOut,
+    TreeParams, not_found, sorted_unique, under,
 };
 use crate::domains::code::paths::{clean_rel, inside, is_file, looks_binary};
 use crate::domains::git::Worktrees;
@@ -62,6 +62,17 @@ impl Code {
             let rev = self
                 .g(&repo, &["rev-parse", &format!("refs/heads/{}", rec.branch)])
                 .await?;
+            return Ok(Root::Revision {
+                cwd: repo,
+                rev,
+                task_id: Some(task.id),
+            });
+        }
+        // Merged and cleaned up: its merge commit still has the files as it left them.
+        let merged = self.compute(&repo, &task.id, true).await?;
+        if merged.view == DiffView::Merged
+            && let Some(rev) = merged.head
+        {
             return Ok(Root::Revision {
                 cwd: repo,
                 rev,
