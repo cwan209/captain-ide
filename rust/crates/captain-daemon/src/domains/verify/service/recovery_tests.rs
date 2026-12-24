@@ -156,3 +156,26 @@ async fn a_verdict_from_a_verifier_not_yet_noted_counts() {
     saved.seq = Some(h.domains.verify.log_head());
     assert!(answers(&saved).0.is_empty());
 }
+
+/// Load round 41: on a slow disk it was told that its check already had a verdict, and left.
+#[tokio::test]
+async fn a_verifier_without_its_seat_yet_is_told_to_try_again() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let id = task(&h).await;
+    let (run, _) = under_check(&h, &id).await;
+    let seats = |runs: Vec<String>, starting: bool| {
+        let mut st = h.domains.verify.lock();
+        let Some(super::super::Flight::Panel(p)) = st.in_flight.get_mut(&id) else {
+            panic!("no panel");
+        };
+        p.runs = runs;
+        p.starting = starting;
+    };
+    let p: super::super::RecordParams = serde_json::from_value(pass()).unwrap();
+    let answer = || h.domains.verify.record_from_verifier(&run, &p);
+    seats(Vec::new(), true);
+    let e = answer().unwrap_err();
+    assert!(e.body.hint.unwrap().contains("again in a few seconds"));
+    seats(vec![run.clone()], false);
+    answer().unwrap();
+}

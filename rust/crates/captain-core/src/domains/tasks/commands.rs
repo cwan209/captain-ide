@@ -23,7 +23,7 @@ use serde_json::json;
 use super::rows::{
     all_deps, all_tasks, children_of, find_task, insert_task, load_task, subtree_ids, write_task,
 };
-use crate::domains::asks::dismiss_open_asks;
+use crate::domains::asks::{TASK_ARCHIVED, dismiss_open_asks};
 use crate::error::{ErrorExt, OrInternal, conflict, validation};
 use crate::model::{Task, TaskDep, TaskIntent, TaskPhase};
 use crate::sql::{diff, execute, object, resolve_id, scalar, to_obj};
@@ -360,6 +360,14 @@ impl Core {
                 updated_at: tx.now().to_owned(),
                 ..merged
             };
+            if before.intent == TaskIntent::Cancelled && after.intent != TaskIntent::Cancelled {
+                // Cancelled tasks wait for nothing, so what was linked or moved meanwhile passed.
+                let mut tasks = all_tasks(tx.conn)?;
+                for t in tasks.iter_mut().filter(|t| t.id == after.id) {
+                    t.clone_from(&after);
+                }
+                refuse_new_deadlock(tx.conn, &tasks, &all_deps(tx.conn)?, "reopening this")?;
+            }
             // Above it first: a subtask done after that is what the scheduler checks the tree for.
             if finished_draft(tx.conn, &before, &after)? {
                 reopen_ancestors(tx, &after)?;
@@ -571,7 +579,7 @@ impl Core {
             let ids = subtree_ids(tx.conn, &root.id)?;
             refuse_live_runs(&live_runs_in(tx.conn, &ids)?)?;
             let archived = archive_ids(tx, &ids)?;
-            let asks_dismissed = dismiss_open_asks(tx, &ids, "task archived")?;
+            let asks_dismissed = dismiss_open_asks(tx, &ids, TASK_ARCHIVED)?;
             if !archived.is_empty() {
                 let now = tx.now().to_owned();
                 tx.emit(
@@ -634,7 +642,9 @@ impl Core {
                     &root.id,
                     object(json!({ "ids": restored })),
                 )?;
-                reopen_above(tx, &restored)?;
+                // Inside it all is as it was: a tree the person marked done with open subtasks went to
+                // work by itself when it was only taken out again (exploratory test 12/23).
+                reopen_above(tx, std::slice::from_ref(&root.id))?;
             }
             Ok(UnarchiveResult { restored })
         })

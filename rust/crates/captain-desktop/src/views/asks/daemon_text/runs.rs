@@ -18,6 +18,8 @@ const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 const SAYS: &str = " It says: \"";
 const ANSWER_ONCE: &str =
     "Claude keeps the answer for this repository: later agents do not ask again.";
+pub(super) const TOO_OLD: &str =
+    "This Claude Code is most likely too old for Captain: update it (`claude update`).";
 const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
 
 const BAD_MODEL: &str = "Claude cannot use the model \"";
@@ -147,6 +149,13 @@ pub(super) fn runs(b: &str) -> Option<Said> {
     None
 }
 
+pub(super) fn too_old() -> &'static str {
+    t!(
+        "\n多半是 Claude Code 太旧了：在终端里运行 `claude update` 升级，再重新开始这个任务。",
+        "\nThis Claude Code is most likely too old: update it with `claude update` in a terminal, then start the task again."
+    )
+}
+
 /// Blocked on a dialog no hook told the daemon about.
 pub(super) fn waits_in_terminal(b: &str) -> Option<Said> {
     // One line: a command card goes on below its first line, and the command must show.
@@ -163,6 +172,8 @@ pub(super) fn waits_in_terminal(b: &str) -> Option<Said> {
             "\n只用回答一次：Claude 会为这个仓库记住，以后的 agent 不再问。",
             "\nOnce is enough: Claude keeps the answer for this repository, and later agents do not ask."
         )
+    } else if rest.ends_with(TOO_OLD) {
+        too_old()
     } else if rest.ends_with(FIX_FILE) {
         t!(
             "\n这个文件修好之前，每个 agent 都会停在这里。",

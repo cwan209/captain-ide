@@ -161,6 +161,19 @@ fn open_work_back_from_the_archive_reopens_what_is_above_it() {
     assert_eq!(intent(&core, &root), TaskIntent::Todo);
 }
 
+/// It started its agents again, though nobody had asked for more than to see it.
+#[test]
+fn a_done_tree_back_from_the_archive_stays_done() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "root", None);
+    let a = create(&mut core, "a", Some(&root));
+    set_intent(&mut core, &root, TaskIntent::Done);
+    core.task_archive(&ctx(), &IdParams::new(&root)).unwrap();
+    core.task_unarchive(&ctx(), &IdParams::new(&root)).unwrap();
+    assert_eq!(intent(&core, &root), TaskIntent::Done);
+    assert_eq!(intent(&core, &a), TaskIntent::Todo);
+}
+
 /// Exploratory C24, 12/23: a draft that the person started by hand was merged into the done task's
 /// branch, and its PR never got that work. One ticked off without a worker brings nothing.
 #[test]

@@ -310,7 +310,22 @@ impl Worktrees {
         if let Some(repo) = self.trial_variant_repo(&task_id, path) {
             return pin_worktree(Path::new(&repo), path);
         }
-        Err("no task worktree is recorded there".to_owned())
+        // Left behind (its row went with a restored backup): of a repository Captain has on record,
+        // when that repository itself names the directory.
+        let all = self.store().query(captain_core::Core::worktrees_all);
+        let known: std::collections::BTreeSet<String> = all
+            .map_err(|e| e.body.message)?
+            .into_iter()
+            .map(|w| w.repo)
+            .collect();
+        known
+            .iter()
+            .map(Path::new)
+            .find(|r| check_registered(path, r).is_ok())
+            .map_or_else(
+                || Err("no task worktree is recorded there".to_owned()),
+                |r| pin_worktree(r, path),
+            )
     }
 
     async fn g(&self, cwd: &Path, args: &[&str]) -> Result<String, CaptainError> {

@@ -109,6 +109,7 @@ impl Frame {
             }),
         ];
         let sidebar = pages::sidebar(window, cx);
+        let safe_mode = cx.new(|_| SafeMode::new(store.clone()));
         let mut this = Self {
             store,
             nav,
@@ -125,7 +126,7 @@ impl Frame {
                 .try_global::<sidebar_width::File>()
                 .map_or(sidebar_width::DEFAULT, |f| sidebar_width::load(&f.0)),
             resizing: false,
-            safe_mode: cx.new(|_| SafeMode::default()),
+            safe_mode,
             _subs: subs,
             _minutes: cx.spawn_in(window, async move |_, cx| {
                 loop {
@@ -269,7 +270,7 @@ impl Frame {
                     }),
             );
         }
-        if data.connected && data.safe_mode {
+        if data.connected && data.restart.is_some() {
             bar = bar.child(self.safe_mode.clone());
         }
         if let Some(note) = crate::store::notice::outdated(

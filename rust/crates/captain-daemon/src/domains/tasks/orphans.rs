@@ -40,7 +40,7 @@ impl Tasks {
             }
         }
         if !removed.is_empty() {
-            self.tell_orphans(false)?;
+            self.tell_orphans(false).await?;
         }
         Ok(json!({ "removed": removed, "skipped": skipped }))
     }
@@ -50,13 +50,13 @@ impl Tasks {
     pub async fn run_pending_cleanups(&self) -> Result<(), CaptainError> {
         cleanup::run_cleanups(&self.store, &self.worktrees, &self.rt.config.runs_dir, None).await?;
         self.finish_archives().await?;
-        self.tell_orphans(true)
+        self.tell_orphans(true).await
     }
 
     /// One open ask at a time says what is there now; the person removes what they confirm with
     /// `capi orphans remove`. The first card stayed when the files were gone, after a restart too
     /// (exploratory TQ52, 12/23).
-    fn tell_orphans(&self, unasked: bool) -> Result<(), CaptainError> {
+    async fn tell_orphans(&self, unasked: bool) -> Result<(), CaptainError> {
         let mut all = cleanup::orphan_run_dirs(&self.store, &self.rt.config.runs_dir);
         all.extend(self.worktrees.orphans()?);
         let mut open = self.store.query(|c| {
@@ -70,12 +70,18 @@ impl Tasks {
         if open.is_empty() && !unasked {
             return Ok(());
         }
-        let mut shown: Vec<String> = all.iter().take(20).map(|p| format!("- {p}")).collect();
+        let mut shown = Vec::new();
+        for p in all.iter().take(20) {
+            shown.push(match self.worktrees.uncommitted_in(Path::new(p)).await {
+                0 => format!("- {p}"),
+                n => format!("- {p} (uncommitted files: {n})"),
+            });
+        }
         if all.len() > 20 {
             shown.push(format!("- … and {} more", all.len() - 20));
         }
         let body = format!(
-            "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go.",
+            "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go. Uncommitted files are put on a branch first.",
             all.len(),
             shown.join("\n")
         );
