@@ -242,6 +242,7 @@ fn deleting_the_task_keeps_results_only() {
         &DeleteParams {
             id: t.clone(),
             delete_branches: None,
+            drop_lessons: None,
             extra: serde_json::Map::new(),
         },
     )
