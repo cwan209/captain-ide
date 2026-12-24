@@ -174,7 +174,7 @@ impl Scheduler {
             tracing::error!(error = %err, "leader pass failed");
         }
         self.settle_splits().await;
-        if let Err(err) = self.settle_merges() {
+        if let Err(err) = self.settle_merges().await {
             tracing::error!(error = %err, "could not look for merges tasks wait for");
         }
         let picked = match self.pick() {
