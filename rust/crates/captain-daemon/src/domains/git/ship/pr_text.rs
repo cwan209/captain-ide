@@ -18,6 +18,8 @@ use crate::run_control::short_id;
 
 /// Past this many the list says how many more there are.
 const MAX_LISTED: usize = 30;
+/// A longer line of a brief is no title.
+const MAX_TITLE: usize = 100;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct PrText {
@@ -85,17 +87,31 @@ pub(super) fn changes(commits: &[Commit]) -> Option<String> {
 /// One task's commits open with the change itself, and what follows corrects it. The first commit
 /// of a tree is only its first subtask's, so a tree goes by its own title, unless that is Chinese
 /// and the repository is not: two such titles ended up on an English main (real use, 12/23). Then
-/// it is the commit that says most.
+/// it is the title its leader put into its brief, else the commit that says most.
 pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     match commits {
         [first, rest @ ..] if rest.is_empty() || !shared => first.subject.clone(),
         [first, rest @ ..]
             if has_han(&task.title) && !commits.iter().any(|c| has_han(&c.subject)) =>
         {
-            format!("{} (and {} more)", telling(first, rest).subject, rest.len())
+            named(&task.brief).unwrap_or_else(|| {
+                format!("{} (and {} more)", telling(first, rest).subject, rest.len())
+            })
         }
         _ => task.title.clone(),
     }
+}
+
+/// The line `PR title: …` of a brief, which the leader's guide asks for. A part that brought member
+/// login was called "Keep the bookings in an SQLite database (and 4 more)" (real Claude, 12/24).
+fn named(brief: &str) -> Option<String> {
+    let line = brief.lines().rev().find_map(|l| {
+        let l = l.trim().trim_start_matches("- ").trim_matches('`');
+        l.strip_prefix("PR title:")
+    })?;
+    let title = line.trim().trim_matches('`').trim();
+    let fits = !title.is_empty() && title.chars().count() <= MAX_TITLE && !has_han(title);
+    fits.then(|| title.to_owned())
 }
 
 /// The first feature, else the first fix, else the first commit. The PR with the ordering of a

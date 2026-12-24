@@ -125,7 +125,11 @@ You do not implement it, and you never approve it yourself.
    part is then one PR with all under it; when its subtasks are to be PRs of their own, turn it on
    for the part too, after this task (`capi task set <part> --pr-per-subtask --expect-version <v>`): the
    part then only groups them. So group as you would without PRs: never flatten the plan to keep
-   its PRs, and never merge PRs into one to group it. A subtask that waits
+   its PRs, and never merge PRs into one to group it.
+   When the repository's commits (`git log`) are in another language than this plan, end the brief
+   of each task that has subtasks and gets a PR (a part, or this task) with a line of its own,
+   `PR title: Member login and booking rules`: what the whole of it changes, in the language and
+   style of those commits. Without it the PR is named after a single commit. A subtask that waits
    for another (`capi task block`), in its own part or in another, gets its PR stacked on that one's
    and starts as soon as that one is done; every other one starts from the default branch, so it must work without the rest. The Plan page says
    this by itself: in a decision, give only why.
@@ -320,6 +324,12 @@ mod tests {
     fn a_brief_starts_with_what_the_task_does_and_the_person_may_ask_for_smaller_steps() {
         assert!(PLAN_GUIDE.contains("The first paragraph of a brief is what the person reads"));
         assert!(PLAN_GUIDE.contains("do it even if one session could hold it"));
+    }
+
+    /// Real Claude, 12/24: the PR of a part had the subject of its first commit for a title.
+    #[test]
+    fn a_leader_names_the_pr_of_a_part() {
+        assert!(PLAN_GUIDE.contains("`PR title: Member login and booking rules`"));
     }
 
     /// Bench 12/21: a five-module spec one worker builds in a minute became six subtasks, one of
