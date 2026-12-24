@@ -62,14 +62,14 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
   });
 
   // Exploratory G38 (12/22): git's own "cannot lock ref" was all the person got.
-  test('a branch named captain: the start says to rename it, and then works', async () => {
+  test('a branch named capi: the start says to rename it, and then works', async () => {
     const w = await world({ agents: { worker: 'edit-readme' } });
-    git(w.repo, 'branch', 'captain');
+    git(w.repo, 'branch', 'capi');
     const { task } = await w.capJson<{ task: Task }>`task new ${'A'}`;
     const refused = await w.cap`run start ${task.id}`;
     expect(refused.code).not.toBe(0);
-    expect(refused.stdout + refused.stderr).toContain('branch -m captain <new name>');
-    git(w.repo, 'branch', '-m', 'captain', 'mine');
+    expect(refused.stdout + refused.stderr).toContain('branch -m capi <new name>');
+    git(w.repo, 'branch', '-m', 'capi', 'mine');
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
     expect(git(run.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branchOf(task));
@@ -176,9 +176,9 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     }
     const [kept = '', dropped = ''] = ids;
     // No commits beyond main: merged.
-    expect(branchIn(w.repo, kept)).toMatch(/^captain\/kept-/);
+    expect(branchIn(w.repo, kept)).toMatch(/^capi\/kept-/);
     await w.capJson`task delete ${kept} --yes`;
-    expect(branchIn(w.repo, kept)).toMatch(/^captain\/kept-/);
+    expect(branchIn(w.repo, kept)).toMatch(/^capi\/kept-/);
     await w.capJson`task delete ${dropped} --yes --delete-branches`;
     expect(branchIn(w.repo, dropped)).toBe('');
     expect((await checkInvariants(w)).violations).toEqual([]);

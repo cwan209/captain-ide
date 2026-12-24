@@ -77,7 +77,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(await cards()).toHaveLength(1);
 
       // Merged by hand, as the card says: it is verified and lands.
-      const missing = /branch (captain\/\S+)\)/.exec(card?.body ?? '')?.[1] ?? '';
+      const missing = /branch (capi\/\S+)\)/.exec(card?.body ?? '')?.[1] ?? '';
       const cwd = `${w.home}/worktrees/${root}`;
       const me = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
       execFileSync('git', [...me, 'merge', '-q', '-X', 'ours', '--no-edit', missing], { cwd });
