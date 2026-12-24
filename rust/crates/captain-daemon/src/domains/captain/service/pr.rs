@@ -3,6 +3,7 @@
 //! need opus to just approve a pr"). It rests on their own message or on their answer to a card
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
+use captain_adapters::ReplyLanguage;
 use captain_core::{
     Ask, AskListParams, AskState, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin,
     RunRole,
@@ -11,9 +12,10 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::Captain;
 use super::recall::is_recalled;
-use super::{Captain, language_nudge};
 use crate::clock::ms_from_iso;
+use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
     Action, Said, card_refusal, is_card_of, is_pr, refusal, takes_back,
 };
@@ -174,13 +176,12 @@ fn card_hint(p: &PrOrder) -> String {
     )
 }
 
-/// The line in the chat, in the language of `words`.
-fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, words: &str) -> String {
+/// The line in the chat, in Chinese or else in English.
+fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, zh: bool) -> String {
     let number = url.rsplit('/').next().unwrap_or_default();
     // Anybody can write a PR's title: it stays plain words inside the link.
     let title = title.replace(['[', ']', '`', '<', '>', '*', '\n', '\r'], " ");
     let link = format!("[#{number} {}]({url})", squeezed(&title));
-    let zh = language_nudge(words).is_some();
     match (action, zh) {
         (Action::Approve, true) => format!("已 approve {link}"),
         (Action::Approve, false) => format!("Approved {link}"),
@@ -204,6 +205,20 @@ async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     } else {
         Err(failed(&out))
     }
+}
+
+/// Whether the PR's newest commit is younger than `since_ms`: the person has not seen it then.
+async fn grew(url: &str, sha: &str, since_ms: i64) -> Result<bool, CaptainError> {
+    let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
+    // `host/o/r` where it is not github.com.
+    let (host, repo) = match repo.split_once('/') {
+        Some((host, rest)) if rest.contains('/') => (host, rest),
+        _ => ("github.com", repo),
+    };
+    let path = format!("repos/{repo}/commits/{sha}");
+    let date = ".commit.committer.date";
+    let out = gh(&["api", &path, "--hostname", host, "--jq", date]).await?;
+    Ok(ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms))
 }
 
 async fn look(url: &str) -> Result<Seen, CaptainError> {
@@ -258,13 +273,18 @@ impl Captain {
             ));
         }
         let _one = self.pr_orders.lock().await;
-        let source = self.ordered(p)?;
+        let (source, said_at) = self.ordered(p)?;
         let seen = look(&p.url).await?;
         if seen.state != "OPEN" {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
         let url = p.url.as_str();
+        let judged = matches!(p.action, Action::Merge | Action::Approve);
+        if judged && grew(url, &seen.head_ref_oid, said_at).await? {
+            let why = "Not done: the PR has a commit from after the person's words.";
+            return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
+        }
         let mut merged = false;
         match p.action {
             Action::Merge => merged = merge(url, &seen).await?,
@@ -280,13 +300,14 @@ impl Captain {
         let action = p.action.name();
         tracing::info!(action, url, source, "PR order of the person carried out");
         self.note(&run.id, &format!("{DONE}{action} {url} {source}"));
-        let said = line(p.action, merged, &seen.title, url, text, &p.words);
+        let zh = answer_in(&p.words, self.reply_language()) == ReplyLanguage::Zh;
+        let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
     }
 
-    /// The person's message or card that asks for `p`.
-    fn ordered(&self, p: &PrOrder) -> Result<String, CaptainError> {
+    /// The person's message or card that asks for `p`, and when they wrote it.
+    fn ordered(&self, p: &PrOrder) -> Result<(String, i64), CaptainError> {
         let page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(200),
@@ -297,10 +318,16 @@ impl Captain {
             ..AskListParams::default()
         };
         let cards = self.store.query(|c| c.ask_all(&answered))?;
-        order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
+        let id = order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
             CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))
                 .with_hint(card_hint(p))
-        })
+        })?;
+        let message = page.items.iter().find(|m| m.id == id);
+        let card = cards.iter().find(|a| a.id == id);
+        let at = message
+            .map(|m| m.created_at.as_str())
+            .or_else(|| card.and_then(|a| a.answered_at.as_deref()));
+        Ok((id, at.and_then(ms_from_iso).unwrap_or_default()))
     }
 }
 

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use crate::marks::{NEW_HOSTS, OUTSIDE_SANDBOX};
+use crate::marks::{NEW_HOSTS, OUTSIDE_SANDBOX, STOPPED};
 use crate::text::{js_len, js_prefix};
 
 /// Room for a screenful of diff; past it the card says how much was left out. Bash is exempt.
@@ -248,6 +248,8 @@ fn body(tool: &str, input: Option<&Value>, summary: &str) -> String {
         format!("{OUTSIDE_SANDBOX}{summary}")
     } else if !hosts.is_empty() {
         format!("{NEW_HOSTS}{summary}")
+    } else if tool == "Bash" {
+        format!("{STOPPED}{summary}")
     } else {
         summary.to_owned()
     };
@@ -301,11 +303,14 @@ mod tests {
         assert!(body.ends_with("\n\ngh pr comment 12 --body hi"));
 
         input = json!({ "command": "gh pr comment 12 --body hi" });
-        assert_eq!(approval_body("Bash", Some(&input), summary), summary);
+        assert_eq!(
+            approval_body("Bash", Some(&input), summary),
+            format!("{STOPPED}{summary}")
+        );
         input = json!({ "command": "cd x &&\nrm -rf y" });
         assert_eq!(
             approval_body("Bash", Some(&input), "Bash: cd x &&"),
-            "Bash\n\ncd x &&\nrm -rf y"
+            "⚠ NEEDS YOUR YES · Bash\n\ncd x &&\nrm -rf y"
         );
     }
 
@@ -364,7 +369,7 @@ mod tests {
         let input = json!({ "command": "echo a\u{202e}b\u{200b}\u{1b}[2K\rc\r\n\td 👩\u{200d}💻" });
         assert_eq!(
             approval_body("Bash", Some(&input), "Bash"),
-            "Bash\n\necho a<U+202E>b<U+200B><U+001B>[2K<U+000D>c\n\td 👩\u{200d}💻"
+            "⚠ NEEDS YOUR YES · Bash\n\necho a<U+202E>b<U+200B><U+001B>[2K<U+000D>c\n\td 👩\u{200d}💻"
         );
     }
 

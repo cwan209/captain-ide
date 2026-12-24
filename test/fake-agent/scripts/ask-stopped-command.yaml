@@ -1,0 +1,12 @@
+# As ask-same-command, but as auto mode stops commands where there is no sandbox.
+- permission:
+    tool: Bash
+    input: { command: 'uv cache clean', description: Clear the uv cache }
+- permission:
+    tool: Bash
+    input: { command: 'uv cache clean', description: Clear it again }
+- permission:
+    tool: Bash
+    input: { command: 'uv cache clean ruff', description: Clear ruff }
+- permission: { tool: Write, input: { file_path: '/etc/hosts', content: 'nope' } }
+- stop: 'Done asking for permissions.'

@@ -268,7 +268,10 @@ impl Leaders {
                 }
                 for c in kids.get(&cur).into_iter().flatten() {
                     out.push(c.clone());
-                    stack.push(c.task.id.clone());
+                    // What a cancelled part left undone is nothing to wait for (exploratory TQ80).
+                    if c.task.intent != TaskIntent::Cancelled {
+                        stack.push(c.task.id.clone());
+                    }
                 }
             }
             out

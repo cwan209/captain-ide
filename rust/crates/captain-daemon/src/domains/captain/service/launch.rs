@@ -6,6 +6,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::{Captain, Mode, captain_policy, drafts_dir, drafts_pointer, with_drafts};
+use crate::domains::app_language::app_language;
 use crate::domains::captain::chat::{Pending, wire_text};
 use crate::domains::captain::prompt_rev::captain_prompt;
 use crate::domains::captain::skills::{ensure_task_sizing_skill, task_sizing_block};
@@ -26,6 +27,16 @@ pub(super) fn resume_brief(cut: &[Pending]) -> String {
 }
 
 impl Captain {
+    /// What config.json holds Captain's replies to, else the language the app is set to.
+    pub(super) fn reply_language(&self) -> Option<ReplyLanguage> {
+        captain_reply_language(&self.rt)
+            .map(|l| match l {
+                Language::Zh => ReplyLanguage::Zh,
+                Language::En => ReplyLanguage::En,
+            })
+            .or_else(|| app_language(&self.opts.home))
+    }
+
     /// Captain's policy: the task-sizing skill's current text and its drafts directory. The skill
     /// rides in the instructions, not in each first message: 6 KB in front of the person's words
     /// made Claude Code take the whole message as a paste (Mac mini 12/21), and `prompt_rev` hands
@@ -35,10 +46,7 @@ impl Captain {
         let drafts = drafts_dir(&self.opts.home);
         let _ = tokio::fs::create_dir_all(&drafts).await;
         let mut p = with_drafts(captain_policy(), &drafts);
-        p.reply_language = captain_reply_language(&self.rt).map(|l| match l {
-            Language::Zh => ReplyLanguage::Zh,
-            Language::En => ReplyLanguage::En,
-        });
+        p.reply_language = self.reply_language();
         p.append_prompt = Some(format!(
             "{}\n\n{}",
             task_sizing_block(&path, &self.rt.config.default_model).await,

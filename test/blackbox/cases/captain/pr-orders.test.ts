@@ -106,6 +106,20 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     await say(w, `merge ${STACKED} tomorrow`);
     expect(await order(w, `merge ${STACKED} --words merge`)).toContain('more than a plain order');
 
+    // Commits they have not seen do not go in on an older word.
+    w.github?.set([
+      {
+        repo: 'acme/app',
+        number: 42,
+        title: 'Colours',
+        baseRef: 'spacing',
+        headAt: '2999-01-01T00:00:00Z',
+      },
+    ]);
+    await say(w, `approve ${STACKED}`);
+    expect(await order(w, `approve ${STACKED} --words approve`)).toContain('after the person');
+    w.github?.set([{ repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' }]);
+
     // Into another PR's branch it would go nowhere and still read as merged.
     await say(w, `merge ${STACKED}`);
     expect(await order(w, `merge ${STACKED} --words merge`)).toContain('not into main');

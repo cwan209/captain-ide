@@ -73,6 +73,12 @@ static POLITE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\b(?:can|c
 /// Where an English word meets a Chinese one: `\b` sees no border there.
 static BORDER: LazyLock<Option<Regex>> =
     LazyLock::new(|| regex(r"([\x21-\x7e])(\p{Han})|(\p{Han})([\x21-\x7e])"));
+/// A number glued to a verb ("41approve", "merge41"). Not any letter: an address has both.
+static GLUED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)(\d)(approve|lgtm|merge|close|comment|reply|label|tag)\b|\b(approve|lgtm|merge|close|comment|reply|label|tag)(\d)",
+    )
+});
 /// Takes back or holds up what was said before.
 static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
@@ -184,7 +190,7 @@ fn without(re: &LazyLock<Option<Regex>>, text: &str) -> String {
     replaced(re, text, " ")
 }
 
-/// `text` with a space wherever English and Chinese touch.
+/// `text` with a space wherever English and Chinese, or a number and a verb, touch.
 fn spaced(text: &str) -> String {
     let once = |t: &str| {
         all(&BORDER).map_or_else(
@@ -193,7 +199,7 @@ fn spaced(text: &str) -> String {
         )
     };
     // A single letter between two characters is one border at a time.
-    once(&once(text))
+    replaced(&GLUED, &once(&once(text)), "$1$3 $2$4")
 }
 
 /// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
