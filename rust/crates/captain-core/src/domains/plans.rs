@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::domains::tasks::{TaskTreeParams, load_task};
 use crate::error::{ErrorExt, OrInternal, conflict, internal, not_found};
-use crate::model::{CommentField, Plan, PlanSection, TaskDep, TaskNode, TaskPhase};
+use crate::model::{CommentField, Plan, PlanSection, TaskDep, TaskIntent, TaskNode, TaskPhase};
 use crate::sql::{execute, object, query_one, resolve_id};
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
@@ -133,7 +133,10 @@ pub fn plan_markdown(
         let Some(p) = n.task.parent_id.as_deref() else {
             continue;
         };
-        if n.task.id == root.task.id || n.task.archived_at.is_some() {
+        // A cancelled one is no part of the plan any more: a leader can drop an empty part of its
+        // draft no other way, and the app counts and numbers without it too.
+        let dropped = n.task.archived_at.is_some() || n.task.intent == TaskIntent::Cancelled;
+        if n.task.id == root.task.id || dropped {
             continue;
         }
         kids.entry(p).or_default().push(n);
@@ -228,10 +231,10 @@ pub fn plan_markdown(
         let after: Vec<&str> = deps
             .iter()
             .filter(|d| d.blocked_id == n.task.id)
-            .map(|d| {
-                by_id
-                    .get(d.blocker_id.as_str())
-                    .map_or(d.blocker_id.as_str(), |b| b.task.title.as_str())
+            .filter_map(|d| match by_id.get(d.blocker_id.as_str()) {
+                Some(b) if b.task.intent == TaskIntent::Cancelled => None,
+                Some(b) => Some(b.task.title.as_str()),
+                None => Some(d.blocker_id.as_str()),
             })
             .collect();
         if !after.is_empty() {
