@@ -135,6 +135,18 @@ fn a_tree_of_several_commits_goes_by_its_own_title() {
         ..t.clone()
     };
     assert_eq!(title(&zh, &two, true), "feat: queue (and 1 more)");
+    let told = |brief: &str| {
+        let t = captain_core::Task {
+            brief: brief.into(),
+            ..zh.clone()
+        };
+        title(&t, &two, true)
+    };
+    assert_eq!(
+        told("客满时可以排队。\n\nPR title: feat: a waiting list for full days"),
+        "feat: a waiting list for full days"
+    );
+    assert_eq!(told("PR title: 候补名单"), "feat: queue (and 1 more)");
     // Not the first one when that only led up to it.
     let looks = commit("docs: two looks to choose from", "");
     let fix = commit("fix(ui): wrap", "");
