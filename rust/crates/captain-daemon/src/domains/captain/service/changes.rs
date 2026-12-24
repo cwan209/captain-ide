@@ -80,6 +80,7 @@ impl Captain {
             "task.created" | "task.deleted" | "task.archived" | "task.unarchived"
             | "task.moved" => self.structure_news(kind, &e.entity_id, j, actor),
             "ask.created" => self.ask_news(&e.entity_id),
+            "ask.dismissed" if actor == "system" => self.last_question(&e.entity_id),
             "artifact.added" => self.part_pr_news(j),
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
