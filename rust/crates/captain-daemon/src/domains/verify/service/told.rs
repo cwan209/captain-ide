@@ -5,7 +5,7 @@ use captain_core::Core;
 use captain_core::domains::runs::{RunListParams, RunTrial};
 use captain_protocol::CaptainError;
 
-use super::person::{answered, answers, logged, of_one};
+use super::person::{added, answered, answers, logged, of_one};
 
 /// The brief's section for `lines`, or nothing.
 pub(super) fn section(lines: &[String]) -> String {
@@ -13,7 +13,8 @@ pub(super) fn section(lines: &[String]) -> String {
         return String::new();
     }
     format!(
-        "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, sent it a message (themselves or through Quoll), or answered an agent's question, about the task or one of its subtasks. Where it narrows or changes the brief or a criterion, judge against the person's words. Each thing they ask the result to have or do counts as one more acceptance criterion, also when the list below the task does not name it: a request made after the task was first done is what this round is about. A later request replaces an earlier one it contradicts. Questions, answers to a \"may I\", and remarks on how to work are not criteria.\n{}",
+        "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, sent it a message (themselves or through Quoll), answered an agent's question, or added a subtask, about the task or one of its subtasks. Where it narrows or changes the brief or a criterion, judge against the person's words. Each thing they ask the result to have or do counts as one more acceptance criterion, also when the list below the task does not name it: a request made after the task was first done is what this round is about. A later request replaces an earlier one it contradicts. Questions, answers to a \"may I\", and remarks on how to work are not criteria. {}\n{}",
+        added::COUNTS,
         lines.join("\n")
     )
 }
