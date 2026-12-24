@@ -21,6 +21,8 @@ use crate::views::task::editor::Dir;
 
 /// The narrowest place, in the text's own size, where a diff starts side by side.
 const SPLIT_FROM: Rems = rems(34.);
+/// Beside the terminal the code is read in passing: whole lines matter more there.
+const SPLIT_STACKED_FROM: Rems = rems(56.);
 
 /// The open file as a document.
 pub(super) struct Page {
@@ -177,10 +179,18 @@ impl CodeView {
     /// Notes how wide the diff may be each time it is laid out: side by side in a small window with
     /// large text was one letter a line (12/23).
     pub(super) fn room(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let (this, before, picked) = (cx.entity().downgrade(), self.mode, self.picked);
+        let (this, before) = (cx.entity().downgrade(), self.mode);
+        let picked = self
+            .picked
+            .is_some_and(|(stacked, _)| stacked == self.stacked);
+        let from = if self.stacked {
+            SPLIT_STACKED_FROM
+        } else {
+            SPLIT_FROM
+        };
         canvas(
             move |bounds, window, cx| {
-                let mode = if bounds.size.width < SPLIT_FROM.to_pixels(window.rem_size()) {
+                let mode = if bounds.size.width < from.to_pixels(window.rem_size()) {
                     DiffMode::Unified
                 } else {
                     DiffMode::Split
@@ -221,7 +231,7 @@ impl CodeView {
                 diff_mode::switch(["code-split", "code-unified"], mode, cx, move |mode, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.pages.diffs = false;
-                        this.picked = true;
+                        this.picked = Some((this.stacked, mode));
                         this.set_mode(mode, cx);
                     });
                 })

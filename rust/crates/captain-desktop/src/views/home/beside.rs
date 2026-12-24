@@ -1,0 +1,160 @@
+//! What stands to the right of Captain's chat on Home: a file whose link was clicked there (Luke
+//! 12/23: side by side, not another page). The chat stays as it was, and what is being typed too.
+//!
+//! One for the whole app ([`beside`]): the file is still there after a look at another page.
+
+use std::path::PathBuf;
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Entity, FocusHandle, Focusable, FontWeight, Global, SharedString, TestSupportExt as _,
+    Window, div,
+};
+
+use super::beside_width::{self, File};
+use crate::app::nav;
+use crate::app::routes::Route;
+use crate::t;
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::views::reader::page::ReaderPage;
+
+#[allow(missing_debug_implementations)] // holds entities
+pub struct Beside {
+    file: Option<(PathBuf, Entity<ReaderPage>)>,
+    /// What the person dragged it to.
+    width: Option<f32>,
+    focus: FocusHandle,
+}
+
+struct Kept(Entity<Beside>);
+
+impl Global for Kept {}
+
+/// The app's one, made on first use.
+pub fn beside(cx: &mut App) -> Entity<Beside> {
+    if let Some(kept) = cx.try_global::<Kept>() {
+        return kept.0.clone();
+    }
+    let width = cx
+        .try_global::<File>()
+        .and_then(|f| beside_width::load(&f.0));
+    let beside = cx.new(|cx| Beside {
+        file: None,
+        width,
+        focus: cx.focus_handle(),
+    });
+    cx.set_global(Kept(beside.clone()));
+    beside
+}
+
+/// Shows a file the app can show: beside the chat on Home, else on a page of its own.
+pub fn show(path: PathBuf, line: Option<u32>, cx: &mut App) {
+    if *nav::navigator(cx).read(cx).current() == Route::Home {
+        beside(cx).update(cx, |b, cx| b.open(path, line, cx));
+        return;
+    }
+    let path = path.to_string_lossy().into_owned();
+    // `look`: a second click reads the file again and goes to the line again.
+    nav::look(Route::Reader { path, line }, cx);
+}
+
+impl Beside {
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.file.is_some()
+    }
+
+    #[must_use]
+    pub const fn width(&self) -> Option<f32> {
+        self.width
+    }
+
+    pub fn set_width(&mut self, width: f32, cx: &App) {
+        self.width = Some(width);
+        if let Some(f) = cx.try_global::<File>() {
+            beside_width::save(&f.0, width);
+        }
+    }
+
+    fn open(&mut self, path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) {
+        match &self.file {
+            Some((now, page)) if *now == path => {
+                if let Some(line) = line {
+                    page.update(cx, |p, cx| p.go(line, cx));
+                }
+            }
+            _ => {
+                let page = cx.new(|cx| ReaderPage::beside(path.clone(), line, cx));
+                self.file = Some((path, page));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if self.file.take().is_some() {
+            cx.notify();
+        }
+    }
+}
+
+impl Focusable for Beside {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shown = self.file.as_ref().map(|(path, page)| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            (
+                SharedString::from(name.into_owned()),
+                SharedString::from(path.to_string_lossy().into_owned()),
+                page.clone(),
+            )
+        });
+        v_flex()
+            .id("beside")
+            .test_support()
+            .track_focus(&self.focus)
+            .size_full()
+            .min_w_0()
+            .bg(Tone::Background.hsla(cx))
+            .border_l_1()
+            .border_color(Tone::Border.hsla(cx))
+            .when_some(shown, |d, (name, path, page)| {
+                d.child(
+                    h_flex()
+                        .flex_none()
+                        .w_full()
+                        .pl_4()
+                        .pr_2()
+                        .pt_2()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("beside-name")
+                                .test_support()
+                                .aria_label(name.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .tooltip(parts::whole(path))
+                                .child(name),
+                        )
+                        .child(parts::with_keys(
+                            "beside-close-keys",
+                            parts::quiet("beside-close", "✕")
+                                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                            t!("关掉，回到对话", "Close and return to the chat"),
+                            parts::key("escape"),
+                        )),
+                )
+                .child(div().flex_1().min_h_0().w_full().child(page))
+            })
+    }
+}

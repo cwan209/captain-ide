@@ -14,7 +14,7 @@ use super::launch::{Job, Launcher, launcher};
 use super::paths::{Found, Made, PathRef, Target, path, resolve};
 use super::tone::Tone;
 use crate::app::nav;
-use crate::app::routes::Route;
+use crate::views::home::beside;
 use crate::views::problem;
 use crate::views::reader::file::is_markdown;
 use crate::views::task::editor::{Dir, no_editor, shown_name};
@@ -86,9 +86,7 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
     cx.spawn(async move |cx| match found.await {
         // A route is text: a name that is none opens in the editor.
         Ok(Found { file, line, .. }) if is_markdown(&file) && file.to_str().is_some() => {
-            let path = file.to_string_lossy().into_owned();
-            // `look`: a second click reads the file again and goes to the line again.
-            cx.update(|cx| nav::look(Route::Reader { path, line }, cx));
+            cx.update(|cx| beside::show(file, line, cx));
             None
         }
         Ok(found) => Some(

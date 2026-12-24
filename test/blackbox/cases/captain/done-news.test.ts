@@ -11,7 +11,7 @@ import { node, until } from '../m3/live-tree.ts';
 afterEach(closeAllWorlds);
 
 /** A task whose PR is open, in a repository with or without checks. */
-async function delivered(checks: boolean) {
+async function delivered(checks: boolean, checkoutBehind = false) {
   const w = await world({
     github: { viewer: 'luke' },
     agents: { captain: 'captain', worker: 'commit-task', verifier: 'verify-pass' },
@@ -26,6 +26,7 @@ async function delivered(checks: boolean) {
     git('add', '.github');
     git('-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'Add CI');
     git('push', '-q', 'origin', 'HEAD:main');
+    if (checkoutBehind) git('reset', '-q', '--hard', 'HEAD~1');
   }
   await w.capJson`captain send ${'hello'}`;
   await w.capJson`source add gh-mine --kind github-pr`;
@@ -34,8 +35,16 @@ async function delivered(checks: boolean) {
   const { task } = await w.capJson<{
     task: Task;
   }>`task new Greeting --phase approved --brief hi --acceptance ok`;
-  const look = async (state: string) => {
-    gh.set([{ repo: 'acme/app', number: 1, headRef: `captain/${task.id}`, checks: state }]);
+  const commit = (ref: string) =>
+    execFileSync('git', ['-C', w.repo, 'rev-parse', ref], { encoding: 'utf8' }).trim();
+  const look = async (
+    checks: string,
+    at: 'pushed' | 'before' = 'pushed',
+    state: 'OPEN' | 'MERGED' = 'OPEN',
+  ) => {
+    const headRef = `captain/${task.id}`;
+    const headSha = commit(at === 'pushed' ? headRef : 'main');
+    gh.set([{ repo: 'acme/app', number: 1, headRef, headSha, checks, state }]);
     await w.capJson`source poll gh-mine`;
   };
   await w.capJson`run start ${task.id}`;
@@ -64,6 +73,24 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await news())[0]).toContain('The checks of its PR passed: https://github.com/');
     });
 
+    test('does not take the result of an older commit for it', async () => {
+      const { look, news } = await delivered(true);
+      await look('SUCCESS', 'before');
+      // Longer than the news takes to come.
+      await new Promise((r) => setTimeout(r, 7000));
+      expect(await news()).toEqual([]);
+      await look('SUCCESS');
+      await until('the news', async () => (await news()).length > 0);
+      expect((await news())[0]).toContain('The checks of its PR passed');
+    });
+
+    test('waits for the next PR when an older one of the task was merged', async () => {
+      const { look, news } = await delivered(true);
+      await look('SUCCESS', 'before', 'MERGED');
+      await new Promise((r) => setTimeout(r, 7000));
+      expect(await news()).toEqual([]);
+    });
+
     test('comes after a while without one, and once more when they have passed', async () => {
       const { w, look, news } = await delivered(true);
       await w.clock.advance('11m');
@@ -72,6 +99,14 @@ describe.skipIf(!realDaemonAvailable())(
       await look('SUCCESS');
       await until('the rest', async () => (await news()).length === 2);
       expect((await news()).some((b) => b.includes('have passed; you told'))).toBe(true);
+    });
+
+    test("waits also when the person's checkout has no workflow yet", async () => {
+      const { look, news } = await delivered(true, true);
+      expect(await news()).toEqual([]);
+      await look('SUCCESS');
+      await until('the news', async () => (await news()).length > 0);
+      expect((await news())[0]).toContain('The checks of its PR passed');
     });
 
     test('does not wait in a repository without checks', async () => {

@@ -122,6 +122,7 @@ fn a_task_in_a_repository_lists_only_the_report_it_added(cx: &mut TestAppContext
         std::fs::write(dir.path().join(name), "x").unwrap();
     }
     let app = open(cx, dir.path(), false);
+    app.window(cx, |w, cx| w.click("side-details", cx));
     app.window(cx, |w, _| {
         assert_eq!(w.find("task-file-0").label(), Some("REPORT.md"));
         assert!(w.try_find("task-file-1").is_none());

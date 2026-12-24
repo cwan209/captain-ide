@@ -39,6 +39,30 @@ fn told(h: &Harness, run: &str) -> Vec<String> {
         .collect()
 }
 
+/// What `run` was told, once that is `n` messages: a busy machine takes longer than `set` sleeps.
+async fn hears(h: &Harness, run: &str, n: usize) -> Vec<String> {
+    for _ in 0..600 {
+        if told(h, run).len() >= n {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let all = told(h, run);
+    assert_eq!(all.len(), n, "{all:?}");
+    all
+}
+
+/// What each of `runs` was told last, after `id` was opened again and finished.
+async fn reopened_and_done(h: &Harness, id: &str, runs: &[String; 2]) -> [String; 2] {
+    for (n, intent) in [(1, "todo"), (2, "done")] {
+        set(h, id, intent).await;
+        for run in runs {
+            hears(h, run, n).await;
+        }
+    }
+    runs.clone().map(|r| told(h, &r).pop().unwrap())
+}
+
 async fn pair(h: &Harness) -> (String, String) {
     let (a, b) = (task(h, "Export").await, task(h, "Import").await);
     let dep: Value = json!({"blockerId": a, "blockedId": b});
@@ -57,13 +81,11 @@ async fn an_agent_hears_that_what_it_builds_on_is_done_again() {
     assert_eq!(told(&h, &run), Vec::<String>::new());
 
     set(&h, &a, "todo").await;
-    let heard = told(&h, &run);
-    assert_eq!(heard.len(), 1, "{heard:?}");
+    let heard = hears(&h, &run, 1).await;
     assert!(heard[0].contains("\"Export\", which your task builds on, was opened again"));
 
     set(&h, &a, "done").await;
-    let heard = told(&h, &run);
-    assert_eq!(heard.len(), 2, "{heard:?}");
+    let heard = hears(&h, &run, 2).await;
     assert!(heard[1].contains(&format!("git merge --no-edit captain/{a}")));
     assert_eq!(told(&h, &other), Vec::<String>::new());
 }
@@ -95,10 +117,9 @@ async fn an_agent_in_a_group_hears_of_what_the_group_waited_for() {
     set(&h, &a, "done").await;
     let run = h.agent(RunRole::Worker, Some(&sub)).run.unwrap().id;
     set(&h, &a, "todo").await;
-    let heard = told(&h, &run);
-    assert_eq!(heard.len(), 1, "{heard:?}");
+    hears(&h, &run, 1).await;
     set(&h, &a, "done").await;
-    assert_eq!(told(&h, &run).len(), 2);
+    hears(&h, &run, 2).await;
 }
 
 /// A tree without a repository has no branches: its agents share one folder.
@@ -128,9 +149,7 @@ async fn in_a_plain_folder_nobody_is_told_to_merge() {
     }
     set(&h, &a, "done").await;
     let runs = [&b, &other].map(|t| h.agent(RunRole::Worker, Some(t)).run.unwrap().id);
-    set(&h, &a, "todo").await;
-    set(&h, &a, "done").await;
-    let heard = runs.map(|r| told(&h, &r).pop().unwrap());
+    let heard = reopened_and_done(&h, &a, &runs).await;
     assert!(heard[0].contains("in the folder you work in"), "{heard:?}");
     assert!(
         heard[1].contains("capi artifact list --task-id t_"),
@@ -158,9 +177,7 @@ async fn one_repository_by_two_names_is_one_place() {
     set_repo(&docs, &other).await;
     set(&h, &a, "done").await;
     let runs = [&b, &docs].map(|t| h.agent(RunRole::Worker, Some(t)).run.unwrap().id);
-    set(&h, &a, "todo").await;
-    set(&h, &a, "done").await;
-    let [same, elsewhere] = runs.map(|r| told(&h, &r).pop().unwrap());
+    let [same, elsewhere] = reopened_and_done(&h, &a, &runs).await;
     assert!(same.contains("git merge --no-edit captain/"), "{same}");
     assert!(!elsewhere.contains("git merge"), "{elsewhere}");
 }

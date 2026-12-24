@@ -18,7 +18,11 @@ use crate::domains::git::land::git_in;
 use crate::domains::git::ship::again::delivered;
 
 /// How long the person's cancel or delete waits for a merge under way.
+#[cfg(not(test))]
 const MERGE_WAIT: Duration = Duration::from_secs(5);
+/// A merge took longer than that on a Mac busy with other builds (12/23).
+#[cfg(test)]
+const MERGE_WAIT: Duration = Duration::from_secs(60);
 
 /// Where the changes of a subtask that is going away already are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

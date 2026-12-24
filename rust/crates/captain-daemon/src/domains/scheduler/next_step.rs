@@ -308,6 +308,9 @@ impl<'a> Look<'a> {
                 .variants
                 .iter()
                 .any(|v| v.verdict == Some(VerdictResult::Pass));
+            if let Some(run) = self.waiting_variant(n, &full) {
+                return Ok(Next::stuck_slow(Why::Quiet(run)));
+            }
             let trial = full.trial.id;
             return Ok(Next::stuck(Why::NotPicked { trial, passed }).or_wait(held, Wait::Trial));
         }
@@ -454,6 +457,26 @@ impl<'a> Look<'a> {
         Ok((full.trial.state == TrialState::Running || !since).then(|| full.clone()))
     }
 
+    /// The agent of a running trial that sits at its prompt while everyone in the tree is quiet: it
+    /// asked its leader, which did nothing with it (exploratory test 12/23).
+    fn waiting_variant(&self, n: &TaskNode, full: &TrialFull) -> Option<String> {
+        if full.trial.state != TrialState::Running || !self.tree_is_quiet(n) {
+            return None;
+        }
+        self.runs_of(&n.task.id)
+            .iter()
+            .find(|r| {
+                r.role == RunRole::Worker
+                    && full
+                        .variants
+                        .iter()
+                        .any(|v| v.run_id.as_ref() == Some(&r.id))
+                    && r.state == RunState::Idle
+                    && !(self.out.background)(&r.id)
+            })
+            .map(|r| r.id.clone())
+    }
+
     /// A task without subtasks that is still to be done.
     fn leaf(&self, n: &TaskNode) -> Result<Next, CaptainError> {
         let t = &n.task;
@@ -479,9 +502,7 @@ impl<'a> Look<'a> {
                 task_id: Some(t.id.clone()),
                 ..TrialListParams::default()
             })?;
-            let picked = trials
-                .first()
-                .is_some_and(|x| x.trial.state == TrialState::Picked);
+            let picked = trials.iter().any(|x| x.trial.state == TrialState::Picked);
             if picked {
                 let ours = !self.reopened(&t.id)?;
                 return Ok(Next::stuck(Why::NotAdopted).or_wait(ours, Wait::Person));

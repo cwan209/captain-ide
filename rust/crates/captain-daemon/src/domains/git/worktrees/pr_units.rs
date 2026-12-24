@@ -96,6 +96,17 @@ impl Worktrees {
         self.is_ancestor(repo, &o, &b).await
     }
 
+    /// The task's branch has commits that its PR did not have when it was at `head`. Commits that
+    /// somebody pushed to the PR, or that are unknown here, do not make it so.
+    pub async fn ahead_of_pr(&self, repo: &Path, task_id: &str, head: &str) -> bool {
+        let tip = format!("refs/heads/{}", self.branch_of(task_id));
+        let r = self
+            .raw(repo, &["merge-base", "--is-ancestor", &tip, head])
+            .await;
+        // 0: `head` has all of the branch. Above 1: git does not know one of them.
+        r.code == 1
+    }
+
     pub(in crate::domains::git) async fn is_ancestor(
         &self,
         repo: &Path,
