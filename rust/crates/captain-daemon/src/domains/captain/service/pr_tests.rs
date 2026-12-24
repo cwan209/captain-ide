@@ -49,7 +49,7 @@ fn found(items: &[CaptainMessage], words: &str) -> Result<String, String> {
         words: words.into(),
         text: None,
     };
-    order(items, &[], &p, NOW, &BTreeSet::new())
+    order(items, &[], &p, NOW, &BTreeSet::new(), &BTreeSet::new())
 }
 
 #[test]
@@ -109,7 +109,14 @@ fn a_wait_does_not_wear_off_after_a_card() {
     };
     let yes = card(30, "Merge");
     assert_eq!(
-        order(&[], std::slice::from_ref(&yes), &p, NOW, &BTreeSet::new()),
+        order(
+            &[],
+            std::slice::from_ref(&yes),
+            &p,
+            NOW,
+            &BTreeSet::new(),
+            &BTreeSet::new()
+        ),
         Ok("a_1".into())
     );
     let mut chat = vec![said("m_0", 20, "wait")];
@@ -120,11 +127,22 @@ fn a_wait_does_not_wear_off_after_a_card() {
             std::slice::from_ref(&yes),
             &p,
             NOW,
+            &BTreeSet::new(),
             &BTreeSet::new()
         )
         .is_ok()
     );
-    assert!(order(&chat, std::slice::from_ref(&yes), &p, NOW, &BTreeSet::new()).is_err());
+    assert!(
+        order(
+            &chat,
+            std::slice::from_ref(&yes),
+            &p,
+            NOW,
+            &BTreeSet::new(),
+            &BTreeSet::new()
+        )
+        .is_err()
+    );
     // The click itself, as the chat has it, does not hold up what it orders (real Claude, 12/24).
     let echo = |id: &str, answer: &str| {
         let text = format!("Answer to your question {id}:\n> Merge {PR}?\n{answer}");
@@ -132,7 +150,14 @@ fn a_wait_does_not_wear_off_after_a_card() {
     };
     let yes_alone = std::slice::from_ref(&yes);
     assert_eq!(
-        order(&echo("a_1", "Merge"), yes_alone, &p, NOW, &BTreeSet::new()),
+        order(
+            &echo("a_1", "Merge"),
+            yes_alone,
+            &p,
+            NOW,
+            &BTreeSet::new(),
+            &BTreeSet::new()
+        ),
         Ok("a_1".into())
     );
     assert!(
@@ -141,11 +166,22 @@ fn a_wait_does_not_wear_off_after_a_card() {
             yes_alone,
             &p,
             NOW,
+            &BTreeSet::new(),
             &BTreeSet::new()
         )
         .is_err()
     );
-    assert!(order(&[], &[yes, card(5, "Leave it")], &p, NOW, &BTreeSet::new()).is_err());
+    assert!(
+        order(
+            &[],
+            &[yes, card(5, "Leave it")],
+            &p,
+            NOW,
+            &BTreeSet::new(),
+            &BTreeSet::new()
+        )
+        .is_err()
+    );
 }
 
 #[test]

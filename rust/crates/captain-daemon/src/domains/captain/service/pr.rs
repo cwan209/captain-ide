@@ -21,7 +21,7 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_card_of, is_pr, refusal, takes_back,
+    Action, Said, card_refusal, is_named, is_pr, refusal, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
@@ -108,6 +108,7 @@ fn order(
     p: &PrOrder,
     now_ms: i64,
     open: &BTreeSet<String>,
+    own: &BTreeSet<String>,
 ) -> Result<String, String> {
     let words = squeezed(&p.words);
     let fresh = |at: &str| ms_from_iso(at).is_some_and(|t| now_ms - t <= FRESH_MS);
@@ -125,7 +126,7 @@ fn order(
     let of_card = |m: &CaptainMessage| {
         cards.iter().any(|a| {
             let start = format!("Answer to your question {}:", short_id(&a.id));
-            is_card_of(&a.body, &p.url) && m.body.starts_with(&start)
+            is_named(&a.body, &p.url) && m.body.starts_with(&start)
         })
     };
     let held_since = |at: &str| {
@@ -137,7 +138,7 @@ fn order(
         let card = cards.iter().any(|a| {
             let later = a.answered_at.as_deref().is_some_and(|t| t > at);
             let answer = a.answer.as_deref().unwrap_or_default();
-            later && is_card_of(&a.body, &p.url) && takes_back(answer, p.action)
+            later && is_named(&a.body, &p.url) && takes_back(answer, p.action)
         });
         message || card
     };
@@ -167,6 +168,7 @@ fn order(
             words: &m.body,
             before: told.map(|m| m.body.as_str()).collect(),
             open: with_done(items, open, &m.id),
+            own: own.clone(),
         };
         match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
             None => return Ok(m.id.clone()),
@@ -225,8 +227,14 @@ fn card_hint(p: &PrOrder) -> String {
     } else {
         ""
     };
+    // One card for five PRs was refused after the click (real Claude, 12/25).
+    let several = if more {
+        ""
+    } else {
+        ". For several PRs one card will do when its question says how many and nothing else beside the full URL of each (\"Merge these 3 PRs in this order? <url> <url> <url>\"): then run this once for each"
+    };
     format!(
-        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}"
+        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}"
     )
 }
 
@@ -461,11 +469,19 @@ impl Captain {
         };
         let cards = self.store.query(|c| c.ask_all(&answered))?;
         let now = self.rt.clock.now_ms();
-        let mut found = order(&page.items, &cards, p, now, &BTreeSet::new());
+        let mut found = order(
+            &page.items,
+            &cards,
+            p,
+            now,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
         // Only of a repository Quoll works in: its name alone does not say whose it is.
         if found.is_err() && self.works_in(&p.url)? {
             let open = open_prs(&p.url).await.unwrap_or_default();
-            found = order(&page.items, &cards, p, now, &open);
+            let own = self.own_prs()?.into_iter().collect();
+            found = order(&page.items, &cards, p, now, &open, &own);
         }
         let id = found.map_err(|why| {
             CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))

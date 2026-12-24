@@ -179,6 +179,26 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(writes(w).at(-1)).toEqual(['pr', 'comment', STACKED, '--body=Colours are too dark']);
   });
 
+  test('one card is enough for several PRs when it counts and lists them', async () => {
+    const w = await start();
+    const other = 'https://github.com/acme/app/pull/43';
+    w.github?.set(
+      [41, 42, 43].map((number) => ({ repo: 'acme/app', number, title: `Part ${number}` })),
+    );
+    await say(w, `${PR} and ${other} look good`);
+    const card = `ask create 'Merge these 2 PRs? ${PR} ${other}' --route-to user --options Merge --options 'Leave it'`;
+    const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
+    await w.capJson`ask answer ${id} --text Merge`;
+    await until('the answer in the chat', async () =>
+      (await rows(w)).some((m) => m.body.startsWith('Answer to your question')),
+    );
+    expect(await order(w, `merge ${PR} --words Merge`)).toContain('Merged');
+    expect(await order(w, `merge ${other} --words Merge`)).toContain('Merged');
+    // Not on the card.
+    expect(await order(w, `merge ${STACKED} --words Merge`)).toContain('Not done');
+    expect(writes(w).map((a) => a[2])).toEqual([PR, other]);
+  });
+
   test("a draft that Quoll opened is made ready by the order to merge it, another's is not", async () => {
     const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
     const { task } = await w.capJson<{
