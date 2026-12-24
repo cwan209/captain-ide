@@ -3,13 +3,14 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _, div, px};
 
 use super::document::Row;
 use super::page::PlanPage;
 use super::parts::{Parts, What};
-use crate::t;
+use super::table::rows::children;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 pub(super) fn heading(text: &'static str) -> AnyElement {
     div()
@@ -41,7 +42,12 @@ impl PlanPage {
     pub(super) fn part_rows(&self, p: &Parts) -> Vec<Row> {
         // What there is to do comes before what to choose: a decision about work the person has not
         // read of yet made no sense (Luke 12/24).
-        let mut rows = vec![Row::Goal, Row::Tasks];
+        let mut rows = vec![Row::Goal, Row::TasksHead, Row::Tasks];
+        // One agent does it all: its brief and done-when are the work, so they stand here.
+        let whole = self.is_whole();
+        if whole {
+            rows.extend(self.brief_rows());
+        }
         if !p.decisions.is_empty() {
             rows.push(Row::Decisions);
             rows.extend((0..p.decisions.len()).map(Row::Decision));
@@ -54,6 +60,19 @@ impl PlanPage {
             rows.push(Row::Notes);
             rows.extend(self.doc.all(What::Notes).map(Row::Piece));
         }
+        if !whole {
+            rows.extend(self.brief_rows());
+        }
+        rows
+    }
+
+    /// A plan without subtasks.
+    fn is_whole(&self) -> bool {
+        children(&self.data, &self.data.root_id).is_empty()
+    }
+
+    fn brief_rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
         if self.doc.find(What::Brief).is_some() {
             rows.push(Row::Brief);
             if self.brief_open() {
@@ -63,16 +82,17 @@ impl PlanPage {
         rows
     }
 
-    /// Whether the person's own words show. An open comment in there opens them, until the person
-    /// closes them.
+    /// Whether the person's own words show. A plan without subtasks and an open comment in there
+    /// open them, until the person closes them.
     pub(super) fn brief_open(&self) -> bool {
         let mut open = self.talk.iter().filter(|c| !c.resolved);
         self.unfolded
             || !self.shut
-                && open.any(|c| {
-                    let at = c.range.as_ref().map(|r| r.start);
-                    at.is_some_and(|at| self.doc.in_brief(at))
-                })
+                && (self.is_whole()
+                    || open.any(|c| {
+                        let at = c.range.as_ref().map(|r| r.start);
+                        at.is_some_and(|at| self.doc.in_brief(at))
+                    }))
     }
 
     /// One part's words, or nothing when the plan leaves it out.
@@ -106,7 +126,39 @@ impl PlanPage {
                 self.part(What::Facts, cx)
                     .map(|f| div().text_sm().text_color(muted).child(f)),
             )
+            .children(self.to_decisions(cx))
             .into_any_element()
+    }
+
+    /// The decisions stand below the tasks: without a word up here the person would approve a plan
+    /// without having seen that there was something to choose.
+    fn to_decisions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self
+            .parts()?
+            .decisions
+            .iter()
+            .filter(|d| d.sides().len() > 1)
+            .count();
+        (n > 0).then(|| {
+            h_flex()
+                .child(
+                    div()
+                        .id("plan-to-decisions")
+                        .test_support()
+                        .text_sm()
+                        .cursor_pointer()
+                        .underline()
+                        .child(tf!(
+                            "里面有 {n} 个决定你可以改 ↓",
+                            "Decisions you can change: {n} ↓"
+                        ))
+                        .on_click(cx.listener(|p, _, _, cx| {
+                            p.doc.go_to(&Row::Decisions, px(0.));
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        })
     }
 
     pub(super) fn risk(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {

@@ -100,7 +100,7 @@ impl PlanPage {
                 .iter()
                 .find(|a| a.id == ask)
                 .filter(|_| !text.trim().is_empty())
-                .and_then(|a| send_back(a, &self.with_swaps(&text)))
+                .and_then(|a| send_back(a, &self.with_picks(&text)))
                 .ok_or(t!(
                     "要求修改要写一句为什么",
                     "Requesting changes needs a sentence on why"
