@@ -125,6 +125,30 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
     expect(await stuck()).toEqual([]);
   });
 
+  // Round 8 with real Claude (12/24): "drop it" on a card, and 13 s later a red card that the task
+  // was not finished.
+  test('a worker told to drop the work closes its task, and no card follows', async () => {
+    const w = await world({
+      agents: { worker: 'asks-then-drops' },
+      env: { CAPTAIN_WORKER_HANDOVER: '1' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Start faster'} --brief ${'b'}`;
+    await w.capJson`run start ${task.id}`;
+    const open = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
+        (a) => a.state === 'open',
+      );
+    await until('the question', async () => (await open()).length === 1);
+    await w.capJson`ask answer ${(await open())[0]?.id ?? ''} --text ${'Drop it'}`;
+    await until('the task to be cancelled', async () =>
+      Promise.resolve(
+        (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'cancelled',
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 4000));
+    expect(await open()).toEqual([]);
+  });
+
   // Fixed in the Rust daemon only: the TS daemon is frozen (V2-RUST, bug fixes only if Luke asks).
   test("a main task's worker that stops after a denied permission is reminded, then the person asked (#251)", async () => {
     const w = await world({
