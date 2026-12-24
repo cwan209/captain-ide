@@ -144,6 +144,37 @@ fn a_name_finds_a_file_and_enter_opens_it(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("repo-note").is_some()));
 }
 
+/// A list the daemon cut short does not say that a file is not there, and has what was changed.
+#[gpui_kit::test]
+fn a_list_cut_short_says_so_and_holds_the_changes(cx: &mut TestAppContext) {
+    let app = open(cx, "keep\nnew\n", "worktree");
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "code.diff" => diff(params, "worktree", PATCH),
+                    "code.tree" => json!({"root": {}, "truncated": true, "files": ["README.md"]}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    click(&app, cx, "code-mode-repo");
+    app.window(cx, |w, cx| {
+        w.click("repo-filter", cx);
+        w.input("a.rs", cx);
+    });
+    assert_eq!(rows(&app, cx), ["src/api/a.rs"]);
+    app.window(cx, |w, cx| w.input("nothing", cx));
+    app.window(cx, |w, _| {
+        let note = w.find("repo-note");
+        assert_eq!(
+            note.label(),
+            Some("前 2 个文件里没有这个名字；文件太多，后面的没有列出")
+        );
+    });
+}
+
 /// A row that starts with its folders shows nothing else when they are long.
 #[gpui_kit::test]
 fn a_found_file_s_name_is_seen_whatever_its_folders(cx: &mut TestAppContext) {

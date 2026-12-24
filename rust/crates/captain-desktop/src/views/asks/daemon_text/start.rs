@@ -19,7 +19,7 @@ const SLOW_END: &str = " and was stopped";
 const BUSY: &str = "a git command Captain started earlier ";
 
 /// Why, and what to do about it where that is not on the task page.
-pub(super) fn cause(text: &str) -> (String, Option<String>) {
+pub(in crate::views::asks) fn cause(text: &str) -> (String, Option<String>) {
     known(text).map_or_else(
         || (reason(text.split_once(FIX).map_or(text, |(w, _)| w)), None),
         |(why, how)| (why, Some(how)),
@@ -136,7 +136,7 @@ mod tests {
     fn the_daemon_still_writes_every_marker() {
         daemon_writes(&[
             ("scheduler/stuck.rs", &[FIX]),
-            ("scheduler/go_on.rs", &[FIX]),
+            ("asks.rs", &[FIX]),
             ("git/worktrees/moved.rs", &[MOVED, MOVED_END, LINK]),
             ("git/worktrees/pr_units.rs", &[APART, NOT_MERGED]),
             (
