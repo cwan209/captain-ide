@@ -102,6 +102,11 @@ impl PlanPage {
         if let Some(head) = self.news_head().filter(|_| !wait && round.is_none()) {
             b.lines[0] = head;
         }
+        // What it said when it handed the plan in is about the plan before these changes.
+        if at_work && !checking {
+            b.note = None;
+            b.moved = None;
+        }
         // The news says it better.
         let moved = b.moved.take().filter(|_| news.is_none());
         // Else the round says it.

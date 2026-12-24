@@ -97,3 +97,30 @@ fn a_decision_that_is_gone_is_named() {
     asked[2].question = Some("失败了重试几次？".into());
     assert_eq!(said(&was, &plan("y", asked)), ["决定：新加了 1 个"]);
 }
+
+#[test]
+fn an_option_in_other_words_is_not_another_choice() {
+    let of = |choice: &str| plan(choice, vec![decision("过期的怎么标？", choice)]);
+    let was = of("大写文字，并排到最前");
+    assert_eq!(
+        said(&was, &of("写「已过期」，并排到最前")),
+        ["决定：过期的怎么标？ 的选项改写作「写「已过期」，并排到最前」"]
+    );
+    assert_eq!(
+        said(&was, &of("整行红色")),
+        ["决定：过期的怎么标？ 现在是「整行红色」"]
+    );
+}
+
+#[test]
+fn a_task_moved_and_changed_counts_as_both() {
+    let was = plan("x", Vec::new());
+    let mut now = was.clone();
+    now.nodes[2].parent_id = Some("a".into());
+    now.nodes[3].parent_id = Some("a".into());
+    now.nodes[3].brief = "只写用法".into();
+    now.nodes[0].pr_per_subtask = Some(false);
+    let mut one = was.clone();
+    one.nodes[0].pr_per_subtask = Some(false);
+    assert_eq!(said(&one, &now), ["任务：换了位置 2 个，改了 1 个"]);
+}
