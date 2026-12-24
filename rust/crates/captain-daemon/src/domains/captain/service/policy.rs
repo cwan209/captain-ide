@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use captain_adapters::{PermissionMode, RunPolicy};
 
-use crate::domains::runs::policy::DANGEROUS_BASH;
+use crate::domains::runs::policy::{DANGEROUS_BASH, owned};
 use crate::run_control::git_writes;
 
 /// "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and
@@ -13,7 +13,7 @@ use crate::run_control::git_writes;
 /// and git writes, PR changes and the dangerous list are refused: code and PRs are a worker's.
 #[must_use]
 pub fn captain_policy() -> RunPolicy {
-    let mut deny: Vec<String> = DANGEROUS_BASH.iter().map(|s| (*s).to_owned()).collect();
+    let mut deny: Vec<String> = owned(DANGEROUS_BASH);
     deny.extend(git_writes());
     deny.extend(
         [
@@ -39,10 +39,6 @@ pub fn captain_policy() -> RunPolicy {
         no_user_mcp: Some(true),
         ..RunPolicy::default()
     }
-}
-
-fn owned(xs: &[&str]) -> Vec<String> {
-    xs.iter().map(|s| (*s).to_owned()).collect()
 }
 
 /// Where Captain may write: drafts of long text (plan prose, comments) that capi reads from a file.

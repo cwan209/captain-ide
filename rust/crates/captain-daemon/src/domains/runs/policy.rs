@@ -117,8 +117,17 @@ pub const STAY_ON_TASK_BRANCH: &[&str] = &[
     "Bash(git stash *)",
 ];
 
-fn owned(list: &[&str]) -> Vec<String> {
-    list.iter().map(|s| (*s).to_owned()).collect()
+/// A rule about `capi` counts for `quoll` too, the same command since 12/24: `quoll daemon stop`
+/// was open to every agent.
+#[must_use]
+pub fn owned(list: &[&str]) -> Vec<String> {
+    let twin = |s: &str| {
+        s.strip_prefix("Bash(capi")
+            .map(|r| format!("Bash(quoll{r}"))
+    };
+    list.iter()
+        .flat_map(|s| std::iter::once((*s).to_owned()).chain(twin(s)))
+        .collect()
 }
 
 /// The role's own rules merged with the run's: a caller's policy adds to a worker's or verifier's,
@@ -265,6 +274,18 @@ pub fn with_follow_up_rules(policy: RunPolicy) -> RunPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_capi_may_not_do_quoll_may_not_either() {
+        for list in [DANGEROUS_BASH, LANDING_BASH, TRIAL_DENY] {
+            let rules = owned(list);
+            let of = |name: &str| rules.iter().filter(|r| r.contains(name)).count();
+            assert!(
+                of("(capi ") > 0 && of("(capi ") == of("(quoll "),
+                "{rules:?}"
+            );
+        }
+    }
 
     #[test]
     fn leader_is_locked_whatever_the_caller_passes() {
