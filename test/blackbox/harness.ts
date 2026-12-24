@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptainError, ErrorBodySchema } from '@captain/protocol';
 import { z } from 'zod';
-import type { FakePr } from '../fake-gh/state.ts';
+import { writeState, type FakePr } from '../fake-gh/state.ts';
 import { startStubDaemon, type StubDaemon } from './stub-daemon.ts';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -172,7 +172,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     github = {
       set(prs, { as, gone = [] } = {}) {
         viewer = as ?? viewer;
-        writeFileSync(stateFile, JSON.stringify({ viewer, prs, gone }));
+        writeState(stateFile, { viewer, prs, gone });
       },
       calls: () =>
         existsSync(callsFile)
