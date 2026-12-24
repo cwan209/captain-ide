@@ -604,9 +604,11 @@ impl Runs {
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
         if let Some(info) = early {
+            lock(&self.st).early_states.remove(&id);
             self.on_exited(&id, info);
             return self.get(&id);
         }
+        self.apply_early(&id);
         // Output that arrived while the row was still `queued` was not probed; look once now.
         self.on_screen_changed(&id);
         // stdin of a stream-json session takes messages at once; no need to wait.
@@ -653,6 +655,7 @@ impl Runs {
         st.queued.remove(id);
         self.save_unread(&st, id);
         st.early_exits.remove(id);
+        st.early_states.remove(id);
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.
