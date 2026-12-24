@@ -77,3 +77,35 @@ fn restoring_does_not_bring_back_a_deadlock() {
         2
     );
 }
+
+/// So did one made while the blocker was cancelled: reopened under the task that waits for it, both
+/// stood still for good with nothing said (exploratory LD68, 12/23).
+#[test]
+fn reopening_a_cancelled_task_does_not_make_a_deadlock() {
+    let mut core = Core::open_in_memory().unwrap();
+    let parent = create(&mut core, "parent");
+    let child = create(&mut core, "child");
+    let dep = AddDepParams {
+        blocker_id: child.clone(),
+        blocked_id: parent.clone(),
+    };
+    core.task_add_dep(&ctx(), &dep).unwrap();
+    let set = |core: &mut Core, intent: &str| {
+        let version = core.task_get(&child).unwrap().task.task.version;
+        let p = serde_json::from_value(
+            serde_json::json!({"id": child, "expectVersion": version, "patch": {"intent": intent}}),
+        )
+        .unwrap();
+        core.task_update(&ctx(), &p).map(|_| version + 1)
+    };
+    let version = set(&mut core, "cancelled").unwrap();
+    let p = serde_json::from_value(
+        serde_json::json!({"id": child, "expectVersion": version, "newParentId": parent}),
+    )
+    .unwrap();
+    core.task_move(&ctx(), &p).unwrap();
+    let refused = set(&mut core, "todo").unwrap_err();
+    assert!(refused.to_string().contains("deadlock"), "{refused}");
+    core.task_remove_dep(&ctx(), &dep).unwrap();
+    set(&mut core, "todo").unwrap();
+}

@@ -238,6 +238,30 @@ async fn inspect_dirty_merged_and_orphans() {
     assert!(f.wt.ensure(&plain.id).await.is_err());
 }
 
+/// After an older backup was put back, a worktree of a task it does not know was removed with its
+/// uncommitted files (exploratory LD70, 12/24).
+#[tokio::test]
+async fn an_orphan_leaves_its_uncommitted_files_on_a_branch() {
+    let f = fx();
+    let known = create(&f.store, json!({"title": "known"}));
+    f.wt.ensure(&known.id).await.unwrap();
+    let stray = f.wt.path_for("t_later");
+    let ws = f.wt.workspace().to_path_buf();
+    sh_git(
+        &ws,
+        &["worktree", "add", "-q", "-b", "captain/t_later", &stray],
+    );
+    std::fs::write(Path::new(&stray).join("x.txt"), "work").unwrap();
+    assert_eq!(f.wt.uncommitted_in(Path::new(&stray)).await, 1);
+    assert!(f.wt.remove_orphan(Path::new(&stray)).await.unwrap());
+    assert!(!Path::new(&stray).exists());
+    let names = sh_git(
+        &ws,
+        &["branch", "--list", "--format=%(refname:short)", "*-saved-*"],
+    );
+    assert_eq!(sh_git(&ws, &["show", &format!("{names}:x.txt")]), "work");
+}
+
 #[tokio::test]
 async fn require_repo_names_the_fix() {
     let dir = tempfile::tempdir().unwrap();

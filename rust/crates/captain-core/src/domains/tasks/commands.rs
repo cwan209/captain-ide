@@ -360,6 +360,14 @@ impl Core {
                 updated_at: tx.now().to_owned(),
                 ..merged
             };
+            if before.intent == TaskIntent::Cancelled && after.intent != TaskIntent::Cancelled {
+                // Cancelled tasks wait for nothing, so what was linked or moved meanwhile passed.
+                let mut tasks = all_tasks(tx.conn)?;
+                for t in tasks.iter_mut().filter(|t| t.id == after.id) {
+                    t.clone_from(&after);
+                }
+                refuse_new_deadlock(tx.conn, &tasks, &all_deps(tx.conn)?, "reopening this")?;
+            }
             // Above it first: a subtask done after that is what the scheduler checks the tree for.
             if finished_draft(tx.conn, &before, &after)? {
                 reopen_ancestors(tx, &after)?;
