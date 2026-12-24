@@ -51,15 +51,19 @@ describe.skipIf(!realDaemonAvailable())('pausing a running tree', { timeout: 120
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  // Explored 12/23: resumed with nothing left to start, the tree stood still for good.
-  test('a tree paused after its last subtask is checked once it is resumed', async () => {
+  // Explored 12/23 (paused) and 12/24 (cancelled): with nothing left to start, the tree stood still
+  // for good once the person took that back.
+  test.each([
+    ['paused', 'blocked'],
+    ['cancelled', 'cancelled'],
+  ] as const)('a tree %s after its last subtask is checked once it goes on', async (_, held) => {
     const w = await liveWorld(1, { CAPTAIN_AUTO_VERIFY: '1' });
     const { root, kids } = await approvedTree(w, ['a']);
     await approve(w, root);
     const a = kid(kids, 'a');
     await until('a to work', () => working(w, a));
 
-    await setIntent(w, root.id, 'blocked');
+    await setIntent(w, root.id, held);
     await until('a to stop', () => stopped(w, a));
     await setIntent(w, a, 'done');
     await setIntent(w, root.id, 'todo');

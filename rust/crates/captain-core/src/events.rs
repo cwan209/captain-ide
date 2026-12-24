@@ -217,7 +217,8 @@ impl Core {
 
     /// Whether a subtask was finished under the task, or the task came out of the archive, after
     /// its own last status change; or that change was someone resuming it (blocked back to todo:
-    /// paused with every subtask done, a tree stood still for good, 12/23). One that was finished elsewhere and moved in later doesn't
+    /// paused with every subtask done, a tree stood still for good, 12/23), or taking back that it
+    /// was cancelled before it was done (in the middle of its check, C28). One that was finished elsewhere and moved in later doesn't
     /// count, nor does a tree the person took up again with nothing new done in it.
     pub fn news_since_last_status(&self, task_id: &str) -> Result<bool> {
         let v = crate::sql::scalar(
@@ -232,6 +233,11 @@ impl Core {
              WHERE ((e.entity_id = ?1 AND e.type = 'task.unarchived')
                     OR (e.entity_id = ?1 AND e.type = 'task.updated' AND e.actor <> 'system'
                         AND e.was = 'blocked' AND e.now = 'todo')
+                    OR (e.entity_id = ?1 AND e.type = 'task.updated' AND e.actor <> 'system'
+                        AND e.was = 'cancelled' AND e.now = 'todo'
+                        AND (SELECT c.was FROM ev c WHERE c.entity_id = ?1 AND c.now = 'cancelled'
+                               AND c.was <> 'cancelled' AND c.type = 'task.updated' AND c.seq < e.seq
+                             ORDER BY c.seq DESC LIMIT 1) <> 'done')
                     OR (e.entity_id <> ?1 AND e.type = 'task.updated' AND e.now = 'done' AND e.was <> 'done'
                         AND NOT EXISTS (SELECT 1 FROM ev m WHERE m.entity_id = e.entity_id
                                         AND m.type = 'task.moved' AND m.seq > e.seq)))
