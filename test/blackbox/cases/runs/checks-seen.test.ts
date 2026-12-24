@@ -39,7 +39,7 @@ describe.skipIf(!realDaemonAvailable())('checks the daemon saw', () => {
         .map((i) => i.text)
         .join('\n');
     await until('the check', async () => (await history()).includes('saw these checks end'));
-    expect(await history()).toMatch(/make test`: passed \(exit code 0\), \d+ s/);
+    expect(await history()).toMatch(/`make test`: passed \(exit code 0\), \d+ s/);
   });
 
   test('tests that passed on other files prove nothing', { timeout: 90_000 }, async () => {

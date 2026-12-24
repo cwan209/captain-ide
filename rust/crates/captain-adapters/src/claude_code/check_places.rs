@@ -10,9 +10,14 @@ use std::iter::Peekable;
 use std::path::{Component, Path, PathBuf};
 use std::str::Chars;
 
-/// Beside a check, these leave the files it looks at alone.
-const HARMLESS: [&str; 12] = [
-    "echo", "printf", "export", "set", "source", ".", "true", "pwd", "ls", "mkdir", "which", "date",
+/// Stands for what only the shell knows: a variable, what a command printed.
+const UNKNOWN: char = '\0';
+
+/// They set up what a check runs with.
+const SETUP: [&str; 4] = ["export", "set", "source", "."];
+/// They say, look or make room, whatever paths they name.
+const HARMLESS: [&str; 9] = [
+    "echo", "printf", "true", "pwd", "ls", "mkdir", "which", "date", "mktemp",
 ];
 /// They read what a check printed. Where they write it is of no interest.
 const READERS: [&str; 11] = [
@@ -23,8 +28,9 @@ const TOOLS: [&str; 18] = [
     "npm", "pnpm", "yarn", "bun", "corepack", "pip", "pip3", "uv", "poetry", "go", "cargo", "make",
     "just", "task", "mvn", "gradle", "bundle", "dotnet",
 ];
-/// Of git, what changes nothing.
+/// Of git, what changes nothing, and what leaves the files as they are.
 const LOOKS: [&str; 5] = ["status", "log", "diff", "show", "rev-parse"];
+const COMMITS: [&str; 3] = ["add", "commit", "push"];
 /// With these the shell itself does not do what the words after them say, or not here.
 const SHELL: [&str; 24] = [
     "!", "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
@@ -46,6 +52,8 @@ pub(super) struct Where {
     pub edits: bool,
     /// Whether the shell's exit code is that of every check in it.
     pub sure: bool,
+    /// The checks and the way to them, without what else the line did: an edit can be long.
+    pub checks: String,
 }
 
 /// The word after `<<`, which ends the text that is handed to a command.
@@ -59,6 +67,60 @@ fn here_end(chars: &mut Peekable<Chars<'_>>) -> Option<String> {
         }
     }
     (!end.is_empty()).then_some(end)
+}
+
+/// Past `(cat <<'EOF' … )`, after its `$`: how Claude writes a commit message. False: it is none.
+fn skip_message(chars: &mut Peekable<Chars<'_>>) -> Option<bool> {
+    let mut ahead = chars.clone();
+    if !"(cat <<".chars().all(|c| ahead.next() == Some(c)) {
+        return Some(false);
+    }
+    let end = here_end(&mut ahead)?;
+    ahead.next_if_eq(&'\n')?;
+    skip_here(&mut ahead, &end)?;
+    while ahead.next_if(|c| c.is_whitespace()).is_some() {}
+    ahead.next_if_eq(&')')?;
+    *chars = ahead;
+    Some(true)
+}
+
+/// The plain words in `{…}` or `(…)`, up to `end`.
+fn enclosed(chars: &mut Peekable<Chars<'_>>, end: char) -> Option<String> {
+    chars.next();
+    let mut inner = String::new();
+    loop {
+        match chars.next()? {
+            c if c == end => return Some(inner),
+            c if "$`(){}'\"\n;&|<>".contains(c) => return None,
+            c => inner.push(c),
+        }
+    }
+}
+
+/// Past what follows a `$`. `None`: it may do anything. False: the `$` stands for itself, or for a
+/// number as in `$?`.
+fn skip_value(chars: &mut Peekable<Chars<'_>>) -> Option<bool> {
+    if skip_message(chars)? {
+        return Some(true);
+    }
+    match chars.peek().copied().unwrap_or(' ') {
+        '{' => enclosed(chars, '}').map(|_| true),
+        '(' => {
+            let inner = enclosed(chars, ')')?;
+            let first = inner.split_whitespace().next();
+            let harmless = |w| HARMLESS.contains(&w) || READERS.contains(&w);
+            first.is_some_and(harmless).then_some(true)
+        }
+        '@' | '*' => chars.next().map(|_| true),
+        c if c.is_alphabetic() || c == '_' => {
+            while chars
+                .next_if(|c| c.is_alphanumeric() || *c == '_')
+                .is_some()
+            {}
+            Some(true)
+        }
+        _ => Some(false),
+    }
 }
 
 /// Past that text. `None`: it never ends.
@@ -80,10 +142,11 @@ fn skip_here(chars: &mut Peekable<Chars<'_>>, end: &str) -> Option<()> {
 }
 
 /// The commands of a shell line, in words without their quotes. `None`: it holds something whose
-/// effect is not known, such as a variable or a subshell. The last may be empty: what follows `&`.
-fn commands(line: &str) -> Option<Vec<Part>> {
+/// effect is not known. The last may be empty: what follows `&`. And whether some are in a group.
+fn commands(line: &str) -> Option<(Vec<Part>, bool)> {
     let mut all = vec![Part::default()];
     let mut here = Vec::new();
+    let mut grouped = false;
     let mut word: Option<String> = None;
     let mut chars = line.chars().peekable();
     let mut quote = None;
@@ -93,15 +156,15 @@ fn commands(line: &str) -> Option<Vec<Part>> {
         if c == '`' && quote != Some('\'') {
             return None;
         }
-        if c == '$' && quote != Some('\'') {
-            let next = chars.peek().copied().unwrap_or(' ');
-            if next.is_alphanumeric() || matches!(next, '_' | '{' | '(' | '@' | '*') {
-                return None;
-            }
+        if c == '$' && quote != Some('\'') && skip_value(&mut chars)? {
+            word.get_or_insert_default().push(UNKNOWN);
+            continue;
         }
         if let Some(q) = quote {
             if c == q {
                 quote = None;
+            } else if c == '\\' && q == '"' {
+                word.get_or_insert_default().push(chars.next()?);
             } else {
                 word.get_or_insert_default().push(c);
             }
@@ -117,6 +180,9 @@ fn commands(line: &str) -> Option<Vec<Part>> {
                 '\n' => {}
                 next => word.get_or_insert_default().push(next),
             },
+            // A group. After a word it is a function.
+            '(' if word.is_none() && all.last()?.words.is_empty() => grouped = true,
+            ')' if grouped => all.last_mut()?.words.extend(word.take()),
             '(' | ')' | '{' | '}' => return None,
             // `2>&1`, `&>file`: no end of a command.
             '&' if before == '>' || chars.peek() == Some(&'>') => {
@@ -149,7 +215,10 @@ fn commands(line: &str) -> Option<Vec<Part>> {
         }
     }
     all.last_mut()?.words.extend(word);
-    (quote.is_none() && here.is_empty()).then_some(all)
+    // What a group changes of the shell, such as its directory, ends with it.
+    let moves = |p: &Part| p.words.first().is_some_and(|w| w == "cd");
+    let known = quote.is_none() && here.is_empty() && !(grouped && all.iter().any(moves));
+    known.then_some((all, grouped))
 }
 
 /// `>file`, `2>`: whether it is one, and whether the file is the next word.
@@ -200,6 +269,41 @@ fn without_redirects(words: Vec<String>) -> (Vec<String>, bool) {
     (kept, writes)
 }
 
+fn only_reads(program: &str, words: &[String]) -> bool {
+    let in_place = |w: &String| w.starts_with("-i") || w.starts_with("--in-place");
+    match program {
+        // Task news, on its way to the daemon.
+        "capi" => true,
+        "sed" | "awk" => !words.iter().any(in_place),
+        _ => {
+            READERS.contains(&program)
+                || HARMLESS.contains(&program)
+                || words.iter().all(|w| assigns(w))
+        }
+    }
+}
+
+/// `NAME=…`
+fn assigns(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+fn add(line: &mut String, words: &[String]) {
+    if !line.is_empty() {
+        line.push_str(" && ");
+    }
+    let quoted = words.iter().map(|w| {
+        if w.contains(char::is_whitespace) {
+            format!("'{w}'")
+        } else {
+            w.clone()
+        }
+    });
+    line.push_str(&quoted.collect::<Vec<_>>().join(" "));
+}
+
 /// A formatter, or a linter that repairs: a check that changes files.
 fn repairs(words: &[String]) -> bool {
     let has = |parts: &[&str]| words.iter().any(|w| parts.iter().any(|p| w.contains(p)));
@@ -214,10 +318,14 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         places: vec![dir.clone()],
         edits: false,
         sure: true,
+        checks: String::new(),
     };
     // Whether a check ran; one that repairs; something in the background.
     let (mut checked, mut repaired, mut behind) = (false, false, false);
-    for Part { op, words } in commands(line)? {
+    // The check's output went to a file, and nothing has read one since.
+    let mut unread = false;
+    let (parts, grouped) = commands(line)?;
+    for Part { op, words } in parts {
         // What comes after a check hides its exit code, or `||` whether it ran at all.
         out.sure &= if checked || repaired {
             matches!(op.as_str(), "&&") || (words.is_empty() && op != "&")
@@ -238,28 +346,29 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
             return None;
         }
         let second = kept.get(1).map_or("", String::as_str);
-        if READERS.contains(&program) || (program == "git" && LOOKS.contains(&second)) {
+        if only_reads(program, &kept) || (program == "git" && LOOKS.contains(&second)) {
             out.edits |= writes && !checked;
+            unread &= !matches!(program, "tail" | "head" | "cat" | "grep" | "sed");
             continue;
         }
-        // A commit after the check changes no file.
-        if checked && !out.edits && program == "git" && matches!(second, "add" | "commit") {
+        if checked && program == "git" && COMMITS.contains(&second) {
             continue;
         }
         if program == "cd" {
             // `cd` alone goes home, `cd -` back.
-            if kept.len() != 2 || second.starts_with(['~', '-']) {
+            if kept.len() != 2 || second.starts_with(['~', '-']) || second.contains(UNKNOWN) {
                 return None;
             }
             dir = from(&dir, second);
             out.places.push(dir.clone());
+            add(&mut out.checks, &kept);
             continue;
         }
         // `./gradlew`, `node_modules/.bin/vitest` are checks where they match as one. The first
         // word decides: `foo '; make test'` runs no test.
         let check = is_check(&kept.join(" ").replace([';', '&', '|', '(', '\n'], "_"));
         let tool = TOOLS.contains(&program);
-        if !check && !tool && !HARMLESS.contains(&program) {
+        if !check && !tool && !SETUP.contains(&program) {
             if checked {
                 return None;
             }
@@ -267,20 +376,26 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
             continue;
         }
         let repair = check && repairs(&kept);
+        if check {
+            add(&mut out.checks, &kept);
+        }
         if settled && (repair || !check && tool) {
             return None;
         }
         checked |= check && !repair;
+        unread |= check && writes;
         repaired |= repair;
         out.edits |= !checked && writes || !settled && check && !repair && repaired;
         for path in kept.iter().flat_map(|w| paths(w)) {
-            if path.starts_with('~') {
+            if path.starts_with('~') || path.contains(UNKNOWN) {
                 return None;
             }
             out.places.push(from(&dir, path));
         }
     }
-    ((checked || repaired) && !(out.edits && behind)).then_some(out)
+    out.sure &= !grouped;
+    let told = out.sure || !unread;
+    ((checked || repaired) && told && !(out.edits && behind)).then_some(out)
 }
 
 #[cfg(test)]
@@ -301,7 +416,7 @@ mod tests {
         for line in [
             "make test",
             "cd app && make test 2>&1 | tail -20",
-            "cd /w/app && npm ci && make test > /tmp/out.txt 2>&1; echo \"exit $?\"",
+            "cd /w/app && npm ci && make test > /tmp/out.txt 2>&1; echo \"exit $?\"; tail /tmp/out.txt",
             "CI=1 make test NAME=a",
             "make -C app test",
             "vitest run -t 'a|b $x (c)'",
@@ -323,12 +438,54 @@ mod tests {
             "echo x > src/a.py; make test",
             "git stash && make test",
             "cargo fmt && cargo test",
+            "python3 - <<'PY'\nx = 1\nPY\nmake test && git add -A && git commit -qm x",
+            "git add -A && git commit -m \"$(cat <<'EOF'\nfix: it's $x\n\nBy: a\nEOF\n)\" && make test 2>&1 | tail -5",
+            "sed -i s/a/b/ a && make test && git commit -am \"$(cat <<'EOF'\nm\nEOF\n)\" && capi task log t --text 'see /tmp/x'",
+            "sed -i s/a/b/ a && make test > /tmp/o; sed -n 1,9p /tmp/o",
             "# first\nperl -pi -e 1 a.pl # it's needed\nmake lint && make test",
             "sed -i s/a/b/ a.py && make test > /tmp/out.txt 2>&1; tail -5 /tmp/out.txt",
         ] {
             assert!(inside(line), "{line}: {:?}", go(line));
             assert!(go(line).unwrap().edits, "{line}");
         }
+    }
+
+    /// The calls of real workers and verifiers (Sonnet, 12/24), nearly none of which was recorded.
+    #[test]
+    fn what_agents_really_write_counts() {
+        const EDIT: &str = "python3 - <<'EOF'\ndef sub(f, a, b):\n    return \"$x\"\nEOF\n";
+        for line in [
+            "git diff --stat; make quick 2>&1 | tail -5; make test 2>&1 | tail -8",
+            "python3 --version; make test 2>&1 | tail -15; git status --short",
+            "PYTHONDONTWRITEBYTECODE=1 python3 \"$TMPDIR/repro.py\"; make test 2>&1 | tail -15; git diff --stat; git status --short",
+            "git add README.md a/server.py && git commit -q --no-edit && git status --short && make test 2>&1 | tail -8; git status --short",
+            "python3 $TMPDIR/r.py && git diff refs/remotes/origin/main -- a.py | sed -n '/do_GET\\|day.csv/,+14p'; grep -rnE '^(<<<<<<<|=======|>>>>>>>)' README.md; sed -n 9,28p README.md; make test 2>&1 | tail -6",
+        ] {
+            let line = format!("{EDIT}{line}");
+            let at = go(&line);
+            assert!(inside(&line) && at.unwrap().edits, "{line}");
+        }
+        let line = "T=b_59; capi browser evidence $T --note 'at 390px'; git commit -q -m \"Keep it on one\" -m \"\\\"Court 1\\\" broke; it's fine\" a.html; make test 2>&1 | tail -5; git status --short";
+        assert!(inside(line));
+        for line in [
+            "cat Makefile && git diff 3e04808 -- a.py && out=$(mktemp) && (make test >\"$out\" 2>&1; echo \"exit=$?\" >>\"$out\") ; tail -n 30 \"$out\"; echo LOG=$out",
+            "out=$(mktemp) && echo \"$out\" && make test > \"$out\" 2>&1; echo \"exit $?\"; tail -n 15 \"$out\"",
+            "grep -n X a/*.py | head; out=$(mktemp); make test > \"$out\" 2>&1; echo \"exit=$?\"; tail -n 8 \"$out\"; grep -c Traceback \"$out\"",
+        ] {
+            let at = go(line);
+            assert!(inside(line) && !at.unwrap().edits, "{line}");
+        }
+        // Neither its exit code nor its output says how it went.
+        let blind = "f=$(mktemp); cd app && make test > \"$f\" 2>&1; echo \"exit=$?\" >> \"$f\"; echo \"$f\"";
+        assert_eq!(go(blind), None);
+    }
+
+    #[test]
+    fn an_edit_is_left_out_of_what_is_told() {
+        let line =
+            "cd app && python3 - <<'PY'\nx = 1\nPY\nmake lint && pytest -k 'a or b' 2>&1 | tail -3";
+        let checks = go(line).unwrap().checks;
+        assert_eq!(checks, "cd app && make lint && pytest -k 'a or b'");
     }
 
     #[test]
@@ -342,6 +499,9 @@ mod tests {
             "python3 edit.py & make test",
             "make test && python3 edit.py",
             "exit 0; make test",
+            "sed -i s/a/b/ a && make test && git checkout a",
+            "git commit -m \"$(cat <<'EOF'\nm\nEOF\n && cd /copy)\" && make test",
+            "cd \"$(cat <<E\n/copy\nE\n)\" && make test",
             "cat <<E\nmake test\nE",
             "cat <<E\nmake test",
         ] {
@@ -375,6 +535,11 @@ mod tests {
             "cd ~/copy && make test",
             "cd && make test",
             "cd $BASE && make test",
+            "D=/copy; cd $D && make test",
+            "make -C \"$D\" test",
+            "make test DIR=${D}",
+            "echo $(cd /copy; make x) && make test",
+            "f() (make test)",
             "cd \"$(mktemp -d)\" && make test",
             "make -C /copy test",
             "make -C/copy test",
