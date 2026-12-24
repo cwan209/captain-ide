@@ -89,7 +89,7 @@ impl std::fmt::Debug for DetailPanel {
 impl DetailPanel {
     #[must_use]
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        let lessons = cx.new(|_| GivenPanel::new(store.clone()));
+        let lessons = cx.new(|cx| GivenPanel::new(store.clone(), cx));
         // The first lesson makes room for the list.
         cx.observe(&lessons, |_, _, cx| cx.notify()).detach();
         Self {

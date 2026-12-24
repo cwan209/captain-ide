@@ -202,4 +202,13 @@ fn a_task_shows_the_lessons_it_got_and_leads_to_them(cx: &mut TestAppContext) {
         assert!(w.try_find(("detail-lesson", 0_usize)).is_some());
         assert!(w.try_find(("detail-lesson", 1_usize)).is_none(), "dropped");
     });
+    // Not on the way through this page: the library was opened by itself.
+    app.go(cx, Route::Lessons);
+    click(&app, "lesson-drop", cx);
+    click(&app, "lesson-drop", cx);
+    app.go(cx, Route::task("t_b"));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert!(w.try_find(("detail-lesson", 0_usize)).is_none(), "dropped");
+    });
 }
