@@ -343,14 +343,9 @@ mod tests {
     /// The daemon of an app opened from the Dock could not push: it had no proxy (12/24).
     #[test]
     fn a_daemon_without_an_agent_starts_with_the_proxy_of_the_shell() {
-        use std::os::unix::fs::PermissionsExt as _;
         let d = tempfile::tempdir().unwrap();
-        let script = |name: &str, text: &str| {
-            let p = d.path().join(name);
-            std::fs::write(&p, format!("#!/bin/sh\n{text}\n")).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            p.display().to_string()
-        };
+        let script =
+            |name: &str, text: &str| super::shell_env::tests::script(&d.path().join(name), text);
         let told = d.path().join("told");
         let file = told.display();
         let capi = script(

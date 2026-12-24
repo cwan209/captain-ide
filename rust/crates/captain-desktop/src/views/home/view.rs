@@ -152,10 +152,9 @@ impl Home {
                     window.defer(cx, move |window, cx| {
                         let _ = this.update(cx, |s, cx| {
                             s.width = width;
-                            if s.beside.read(cx).width().is_none() {
-                                // Half the page, also after the cards made room.
-                                s.split = cx.new(|_| ResizableState::default());
-                            }
+                            // Its own width again, or half the page, also after the cards made room:
+                            // the split only ever shrinks what it was given first.
+                            s.split = cx.new(|_| ResizableState::default());
                             s.place_keys(window, cx);
                             cx.notify();
                         });

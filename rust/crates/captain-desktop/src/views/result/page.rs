@@ -9,11 +9,12 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription, Task,
-    TestSupportExt as _, Window, base::MarkdownExtensions, div, px, rems,
+    AnyElement, App, AsyncApp, Context, Entity, FontWeight, SharedString, Subscription, Task,
+    TestSupportExt as _, WeakEntity, Window, base::MarkdownExtensions, div, px, rems,
 };
 use serde_json::Value;
 
+use super::dropped;
 use super::model::{self, Criterion, Replies, Sub};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -32,6 +33,7 @@ use crate::views::sidebar::menu::Say;
 use crate::views::status_mark::StatusMark;
 use crate::views::task::files_view::FilesPanel;
 use crate::views::task::menu::calls::Call;
+use crate::views::task::shipped::Item;
 use crate::views::task::{shipped, verdicts};
 use crate::{t, tf};
 
@@ -49,6 +51,8 @@ struct Read {
     note: Option<String>,
     /// Where the work went when no PR has it, e.g. straight onto main.
     shipped: Option<(String, Tone)>,
+    /// The subtasks an agent dropped, in one line.
+    dropped: Option<String>,
     /// The task was reopened after its verdict, which is then an earlier round's.
     old_verdict: bool,
     failed: Option<String>,
@@ -63,6 +67,8 @@ pub struct ResultTab {
     /// The words shown, laid out.
     body: Option<(String, Entity<TextViewState>)>,
     read_at: Option<u64>,
+    /// The cancelled subtasks that read looked at.
+    cancelled: Vec<(String, String)>,
     reading: Option<Task<()>>,
     _subs: [Subscription; 2],
 }
@@ -90,6 +96,7 @@ impl ResultTab {
             read: None,
             body: None,
             read_at: None,
+            cancelled: Vec::new(),
             reading: None,
             _subs: subs,
         }
@@ -112,10 +119,13 @@ impl ResultTab {
         self.files.update(cx, |f, cx| f.follow(task, cx));
         let data = self.store.read(cx).data();
         let news = Self::news(data);
-        if self.reading.is_some() || self.read_at == Some(news) {
+        // The tree arrives after its news: those of a task that just finished come with it.
+        let cancelled = dropped::cancelled(data, task);
+        if self.reading.is_some() || (self.read_at == Some(news) && self.cancelled == cancelled) {
             return;
         }
         self.read_at = Some(news);
+        self.cancelled = cancelled;
         self.fetch(cx);
     }
 
@@ -133,6 +143,7 @@ impl ResultTab {
         let (method, params) = verdicts::fetch(&self.task);
         let judged = self.call(&Call::new(method, params, ""), cx);
         let task = self.task.clone();
+        let cancelled = self.cancelled.clone();
         self.reading = Some(cx.spawn(async move |this, cx| {
             let mut read = Read::default();
             match result.await {
@@ -144,22 +155,17 @@ impl ResultTab {
                 }
             }
             read.verdicts = judged.await.unwrap_or_default();
-            let (mut items, mut cursor) = (Vec::new(), None::<String>);
-            for _ in 0..shipped::MAX_PAGES {
-                let call = shipped::history_call(&task, cursor.as_deref());
-                let Ok(page) = this.update(cx, |this, cx| this.call(&call, cx)) else {
+            let Some(items) = Self::history(&this, &task, cx).await else {
+                return;
+            };
+            let mut by_agents = Vec::new();
+            for (id, title) in cancelled {
+                let Some(items) = Self::history(&this, &id, cx).await else {
                     return;
                 };
-                let (more, next) = page
-                    .await
-                    .map(|v| shipped::read_page(&v))
-                    .unwrap_or_default();
-                items.extend(more);
-                cursor = next;
-                if cursor.is_none() {
-                    break;
-                }
+                by_agents.extend(dropped::by_agent(&title, &items));
             }
+            read.dropped = dropped::line(&by_agents);
             if read.replies.reply.is_none() {
                 read.note = model::evidence_note(&items);
             }
@@ -177,6 +183,25 @@ impl ResultTab {
                 cx.notify();
             });
         }));
+    }
+
+    /// The whole history of `task`; `None` when the page is gone.
+    async fn history(this: &WeakEntity<Self>, task: &str, cx: &mut AsyncApp) -> Option<Vec<Item>> {
+        let (mut items, mut cursor) = (Vec::new(), None::<String>);
+        for _ in 0..shipped::MAX_PAGES {
+            let call = shipped::history_call(task, cursor.as_deref());
+            let page = this.update(cx, |this, cx| this.call(&call, cx)).ok()?;
+            let (more, next) = page
+                .await
+                .map(|v| shipped::read_page(&v))
+                .unwrap_or_default();
+            items.extend(more);
+            cursor = next;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Some(items)
     }
 
     fn show(&mut self, read: Read, cx: &mut Context<Self>) {
@@ -378,6 +403,7 @@ impl Render for ResultTab {
         let none = Value::Null;
         let checks = model::criteria(n, self.read.as_ref().map_or(&none, |r| &r.verdicts));
         let way = self.read.as_ref().and_then(|r| r.shipped.clone());
+        let dropped = self.read.as_ref().and_then(|r| r.dropped.clone());
         let title = SharedString::from(head.text);
         let answer = self.answer(&n.display_state, cx);
         // What did not pass is what the person has to act on: it may not wait under a long answer.
@@ -419,7 +445,8 @@ impl Render for ResultTab {
                             .children(head.by.map(|by| muted("result-by", by, cx)))
                             .children(
                                 way.map(|(text, tone)| line("result-shipped", text, tone, cx)),
-                            ),
+                            )
+                            .children(dropped.map(|text| muted("result-dropped", text, cx))),
                     )
                     .children(first)
                     .children(answer)

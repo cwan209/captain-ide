@@ -86,7 +86,7 @@ pub struct PlanPage {
     /// How many options of a decision fit next to each other (`compare.rs`).
     pub(super) abreast: usize,
     /// Decisions the person wants another way, each with the option picked (`swaps.rs`).
-    pub(super) swaps: Vec<(String, String)>,
+    pub(super) swaps: Vec<super::swaps::Pick>,
     /// The review the picks went out with: they stay on the page until the writer submits again.
     pub(super) handed: Option<String>,
     /// What someone else changed since the person read the plan (`unread.rs`).
@@ -324,7 +324,7 @@ impl PlanPage {
             && *old != now.id
         {
             self.handed = None;
-            self.swaps.clear();
+            self.came_back();
         }
         self.compare(self.reading == 0, cx);
         let data = self.data.clone();

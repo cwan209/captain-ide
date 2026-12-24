@@ -23,6 +23,7 @@ use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
 use super::unsplit::left_before_split;
 use crate::domains::git::integration::CONFLICT_NOTE;
 use crate::domains::git::send_back::logged;
+use crate::domains::lessons::giving;
 use crate::domains::runs::ended_for_restart;
 use crate::domains::runs::service::early_exit::never_worked;
 use crate::domains::runs::service::overtaken;
@@ -638,7 +639,7 @@ impl Leaders {
         root: &TaskNode,
         extra: Option<String>,
     ) -> Result<(), CaptainError> {
-        let brief = self.store.query(|c| c.task_brief(&root.task.id))?.brief;
+        let brief = giving::brief(&self.rt, &self.store, &root.task.id)?.brief;
         let mut brief = leader_brief(&brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");

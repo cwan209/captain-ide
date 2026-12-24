@@ -1,0 +1,142 @@
+//! The lessons the person kept, in the brief of a later task in the same repository: a few, those
+//! that share most with the task by plain word counting. On 82 real tasks that found the fitting
+//! lesson as well as was needed (13 of 15 trial queries, 12/24), without a model or an index.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use captain_core::domains::lessons::{Lesson, LessonListParams};
+use captain_core::domains::tasks::BriefResult;
+use captain_core::{Core, RunRole, Task};
+use captain_protocol::CaptainError;
+
+use super::super::workspace_config;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+const MAX_GIVEN: usize = 3;
+
+/// What an agent started in `role` gets. A verifier judges by the task alone. (An eval does not come
+/// here: its variants must all get the same.)
+pub fn brief_for(
+    rt: &Runtime,
+    store: &Store,
+    id: &str,
+    role: RunRole,
+) -> Result<String, CaptainError> {
+    let made = match role {
+        RunRole::Verifier => store.query(|c| c.task_brief(id)),
+        _ => brief(rt, store, id),
+    };
+    Ok(made?.brief)
+}
+
+/// `task.brief` with the lessons, while they are on.
+pub fn brief(rt: &Runtime, store: &Store, id: &str) -> Result<BriefResult, CaptainError> {
+    let mut out = store.query(|c| c.task_brief(id))?;
+    if workspace_config::load(&rt.config.home).lessons.enabled
+        && let Some(section) = store.query(|c| section(rt, c, id))?
+    {
+        out.brief.push_str("\n\n");
+        out.brief.push_str(&section);
+    }
+    Ok(out)
+}
+
+fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, CaptainError> {
+    let task = core.task_get(id)?.task.task;
+    let mut root = task.clone();
+    while let Some(up) = root.parent_id.take() {
+        root = core.task_get(&up)?.task.task;
+    }
+    if root.no_repo {
+        return Ok(None);
+    }
+    let kept = core.lesson_list(&LessonListParams {
+        state: Some("kept".into()),
+        repo: Some(repo_of(rt, &root).display().to_string()),
+    })?;
+    if kept.items.is_empty() {
+        return Ok(None);
+    }
+    let about = format!("{} {} {}", task.title, task.brief, task.acceptance);
+    let all = kept.items.len();
+    let given = nearest(&about, kept.items);
+    let mut lines: Vec<String> = given
+        .iter()
+        .map(|l| format!("- **{}** {}", one_line(&l.title), one_line(&l.body)))
+        .collect();
+    if all > given.len() {
+        let more = all - given.len();
+        lines.push(format!(
+            "\n({more} more: `capi lesson list --state kept --repo {}`)",
+            given.first().map_or("", |l| l.repo.as_str())
+        ));
+    }
+    Ok(Some(format!(
+        "## Lessons from earlier tasks in this repository\n\nThe person kept these. One may be out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win.\n\n{}",
+        lines.join("\n")
+    )))
+}
+
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The top level of the repository a tree works in, as git names it. By the files alone: a brief
+/// is also made where nothing can wait for git.
+fn repo_of(rt: &Runtime, root: &Task) -> PathBuf {
+    let workspace = workspace_config::workspace(&rt.config);
+    let dir = workspace.join(root.repo.as_deref().unwrap_or_default());
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let top = dir.ancestors().find(|d| d.join(".git").exists());
+    top.map_or_else(|| dir.clone(), Path::to_path_buf)
+}
+
+/// Words of three letters or more, and pairs of neighbours in scripts written without spaces.
+fn terms(text: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let text = text.to_lowercase();
+    for word in text.split(|c: char| !c.is_alphanumeric()) {
+        if word.is_ascii() {
+            if word.len() >= 3 {
+                out.insert(word.to_owned());
+            }
+            continue;
+        }
+        let chars: Vec<char> = word.chars().collect();
+        out.extend(chars.windows(2).map(|p| p.iter().collect::<String>()));
+    }
+    out
+}
+
+/// The lessons that share most with `about`, a rare word counting more than a common one; the
+/// newest first where nothing tells them apart.
+fn nearest(about: &str, lessons: Vec<Lesson>) -> Vec<Lesson> {
+    let about = terms(about);
+    let mut with: Vec<(Lesson, HashSet<String>)> = lessons
+        .into_iter()
+        .map(|l| {
+            let t = terms(&format!("{} {}", l.title, l.body));
+            (l, t)
+        })
+        .collect();
+    let mut seen_in: HashMap<&String, u32> = HashMap::new();
+    for t in with.iter().flat_map(|(_, t)| t) {
+        *seen_in.entry(t).or_default() += 1;
+    }
+    let all = f64::from(u32::try_from(with.len()).unwrap_or(u32::MAX));
+    let weight: HashMap<String, f64> = seen_in
+        .into_iter()
+        .map(|(t, n)| (t.clone(), (1.0 + all / f64::from(n)).ln()))
+        .collect();
+    let score =
+        |t: &HashSet<String>| -> f64 { t.intersection(&about).filter_map(|t| weight.get(t)).sum() };
+    with.sort_by(|(_, a), (_, b)| score(b).total_cmp(&score(a)));
+    with.truncate(MAX_GIVEN);
+    with.into_iter().map(|(l, _)| l).collect()
+}
+
+#[cfg(test)]
+#[path = "giving_tests.rs"]
+mod tests;

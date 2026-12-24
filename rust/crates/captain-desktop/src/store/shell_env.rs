@@ -1,10 +1,11 @@
 //! What the person's terminal has and an app opened from the Dock does not: the way through a
-//! company's proxy, their PATH, and where Claude keeps its sign-in. A daemon this app starts itself
-//! (no launchd agent) inherits the app's environment, so its pushes and agents could not reach the
+//! company's proxy, their PATH, and how Claude and `gh` are signed in. A daemon this app starts
+//! itself (no launchd agent) inherits the app's environment, so its pushes and agents could not reach the
 //! network though the same command worked in a terminal (12/24). So their login shell is asked once
 //! per start, the way editors do it.
 //!
-//! A proxy's address may hold a password: no value from here is logged or shown.
+//! A proxy's address may hold a password, and there are tokens: no value from here is
+//! logged or shown.
 
 use std::collections::BTreeMap;
 use std::io::BufReader;
@@ -21,8 +22,22 @@ const WITHIN: Duration = Duration::from_secs(10);
 /// Around the variables: a profile may print things of its own.
 const FROM: &str = "captain-env-from";
 const TO: &str = "captain-env-to";
-/// Taken from the shell only where the app has none.
-const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+/// Where Claude, `gh` and git find their sign-in and settings when that is not the usual place.
+/// Without them the daemon is signed out though the person's terminal is not. Each is taken from the
+/// shell only where the app has none: a profile that starts an ssh agent of its own must not
+/// replace the one that has the keys.
+const SIGN_IN: [&str; 10] = [
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GH_HOST",
+    "GH_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "SSH_AUTH_SOCK",
+];
 
 /// What a daemon started by this app needs on top of the app's own environment. `Err` says why the
 /// shell could not be asked; the daemon starts all the same.
@@ -44,9 +59,9 @@ fn pick(env: &Env, shell: &BTreeMap<String, String>) -> BTreeMap<String, String>
     let network = NETWORK_ENV
         .into_iter()
         .filter(|_| !NETWORK_ENV.iter().any(|k| set(k)));
-    let claude = Some(CLAUDE_CONFIG_DIR).filter(|k| !set(k));
+    let sign_in = SIGN_IN.into_iter().filter(|k| !set(k));
     network
-        .chain(claude)
+        .chain(sign_in)
         .chain(["PATH"])
         .filter_map(|k| Some((k.to_owned(), shell.get(k)?.clone())))
         .filter(|(_, v)| !v.is_empty())
@@ -95,19 +110,31 @@ fn read(out: impl std::io::BufRead) -> Option<BTreeMap<String, String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
+pub mod tests {
+    use std::path::Path;
     use std::time::Instant;
 
     use super::*;
 
+    /// A program that runs `text`. Another process writes it: a test that starts something while
+    /// this one held the file open for writing would hand that on, and Linux refuses to run a file
+    /// somebody still writes ("Text file busy").
+    pub fn script(path: &Path, text: &str) -> String {
+        let write = r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#;
+        let done = Command::new("/bin/sh")
+            .args(["-c", write, "sh", text])
+            .arg(path)
+            .status();
+        assert!(done.unwrap().success());
+        path.display().to_string()
+    }
+
     /// A login shell with this profile.
     fn shell(dir: &tempfile::TempDir, profile: &str) -> String {
-        let path = dir.path().join("shell");
-        let text = format!("#!/bin/sh\n{profile}\neval \"$2\"\n");
-        std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.display().to_string()
+        script(
+            &dir.path().join("shell"),
+            &format!("{profile}\neval \"$2\""),
+        )
     }
 
     #[test]
@@ -115,23 +142,34 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let sh = shell(
             &d,
-            "echo HTTPS_PROXY=printed\nexport HTTPS_PROXY=http://u:p@proxy:1 PATH=/mine:$PATH CLAUDE_CONFIG_DIR=/c SECRET=x",
+            "echo HTTPS_PROXY=printed\nexport HTTPS_PROXY=http://u:p@proxy:1 PATH=/mine:$PATH CLAUDE_CONFIG_DIR=/c GH_TOKEN=t SSH_AUTH_SOCK=/new SECRET=x",
         );
         let env = |more: &[(&str, &str)]| {
-            let own = [("SHELL", sh.as_str()), ("PATH", "/usr/bin")];
+            let own = [
+                ("SHELL", sh.as_str()),
+                ("PATH", "/usr/bin"),
+                ("SSH_AUTH_SOCK", "/keys"),
+            ];
             Env::from_pairs(own.into_iter().chain(more.iter().copied()))
         };
         let got = missing(&env(&[])).unwrap();
         assert_eq!(got["HTTPS_PROXY"], "http://u:p@proxy:1");
         assert!(got["PATH"].starts_with("/mine:"));
         assert_eq!(got["CLAUDE_CONFIG_DIR"], "/c");
+        assert_eq!(got["GH_TOKEN"], "t");
+        assert!(!got.contains_key("SSH_AUTH_SOCK"), "the app has one");
         assert!(!got.contains_key("SECRET"), "only what is needed");
 
         let own = missing(&env(&[
             ("https_proxy", "http://q:2"),
             ("CLAUDE_CONFIG_DIR", "/d"),
+            ("GH_TOKEN", "own"),
         ]));
-        assert_eq!(own.unwrap().into_keys().collect::<Vec<_>>(), ["PATH"]);
+        let own = own.unwrap();
+        assert!(own.contains_key("PATH"));
+        for k in ["HTTPS_PROXY", "CLAUDE_CONFIG_DIR", "GH_TOKEN"] {
+            assert!(!own.contains_key(k), "{k}: the app has its own");
+        }
         assert!(missing(&env(&[("SHLVL", "1")])).unwrap().is_empty());
     }
 
