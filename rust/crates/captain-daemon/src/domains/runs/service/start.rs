@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use captain_adapters::role_prompt::{TaskLanguage, task_language};
-use captain_adapters::{LaunchKind, LaunchPlan, Place, SandboxSpec, SpawnSpec};
+use captain_adapters::{LaunchKind, LaunchPlan, Origin, Place, SandboxSpec, SpawnSpec};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
@@ -199,16 +199,18 @@ impl Runs {
     }
 
     pub async fn start_run(&self, req: StartRunRequest, actor: &str) -> Result<Run, CaptainError> {
-        self.start_run_as(req, actor, None).await
+        self.start_run_as(req, actor, None, None).await
     }
 
     /// `restart`: this start repeats one that stopped at the trust dialog (#173); the run it
     /// replaces becomes the new run's resumedFrom, so the chains that follow resumedFrom follow it.
+    /// `words`: a message its first prompt carries, whose it is; kept until the agent has it.
     pub(super) async fn start_run_as(
         &self,
         req: StartRunRequest,
         actor: &str,
         restart: Option<Restart>,
+        words: Option<(&str, Origin)>,
     ) -> Result<Run, CaptainError> {
         if req.role != RunRole::Captain {
             lock(&self.start_again).started(std::time::Instant::now());
@@ -219,6 +221,9 @@ impl Runs {
             let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
             self.prepare(req, actor, restart).await?
         };
+        if let Some((text, origin)) = words {
+            self.opens_with(&p.run.id, text, origin);
+        }
         // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
         // is the workspace, not a worktree whose trust another start is writing.
         if !(p.run.role == RunRole::Captain && p.interactive) {
@@ -488,11 +493,8 @@ impl Runs {
             st.plans.insert(id.clone(), plan.clone());
             if req.role == RunRole::Captain {
                 let note = req.resume.as_ref().and_then(|r| r.note.as_deref());
-                st.written.given(
-                    &id,
-                    captain_adapters::Origin::System,
-                    note.unwrap_or(&req.brief),
-                );
+                st.written
+                    .given(&id, Origin::System, note.unwrap_or(&req.brief));
             }
             if req.resume.is_none() {
                 st.requests.insert(
@@ -677,6 +679,7 @@ impl Runs {
         st.requests.remove(id);
         st.written.forget(id);
         st.queued.remove(id);
+        st.unread.remove(id);
         self.save_unread(&st, id);
         st.early_exits.remove(id);
         st.early_states.remove(id);
