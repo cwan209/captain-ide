@@ -502,6 +502,16 @@ impl Worktrees {
         if r.code == 0 {
             return Ok(());
         }
+        // "No task worktree is recorded there", says git's guard then, twice with a long path.
+        let pointer = std::fs::read_to_string(dir.join(".git")).unwrap_or_default();
+        if let Some(admin) = pointer.trim().strip_prefix("gitdir: ")
+            && let Some((repo, _)) = admin.split_once("/.git/worktrees/")
+            && !Path::new(repo).join(".git").exists()
+        {
+            return Err(validation(format!(
+                "the repository {repo} was moved away or deleted"
+            )));
+        }
         let why = r.stderr.trim();
         Err(validation(format!(
             "git could not read {}: {why}",

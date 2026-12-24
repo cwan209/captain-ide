@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use captain_core::domains::tasks::{AddDepParams, MoveParams};
+use captain_core::domains::tasks::{BlockParams, MoveParams};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -19,11 +19,11 @@ impl Tasks {
                 .map_err(|e| me.name_deadlocked(e))
         })?;
         let me = Arc::clone(this);
-        reg.sync("task.addDep", move |p: AddDepParams, call: &Call| {
+        reg.sync("task.addDep", move |p: BlockParams, call: &Call| {
             // `added` is core's own; the protocol result is the dep alone (TS strips it).
             let out = me
                 .store
-                .command(call, |c, ctx| c.task_add_dep(ctx, &p))
+                .command(call, |c, ctx| c.task_block(ctx, &p))
                 .map_err(|e| me.name_deadlocked(e))?;
             Ok(serde_json::json!({ "dep": out.dep }))
         })?;

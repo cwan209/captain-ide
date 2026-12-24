@@ -1,5 +1,6 @@
 //! The Claude Code adapter (TECH_DESIGN §8.2).
 
+mod activity;
 pub mod approval;
 pub mod closing_log;
 pub mod context_log;
@@ -11,6 +12,7 @@ mod input;
 mod jq_read;
 pub mod launch;
 pub mod models;
+mod question;
 mod read_only;
 pub mod recall;
 mod same_file;
@@ -188,6 +190,10 @@ impl Adapter for ClaudeCode {
         self.translator.translate(raw, ctx)
     }
 
+    fn tool_step(&self, raw: &RawSignal) -> Option<crate::types::ToolStep> {
+        activity::tool_step(raw)
+    }
+
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         screen::is_at_input_prompt(screen)
     }
@@ -294,6 +300,14 @@ impl Adapter for ClaudeCode {
             json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } })
                 .to_string(),
         )
+    }
+
+    fn question_plan(&self, q: &crate::types::Question) -> Option<crate::types::QuestionPlan> {
+        Some(question::plan(q))
+    }
+
+    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, String> {
+        question::answer(stdout)
     }
 
     fn forget(&self, run_id: &str) {

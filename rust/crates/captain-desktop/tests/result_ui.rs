@@ -75,6 +75,40 @@ fn it_shows_the_answer_the_checks_and_what_each_subtask_said(cx: &mut TestAppCon
     assert_eq!(app.route(cx), at("t_a"));
 }
 
+/// The task was done without that work and only the row further down said 已取消.
+#[gpui_kit::test]
+fn a_subtask_an_agent_dropped_is_named_with_its_reason(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    for n in &mut data.nodes {
+        n.display_state = if n.id == "t_a" { "cancelled" } else { "done" }.into();
+    }
+    let done = data.clone();
+    data.nodes[0].display_state = "running".into();
+    let app = support::open(cx, data);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "task.history" if params["id"] == "t_a" => json!({"items": [
+                        {"type": "task.logged", "actor": "run:r_1", "text": "note: 做不到 20 毫秒"},
+                        {"type": "task.updated", "actor": "run:r_1",
+                            "text": "intent: todo → cancelled"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, at("t_root"));
+    app.window(cx, |w, _| assert!(w.try_find("result-dropped").is_none()));
+    app.set_data(cx, done);
+    // The page rests between two reads.
+    support::wait(cx, 3_500);
+    app.window(cx, |w, _| {
+        let line = w.find("result-dropped").label().unwrap().to_owned();
+        assert_eq!(line, "agent 取消了子任务：加重试（做不到 20 毫秒）");
+    });
+}
+
 /// `t_a` with `change` made to it, on its 结果 tab.
 fn show(app: &support::TestApp, cx: &mut TestAppContext, change: impl FnOnce(&mut Node)) {
     cx.update(|cx| {

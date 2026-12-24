@@ -51,7 +51,7 @@ impl Runs {
     // ---- core access -------------------------------------------------------------------------
 
     pub fn get(&self, r: &str) -> Result<Run, CaptainError> {
-        Ok(self.store.query(|c| c.run_get(r))?.run)
+        Ok(self.with_activity(self.store.query(|c| c.run_get(r))?.run))
     }
 
     pub fn record(&self, r: &str) -> Result<RunRecord, CaptainError> {
@@ -59,7 +59,11 @@ impl Runs {
     }
 
     pub fn list(&self, p: &RunListParams) -> Result<RunPage, CaptainError> {
-        self.store.query(|c| c.run_list(p))
+        let mut page = self.store.query(|c| c.run_list(p))?;
+        page.items = (page.items.into_iter())
+            .map(|r| self.with_activity(r))
+            .collect();
+        Ok(page)
     }
 
     pub(super) fn changed(&self, rec: &RunRecord) {

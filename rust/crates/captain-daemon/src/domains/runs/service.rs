@@ -26,6 +26,7 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 // Children write `super::agent_setup` and `super::spool`, as this file did before the split.
 use super::{agent_setup, spool};
 
+mod activity;
 mod approvals;
 mod drafts;
 pub mod early_exit;
@@ -334,6 +335,10 @@ pub struct Runs {
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
     outages: Mutex<outage::Outages>,
+    /// Captain is told to go on in its own way.
+    pub(super) captain: std::sync::OnceLock<Arc<dyn crate::run_control::CaptainInbox>>,
+    /// What each agent works on right now (`activity.rs`).
+    activities: Mutex<activity::Activities>,
     /// How far each run's session log was read for refused calls (`unchecked.rs`).
     checked_logs: Mutex<HashMap<String, u64>>,
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
@@ -497,6 +502,8 @@ impl Runs {
                 gate: Arc::new(Semaphore::new(1)),
                 limit: Mutex::default(),
                 outages: Mutex::default(),
+                captain: std::sync::OnceLock::new(),
+                activities: Mutex::default(),
                 checked_logs: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),

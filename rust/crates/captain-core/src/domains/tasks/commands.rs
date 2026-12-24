@@ -1,3 +1,4 @@
+mod after_merge;
 mod checks;
 mod delete;
 mod plan;
@@ -10,9 +11,9 @@ use checks::{
 };
 
 pub use types::{
-    AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, DeleteParams,
-    DeleteResult, DeleteRoot, IdParams, LogParams, LogResult, MoveParams, PickResult, PlanSeen,
-    RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult,
+    AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
+    DeleteParams, DeleteResult, DeleteRoot, IdParams, LogParams, LogResult, MoveParams, PickResult,
+    PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult,
     UnarchiveResult, UpdateParams, UpdateResult,
 };
 
@@ -176,6 +177,26 @@ fn archive_ids(tx: &Tx<'_>, ids: &[String]) -> Result<Vec<String>> {
         archived.push(id.clone());
     }
     Ok(archived)
+}
+
+fn refuse_cycle(conn: &Connection, dep: &TaskDep) -> Result<()> {
+    if dep.blocker_id == dep.blocked_id {
+        return Err(validation("a task cannot block itself"));
+    }
+    // A cycle exists if the blocker is already (transitively) blocked by the blocked task.
+    let cycle = scalar(
+        conn,
+        "WITH RECURSIVE down(id) AS (
+           SELECT blocked_id FROM task_deps WHERE blocker_id = ?1
+           UNION SELECT d.blocked_id FROM task_deps d JOIN down ON d.blocker_id = down.id
+         ) SELECT 1 FROM down WHERE id = ?2",
+        &[&dep.blocked_id, &dep.blocker_id],
+    )?;
+    if cycle.is_null() {
+        return Ok(());
+    }
+    Err(validation("this dependency would create a cycle")
+        .data(serde_json::to_value(dep).or_internal()?))
 }
 
 fn remove_dep_row(tx: &mut Tx<'_>, dep: &TaskDep) -> Result<()> {
@@ -471,59 +492,6 @@ impl Core {
         })
     }
 
-    pub fn task_add_dep(
-        &mut self,
-        ctx: &Ctx,
-        p: &AddDepParams,
-    ) -> Result<CommandOutput<AddDepResult>> {
-        self.command("task.addDep", ctx, p, |tx| {
-            let conn = tx.conn;
-            let dep = TaskDep {
-                blocker_id: resolve_id(conn, IdKind::Task, &p.blocker_id)?,
-                blocked_id: resolve_id(conn, IdKind::Task, &p.blocked_id)?,
-            };
-            if dep.blocker_id == dep.blocked_id {
-                return Err(validation("a task cannot block itself"));
-            }
-            let exists = scalar(
-                conn,
-                "SELECT 1 FROM task_deps WHERE blocker_id = ?1 AND blocked_id = ?2",
-                &[&dep.blocker_id, &dep.blocked_id],
-            )?;
-            if !exists.is_null() {
-                return Ok(AddDepResult { dep, added: false });
-            }
-            // A cycle exists if the blocker is already (transitively) blocked by the blocked task.
-            let cycle = scalar(
-                conn,
-                "WITH RECURSIVE down(id) AS (
-                   SELECT blocked_id FROM task_deps WHERE blocker_id = ?1
-                   UNION SELECT d.blocked_id FROM task_deps d JOIN down ON d.blocker_id = down.id
-                 ) SELECT 1 FROM down WHERE id = ?2",
-                &[&dep.blocked_id, &dep.blocker_id],
-            )?;
-            if !cycle.is_null() {
-                return Err(validation("this dependency would create a cycle")
-                    .data(serde_json::to_value(&dep).or_internal()?));
-            }
-            let mut deps = all_deps(conn)?;
-            deps.push(dep.clone());
-            refuse_new_deadlock(conn, &all_tasks(conn)?, &deps, "this dependency")?;
-            execute(
-                conn,
-                "INSERT INTO task_deps (blocker_id, blocked_id) VALUES (?1, ?2)",
-                &[&dep.blocker_id, &dep.blocked_id],
-            )?;
-            tx.emit(
-                "task.deps_changed",
-                "task",
-                &dep.blocked_id,
-                object(json!({ "added": dep })),
-            )?;
-            Ok(AddDepResult { dep, added: true })
-        })
-    }
-
     pub fn task_remove_dep(
         &mut self,
         ctx: &Ctx,
@@ -534,6 +502,7 @@ impl Core {
             let dep = TaskDep {
                 blocker_id: resolve_id(conn, IdKind::Task, &p.blocker_id)?,
                 blocked_id: resolve_id(conn, IdKind::Task, &p.blocked_id)?,
+                until_merged: None,
             };
             let n = execute(
                 conn,

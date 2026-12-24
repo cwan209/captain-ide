@@ -11,6 +11,7 @@ use captain_core::{Ask, AskKind, Run, RunRole, RunState, TaskIntent, TaskPhase};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::{Request, Runs, conflict, lock, validation};
+use crate::domains::lessons::giving;
 use crate::domains::scheduler::leader_guide::leader_brief;
 use crate::run_control::StartRunRequest;
 use crate::supervisor::StopOptions;
@@ -62,18 +63,18 @@ impl Runs {
             self.on_limit(run, message);
             return;
         }
-        // The trial waits as long as it goes on (`trials/runner/pause.rs`).
-        if run.trial_id.is_some() && (!passes || self.try_again_later(run).is_none()) {
+        // Captain has no task, a trial waits as long as it goes on (`trials/runner/pause.rs`).
+        let no_card = run.role == RunRole::Captain || run.trial_id.is_some();
+        if no_card && (!passes || self.try_again_later(run).is_none()) {
             self.outage_is_over(&run.id);
         }
         // Captain's errors show in its chat, a trial's in its table; a budget stop is no surprise;
         // an answer about a finished task is read in the terminal it failed in.
-        let Some(task_id) = run.task_id.as_deref().filter(|_| {
-            run.role != RunRole::Captain
-                && run.trial_id.is_none()
-                && kind != ErrorKind::Budget
-                && !self.is_follow_up(&run.id)
-        }) else {
+        let Some(task_id) = run
+            .task_id
+            .as_deref()
+            .filter(|_| !no_card && kind != ErrorKind::Budget && !self.is_follow_up(&run.id))
+        else {
             return;
         };
         let next_try = if passes {
@@ -168,7 +169,7 @@ impl Runs {
         let mut req = if let Some(r) = stored {
             r
         } else {
-            let brief = self.store.query(|c| c.task_brief(&task_id))?.brief;
+            let brief = giving::brief_for(&self.rt, &self.store, &task_id, run.role)?;
             let brief = if run.role == RunRole::Leader {
                 leader_brief(&brief, &task_id, task.phase == TaskPhase::Draft)
             } else {

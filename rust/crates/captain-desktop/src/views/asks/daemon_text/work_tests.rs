@@ -274,6 +274,7 @@ fn the_cards_read_well() {
 #[test]
 fn the_daemon_still_writes_every_marker() {
     daemon_writes(&[
+        ("git/ship/offline.rs", &[KEEPS_TRYING]),
         (
             "scheduler/stuck.rs",
             &["Captain could not start", START_END],

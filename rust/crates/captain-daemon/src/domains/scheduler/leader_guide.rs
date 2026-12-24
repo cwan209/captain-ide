@@ -18,7 +18,9 @@ Your job:
   a longer one is refused. The rest goes in its brief.
 - Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
   writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
-  "2. …"), never several on one line; then approve that new subtask (its own id and version,
+  "2. …"), never several on one line, and a `--model` that fits the work: `haiku` with
+  `--effort low` for a command or a few set steps, `sonnet` for ordinary small work, none (the
+  default) for hard work; then approve that new subtask (its own id and version,
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
@@ -80,6 +82,15 @@ You do not implement it, and you never approve it yourself.
    running a command, several as a numbered list, one per line. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    `<first>` may be a task of another tree whose work yours builds on.
+   The first paragraph of a brief is what the person reads of the task on the Plan page, beside the
+   names of what it waits for: one or two plain sentences on what it does and what that is good
+   for, without file names or code. What its worker needs comes after a blank line.
+   Give each subtask that a worker does a model by the size of its work: `--model haiku --effort
+   low` for a command or a few set steps with nothing to decide, `--model sonnet` for ordinary work
+   with a clear way to do it, neither for hard work (unknown cause, design, concurrency, moving
+   data, security): that runs on the default (`capi status`), the dearest you may choose. Where
+   the brief above names a model, give that one to every subtask it is meant for. A model the
+   person set on a task stays.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    Give the split the layers the work has. When more than about six subtasks would stand side by
    side and they fall into parts (stages such as find out, build, measure, or areas of the
@@ -102,6 +113,9 @@ You do not implement it, and you never approve it yourself.
    part is then one PR, with all under it). A subtask that waits
    for another (`capi task block`) gets its PR stacked on that one's; every other one starts from the default branch, so it must work without the rest. The Plan page says
    this by itself: in a decision, give only why.
+   When the person asks you to break a task down further, do it even if one session could hold it:
+   they want to see smaller steps. Put the steps under it as subtasks, block those that build on
+   another, and move its acceptance criteria to the steps that meet them.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.
@@ -220,6 +234,16 @@ mod tests {
         assert!(b.contains("work with no natural groups stays flat"));
     }
 
+    /// Luke 12/24: Opus approved a PR, since no guide said that a task can have a smaller model.
+    #[test]
+    fn a_leader_sizes_the_model_too() {
+        for planning in [true, false] {
+            let b = leader_brief("x", "t_1", planning);
+            assert!(b.contains("`haiku` with\n  `--effort low`"));
+            assert_eq!(b.contains("--model haiku --effort\n   low"), planning);
+        }
+    }
+
     /// The example is what leaders copy, so it must be a plan the daemon takes.
     #[test]
     fn the_example_plan_is_valid() {
@@ -235,6 +259,14 @@ mod tests {
         captain_protocol::Api::get()
             .and_then(|api| api.check_params("plan.setParts", &params))
             .unwrap();
+    }
+
+    /// Luke 12/24: the page shows what a task does by the first paragraph of its brief, and a
+    /// button asks for smaller steps, against the rule that one session's work stays whole.
+    #[test]
+    fn a_brief_starts_with_what_the_task_does_and_the_person_may_ask_for_smaller_steps() {
+        assert!(PLAN_GUIDE.contains("The first paragraph of a brief is what the person reads"));
+        assert!(PLAN_GUIDE.contains("do it even if one session could hold it"));
     }
 
     /// Bench 12/21: a five-module spec one worker builds in a minute became six subtasks, one of

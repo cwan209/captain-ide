@@ -7,6 +7,7 @@ use std::sync::PoisonError;
 use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
+use super::recheck::UNCHECKED;
 use super::{ShipTrees, auto_pr, has_no_origin};
 use crate::domains::git::worktrees::{Landed, Restacked};
 use crate::domains::workspace_config::PullRequestMode;
@@ -146,7 +147,7 @@ impl ShipTrees {
             self.note(
                 &task.id,
                 format!(
-                    "A PR that its own builds on was squashed: merged {default} in and pushed, so that nothing lands twice. The two together were not verified again."
+                    "A PR that its own builds on was squashed: merged {default} in and pushed, so that nothing lands twice. {UNCHECKED}"
                 ),
             )?;
         }

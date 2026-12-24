@@ -15,6 +15,10 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
 const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, and a Chrome you start fails in your sandbox, so do not try. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
 
+/// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
+/// the criterion came back as a third card (real Claude, 12/24, round 8).
+const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you: where your sandbox stops such a command, do not ask for it again. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
@@ -62,7 +66,7 @@ impl Verify {
         task: &Task,
         own: Option<&OwnWork>,
         path: &str,
-        commands: &[String],
+        commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let brief = self.brief(task, own, commands)?;
         let Some(own) = own else {
@@ -76,11 +80,13 @@ impl Verify {
         })
     }
 
+    /// `commands`: the person's checks that passed, or `None` where the task changed no file they
+    /// could be about.
     pub(super) fn brief(
         &self,
         task: &Task,
         own: Option<&OwnWork>,
-        commands: &[String],
+        commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let (
             person::Notes {
@@ -106,14 +112,16 @@ impl Verify {
             own.map_or_else(String::new, landed_before),
             if base_sha.is_none() {
                 "- There is no repository, so no build or test commands.".to_owned()
-            } else if commands.is_empty() {
+            } else if let Some([]) = commands {
                 // Dogfood #305: nobody ran the repository's own linters and the PR would fail them.
                 "- No verify commands are configured for this repository. If the worker's evidence names none of the repository's own checks (the linters, formatters and tests its config sets), run the ones that only read (e.g. a linter without --fix) and say in the summary what they report.".to_owned()
-            } else {
+            } else if let Some(commands) = commands {
                 format!(
                     "- These already passed here: {}.",
                     commands.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
                 )
+            } else {
+                super::light::NO_FILE_CHANGED.to_owned()
             },
             if evidence.is_empty() && !below.is_empty() {
                 String::new()
@@ -136,7 +144,7 @@ impl Verify {
             if allowed.is_empty() {
                 String::new()
             } else {
-                format!("- The person allowed these commands to run outside the sandbox, so running them there is approved, not a way around it:\n{}", allowed.join("\n"))
+                format!("{ALLOWED}\n{}", allowed.join("\n"))
             },
             pull_request(&prs, delivers && task.parent_id.is_none()),
             if delivers { CAPTAIN_PUSHES.to_owned() } else { String::new() },

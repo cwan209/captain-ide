@@ -138,6 +138,7 @@ impl TaskDomains {
         connect(&verify, &trials, &trial_picks, &report);
         Self {
             new_repos: NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees)),
+            lessons: LessonBook::new(rt, store, &worktrees),
             worktrees,
             asks,
             tasks,
@@ -162,7 +163,6 @@ impl TaskDomains {
             typed_input,
             report,
             wiki: Wiki::new(Arc::clone(store)),
-            lessons: LessonBook::new(Arc::clone(store)),
             absent: AbsentNotices::new(Arc::clone(rt), Arc::clone(store)),
         }
     }

@@ -165,6 +165,8 @@ impl List {
                 })
                 .with_jump_button_label(t!("回到最新", "Jump to latest"))
                 .with_jump_button_transition(Duration::ZERO)
+                // Else the click also opens the diagram or picture that lies under the button.
+                .with_jump_button_renderer(InteractiveElement::block_mouse_except_scroll)
                 // The space between messages depends on who wrote them: the items bring it.
                 .with_row_style(StyleRefinement::default().pb(px(0.)))
                 .with_list_style(StyleRefinement::default().p(px(12.))),

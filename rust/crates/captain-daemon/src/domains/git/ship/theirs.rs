@@ -49,7 +49,7 @@ impl ShipTrees {
                 Theirs::Merged(n) => self.note(
                     &task.id,
                     format!(
-                        "Somebody pushed {n} commit(s) to {branch} on origin: merged them in. The two together were not verified again."
+                        "Somebody pushed {n} commit(s) to {branch} on origin: merged them in. They were not verified."
                     ),
                 )?,
                 Theirs::Own => self.note(

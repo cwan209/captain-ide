@@ -7,6 +7,7 @@ mod support;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use captain_desktop::app::routes::Route;
 use captain_desktop::ui::open_path::OpenWith;
@@ -14,7 +15,7 @@ use captain_desktop::ui::tone::Tone;
 use captain_desktop::views::home::beside;
 use gpui_kit::base::test_support::texts;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
-use gpui_kit::{MouseButton, TestAppContext, point, px, size};
+use gpui_kit::{MouseButton, ScrollDelta, TestAppContext, point, px, size};
 use serde_json::json;
 
 /// Home with a message of Captain's that is nothing but a link to `file`.
@@ -272,6 +273,77 @@ fn code_opens_at_its_line_and_the_message_box_keeps_the_keys(cx: &mut TestAppCon
     let seen = lines_in_sight(cx);
     assert!(seen.contains(&8) && !seen.contains(&299), "{seen:?}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), lines.join("\n"));
+    // Away for a moment, as when the branch changes: the page is where it was.
+    say(&app, &format!("[line 300](<{}#L300>)", file.display()), cx);
+    click_words(&app, "line 300", cx);
+    settle(&app, cx);
+    let before = lines_in_sight(cx);
+    let later = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        settle(&app, cx);
+    };
+    std::fs::remove_file(&file).unwrap();
+    later(cx);
+    assert!(has(&app, "reader-note", cx));
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    later(cx);
+    assert_eq!(lines_in_sight(cx), before);
+}
+
+#[gpui_kit::test]
+fn a_diagram_opens_beside_the_chat_to_zoom_and_drag(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1440.);
+    say(&app, "```mermaid\ngraph TD\n  A[one] --> B[two]\n```", cx);
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, cx| w.click("diagram-0", cx));
+    settle(&app, cx);
+    typed(&app, cx);
+    assert!(sends(&app, cx));
+    let sheet = |cx: &mut TestAppContext| {
+        app.window(cx, |_, _| ());
+        app.window(cx, |w, _| w.find("diagram-sheet").bounds())
+    };
+    let window = app.window(cx, |w, _| w.find("diagram-window").bounds());
+    let fitted = sheet(cx);
+    let off = fitted.center() - window.center();
+    assert!(
+        off.x.abs() < px(2.) && off.y.abs() < px(2.),
+        "{fitted:?} {window:?}"
+    );
+
+    app.window(cx, |w, cx| w.click("diagram-larger", cx));
+    let larger = sheet(cx);
+    assert!((larger.size.width / fitted.size.width - 1.25).abs() < 0.02);
+
+    app.window(cx, |w, cx| {
+        let from = window.center();
+        w.pointer_down(from, MouseButton::Left, cx);
+        w.pointer_move(from + point(px(30.), px(20.)), Some(MouseButton::Left), cx);
+        w.pointer_up(from + point(px(30.), px(20.)), MouseButton::Left, cx);
+        // Let go: the pointer moves alone.
+        w.pointer_move(from, None, cx);
+    });
+    // The drag left the keys with the message.
+    app.window(cx, |w, cx| w.input("dragged", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    let calls = app.calls(cx);
+    assert!(calls.iter().any(|c| c.params["text"] == "dragged"));
+    let dragged = sheet(cx);
+    let by = dragged.origin - larger.origin;
+    assert!((by.x - px(30.)).abs() < px(1.) && (by.y - px(20.)).abs() < px(1.));
+
+    app.window(cx, |w, cx| {
+        let by = ScrollDelta::Pixels(point(px(0.), px(-15.)));
+        w.scroll("diagram-window", by, cx);
+    });
+    assert!((sheet(cx).origin.y - dragged.origin.y + px(15.)).abs() < px(1.));
+
+    app.window(cx, |w, cx| w.click("diagram-fit", cx));
+    assert_eq!(sheet(cx), fitted);
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(!has(&app, "beside", cx));
 }
 
 /// Only a file shown beside the chat gave the keys back: after any other link the next words typed
@@ -290,4 +362,51 @@ fn a_link_that_shows_nothing_here_leaves_the_keys_with_the_message(cx: &mut Test
         typed(&app, cx);
         assert!(sends(&app, cx), "{name}");
     }
+}
+
+#[gpui_kit::test]
+fn the_width_it_was_dragged_to_comes_back_past_the_cards(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "text\n").unwrap();
+    let app = open(cx, &file, 1440.);
+    cx.update(|cx| beside::beside(cx).update(cx, |b, cx| b.set_width(650., cx)));
+    let wide = |cx: &mut TestAppContext| {
+        settle(&app, cx);
+        let width = app.window(cx, |w, _| w.find("beside").bounds().size.width);
+        assert!((width - px(650.)).abs() < px(2.), "{width:?}");
+    };
+    // The cards stand open as it opens, and leave only then.
+    assert!(has(&app, "tray", cx));
+    click_words(&app, "the report", cx);
+    wide(cx);
+    // Too narrow for both, and wide again.
+    resize(&app, 860., cx);
+    resize(&app, 1440., cx);
+    wide(cx);
+}
+
+#[gpui_kit::test]
+fn the_button_to_the_latest_message_opens_no_diagram_under_it(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1440.);
+    let boxes: Vec<String> = (0..60).map(|n| format!("  A{n} --> A{}", n + 1)).collect();
+    say(
+        &app,
+        &format!("```mermaid\ngraph TD\n{}\n```", boxes.join("\n")),
+        cx,
+    );
+    settle(&app, cx);
+    app.window(cx, |w, cx| {
+        let up = ScrollDelta::Pixels(point(px(0.), px(900.)));
+        w.scroll("captain-chat", up, cx);
+    });
+    settle(&app, cx);
+    app.window(cx, |w, cx| {
+        let list = gpui_kit::ElementId::from("captain-list");
+        let button = w.find((list.clone(), "jump-to-latest")).bounds();
+        assert!(w.find("diagram-0").bounds().contains(&button.center()));
+        w.click((list, "jump-to-latest"), cx);
+    });
+    settle(&app, cx);
+    assert!(!has(&app, "beside", cx));
 }
