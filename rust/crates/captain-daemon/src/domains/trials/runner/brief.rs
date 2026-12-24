@@ -13,6 +13,14 @@ use crate::domains::verify::service::told::{self, Told};
 /// asking (real eval, 12/23).
 const SETTLED: &str = "When the brief says to ask the person something first and the answer is already there (a decision page under \"Wiki\", or the person's words quoted here), the agent was right not to ask again: that is no fault and lowers nothing. Judge the result by the acceptance criteria.";
 
+/// What a version is told not to do (`TRIAL_NOTE`), its verifier has to know: a task whose criteria
+/// ask for a push, a pull request or a log entry failed in every version (exploratory HS116, 12/24).
+const NOT_THEIRS: &str = "- The agent was told not to push, not to open a pull request and not to write to the task (its state, its log, evidence): several agents did this task apart from each other, and that follows once one result is chosen. So a criterion that asks for one of these holds when the work it is about is committed here. Leave what is missing of them out of the summary.";
+
+/// As for the verifier of an ordinary task. Without it one version loses a point for what its
+/// verifier could not look at, and another does not.
+const CANNOT_LOOK: &str = "- Your commands run in a sandbox. A check it cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand; judge that criterion from the rest of what you read, and say in the summary that the check was not run here.\n- A criterion about how a page looks or behaves: a Chrome you start fails in your sandbox, so do not try; use `curl` on a server and stop every server you start. If that does not show it, the criterion does not count as met, and the summary says that it could not be checked, not that the work is wrong.";
+
 impl Trials {
     pub(super) fn version_brief(
         &self,
@@ -103,12 +111,13 @@ fn verifier_brief(
         "An agent did this task in this directory (a git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned(),
         format!("## The task as the agent got it\n\n{snapshot}"),
         told.section.clone(),
-        format!("## How to check\n- What changed: `git status`, `git log --oneline {base_sha}..HEAD`, `git diff {base_sha}` (includes uncommitted work).\n{ran}"),
+        format!("## How to check\n- What changed: `git status`, `git log --oneline {base_sha}..HEAD`, `git diff {base_sha}` (includes uncommitted work).\n{ran}\n{CANNOT_LOOK}\n{NOT_THEIRS}"),
         "## Report".to_owned(),
         findings::WHAT_COUNTS.to_owned(),
         findings::count(acceptance, told.messages > 0).unwrap_or_default(),
         answers_add_nothing.to_owned(),
         SETTLED.to_owned(),
+        findings::older_failures(base_sha),
         "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`".to_owned(),
         "pass = every criterion holds; partial = some do; fail = none do, or the work is missing. Judge only what the criteria and the person's quoted requests say. You may run the code to check it; do not change, create or commit any file in this directory: a verifier that changed it has its verdict thrown away. Always record a verdict before you stop.".to_owned(),
     ]
@@ -138,6 +147,8 @@ mod tests {
         assert!(b.contains("`pnpm test`"));
         assert!(b.contains("--total is 2. "), "{b}");
         assert!(b.contains("right not to ask again"), "{b}");
+        assert!(b.contains("told not to push"), "{b}");
+        assert!(b.contains("is not the work's failure"), "{b}");
         for m in ["opus", "sonnet", "haiku", "model"] {
             assert!(!b.to_lowercase().contains(m), "{m}");
         }

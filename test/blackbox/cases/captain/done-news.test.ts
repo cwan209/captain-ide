@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { node, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -42,7 +42,7 @@ async function delivered(checks: boolean, checkoutBehind = false) {
     at: 'pushed' | 'before' = 'pushed',
     state: 'OPEN' | 'MERGED' = 'OPEN',
   ) => {
-    const headRef = `captain/${task.id}`;
+    const headRef = branchOf(task);
     const headSha = commit(at === 'pushed' ? headRef : 'main');
     gh.set([{ repo: 'acme/app', number: 1, headRef, headSha, checks, state }]);
     await w.capJson`source poll gh-mine`;

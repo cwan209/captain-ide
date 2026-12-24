@@ -277,9 +277,7 @@ impl Worktrees {
             return Ok(());
         }
         self.g(repo_p, &["branch", "-D", name]).await?;
-        if let Some(task_id) = name.strip_prefix("captain/") {
-            self.drop_checked(repo_p, task_id).await;
-        }
+        self.drop_checked_of_gone(repo_p, name).await;
         Ok(())
     }
 

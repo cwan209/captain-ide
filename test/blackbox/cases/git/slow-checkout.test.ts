@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -90,7 +90,7 @@ describe.skipIf(!realDaemonAvailable())('a slow checkout', { timeout: 120_000 },
   const lands = (w: World, task: Task) =>
     until('its work on main', () =>
       Promise.resolve(
-        git(w.repo, 'rev-parse', 'main') === git(w.repo, 'rev-parse', `captain/${task.id}`),
+        git(w.repo, 'rev-parse', 'main') === git(w.repo, 'rev-parse', branchOf(task)),
       ),
     );
   const asks = async (w: World) => (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;

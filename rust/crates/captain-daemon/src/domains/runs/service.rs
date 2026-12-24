@@ -29,6 +29,7 @@ use super::{agent_setup, spool};
 mod approvals;
 mod drafts;
 pub mod early_exit;
+mod early_signal;
 mod failed_turn;
 mod follow_up;
 mod last_answer;
@@ -287,6 +288,8 @@ struct State {
     written_to: HashSet<String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).
     early_exits: HashMap<String, ExitInfo>,
+    /// What hooks that arrived before then said the run does (`early_signal.rs`).
+    early_states: HashMap<String, RunState>,
     /// Agent programs that were started since the daemon runs.
     programs: HashSet<String>,
     /// The connectors each run was started with, by run (`new_tools.rs`).
@@ -331,6 +334,8 @@ pub struct Runs {
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
     outages: Mutex<outage::Outages>,
+    /// Captain is told to go on in its own way.
+    pub(super) captain: std::sync::OnceLock<Arc<dyn crate::run_control::CaptainInbox>>,
     /// How far each run's session log was read for refused calls (`unchecked.rs`).
     checked_logs: Mutex<HashMap<String, u64>>,
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
@@ -494,6 +499,7 @@ impl Runs {
                 gate: Arc::new(Semaphore::new(1)),
                 limit: Mutex::default(),
                 outages: Mutex::default(),
+                captain: std::sync::OnceLock::new(),
                 checked_logs: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),
