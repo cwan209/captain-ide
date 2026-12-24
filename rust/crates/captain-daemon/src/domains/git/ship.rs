@@ -60,6 +60,7 @@ pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
 pub mod pr_buttons;
+mod pr_question;
 mod pr_refresh;
 mod pr_text;
 #[cfg(test)]

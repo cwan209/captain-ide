@@ -1,6 +1,6 @@
 //! A plan of several parts, one part at a time (Luke picked this design 12/24): the introduction,
-//! each part with its tasks and its decisions, and what belongs to no part. A plan without parts
-//! has no sections and stays one page.
+//! then every top-level task with its tasks and its decisions. A plan of one level has no sections
+//! and stays one page.
 
 use super::data::{PlanData, PlanNode};
 use super::parts::Parts;
@@ -11,33 +11,31 @@ pub enum Section {
     /// The introduction, the picture of all tasks, the decisions about the whole plan, the risks.
     #[default]
     Overview,
-    /// One part, by its task id.
+    /// One top-level task, by its id. Also one without tasks of its own: beside parts in colour a
+    /// grey "other tasks" had numbers, but no place in the order (run with real Claude 12/24).
     Part(String),
-    /// The top-level tasks that are in no part.
-    Rest,
 }
 
-/// The parts of the plan with their place among the top-level tasks, which gives their number.
+/// The top-level tasks, in order: their place is their number and gives their colour. Empty where
+/// they are ways to split the work, which are read side by side.
 #[must_use]
-pub fn parts(d: &PlanData) -> Vec<(usize, &PlanNode)> {
-    let top = children(d, &d.root_id).into_iter().enumerate();
-    top.filter(|(_, n)| !children(d, &n.id).is_empty())
-        .collect()
-}
-
-/// What the person can go to, in order. Empty for a plan without parts, and for one that offers
-/// ways to split the work, which are read side by side.
-#[must_use]
-pub fn sections(d: &PlanData) -> Vec<Section> {
+pub fn parts(d: &PlanData) -> Vec<&PlanNode> {
     let top = children(d, &d.root_id);
-    let parts = parts(d);
-    if parts.is_empty() || top.iter().any(|n| n.is_option) {
+    if top.iter().any(|n| n.is_option) {
         return Vec::new();
     }
-    let rest = (parts.len() < top.len()).then_some(Section::Rest);
+    top
+}
+
+/// What the person can go to, in order. Empty for a plan of one level.
+#[must_use]
+pub fn sections(d: &PlanData) -> Vec<Section> {
+    let parts = parts(d);
+    if parts.iter().all(|n| children(d, &n.id).is_empty()) {
+        return Vec::new();
+    }
     std::iter::once(Section::Overview)
-        .chain(parts.iter().map(|(_, n)| Section::Part(n.id.clone())))
-        .chain(rest)
+        .chain(parts.iter().map(|n| Section::Part(n.id.clone())))
         .collect()
 }
 
@@ -47,17 +45,8 @@ pub fn of_task(d: &PlanData, id: &str) -> Section {
     let mut at = id.to_owned();
     // Bad data with a cycle must not hang a render.
     for _ in 0..32 {
-        let Some(n) = d.node(&at) else {
-            return Section::Overview;
-        };
-        match &n.parent_id {
-            Some(p) if *p == d.root_id => {
-                return if children(d, &at).is_empty() {
-                    Section::Rest
-                } else {
-                    Section::Part(at)
-                };
-            }
+        match d.node(&at).and_then(|n| n.parent_id.as_ref()) {
+            Some(p) if *p == d.root_id => return Section::Part(at),
             Some(p) => at.clone_from(p),
             None => return Section::Overview,
         }
@@ -65,14 +54,16 @@ pub fn of_task(d: &PlanData, id: &str) -> Section {
     Section::Overview
 }
 
-/// Which part a task belongs to, counted from 0: that gives its colour.
+/// The colour of a task: the place of its part, counted from 0, as `:::part1` in a drawing counts
+/// from 1. A single part needs none.
 #[must_use]
 pub fn part_of(d: &PlanData, id: &str) -> Option<u8> {
     let Section::Part(part) = of_task(d, id) else {
         return None;
     };
-    let at = parts(d).iter().position(|(_, n)| n.id == part)?;
-    u8::try_from(at).ok().filter(|_| !sections(d).is_empty())
+    let parts = parts(d);
+    let at = parts.iter().position(|n| n.id == part)?;
+    u8::try_from(at).ok().filter(|_| parts.len() > 1)
 }
 
 /// Which section shows a decision: that of the task it names, looked for only in this plan. The

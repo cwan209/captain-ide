@@ -406,12 +406,11 @@ impl Verify {
         let commands = self.checks_for(repo.as_deref().filter(|_| !untouched))?;
         let live = self.checks.begin(&task.id, &commands, &self.rt.clock);
         let results = self
-            .run_commands(&task.id, Path::new(place.path()), &live)
+            .run_commands(&task.id, Path::new(place.path()), &live, since)
             .await?;
         // Dropped while the commands ran: the task's status changed.
         self.drop_withdrawn(&task.id)?;
-        if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since)
-        {
+        if !self.in_commands(&task.id, since) {
             return Ok(VerifyOut::none());
         }
         let Some(results) = results else {

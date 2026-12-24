@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::store::model::{Data, Node, Run};
 use crate::ui::activity::Activity;
-use crate::views::status::Status;
+use crate::views::status::{Status, done_of};
 
 /// The order in which a tie between agents is settled.
 const ORDER: [Activity; 6] = [
@@ -67,6 +67,7 @@ impl<'a> Rollup<'a> {
         match Status::of(d, n) {
             own @ (Status::Option | Status::Cancelled | Status::Archived) => own,
             _ if self.needs_you.contains(n.id.as_str()) => Status::NeedsYou,
+            Status::Todo if awaits_word(d, n) => Status::Idle,
             // The daemon keeps a parent "todo" between two subtasks; to the person it is under way.
             Status::Todo if self.begun.contains(n.id.as_str()) => Status::Running,
             own => own,
@@ -89,6 +90,15 @@ impl<'a> Rollup<'a> {
             _ => None,
         }
     }
+}
+
+/// A whole task that was taken up again with every subtask finished: nobody goes on with it until
+/// the person says what is missing.
+#[must_use]
+pub fn awaits_word(d: &Data, n: &Node) -> bool {
+    n.display_state == "todo"
+        && n.parent_id.is_none()
+        && done_of(d, n).is_some_and(|(done, of)| done == of)
 }
 
 /// What an agent does; None when it does not work or its tools do not say.
@@ -162,6 +172,25 @@ mod tests {
         }
         assert_eq!(state(&d, "a"), Some(Status::Done));
         assert_eq!(state(&d, "other"), Some(Status::Todo));
+    }
+
+    #[test]
+    fn a_reopened_task_with_nothing_left_under_it_is_not_under_way() {
+        let mut top = node("t", None, "todo");
+        top.badges.total = 2;
+        let mut group = node("g", Some("t"), "todo");
+        group.badges.total = 1;
+        let mut d = Data {
+            nodes: vec![top, group, node("a", Some("g"), "done")],
+            ..Data::default()
+        };
+        // The scheduler takes a group on by itself.
+        assert_eq!(state(&d, "g"), Some(Status::Running));
+        assert_eq!(state(&d, "t"), Some(Status::Running));
+        d.nodes[1].display_state = "done".into();
+        assert_eq!(state(&d, "t"), Some(Status::Idle));
+        d.nodes[0].display_state = "running".into();
+        assert_eq!(state(&d, "t"), Some(Status::Running));
     }
 
     #[test]

@@ -154,6 +154,26 @@ fn a_yes_covers_the_same_command_with_another_log_or_tail() {
     assert_eq!(first, kind("make deploy 2>&1 | tail -40"));
     assert_ne!(first, kind("make deploy && rm -rf sub"));
     assert_ne!(first, kind("cd sub && make deploy"));
+    for (one, other) in [
+        ("echo 'select 1' | psql db", "echo 'drop table a' | psql db"),
+        ("cat a.sql | psql db", "cat b.sql | psql db"),
+        ("echo a | sort | xargs rm", "echo b | sort | xargs rm"),
+        (
+            "kubectl delete ns a",
+            "export KUBECONFIG=/etc/prod.yaml; kubectl delete ns a",
+        ),
+        (
+            "export STAGE=test; make deploy",
+            "export STAGE=live; make deploy",
+        ),
+    ] {
+        assert!(kind(one).is_some(), "{one}");
+        assert_ne!(kind(one), kind(other), "{other}");
+    }
+    assert_eq!(
+        kind("echo 'select 1' | psql db | head -3"),
+        kind("git status; echo 'select 1' | psql db 2>&1 | tail -5")
+    );
 
     let run = kind("docker run --rm alpine:3 ls");
     assert!(run.is_some());
