@@ -12,7 +12,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run, Spent};
+use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Restart, Run, Spent};
 use super::picks;
 use super::silence::Silence;
 use crate::{t, tf};
@@ -240,7 +240,16 @@ fn session(
         .ok();
     let said = |key: &str| status.as_ref()?.get(key)?.as_str().map(str::to_owned);
     data.daemon_build = said("buildHash");
-    data.safe_mode = said("phase").as_deref() == Some("safe_mode");
+    data.restart = if said("phase").as_deref() == Some("safe_mode") {
+        Some(Restart::Crashed)
+    } else {
+        super::start::rebuilt_since(
+            env,
+            data.daemon_build.as_deref(),
+            said("startedAt").as_deref(),
+        )
+        .then_some(Restart::OldBuild)
+    };
     data.connects += 1;
     data.connected = true;
     data.loaded = true;

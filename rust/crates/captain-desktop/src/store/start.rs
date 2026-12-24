@@ -47,6 +47,26 @@ pub fn should_start(env: &Env, e: &CaptainError) -> bool {
         && env.get("CAPTAIN_DESKTOP_NO_START") != Some("1")
 }
 
+/// Whether the daemon that answers, `build` since `started`, runs older code than the `capi` on disk.
+/// Two local builds are both `dev`, so a new app worked with yesterday's daemon and only a page that
+/// asked for something newer said "unknown method" (exploratory LD69, 12/24). A release needs no such
+/// look: its installer restarts the daemon.
+#[must_use]
+pub fn rebuilt_since(env: &Env, build: Option<&str>, started: Option<&str>) -> bool {
+    if captain_client::env::COMPILED_BUILD_HASH != "dev" || build != Some("dev") {
+        return false;
+    }
+    let exe = std::env::current_exe().ok();
+    let on_disk = std::fs::metadata(capi_path(env, exe.as_deref()))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| jiff::Timestamp::try_from(t).ok());
+    let started = started.and_then(|s| s.parse::<jiff::Timestamp>().ok());
+    on_disk
+        .zip(started)
+        .is_some_and(|(disk, daemon)| disk > daemon)
+}
+
 /// Between two starts: a daemon that dies at once is not started in a loop.
 const PAUSE: Duration = Duration::from_secs(20);
 
@@ -249,6 +269,27 @@ mod tests {
             "Could not find service \"dev.captain.daemon.x\" in domain for user gui: 501"
         ));
         assert!(!no_agent("Bootstrap failed: 5: Input/output error"));
+    }
+
+    #[test]
+    fn a_local_build_newer_than_the_daemon_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let capi = dir.path().join("capi");
+        std::fs::write(&capi, "").unwrap();
+        let env = Env::from_pairs([("CAPTAIN_CAPI", capi.to_str().unwrap())]);
+        let old = |build, started| rebuilt_since(&env, build, started);
+        assert!(old(Some("dev"), Some("2026-12-23T08:00:00.000Z")));
+        assert!(!old(Some("dev"), Some("2999-01-01T00:00:00.000Z")));
+        assert!(
+            !old(Some("f92ce74"), Some("2026-12-23T08:00:00.000Z")),
+            "a release"
+        );
+        assert!(!old(Some("dev"), None));
+        std::fs::remove_file(&capi).unwrap();
+        assert!(
+            !old(Some("dev"), Some("2026-12-23T08:00:00.000Z")),
+            "nothing to restart into"
+        );
     }
 
     #[test]

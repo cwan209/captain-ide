@@ -324,6 +324,15 @@ pub struct Hands {
     pub others: u64,
 }
 
+/// Why the connected daemon has to be restarted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    /// It crashed repeatedly and starts no agents until then (safe mode).
+    Crashed,
+    /// It runs older code than the `capi` on disk (`store::start::rebuilt_since`).
+    OldBuild,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Data {
     /// Depth-first, as `task.tree` returns them.
@@ -350,8 +359,8 @@ pub struct Data {
     /// The connected daemon's build (`system.status`): differs from this app's after an upgrade
     /// that replaced Captain.app while it ran (see `store::notice::outdated`).
     pub daemon_build: Option<String>,
-    /// The daemon crashed repeatedly and starts no agents until it is restarted.
-    pub safe_mode: bool,
+    /// Why the daemon has to be restarted, if it has to.
+    pub restart: Option<Restart>,
 }
 
 impl Data {
