@@ -203,3 +203,34 @@ fn the_line_is_a_link_in_their_language() {
     let zh = line(Action::Merge, true, "Spacing", PR, "", true);
     assert_eq!(zh, format!("已合并 [#41 Spacing]({PR})"));
 }
+
+#[test]
+fn the_rest_leaves_out_what_the_person_held_up() {
+    let other = "https://github.com/acme/site/pull/42";
+    let both: BTreeSet<String> = [PR, other].map(str::to_owned).into();
+    let merges = |url: &str, before: CaptainMessage| {
+        let p = PrOrder {
+            url: url.into(),
+            action: Action::Merge,
+            words: "其余的都合了吧".into(),
+            text: None,
+        };
+        let ready = row(
+            "m_0",
+            30,
+            Origin::CaptainSay,
+            CaptainMessageKind::AssistantText,
+            &format!("{PR} and {other} are ready"),
+        );
+        let items = [ready, before, said("m_2", 10, "其余的都合了吧")];
+        order(&items, &[], &p, NOW, &both, &both).is_ok()
+    };
+    assert!(merges(PR, said("m_1", 20, "42 先别合")));
+    assert!(!merges(other, said("m_1", 20, "42 先别合")));
+    // Quoll's own words hold nothing up.
+    let quoll = CaptainMessage {
+        origin: Origin::CaptainSay,
+        ..said("m_1", 20, "42 先别合")
+    };
+    assert!(merges(other, quoll));
+}

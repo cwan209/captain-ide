@@ -169,6 +169,12 @@ fn order(
         let said = Said {
             words: &m.body,
             before: told.map(|m| m.body.as_str()).collect(),
+            mine: items
+                .iter()
+                .take(*i)
+                .filter(|m| spoken(m, items))
+                .map(|m| m.body.as_str())
+                .collect(),
             open: with_done(items, open, &m.id),
             own: own.clone(),
         };
