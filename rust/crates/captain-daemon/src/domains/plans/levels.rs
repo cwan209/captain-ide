@@ -39,10 +39,10 @@ fn rows(nodes: &[TaskNode]) -> Rows<'_> {
 }
 
 fn plan(c: &Core, root_id: &str) -> Result<TaskTree, CaptainError> {
-    Ok(c.task_tree(&TaskTreeParams {
+    c.task_tree(&TaskTreeParams {
         root_id: Some(root_id.to_owned()),
         ..TaskTreeParams::default()
-    })?)
+    })
 }
 
 /// One sentence for each row of subtasks that wait one for the other. It may be right, which only
