@@ -175,10 +175,10 @@ async fn a_comment_the_last_daemon_did_not_send_is_the_next_ones() {
     assert_eq!(missed(), 0);
 }
 
-/// Real Claude, 12/23: sent 8 s after the first comment, the leader rewrote the plan while the
-/// person was still writing the other four.
+/// Luke 12/24: he wants to be answered while he reads on. A plan under review waited a minute for the
+/// next comment first.
 #[tokio::test(start_paused = true)]
-async fn a_plan_under_review_waits_for_the_persons_other_comments() {
+async fn each_comment_on_a_plan_under_review_goes_out_at_once() {
     let h = Harness::new(true).await;
     let captain = h.agent(RunRole::Captain, None);
     let new = json!({"title": "plan", "brief": "b", "acceptance": "a"});
@@ -187,30 +187,45 @@ async fn a_plan_under_review_waits_for_the_persons_other_comments() {
         .await
         .unwrap();
     let root = made["task"]["id"].as_str().unwrap().to_owned();
+    let leader = h.agent(RunRole::Leader, Some(&root)).run.unwrap().id;
     let submit = json!({"id": root});
     h.call_as(&captain, "plan.submit", submit, CallOptions::default())
         .await
         .unwrap();
-    let says =
-        |body: &'static str| json!({"taskId": root, "field": "brief", "quote": "b", "body": body});
-    let told = || {
-        let all = sent(&h);
-        all.into_iter()
-            .filter(|t| t.starts_with("[plan comments]"))
-            .collect::<Vec<_>>()
-    };
-    h.ok("comment.add", says("first")).await;
-    settle().await;
-    tokio::time::sleep(Duration::from_secs(40)).await;
-    h.ok("comment.add", says("second")).await;
-    settle().await;
-    tokio::time::sleep(Duration::from_secs(40)).await;
-    assert!(told().is_empty(), "{:?}", told());
-    tokio::time::sleep(Duration::from_secs(21)).await;
-    settle().await;
-    let told = told();
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("first") && told[0].contains("second"));
+    for (n, body) in ["first", "second"].into_iter().enumerate() {
+        let p = json!({"taskId": root, "field": "brief", "quote": "b", "body": body});
+        h.ok("comment.add", p).await;
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        settle().await;
+        let told = to(&h, body);
+        assert_eq!(told, [leader.as_str()], "comment {n}");
+    }
+}
+
+/// The leader's run had ended while the plan waited: the comment went to Captain, and the plan stayed
+/// as it was.
+#[tokio::test]
+async fn a_comment_wakes_the_leader_whose_run_ended() {
+    for paused in [false, true] {
+        let h = Harness::new(true).await;
+        let task = json!({"title": "t", "brief": "b", "acceptance": "a", "phase": "draft"});
+        let made = h.ok("task.create", task).await["task"].clone();
+        let id = made["id"].as_str().unwrap();
+        let leader = live_run(&h.store, Some(id), RunRole::Leader).id;
+        end(&h, &leader);
+        if paused {
+            let p =
+                json!({"id": id, "expectVersion": made["version"], "patch": {"intent": "blocked"}});
+            h.ok("task.update", p).await;
+        }
+        let p = json!({"taskId": id, "field": "brief", "quote": "b", "body": "use ZEBRA"});
+        h.ok("comment.add", p).await;
+        settle().await;
+        h.domains.comments.flush().await;
+        let who = if paused { "captain" } else { leader.as_str() };
+        assert_eq!(to(&h, "use ZEBRA"), [who], "paused: {paused}");
+    }
 }
 
 #[tokio::test]
@@ -257,25 +272,10 @@ async fn a_comment_goes_to_the_run_that_took_over() {
     let params = json!({"taskId": id, "field": "brief", "quote": "b", "body": "use ZEBRA"});
     h.ok("comment.add", params).await;
     settle().await;
-    let gone = serde_json::from_value(
-        json!({"id": old, "to": "exited", "confidence": "certain", "signal": "process:exit"}),
-    )
-    .unwrap();
-    h.store
-        .command_as("system", |c, ctx| c.run_transition(ctx, &gone))
-        .unwrap();
+    end(&h, &old);
     let new = live_run(&h.store, Some(id), RunRole::Worker).id;
     h.domains.comments.flush().await;
-    let calls = h.runs.calls();
-    let to: Vec<&str> = calls
-        .iter()
-        .filter_map(|c| match c {
-            RunCall::Send(to, t) if t.contains("use ZEBRA") => Some(to.as_str()),
-            RunCall::Relay(t) if t.contains("use ZEBRA") => Some("captain"),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(to, [new.as_str()]);
+    assert_eq!(to(&h, "use ZEBRA"), [new.as_str()]);
 }
 
 /// Luke 12/24: a comment on the plan as a whole. Named by the top task alone, it read as one on
@@ -307,4 +307,26 @@ async fn a_comment_on_the_top_task_of_a_plan_is_on_the_whole_plan() {
     let told = told.expect("the leader hears it");
     assert!(told.contains("the whole plan of \"plan\""), "{told}");
     assert!(!told.contains("the whole plan of \"part\""), "{told}");
+}
+
+fn end(h: &Harness, run: &str) {
+    let gone = serde_json::from_value(
+        json!({"id": run, "to": "exited", "confidence": "certain", "signal": "process:exit"}),
+    )
+    .unwrap();
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &gone))
+        .unwrap();
+}
+
+/// Who heard `words`: runs, or "captain".
+fn to(h: &Harness, words: &str) -> Vec<String> {
+    let calls = h.runs.calls().into_iter();
+    calls
+        .filter_map(|c| match c {
+            RunCall::Send(to, t) if t.contains(words) => Some(to),
+            RunCall::Relay(t) if t.contains(words) => Some("captain".to_owned()),
+            _ => None,
+        })
+        .collect()
 }
