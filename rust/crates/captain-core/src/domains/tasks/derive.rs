@@ -88,6 +88,22 @@ struct Deriver<'a> {
 }
 
 impl<'a> Deriver<'a> {
+    /// Cancelled, or left undone in a part that was: nothing in it starts any more, and what
+    /// waited for it in another part stood still for good (exploratory TQ81, 12/24).
+    fn is_given_up(&self, t: &Task) -> bool {
+        let (mut at, mut seen) = (Some(t), HashSet::new());
+        while let Some(x) = at.filter(|x| seen.insert(x.id.as_str())) {
+            if x.intent == TaskIntent::Cancelled {
+                return true;
+            }
+            at = x
+                .parent_id
+                .as_deref()
+                .and_then(|p| self.by_id.get(p).copied());
+        }
+        false
+    }
+
     /// Whether the task or an ancestor still waits on a blocker, or an ancestor is over or paused.
     fn is_held_back(&mut self, t: &'a Task, seen: &mut HashSet<&'a str>) -> bool {
         if let Some(&known) = self.held_back.get(t.id.as_str()) {
@@ -103,7 +119,8 @@ impl<'a> Deriver<'a> {
                 *unmerged
                     || !self.by_id.get(b).is_some_and(|x| {
                         x.archived_at.is_some()
-                            || matches!(x.intent, TaskIntent::Done | TaskIntent::Cancelled)
+                            || x.intent == TaskIntent::Done
+                            || self.is_given_up(x)
                     })
             })
         });
