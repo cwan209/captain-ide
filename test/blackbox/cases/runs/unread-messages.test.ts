@@ -3,9 +3,6 @@
 // Claude does not bring its queue back on --resume (2.1.356). The run that carries on gets it now,
 // once, and what it had read is not sent again.
 import type { Run, Task } from '@captain/protocol';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -127,7 +124,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`run send ${run.id} --text ${'and use tabs'}`;
       await until('it in the queue', () => Promise.resolve(got(w, run.id, 'use tabs') === 1));
       const { sessionRef } = (await runs(w)).find((r) => r.id === run.id) ?? {};
-      rmSync(join(tmpdir(), 'fake-agent-transcripts', `${sessionRef ?? ''}.jsonl`));
+      w.forgetSession(sessionRef ?? '');
       await w.daemon.stop();
       await w.daemon.start();
       await until('the message', async () =>

@@ -203,7 +203,10 @@ class FakeAgent {
   }
 
   private transcriptPath(): string {
-    return join(tmpdir(), 'fake-agent-transcripts', `${this.sessionId}.jsonl`);
+    // Each run has a temporary directory of its own, and a resumed session is another run.
+    const logs = process.env['FAKE_AGENT_LOG_DIR'];
+    const dir = logs ? join(logs, 'transcripts') : join(tmpdir(), 'fake-agent-transcripts');
+    return join(dir, `${this.sessionId}.jsonl`);
   }
 
   /**
