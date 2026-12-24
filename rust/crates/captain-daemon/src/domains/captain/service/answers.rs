@@ -8,8 +8,11 @@
 
 use captain_core::{Ask, AskKind, AskState, Origin};
 
+use serde_json::Value;
+
 use super::Captain;
 use crate::domains::captain::chat::Pending;
+use crate::events::Committed;
 use crate::run_control::short_id;
 
 impl Captain {
@@ -18,6 +21,18 @@ impl Captain {
     pub(super) async fn on_ask_answered(&self, ask_id: &str, by: &str) {
         if self.answer_heard(ask_id, by).await {
             self.untold.forget(ask_id);
+        }
+    }
+
+    /// Bus listener: on disk before the one who answered hears that it went through. Written only
+    /// once Captain got to the event, an answer was lost when the machine was busy.
+    pub(super) fn keep_untold(&self, batch: &Committed) {
+        for e in batch.0.iter().filter(|e| e.entity == "ask") {
+            let is = |key: &str| e.json.get(key).and_then(Value::as_str);
+            if is("type") == Some("ask.answered") {
+                let by = is("actor").unwrap_or_default();
+                self.untold.set(&e.entity_id, by.to_owned());
+            }
         }
     }
 
