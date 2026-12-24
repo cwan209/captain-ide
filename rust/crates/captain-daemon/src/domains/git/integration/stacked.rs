@@ -12,6 +12,7 @@ use captain_protocol::CaptainError;
 use super::Integration;
 use crate::domains::git::cmd::{GitOptions, git, git_ok};
 use crate::domains::git::ship::again::delivered;
+use crate::domains::git::ship::recheck::UNCHECKED;
 use crate::domains::git::worktrees::{MergeProblem, Restacked};
 
 /// What a conflict of a subtask with its own PR is about.
@@ -206,7 +207,7 @@ impl Integration {
             id: mid.id.clone(),
             kind: "note".into(),
             text: format!(
-                "{below}, which its PR is stacked on, has changed: merged in {sent}. The two together were not verified again."
+                "{below}, which its PR is stacked on, has changed: merged in {sent}. {UNCHECKED}"
             ),
         };
         self.store

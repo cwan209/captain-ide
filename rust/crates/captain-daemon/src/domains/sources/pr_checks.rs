@@ -1,0 +1,59 @@
+//! Whether anything but Captain's own check looks at the PRs of a repository.
+
+use std::path::Path;
+
+use captain_core::Core;
+use captain_core::domains::wiki::ArtifactListParams;
+use captain_protocol::CaptainError;
+
+use super::pr_status::{PrStatus, pr_status_of};
+use crate::domains::subscriptions::pr_links::prs_in;
+
+/// The newest PR Captain opened for the task, and how it stands, as the sources last saw it.
+pub fn newest_pr(
+    c: &Core,
+    task_id: &str,
+) -> Result<Option<(String, Option<PrStatus>)>, CaptainError> {
+    let prs = c.artifact_list(&ArtifactListParams {
+        task_id: Some(task_id.to_owned()),
+        root_id: None,
+        kind: Some("pr".into()),
+    })?;
+    let Some((key, url)) = prs
+        .iter()
+        .filter(|a| a.created_by == "system")
+        .find_map(|a| prs_in(&a.ref_).into_iter().next())
+    else {
+        return Ok(None);
+    };
+    let mut newest = None;
+    for source in c.source_list()? {
+        if let Some(it) = c.source_items(&source.id)?.remove(&key)
+            && let Some(status) = pr_status_of(&it.snapshot)
+            && newest.as_ref().is_none_or(|(at, _)| *at < it.polled_at)
+        {
+            newest = Some((it.polled_at, status));
+        }
+    }
+    Ok(Some((url, newest.map(|(_, s)| s))))
+}
+
+/// Whether GitHub has reported checks on the task's PR: they can also come from outside the
+/// repository.
+pub fn checks_seen(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
+    let pr = newest_pr(c, task_id)?.and_then(|(_, s)| s);
+    Ok(pr.is_some_and(|s| s.checks.is_some()))
+}
+
+/// Whether PRs of the repository in `dir` get checks: GitHub says nothing about a new PR's checks
+/// until the first one has begun, and without any there is nothing to wait for.
+#[must_use]
+pub fn has_checks(dir: &Path) -> bool {
+    std::fs::read_dir(dir.join(".github/workflows")).is_ok_and(|files| {
+        files.flatten().any(|f| {
+            f.path()
+                .extension()
+                .is_some_and(|e| e == "yml" || e == "yaml")
+        })
+    })
+}

@@ -180,6 +180,9 @@ impl Verify {
         verdict: &Verdict,
         worker: Option<&Run>,
     ) -> Result<(), CaptainError> {
+        if self.broke(task, verdict)? {
+            return Ok(());
+        }
         let head = headline(&task.title, verdict);
         // A tree whose fixes don't converge (each check finds something new, the leader adds a
         // draft, round after round: Mac mini 12/17) goes to the person after a few rounds.

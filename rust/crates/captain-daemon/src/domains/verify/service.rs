@@ -30,6 +30,7 @@ mod handed_early;
 pub(crate) mod judge;
 mod leader;
 mod left_out;
+mod merged;
 mod not_checked;
 mod off_branch;
 mod panel;
@@ -53,6 +54,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
 use crate::domains::git::ship::late::CheckAgain;
+use crate::domains::git::ship::recheck::MergedIn;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::tasks::input::check_models;
 use crate::domains::workspace_config;
@@ -718,7 +720,14 @@ impl Domain for Verify {
             // A failure is a card.
             tokio::spawn(async move { me.verify_or_tell(&task, "late commits").await.map(|_| ()) });
         });
-        self.lock().subs.extend([on_commit, on_run, on_late]);
+        let me = Arc::clone(&self);
+        let on_merge = self
+            .rt
+            .bus
+            .on(move |MergedIn(task): &MergedIn| me.drop_merged(task));
+        self.lock()
+            .subs
+            .extend([on_commit, on_run, on_late, on_merge]);
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);
         if !pending.is_empty() || !missed.is_empty() {
