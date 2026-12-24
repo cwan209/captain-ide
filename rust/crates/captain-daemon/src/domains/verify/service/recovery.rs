@@ -90,7 +90,7 @@ impl Verify {
             if a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(CUT_SHORT) {
                 let p = DismissParams {
                     id: a.id,
-                    reason: Some("Captain restarted and tries again".into()),
+                    reason: Some("Quoll restarted and tries again".into()),
                 };
                 let _ = self
                     .store
@@ -139,6 +139,8 @@ impl Verify {
                     task = task_id,
                     "judging a verification a daemon restart cut short"
                 );
+                let before = saved.before.unwrap_or_default();
+                self.worktrees.pin_judged(task_id, &before).await;
                 let panel = Panel {
                     id: 0,
                     runs,
@@ -146,7 +148,7 @@ impl Verify {
                     silent: HashSet::new(),
                     models: saved.models,
                     brief: String::new(),
-                    before: saved.before.unwrap_or_default(),
+                    before,
                     retried: true,
                     pauses: 0,
                     died: Died::No,

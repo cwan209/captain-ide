@@ -29,7 +29,7 @@ pub const BY_MESSAGE: &str = "(message)";
 
 /// Starts the note of a message Captain sent to a task that was reopened: the person's request, in
 /// Captain's words.
-pub const RELAY_MARK: &str = "Captain passed on a request to";
+pub const RELAY_MARK: &str = "Quoll passed on a request to";
 
 const MAX_CHARS: usize = 2_000;
 
@@ -70,7 +70,7 @@ impl TypedInputNotes {
         })
     }
 
-    async fn on_typed(&self, m: &PersonTyped) {
+    fn on_typed(&self, m: &PersonTyped) {
         if !m.sent && !worth_noting(&m.text) {
             return;
         }
@@ -85,11 +85,9 @@ impl TypedInputNotes {
             "message"
         };
         note_person_words(&self.store, &run, &m.text, how);
-        // A worker the person is still directing is not ready to be judged (#343).
-        if let (RunRole::Worker, Some(task)) = (run.role, run.task_id.as_deref())
-            && let Err(err) = self.verify.person_spoke_to_worker(task).await
-        {
-            tracing::warn!(task, error = %err, "could not drop a check the person overtook");
+        // A check of its work goes on, but is not acted on before the worker has answered.
+        if let (RunRole::Worker, Some(task)) = (run.role, run.task_id.as_deref()) {
+            self.verify.person_spoke_to_worker(task);
         }
     }
 }
@@ -159,7 +157,7 @@ impl Domain for TypedInputNotes {
         let me = Arc::clone(&self);
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
-                me.on_typed(&m).await;
+                me.on_typed(&m);
             }
         });
         self.lock().sub = Some(sub);
@@ -253,8 +251,9 @@ mod tests {
         );
     }
 
+    /// Luke 12/24: he typed "done?", and his task went back to todo without its check.
     #[tokio::test]
-    async fn speaking_to_a_worker_under_verification_drops_the_check_and_reopens_the_task() {
+    async fn speaking_to_a_worker_under_verification_leaves_its_check_alone() {
         let h = Harness::new(true).await;
         let t = h
             .ok(
@@ -278,18 +277,17 @@ mod tests {
         let out = h.ok("task.verify", json!({"id": t})).await;
         let verifier = out["verifierRunId"].as_str().unwrap().to_owned();
         let worker_run = worker.run.unwrap().id;
-        typed(&h, &worker_run, "also rename the helper").await;
+        typed(&h, &worker_run, "done?").await;
         let task = h.store.query(|c| c.task_get(&t)).unwrap().task.task;
-        assert_eq!(task.intent, captain_core::TaskIntent::Todo);
+        assert_eq!(task.intent, captain_core::TaskIntent::Verify);
+        assert!(h.domains.verify.is_checking(&t));
         let calls = h.runs.calls();
         assert!(
-            calls
-                .iter()
-                .any(|c| matches!(c, RunCall::Stop(id) if *id == verifier)),
-            "{calls:?}"
-        );
-        assert!(
-            calls.iter().any(|c| matches!(c, RunCall::Send(id, text) if *id == worker_run && text.contains("hand it over again"))),
+            !calls.iter().any(|c| match c {
+                RunCall::Stop(id) => *id == verifier,
+                RunCall::Send(id, _) => *id == worker_run,
+                _ => false,
+            }),
             "{calls:?}"
         );
     }

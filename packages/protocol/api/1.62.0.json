@@ -4948,6 +4948,10 @@
                               ],
                               "type": "object"
                             },
+                            "task": {
+                              "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+                              "type": "string"
+                            },
                             "why": {
                               "maxLength": 500,
                               "minLength": 1,
@@ -4980,6 +4984,72 @@
                       "notes": {
                         "maxLength": 20000,
                         "type": "string"
+                      },
+                      "opening": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "after": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "drawing": {
+                                "maxLength": 3000,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "text": {
+                                "maxLength": 600,
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ],
+                            "type": "object"
+                          },
+                          "approach": {
+                            "maxLength": 800,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "leftOut": {
+                            "items": {
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "maxItems": 6,
+                            "type": "array"
+                          },
+                          "problem": {
+                            "maxLength": 800,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "today": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "drawing": {
+                                "maxLength": 3000,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "text": {
+                                "maxLength": 600,
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "problem"
+                        ],
+                        "type": "object"
                       },
                       "risks": {
                         "items": {
@@ -5359,6 +5429,10 @@
                           ],
                           "type": "object"
                         },
+                        "task": {
+                          "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+                          "type": "string"
+                        },
                         "why": {
                           "maxLength": 500,
                           "minLength": 1,
@@ -5391,6 +5465,72 @@
                   "notes": {
                     "maxLength": 20000,
                     "type": "string"
+                  },
+                  "opening": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "after": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "drawing": {
+                            "maxLength": 3000,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "text": {
+                            "maxLength": 600,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "type": "object"
+                      },
+                      "approach": {
+                        "maxLength": 800,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "leftOut": {
+                        "items": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "maxItems": 6,
+                        "type": "array"
+                      },
+                      "problem": {
+                        "maxLength": 800,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "today": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "drawing": {
+                            "maxLength": 3000,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "text": {
+                            "maxLength": 600,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "problem"
+                    ],
+                    "type": "object"
                   },
                   "risks": {
                     "items": {
@@ -5656,6 +5796,10 @@
                       ],
                       "type": "object"
                     },
+                    "task": {
+                      "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+                      "type": "string"
+                    },
                     "why": {
                       "maxLength": 500,
                       "minLength": 1,
@@ -5688,6 +5832,69 @@
               "notes": {
                 "maxLength": 20000,
                 "type": "string"
+              },
+              "opening": {
+                "properties": {
+                  "after": {
+                    "properties": {
+                      "drawing": {
+                        "maxLength": 3000,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "text": {
+                        "maxLength": 600,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "approach": {
+                    "maxLength": 800,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "leftOut": {
+                    "items": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 6,
+                    "type": "array"
+                  },
+                  "problem": {
+                    "maxLength": 800,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "today": {
+                    "properties": {
+                      "drawing": {
+                        "maxLength": 3000,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "text": {
+                        "maxLength": 600,
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "problem"
+                ],
+                "type": "object"
               },
               "risks": {
                 "items": {
@@ -5956,6 +6163,10 @@
                           ],
                           "type": "object"
                         },
+                        "task": {
+                          "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+                          "type": "string"
+                        },
                         "why": {
                           "maxLength": 500,
                           "minLength": 1,
@@ -5988,6 +6199,72 @@
                   "notes": {
                     "maxLength": 20000,
                     "type": "string"
+                  },
+                  "opening": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "after": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "drawing": {
+                            "maxLength": 3000,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "text": {
+                            "maxLength": 600,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "type": "object"
+                      },
+                      "approach": {
+                        "maxLength": 800,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "leftOut": {
+                        "items": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "maxItems": 6,
+                        "type": "array"
+                      },
+                      "problem": {
+                        "maxLength": 800,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "today": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "drawing": {
+                            "maxLength": 3000,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "text": {
+                            "maxLength": 600,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "problem"
+                    ],
+                    "type": "object"
                   },
                   "risks": {
                     "items": {

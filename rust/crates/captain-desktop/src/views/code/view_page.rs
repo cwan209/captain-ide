@@ -39,6 +39,8 @@ pub(super) struct AsPage {
     pub diffs: bool,
     /// A file with nothing to compare it to is there to be read.
     pub files: bool,
+    /// A patch file as the diff it holds.
+    pub patches: bool,
 }
 
 impl CodeView {
@@ -220,22 +222,32 @@ impl CodeView {
         };
         let rendered = choice("code-page", t!("排版", "Rendered"), true);
         match &self.shown {
-            Shown::Text { .. } => h_flex()
+            Shown::Text { inner: None, .. } => h_flex()
                 .gap_1()
                 .child(rendered)
                 .child(choice("code-source", t!("源码", "Source"), false))
                 .into_any_element(),
-            Shown::Patch { path, .. } => {
-                let mode = (!page).then_some(self.mode);
+            Shown::Patch { path, .. } | Shown::Text { path, .. } => {
+                let drawn = self.held_diff().is_some();
+                let raw = drawn && !self.pages.patches;
+                let mode = (!page && !raw).then_some(self.mode);
+                let own = view.clone();
+                let own = parts::choice("code-raw", t!("原文", "As text"), raw, cx).on_click(
+                    move |_, _, cx| {
+                        let _ = own.update(cx, |this, cx| this.set_as_patch(false, cx));
+                    },
+                );
                 let view = view.clone();
                 diff_mode::switch(["code-split", "code-unified"], mode, cx, move |mode, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.pages.diffs = false;
+                        this.pages.patches = true;
                         this.picked = Some((this.stacked, mode));
                         this.set_mode(mode, cx);
                     });
                 })
                 .when(is_markdown(Path::new(path)), |d| d.child(rendered))
+                .when(drawn, |d| d.child(own))
                 .into_any_element()
             }
             _ => div().into_any_element(),

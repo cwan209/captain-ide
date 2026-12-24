@@ -47,13 +47,20 @@ fn files_then_unmerged_subtasks_with_renames_binaries_and_overlaps() {
         ("src/a.rs", "+3 −1", true)
     );
     assert_eq!(status.letter(), 'M');
-    let Row::File { label, overlap, .. } = &r[1] else {
+    let Row::File {
+        label,
+        overlap,
+        old,
+        ..
+    } = &r[1]
+    else {
         unreachable!("rename")
     };
     assert_eq!(
         (label.as_str(), *overlap),
         ("src/old.rs → src/new.rs", false)
     );
+    assert_eq!(old.as_deref(), Some("src/old.rs"));
     let Row::File { counts, .. } = &r[2] else {
         unreachable!("binary")
     };

@@ -37,7 +37,7 @@ async function twoPrs() {
     }>`task new ${title} --phase approved --brief hi --acceptance ok`;
     await w.capJson`run start ${task.id}`;
     await until(`the PR of ${title}`, async () =>
-      (await notes(task.id)).some((t) => t.includes('opened by Captain, draft')),
+      (await notes(task.id)).some((t) => t.includes('opened by Quoll, draft')),
     );
     return task;
   };

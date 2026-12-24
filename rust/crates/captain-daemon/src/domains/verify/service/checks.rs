@@ -45,6 +45,18 @@ struct Check {
     output: String,
 }
 
+impl Check {
+    const fn waiting(command: String) -> Self {
+        Self {
+            command,
+            state: State::Waiting,
+            started_at: None,
+            ended_at: None,
+            output: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Shown {
     checks: Mutex<Vec<Check>>,
@@ -74,13 +86,7 @@ pub struct Checks(Mutex<HashMap<String, Arc<Shown>>>);
 
 impl Checks {
     pub fn begin<'a>(&'a self, task_id: &str, commands: &[String], clock: &'a Clock) -> Live<'a> {
-        let waiting = commands.iter().map(|command| Check {
-            command: command.clone(),
-            state: State::Waiting,
-            started_at: None,
-            ended_at: None,
-            output: String::new(),
-        });
+        let waiting = commands.iter().cloned().map(Check::waiting);
         let shown = Arc::new(Shown {
             checks: Mutex::new(waiting.collect()),
             now: Mutex::default(),
@@ -112,9 +118,19 @@ pub struct Live<'a> {
 }
 
 impl Live<'_> {
-    /// Runs them in order, up to the first that fails.
+    pub fn is_empty(&self) -> bool {
+        lock(&self.shown.checks).is_empty()
+    }
+
+    /// Runs them in order, up to the first that fails. Again from the start when called again.
     pub async fn run(&self, cwd: &Path, timeout: Duration, jail: &Jail) -> Vec<CommandResult> {
-        let count = lock(&self.shown.checks).len();
+        let count = {
+            let mut checks = lock(&self.shown.checks);
+            for c in checks.iter_mut() {
+                *c = Check::waiting(std::mem::take(&mut c.command));
+            }
+            checks.len()
+        };
         let mut results = Vec::with_capacity(count);
         for n in 0..count {
             let r = self.run_one(n, cwd, timeout, jail).await;

@@ -25,6 +25,7 @@ pub mod answers;
 mod brief;
 mod changed;
 mod checks;
+mod commands;
 mod died;
 pub(crate) mod findings;
 mod handed_early;
@@ -207,7 +208,7 @@ enum Flight {
 struct State {
     in_flight: HashMap<String, Flight>,
     /// When the person last spoke to each task's worker (#392).
-    spoke: HashMap<String, Instant>,
+    spoke: HashMap<String, rework::Spoke>,
     subs: Vec<Subscription>,
 }
 
@@ -393,20 +394,22 @@ impl Verify {
         // alone. So it does where a light task changed no file.
         let untouched = self.light_and_untouched(task, own.as_ref(), &place).await?;
         let commands = self.checks_for(repo.as_deref().filter(|_| !untouched))?;
-        let jail = if commands.is_empty() {
-            Jail::default()
-        } else {
-            self.jail(Path::new(place.path())).await
-        };
         let live = self.checks.begin(&task.id, &commands, &self.rt.clock);
-        let results = live.run(Path::new(place.path()), self.timeout, &jail).await;
-        // Dropped while the commands ran: the person spoke to the worker (#343), or the task's
-        // status changed.
+        let results = self
+            .run_commands(&task.id, Path::new(place.path()), &live)
+            .await?;
+        // Dropped while the commands ran: the task's status changed.
         self.drop_withdrawn(&task.id)?;
         if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since)
         {
             return Ok(VerifyOut::none());
         }
+        let Some(results) = results else {
+            self.lock().in_flight.remove(&task.id);
+            self.saved.forget(&task.id);
+            self.never_ended(&task.id).await?;
+            return Ok(VerifyOut::none());
+        };
         if !commands.is_empty() {
             let failed = results.iter().find(|r| !r.ok);
             let verdict = self.record(&RecordVerdictParams {
@@ -676,7 +679,7 @@ impl Verify {
             return Ok(());
         }
         // The worktree is as it was when the check began: this is what the verdict is about.
-        self.worktrees.pin_judged(task_id).await;
+        self.worktrees.pin_judged(task_id, &flight.before).await;
         self.judged(task_id, &flight).await
     }
 }
