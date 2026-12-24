@@ -201,6 +201,7 @@ impl Tasks {
     /// did not make it itself, and whether its plan waits for the person. Once the task is handed
     /// over the check reads the new text (verify/service/reworded.rs).
     fn agent_on_old_text(&self, c: &Change) -> Result<Option<(Run, bool)>, CaptainError> {
+        let briefed = self.rt.run_control().briefed_again_at(&c.task);
         self.store.query(|core| {
             if core.task_get(&c.task)?.task.task.intent != TaskIntent::Todo {
                 return Ok(None);
@@ -216,6 +217,13 @@ impl Tasks {
                     return Ok(None);
                 }
                 on_old_text |= r.created_at < c.at;
+                // The task was opened again after the change, and this run got the new brief.
+                if briefed
+                    .as_ref()
+                    .is_some_and(|b| *b >= c.at && r.created_at >= *b)
+                {
+                    break;
+                }
                 let before = r.resumed_from.as_deref();
                 part = runs.iter().find(|o| Some(o.id.as_str()) == before);
             }

@@ -151,6 +151,12 @@ pub trait RunControl: Send + Sync {
         self.start_run(req, "system")
     }
 
+    /// When the task's agent was last given the brief as it then was, in [`Self::take_up_again`].
+    /// Not under the store lock. Default: never.
+    fn briefed_again_at(&self, _task_id: &str) -> Option<String> {
+        None
+    }
+
     /// Interrupt a headless run's turn, so it reports what it spent (a trial stop, §21.4). True
     /// when delivered. Default: nothing to interrupt.
     fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {

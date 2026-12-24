@@ -56,6 +56,10 @@ impl RunControl for RunsDomain {
         Box::pin(self.runs.take_up_again(prev, req))
     }
 
+    fn briefed_again_at(&self, task_id: &str) -> Option<String> {
+        self.runs.briefed_again_at(task_id)
+    }
+
     fn resume_variant<'a>(
         &'a self,
         run_id: &'a str,
