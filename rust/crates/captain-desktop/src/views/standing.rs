@@ -45,7 +45,7 @@ pub fn standing(
             _ => label.to_owned(),
         },
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
-        Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
+        Status::Verifying => t!("验收中", "Verifying").to_owned(),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
         Status::Running | Status::Paused | Status::Failed => counted(),
         _ => label.to_owned(),

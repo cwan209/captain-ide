@@ -50,7 +50,7 @@ fn a_task_says_how_far_it_is_and_nothing_once_done() {
     set(&mut d, "t_1", "done");
     assert_eq!(both(&d, "t_1"), (None, None));
     set(&mut d, "t_1", "verify");
-    says(&d, "t_1", "正在验收", "Checking the result");
+    says(&d, "t_1", "验收中", "Verifying");
 }
 
 #[test]

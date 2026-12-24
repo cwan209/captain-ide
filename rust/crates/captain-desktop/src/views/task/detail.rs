@@ -256,10 +256,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     };
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
-        Some((
-            Evidence::Checking,
-            t!("验收中…", "Checking the result…").to_owned(),
-        ))
+        Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
     } else if checking(d, n, true) {
         Some((
             Evidence::Checking,
