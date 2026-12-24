@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::tests::{intent, record, started, task};
 use super::check;
-use crate::domains::lessons::giving;
+use crate::domains::lessons::{LESSONS_WITHOUT_A_MODEL, giving};
 use crate::domains::verify::service::RecordParams;
 use crate::testkit::{Harness, create};
 
@@ -47,7 +47,9 @@ async fn with_lesson(h: &Harness) -> String {
         .command_as("system", |c, ctx| c.lesson_propose(ctx, &p))
         .unwrap();
     let id = task(h).await;
-    let brief = giving::hand(&h.rt, &h.store, &id, RunRole::Worker).unwrap();
+    let brief = giving::hand(&h.rt, &h.store, &id, RunRole::Worker)
+        .await
+        .unwrap();
     assert!(brief.contains("say in your evidence"), "{brief}");
     id
 }
@@ -60,7 +62,7 @@ async fn check_of(h: &Harness, id: &str) -> (String, String) {
 
 #[tokio::test]
 async fn a_lesson_nobody_followed_keeps_a_task_from_passing() {
-    let h = Harness::with_vars(&[("CAPTAIN_LESSONS", "1")]).await;
+    let h = Harness::with_vars(&LESSONS_WITHOUT_A_MODEL).await;
     let id = with_lesson(&h).await;
     let (run, brief) = check_of(&h, &id).await;
     assert!(brief.contains("1. **Prices with A$** Write A$, never AUD."));
@@ -73,10 +75,10 @@ async fn a_lesson_nobody_followed_keeps_a_task_from_passing() {
 
 #[tokio::test]
 async fn a_task_that_got_none_or_with_lessons_off_is_checked_as_before() {
-    let h = Harness::with_vars(&[("CAPTAIN_LESSONS", "1")]).await;
+    let h = Harness::with_vars(&LESSONS_WITHOUT_A_MODEL).await;
     let id = task(&h).await;
     assert!(!check_of(&h, &id).await.1.contains("Lesson"));
-    let h = Harness::with_vars(&[("CAPTAIN_LESSONS", "1")]).await;
+    let h = Harness::with_vars(&LESSONS_WITHOUT_A_MODEL).await;
     let id = with_lesson(&h).await;
     std::fs::create_dir_all(&h.rt.config.home).unwrap();
     let off = r#"{"lessons":{"enabled":false}}"#;

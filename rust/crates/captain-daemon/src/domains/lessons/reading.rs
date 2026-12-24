@@ -4,22 +4,21 @@
 //! A tree is read once it has been finished for a while and its pull requests are merged or closed:
 //! until then a review may still teach something, or somebody archives it by mistake.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use captain_adapters::{Adapter, Answer, NoAnswer, Question};
+use captain_adapters::{Answer, NoAnswer};
 use captain_core::domains::lessons::{FinishedTree, Lesson, LessonListParams, ProposeParams};
 use captain_core::domains::tasks::LogParams;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::super::git::cmd::git;
 use super::super::git::worktrees::Worktrees;
-use super::super::proc::{self, Spec};
 use super::super::subscriptions::task_prs::task_prs;
 use super::super::text::clip;
 use super::super::workspace_config;
+use super::asking::{self, Asked};
 use super::distil;
 use crate::clock::iso_from_ms;
 use crate::runtime::Runtime;
@@ -41,7 +40,6 @@ pub struct Reading {
     pub(super) rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
     pub(super) worktrees: Arc<Worktrees>,
-    adapters: HashMap<String, Arc<dyn Adapter>>,
 }
 
 pub(super) fn failed(why: impl Into<String>) -> CaptainError {
@@ -54,7 +52,6 @@ impl Reading {
             rt,
             store,
             worktrees,
-            adapters: super::super::runs::default_adapters(),
         }
     }
 
@@ -219,41 +216,15 @@ impl Reading {
     }
 
     pub(super) async fn ask(&self, system: &str, prompt: String) -> Result<Answer, NoAnswer> {
-        let cfg = &self.rt.config;
-        let q = Question {
-            system: system.into(),
+        let model = self.rt.config.var("CAPTAIN_LESSONS_MODEL");
+        let asked = Asked {
+            system,
             prompt,
-            model: cfg.var("CAPTAIN_LESSONS_MODEL").unwrap_or("sonnet").into(),
+            model: model.unwrap_or("sonnet"),
             max_cost_usd: MAX_COST_USD,
-            host_env: cfg.vars().clone(),
-            agent_path: cfg.var("CAPTAIN_CLAUDE_PATH").map(str::to_owned),
+            within: ANSWERS_WITHIN,
         };
-        let (agent, plan) = self
-            .adapters
-            .values()
-            .find_map(|a| Some((a, a.question_plan(&q)?)))
-            .ok_or_else(|| NoAnswer {
-                why: "no agent here answers a single question".into(),
-                passes: true,
-            })?;
-        let out = proc::run(Spec {
-            program: &plan.file,
-            args: plan.args,
-            cwd: Some(&cfg.home),
-            env: plan.env,
-            stdin: Some(&plan.stdin),
-            timeout: ANSWERS_WITHIN,
-            ..Spec::default()
-        })
-        .await;
-        agent.answer(&out.stdout).map_err(|mut no| {
-            let said = clip(&out.stderr, 300);
-            if !said.is_empty() {
-                no.why = format!("{}: {said}", no.why);
-            }
-            no.passes |= out.code == proc::NOT_STARTED;
-            no
-        })
+        asking::ask(&self.rt, asked).await
     }
 }
 

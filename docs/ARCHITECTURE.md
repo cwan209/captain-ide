@@ -74,7 +74,7 @@ flowchart LR
 程序在哪里由 app 写在 `desktop-app.json`；`config.json` 里 `notifications.whenClosed: false` 关掉。
 
 **经验**（lesson，`domains/lessons/`）默认打开，`config.json` 里 `lessons.enabled: false` 关掉；测试模式和 `CAPTAIN_LESSONS=0` 时不读也不给。任务完成（PR 都合并或关掉）或归档几分钟后，
-daemon 把这棵树的记录交给模型读一次，最多提三条；只有出过错或人说过话的树才读，其余直接记为读过。记下的直接给同仓库以后的任务（每次最多三条），人在资料里改或丢掉，agent 不能决定。
+daemon 把这棵树的记录交给模型读一次，最多提三条；只有出过错或人说过话的树才读，其余直接记为读过。记下的直接给同仓库以后的任务：第一个 agent 启动前由便宜模型挑（`picking.rs`：对得上这个任务的最多三条，每个任务都适用的最多三条；模型没回答就按字词匹配），之后这个任务的 agent 拿到的都一样，verifier 逐条核对（`verify/service/lessons.rs`）；每周整理一次（`tidy.rs`），人在资料里改或丢掉，agent 不能决定。
 
 ## 5. 一个任务从头到尾
 

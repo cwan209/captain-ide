@@ -11,12 +11,21 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+mod asking;
 mod distil;
 pub mod giving;
+mod picking;
 mod reading;
 mod tidy;
 
 use reading::Reading;
+
+/// For tests: no model is there to pick lessons, so none is paid.
+#[cfg(test)]
+pub(crate) const LESSONS_WITHOUT_A_MODEL: [(&str, &str); 2] = [
+    ("CAPTAIN_LESSONS", "1"),
+    ("CAPTAIN_CLAUDE_PATH", "/nonexistent/claude"),
+];
 
 /// Whether this daemon has anything to do with lessons at all: test runs do not, unless they ask.
 fn here(rt: &Runtime) -> bool {
