@@ -38,7 +38,11 @@ impl Front {
 impl TaskPage {
     /// The page's task has its data: what does it open with?
     pub(super) fn check_changed(&mut self, data: &Data, cx: &mut Context<Self>) {
-        let going_on = entries::going_on(data, &self.opened);
+        // In verify without a verifier: the check commands run, or the person has a verdict to read.
+        let verify = data
+            .node(&self.opened)
+            .is_some_and(|n| n.intent == "verify");
+        let going_on = verify || entries::going_on(data, &self.opened);
         self.front.first.get_or_insert(going_on);
         self.watch_check(cx);
         if let Some(check) = &self.check {

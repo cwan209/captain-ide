@@ -81,6 +81,23 @@ pub fn going_on(d: &Data, task: &str) -> bool {
     d.runs.values().any(|r| judges(r, task) && is_live(r))
 }
 
+impl Entry {
+    /// The check commands that run now: no verifier has started yet.
+    #[must_use]
+    pub fn commands_now() -> Self {
+        Self {
+            key: "now".into(),
+            run: None,
+            label: t!("检查命令 · 运行中", "check commands · running").into(),
+            live: true,
+            verdict: None,
+            commands: None,
+            began: String::new(),
+            over: String::new(),
+        }
+    }
+}
+
 /// Whether there is a check to show for `n`: one at work, or an earlier one.
 #[must_use]
 pub fn any(d: &Data, n: &Node) -> bool {
