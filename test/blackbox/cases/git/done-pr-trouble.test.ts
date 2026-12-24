@@ -109,6 +109,46 @@ describe.skipIf(!realDaemonAvailable())(
       expect(creates(w)).toHaveLength(1);
     });
 
+    test('a PR on top of one that was squashed does not conflict with its own past', async () => {
+      const { w, task, branch, git } = await delivered();
+      const second = await w.capJson<{
+        task: Task;
+      }>`task new Farewell --phase approved --brief hi --acceptance ok`;
+      await w.capJson`run start ${second.task.id}`;
+      const upper = `captain/${second.task.id}`;
+      await until('the second PR', async () =>
+        (await notes(w, second.task.id)).some((t) => t.includes('opened by Captain, draft')),
+      );
+      // The second has the first one's work and changes the same line.
+      git('fetch', '-q');
+      git('checkout', '-q', upper);
+      git('merge', '-q', '--no-edit', `origin/${branch}`);
+      writeFileSync(join(w.home, '..', 'hub', `${task.id}.txt`), 'changed again\n');
+      git('commit', '-qam', 'Change it again');
+      git('push', '-q', 'origin', upper);
+      git('checkout', '-q', 'main');
+      git('merge', '-q', '--squash', `origin/${branch}`);
+      git('commit', '-q', '-m', 'Greeting (#1)');
+      git('push', '-q', 'origin', 'HEAD:main');
+      const before = told(w).length;
+      const pr = { repo: 'acme/app', checks: 'SUCCESS' } as const;
+      const headSha = git('rev-parse', `origin/${branch}`);
+      const mergeSha = git('rev-parse', 'HEAD');
+      w.github?.set([
+        { ...pr, number: 1, headRef: branch, state: 'MERGED', headSha, mergeSha },
+        { ...pr, number: 2, headRef: upper, mergeable: 'CONFLICTING' },
+      ]);
+      await w.capJson`source poll gh-mine`;
+      await until('the merge to be noted', async () =>
+        (await notes(w, second.task.id)).some((t) => t.includes('merged main in and pushed')),
+      );
+      git('fetch', '-q');
+      git('merge-base', '--is-ancestor', 'origin/main', `origin/${upper}`);
+      expect(git('show', `origin/${upper}:${task.id}.txt`)).toBe('changed again');
+      expect(told(w)).toHaveLength(before);
+      expect(await openAsks(w)).toEqual([]);
+    });
+
     test('commits somebody pushed to the PR come along, in the merge and to the agent', async () => {
       const { w, task, branch, git, merge, trouble } = await delivered();
       git('checkout', '-q', branch);

@@ -67,6 +67,7 @@ mod reverted;
 mod rewritten;
 mod sent_by_hand;
 mod skipped_hook;
+mod squashed;
 mod stack;
 mod submodules;
 mod theirs;

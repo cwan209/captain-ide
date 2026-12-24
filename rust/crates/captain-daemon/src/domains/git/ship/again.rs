@@ -206,9 +206,17 @@ impl ShipTrees {
         repo_p: &Path,
         branch: &str,
     ) -> Result<Option<Pr>, CaptainError> {
+        Ok(newest(self.merged_prs(repo_p, branch).await?))
+    }
+
+    pub(super) async fn merged_prs(
+        &self,
+        repo_p: &Path,
+        branch: &str,
+    ) -> Result<Vec<Pr>, CaptainError> {
         let mut prs = all_prs(branch, &self.gh(repo_p).await).await?;
-        prs.retain(|p| p.state == "MERGED");
-        Ok(newest(prs))
+        prs.retain(|p| p.state == "MERGED" && !p.is_cross_repository);
+        Ok(prs)
     }
 
     pub(super) async fn last_pr(
