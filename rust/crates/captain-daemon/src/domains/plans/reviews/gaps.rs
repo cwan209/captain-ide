@@ -18,6 +18,17 @@ use crate::run_control::short_id;
 /// that never gets through.
 const MOST_REFUSALS: u32 = 2;
 
+/// A submit this soon after a refusal was sent without reading it: leaders wrote `capi plan submit …
+/// || capi plan submit …` in one go (real Claude, 12/24). It hears the same again.
+const UNREAD_MS: i64 = 3_000;
+
+/// What a tree's leader was refused so far.
+#[derive(Debug, Default)]
+pub(super) struct Told {
+    times: u32,
+    at_ms: i64,
+}
+
 /// From this many subtasks on, the person needs an introduction to find their way.
 const NEEDS_OPENING: usize = 3;
 
@@ -154,9 +165,12 @@ impl PlanReviews {
             .told_gaps
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let times = told.entry(root_id.to_owned()).or_default();
+        let told = told.entry(root_id.to_owned()).or_default();
+        let now = self.rt.clock.now_ms();
+        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS;
+        let read = told.times - u32::from(unread);
         let mut left = [&gaps.opening[..], &gaps.wide].concat();
-        if *times == 0 {
+        if read == 0 {
             left.extend_from_slice(&gaps.look);
         }
         // The count stays: a plan that is taken now was looked at, and is not held up for the same
@@ -164,7 +178,7 @@ impl PlanReviews {
         if left.is_empty() {
             return Ok(());
         }
-        if *times >= MOST_REFUSALS {
+        if read >= MOST_REFUSALS {
             tracing::warn!(
                 task = root_id,
                 gaps = left.len(),
@@ -172,7 +186,12 @@ impl PlanReviews {
             );
             return Ok(());
         }
-        *times += 1;
+        if !unread {
+            *told = Told {
+                times: read + 1,
+                at_ms: now,
+            };
+        }
         let id = short_id(root_id);
         Err(CaptainError::new(
             ErrorCode::Validation,

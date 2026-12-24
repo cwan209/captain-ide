@@ -301,7 +301,11 @@ async fn a_plan_with_gaps_is_refused_twice_at_most() {
     let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
     as_leader(&h, &l, "plan.setProse", prose).await;
     assert!(submit(&h, &l, &root).await.is_err());
+    // Twice in one command: nobody read the refusal, so it does not count.
     assert!(submit(&h, &l, &root).await.is_err());
+    h.rt.clock.advance(60_000);
+    assert!(submit(&h, &l, &root).await.is_err());
+    h.rt.clock.advance(60_000);
     let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
     assert!(
         review["body"].as_str().unwrap().contains("not complete"),
@@ -350,6 +354,7 @@ async fn a_plan_with_five_side_by_side_or_a_long_row_goes_back_to_its_leader() {
         e.message
     );
 
+    h.rt.clock.advance(60_000);
     let part = draft(&h, Some(&l), "Reads are fast", &root).await;
     for t in &tasks[1..] {
         let v = h.ok("task.get", json!({"id": t})).await["task"]["version"].clone();
@@ -377,6 +382,7 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     for _ in 0..2 {
         let e = submit(&h, &l, &root).await.unwrap_err();
         assert!(e.message.contains("side by side"), "{}", e.message);
+        h.rt.clock.advance(60_000);
     }
     let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
     let body = review["body"].as_str().unwrap();

@@ -74,7 +74,7 @@ pub struct PlanReviews {
     /// Times the person sent each tree's plan back: a resubmit after one is checked again.
     sent_back: Mutex<HashMap<String, u32>>,
     /// Times each tree's leader was told what its plan lacks.
-    told_gaps: Mutex<HashMap<String, u32>>,
+    told_gaps: Mutex<HashMap<String, gaps::Told>>,
 }
 
 /// What a committed batch asks of the reviews, picked under the store lock.

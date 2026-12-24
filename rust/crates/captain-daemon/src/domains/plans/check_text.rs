@@ -289,6 +289,7 @@ pub fn checker_brief(
         } else {
             "You start in the repository the work will happen in. Read code to check the plan against it (what exists, what would also have to change); you cannot change anything here."
         },
+        "Who opens the PRs, when and against which branch is not a gap: Quoll does that, and its leader need not write it down.",
         "Report only real problems, most important first; at most about ten. A sound split may get none.",
     ]
     .join("\n");
