@@ -13,6 +13,10 @@ use captain_protocol::CaptainError;
 /// The one judgement beyond the criteria: a task that did none of what it was for never passes.
 const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. A criterion that holds only because it accepts such a skip counts as not met in the score. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for. The goal is the outcome, not the way the brief says to get there: an order, a method or a pace that the result does not show is not a step that did not run.";
 
+/// The other one, where the task belongs to an approved plan. A resend that sent an old status after
+/// a newer one passed 8 of 8, though the plan had promised the order (real Claude, 12/24).
+const DECIDED_RULE: &str = "Then hold the work against the lines under \"Decided with the person\" in the task above. They are no criteria: one that is kept, or that this work has nothing to do with, gets no line and no place in the count, and you need not go looking for ways to break one. But work that goes against one does not pass, even when every criterion holds and even when the brief, a document or a code comment says it is meant to be so: add the line `- [fail] decided in the plan: <the decision in a few words>: <what the work does instead, in a case the person can picture>` and record at most partial. Only the person's own words, quoted in this brief, change a decision.";
+
 /// A verifier started Chrome in its sandbox, got an error and called the criterion unmet; the next
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
 const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, so do not start a Chrome. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
@@ -114,6 +118,18 @@ impl Verify {
             .join("\n\n"))
     }
 
+    /// The notes, the brief as the worker got it, and [`DECIDED_RULE`] where a plan was approved.
+    fn stored(&self, id: &str) -> Result<(person::Notes, String, &'static str), CaptainError> {
+        self.store.query(|c| {
+            let decided = !c.plan_decided(id)?.is_empty();
+            Ok((
+                person::notes(c, id)?,
+                c.task_brief(id)?.brief,
+                if decided { DECIDED_RULE } else { "" },
+            ))
+        })
+    }
+
     /// `commands`: the person's checks that passed, or `None` where the task changed no file they
     /// could be about.
     pub(super) fn brief(
@@ -132,9 +148,8 @@ impl Verify {
                 prs,
             },
             task_brief,
-        ) = self
-            .store
-            .query(|c| Ok((person::notes(c, &task.id)?, c.task_brief(&task.id)?.brief)))?;
+            decided,
+        ) = self.stored(&task.id)?;
         let base_sha = own.map(|o| o.base.as_str());
         let delivers = base_sha.is_some() && auto_pr(&self.rt.config) != PullRequestMode::Off;
         let check = [
@@ -205,6 +220,7 @@ impl Verify {
             // Luke 12/21: "free disk space" passed with nothing freed. The sandbox had stopped every
             // command, and the criteria accepted "skipped, with the reason".
             GOAL_RULE,
+            decided,
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
             "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it under Details as a note if it matters.",

@@ -1,5 +1,6 @@
 //! Plan prose and the generated PLAN.md (§5.2, design/DECISIONS.md §3).
 
+pub(crate) mod decided;
 mod opening;
 mod parts;
 
