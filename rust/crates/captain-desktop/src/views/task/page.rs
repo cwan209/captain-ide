@@ -42,6 +42,7 @@ use crate::term::source::Source;
 use crate::term::splits::TermSplits;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
+use crate::views::check::view::CheckView;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::problem::was_offline;
@@ -51,6 +52,7 @@ use crate::views::sidebar::menu::Say;
 use crate::views::tree::picture::TreeView;
 use crate::views::trial::page::TrialPage;
 
+mod check;
 mod links;
 mod notice;
 mod pr_card;
@@ -122,6 +124,9 @@ pub struct TaskPage {
     side: f32,
     /// Which of the two the right column shows ([`work`]).
     beside: work::Beside,
+    /// The check of its work, made the first time it shows, and whether it covers the terminal.
+    check: Option<Entity<CheckView>>,
+    front: check::Front,
     links: Entity<LinksPanel>,
     /// The PRs of this task and those under it, above every tab.
     prs: Entity<PrStrip>,
@@ -211,6 +216,8 @@ impl TaskPage {
             detail,
             side,
             beside: work::Beside::new(side_width::roomy(window_width)),
+            check: None,
+            front: check::Front::default(),
             links,
             prs,
             asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
@@ -238,7 +245,11 @@ impl TaskPage {
         if self.tab != TaskTab::Work {
             return;
         }
-        if let Some(p) = self.pane.as_ref().filter(|p| !p.ended) {
+        // Keys for a terminal nobody sees would still reach its agent.
+        if let Some(check) = self.check.as_ref().filter(|_| self.check_on_screen()) {
+            let focus = check.read(cx).focus_handle().clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        } else if let Some(p) = self.pane.as_ref().filter(|p| !p.ended) {
             let focus = p.first.read(cx).focus_handle().clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
@@ -255,8 +266,13 @@ impl TaskPage {
                 let returned = std::mem::take(&mut self.away);
                 if returned {
                     self.beside.again();
+                    self.front.again();
+                    if let Some(check) = &self.check {
+                        check.update(cx, |c, _| c.again());
+                    }
                 }
                 self.watch_code(cx);
+                self.watch_check(cx);
                 if returned {
                     // Its tree may have been archived while another page was up.
                     self.data_changed(cx);
@@ -270,6 +286,7 @@ impl TaskPage {
             _ => {
                 self.away = true;
                 self.watch_code(cx);
+                self.watch_check(cx);
                 self.prs.update(cx, |p, cx| p.follow(false, cx));
                 if let Some(files) = self.detail.read(cx).files().cloned() {
                     files.update(cx, |f, _| f.rest());
@@ -362,6 +379,7 @@ impl TaskPage {
         self.prs.update(cx, |p, cx| p.follow(true, cx));
         self.terminal_again(cx);
         self.follow_run(cx);
+        self.check_changed(&data, cx);
         let bump = data.news("task");
         if self.links_at != Some(bump) {
             self.links_at = Some(bump);
