@@ -40,12 +40,37 @@ impl PlanPage {
             return;
         }
         self.chosen = to;
+        self.split = None;
         self.lay_out(cx);
         // The first and the last row have more room around them: others than before.
         self.doc.list.remeasure_items(0..self.doc.rows.len());
         self.doc.list.scroll_to(ListOffset::default());
         self.highlights_stale = true;
         cx.notify();
+    }
+
+    /// A first subtask makes a part of a task that was in none, and a part that loses its last one
+    /// is none any more: the page goes with the task. It fell back to the overview, away from what
+    /// the person was editing (12/24).
+    pub(super) fn stay_with_tasks(&mut self, cx: &mut Context<Self>) {
+        let now = |id: &str| {
+            let there = self.data.live().any(|n| n.id == id);
+            there.then(|| of_task(&self.data, id))
+        };
+        let to = match (&self.chosen, &self.split) {
+            (Section::Part(id), _) => now(id),
+            (Section::Rest, Some(id)) => now(id).filter(|s| matches!(s, Section::Part(_))),
+            _ => None,
+        };
+        if let Some(to) = to.filter(|to| *to != self.chosen) {
+            // An agent that plans a part anew takes its tasks out before it puts others in.
+            let back = match &self.chosen {
+                Section::Part(id) if to == Section::Rest => Some(id.clone()),
+                _ => None,
+            };
+            self.choose(to, cx);
+            self.split = back;
+        }
     }
 
     /// The section with what a comment is about.
@@ -150,6 +175,7 @@ impl PlanPage {
         let talk = open
             .filter(|c| self.section_of(c).as_ref() == Some(section))
             .count();
+        let changed = self.marks_in(section);
         let to = section.clone();
         let onto = match section {
             Section::Part(id) => Some(id.clone()),
@@ -179,6 +205,13 @@ impl PlanPage {
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(tf!("{talk} 条评论没解决", "Open comments: {talk}"))
+            }))
+            .children((changed > 0).then(|| {
+                div()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(tf!("改过 {changed} 处", "Changed: {changed}"))
             }))
             .on_click(cx.listener(move |p, _, _, cx| p.choose(to.clone(), cx)));
         match onto {

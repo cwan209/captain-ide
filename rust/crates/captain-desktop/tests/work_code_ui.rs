@@ -44,12 +44,22 @@ fn diff(files: usize, path: Option<&str>) -> Value {
 }
 
 fn open(cx: &mut TestAppContext, files: usize, width: f32) -> support::TestApp {
+    open_with(cx, files, width, json!({}))
+}
+
+fn open_with(
+    cx: &mut TestAppContext,
+    files: usize,
+    width: f32,
+    threads: Value,
+) -> support::TestApp {
     let app = support::open_wide(cx, data(), width);
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
             s.answer_with(move |method, params| {
                 Ok(match method {
                     "code.diff" => diff(files, params["path"].as_str()),
+                    "comment.list" => threads.clone(),
                     _ => json!({}),
                 })
             });
@@ -139,6 +149,22 @@ fn test_files_can_be_hidden(cx: &mut TestAppContext) {
     });
     app.window(cx, |w, cx| w.click("code-hide-tests", cx));
     app.window(cx, |w, _| assert!(row(w, 2).is_some()));
+}
+
+/// Exploratory TQ79 (12/24): the comments went with the file, and so did the agent's answers.
+#[gpui_kit::test]
+fn a_test_with_comments_is_not_hidden(cx: &mut TestAppContext) {
+    let threads = json!({"threads": [{"id": "ct_1", "field": "code", "quote": "new",
+        "state": "open", "comments": [{"author": "user", "body": "why"}],
+        "code": {"path": "src/a_test.rs", "side": "new", "line": 2, "endLine": 2}}]});
+    let app = open_with(cx, 3, 1280., threads);
+    app.window(cx, |w, cx| w.click("code-hide-tests", cx));
+    app.window(cx, |w, _| {
+        let row = w.find(("code-row", 1usize));
+        assert_eq!(row.label(), Some("M src/a_test.rs"));
+        let switch = w.find("code-hide-tests");
+        assert_eq!(switch.label(), Some("已隐藏测试文件：0"));
+    });
 }
 
 #[gpui_kit::test]

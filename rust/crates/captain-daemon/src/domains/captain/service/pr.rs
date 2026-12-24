@@ -3,6 +3,7 @@
 //! need opus to just approve a pr"). It rests on their own message or on their answer to a card
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
+use captain_adapters::ReplyLanguage;
 use captain_core::{
     Ask, AskListParams, AskState, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin,
     RunRole,
@@ -11,9 +12,10 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::Captain;
 use super::recall::is_recalled;
-use super::{Captain, language_nudge};
 use crate::clock::ms_from_iso;
+use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
     Action, Said, card_refusal, is_card_of, is_pr, refusal, takes_back,
 };
@@ -174,13 +176,12 @@ fn card_hint(p: &PrOrder) -> String {
     )
 }
 
-/// The line in the chat, in the language of `words`.
-fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, words: &str) -> String {
+/// The line in the chat, in Chinese or else in English.
+fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, zh: bool) -> String {
     let number = url.rsplit('/').next().unwrap_or_default();
     // Anybody can write a PR's title: it stays plain words inside the link.
     let title = title.replace(['[', ']', '`', '<', '>', '*', '\n', '\r'], " ");
     let link = format!("[#{number} {}]({url})", squeezed(&title));
-    let zh = language_nudge(words).is_some();
     match (action, zh) {
         (Action::Approve, true) => format!("已 approve {link}"),
         (Action::Approve, false) => format!("Approved {link}"),
@@ -280,7 +281,8 @@ impl Captain {
         let action = p.action.name();
         tracing::info!(action, url, source, "PR order of the person carried out");
         self.note(&run.id, &format!("{DONE}{action} {url} {source}"));
-        let said = line(p.action, merged, &seen.title, url, text, &p.words);
+        let zh = answer_in(&p.words, self.reply_language()) == ReplyLanguage::Zh;
+        let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
     }
