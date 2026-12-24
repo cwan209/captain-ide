@@ -242,6 +242,13 @@
       ],
       "hidden": false
     },
+    "captain.pr": {
+      "summary": "Quoll only: do the one thing the person asked for on a PR (approve, merge, close, comment, label), without a task. Refused unless their own recent message, or their answer to a card naming the PR, plainly says so. The chat shows a line about it.",
+      "examples": [
+        "capi captain pr approve https://github.com/acme/app/pull/12 --words \"12 looks good, approve it\""
+      ],
+      "hidden": false
+    },
     "captain.prime": {
       "summary": "The brief a fresh Quoll session starts from: the latest checkpoint, or nothing.",
       "examples": [

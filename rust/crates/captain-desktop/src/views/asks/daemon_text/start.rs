@@ -13,7 +13,7 @@ const MOVED_END: &str = ": this task's work is there";
 const LINK: &str = "make a link at the old place, then restart the daemon: ";
 const APART: &str = "waits for several subtasks whose branches conflict: ";
 const NOT_MERGED: &str = " does not merge (";
-const NAME_TAKEN: &str = "the repository has a branch named captain, ";
+const NAME_TAKEN: &str = "the repository has a branch named ";
 const RENAME: &str = "Rename it: ";
 const SLOW: &str = "git took too long to put the files into ";
 const SLOW_END: &str = " and was stopped";
@@ -62,14 +62,13 @@ fn known(text: &str) -> Option<(String, String)> {
             .to_owned(),
         ));
     }
-    if text.contains(NAME_TAKEN) {
+    if let Some(name) = between(text, NAME_TAKEN, ", ") {
         let rename = between(text, RENAME, FIX)?.trim_end_matches('.');
         return Some((
-            t!(
-                "仓库里有一个叫 captain 的分支，git 就建不了 Quoll 自己的分支（captain/…）",
-                "the repository has a branch named captain, so git cannot make Quoll's own branches (captain/…)"
-            )
-            .to_owned(),
+            tf!(
+                "仓库里有一个叫 {name} 的分支，git 就建不了 Quoll 自己的分支（{name}/…）",
+                "the repository has a branch named {name}, so git cannot make Quoll's own branches ({name}/…)"
+            ),
             tf!("给它改个名：\n{rename}", "Rename it:\n{rename}"),
         ));
     }
@@ -151,10 +150,10 @@ mod tests {
             "原因：它等的几个子任务改了同样的地方，合不到一起（captain/t_2：a.rs, b.rs）。\n在计划页给这几个子任务排好先后，再重新打开后一个，让它的 agent 合并前一个的分支。\n然后点「重试」。"
         );
         let taken = card(
-            "the repository has a branch named captain, and next to it git cannot make Quoll's own branches (captain/<task>). Rename it: git -C /w/app branch -m captain <new name>.",
+            "the repository has a branch named quoll, and next to it git cannot make Quoll's own branches (quoll/<task>). Rename it: git -C /w/app branch -m quoll <new name>.",
         );
         assert!(
-            taken.contains("\ngit -C /w/app branch -m captain <new name>\n"),
+            taken.contains("\ngit -C /w/app branch -m quoll <new name>\n"),
             "{taken}"
         );
         let slow = card(
