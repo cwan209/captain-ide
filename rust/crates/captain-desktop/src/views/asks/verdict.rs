@@ -15,6 +15,11 @@ const STOPPED: &str =
     "Its worker was told and stopped without handing it over again. Its last words:";
 const NOT_LOOKED_AT: &str = "Nothing was checked: ";
 const ONLY: &str = ". Only ";
+const FAILED_CHECK: &str = "(failed check ";
+const NOT_CONVERGING: &str = "; fixes are not converging";
+const COMMAND_FAILED: &str = "` failed:\n";
+/// Lines of a failed command's output that the card shows.
+const LAST_LINES: usize = 3;
 
 /// Columns the lead and a criterion may take before they are cut (a CJK character is two).
 const LEAD: usize = 180;
@@ -87,7 +92,9 @@ pub fn read(body: &str) -> Report {
         add_stopped(&mut r, stopped);
         return r;
     }
-    let mut r = structured(text).unwrap_or_else(|| paragraph(text));
+    let mut r = command(text)
+        .or_else(|| structured(text))
+        .unwrap_or_else(|| paragraph(text));
     let count = |m| r.checks.iter().filter(|c| c.mark == m).count();
     let unchecked = count(Mark::Unchecked);
     // As strict as the daemon's `nothing_failed`: what no line accounts for may have failed.
@@ -102,8 +109,61 @@ pub fn read(body: &str) -> Report {
     r.score = score
         .filter(|_| r.checks.is_empty())
         .map(|(p, n)| tf!("{n} 条完成条件里 {p} 条通过。", "{p} of {n} criteria hold."));
+    if let Some(n) = given_up(after) {
+        let line = tf!(
+            "已经 {n} 次没过，agent 停下来等你决定。",
+            "It failed {n} times; the agent stopped and waits for you."
+        );
+        let lead = format!("{}\n{line}", r.lead);
+        lead.trim().clone_into(&mut r.lead);
+    }
     add_stopped(&mut r, stopped);
     r
+}
+
+/// How often the check failed, when the daemon stopped the worker for it (`verify/service/judge.rs`).
+fn given_up(after_title: &str) -> Option<usize> {
+    let (n, _) = after_title
+        .split_once(FAILED_CHECK)?
+        .1
+        .split_once(NOT_CONVERGING)?;
+    n.parse().ok()
+}
+
+/// A check command of the repository that failed (`verify/service.rs`). The card ended with
+/// "failed:" and nothing after it: what the command printed last is what says why.
+fn command(text: &str) -> Option<Report> {
+    let (command, output) = text.strip_prefix('`')?.split_once(COMMAND_FAILED)?;
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    // The exit code says something only when nothing else does.
+    let said = match lines.split_last() {
+        Some((last, rest)) if last.starts_with("(exit code ") && !rest.is_empty() => rest,
+        _ => &lines[..],
+    };
+    let code = |l: &str| format!("`{}`", clip(&l.replace('`', "'"), LEAD).0);
+    let last: Vec<String> = said[said.len().saturating_sub(LAST_LINES)..]
+        .iter()
+        .map(|l| code(l))
+        .collect();
+    let command = code(&command.split_whitespace().collect::<Vec<_>>().join(" "));
+    let lead = if last.is_empty() {
+        tf!("检查命令 {command} 没过。", "The check {command} failed.")
+    } else {
+        tf!(
+            "检查命令 {command} 没过，最后输出：\n{}",
+            "The check {command} failed. It printed last:\n{}",
+            last.join("\n")
+        )
+    };
+    Some(Report {
+        lead,
+        details: text.to_owned(),
+        ..Report::default()
+    })
 }
 
 /// Why the card is there: behind the click, a worker's question went unseen.
