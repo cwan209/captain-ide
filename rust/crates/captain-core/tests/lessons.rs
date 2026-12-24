@@ -163,3 +163,32 @@ fn what_finished_before_lessons_were_on_by_default_is_not_read() {
     let now = Core::open(&path, &OpenOptions::default()).unwrap().0;
     assert_eq!(unread(&now), 0);
 }
+
+#[test]
+fn what_a_task_got_goes_with_the_lesson_and_with_the_task() {
+    let mut c = Core::open_in_memory().unwrap();
+    let (task, made) = noted(&mut c, &["one", "two"]);
+    let ids: Vec<String> = made.iter().map(|l| l.id.clone()).collect();
+    c.lesson_give(&by("system"), &task, &ids).unwrap();
+    let given = |c: &Core| {
+        let p = LessonListParams {
+            given_to: Some(task.clone()),
+            ..LessonListParams::default()
+        };
+        c.lesson_list(&p).map(|l| l.items.len())
+    };
+    assert_eq!(given(&c).unwrap(), 2);
+    assert_eq!(c.check_state().unwrap().replay, Vec::<String>::new());
+    let it = LessonRef { id: ids[0].clone() };
+    c.lesson_drop(&by("user"), &it).unwrap();
+    assert_eq!(given(&c).unwrap(), 1);
+    let p = DeleteParams {
+        id: task.clone(),
+        delete_branches: None,
+        drop_lessons: None,
+        extra: serde_json::Map::new(),
+    };
+    c.task_delete(&by("user"), &p).unwrap();
+    assert_eq!(given(&c).unwrap_err().code(), ErrorCode::NotFound);
+    assert_eq!(list(&c, None).len(), 1, "the lesson itself stays");
+}

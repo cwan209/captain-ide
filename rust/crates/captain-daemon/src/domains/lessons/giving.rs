@@ -56,6 +56,18 @@ fn on(rt: &Runtime) -> bool {
     super::here(rt) && cfg.usable("lessons").is_ok() && cfg.lessons.enabled
 }
 
+/// The lessons the agents of a task got.
+pub fn given(rt: &Runtime, store: &Store, id: &str) -> Result<Vec<Lesson>, CaptainError> {
+    if !on(rt) {
+        return Ok(Vec::new());
+    }
+    let p = LessonListParams {
+        given_to: Some(id.to_owned()),
+        ..LessonListParams::default()
+    };
+    Ok(store.query(|c| c.lesson_list(&p))?.items)
+}
+
 /// The top of the tree, when it works in a repository.
 fn in_repo(core: &Core, id: &str) -> Result<Option<Task>, CaptainError> {
     let mut root = core.task_get(id)?.task.task;
@@ -107,7 +119,7 @@ fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, Captai
         ));
     }
     Ok(Some(format!(
-        "## Lessons from earlier tasks in this repository\n\nNoted when those were finished; nobody may have checked them. One may be wrong, out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win. Write in the language of this task, whatever language a lesson is in.\n\n{}\n\n{NOTED}",
+        "## Lessons from earlier tasks in this repository\n\nNoted when those were finished; nobody may have checked them. One may be wrong, out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win. Follow the others, and when you leave one aside that does apply, say in your evidence which one and why: the check asks for each. Write in the language of this task, whatever language a lesson is in.\n\n{}\n\n{NOTED}",
         lines.join("\n")
     )))
 }

@@ -25,6 +25,10 @@ pub const NOT_REPLAYED: &[(&str, &str)] = &[
         "lesson_looks",
         "which finished trees were read for lessons; no events",
     ),
+    (
+        "lessons_given",
+        "which lessons a task's agents got; no events",
+    ),
     ("worktrees", "git working copies on disk; no events"),
     ("task_commits", "observed from git branches; no events"),
     (

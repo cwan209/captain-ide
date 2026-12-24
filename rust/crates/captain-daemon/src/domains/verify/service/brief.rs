@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{Verify, findings, person, proven, told};
+use super::{Verify, findings, lessons, person, proven, told};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
 use crate::domains::verify::uncommitted::sections;
@@ -106,7 +106,8 @@ impl Verify {
             // The task changed no file, so it needs no checks of the repository's.
             None => String::new(),
         };
-        Ok([brief, found, seen]
+        let given = lessons::section(&self.given(task)?);
+        Ok([brief, found, seen, given]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
