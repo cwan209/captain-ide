@@ -362,6 +362,8 @@ export const taskMethods = defineMethods('task', {
       id: IdRefSchema,
       deleteBranches: z.boolean().optional(),
       force: z.boolean().optional(),
+      /** Also the lessons the person kept from it; those not kept yet always go. Since 1.56. */
+      dropLessons: z.boolean().optional(),
     }),
     result: z.object({
       tasks: z.int().nonnegative(),
@@ -375,6 +377,8 @@ export const taskMethods = defineMethods('task', {
       /** The plain directory of a tree without a repository (§15.2), else null. Since 1.17.0. */
       dir: z.string().nullable().optional(),
       stillShips: StillShipsSchema.nullable().optional(),
+      /** Lessons the person kept from it, which stay unless `dropLessons`. Since 1.56. */
+      lessons: z.int().nonnegative().optional(),
     }),
     mutates: true,
     destructive: true,

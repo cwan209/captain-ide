@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { sleep, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -28,13 +28,9 @@ describe.skipIf(!realDaemonAvailable())('hooks at the end of a turn', { timeout:
     expect((await now()).intent).toBe('verify');
 
     await until('the task', async () => (await now()).intent === 'done', 60_000);
-    const files = execFileSync(
-      'git',
-      ['-C', w.repo, 'ls-tree', '--name-only', `captain/${task.id}`],
-      {
-        encoding: 'utf8',
-      },
-    );
+    const files = execFileSync('git', ['-C', w.repo, 'ls-tree', '--name-only', branchOf(task)], {
+      encoding: 'utf8',
+    });
     expect(files).toContain('fixed.txt');
     const { items } = await w.capJson<{ items: Ask[] }>`ask list`;
     expect(items.filter((a) => a.kind === 'stuck')).toEqual([]);

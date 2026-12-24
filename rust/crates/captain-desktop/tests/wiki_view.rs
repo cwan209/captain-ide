@@ -220,6 +220,36 @@ fn saving_an_edit_sends_the_version_it_started_from(cx: &mut TestAppContext) {
     assert_eq!(undo["expectVersion"], json!(SAVED));
 }
 
+/// The editor closed on them, under a "Saved" (exploratory test 12/23).
+#[gpui_kit::test]
+fn words_typed_while_the_save_is_under_way_stay_in_the_editor(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(false)));
+    });
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    // The answer is read only after this block.
+    app.window(cx, |w, cx| {
+        w.input("一", cx);
+        w.click("wiki-save", cx);
+        w.click("wiki-editor", cx);
+        w.input("二", cx);
+    });
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_some()));
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    let saved: Vec<String> = (app.calls(cx).iter())
+        .filter(|c| c.method == "wiki.edit")
+        .map(|c| c.params["body"].to_string())
+        .collect();
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    assert!(
+        !saved[0].contains('二') && saved[1].contains('二'),
+        "{saved:?}"
+    );
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
+}
+
 #[gpui_kit::test]
 fn cmd_enter_saves_and_enter_does_not(cx: &mut TestAppContext) {
     let app = open(cx, Some(W2));

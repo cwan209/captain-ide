@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -33,7 +33,7 @@ async function started(remotes: (w: World) => void) {
     task: Task;
   }>`task new Greeting --phase approved --brief hi --acceptance ok`;
   await w.capJson`run start ${task.id}`;
-  return { w, main, branch: `captain/${task.id}` };
+  return { w, main, branch: branchOf(task) };
 }
 
 describe.skipIf(!realDaemonAvailable())('a remote of another name', { timeout: 120_000 }, () => {

@@ -4,7 +4,7 @@
 import type { Ask, ResultOf, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -55,7 +55,7 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
 
     const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    const pr = { repo: 'acme/app', number: 7, headRef: `captain/${task.id}`, checks: 'PENDING' };
+    const pr = { repo: 'acme/app', number: 7, headRef: branchOf(task), checks: 'PENDING' };
     gh.set([pr]);
     await w.capJson`source poll gh-mine`;
     await until('the PR to attach', async () =>
@@ -110,7 +110,7 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
       {
         repo: 'acme/app',
         number: 8,
-        headRef: `captain/${task.id}`,
+        headRef: branchOf(task),
         checks: 'FAILURE',
         mergeable: 'CONFLICTING',
       },

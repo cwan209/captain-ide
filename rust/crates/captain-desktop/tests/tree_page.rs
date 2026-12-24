@@ -121,6 +121,26 @@ fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_draft_shows_all_its_layers_until_the_person_shuts_one(cx: &mut TestAppContext) {
+    let mut data = nested();
+    for n in &mut data.nodes {
+        (n.phase, n.display_state) = ("draft".into(), "draft".into());
+    }
+    let app = support::open_wide(cx, data.clone(), 1280.);
+    app.go(cx, at("t_root"));
+    settle(&app, cx);
+    assert!(place(&app, cx, "node-t_fix").right() < place(&app, cx, "node-t_a").left());
+    app.window(cx, |w, cx| w.click("shut-t_fix", cx));
+    settle(&app, cx);
+    // Its leader splits another one meanwhile: that opens, the shut one stays shut.
+    data.nodes
+        .push(node("t_log", Some("t_why"), "看日志", "draft"));
+    app.set_data(cx, data);
+    settle(&app, cx);
+    assert!(shows(&app, cx, "node-t_log") && !shows(&app, cx, "node-t_a"));
+}
+
+#[gpui_kit::test]
 fn a_click_shows_the_details_and_a_double_click_opens(cx: &mut TestAppContext) {
     let app = open(cx, 1280., "t_root");
     assert!(!shows(&app, cx, "tree-panel"), "nothing is chosen yet");

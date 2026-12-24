@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 
 use super::budget::{self, Resolved, VariantSpec};
 use super::runner::cost_of;
+use super::runner::pause::Pause;
+use super::runner::turn_end::Turn;
 use super::{Live, Phase, Trials, last_try_number, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
 use crate::domain::Call;
@@ -406,13 +408,18 @@ impl Trials {
             st.by_run.insert(run.id.clone(), key.clone());
             st.variants
                 .entry(key)
-                .and_modify(|l| l.phase = phase.clone())
+                .and_modify(|l| {
+                    l.phase = phase.clone();
+                    l.turn = Turn::default();
+                })
                 .or_insert(Live {
                     phase,
                     tool_calls: 0,
                     budget_hit: false,
                     asked: false,
                     error: None,
+                    turn: Turn::default(),
+                    pause: Pause::default(),
                 });
         }
         let p = VariantRunParams {

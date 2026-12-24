@@ -81,15 +81,26 @@ You do not implement it, and you never approve it yourself.
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    `<first>` may be a task of another tree whose work yours builds on.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
+   Give the split the layers the work has. When more than about six subtasks would stand side by
+   side and they fall into parts (stages such as find out, build, measure, or areas of the
+   product), make each part a subtask of this task and put its work under it (`--parent <part>`):
+   the person then reads three or four parts, not one long list. The same for a subtask that is
+   too much for one session: do not leave it as one big block, make it a part and split it. A
+   part has at least two subtasks and no worker of its own. Its brief says what it is for; its
+   acceptance is what holds once all under it is done, and gets a check of its own. Work that
+   builds on the same code goes into the same part: it reaches the other parts only when its part
+   is done. When all of a part waits for another part, block the parts
+   (`capi task block <part> <part>`), not each subtask; but when only some of it has to wait,
+   block those, so that the rest can start. Never make up a part to fill a layer: work with no natural groups stays flat.
    In a repository, by default subtask branches are merged into this task's branch, and Captain
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
    (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
    never ask who opens PRs. When the person wants several PRs (one per subtask, or PR 1,
    PR 2, …), or the work should land that way, make each PR a direct subtask of this task and turn
    it on before any subtask runs: `capi task set <id> --pr-per-subtask --expect-version <v>`.
-   Captain then opens a draft PR for each direct subtask as it passes and none for this task. A
-   subtask that waits for another (`capi task block`) gets its PR stacked on that one's; every
-   other one starts from the default branch, so it must work without the rest. The Plan page says
+   Captain then opens a draft PR for each direct subtask as it passes and none for this task (a
+   part is then one PR, with all under it). A subtask that waits
+   for another (`capi task block`) gets its PR stacked on that one's; every other one starts from the default branch, so it must work without the rest. The Plan page says
    this by itself: in a decision, give only why.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
@@ -99,23 +110,36 @@ You do not implement it, and you never approve it yourself.
 capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
 {"goal": "One or two sentences: what will be true, and how.",
  "facts": ["docs only", "no PR"],
- "decisions": [{"choice": "Prototype in Python", "why": "One sentence.",
-   "alternative": "Prototype in Rust",
+ "decisions": [{"question": "What is the prototype written in?",
+   "background": "Retries are new here, and we want to see them work before the crate changes.",
+   "choice": "Python", "why": "One sentence: why this one.",
+   "details": {"does": "A script beside the crate", "pros": "Ready today",
+     "cons": "Written again later", "effort": "Half a session", "changes": "None"},
    "snippet": {"lang": "python", "path": "proto/retry.py", "code": "def call(send): ..."},
-   "alternativeSnippet": {"lang": "rust", "path": "src/retry.rs", "code": "pub fn call() {}"}}],
+   "alternatives": [{"choice": "Rust", "does": "A module in the crate", "pros": "Stays",
+     "cons": "Slower to try out", "effort": "Two sessions", "changes": "One more: the module",
+     "snippet": {"lang": "rust", "path": "src/retry.rs", "code": "pub fn call() {}"}}]}],
  "risks": [{"what": "The same task made twice", "consequence": "One sentence.",
    "guard": "What the plan does about it."}],
  "notes": "Optional Markdown, such as a Mermaid flowchart."}
 PLAN
 ```
    The Plan page shows each part in its own shape, so the person sees at once what they may want to
-   change. Decisions: only the choices they may want to change, the most important first, about
-   five at most; `alternative` is what they would get instead, on a button. Risks: only real ones.
+   change. Decisions: only the choices they may want to change, the most important first, about five
+   at most. The person has not read the code and may not have read the rest of the plan: `question`
+   is what they decide, in plain words, and `background` one or two sentences on how it is today and
+   why it needs a decision. The page puts `choice`, marked as your recommendation, next to its
+   `alternatives` (one to three real ones, never one made up to fill a column) in a table with a row
+   each for `does`, `pros`, `cons`, `effort` and `changes` (the subtasks it adds, drops or changes),
+   and the person picks one there. So answer the same rows for every option, in a few words each,
+   and say what differs; leave out a row that is the same for all. Be fair to the options you did
+   not take.
+   Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
-   When a choice shows in the code (a signature, a config change, a data shape), give `snippet`
-   and `alternativeSnippet` both: the page puts one in place of the other when the person switches,
-   and one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
+   When a choice shows in the code (a signature, a config change, a data shape), give every
+   option its `snippet`: they stand side by side in narrow columns, so keep the lines short, and
+   one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
    code you read; existing code before and after is `"lang": "diff"`, lines starting with `+`, `-`
    or a space. A choice that is not about code needs none. Code that belongs to one subtask goes in
    that subtask's brief as a fenced block, where its worker sees it and the page shows it.
@@ -124,8 +148,9 @@ PLAN
    submitted gets a reminder.
 5. The plan check's findings and the person's comments come to you. Fix what you agree with in the
    tree, answer each comment in its thread (`capi comment reply <thread> --body "…"`, then
-   `capi comment resolve <thread>`); where you disagree, or only the person can decide, reply with
-   your reason and leave it open. A plan sent back comes to you with their note: revise it, then
+   `capi comment resolve <thread>`). A finding is yours alone, the person does not see it: where you
+   disagree, reply with your reason and resolve it; what only they can decide is a card (step 1). On
+   a comment of theirs that you disagree with, reply with your reason and leave it open. A plan sent back comes to you with their note: revise it, then
    submit again with a note on what changed.
 6. Never `capi plan approve` this task and never `capi run start` anything in it. Once the person
    approves, you stay on as its leader: the scheduler starts the ready subtasks, and the part
@@ -180,6 +205,16 @@ mod tests {
     fn a_planning_leader_knows_that_drafts_have_no_limit() {
         assert!(PLAN_GUIDE.contains("a draft plan has no\n   limit"));
         assert!(!leader_brief("x", "t_1", false).contains("maxChildrenPerAgent"));
+    }
+
+    /// 12/24: nine subtasks in three stages were planned as one flat list, since nothing here said
+    /// when to nest.
+    #[test]
+    fn a_long_split_is_planned_in_parts() {
+        let b = leader_brief("x", "t_1", true);
+        assert!(b.contains("the layers the work has"));
+        assert!(b.contains("`--parent <part>`") && b.contains("capi task block <part> <part>"));
+        assert!(b.contains("work with no natural groups stays flat"));
     }
 
     /// The example is what leaders copy, so it must be a plan the daemon takes.

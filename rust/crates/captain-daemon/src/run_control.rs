@@ -174,6 +174,11 @@ pub trait RunControl: Send + Sync {
         false
     }
 
+    /// Whether the run was stopped by an error that passes and will be told to go on. Default: no.
+    fn goes_on_later(&self, _run_id: &str) -> bool {
+        false
+    }
+
     /// Whether the run was told to stop and has not ended yet. Not under the store lock. Default:
     /// never.
     fn is_stopping(&self, _run_id: &str) -> bool {
