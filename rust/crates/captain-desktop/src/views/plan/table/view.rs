@@ -5,6 +5,7 @@
 
 use std::cell::{Cell as Shared, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::Sizable as _;
@@ -88,6 +89,8 @@ pub enum TableEvent {
     Notice(String, bool),
     /// The person wants to comment on this task.
     Comment(String),
+    /// The person selected these bytes of a task's brief, here.
+    Words(String, Range<usize>, Option<Point<Pixels>>),
     /// The person clicked the count of a task's open comments, here.
     Talk(String, Point<Pixels>),
     /// The person wants the form with this task's brief, done-when lines, model and effort.

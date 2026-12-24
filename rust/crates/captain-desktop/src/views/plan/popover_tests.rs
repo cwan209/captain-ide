@@ -433,3 +433,52 @@ fn a_comment_being_written_follows_its_words(cx: &mut TestAppContext) {
     assert!(calls(cx, &store, "comment.add").is_empty());
     assert_eq!(words(cx), (String::new(), kept));
 }
+
+/// Real Claude, 12/25: the page says selecting words is how to comment, but in what a task's agent is
+/// told no box opened, and the words typed next were lost.
+#[gpui_kit::test]
+fn words_of_what_an_agent_is_told_can_be_commented(cx: &mut TestAppContext) {
+    const TOLD: &str = "接口改成先查缓存。";
+    let (h, page, store) = open(cx);
+    let mut d = plan();
+    d.nodes[1].brief = format!("\n{TOLD}");
+    let doc = d.doc.as_mut().unwrap();
+    doc.sections.push(super::data::Section {
+        task_id: "t_0002".into(),
+        field: Field::Brief,
+        line: doc.markdown.matches('\n').count() + 1,
+        col: 0,
+    });
+    doc.markdown.push_str(&format!("\n\n{TOLD}\n"));
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let mut act = |f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        cx.update_window(h.into(), |_, w, cx| {
+            w.render_frame(cx);
+            f(w, cx);
+            w.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    act(&|w, cx| w.click("table-says-t_0002", cx));
+    act(&|w, cx| {
+        let told = w.find("table-told-t_0002").bounds();
+        let from = point(told.left() + px(1.), told.center().y);
+        let to = point(told.right() - px(1.), told.center().y);
+        w.pointer_down(from, MouseButton::Left, cx);
+        w.pointer_move(to, Some(MouseButton::Left), cx);
+        w.pointer_up(to, MouseButton::Left, cx);
+    });
+    act(&|w, cx| {
+        assert!(w.find("plan-pop").visible());
+        w.input("缓存多久？", cx);
+        w.press("enter", cx);
+    });
+    let add = calls(cx, &store, "comment.add");
+    assert_eq!(add.len(), 1, "{add:?}");
+    assert_eq!(add[0].params["quote"], TOLD);
+    assert_eq!(add[0].params["body"], "缓存多久？");
+    assert_eq!(add[0].params["taskId"], "t_0002");
+    assert_eq!(add[0].params["field"], "brief");
+}
