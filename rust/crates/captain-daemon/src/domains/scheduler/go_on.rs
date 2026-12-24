@@ -46,7 +46,7 @@ pub(super) fn answered(batch: &Committed) -> Vec<String> {
         .collect()
 }
 
-fn says_go_on(ask: &Ask) -> bool {
+pub(in crate::domains) fn says_go_on(ask: &Ask) -> bool {
     is_ours(ask) && ask.answer.as_deref().map(str::trim) == Some(GO_ON)
 }
 
