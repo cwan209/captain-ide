@@ -15,6 +15,8 @@ export const askMethods = defineMethods('ask', {
       routeTo: RouteToSchema.optional(),
       /** 1.29.0: two to four short answers the person can pick with one click. */
       options: z.array(z.string().trim().min(1).max(80)).min(2).max(4).optional(),
+      /** 1.71.0: the option you go on with without waiting; word for word one of `options`. */
+      goesOnWith: z.string().trim().min(1).max(80).optional(),
     }),
     result: z.object({ ask: AskSchema }),
     mutates: true,
@@ -32,6 +34,7 @@ export const askMethods = defineMethods('ask', {
       examples: [
         'capi ask create "Postgres or SQLite for the cache?" --route-to user',
         'capi ask create "Which database for the cache?" --options Postgres --options SQLite',
+        'capi ask create "Keep the 550 lines in one PR?" --options "One PR" --options "Two PRs" --goes-on-with "One PR"',
       ],
     },
   }),

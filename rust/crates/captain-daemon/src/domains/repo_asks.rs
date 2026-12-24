@@ -97,6 +97,7 @@ mod tests {
         };
         let body = body(&caller, "t_1", "x", Path::new("/tmp/a b"), Path::new("/ws"));
         let mut ask = Ask {
+            goes_on_with: None,
             reason: None,
             options: Vec::new(),
             id: "a_1".into(),

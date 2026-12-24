@@ -487,6 +487,7 @@ impl ShipTrees {
         reason: AskReason,
     ) -> Result<(), CaptainError> {
         let p = CreateAskParams {
+            goes_on_with: None,
             reason: Some(reason),
             options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),

@@ -149,6 +149,7 @@ impl ShipTrees {
         let remote = self.worktrees.remote_name(repo_p).await;
         let asks = Asks::new(Arc::clone(&self.rt), Arc::clone(&self.store));
         let p = CreateAskParams {
+            goes_on_with: None,
             reason: None,
             options: Vec::new(),
             kind: Some(AskKind::Stuck),

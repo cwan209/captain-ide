@@ -114,7 +114,11 @@ impl FinishedTasks {
             .map(|n| n.task.id)
             .collect())
         })?;
+        let done = |c: &captain_core::Core, id: &str| {
+            c.task_row(id).is_ok_and(|t| t.intent == TaskIntent::Done)
+        };
         for id in ids {
+            let done = self.store.query(|c| Ok(done(c, &id)))?;
             let open = self.store.query(|c| {
                 c.ask_all(&AskListParams {
                     task_id: Some(id.clone()),
@@ -123,7 +127,13 @@ impl FinishedTasks {
                 })
             })?;
             let own = id == task_id;
-            for ask in open.into_iter().filter(|a| closes_with_task(a, own)) {
+            for ask in open
+                .into_iter()
+                .filter(|a| closes_with_task(a, own))
+                // Asked beside the work: the answer can still change what was made (Luke's goal,
+                // 12/24: less switching back and forth).
+                .filter(|a| !(done && a.goes_on_with.is_some()))
+            {
                 let p = DismissParams {
                     id: ask.id.clone(),
                     reason: Some("its task is finished".into()),

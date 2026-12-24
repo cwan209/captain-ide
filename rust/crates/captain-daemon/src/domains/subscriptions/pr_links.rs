@@ -326,6 +326,7 @@ impl PrLinks {
             }
         } else {
             let p = CreateAskParams {
+                goes_on_with: None,
                 reason: None,
                 options: Vec::new(),
                 body: format!("PR {key} of task {}{CLOSED}\n{url}", short_id(&task.id)),

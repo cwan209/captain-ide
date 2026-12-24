@@ -366,6 +366,9 @@ pub struct Ask {
     /// Answers the asker suggests (1.29.0); left off the wire when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// The option the asker goes on with instead of waiting (1.71.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on_with: Option<String>,
     /// Why the daemon raised it, an [`AskReason`](captain_protocol::AskReason) code (1.50.0). Kept
     /// as text: a newer daemon may have written one this build does not know.
     #[serde(default, skip_serializing_if = "Option::is_none")]
