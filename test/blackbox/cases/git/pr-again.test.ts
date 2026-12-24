@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -36,7 +36,7 @@ async function shipped(): Promise<{ w: World; task: Task; branch: string }> {
   await until('the first PR', async () =>
     (await notes(w, task.id)).some((t) => t.includes('opened by Captain, draft')),
   );
-  return { w, task, branch: `captain/${task.id}` };
+  return { w, task, branch: branchOf(task) };
 }
 
 /** Somebody else's clone of what is on GitHub. */
@@ -74,7 +74,7 @@ test.skipIf(!realDaemonAvailable())(
     const { task: next } = await w.capJson<{
       task: Task;
     }>`task new Farewell --phase approved --brief hi --acceptance ok`;
-    execFileSync('git', ['-C', w.repo, 'branch', `captain/${next.id}`, branch]);
+    execFileSync('git', ['-C', w.repo, 'branch', branchOf(next), branch]);
     await w.capJson`run start ${next.id}`;
     await until('its PR', () => Promise.resolve(creates(w).length === 2));
     const pr = creates(w)[1] ?? [];

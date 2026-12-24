@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { basename, dirname, relative } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -48,7 +48,7 @@ async function doneByHand(): Promise<{ w: World; task: Task; branch: string }> {
     task: Task;
   }>`task new Greeting --phase approved --brief hi --acceptance ok`;
   await w.capJson<{ run: Run }>`run start ${task.id}`;
-  const branch = `captain/${task.id}`;
+  const branch = branchOf(task);
   // It commits, then hands over; nothing checks it.
   await until('the worker to hand over', async () =>
     Promise.resolve(
