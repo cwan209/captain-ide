@@ -32,6 +32,7 @@ mod made;
 mod outage;
 mod part_pr;
 mod policy;
+mod pr;
 mod raw;
 mod recall;
 mod recheck_news;
@@ -42,6 +43,7 @@ mod unanswered;
 mod upkeep;
 
 pub use policy::{captain_policy, drafts_dir};
+pub use pr::PrOrder;
 
 use policy::{drafts_pointer, with_drafts};
 
@@ -191,6 +193,8 @@ pub struct Captain {
     subs: Mutex<Vec<Subscription>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     done_news: done_news::Waiting,
+    /// One order on a PR at a time, so none is carried out twice.
+    pr_orders: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Captain {
@@ -255,6 +259,7 @@ impl Captain {
             subs: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
+            pr_orders: tokio::sync::Mutex::new(()),
         })
     }
 

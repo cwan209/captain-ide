@@ -80,6 +80,36 @@ export const captainMethods = defineMethods('captain', {
     },
   }),
 
+  /** 1.60. */
+  pr: method({
+    summary:
+      'Captain only: do the one thing the person asked for on a PR (approve, merge, close, comment, label), without a task. Refused unless their own recent message, or their answer to a card naming the PR, plainly says so. The chat shows a line about it.',
+    params: z.object({
+      action: z.enum(['approve', 'merge', 'close', 'comment', 'label']),
+      url: z.url({ protocol: /^https$/ }).max(500),
+      /** Copied from the person's message or answer: which of them this rests on. */
+      words: z.string().min(1).max(2000),
+      /** The comment or the label, word for word as the person gave it. */
+      text: z.string().min(1).max(20_000).optional(),
+    }),
+    result: z.object({
+      url: z.string(),
+      action: z.string(),
+      /** The line the person sees in the chat. */
+      said: z.string(),
+      /** The message or card it rests on. */
+      source: z.string(),
+    }),
+    mutates: true,
+    perm: { captain: 'own_run' },
+    cli: {
+      positional: ['action', 'url'],
+      examples: [
+        `capi captain pr approve https://github.com/acme/app/pull/12 --words "12 looks good, approve it"`,
+      ],
+    },
+  }),
+
   history: method({
     summary: 'Dock messages, oldest first. Pages go backwards: the cursor gives older messages.',
     params: PageParamsSchema,

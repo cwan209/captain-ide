@@ -10,6 +10,7 @@
 1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
+1.60.0（12/24）：加 `captain.pr`（人在聊天里明确要求的一件 PR 小事：approve、merge、close、留言、加标签，Captain 直接做，不建任务）。只有 Captain 能调用；`words` 是人说的原话，daemon 自己核对那句话是人最近说的（或人在点名这个 PR 的卡片上的回答），说的就是这个动作和这个 PR，否则拒绝。每句话只算一次，做了什么在聊天里有一行。
 1.56.0（12/24）：加 `lesson.list`、`lesson.keep`、`lesson.drop`（做完的任务里得出的经验，只有人能留下或丢掉，留下的才给同仓库后来的任务），实体 `lesson` 和它的三个事件；`task.delete` 加可选 `dropLessons`，结果加可选 `lessons`（留下的经验有几条）。
 1.54.0（12/24）：`plan.setParts` 的 `parts` 加可选 `background`（现在怎样、为什么要改）；decision 加可选 `question`（要决定什么）、`background`（没看过别的内容的人要知道什么才能选）、`details` 和 `alternatives`（最多 3 个别的选项）。每个选项回答同样的几件事：`does`、`pros`、`cons`、`effort`、`changes`，页面才能并排比较。`alternatives` 和旧的 `alternative` 二选一。
 1.53.0（12/23）：`browser.click` 加可选 `dialog`（`accept`：这一次点击弹出的确认框答「确定」，不写就是「取消」），结果加可选 `dialog`（弹了什么、怎么答的）。加 `browser.upload`（给网页选文件）。agent 只能在本机网页上用这两样，只能传自己任务文件夹里的文件。权限同 `browser.click`。

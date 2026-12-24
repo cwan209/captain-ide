@@ -1,0 +1,106 @@
+use super::*;
+
+const PR: &str = "https://github.com/acme/site/pull/41";
+const NOW: i64 = 1_800_000_000_000;
+
+fn row(
+    id: &str,
+    min_ago: i64,
+    origin: Origin,
+    kind: CaptainMessageKind,
+    body: &str,
+) -> CaptainMessage {
+    CaptainMessage {
+        id: id.into(),
+        run_id: "r_1".into(),
+        turn_id: "t".into(),
+        origin,
+        kind,
+        body: body.into(),
+        ok: None,
+        created_at: crate::clock::iso_from_ms(NOW - min_ago * 60_000),
+    }
+}
+
+fn said(id: &str, min_ago: i64, body: &str) -> CaptainMessage {
+    row(
+        id,
+        min_ago,
+        Origin::User,
+        CaptainMessageKind::UserText,
+        body,
+    )
+}
+
+fn event(min_ago: i64, body: &str) -> CaptainMessage {
+    row(
+        "m_e",
+        min_ago,
+        Origin::System,
+        CaptainMessageKind::Event,
+        body,
+    )
+}
+
+fn found(items: &[CaptainMessage], words: &str) -> Result<String, String> {
+    let p = PrOrder {
+        url: PR.into(),
+        action: Action::Approve,
+        words: words.into(),
+        text: None,
+    };
+    order(items, &[], &p, NOW)
+}
+
+#[test]
+fn it_rests_on_what_the_person_wrote_lately() {
+    let ask = format!("PR 41 is fine,\napprove it: {PR}");
+    assert_eq!(
+        found(&[said("m_1", 5, &ask)], "PR 41 is fine, approve it"),
+        Ok("m_1".into())
+    );
+    // Words they never wrote, an old order, and a prompt that is not theirs.
+    assert!(found(&[said("m_1", 5, &ask)], "please approve it").is_err());
+    assert!(found(&[said("m_1", 5, &ask)], "").is_err());
+    assert!(found(&[said("m_1", 121, &ask)], "approve it").is_err());
+    for origin in [Origin::System, Origin::Agent] {
+        let other = row("m_1", 5, origin, CaptainMessageKind::UserText, &ask);
+        assert!(found(&[other], "approve it").is_err());
+    }
+}
+
+#[test]
+fn one_order_is_carried_out_once_and_can_be_taken_back() {
+    let first = said("m_1", 5, &format!("approve {PR}"));
+    let done = event(4, &format!("{DONE}approve {PR} m_1"));
+    assert!(found(&[first.clone(), done.clone()], "approve").is_err());
+    let again = said("m_2", 1, &format!("approve {PR} again"));
+    assert_eq!(
+        found(&[first.clone(), done, again], "approve"),
+        Ok("m_2".into())
+    );
+    assert!(found(&[first.clone(), said("m_2", 1, "wait")], "approve").is_err());
+    assert!(
+        found(
+            &[first.clone(), event(1, "recalled m_1 stopped")],
+            "approve"
+        )
+        .is_err()
+    );
+    assert!(found(&[first, said("m_2", 1, "thanks")], "approve").is_ok());
+}
+
+#[test]
+fn the_line_is_a_link_in_their_language() {
+    let en = line(
+        Action::Approve,
+        false,
+        "Fix [x](http://e) now",
+        PR,
+        "",
+        "approve it",
+    );
+    assert_eq!(en, format!("Approved [#41 Fix x (http://e) now]({PR})"));
+    let zh = line(Action::Merge, true, "Spacing", PR, "", "把它合并了");
+    assert_eq!(zh, format!("已合并 [#41 Spacing]({PR})"));
+}

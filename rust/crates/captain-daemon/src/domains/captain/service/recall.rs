@@ -20,19 +20,23 @@ fn conflict(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Conflict, msg)
 }
 
+/// Whether the person took message `id` back.
+pub(super) fn is_recalled(items: &[CaptainMessage], id: &str) -> bool {
+    items.iter().any(|m| {
+        m.kind == CaptainMessageKind::Event
+            && m.body
+                .strip_prefix(RECALLED)
+                .and_then(|r| r.split(' ').next())
+                == Some(id)
+    })
+}
+
 /// The person's newest message that was not taken back yet.
 fn newest(items: &[CaptainMessage]) -> Option<&CaptainMessage> {
-    let gone = |id: &str| {
-        items.iter().any(|m| {
-            m.kind == CaptainMessageKind::Event
-                && m.body
-                    .strip_prefix(RECALLED)
-                    .and_then(|r| r.split(' ').next())
-                    == Some(id)
-        })
-    };
     items.iter().rev().find(|m| {
-        m.origin == Origin::User && m.kind == CaptainMessageKind::UserText && !gone(&m.id)
+        m.origin == Origin::User
+            && m.kind == CaptainMessageKind::UserText
+            && !is_recalled(items, &m.id)
     })
 }
 

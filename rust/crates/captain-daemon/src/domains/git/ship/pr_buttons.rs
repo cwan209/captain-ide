@@ -37,7 +37,7 @@ pub enum How {
 impl How {
     /// From `gh repo view`'s `viewerDefaultMergeMethod`: what GitHub's own button offers first, so
     /// one the repository allows.
-    fn of(answer: &str) -> Option<Self> {
+    pub(crate) fn of(answer: &str) -> Option<Self> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Repo {
@@ -52,7 +52,7 @@ impl How {
         }
     }
 
-    const fn flag(self) -> &'static str {
+    pub(crate) const fn flag(self) -> &'static str {
         match self {
             Self::Merge => "--merge",
             Self::Squash => "--squash",
@@ -73,12 +73,12 @@ pub struct Readied {
 }
 
 /// `o/r` of `https://github.com/o/r/pull/7`, with the host in front where it is another one.
-fn repo_of(url: &str) -> Option<&str> {
+pub(crate) fn repo_of(url: &str) -> Option<&str> {
     let (repo, _) = url.strip_prefix("https://")?.split_once("/pull/")?;
     Some(repo.strip_prefix("github.com/").unwrap_or(repo))
 }
 
-fn failed(out: &Output) -> CaptainError {
+pub(crate) fn failed(out: &Output) -> CaptainError {
     let why = out.stderr.trim();
     if out.timed_out || is_offline(why) {
         return CaptainError::new(
