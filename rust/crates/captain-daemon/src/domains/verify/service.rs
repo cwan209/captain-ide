@@ -283,6 +283,7 @@ impl Verify {
         after_turn_of.load();
         let proven = Proven::new(Arc::clone(&rt), Arc::clone(&worktrees));
         Arc::new(Self {
+            checks: Checks::new(&rt.config.home),
             rt,
             store,
             worktrees,
@@ -295,7 +296,6 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
-            checks: Checks::default(),
             proven,
             after_turn_of,
             acting: tokio::sync::RwLock::default(),

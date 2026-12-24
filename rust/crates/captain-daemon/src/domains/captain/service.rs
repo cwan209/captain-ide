@@ -35,6 +35,7 @@ mod outage;
 mod part_pr;
 mod policy;
 mod pr;
+mod pr_begun;
 mod pr_read;
 mod raw;
 mod recall;
@@ -203,7 +204,7 @@ pub struct Captain {
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     done_news: done_news::Waiting,
     /// One order on a PR at a time, so none is carried out twice.
-    pr_orders: tokio::sync::Mutex<()>,
+    pr_orders: tokio::sync::Mutex<pr_begun::Begun>,
 }
 
 impl std::fmt::Debug for Captain {
@@ -238,6 +239,7 @@ impl Captain {
         runs: Arc<Runs>,
         opts: CaptainOptions,
     ) -> Arc<Self> {
+        let pr_orders = tokio::sync::Mutex::new(pr_begun::Begun::new(&opts.home));
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -272,7 +274,7 @@ impl Captain {
             subs: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
-            pr_orders: tokio::sync::Mutex::new(()),
+            pr_orders,
         })
     }
 

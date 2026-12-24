@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
+import { CommentSchema, StateSchema, type FakePrSchema } from './state.ts';
 
 const canPush = (c: z.infer<typeof CommentSchema>) =>
   c.canPush ?? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association);
@@ -236,7 +236,12 @@ function pr(
       files: [],
       comments: seen.comments
         .filter((c) => c.review === undefined)
-        .map((c) => ({ author: { login: c.author }, body: c.body, createdAt: c.at ?? null })),
+        .map((c) => ({
+          author: { login: c.author },
+          body: c.body,
+          createdAt: c.at ?? null,
+          viewerDidAuthor: c.author === state.viewer,
+        })),
       // Without the comments on the code, as the real one.
       reviews: seen.comments
         .filter((c) => c.review !== undefined)
@@ -287,9 +292,12 @@ function pr(
   return 1;
 }
 
-/** What changes a PR, refusing what GitHub refuses; a review, comment or label is only in the calls. */
+/** What changes a PR, refusing what GitHub refuses; a review or label is only in the calls. */
 function change(args: readonly string[], stateFile: string, url: (n: number) => string): number {
-  const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: Record<string, unknown>[] };
+  const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as {
+    viewer: string;
+    prs: Record<string, unknown>[];
+  };
   const pr = raw.prs.find((p) => url(Number(p['number'])) === args[2]);
   const fail = (why: string) => {
     process.stderr.write(`${why}\n`);
@@ -298,7 +306,12 @@ function change(args: readonly string[], stateFile: string, url: (n: number) => 
   if (pr === undefined) return fail('no pull requests found');
   if (args[1] === 'ready') pr['draft'] = false;
   else if (args[1] === 'close') pr['state'] = 'CLOSED';
-  else if (args[1] === 'merge') {
+  else if (args[1] === 'comment') {
+    const all = CommentSchema.array().parse(pr['comments'] ?? []);
+    const id = Math.max(0, ...all.map((c) => c.id)) + 1;
+    const body = args.find((a) => a.startsWith('--body='))?.slice('--body='.length) ?? '';
+    pr['comments'] = [...all, { id, author: raw.viewer, body, at: new Date().toISOString() }];
+  } else if (args[1] === 'merge') {
     const seen = flag(args, '--match-head-commit');
     if (pr['draft'] === true) return fail('GraphQL: Pull Request is still a draft');
     if (pr['mergeable'] === 'CONFLICTING') return fail('Pull request is not mergeable');
