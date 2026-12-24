@@ -160,7 +160,30 @@ pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
     )
 }
 
+/// The person's newest message that says `text` and has no answer of its own.
+pub(super) fn open_row<'a>(items: &'a [CaptainMessage], text: &str) -> Option<&'a CaptainMessage> {
+    use CaptainMessageKind::{AssistantText, UserText};
+    let taken_back = recalled(items);
+    items.iter().rfind(|m| {
+        m.kind == UserText
+            && m.origin == Origin::User
+            && same_message(text, &m.body)
+            && !taken_back.contains(m.id.as_str())
+            && !items
+                .iter()
+                .any(|a| a.kind == AssistantText && a.turn_id == m.turn_id)
+    })
+}
+
 impl Captain {
+    /// Puts the person's `text`, which `run_id` never had as a prompt, into the chat: the app sends
+    /// with `run.send`, which leaves that to the prompt's hook. The id of its turn.
+    pub(super) fn record_unheard(&self, run_id: &str, text: &str) -> String {
+        let row = super::ChatRow::persons(text);
+        self.record_logged(run_id, &row);
+        row.turn_id
+    }
+
     /// The message for a Captain resumed by a new daemon, or `None` when it had answered everything.
     pub(super) fn cut_off_by_restart(&self, last: &Run) -> Result<Option<String>, CaptainError> {
         Ok(self.unanswered(last)?.map(|cut| told(CUT_OFF, &cut)))
@@ -192,10 +215,19 @@ impl Captain {
         // A message out of Claude's queue is worked on while the run still reads idle.
         let busy =
             state.is_some_and(|s| s != "idle") || last.agent_status == Some(AgentStatus::Working);
-        let page = self.history(&CaptainHistoryParams {
+        let recent = CaptainHistoryParams {
             cursor: None,
             limit: Some(500),
-        })?;
+        };
+        let mut page = self.history(&recent)?;
+        let mut unheard = self.runs.never_taken(&last.id);
+        unheard.retain(|text| open_row(&page.items, text).is_none());
+        if !unheard.is_empty() {
+            for text in &unheard {
+                self.record_unheard(&last.id, text);
+            }
+            page = self.history(&recent)?;
+        }
         let cut: Vec<_> = unanswered(&page.items, busy, &self.runs.maybe_unread(&last.id))
             .into_iter()
             .cloned()
@@ -235,6 +267,17 @@ mod tests {
 
     const ME: Origin = Origin::User;
     const SYS: Origin = Origin::System;
+
+    #[test]
+    fn words_said_before_are_open_only_without_an_answer() {
+        let rows = history(&[
+            ("1", ME, UserText, "yes"),
+            ("1", ME, AssistantText, "done"),
+            ("2", ME, UserText, "and the docs"),
+        ]);
+        assert!(open_row(&rows, "yes").is_none());
+        assert_eq!(open_row(&rows, "and the docs").unwrap().turn_id, "2");
+    }
 
     #[test]
     fn an_answered_history_leaves_nothing() {
