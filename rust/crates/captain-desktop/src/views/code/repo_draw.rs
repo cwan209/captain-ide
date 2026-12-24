@@ -68,7 +68,7 @@ impl RepoView {
                     .min_w_0()
                     .truncate()
                     .when(dir.is_none(), Styled::flex_1)
-                    .when(is_dir, |d| d.text_ellipsis_start())
+                    .when(is_dir, Styled::text_ellipsis_start)
                     .font_family(crate::ui::mono(cx))
                     .text_color(Tone::Text.hsla(cx))
                     .when(status.is_some() || holds, |d| {
@@ -178,7 +178,7 @@ impl RepoView {
                     });
                 })
         };
-        let gone = self.gone.then(|| {
+        let gone = (self.gone.as_ref() == Some(&f.path)).then(|| {
             SharedString::from(t!(
                 "这个文件已经不在了，下面是它之前的内容",
                 "This file is gone: below is what it said before"

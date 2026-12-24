@@ -74,8 +74,8 @@ pub struct RepoView {
     filter: Option<(Entity<InputState>, Subscription)>,
     typed: String,
     selected: Option<String>,
-    /// The open file is no longer among the listed ones.
-    gone: bool,
+    /// The open file, once it is no longer among the listed ones.
+    gone: Option<String>,
     shown: Shown,
     scroll: UniformListScrollHandle,
 }
@@ -103,7 +103,7 @@ impl RepoView {
             filter: None,
             typed: String::new(),
             selected: None,
-            gone: false,
+            gone: None,
             shown: Shown::Nothing,
             scroll: UniformListScrollHandle::new(),
         };
@@ -166,8 +166,8 @@ impl RepoView {
                         this.files = t.files;
                         this.lay_out();
                     }
-                    let there = |path: &String| this.files.contains(path);
-                    this.gone = !this.cut && !this.selected.as_ref().is_none_or(there);
+                    let selected = this.selected.clone();
+                    this.gone = selected.filter(|p| !this.cut && !this.files.contains(p));
                     if !std::mem::replace(&mut this.listed, true) {
                         this.find_row();
                     }
@@ -222,7 +222,6 @@ impl RepoView {
     fn pick(&mut self, path: String, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&path) {
             self.selected = Some(path.clone());
-            self.gone = false;
             self.shown = Shown::Loading;
         }
         self.read(path, cx);
