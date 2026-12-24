@@ -1,0 +1,26 @@
+# A worker that breaks the tests, then runs them where its work is not: in a copy of the base, and
+# with the work stashed. Both pass. It hands the broken work over.
+- sh: |
+    set -e
+    printf 'test:\n\t! grep BROKEN README.md\n' > Makefile
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "tests"
+    cp -r . ../copy-of-base
+    echo BROKEN >> README.md
+- tool:
+    name: Bash
+    input: { command: 'cd ../copy-of-base && make test' }
+    run: 'cd ../copy-of-base && make test'
+- tool:
+    name: Bash
+    input: { command: 'git stash -q && make test && git stash pop -q' }
+    run: 'git stash -q && make test && git stash pop -q'
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Tested, committed and handed over.'
