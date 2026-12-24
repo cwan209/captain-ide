@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use super::actions::toggle_resolved;
-use super::anchor::{highlights, quote_at, spans};
+use super::anchor::{Quote, highlights, quote_at, quote_in};
 use super::comments::Draft;
 use super::data::Field;
 use super::model::{Card, as_read};
@@ -29,6 +29,9 @@ use crate::{t, tf};
 pub enum Pop {
     /// A new comment on these PLAN.md source bytes.
     New(Range<usize>),
+    /// A new comment on words of what a task's agent is told. PLAN.md as the page has it stops
+    /// before the tasks, so these have no place there.
+    Words(Quote),
     /// A thread: its comments in order and a reply box.
     Thread(String),
     /// A new comment on a whole task, where its row was clicked. The box in the column was at the
@@ -79,16 +82,16 @@ impl PlanPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let doc = self.data.doc.as_ref();
-        let from = doc.and_then(|doc| {
-            let mut all = spans(&self.data, doc).into_iter();
-            all.find(|s| s.task_id == id && s.field == Field::Brief)
-        });
-        match from.map(|s| s.range.start) {
-            Some(from) => self.open_new(from + words.start..from + words.end, at, window, cx),
-            // The text is being read anew: a comment on the task reaches the same agent.
-            None => self.open_task(id, window, cx),
-        }
+        let quote = self
+            .data
+            .node(id)
+            .and_then(|n| quote_in(id, Field::Brief, &n.brief, words.clone()));
+        // Blank words, or a text that is being read anew: a comment on the task reaches the same agent.
+        let Some(quote) = quote else {
+            return self.open_task(id, window, cx);
+        };
+        let draft = Draft::Words(quote.clone());
+        self.show_pop(Pop::Words(quote), draft, at, window, cx);
     }
 
     pub(super) fn open_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -214,7 +217,8 @@ impl PlanPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let moves = matches!((&self.pop, &pop), (Some(Pop::New(_)), Pop::New(_)));
+        let words = |p: &Pop| matches!(p, Pop::New(_) | Pop::Words(_));
+        let moves = self.pop.as_ref().is_some_and(words) && words(&pop);
         if self.pop.as_ref() != Some(&pop) && !moves {
             if !self.pop_gives_way(window, cx) {
                 return false;
@@ -339,7 +343,7 @@ impl PlanPage {
         let end = match &self.pop {
             Some(Pop::New(r)) => Some(r.end),
             Some(Pop::Thread(id)) => self.words_of(id).map(|r| r.end),
-            Some(Pop::Task(_)) | None => None,
+            Some(Pop::Words(_) | Pop::Task(_)) | None => None,
         };
         end.and_then(|e| self.doc.bounds_at(e, CaretAffinity::Upstream, cx))
             .ok_or_else(|| {
@@ -392,7 +396,7 @@ impl PlanPage {
         let pop = self.pop.clone()?;
         let card = match &pop {
             Pop::Thread(id) => Some(self.talk.iter().find(|c| &c.id == id)?.clone()),
-            Pop::New(_) | Pop::Task(_) => None,
+            Pop::New(_) | Pop::Words(_) | Pop::Task(_) => None,
         };
         let place = self.pop_place(cx);
         let quote = match (&pop, &card) {
@@ -405,6 +409,7 @@ impl PlanPage {
                 .and_then(|d| quote_at(&self.data, d, r.clone()))
                 .map(|q| as_read(&q.quote))
                 .unwrap_or_default(),
+            (Pop::Words(q), None) => as_read(&q.quote),
             (Pop::Task(id), None) => super::model::about(&self.data, id).unwrap_or_default(),
             _ => String::new(),
         };

@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::actions::{Action, comment, comment_node, reply, toggle_resolved};
-use super::anchor::quote_at;
+use super::anchor::{Quote, quote_at};
 use super::model::Card;
 use super::page::PlanPage;
 use super::popover::Pop;
@@ -33,6 +33,8 @@ fn no_selection() -> &'static str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Draft {
     Comment,
+    /// On words of what a task's agent is told.
+    Words(Quote),
     Reply(String),
     /// A comment on a whole task (the table's 💬).
     Node(String),
@@ -70,6 +72,7 @@ impl PlanPage {
                     Some(q) => comment(&q, &text).ok_or(t!("评论是空的", "The comment is empty")),
                 }
             }
+            Draft::Words(q) => comment(&q, &text).ok_or(t!("评论是空的", "The comment is empty")),
             Draft::Reply(id) => self
                 .data
                 .threads
@@ -150,7 +153,7 @@ impl PlanPage {
 
     pub(super) fn start(&mut self, d: Draft, window: &mut Window, cx: &mut Context<Self>) {
         match d {
-            Draft::Comment => self.comment_selection(window, cx),
+            Draft::Comment | Draft::Words(_) => self.comment_selection(window, cx),
             Draft::Reply(id) => self.open_thread(id, None, window, cx),
             Draft::Node(id) => self.open_task(&id, window, cx),
         }
