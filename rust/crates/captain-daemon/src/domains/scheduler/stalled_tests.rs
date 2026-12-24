@@ -221,15 +221,22 @@ async fn a_tree_whose_subtasks_are_finished_must_go_on() {
         "taskId": root, "stage": "verifier", "result": "fail", "passed": 0, "total": 1, "summary": "does not\nbuild"
     }))
     .unwrap();
-    c.h.rt.clock.advance(1000);
-    c.h.store
-        .command_as("system", |x, ctx| x.verdict_record(ctx, &p))
-        .unwrap();
+    let fails = || {
+        c.h.rt.clock.advance(1000);
+        c.h.store
+            .command_as("system", |x, ctx| x.verdict_record(ctx, &p))
+            .unwrap();
+    };
+    fails();
     let why = Why::NotPassed {
         leader: Some(leader),
         said: "does not build".into(),
     };
     assert_eq!(c.found(), vec![(root.clone(), why)]);
+    // "Verify again" closed the card; the check failed once more and nobody heard (P63a, 12/23).
+    let before = c.all()[0].moved.clone();
+    fails();
+    assert!(c.all()[0].moved > before);
     c.intent(&kid, TaskIntent::Todo);
     c.intent(&kid, TaskIntent::Done);
     assert_eq!(
@@ -282,6 +289,20 @@ async fn a_subtask_its_agent_set_blocked_counts_once_the_tree_is_quiet() {
     assert_eq!(c.found(), vec![(kid.clone(), Why::Ended(run))]);
     let stopped = c.run(&kid, RunRole::Worker, &["working", "idle", "killed"]);
     assert_eq!(c.found(), vec![], "{stopped}: someone stopped it");
+    c.moved(&leader, "exited", None);
+    let id = serde_json::from_value(json!({"id": root})).unwrap();
+    let store = &c.h.store;
+    store
+        .command_as("user", |x, ctx| x.task_archive(ctx, &id))
+        .unwrap();
+    store
+        .command_as("user", |x, ctx| x.task_unarchive(ctx, &id))
+        .unwrap();
+    assert_eq!(
+        c.found(),
+        vec![(kid.clone(), Why::Ended(stopped))],
+        "it was stopped to archive the tree, which is back"
+    );
     set("user", "todo");
     set("user", "blocked");
     assert_eq!(c.found(), vec![], "the person paused it");

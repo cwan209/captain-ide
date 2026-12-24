@@ -1,4 +1,4 @@
-//! Which files the reader takes, and reading them. The paths come from agents: only a regular file
+//! Which files the reader takes, and reading them. Markdown is drawn, other text shown as it is. The paths come from agents: only a regular file
 //! of a readable size is opened, since a pipe or a device could be read for ever.
 
 use std::io::Read as _;
@@ -8,6 +8,10 @@ use std::time::SystemTime;
 /// Longer files are for the editor: the Markdown parser takes four times as long for twice the
 /// text, 0.5 to 3 seconds at this size (12/22).
 pub const MOST: u64 = 256 * 1024;
+/// Text shown as it is needs no such parser, but colours take time too.
+const MOST_PLAIN: u64 = 1024 * 1024;
+/// How much of a file tells whether it is text.
+const START: usize = 8 * 1024;
 /// A picture in a file; larger ones are not worth the memory.
 const MOST_PICTURE: u64 = 20 * 1024 * 1024;
 
@@ -30,6 +34,32 @@ pub fn is_markdown(path: &Path) -> bool {
         .is_some_and(|e| ["md", "markdown"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// The longest file at `path` the reader shows.
+#[must_use]
+pub fn most(path: &Path) -> u64 {
+    if is_markdown(path) { MOST } else { MOST_PLAIN }
+}
+
+/// Whether the reader can show the file, by its size and its first words. Not for the UI thread.
+#[must_use]
+pub fn is_readable(path: &Path) -> bool {
+    let fits = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= most(path));
+    if !fits {
+        return false;
+    }
+    let mut start = Vec::new();
+    let got = std::fs::File::open(path).and_then(|f| {
+        let limit = u64::try_from(START).unwrap_or(u64::MAX);
+        f.take(limit).read_to_end(&mut start)
+    });
+    // The last character may be cut in two.
+    let text = match std::str::from_utf8(&start) {
+        Ok(_) => true,
+        Err(e) => start.len() == START && e.error_len().is_none(),
+    };
+    got.is_ok() && text && !start.contains(&0)
+}
+
 #[must_use]
 pub fn stamp(path: &Path) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;
@@ -45,12 +75,13 @@ pub fn read(path: &Path) -> Read {
     if !meta.is_file() {
         return Read::NotText;
     }
+    let most = most(path);
     let mut bytes = Vec::new();
     // One byte more than fits: the file may have grown since.
-    let got = std::fs::File::open(path).and_then(|f| f.take(MOST + 1).read_to_end(&mut bytes));
+    let got = std::fs::File::open(path).and_then(|f| f.take(most + 1).read_to_end(&mut bytes));
     match got {
         Err(_) => Read::Missing,
-        Ok(n) if n as u64 > MOST => Read::TooLong,
+        Ok(n) if n as u64 > most => Read::TooLong,
         Ok(_) => match String::from_utf8(bytes) {
             Ok(text) if !text.contains('\0') => Read::Text(text),
             _ => Read::NotText,
@@ -100,6 +131,27 @@ mod tests {
         assert_eq!(read(Path::new("/dev/zero")), Read::NotText);
         assert_eq!(read(&dir.path().join("gone.md")), Read::Missing);
         assert!(is_markdown(Path::new("/a/REPORT.MD")) && !is_markdown(Path::new("/a/md")));
+    }
+
+    #[test]
+    fn code_may_be_longer_and_bytes_are_not_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+        let long = vec![b'x'; usize::try_from(MOST).unwrap() + 1];
+        let code = file("a.rs", &long);
+        assert!(is_readable(&code) && matches!(read(&code), Read::Text(_)));
+        assert!(!is_readable(&file("a.md", &long)));
+        assert!(!is_readable(&file("a.png", &[0x89, b'P', 0, 0xff])));
+        assert!(!is_readable(dir.path()) && !is_readable(Path::new("/dev/zero")));
+        assert!(is_readable(&file("Makefile", b"")));
+        // Cut in the middle of a character.
+        let cut = format!("{}你好", "x".repeat(START - 1));
+        assert!(is_readable(&file("b.txt", cut.as_bytes())));
+        assert!(!is_readable(&file("c.txt", b"x\xe4")));
     }
 
     #[test]

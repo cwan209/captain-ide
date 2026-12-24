@@ -57,7 +57,7 @@ fn reverts_pr(message: &str, number: u64) -> bool {
 
 impl ShipTrees {
     /// Where the work of the merged `pr` began, when `base` on origin took that work out again.
-    async fn taken_out(
+    pub(super) async fn taken_out(
         &self,
         repo: &Path,
         base: &str,

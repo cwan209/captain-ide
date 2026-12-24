@@ -3,6 +3,7 @@
 use super::super::in_flight::Saved;
 use super::died::Died;
 use super::{Panel, Seen, Verify};
+use crate::domains::disk::WORKS_AGAIN;
 use crate::run_control::short_id;
 use captain_core::{AskKind, AskListParams, Core, ReadEventsParams, TaskIntent, Verdict};
 use captain_protocol::CaptainError;
@@ -208,7 +209,7 @@ fn unanswered_handover(c: &Core, task_id: &str) -> Result<Option<i64>, CaptainEr
     for e in &events {
         let to = e.payload.get("after").and_then(|a| a.get("intent"));
         if e.kind == "task.updated" && to.is_some() {
-            handed = (to.is_some_and(|i| i == "verify") && e.actor != "user").then_some(e);
+            handed = to.is_some_and(|i| i == "verify").then_some(e);
         }
     }
     let Some(handed) = handed else {
@@ -218,12 +219,17 @@ fn unanswered_handover(c: &Core, task_id: &str) -> Result<Option<i64>, CaptainEr
         task_id: Some(task_id.to_owned()),
         ..AskListParams::default()
     })?;
-    // Not every card: the restart itself just made one about the worker it interrupted.
-    let mut asks = asks.iter();
-    let asked = asks.any(|a| {
-        matches!(a.kind, AskKind::VerifyFail | AskKind::Stuck) && a.created_at >= handed.ts
-    });
-    Ok((!asked).then_some(handed.seq))
+    // Not every card: the restart itself just made one about the worker it interrupted. Nor one
+    // about a check that failed for the disk alone, closed so that it is tried again.
+    let (owed, asked): (Vec<_>, Vec<_>) = asks
+        .iter()
+        .filter(|a| {
+            matches!(a.kind, AskKind::VerifyFail | AskKind::Stuck) && a.created_at >= handed.ts
+        })
+        .partition(|a| a.close_reason.as_deref() == Some(WORKS_AGAIN));
+    // What the person set to verify is theirs to judge, unless a check of it had begun.
+    let ours = handed.actor != "user" || !owed.is_empty();
+    Ok((ours && asked.is_empty()).then_some(handed.seq))
 }
 
 #[cfg(test)]

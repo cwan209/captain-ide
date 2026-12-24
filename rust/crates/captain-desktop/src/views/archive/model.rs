@@ -13,6 +13,8 @@ use crate::{t, tf};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub root: Node,
+    /// The title of the task it was a part of: subtasks of two trees may have the same name.
+    pub part_of: Option<String>,
     pub kids: Vec<(usize, Node)>,
 }
 
@@ -25,6 +27,10 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
         .iter()
         .filter(|n| n.archived_at.is_some())
         .map(|n| n.id.as_str())
+        .collect();
+    let titles: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.title.as_str()))
         .collect();
     let mut under: HashMap<&str, Vec<&Node>> = HashMap::new();
     for n in nodes {
@@ -53,8 +59,10 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
                 next.reverse();
                 stack.extend(next);
             }
+            let parent = r.parent_id.as_deref();
             Entry {
                 root: r.clone(),
+                part_of: parent.and_then(|p| titles.get(p)).map(|t| (*t).to_owned()),
                 kids,
             }
         })
@@ -64,7 +72,8 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
 }
 
 impl Entry {
-    /// `12月20日 09:02 · 3 个任务 · $0.41`: when it was archived, how much work and what it cost.
+    /// `12月20日 09:02 · 3 个任务 · $0.41`: when it was archived, how much work and what it cost,
+    /// and for a subtask the task it was a part of.
     #[must_use]
     pub fn meta(&self, now: i64) -> String {
         let at = self.root.archived_at.as_deref().and_then(unix_seconds);
@@ -75,6 +84,9 @@ impl Entry {
             at.map(|at| stamp(at, now)),
             Some(tf!("{tasks} 个任务", "{tasks} task{s}")),
             (b.cost_usd > 0.).then(|| usd(b.cost_usd, b.cost_is_estimate)),
+            self.part_of
+                .as_deref()
+                .map(|title| tf!("属于「{title}」", "part of “{title}”")),
         ]
         .into_iter()
         .flatten()

@@ -436,8 +436,9 @@ impl Core {
                 .collect();
             refuse_new_deadlock(conn, &tasks, &all_deps(conn)?, "this move")?;
             write_change(tx, "task.moved", &before, &after)?;
-            if is_open(after.intent) && after.phase == TaskPhase::Approved {
-                reopen_ancestors(tx, &after)?;
+            // An archived one is no work yet: bringing it back reopens what is above.
+            if after.archived_at.is_none() {
+                reopen_above(tx, std::slice::from_ref(&after.id))?;
             }
             Ok(TaskResult { task: after })
         })

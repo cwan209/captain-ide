@@ -19,6 +19,7 @@ mod queue;
 pub mod shadow;
 mod split;
 mod stalled;
+mod still_failing;
 pub mod stuck;
 mod unsplit;
 pub mod watchdog;

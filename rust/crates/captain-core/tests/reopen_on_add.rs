@@ -87,7 +87,15 @@ fn open_work_moved_under_done_work_reopens_it_finished_work_does_not() {
     };
     mv(&mut core, &finished);
     assert_eq!(intent(&core, &done), TaskIntent::Done);
+    core.task_archive(&ctx(), &IdParams::new(&open)).unwrap();
     mv(&mut core, &open);
+    assert_eq!(intent(&core, &done), TaskIntent::Done, "archived: no work");
+    core.task_unarchive(&ctx(), &IdParams::new(&open)).unwrap();
+    assert_eq!(intent(&core, &done), TaskIntent::Todo);
+
+    set_intent(&mut core, &done, TaskIntent::Done);
+    let more = create(&mut core, "more", Some(&other));
+    mv(&mut core, &more);
     assert_eq!(intent(&core, &done), TaskIntent::Todo);
 }
 
