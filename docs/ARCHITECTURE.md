@@ -73,6 +73,9 @@ flowchart LR
 桌面 app 开着时自己发系统通知；关着时由 daemon（`domains/absent.rs`）运行 app 的程序发一条（`--notify`，不开窗口），接连几张卡合成一条。
 程序在哪里由 app 写在 `desktop-app.json`；`config.json` 里 `notifications.whenClosed: false` 关掉。
 
+**经验**（lesson，`domains/lessons/`）默认关闭，`config.json` 里 `lessons.enabled: true` 打开。任务完成（PR 都合并或关掉）或归档几分钟后，
+daemon 把这棵树的记录交给模型读一次，最多提三条；只有出过错或人说过话的树才读，其余直接记为读过。提出来的只等人留下或丢掉，agent 不能决定。
+
 ## 5. 一个任务从头到尾
 
 | 步骤 | 代码（`captain-daemon/src/domains/`） |
