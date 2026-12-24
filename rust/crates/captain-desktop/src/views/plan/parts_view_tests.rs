@@ -73,7 +73,7 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
         page.update(cx, |p, cx| {
             let mut d = p.data.clone();
             let note = "请看看这里的拆分。".repeat(60);
-            d.reviews[0].body = format!("请审核\nSend it back to Captain\n---\n{note}");
+            d.reviews[0].body = format!("请审核\nSend it back to Quoll\n---\n{note}");
             p.show(d, cx);
         });
     });
@@ -178,6 +178,11 @@ fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
+    let again = handle.update(cx, |_, window, cx| {
+        let view = cx.new(|cx| PlanPage::new(plan::ROOT, window, cx));
+        view.read(cx).swaps == page.read(cx).swaps
+    });
+    assert!(again.unwrap(), "a page built again has the pick");
     let show = |id: &str, follows: bool, cx: &mut TestAppContext| {
         let mut ask = ask.clone();
         ask.id = id.into();

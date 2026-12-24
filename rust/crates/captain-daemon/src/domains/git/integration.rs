@@ -50,9 +50,18 @@ enum Onto {
 
 const OWN_PR: &str = ") has its own PR, and it conflicts with another finished subtask";
 
+const ON_PR: &str = ") is stacked on the PR of ";
+
 /// A card that asks which of two subtasks' PRs goes first: `ship/stack.rs` closes it once one did.
 pub(super) fn asks_for_order(a: &captain_core::Ask) -> bool {
     a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(OWN_PR)
+}
+
+/// A card about a finished subtask with its own PR whose work conflicts with another's: the whole
+/// is not checked before it is settled (`scheduler/not_joined.rs`).
+pub(crate) fn pr_conflicts(a: &captain_core::Ask) -> bool {
+    asks_for_order(a)
+        || (a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(ON_PR))
 }
 
 pub struct Integration {
@@ -95,7 +104,11 @@ impl Integration {
         worktrees.set_on_merge_problem(Arc::new(move |p: &MergeProblem| {
             if let Some(me) = weak.upgrade() {
                 let p = p.clone();
-                tokio::spawn(async move { me.on_problem(p).await });
+                let held = me.rt.joining.hold(vec![p.task_id.clone()]);
+                tokio::spawn(async move {
+                    me.on_problem(p).await;
+                    drop(held);
+                });
             }
         }));
         me
@@ -108,6 +121,7 @@ impl Integration {
             return;
         }
         let me = Arc::clone(self);
+        let held = me.rt.joining.hold(done.clone());
         tokio::spawn(async move {
             for id in &done {
                 if let Err(e) = me.close_solved_by_hand(id).await {
@@ -128,6 +142,7 @@ impl Integration {
             for parent in parents {
                 me.integrate(&parent).await;
             }
+            drop(held);
         });
     }
 
@@ -260,14 +275,14 @@ impl Integration {
         };
         let body = match onto {
             Onto::OwnPr => format!(
-                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Quoll collects the whole plan's work for the last check, lacks this subtask.",
                 task.title,
                 p.branch,
                 p.into,
                 short = short_id(&p.task_id)
             ),
             Onto::Stacked => format!(
-                "\"{}\" (branch {}) is stacked on the PR of {}, which was changed since, and the two conflict: {what}.{after} The order is settled: reopen this one (`capi task set {} --intent todo --expect-version <v>`) and tell its worker to run `git merge {}` and resolve it. Never merge this one into the one below it.",
+                "\"{}\" (branch {}{ON_PR}{}, which was changed since, and the two conflict: {what}.{after} The order is settled: reopen this one (`capi task set {} --intent todo --expect-version <v>`) and tell its worker to run `git merge {}` and resolve it. Never merge this one into the one below it.",
                 task.title,
                 p.branch,
                 p.into,
@@ -286,7 +301,7 @@ impl Integration {
         // After a restart the daemon meets the same conflict anew: a card more each time, seven of
         // them on a Mac (12/23). One card a subtask, and it says how things are now.
         let open = self.conflict_cards(Some(&p.task_id))?;
-        if open.iter().any(|a| a.body == body) {
+        if open.iter().any(|a| a.text() == body) {
             return Ok(());
         }
         self.close(open, "the conflict changed")?;
@@ -350,7 +365,7 @@ fn conflict_note(task: &Task, p: &MergeProblem, onto: Onto) -> String {
     };
     [
         format!(
-            "[captain] Task {} \"{}\" was done, but its branch {} no longer merges with {} {}: {}. Conflicts in: {}. The task is open again; resolving this is your job.",
+            "[capi] Task {} \"{}\" was done, but its branch {} no longer merges with {} {}: {}. Conflicts in: {}. The task is open again; resolving this is your job.",
             short_id(&task.id),
             task.title,
             p.branch,

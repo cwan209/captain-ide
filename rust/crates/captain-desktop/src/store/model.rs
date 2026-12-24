@@ -38,6 +38,8 @@ pub struct Verdict {
 pub struct Dep {
     pub blocker_id: String,
     pub blocked_id: String,
+    /// Done is not enough: true until the PR of the first is merged.
+    pub until_merged: Option<bool>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -100,16 +102,19 @@ pub const WORKER_BLOCKED: &str = " set the task blocked: it could not finish it.
 pub const PR_NEWS: &str = "PR ";
 pub const CI_PASSED: &str = "CI passed on ";
 
-/// Such a card has only good news: nothing is asked of the person.
+/// Such a card has only good news: nothing is asked of the person. One about an agent that had
+/// ended may have several lines of news.
 #[must_use]
 pub fn is_pr_news(body: &str) -> bool {
-    let line = body.lines().next().unwrap_or_default();
-    line.strip_prefix(PR_NEWS)
-        .and_then(|l| l.split_once(": "))
-        .is_some_and(|(key, what)| {
-            key.contains('#')
-                && (what.starts_with(CI_PASSED) || ["merged", "opened"].contains(&what))
-        })
+    let good = |line: &str| {
+        line.strip_prefix(PR_NEWS)
+            .and_then(|l| l.split_once(": "))
+            .is_some_and(|(key, what)| {
+                key.contains('#')
+                    && (what.starts_with(CI_PASSED) || ["merged", "opened"].contains(&what))
+            })
+    };
+    body.starts_with(PR_NEWS) && body.lines().filter(|l| l.starts_with(PR_NEWS)).all(good)
 }
 
 impl Ask {
@@ -252,7 +257,7 @@ impl Captain {
     #[must_use]
     pub fn parts(&self, now_s: i64) -> Vec<String> {
         if self.mode == "off" || self.mode.is_empty() {
-            return vec![t!("captain ⚫ 未启动", "captain ⚫ not started").into()];
+            return vec![t!("Quoll ⚫ 未启动", "Quoll ⚫ not started").into()];
         }
         let state = self.run.as_ref().map_or("", |r| r.state.as_str());
         let busy = state == "working" || state == "starting" || self.pending_turns > 0;
@@ -271,7 +276,7 @@ impl Captain {
         if let Some(at) = self.last_checkpoint_at.as_deref().and_then(unix_seconds) {
             parts.push(format!("checkpoint {}", ago(now_s - at)));
         }
-        parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
+        parts.insert(0, format!("Quoll {}", if busy { "🔄" } else { "💤" }));
         if let Some(spent) = self.trial_spent_usd.filter(|s| *s > 0.0) {
             parts.push(tf!("评测 24h {}", "evals 24h {}", usd(spent, false)));
         }
@@ -603,11 +608,11 @@ mod tests {
         let now = 1_797_663_383 + 190;
         assert_eq!(
             c.label(now),
-            "captain 💤 · opus · ctx 42% · checkpoint 3 分钟前"
+            "Quoll 💤 · opus · ctx 42% · checkpoint 3 分钟前"
         );
         assert_eq!(
             c.label(now - 180),
-            "captain 💤 · opus · ctx 42% · checkpoint 刚刚"
+            "Quoll 💤 · opus · ctx 42% · checkpoint 刚刚"
         );
         // Trial spend over the last 24 hours (§21.6), only once something was spent.
         let mut spent = c.clone();
@@ -624,23 +629,23 @@ mod tests {
                     "costUsd": 1.254, "costIsEstimate": false},
         }))
         .unwrap();
-        assert_eq!(status.label(now), "captain 🔄 · opus · $1.25");
+        assert_eq!(status.label(now), "Quoll 🔄 · opus · $1.25");
         let mut est = status.clone();
         if let Some(r) = est.run.as_mut() {
             r.cost_usd = Some(0.0421);
             r.cost_is_estimate = true;
         }
-        assert_eq!(est.label(now), "captain 🔄 · opus · ~$0.042");
+        assert_eq!(est.label(now), "Quoll 🔄 · opus · ~$0.042");
         let mut none = status;
         if let Some(r) = none.run.as_mut() {
             r.cost_usd = Some(0.0);
         }
-        assert_eq!(none.label(now), "captain 🔄 · opus");
+        assert_eq!(none.label(now), "Quoll 🔄 · opus");
         let off = Captain {
             mode: "off".into(),
             ..Captain::default()
         };
-        assert_eq!(off.label(now), "captain ⚫ 未启动");
+        assert_eq!(off.label(now), "Quoll ⚫ 未启动");
     }
 
     use super::*;

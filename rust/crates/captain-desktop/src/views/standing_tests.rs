@@ -102,6 +102,46 @@ fn what_waits_for_the_person_says_for_what() {
     says(&d, "t_3", "等你处理 · 要你批准", "Needs you · permission");
 }
 
+/// "还没开始" on a task whose agent the person had just stopped (12/24).
+#[test]
+fn a_task_whose_agent_was_stopped_did_start() {
+    let mut d = tree();
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.current_run_id = None;
+        n.display_state = "todo".into();
+    }
+    d.runs.clear();
+    says(&d, "t_3", "还没开始", "Not started");
+    let run = Run {
+        id: "r_9".into(),
+        task_id: Some("t_3".into()),
+        role: "worker".into(),
+        state: "exited".into(),
+        ..Run::default()
+    };
+    d.runs.insert("r_9".into(), run);
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.current_run_id = Some("r_9".into());
+    }
+    says(&d, "t_3", "没人在做", "Not running");
+}
+
+/// "回答问题" on work that could not be pushed, where nobody asked anything (12/24).
+#[test]
+fn trouble_the_daemon_tells_of_is_no_question() {
+    let mut d = tree();
+    d.loose_asks = vec![ask("t_3", "event")];
+    d.loose_asks[0].body = "Task t_3 \"x\" passed verification. Could not push captain/t_3 to origin: fatal: no access".into();
+    says(
+        &d,
+        "t_3",
+        "等你处理 · 没能交付",
+        "Needs you · Not delivered",
+    );
+    d.loose_asks[0].body = "Blue or green?".into();
+    says(&d, "t_3", "等你处理 · 回答问题", "Needs you · question");
+}
+
 #[test]
 fn a_task_names_what_it_waits_for() {
     let mut d = tree();
@@ -121,4 +161,15 @@ fn a_task_names_what_it_waits_for() {
         n.intent = "done".into();
     }
     says(&d, "t_3", "等「任务t_4」", "Waits for “任务t_4”");
+    // "Once I have merged that": done is not enough.
+    d.deps[1].until_merged = Some(true);
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_4") {
+        n.intent = "done".into();
+    }
+    says(
+        &d,
+        "t_3",
+        "等「任务t_4」合并",
+        "Waits until “任务t_4” is merged",
+    );
 }

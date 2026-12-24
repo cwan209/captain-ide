@@ -281,7 +281,7 @@ fn add_tell_captain(out: &mut Vec<Button>, a: &Ask, next: Next) {
     ];
     if work.contains(&next) && captain_hears(a) {
         let tell = button(
-            t!("告诉 Captain…", "Tell Captain…"),
+            t!("告诉 Quoll…", "Tell Quoll…"),
             Act::Text(TextKind::Answer),
         );
         out.insert(out.len().saturating_sub(1), tell);
