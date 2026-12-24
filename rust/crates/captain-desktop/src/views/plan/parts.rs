@@ -4,13 +4,13 @@
 
 use std::ops::Range;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::anchor::spans;
 use super::data::{Field, PlanData};
 use super::pieces::{cut, without};
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Snippet {
     pub path: Option<String>,
@@ -18,7 +18,7 @@ pub struct Snippet {
 }
 
 /// What every option of a decision answers, a row each when they stand side by side.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Details {
     pub does: Option<String>,
@@ -28,7 +28,7 @@ pub struct Details {
     pub changes: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Alternative {
     pub choice: String,
@@ -37,7 +37,7 @@ pub struct Alternative {
     pub snippet: Option<Snippet>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Decision {
     pub question: Option<String>,

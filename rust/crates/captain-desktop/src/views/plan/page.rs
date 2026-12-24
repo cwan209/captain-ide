@@ -311,11 +311,20 @@ impl PlanPage {
 
     /// The comments as the data has them now.
     pub(super) fn show_talk(&mut self, cx: &mut Context<Self>) {
+        let had = self.newest_answers().first().map(|c| c.id.clone());
         let mut talk = cards(&self.data);
         self.mark_new(&mut talk, cx);
         self.talk = talk;
         self.lay_out(cx);
         self.sort_talk();
+        let newest = self.newest_answers().first().map(|c| c.id.clone());
+        // In the list it may stand below the window. Not from under a thread that is being read.
+        if newest != had
+            && self.pop.is_none()
+            && let Some(id) = newest
+        {
+            self.reveal(&id);
+        }
     }
 
     /// Shows a notice. One that says something worked fades after a few seconds, so it never
