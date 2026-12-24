@@ -304,7 +304,9 @@ impl Runs {
     }
 
     /// Messages of a run that ended, or never started, before it got them, with none in its place.
-    pub(super) fn hand_back(&self, run_id: &str, waiting: Vec<Queued>) {
+    pub(super) fn hand_back(&self, run_id: &str, mut waiting: Vec<Queued>) {
+        // Before the run reads as ended: the person may let it go on right after.
+        waiting.retain(|m| !self.keep_for_go_on(run_id, &m.text, m.origin));
         if waiting.is_empty() {
             return;
         }
@@ -346,7 +348,7 @@ impl Runs {
             ?origin,
             "the run ended before a message reached it"
         );
-        if origin == Origin::User {
+        if origin == Origin::User && !self.keep_for_go_on(&run.id, text, origin) {
             self.tell_captain(run, "The person wrote this to", text)
                 .await;
         }
@@ -484,16 +486,6 @@ impl Runs {
     }
 
     // ---- stop --------------------------------------------------------------------------------
-
-    /// The person asked to stop this run (`run.stop` as the user).
-    pub fn note_stopped_by_person(&self, run_id: &str) {
-        lock(&self.st).stopped_by_person.insert(run_id.to_owned());
-    }
-
-    /// True once for a run the person stopped.
-    pub fn take_stopped_by_person(&self, run_id: &str) -> bool {
-        lock(&self.st).stopped_by_person.remove(run_id)
-    }
 
     /// `finished`: the daemon ends a run whose work is done, so it reads as a normal end.
     pub async fn stop_run(&self, r: &str, opts: StopOptions) -> Result<Run, CaptainError> {

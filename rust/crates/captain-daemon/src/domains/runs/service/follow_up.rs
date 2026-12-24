@@ -257,6 +257,7 @@ impl Runs {
         note: String,
         origin: Origin,
     ) -> Result<(), CaptainError> {
+        let note = self.note_with_held(&prev.id, &note);
         let brief = fresh_brief(task, &note);
         let resumable = self.resumable(prev);
         let mut req = StartRunRequest::new(&task.id, prev.role, brief.clone(), prev.model.clone());
@@ -269,6 +270,7 @@ impl Runs {
         let next = self
             .start_run_as(req, "system", None, Some((&note, origin)))
             .await?;
+        self.held_passed_on(&prev.id);
         tracing::info!(
             from = prev.id,
             to = next.id,
