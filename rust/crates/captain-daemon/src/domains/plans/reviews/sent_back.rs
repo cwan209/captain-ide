@@ -118,6 +118,7 @@ impl PlanReviews {
             .unwrap_or_else(PoisonError::into_inner)
             .entry(root_id.clone())
             .or_default() += 1;
+        self.forget_gaps(&root_id);
         self.comments.discard_for(&root_id, to.as_deref());
         let rc = self.rt.run_control();
         let sent = match &to {

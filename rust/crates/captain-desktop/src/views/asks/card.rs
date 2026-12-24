@@ -165,7 +165,7 @@ pub struct Card {
     pub checks: Vec<verdict::Check>,
     /// What a permission runs, short; under the body.
     pub command: String,
-    /// It can change things outside the task's folder.
+    /// It runs outside the sandbox.
     pub outside: bool,
     /// The evidence, a whole command or git's own words: folded until clicked.
     pub details: String,

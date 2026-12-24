@@ -195,6 +195,9 @@ async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
         .map(|e| e.json)
         .collect();
     s.leaders.observe(&events).unwrap();
+    for id in [&a, &b] {
+        h.rt.joining.over(id).await;
+    }
     s.pass().await;
     let to_leader: Vec<String> = sent(&h)
         .into_iter()

@@ -572,7 +572,7 @@ impl Render for CaptainPanel {
             .size_full()
             .bg(Tone::Surface.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
-            .on_drag_move(super::tray::wake_mouse)
+            .on_drag_move(crate::ui::file_drop::wake_mouse)
             .on_drop(cx.listener(Self::drop_files))
             .child(
                 h_flex()

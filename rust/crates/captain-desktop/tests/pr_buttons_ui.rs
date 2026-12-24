@@ -87,6 +87,39 @@ fn a_merge_takes_a_second_press(cx: &mut TestAppContext) {
     assert!(!there(&app, cx, "pr-merge-0"));
 }
 
+/// Pressed once at one commit and once at the next, it would merge what the person never saw.
+#[gpui_kit::test]
+fn a_commit_pushed_after_the_first_press_is_asked_about_again(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1280.);
+    let sha = Rc::new(RefCell::new("abc123"));
+    let now = sha.clone();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| match method {
+                "task.prs" => Ok(
+                    json!({"failed": [], "items": [{"taskId": "t_root", "url": URL,
+                    "key": "acme/shop#7", "title": "Rewrite sign-in",
+                    "status": {"state": "OPEN", "draft": false, "checks": "SUCCESS",
+                        "review": null, "mergeable": "MERGEABLE", "headSha": *now.borrow()},
+                    "sourceState": "ok", "doing": {"state": "none", "about": null}}]}),
+                ),
+                _ => Ok(json!({"items": []})),
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, cx| w.click("pr-merge-0", cx));
+    assert!(there(&app, cx, "pr-sure-0"));
+    *sha.borrow_mut() = "def456";
+    let mut data = support::sample();
+    data.connects += 1;
+    app.set_data(cx, data);
+    assert!(!there(&app, cx, "pr-sure-0"));
+    app.window(cx, |w, cx| w.click("pr-merge-0", cx));
+    app.window(cx, |w, cx| w.click("pr-sure-0", cx));
+    assert_eq!(sent(&app, cx)[0].1["headSha"], "def456");
+}
+
 #[gpui_kit::test]
 fn a_draft_is_marked_ready_and_can_then_be_merged(cx: &mut TestAppContext) {
     let app = open(cx, true, false);

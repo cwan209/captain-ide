@@ -61,7 +61,11 @@ describe.skipIf(!realDaemonAvailable())('a verifier and workerLimits', () => {
     }>`task new ${'Write a file'} --phase approved --brief ${'write a file'} --acceptance ${'file exists'}`;
     await w.capJson<{ run: Run }>`run start ${task.id}`;
     const answers = () => w.agentLog().filter((e) => e.t === 'permission');
-    await until('both requests to be answered', () => answers().length === 2, 60_000);
+    await until(
+      'both requests to be answered',
+      () => Promise.resolve(answers().length === 2),
+      60_000,
+    );
     expect(answers().map((e) => e['approved'])).toEqual([true, false]);
     const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
     expect(items.filter((a) => a.kind === 'permission')).toEqual([]);

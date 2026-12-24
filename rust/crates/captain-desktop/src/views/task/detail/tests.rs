@@ -90,6 +90,7 @@ fn deps_wave_run_cost_and_text() {
     d.deps.push(Dep {
         blocker_id: "t_3".into(),
         blocked_id: "t_2".into(),
+        ..Default::default()
     });
     d.nodes[1].wave = Some(1);
     d.nodes[1].on_critical_path = true;
@@ -111,6 +112,13 @@ fn deps_wave_run_cost_and_text() {
     assert_eq!(
         titles(&detail(&d, get(&d, "t_3")).holds),
         [("t_2".to_owned(), "任务t_2".to_owned())]
+    );
+    // Work that starts after a merge waits on, also for a task that is done.
+    d.deps[0].until_merged = Some(true);
+    d.nodes[3].intent = "done".into();
+    assert_eq!(
+        titles(&detail(&d, get(&d, "t_2")).waits),
+        [("t_3".to_owned(), "任务t_3（合并后开始）".to_owned())]
     );
     // The batch joins the meta line; the cost is a tile, said once.
     assert_eq!(x.meta, "批次 2 · 关键路径");
@@ -174,6 +182,7 @@ fn a_finished_task_is_waited_for_no_more() {
     d.deps.push(Dep {
         blocker_id: "t_3".into(),
         blocked_id: "t_2".into(),
+        ..Default::default()
     });
     let ids = |r: &[TaskRef]| r.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
     for over in ["done", "cancelled"] {

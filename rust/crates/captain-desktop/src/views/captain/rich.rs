@@ -10,6 +10,7 @@
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use gui::{extensions, image_source};
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::ops::Range;
 
@@ -91,6 +92,7 @@ pub fn sanitize(text: &str, known: &Known) -> String {
             let _ = writeln!(out, "```bash\n{cmd}\n```");
             continue;
         }
+        let line = &*picture_to_click(line);
         // A chat keeps the line breaks as typed: Markdown would join two lines into one.
         let next_has_text = lines.get(ix + 1).is_some_and(|n| !n.trim().is_empty());
         match line.strip_suffix('\n') {
@@ -102,6 +104,23 @@ pub fn sanitize(text: &str, known: &Known) -> String {
         }
     }
     out
+}
+
+/// A picture on this Mac alone on its line, as a link to its file: a click opens it, as it does one
+/// at the end of the message (`attach::pictures`).
+fn picture_to_click(line: &str) -> Cow<'_, str> {
+    let picture = line.trim();
+    let path = picture
+        .strip_prefix("![")
+        .and_then(|p| p.strip_suffix(')'))
+        .and_then(|p| p.split_once("]("))
+        .map(|(_, path)| path)
+        .filter(|p| {
+            (p.starts_with('/') || p.starts_with("~/")) && !p.contains(['(', ')', ' ', '"'])
+        });
+    path.map_or(Cow::Borrowed(line), |path| {
+        Cow::Owned(line.replacen(picture, &format!("[{picture}]({path})"), 1))
+    })
 }
 
 /// `> [!tip]` must stay alone on its line to open a callout.
@@ -425,6 +444,17 @@ mod tests {
     fn line_breaks_stay_but_callout_markers_stay_alone() {
         assert_eq!(sanitize("一\n二\n\n三"), "一  \n二\n\n三");
         assert_eq!(sanitize("> [!tip]\n> 好"), "> [!tip]\n> 好");
+    }
+
+    #[test]
+    fn a_picture_alone_on_its_line_is_a_link_to_its_file() {
+        assert_eq!(
+            sanitize("a\n![x](/t/x.png)\nb"),
+            "a  \n[![x](/t/x.png)](/t/x.png)  \nb"
+        );
+        for as_it_was in ["![x](https://a.b/x.png)", "see ![x](/t/x.png)"] {
+            assert_eq!(sanitize(as_it_was), as_it_was);
+        }
     }
 
     #[test]

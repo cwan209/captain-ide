@@ -50,6 +50,13 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "{program} was not found: install {what}; if it is installed, run `capi daemon install` in a terminal where {program} works"
         ));
     }
+    let first = e.body.data.as_ref().and_then(|d| d["mergeFirst"].as_str());
+    if let Some((_, n)) = first.and_then(|url| url.rsplit_once('/')) {
+        return Some(tf!(
+            "它叠在 #{n} 上，现在合并只会进 #{n}，不会进主分支；先合并 #{n}",
+            "it is stacked on #{n}, so it would go into #{n} and not into the default branch; merge #{n} first"
+        ));
+    }
     if let Some(why) = no_room(m) {
         return Some(own(why));
     }
