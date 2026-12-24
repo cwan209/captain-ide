@@ -62,13 +62,16 @@ impl Runs {
             self.on_limit(run, message);
             return;
         }
-        // Captain's errors show in its chat, a trial's in its table; a budget stop is no surprise;
-        // an answer about a finished task is read in the terminal it failed in.
+        // Captain's errors show in its chat.
+        if run.role == RunRole::Captain {
+            if !passes || self.try_again_later(&run.id).is_none() {
+                self.outage_is_over(&run.id);
+            }
+            return;
+        }
+        // A trial's errors show in its table; a budget stop is no surprise; an answer about a finished task is read in the terminal it failed in.
         let Some(task_id) = run.task_id.as_deref().filter(|_| {
-            run.role != RunRole::Captain
-                && run.trial_id.is_none()
-                && kind != ErrorKind::Budget
-                && !self.is_follow_up(&run.id)
+            run.trial_id.is_none() && kind != ErrorKind::Budget && !self.is_follow_up(&run.id)
         }) else {
             return;
         };

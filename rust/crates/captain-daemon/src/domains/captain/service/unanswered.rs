@@ -20,21 +20,23 @@ use super::{Captain, wire_text};
 const CUT_OFF: &str = "Captain's daemon restarted";
 pub(super) const CRASHED: &str = "Captain's process ended unexpectedly";
 pub(super) const OUTAGE: &str = "Claude's servers could not be reached";
+pub(super) const LIMIT: &str = "The usage limit was reached";
 
 /// How the chat records a turn that an error ended (`chat.rs`).
 const ERROR: &str = "error (";
 
 /// The daemon's own upkeep: nothing is lost with it (the next checkpoint is asked for again).
-const UPKEEP: [&str; 5] = [
+const UPKEEP: [&str; 6] = [
     CUT_OFF,
     CRASHED,
     OUTAGE,
+    LIMIT,
     "Checkpoint time",
     "Continue from the checkpoint above",
 ];
 
 fn is_told(body: &str) -> bool {
-    [CUT_OFF, CRASHED, OUTAGE]
+    [CUT_OFF, CRASHED, OUTAGE, LIMIT]
         .iter()
         .any(|t| body.starts_with(t))
 }
@@ -136,8 +138,8 @@ pub(super) fn list(cut: &[CaptainMessage]) -> String {
         .join("\n\n")
 }
 
-/// What Captain is told about them, starting with `why` ([`CUT_OFF`], [`CRASHED`] or
-/// [`OUTAGE`]).
+/// What Captain is told about them, starting with `why` ([`CUT_OFF`], [`CRASHED`],
+/// [`OUTAGE`] or [`LIMIT`]).
 pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
     let answer = if cut.iter().any(|m| m.origin == Origin::User) {
         " The person reads your reply to this message in the chat: answer them in it, as if they had just written, and do not mention this note."
@@ -156,8 +158,12 @@ impl Captain {
         Ok(self.unanswered(last)?.map(|cut| told(CUT_OFF, &cut)))
     }
 
-    /// The message for a Captain that sits at its prompt after an outage, `None` for nothing left.
-    pub(super) fn cut_off_by_outage(&self, run_id: &str) -> Result<Option<String>, CaptainError> {
+    /// The message for a Captain that sits at its prompt once `why` is over, `None` for nothing left.
+    pub(super) fn cut_off_by(
+        &self,
+        why: &str,
+        run_id: &str,
+    ) -> Result<Option<String>, CaptainError> {
         let page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(500),
@@ -166,7 +172,7 @@ impl Captain {
             .into_iter()
             .cloned()
             .collect();
-        Ok((!cut.is_empty()).then(|| told(OUTAGE, &cut)))
+        Ok((!cut.is_empty()).then(|| told(why, &cut)))
     }
 
     /// What the ended Captain run `last` may not have answered, `None` for nothing.
@@ -314,7 +320,7 @@ mod tests {
 
     #[test]
     fn told_once_it_is_told_again_only_if_that_was_cut_off_too() {
-        for why in [CUT_OFF, CRASHED, OUTAGE] {
+        for why in [CUT_OFF, CRASHED, OUTAGE, LIMIT] {
             let note = told(why, &history(&[("1", ME, UserText, "one")]));
             let mut rows = vec![("1", ME, UserText, "one"), ("t", SYS, UserText, &note)];
             assert_eq!(left(&rows, true), ["one"]);

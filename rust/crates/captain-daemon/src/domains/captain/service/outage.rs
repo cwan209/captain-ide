@@ -1,69 +1,45 @@
-//! Captain's turn ended because Claude's servers were overloaded or could not be reached. Workers go
-//! on by themselves after that (`runs/service/outage.rs`), but the person's message to Captain lay
-//! there until they wrote again (real Claude Code, 12/24). Captain gets it back after the same
-//! growing pauses.
+//! Captain's turn ended because Claude's servers could not be reached, or at the usage limit. Once
+//! that is over workers are told to go on, but the person's message to Captain lay there until they
+//! wrote again (real Claude Code, 12/24). When to try is for the runs domain (`outage`, `limit`).
 
-use captain_adapters::{AgentEvent, ErrorKind};
 use captain_core::Origin;
 
-use super::{Captain, Pending};
-use crate::domains::runs::service::outage::{first_pause, pause};
+use super::{Captain, Pending, unanswered};
+use crate::run_control::StoppedBy;
 
 impl Captain {
-    pub(super) fn watch_outage(&self, run_id: &str, event: &AgentEvent) {
-        match event {
-            // A usage limit has a card of its own, and its own rules.
-            AgentEvent::Error {
-                kind,
-                retryable: true,
-                ..
-            } if *kind != ErrorKind::RateLimit => self.try_again_later(run_id),
-            // Only what it gets done says that it is over; other errors do not pass.
-            AgentEvent::Error { .. }
-            | AgentEvent::ToolCall { .. }
-            | AgentEvent::TurnEnded { .. } => {
-                self.lock().outages.over(run_id);
-            }
-            _ => {}
+    /// Gives Captain's run `run_id` what it has not answered. False when it needs nothing.
+    pub(super) async fn give_back(&self, run_id: &str, by: StoppedBy) -> bool {
+        let _g = self.serial.lock().await;
+        // In a terminal the person opened they see it themselves.
+        if self.lock().shutting_down
+            || self.held_for_person()
+            || self.live().is_none_or(|r| r.id != run_id)
+        {
+            return false;
         }
-    }
-
-    fn try_again_later(&self, run_id: &str) {
-        let Some(me) = self.me.upgrade() else { return };
-        let Some((n, ms)) = self.lock().outages.failed(run_id, first_pause(&self.rt)) else {
-            return;
+        let why = match by {
+            StoppedBy::Outage => unanswered::OUTAGE,
+            StoppedBy::Limit => unanswered::LIMIT,
         };
-        let id = run_id.to_owned();
-        tokio::spawn(async move {
-            if !pause(&me.rt, ms).await {
-                return;
+        let text = match self.cut_off_by(why, run_id) {
+            Ok(Some(text)) => text,
+            Ok(None) => return false,
+            Err(e) => {
+                tracing::error!(error = %e, "captain: the history could not be read to go on");
+                return false;
             }
-            let _g = me.serial.lock().await;
-            {
-                let st = me.lock();
-                if st.shutting_down || !st.outages.still(&id, n) {
-                    return;
-                }
+        };
+        let p = Pending {
+            origin: Origin::System,
+            text,
+        };
+        match self.deliver(p).await {
+            Ok(_) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "captain: could not go on");
+                false
             }
-            // Written to since, it answers that first; in a terminal of their own they see it.
-            if me.held_for_person() || me.live().is_none_or(|r| r.id != id) {
-                return;
-            }
-            let text = match me.cut_off_by_outage(&id) {
-                Ok(Some(text)) => text,
-                Ok(None) => return,
-                Err(e) => {
-                    tracing::error!(error = %e, "captain: the history could not be read after an outage");
-                    return;
-                }
-            };
-            let p = Pending {
-                origin: Origin::System,
-                text,
-            };
-            if let Err(e) = me.deliver(p).await {
-                tracing::warn!(error = %e, "captain: could not go on after an outage");
-            }
-        });
+        }
     }
 }

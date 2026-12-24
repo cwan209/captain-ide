@@ -244,6 +244,15 @@ pub trait RunControl: Send + Sync {
     fn style_note_captain(&self, _run_id: &str, _text: &str) {}
 }
 
+/// What ended an agent's turn and passes by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoppedBy {
+    /// Claude's servers were overloaded or could not be reached.
+    Outage,
+    /// The account's usage limit.
+    Limit,
+}
+
 /// Captain's inbox as the runs domain forwards to it (the Captain domain implements it), so the
 /// business domains keep talking to [`RunControl`] alone.
 pub trait CaptainInbox: Send + Sync {
@@ -253,6 +262,9 @@ pub trait CaptainInbox: Send + Sync {
     fn notify<'a>(&'a self, origin: Origin, text: &'a str) -> BoxFuture<'a, ()>;
     /// A hint that goes under the person's next message instead of being a turn of its own.
     fn style_note(&self, run_id: &str, text: &str);
+    /// What stopped Captain's run is over: it gets back what it has not answered. False when there
+    /// is nothing to tell it.
+    fn go_on<'a>(&'a self, run_id: &'a str, by: StoppedBy) -> BoxFuture<'a, bool>;
 }
 
 /// Until the runs domain is plugged in nothing can start.

@@ -109,11 +109,13 @@ pub fn placed(
 }
 
 /// How the daemon starts the message that gives Captain back what a restart, the end of its own
-/// process or an outage of Claude's servers cut off (`service/unanswered.rs`). A numbered list of the messages follows.
-const GIVEN_BACK: [&str; 3] = [
+/// process, an outage of Claude's servers or the usage limit cut off (`service/unanswered.rs`). A
+/// numbered list of the messages follows.
+const GIVEN_BACK: [&str; 4] = [
     "Captain's daemon restarted",
     "Captain's process ended unexpectedly",
     "Claude's servers could not be reached",
+    "The usage limit was reached",
 ];
 
 /// A note of the daemon after which nobody works on what is unanswered until the person writes:

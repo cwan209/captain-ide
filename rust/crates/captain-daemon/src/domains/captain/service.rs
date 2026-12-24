@@ -51,7 +51,6 @@ use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, wri
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domains::runs::Runs;
-use crate::domains::runs::service::outage::Outages;
 use crate::events::{Committed, PublishedEvent};
 use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
@@ -153,7 +152,6 @@ struct State {
     session_up: bool,
     /// The first message the current run was launched with, to retry it on a fresh session.
     launch_brief: String,
-    outages: Outages,
     /// Crashes since a turn last ended (`crashed`).
     crashes: u8,
     /// The connectors the current run was launched with (`connectors`).
@@ -241,7 +239,6 @@ impl Captain {
                 shutting_down: false,
                 session_up: false,
                 launch_brief: String::new(),
-                outages: Outages::default(),
                 crashes: 0,
                 tools: connectors::Tools::new(),
                 prompt_pending: None,
@@ -655,7 +652,6 @@ impl Captain {
         for row in &rows {
             self.record_logged(&m.run_id, row);
         }
-        self.watch_outage(&m.run_id, &m.event);
         if matches!(m.event, captain_adapters::AgentEvent::TurnEnded { .. })
             && self.lock().rotate_after.as_deref() == Some(m.run_id.as_str())
             && let Some(me) = self.me.upgrade()
@@ -683,6 +679,14 @@ impl crate::run_control::CaptainInbox for Captain {
 
     fn style_note(&self, run_id: &str, text: &str) {
         self.keep_style_note(run_id, text);
+    }
+
+    fn go_on<'a>(
+        &'a self,
+        run_id: &'a str,
+        by: crate::run_control::StoppedBy,
+    ) -> crate::domain::BoxFuture<'a, bool> {
+        Box::pin(self.give_back(run_id, by))
     }
 }
 
