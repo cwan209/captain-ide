@@ -1,6 +1,7 @@
 //! Languages gpui-kit has no grammar feature for (Terraform, Dockerfile, XML) or no colours for
-//! (GraphQL: the feature brings the grammar with an empty query), and the languages of
-//! a parsed diff: gpui-kit only knows its own from a path, [`language`] knows these too.
+//! (GraphQL: the feature brings the grammar with an empty query), words
+//! other grammars leave without a colour, and the languages of a parsed diff: gpui-kit only knows
+//! its own from a path, [`language`] knows these too.
 
 use std::sync::Once;
 
@@ -30,6 +31,17 @@ pub fn register() {
             let more = "[\"optional\" \"required\" \"stream\"] @keyword";
             proto.highlights = format!("{}\n{more}\n", proto.highlights).into();
             registry.register("proto", &proto);
+        }
+        if let Some(mut rust) = registry.language("rust") {
+            // It names parameters only: every other variable was plain text. Last, so that what a
+            // word is known to be (a function, a constant) still wins.
+            rust.highlights = format!("{}\n(identifier) @variable\n", rust.highlights).into();
+            registry.register("rust", &rust);
+        }
+        if let Some(mut js) = registry.language("javascript") {
+            // With them, a name declared in the same scope loses its colour.
+            js.locals = "".into();
+            registry.register("javascript", &js);
         }
         add("hcl", tree_sitter_hcl::LANGUAGE.into(), HCL_HIGHLIGHTS);
         add(

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::data::{Dep, PlanData, PlanNode};
 use super::parts::Decision;
+use super::plain;
 use crate::store::model::Hands;
 use crate::{t, tf};
 
@@ -125,7 +126,7 @@ impl Read {
             out.push(Change {
                 kind: Kind::Text,
                 what: t!("计划正文", "The plan's text").into(),
-                lines: diff(&self.prose, prose),
+                lines: diff(&self.prose, prose, true),
             });
         }
         for n in d.live() {
@@ -138,7 +139,7 @@ impl Read {
                     what: tf!("加了「{}」", "Added “{}”", n.title),
                     lines: [&n.brief, &n.acceptance]
                         .into_iter()
-                        .flat_map(|x| diff("", x))
+                        .flat_map(|x| diff("", x, false))
                         .collect(),
                 }),
                 Some(o) => out.extend(edited(self, d, o, n)),
@@ -197,7 +198,7 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
         (&o.brief, &n.brief),
         (&o.acceptance, &n.acceptance),
     ] {
-        lines.extend(diff(was, now));
+        lines.extend(diff(was, now, false));
     }
     let default = || t!("默认", "default").to_owned();
     for (name, was, now) in [
@@ -244,20 +245,13 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
     })
 }
 
-/// The lines that went and came, in the order they stand.
-fn diff(was: &str, now: &str) -> Vec<(Mark, String)> {
-    let lines = |s: &str| -> Vec<String> {
-        s.lines()
-            .map(str::trim_end)
-            .filter(|l| !l.is_empty())
-            .map(ToOwned::to_owned)
-            .collect()
-    };
-    let (old, new) = (lines(was), lines(now));
+/// The lines that went and came, in the order they stand, as plain words (`plain.rs`).
+fn diff(was: &str, now: &str, prose: bool) -> Vec<(Mark, String)> {
+    let (old, new) = (plain::lines(was, prose), plain::lines(now, prose));
     let mut out = Vec::new();
     if old.len().max(new.len()) > COMPARED {
-        out.extend(old.into_iter().map(|l| (Mark::Removed, l)));
-        out.extend(new.into_iter().map(|l| (Mark::Added, l)));
+        out.extend(old.into_iter().map(|(_, l)| (Mark::Removed, l)));
+        out.extend(new.into_iter().map(|(_, l)| (Mark::Added, l)));
         return cut(out);
     }
     // `common[row][col]`: how many lines `old[row..]` and `new[col..]` share, in order.
@@ -288,11 +282,11 @@ fn diff(was: &str, now: &str) -> Vec<(Mark, String)> {
             (Some(was), now)
                 if now.is_none() || at(&common, row + 1, col) >= at(&common, row, col + 1) =>
             {
-                out.push((Mark::Removed, was.clone()));
+                out.push((Mark::Removed, was.1.clone()));
                 row += 1;
             }
             (_, Some(now)) => {
-                out.push((Mark::Added, now.clone()));
+                out.push((Mark::Added, now.1.clone()));
                 col += 1;
             }
             (Some(_), None) => row += 1,

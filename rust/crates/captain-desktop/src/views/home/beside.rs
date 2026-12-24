@@ -1,5 +1,5 @@
-//! What stands to the right of Captain's chat on Home: a file whose link was clicked there, or a
-//! diagram (Luke 12/23: side by side, not another page). The chat stays as it was, and what is being typed too.
+//! What stands to the right of Captain's chat on Home: a file whose link was clicked there, a
+//! diagram or a picture (Luke 12/23: side by side, not another page). The chat stays as it was, and what is being typed too.
 //!
 //! One for the whole app ([`beside`]): the file is still there after a look at another page.
 
@@ -18,7 +18,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
 use crate::ui::diagram::Drawing;
-use crate::ui::diagram::page::DiagramPage;
+use crate::ui::diagram::page::{PictureFile, PicturePage};
 use crate::ui::parts;
 use crate::ui::paths::Found;
 use crate::ui::tone::Tone;
@@ -35,7 +35,7 @@ pub struct Beside {
 
 enum Shown {
     File(PathBuf, Entity<ReaderPage>),
-    Diagram(Entity<DiagramPage>),
+    Picture(Entity<PicturePage>),
 }
 
 struct Kept(Entity<Beside>);
@@ -64,10 +64,7 @@ pub fn beside(cx: &mut App) -> Entity<Beside> {
 pub fn show(found: &Found, readable: bool, cx: &mut App) -> bool {
     let (file, line) = (&found.file, found.line);
     let markdown = is_markdown(file);
-    // A terminal pane, whose links come here too, can stand without the app's pages (its tests).
-    let shell = cx.try_global::<nav::Shell>();
-    let home = shell.is_some_and(|s| *s.nav.read(cx).current() == Route::Home);
-    if home && (markdown || readable) {
+    if on_home(cx) && (markdown || readable) {
         beside(cx).update(cx, |b, cx| b.open(file.clone(), line, cx));
         return true;
     }
@@ -84,10 +81,27 @@ pub fn show(found: &Found, readable: bool, cx: &mut App) -> bool {
 /// Shows a diagram of the chat here, to zoom and drag.
 pub fn show_diagram(drawing: Arc<Drawing>, cx: &mut App) {
     beside(cx).update(cx, |b, cx| {
-        let page = cx.new(|_| DiagramPage::new(drawing));
-        b.shown = Some(Shown::Diagram(page));
+        b.shown = Some(Shown::Picture(PicturePage::drawing(drawing, cx)));
         cx.notify();
     });
+}
+
+/// Shows a picture beside the chat on Home. False: it is for the app the system has for it.
+pub fn show_picture(file: Option<PictureFile>, cx: &mut App) -> bool {
+    let Some(file) = file.filter(|_| on_home(cx)) else {
+        return false;
+    };
+    beside(cx).update(cx, |b, cx| {
+        b.shown = Some(Shown::Picture(PicturePage::file(file, cx)));
+        cx.notify();
+    });
+    true
+}
+
+fn on_home(cx: &App) -> bool {
+    // A terminal pane, whose links come here too, can stand without the app's pages (its tests).
+    let shell = cx.try_global::<nav::Shell>();
+    shell.is_some_and(|s| *s.nav.read(cx).current() == Route::Home)
 }
 
 impl Beside {
@@ -153,9 +167,14 @@ impl Render for Beside {
                 let path = SharedString::from(path.to_string_lossy().into_owned());
                 (name, path, AnyView::from(page.clone()))
             }
-            Shown::Diagram(page) => {
-                let name = SharedString::from(page.read(cx).name());
-                (name.clone(), name, AnyView::from(page.clone()))
+            Shown::Picture(page) => {
+                let shown = page.read(cx);
+                let name = shown.name();
+                let path = shown.path().map_or_else(
+                    || name.clone(),
+                    |p| SharedString::from(p.to_string_lossy().into_owned()),
+                );
+                (name, path, AnyView::from(page.clone()))
             }
         });
         v_flex()

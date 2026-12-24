@@ -68,6 +68,40 @@ describe.skipIf(!realDaemonAvailable())('the person and a PR', { timeout: 120_00
     expect(said.some((t) => t.includes('Merged by the person in Captain'))).toBe(true);
   });
 
+  test('one stacked on another waits for it: its merge would not reach main', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new Root --phase draft`;
+    await w.capJson`task set ${root.id} --pr-per-subtask --expect-version ${root.version}`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --brief go --acceptance ok`
+      ).task;
+    const [below, above] = [await sub('Below'), await sub('Above')];
+    await w.capJson`task block ${below.id} ${above.id}`;
+    const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+    await w.capJson`plan approve ${root.id} --expect-version ${now.version}`;
+    const urls = async () =>
+      (await w.capJson<{ items: { url: string }[] }>`task prs ${root.id}`).items.map((p) => p.url);
+    for (const [n, t] of [below, above].entries()) {
+      await w.cap`run start ${t.id}`;
+      await until(`PR ${String(n + 1)}`, async () => (await urls()).length === n + 1);
+    }
+    const second = URL.replace(/1$/, '2');
+    await w.capJson`task ready-pr ${root.id} ${second}`;
+    const early = await w.cap`task merge-pr ${root.id} ${second} --yes`;
+    expect(early.stderr + early.stdout).toContain(`builds on ${URL}: merge that one first`);
+    expect(calls(w, 'merge')).toEqual([]);
+
+    await w.capJson`task ready-pr ${root.id} ${URL}`;
+    await w.capJson`task merge-pr ${root.id} ${URL} --yes`;
+  });
+
   test("only the task's own PRs", async () => {
     const w = await world({ github: { viewer: 'luke' }, agents: {} });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Other'} --phase approved`;
