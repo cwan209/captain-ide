@@ -109,7 +109,7 @@ fn new_pane(dir: Option<PathBuf>, cx: &mut App) -> Entity<TermPane> {
         Box::new(|_, _| Ok(Source::fed()))
     };
     cx.new(|cx| {
-        let pane = TermPane::new(t!("终端", "Terminal").into(), connect, cx);
+        let pane = TermPane::new(t!("终端", "Terminal").into(), connect, cx).taking_files();
         pane.shared.borrow_mut().own = true;
         pane.with_roots(open_path::captain_roots)
     })
