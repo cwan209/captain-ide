@@ -291,7 +291,7 @@ impl Render for Workspace {
             .p_1()
             .bg(Tone::Background.hsla(cx));
         if let Some(e) = &self.error {
-            grid = grid.child(div().text_color(Tone::NeedsYou.hsla(cx)).child(e.clone()));
+            grid = grid.child(div().text_color(Tone::Failed.hsla(cx)).child(e.clone()));
         }
         for r in 0..rows {
             let mut row = div().flex().flex_row().flex_1().gap_1().min_h_0();
@@ -321,7 +321,7 @@ impl Render for Workspace {
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(div().flex_shrink_0().child(pane.label.clone()))
-                    .children(status.map(|s| div().text_color(Tone::NeedsYou.hsla(cx)).child(s)))
+                    .children(status.map(|s| div().text_color(Tone::Failed.hsla(cx)).child(s)))
                     .child(div().flex_1())
                     .child(
                         div()

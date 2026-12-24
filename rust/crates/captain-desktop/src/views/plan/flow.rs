@@ -208,7 +208,7 @@ impl PlanPage {
         let opened = links::open_in_task(url, &self.data.root_id, cx);
         cx.spawn(async move |this, cx| {
             if let Some((text, tone)) = opened.await {
-                let _ = this.update(cx, |p, cx| p.say((text, tone == Tone::NeedsYou), cx));
+                let _ = this.update(cx, |p, cx| p.say((text, tone == Tone::Failed), cx));
             }
         })
         .detach();

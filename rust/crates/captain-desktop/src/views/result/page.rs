@@ -226,7 +226,7 @@ impl ResultTab {
         let (done, say) = (links::open_in_task(url, &self.task, cx), self.say.clone());
         cx.spawn(async move |_, cx| {
             if let Some((text, tone)) = done.await {
-                cx.update(|cx| say(text, tone == Tone::NeedsYou, cx));
+                cx.update(|cx| say(text, tone == Tone::Failed, cx));
             }
         })
         .detach();

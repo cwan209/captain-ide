@@ -91,7 +91,7 @@ impl Render for SafeMode {
         div()
             .id("safe-mode-why")
             .flex_none()
-            .when(crashed, |d| d.text_color(Tone::NeedsYou.hsla(cx)))
+            .when(crashed, |d| d.text_color(Tone::Failed.hsla(cx)))
             .tooltip(move |window, cx| {
                 Tooltip::new(SharedString::from(why.clone())).build(window, cx)
             })

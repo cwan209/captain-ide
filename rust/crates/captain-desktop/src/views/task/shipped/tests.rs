@@ -130,7 +130,7 @@ fn failures_need_the_person() {
         "There is no PR host, so Quoll merges a finished tree into main itself, but /r has uncommitted changes.",
     ] {
         let (_, tone, _) = read(&[note(n)]).outcome.expect(n);
-        assert_eq!(tone, Tone::NeedsYou, "{n}");
+        assert_eq!(tone, Tone::Failed, "{n}");
     }
     let (_, tone, _) = read(&[note(
         "Nothing to open a PR for: captain/t_1 has no commits beyond main.",

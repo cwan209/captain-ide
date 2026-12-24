@@ -264,7 +264,7 @@ pub fn evidence(
 fn check(id: &str, i: usize, k: &Check, texts: &mut Texts, cx: &mut Context<Cards>) -> AnyElement {
     let (sign, word) = k.mark.sign();
     let tone = match k.mark {
-        verdict::Mark::Fail => Tone::NeedsYou,
+        verdict::Mark::Fail => Tone::Failed,
         verdict::Mark::Unchecked => Tone::Caution,
         verdict::Mark::Pass => Tone::Success,
     };

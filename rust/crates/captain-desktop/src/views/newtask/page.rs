@@ -212,7 +212,7 @@ impl Render for NewTaskPage {
                     .test_support()
                     .aria_label(text)
                     .text_sm()
-                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .text_color(Tone::Failed.hsla(cx))
                     .child(text)
             }))
             .child(

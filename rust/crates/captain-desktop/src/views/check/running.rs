@@ -103,7 +103,7 @@ impl CheckView {
                 }
                 State::Passed => div().text_color(muted).child("✓").into_any_element(),
                 State::Failed => {
-                    let red = Tone::NeedsYou.hsla(cx);
+                    let red = Tone::Failed.hsla(cx);
                     div().text_color(red).child("✗").into_any_element()
                 }
                 State::Waiting => div().text_color(muted).child("○").into_any_element(),

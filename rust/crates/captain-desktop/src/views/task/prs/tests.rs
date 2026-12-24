@@ -68,7 +68,7 @@ fn what_waits_on_the_person_is_first_and_what_ended_last() {
         ]
     );
     // Red is for what nobody is on: the check an agent is fixing is not.
-    assert_eq!(rows[1].state.1, Tone::NeedsYou);
+    assert_eq!(rows[1].state.1, Tone::Failed);
     assert_eq!(rows[2].state.1, Tone::Running);
     assert!(rows[2].busy);
     assert_eq!(rows[0].act, Act::Handle("t_5".into()));
@@ -252,7 +252,7 @@ fn a_conflict_is_a_status_of_its_own() {
         rows_of(&[item(1, &both, &doing(state, &about))], &json!([])).remove(0)
     };
     let left = row("nobody", json!("conflict"));
-    assert_eq!(left.state, ("有冲突".into(), Tone::NeedsYou));
+    assert_eq!(left.state, ("有冲突".into(), Tone::Failed));
     assert_eq!(left.facts[0], ("CI 没过".into(), Tone::Caution));
     let fixing = row("working", json!("conflict"));
     assert_eq!(fixing.state, ("agent 正在解决冲突".into(), Tone::Running));

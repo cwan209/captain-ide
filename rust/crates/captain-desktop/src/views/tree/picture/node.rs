@@ -95,7 +95,7 @@ impl TreeView {
         let s = look.scale;
         let tone = match item.status {
             Status::NeedsYou => Tone::Waiting,
-            Status::Failed => Tone::NeedsYou,
+            Status::Failed => Tone::Failed,
             _ => Tone::Muted,
         };
         let nested = item.kids > 0 && item.parent.is_some();
@@ -195,7 +195,7 @@ fn mark(item: &Item, look: &Look) -> StatusMark {
 /// The border's colour and how strong it is.
 fn edge(item: &Item) -> (Tone, f32) {
     match item.status.tone() {
-        tone @ (Tone::NeedsYou | Tone::Waiting) => (tone, 1.),
+        tone @ (Tone::Failed | Tone::Waiting) => (tone, 1.),
         Tone::Running => (Tone::Running, 0.6),
         Tone::Success => (Tone::Success, 0.5),
         _ => (Tone::Border, 1.),

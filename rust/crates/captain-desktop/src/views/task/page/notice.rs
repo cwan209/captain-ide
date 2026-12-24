@@ -19,7 +19,7 @@ impl TaskPage {
         failed: bool,
         cx: &mut Context<Self>,
     ) {
-        let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
+        let tone = if failed { Tone::Failed } else { Tone::Muted };
         // Empty words take a waiting line away.
         self.notice = (!text.is_empty()).then(|| (text.into(), tone));
         cx.notify();
@@ -59,7 +59,7 @@ impl TaskPage {
                     .text_xs()
                     // A failure is there to be read, and it can be closed.
                     .map(|d| {
-                        if tone == Tone::NeedsYou {
+                        if tone == Tone::Failed {
                             d.whitespace_normal().line_clamp(4)
                         } else {
                             d.truncate()
@@ -68,7 +68,7 @@ impl TaskPage {
                     .text_color(tone.hsla(cx))
                     .tooltip(parts::whole(text.clone()))
                     .child(text),
-                tone == Tone::NeedsYou,
+                tone == Tone::Failed,
                 cx.listener(|this, _, _, cx| {
                     this.notice = None;
                     cx.notify();

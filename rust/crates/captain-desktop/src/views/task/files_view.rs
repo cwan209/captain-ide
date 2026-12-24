@@ -245,7 +245,7 @@ impl FilesPanel {
         let say = self.say.clone();
         cx.spawn(async move |_, cx| {
             if let (Some((text, tone)), Some(say)) = (done.await, say) {
-                cx.update(|cx| say(text, tone == Tone::NeedsYou, cx));
+                cx.update(|cx| say(text, tone == Tone::Failed, cx));
             }
         })
         .detach();
