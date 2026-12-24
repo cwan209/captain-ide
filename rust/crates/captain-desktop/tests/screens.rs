@@ -90,18 +90,18 @@ mod screens {
         run.line(&mut cx, "find id:plan-pop-send");
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
-        // The task table sits under the decisions.
-        run.line(&mut cx, "scroll 300 400 0 -1600");
+        // The tasks sit under the goal.
+        run.line(&mut cx, "scroll 300 400 0 -200");
         run.shot(&mut cx, "03c-plan-table");
 
         run.line(
             &mut cx,
             "click id:table-fold-t_00000000000000000000000000000004",
         );
-        run.line(&mut cx, "scroll 300 400 0 -300");
+        run.line(&mut cx, "scroll 300 400 0 -200");
         run.shot(&mut cx, "03d-plan-task-code");
         // Another option of a decision, picked in its own column.
-        run.line(&mut cx, "scroll 300 400 0 800");
+        run.line(&mut cx, "scroll 300 400 0 -1100");
         run.line(&mut cx, "click id:plan-pick-1-1");
         run.shot(&mut cx, "03e-plan-other-choice");
 
