@@ -105,17 +105,22 @@ function main(): number {
   }
   const commit = /^repos\/(.+)\/commits\/([^/]+)$/.exec(args[1] ?? '');
   if (args[0] === 'api' && commit !== null) {
-    const of = state.prs.find((p) => p.repo === commit[1] && p.headSha === commit[2]);
-    process.stdout.write(`${of?.headAt ?? ''}\n`);
-    return of === undefined ? 1 : 0;
+    const at = state.prs
+      .filter((p) => p.repo === commit[1])
+      .flatMap((p) => [{ sha: p.headSha, at: p.headAt }, ...p.earlier])
+      .find((c) => c.sha === commit[2])?.at;
+    process.stdout.write(`${at ?? ''}\n`);
+    return at === undefined ? 1 : 0;
   }
   const activity = /^repos\/(.+)\/activity$/.exec(args[3] ?? '');
   if (args[0] === 'api' && activity !== null) {
     const of = state.prs.filter(
       (p) => p.repo === activity[1] && args.includes(`ref=refs/heads/${p.headRef}`),
     );
-    const pushed = of.filter((p) => args.at(-1)?.includes(`"${p.headSha}"`) === true);
-    process.stdout.write(pushed.map((p) => `${p.pushedAt ?? ''}\n`).join(''));
+    const pushed = of
+      .flatMap((p) => [{ sha: p.headSha, at: p.pushedAt ?? '' }, ...p.earlier])
+      .filter((c) => args.at(-1)?.includes(`"${c.sha}"`) === true);
+    process.stdout.write(pushed.map((c) => `${c.at}\n`).join(''));
     return 0;
   }
   if (args[0] !== 'api' || args[1] !== 'graphql') {

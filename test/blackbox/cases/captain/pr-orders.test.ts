@@ -1,10 +1,11 @@
 // Luke 12/24: "Surely you don't need opus to just approve a pr". One thing the person asks for on a
 // PR is done by Captain through the daemon, which checks the person's own words itself.
 import type { CaptainMessage, Task } from '@captain/protocol';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -246,5 +247,53 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     await say(w, `merge ${PR}`);
     expect(await order(w, `merge ${PR} --words merge`)).toContain('did not open');
     expect(writes(w).at(-1)?.[2]).toBe('https://github.com/acme/app/pull/53');
+  });
+  test('an order holds when Quoll brought main in after it, not when work was added', async () => {
+    const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
+    await w.capJson`source add gh-mine --kind github-pr`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new Greeting --phase approved --brief hi --acceptance ok`;
+    await w.capJson`run start ${task.id}`;
+    const now = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    await until('the task to pass', async () => (await now()).intent === 'done');
+    const hub = join(w.home, '..', 'hub');
+    execFileSync('git', ['clone', '-q', w.remote, hub]);
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', hub, '-c', 'user.name=w', '-c', 'user.email=w@x.com', ...args], {
+        encoding: 'utf8',
+      }).trim();
+    const head = () => {
+      git('fetch', '-q');
+      return git('rev-parse', `origin/${branchOf(task)}`);
+    };
+    const url = `https://github.com/acme/app/pull/1`;
+    const old = head();
+    const pr = { repo: 'acme/app', number: 1, headRef: branchOf(task), title: 'Greeting' };
+    const poll = async (now: object) => {
+      w.github?.set([{ ...pr, ...now }]);
+      await w.capJson`source poll gh-mine`;
+    };
+    await poll({ headSha: old });
+    await say(w, `merge ${url}`);
+
+    // Another PR lands, and GitHub alone cannot merge this one any more.
+    writeFileSync(join(hub, 'other.txt'), 'x\n');
+    git('add', '-A');
+    git('commit', '-qm', 'Add other.txt');
+    git('push', '-q', 'origin', 'HEAD:main');
+    await poll({ headSha: old, mergeable: 'CONFLICTING' });
+    await until('main in the branch', () => head() !== old);
+
+    const late = '2999-01-01T00:00:00Z';
+    const newest = { headAt: late, pushedAt: late };
+    await poll({ headSha: 'f'.repeat(40), ...newest, earlier: [{ sha: head(), at: late }] });
+    expect(await order(w, `merge ${url} --words merge`)).toContain('after the person');
+    // What was under Quoll's merge had not been there when they said it.
+    await poll({ headSha: head(), ...newest, earlier: [{ sha: old, at: late }] });
+    expect(await order(w, `merge ${url} --words merge`)).toContain('after the person');
+    const seen = { sha: old, at: '2026-01-01T00:00:00Z' };
+    await poll({ headSha: head(), ...newest, earlier: [seen] });
+    expect(await order(w, `merge ${url} --words merge`)).toContain('Merged');
   });
 });
