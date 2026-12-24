@@ -163,3 +163,15 @@ async fn deleting_a_branch_forgets_what_was_checked_of_a_task_that_is_gone() {
 }
 
 const CHECKED_REFS: &str = "refs/captain/checked";
+
+/// Branches from before the product was renamed are still ours.
+#[test]
+fn both_prefixes_are_recognised() {
+    for ours in ["capi/abc-1234", "captain/abc-1234", "captain/t_01abc"] {
+        assert!(is_task_branch(ours), "{ours}");
+    }
+    for not in ["capi/", "capitol/x", "feature/capi/x", "capi/t_1-try-2"] {
+        assert!(!is_task_branch(not), "{not}");
+    }
+    assert!(may_be_of("captain/same-1234", "t_ab1234"));
+}
