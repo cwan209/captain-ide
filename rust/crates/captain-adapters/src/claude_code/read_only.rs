@@ -101,7 +101,7 @@ pub fn opens_captain_files(
     })
 }
 
-fn holds_secrets(path: &str) -> bool {
+pub(super) fn holds_secrets(path: &str) -> bool {
     // The Mac's file system does not tell upper from lower case.
     path.to_lowercase().split('/').any(|part| {
         SECRET_PLACES.contains(&part)

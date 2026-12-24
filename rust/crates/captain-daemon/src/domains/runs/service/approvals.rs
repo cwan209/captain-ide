@@ -1,10 +1,11 @@
 //! Take-over, the person's attention, and permission approvals.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use captain_adapters::{AgentEvent, ApprovalDecision, Approvals};
 use captain_core::domains::asks::ALLOWED_FOR_TASK;
-use captain_core::{Ask, AskKind, AskState, Run, UpdateRunParams};
+use captain_core::{Ask, AskKind, AskState, Run, RunRole, UpdateRunParams};
 use captain_protocol::{AskReason, CaptainError};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -16,6 +17,11 @@ use crate::supervisor::left_behind;
 use super::{
     ANSWER_IN_TERMINAL, NeedsUser, RunNeedsUser, Runs, decidable_in_captain, lock, validation,
 };
+
+const NOT_FOR_A_VERIFIER: &str = "Refused: outside the sandbox a reviewer runs only the repository's \
+own commands (`make test`, `go test ./...`, `npm test`), with nothing chained on but looking at \
+their output. Run anything else inside the sandbox. If a criterion cannot be checked that way, say so \
+in your verdict; do not count it against the work.";
 
 impl Runs {
     // ---- takeover ----------------------------------------------------------------------------
@@ -140,12 +146,23 @@ impl Runs {
         let ends = adapter.only_ends(event, payload);
         let why = if adapter.asks_only_to_read(event, payload, &self.opts.home) {
             "a read-only lookup"
+        } else if lock(&self.st).own_code_free.contains(&run.id)
+            && adapter.runs_own_code(event, payload, Path::new(&run.cwd), &self.opts.home)
+        {
+            "a command of the task's own repository, or a look at a file"
         } else if let (Some(task), Some(call)) = (run.task_id, adapter.exact_call(event, payload))
             && lock(&self.st).allowed_calls.contains(&(task, call))
         {
             "a command the person allowed for this task"
         } else if left_behind::all_of_run(&run.id, &self.opts.home, ends).await {
             "it ends only what this run started"
+        } else if run.role == RunRole::Verifier && adapter.exact_call(event, payload).is_some() {
+            // It has nobody to ask: a card would hold up the check until the person saw it.
+            tracing::info!(run = run_id, "a verifier was refused to leave the sandbox");
+            return adapter.approval_reply(&ApprovalDecision {
+                allow: false,
+                message: Some(NOT_FOR_A_VERIFIER.into()),
+            });
         } else {
             return None;
         };

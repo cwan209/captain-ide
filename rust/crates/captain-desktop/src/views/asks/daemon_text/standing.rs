@@ -51,6 +51,8 @@ const UNDELIVERED: &str = "An earlier Quoll stopped before it delivered finished
 const THEN_OPEN: &str = ", then open a pull request from ";
 const DIED: &str = "Claude ended right after it started ";
 const FOR_CAPTAIN: &str = "for Quoll itself";
+/// Claude's own words for `--resume` with a conversation it does not have.
+const NO_SESSION: &str = "No conversation found";
 const LAST_WORDS: &str = "Its last words: ";
 const HELD: &str = "Quoll starts no other agent";
 const BY_ITSELF: &str = "Quoll tries it again by itself";
@@ -83,12 +85,13 @@ pub(super) fn standing(b: &str) -> Option<Said> {
             Some((w, hint)) if hint.contains("capi") => w,
             _ => why,
         };
-        let why = reason(why);
+        let (why, how) = cause(why);
+        let how = how.map_or_else(String::new, |h| format!("\n{h}"));
         return some(
             t!("没法验收", "Couldn't check"),
             tf!(
-                "验收没能进行：{why}。现在没有人在验收这个任务。\n解决后点「重新验收」。",
-                "The check could not run: {why}. Nobody is checking the task now.\nOnce that is settled, click “Verify again”."
+                "验收没能进行：{why}。现在没有人在验收这个任务。{how}\n解决后点「重新验收」。",
+                "The check could not run: {why}. Nobody is checking the task now.{how}\nOnce that is settled, click “Verify again”."
             ),
             Next::Verify,
         );
@@ -361,6 +364,18 @@ fn died(rest: &str) -> Option<Said> {
         .map(|w| format!("\n{w}"))
         .unwrap_or_default();
     let does = lines.next().unwrap_or_default();
+    // Quoll does not try that conversation again (`captain/service/launch.rs`).
+    if first.starts_with(FOR_CAPTAIN) && words.contains(NO_SESSION) {
+        return some(
+            t!("Quoll 要重新开始对话", "Quoll starts a new conversation"),
+            t!(
+                "Claude 找不到 Quoll 之前的对话了。给 Quoll 发条消息，它会开一段新的；之前说过的话它不记得，任务都还在。",
+                "Claude no longer finds Quoll's earlier conversation. Send Quoll a message and it starts a new one; it does not remember what was said before, but the tasks are all there."
+            )
+            .to_owned(),
+            Next::OpenTask,
+        );
+    }
     let old = if rest.ends_with(TOO_OLD) {
         too_old()
     } else {

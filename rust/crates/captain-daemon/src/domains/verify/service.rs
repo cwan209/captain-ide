@@ -24,6 +24,7 @@ use serde_json::Value;
 pub mod answers;
 mod brief;
 mod changed;
+mod commands;
 mod died;
 pub(crate) mod findings;
 mod handed_early;
@@ -36,6 +37,7 @@ mod not_checked;
 mod off_branch;
 mod panel;
 mod person;
+mod proven;
 mod record;
 mod recovery;
 mod reworded;
@@ -49,7 +51,7 @@ mod withdraw;
 pub(crate) use reworded::reworded_since;
 
 use super::in_flight::{InFlightFile, Saved};
-use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
+use super::shell::{Jail, JailPaths, tmp_dirs};
 use super::verifier_model;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -64,6 +66,7 @@ use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
 use died::{Died, Kept};
+use proven::Proven;
 
 /// Failed verifier checks on one task before its next failure goes to the person, not the leader.
 pub const MAX_FAILED_CHECKS: usize = 3;
@@ -205,7 +208,7 @@ enum Flight {
 struct State {
     in_flight: HashMap<String, Flight>,
     /// When the person last spoke to each task's worker (#392).
-    spoke: HashMap<String, Instant>,
+    spoke: HashMap<String, rework::Spoke>,
     subs: Vec<Subscription>,
 }
 
@@ -242,6 +245,8 @@ pub struct Verify {
     state: Mutex<State>,
     trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
+    /// What the daemon saw pass, for the verifier's brief.
+    proven: Arc<Proven>,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
     after_turn_of: InFlightFile<Vec<String>>,
     /// Held while a verdict is acted on; stopping waits for it.
@@ -265,6 +270,7 @@ impl Verify {
         let saved = InFlightFile::new(&rt.config.home);
         let after_turn_of = InFlightFile::named(&rt.config.home, "verify-after-turn.json");
         after_turn_of.load();
+        let proven = Proven::new(Arc::clone(&rt), Arc::clone(&worktrees));
         Arc::new(Self {
             rt,
             store,
@@ -278,6 +284,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
+            proven,
             after_turn_of,
             acting: tokio::sync::RwLock::default(),
         })
@@ -389,27 +396,21 @@ impl Verify {
         // alone. So it does where a light task changed no file.
         let untouched = self.light_and_untouched(task, own.as_ref(), &place).await?;
         let commands = self.checks_for(repo.as_deref().filter(|_| !untouched))?;
-        let mut results: Vec<CommandResult> = Vec::new();
-        let jail = if commands.is_empty() {
-            Jail::default()
-        } else {
-            self.jail(Path::new(place.path())).await
-        };
-        for command in &commands {
-            let r = shell_command(command, Path::new(place.path()), self.timeout, &jail).await;
-            let ok = r.ok;
-            results.push(r);
-            if !ok {
-                break;
-            }
-        }
-        // Dropped while the commands ran: the person spoke to the worker (#343), or the task's
-        // status changed.
+        let results = self
+            .run_commands(&task.id, Path::new(place.path()), &commands)
+            .await?;
+        // Dropped while the commands ran: the task's status changed.
         self.drop_withdrawn(&task.id)?;
         if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since)
         {
             return Ok(VerifyOut::none());
         }
+        let Some(results) = results else {
+            self.lock().in_flight.remove(&task.id);
+            self.saved.forget(&task.id);
+            self.never_ended(&task.id).await?;
+            return Ok(VerifyOut::none());
+        };
         if !commands.is_empty() {
             let failed = results.iter().find(|r| !r.ok);
             let verdict = self.record(&RecordVerdictParams {
@@ -678,7 +679,7 @@ impl Verify {
             return Ok(());
         }
         // The worktree is as it was when the check began: this is what the verdict is about.
-        self.worktrees.pin_judged(task_id).await;
+        self.worktrees.pin_judged(task_id, &flight.before).await;
         self.judged(task_id, &flight).await
     }
 }
@@ -730,9 +731,10 @@ impl Domain for Verify {
             .rt
             .bus
             .on(move |MergedIn(task): &MergedIn| me.drop_merged(task));
+        let on_check = self.proven.listen(&self.rt.bus);
         self.lock()
             .subs
-            .extend([on_commit, on_run, on_late, on_merge]);
+            .extend([on_commit, on_run, on_late, on_merge, on_check]);
         Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);

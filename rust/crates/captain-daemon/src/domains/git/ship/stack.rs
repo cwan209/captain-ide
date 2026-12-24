@@ -95,7 +95,16 @@ impl ShipTrees {
         lower: &Task,
         repo_p: &Path,
     ) -> Result<bool, CaptainError> {
-        let mut done = self.worktrees.restack(repo_p, upper, lower).await?;
+        let below = self.worktrees.branch_of(&lower.id);
+        let landed = self.merged_pr(repo_p, &below).await?;
+        if let Some(pr) = &landed {
+            self.fetch_head(repo_p, pr).await;
+        }
+        let landed = landed.map(|pr| pr.head_ref_oid);
+        let mut done = self
+            .worktrees
+            .restack(repo_p, upper, landed.as_deref())
+            .await?;
         if matches!(done, Restacked::Conflicts(_)) {
             let (_, onto) = self.worktrees.fetch_default(repo_p).await?;
             if let Some(merged) = self.past_squashes(upper, repo_p, &onto).await? {

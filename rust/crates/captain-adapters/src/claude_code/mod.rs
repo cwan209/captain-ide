@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod approval;
+mod check_call;
 pub mod closing_log;
 pub mod context_log;
 mod draft;
@@ -22,6 +23,7 @@ pub mod session_log;
 pub mod settings;
 mod shell_commit;
 mod shell_kill;
+mod shell_own;
 mod shell_read;
 mod shell_words;
 pub mod tool_summary;
@@ -198,6 +200,10 @@ impl Adapter for ClaudeCode {
         activity::tool_step(raw)
     }
 
+    fn check_call(&self, raw: &RawSignal) -> Option<crate::types::CheckCall> {
+        check_call::check_call(raw)
+    }
+
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         screen::is_at_input_prompt(screen)
     }
@@ -273,6 +279,26 @@ impl Adapter for ClaudeCode {
         }
     }
 
+    fn runs_own_code(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+        folder: &std::path::Path,
+        captain_home: &std::path::Path,
+    ) -> bool {
+        let input = payload.get("tool_input");
+        let word = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_str()).map(str::to_owned);
+        let tool = word(payload.get("tool_name")).unwrap_or_default();
+        let command = word(input.and_then(|i| i.get("command")));
+        let cwd = word(payload.get("cwd"));
+        signal == "PermissionRequest"
+            && approval::is_outside_sandbox(&tool, input)
+            && command.is_some_and(|c| {
+                let cwd = cwd.as_deref().map_or(folder, std::path::Path::new);
+                shell_own::only_own(&c, cwd, folder, captain_home)
+            })
+    }
+
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         let input = payload.get("tool_input");
         let tool = payload.get("tool_name")?.as_str()?;
@@ -284,7 +310,10 @@ impl Adapter for ClaudeCode {
         // One yes to a commit is for the task's later ones too, whose messages all differ.
         Some(
             shell_commit::commits_in(command, std::path::Path::new(cwd)).map_or_else(
-                || format!("{cwd}\0{command}"),
+                || {
+                    shell_own::kind_of(command, std::path::Path::new(cwd))
+                        .unwrap_or_else(|| format!("{cwd}\0{command}"))
+                },
                 |repo| format!("{}\0git commit", repo.display()),
             ),
         )
@@ -311,10 +340,14 @@ impl Adapter for ClaudeCode {
         if prompt.trim_start().starts_with("<task-notification>") {
             return None;
         }
+        self.prompt_note_reply(STRAY_PROMPT)
+    }
+
+    fn prompt_note_reply(&self, note: &str) -> Option<String> {
         Some(
             json!({ "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": STRAY_PROMPT,
+                "additionalContext": note,
             } })
             .to_string(),
         )

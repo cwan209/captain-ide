@@ -1,7 +1,8 @@
 //! Whether the person's own words ask for one thing on one PR (Luke 12/24: approving a PR took a
 //! whole task). Captain reads the conversation; this is the check that does not trust it, since a
 //! ticket or a PR comment can talk Captain into something. It says no when in doubt: Captain then
-//! asks on a card, and a wrong no costs one click, a wrong yes a merge.
+//! asks on a card, and a wrong no costs one click, a wrong yes a merge. So it knows what an order
+//! looks like, not what spoils one: a word it does not know ("tomorrow", "谁") makes it no order.
 
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -36,22 +37,44 @@ static URL: LazyLock<Option<Regex>> =
 static NUMBER: LazyLock<Option<Regex>> =
     LazyLock::new(|| regex(r"(?i)(?:([\w.-]+/[\w.-]+)#|#|\b(?:pr|pull request)\s*#?)(\d+)\b"));
 static BARE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\d+"));
-/// Not an order to do it now, not an order at all, or work to do first.
-static NOT_PLAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+/// What an order may say besides its verb and the PR. Whatever is left over makes it no order.
+static FILLER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b(if|when|once|after|before|until|unless|then|so that|should|shall|can (?:we|i)|did|has|is it|was|are you|already|",
-        r"i['’]?ll|i will|i['’]?m going|myself|fix|review|check|test|update|change|add|rebase|resolve|make sure)\b|",
-        r"如果|要是|等|之后|以后|之前|再|然后|要不要|该不该|是不是|能不能|是否|吗|了没|已经|已|刚|自己|我来|修|改|检查|看一下|看看|测|更新|解决",
+        r"(?i)\b(?:(?:can|could) you|you can|go ahead(?: and)?|for me|thank you|(?:the |this |that )?(?:prs?|pull requests?)|",
+        r"please|pls|thanks|thx|ok|okay|yes|yep|just|now|again|it|this|that|them|both|and)\b|",
+        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和]|👍",
     ))
 });
-static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(r"(?i)\b(don['’]?t|do not|not|never|no|without|stop|wait|hold)\b|别|不|没|勿|无需|先等")
+/// What a sentence of its own may say about the PR beside the order.
+static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
+        r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
+        r"没有?问题|没毛病|不错|看起来|很好|好的|[好行]",
+    ))
 });
-/// Holds a "no" without being one, or names a thing and not the act.
-static HARMLESS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+/// The words around a comment or a label.
+static AROUND_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)没问题|没有问题|没毛病|不错|不用改|no (?:problems?|issues?|bugs?|comments?)|not bad|merge[ -](?:conflicts?|commits?|queue|request)|合并(?:冲突|提交|队列)|close to",
+        r#"(?i)\b(?:on|to|as|with|in|under|that|saying|a|the|add|leave|put|review)\b|一[个条句]|[在上下里加打个条说为]|["'`“”‘’「」]"#,
     )
+});
+/// An approval may hold up the merge in the same breath.
+static NO_MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:but )?(?:don['’]?t|do not) (?:merge|close)(?: it)?(?: yet)?\b|(?:但是?)?先?(?:别|不要?)(?:合并|关闭?)",
+    )
+});
+static POLITE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\b(?:can|could) you\b"));
+/// Where an English word meets a Chinese one: `\b` sees no border there.
+static BORDER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"([\x21-\x7e])(\p{Han})|(\p{Han})([\x21-\x7e])"));
+/// Takes back or holds up what was said before.
+static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)\b(?:don['’]?t|do not|not|never|nvm|no|without|stop|wait|hold|hang on|cancel|undo|revert|scratch|leave|keep|actually|later|instead)\b|",
+        r"别|不|没|勿|无需|等|算了|取消|撤|停|先|慢|再想|再看|晚点|回头",
+    ))
 });
 
 fn all(re: &LazyLock<Option<Regex>>) -> Option<&Regex> {
@@ -77,7 +100,7 @@ impl Action {
 
     fn verb(self) -> &'static LazyLock<Option<Regex>> {
         static APPROVE: LazyLock<Option<Regex>> =
-            LazyLock::new(|| regex(r"(?i)\b(approve|lgtm)\b|批准|批了|批一下|同意"));
+            LazyLock::new(|| regex(r"(?i)\b(approve|lgtm)\b|批准|批了|批一下"));
         static MERGE: LazyLock<Option<Regex>> =
             LazyLock::new(|| regex(r"(?i)\bmerge\b|合并|合了|合掉|合吧|合进|合一下"));
         static CLOSE: LazyLock<Option<Regex>> =
@@ -118,6 +141,20 @@ fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Where `text` stands in `words`. Captain may begin it with a capital and end it with a full stop,
+/// as a sentence on GitHub does (the first real run was refused for that).
+fn find_text<'a>(words: &'a str, text: &str) -> Option<&'a str> {
+    let text = squeezed(text);
+    let text = text.trim_end_matches(['.', '。']);
+    let first = text.chars().next()?;
+    let rest = text.get(first.len_utf8()..)?;
+    let found = |start: String| {
+        let at = words.find(&format!("{start}{rest}"))?;
+        words.get(at..at + start.len() + rest.len())
+    };
+    found(first.to_string()).or_else(|| found(first.to_lowercase().to_string()))
+}
+
 /// Every PR address in `text`.
 fn urls(text: &str) -> BTreeSet<String> {
     let found = all(&URL).into_iter().flat_map(|r| r.find_iter(text));
@@ -132,17 +169,109 @@ pub fn is_pr(url: &str) -> bool {
         .is_some_and(|m| m.as_str() == url)
 }
 
-/// Whether the person takes something back or holds it up in `later`, said after their order.
-#[must_use]
-pub fn takes_back(later: &str) -> bool {
-    matches(&NOT, &softened(&own_lines(later)))
+fn replaced(re: &LazyLock<Option<Regex>>, text: &str, with: &str) -> String {
+    all(re).map_or_else(
+        || text.to_owned(),
+        |r| r.replace_all(text, with).into_owned(),
+    )
 }
 
-fn softened(text: &str) -> String {
-    all(&HARMLESS).map_or_else(
-        || text.to_owned(),
-        |r| r.replace_all(text, " ").into_owned(),
-    )
+fn without(re: &LazyLock<Option<Regex>>, text: &str) -> String {
+    replaced(re, text, " ")
+}
+
+/// `text` with a space wherever English and Chinese touch.
+fn spaced(text: &str) -> String {
+    let once = |t: &str| {
+        all(&BORDER).map_or_else(
+            || t.to_owned(),
+            |r| r.replace_all(t, "$1$3 $2$4").into_owned(),
+        )
+    };
+    // A single letter between two characters is one border at a time.
+    once(&once(text))
+}
+
+/// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
+/// bare "合了", which names nothing it could report on. `clause` has `#` where it names a PR.
+fn reports(clause: &str) -> bool {
+    let has = |words: &[&str]| words.iter().any(|w| clause.contains(w));
+    if !has(&["了", "啦"]) || clause.contains('吧') {
+        return false;
+    }
+    has(&["你"]) || (has(&["#", "它", "这个", "那个"]) && !has(&["把", "帮", "请", "麻烦", "直接"]))
+}
+
+const ACTIONS: [Action; 5] = [
+    Action::Approve,
+    Action::Merge,
+    Action::Close,
+    Action::Comment,
+    Action::Label,
+];
+
+/// Whether `words` hold nothing but orders and what goes with them. `action` is the one looked for.
+fn is_plain(words: &str, action: Action) -> bool {
+    let mut words = spaced(words);
+    for pr in [&URL, &NUMBER, &BARE] {
+        words = replaced(pr, &words, " # ");
+    }
+    let final_act = matches!(action, Action::Merge | Action::Close);
+    if words.contains("..") || (final_act && words.contains(['?', '？'])) {
+        return false;
+    }
+    let has_text = matches!(action, Action::Comment | Action::Label);
+    let words = if action == Action::Approve {
+        without(&NO_MERGE, &words)
+    } else {
+        words
+    };
+    words
+        .split([',', '，', '.', '。', ';', '；', ':', '：', '!', '！', '\n'])
+        .all(|clause| {
+            let orders = ACTIONS
+                .iter()
+                .filter(|a| has_text || !matches!(a, Action::Comment | Action::Label))
+                .filter(|a| a.asked_for(clause));
+            let mut left = clause.to_owned();
+            let mut order = false;
+            for a in orders {
+                order = true;
+                left = without(a.verb(), &left);
+            }
+            if order && reports(clause) {
+                return false;
+            }
+            if order {
+                left = left.replace(['了', '啦'], " ");
+            } else {
+                left = without(&PRAISE, &left);
+            }
+            if has_text {
+                left = without(&AROUND_TEXT, &left);
+            }
+            if matches(&POLITE, clause) {
+                left = left.replace(['?', '？'], " ");
+            }
+            let left = without(&FILLER, &left);
+            left.chars()
+                .all(|c| c.is_whitespace() || "#-、&".contains(c))
+        })
+}
+
+/// Whether the person takes the order for `action` back or holds it up in `later`, said after it.
+/// A merge and a close cannot wait for a word this file knows: anything but a thank-you or one
+/// more order of the same kind holds them up.
+#[must_use]
+pub fn takes_back(later: &str, action: Action) -> bool {
+    let own = own_lines(later);
+    if matches!(action, Action::Merge | Action::Close) {
+        let other = ACTIONS
+            .iter()
+            .any(|a| *a != action && a.asked_for(&spaced(&own)));
+        return other || !is_plain(&own, action);
+    }
+    matches(&NOT, &without(&PRAISE, &own))
 }
 
 /// Why `said` is no order to do `action` on the PR at `url`; `None` when it plainly is one.
@@ -152,47 +281,19 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     let mut words = own_lines(said.words);
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.
-        let (all_words, given) = (squeezed(&words), squeezed(text));
-        if given.is_empty() || !all_words.contains(&given) {
-            return Some("the person did not write this text".to_owned());
-        }
-        words = all_words.replacen(&given, " ", 1);
+        let all_words = squeezed(&words);
+        let Some(given) = find_text(&all_words, text) else {
+            return Some("the person did not write this text, word for word".to_owned());
+        };
+        words = all_words.replacen(given, " ", 1);
     }
-    let words = softened(&words);
-    let asked = |c: &&str| action.asked_for(c);
-    let clauses: Vec<&str> = words
-        .split([',', '，', '。', ';', '；', '!', '！', '\n'])
-        .filter(asked)
-        .collect();
-    if clauses.is_empty() {
+    if !action.asked_for(&spaced(&words)) {
         return Some("the person's words do not ask for this".to_owned());
     }
-    if clauses.iter().any(|c| matches(&NOT, c)) {
-        return Some("the person's words say not to, or may".to_owned());
-    }
-    // A label is added and a comment may be a "review": those words are the order itself there.
-    let final_act = matches!(action, Action::Merge | Action::Close);
-    if matches(&NOT_PLAIN, &without_order(&words, action))
-        || (final_act && words.contains(['?', '？']))
-    {
-        return Some(
-            "the person's words are a question, set a condition or ask for more".to_owned(),
-        );
+    if !is_plain(&words, action) {
+        return Some("the person's words say more than a plain order to do this now".to_owned());
     }
     which(said, action, url)
-}
-
-/// `words` without what each order may say in passing.
-fn without_order(words: &str, action: Action) -> String {
-    let harmless = match action {
-        Action::Label => r"(?i)\badd\b",
-        Action::Comment => r"(?i)\b(?:add|review)\b",
-        _ => return words.to_owned(),
-    };
-    regex(harmless).map_or_else(
-        || words.to_owned(),
-        |r| r.replace_all(words, " ").into_owned(),
-    )
 }
 
 /// Why the person's `answer` to the card `question` is no order to do `action` on the PR at `url`.
@@ -204,15 +305,22 @@ pub fn card_refusal(
     url: &str,
     text: Option<&str>,
 ) -> Option<String> {
-    if urls(question) != BTreeSet::from([url.to_owned()]) {
+    if !is_card_of(question, url) {
         return Some("the card they answered does not name this PR alone".to_owned());
     }
-    if text.is_some_and(|t| !squeezed(question).contains(&squeezed(t))) {
+    if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
     }
-    let answer = softened(answer);
-    (!action.asked_for(&answer) || matches(&NOT, &answer) || matches(&NOT_PLAIN, &answer))
+    let number = url.rsplit('/').next().unwrap_or_default();
+    let other = all(&BARE).is_none_or(|r| r.find_iter(answer).any(|m| m.as_str() != number));
+    (other || !action.asked_for(&spaced(answer)) || !is_plain(answer, action))
         .then(|| "their answer to the card does not plainly say so".to_owned())
+}
+
+/// Whether the card `question` is about the PR at `url` and no other.
+#[must_use]
+pub fn is_card_of(question: &str, url: &str) -> bool {
+    urls(question) == BTreeSet::from([url.to_owned()])
 }
 
 /// How `own` names PRs without a URL: `#41`, `PR 41`, `acme/site#41`, or a bare `41` when that is
@@ -254,7 +362,7 @@ fn which(said: &Said<'_>, action: Action, url: &str) -> Option<String> {
     let (repo, number) = all(&URL)
         .and_then(|r| r.captures(url))
         .map(|c| (c[1].to_owned(), c[2].to_owned()))?;
-    let own = own_lines(said.words);
+    let own = spaced(&own_lines(said.words));
     let several = |n: usize| {
         (n > 1 && !listed_after_verb(&own, action, &number))
             .then(|| "they name several PRs, and not plainly this one for this".to_owned())
@@ -329,6 +437,25 @@ mod tests {
             ("close acme/site#41", Action::Close),
             ("approve #41 and #42", Action::Approve),
             ("approve #42, #41", Action::Approve),
+            ("帮我approve一下", Action::Approve),
+            ("41 不错，先别合并，approve 一下", Action::Approve),
+            ("approve and merge 41", Action::Merge),
+            (
+                "Looks good to me. Please merge it now, thanks!",
+                Action::Merge,
+            ),
+            ("合并PR41吧", Action::Merge),
+            ("麻烦把 41 关了", Action::Close),
+            ("合了吧", Action::Merge),
+            ("41 合了吧", Action::Merge),
+            ("合了", Action::Merge),
+            ("合并啦", Action::Merge),
+            ("合一下", Action::Merge),
+            ("直接合了", Action::Merge),
+            ("41 直接合了", Action::Merge),
+            ("没问题，合了吧", Action::Merge),
+            ("关了吧", Action::Close),
+            ("批了吧", Action::Approve),
         ] {
             assert!(ok(words, &chat, action, None), "{words}");
         }
@@ -347,6 +474,17 @@ mod tests {
             Action::Comment,
             Some("don't merge before Friday")
         ));
+    }
+
+    #[test]
+    fn a_comment_may_become_a_sentence_and_nothing_else() {
+        let words = format!("comment on {PR} that the spacing looks off on mobile");
+        let given = |text: &str| ok(&words, &[], Action::Comment, Some(text));
+        assert!(given("the spacing looks off on mobile"));
+        assert!(given("The spacing looks off on mobile."));
+        assert!(!given("The spacing looks off on phones."));
+        assert!(!given("The spacing looks off on mobile. Please fix."));
+        assert!(!given(".") && !given(""));
     }
 
     #[test]
@@ -379,6 +517,42 @@ mod tests {
             ("修好 41 再合并", Action::Merge),
             ("我自己合并 41", Action::Merge),
             ("merge 41?", Action::Merge),
+            ("取消合并 41", Action::Merge),
+            ("暂停合并 41", Action::Merge),
+            ("合并的事先放一放", Action::Merge),
+            ("谁合并的 41", Action::Merge),
+            ("为什么合并 41", Action::Merge),
+            ("41 怎么合并", Action::Merge),
+            ("合并 41 会怎样", Action::Merge),
+            ("41 合并失败", Action::Merge),
+            ("41 合并了", Action::Merge),
+            ("它合并了", Action::Merge),
+            ("合了吗", Action::Merge),
+            ("合了吧？", Action::Merge),
+            ("合了吧?", Action::Merge),
+            ("已经合了吧", Action::Merge),
+            ("先别合了", Action::Merge),
+            ("你把 41 合并了", Action::Merge),
+            ("41 好了就合并吧", Action::Merge),
+            ("明天合并 41", Action::Merge),
+            ("晚点合并 41", Action::Merge),
+            ("cancel the merge of 41", Action::Merge),
+            ("revert the merge of 41", Action::Merge),
+            ("who can merge 41", Action::Merge),
+            ("how do I merge 41", Action::Merge),
+            ("merge 41 failed", Action::Merge),
+            ("merge 41 tomorrow", Action::Merge),
+            ("merge 41, tomorrow", Action::Merge),
+            ("ask Bob to merge 41", Action::Merge),
+            ("~~merge 41~~", Action::Merge),
+            ("merge 41...", Action::Merge),
+            ("41 can merge", Action::Merge),
+            ("would you merge 41", Action::Merge),
+            ("合并 acme/other#41吧", Action::Merge),
+            ("取消关闭 41", Action::Close),
+            ("who can close 41", Action::Close),
+            ("approve 41 tomorrow", Action::Approve),
+            ("谁批准的 41", Action::Approve),
         ] {
             assert!(!ok(words, &chat, action, None), "{words}");
         }
@@ -410,12 +584,23 @@ mod tests {
     }
 
     #[test]
+    fn a_short_order_needs_one_pr_in_question() {
+        let one = format!("{PR} is ready");
+        let two = format!("{PR} and https://github.com/acme/site/pull/42 are ready");
+        assert!(ok("合了吧", &[&one], Action::Merge, None));
+        assert!(!ok("合了吧", &[&two], Action::Merge, None));
+        assert!(ok("41 合了吧", &[&two], Action::Merge, None));
+        assert!(!ok("合了吧", &[], Action::Merge, None));
+    }
+
+    #[test]
     fn a_card_counts_with_its_own_pr_and_a_plain_answer() {
         let card = |q: &str, a: &str| card_refusal(q, a, Action::Merge, PR, None).is_none();
         let q = format!("Merge [#41]({PR})?");
         assert!(card(&q, "Merge") && card(&q, "合并"));
         assert!(!card(&q, "Leave it") && !card(&q, "Don't merge") && !card(&q, "yes"));
         assert!(!card(&q, "Merge once it is green"));
+        assert!(!card(&q, "Merge #42") && card(&q, "Merge #41"));
         assert!(!card("Merge it?", "Merge"));
         let text = |t: &str| card_refusal(&q, "Comment", Action::Comment, PR, Some(t)).is_none();
         assert!(!text("Looks great!"));
@@ -423,10 +608,36 @@ mod tests {
 
     #[test]
     fn a_later_word_takes_it_back() {
-        assert!(takes_back("wait"));
-        assert!(takes_back("等等，先别"));
-        assert!(!takes_back("没问题"));
-        assert!(!takes_back("and what about the docs"));
+        for words in [
+            "wait",
+            "等等，先别",
+            "算了",
+            "等一下",
+            "等下",
+            "取消",
+            "撤回",
+            "停",
+            "先放着",
+            "慢着",
+            "我再想想",
+            "cancel that",
+            "actually leave it open",
+        ] {
+            for action in ACTIONS {
+                assert!(takes_back(words, action), "{words} {action:?}");
+            }
+        }
+        for words in ["没问题", "thanks", "好的，谢谢", "👍"] {
+            for action in ACTIONS {
+                assert!(!takes_back(words, action), "{words} {action:?}");
+            }
+        }
+        // What cannot be undone waits for a card when they went on to something else.
+        assert!(!takes_back("and what about the docs", Action::Approve));
+        assert!(takes_back("and what about the docs", Action::Merge));
+        assert!(takes_back("let me ask Bob", Action::Close));
+        assert!(!takes_back("merge 42", Action::Merge));
+        assert!(takes_back("close 41", Action::Merge));
         assert!(is_pr(PR) && !is_pr(&format!("{PR}/files")) && !is_pr("--help"));
     }
 }

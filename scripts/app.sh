@@ -33,6 +33,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
 app="$apps/Quoll.app"
 
+# Left empty by a run that was stopped while it filled the folder (below).
+rmdir "$app" 2>/dev/null || true
 # Asked before the build, which takes minutes. Someone else's Quoll.app stays, as in install.sh.
 if [ -e "$app" ]; then
   has=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)
@@ -69,9 +71,13 @@ if [ -d "$old" ] && [ ! -L "$old" ]; then
   fi
 fi
 
-# Two renames, never a half-written app. One that is running keeps its old files until it quits.
-if [ -e "$app" ]; then mv "$app" "$new/old.app"; fi
-mv "$new/Quoll.app" "$app"
+# A Dock icon or an alias of Captain.app remembers the folder itself and does not take the link for it
+# (Mac mini, 12/24). So our folder stays, at every update, and only what is in it is replaced. If that
+# fails, the whole app is. One that is running keeps its old files until it quits.
+if [ ! -d "$app/Contents" ] || ! { mv "$app/Contents" "$new/old" && mv "$new/Quoll.app/Contents" "$app/Contents"; }; then
+  if [ -e "$app" ]; then mv "$app" "$new/old.app"; fi
+  mv "$new/Quoll.app" "$app"
+fi
 # So Spotlight, the Dock and `open` know it before Finder has looked at the folder.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
   -f "$app" >/dev/null 2>&1 || true

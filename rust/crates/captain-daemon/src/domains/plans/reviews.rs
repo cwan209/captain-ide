@@ -23,6 +23,7 @@ mod gaps;
 mod sent_back;
 
 use drafts::{DraftTree, asked_trees, draft_roots, drafted_by_person, lacks_prose, reviews_of};
+use gaps::Gaps;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -73,7 +74,7 @@ pub struct PlanReviews {
     /// Times the person sent each tree's plan back: a resubmit after one is checked again.
     sent_back: Mutex<HashMap<String, u32>>,
     /// Times each tree's leader was told what its plan lacks.
-    told_gaps: Mutex<HashMap<String, u32>>,
+    told_gaps: Mutex<HashMap<String, gaps::Told>>,
 }
 
 /// What a committed batch asks of the reviews, picked under the store lock.
@@ -138,7 +139,7 @@ impl PlanReviews {
             let gaps = if by_leader {
                 gaps::find(c, root)?
             } else {
-                Vec::new()
+                Gaps::default()
             };
             Ok((tree, open, by_person, gaps))
         })?;
@@ -197,51 +198,50 @@ impl PlanReviews {
     /// plan): a changed, unsubmitted draft of its own gets a reminder the first time and its
     /// review the next. Returns the reminders to send.
     fn file_missing(&self, leader: Option<&str>) -> Result<Vec<String>, CaptainError> {
-        let (due, rested): (Vec<(DraftTree, Vec<String>)>, Vec<String>) =
-            self.store.query(|c| {
-                let mut due = Vec::new();
-                let mut rested = Vec::new();
-                let asked = asked_trees(c)?;
-                for tree in draft_roots(c)?.into_values() {
-                    if planner(c, &tree.root.task.id)?.as_deref() != leader {
-                        continue;
-                    }
-                    // The net is for Captain's plans; a person's own draft is reviewed when they
-                    // submit it.
-                    if drafted_by_person(c, &tree.root.task.id)? {
-                        continue;
-                    }
-                    let reviews = reviews_of(c, &tree.root.task.id)?;
-                    if reviews.iter().any(|a| a.state == AskState::Open) {
-                        rested.push(tree.root.task.id);
-                        continue;
-                    }
-                    let closed = |a: &Ask| {
-                        a.answered_at
-                            .clone()
-                            .unwrap_or_else(|| a.created_at.clone())
-                    };
-                    let settled = reviews.iter().max_by_key(|a| closed(a)).is_some_and(|a| {
-                        closed(a) > tree.changed_at && !(leader.is_some() && was_sent_back(a))
-                    });
-                    if settled {
-                        rested.push(tree.root.task.id);
-                        continue;
-                    }
-                    // Paused by 标为卡住: the pause stopped its planner mid-plan, nothing to approve yet.
-                    let paused = tree.root.task.intent == TaskIntent::Blocked;
-                    if paused || asked.contains(&tree.root.task.id) {
-                        rested.push(tree.root.task.id);
-                        continue;
-                    }
-                    let gaps = match leader {
-                        Some(_) => gaps::find(c, &tree.root.task.id)?,
-                        None => Vec::new(),
-                    };
-                    due.push((tree, gaps));
+        let (due, rested): (Vec<(DraftTree, Gaps)>, Vec<String>) = self.store.query(|c| {
+            let mut due = Vec::new();
+            let mut rested = Vec::new();
+            let asked = asked_trees(c)?;
+            for tree in draft_roots(c)?.into_values() {
+                if planner(c, &tree.root.task.id)?.as_deref() != leader {
+                    continue;
                 }
-                Ok((due, rested))
-            })?;
+                // The net is for Captain's plans; a person's own draft is reviewed when they
+                // submit it.
+                if drafted_by_person(c, &tree.root.task.id)? {
+                    continue;
+                }
+                let reviews = reviews_of(c, &tree.root.task.id)?;
+                if reviews.iter().any(|a| a.state == AskState::Open) {
+                    rested.push(tree.root.task.id);
+                    continue;
+                }
+                let closed = |a: &Ask| {
+                    a.answered_at
+                        .clone()
+                        .unwrap_or_else(|| a.created_at.clone())
+                };
+                let settled = reviews.iter().max_by_key(|a| closed(a)).is_some_and(|a| {
+                    closed(a) > tree.changed_at && !(leader.is_some() && was_sent_back(a))
+                });
+                if settled {
+                    rested.push(tree.root.task.id);
+                    continue;
+                }
+                // Paused by 标为卡住: the pause stopped its planner mid-plan, nothing to approve yet.
+                let paused = tree.root.task.intent == TaskIntent::Blocked;
+                if paused || asked.contains(&tree.root.task.id) {
+                    rested.push(tree.root.task.id);
+                    continue;
+                }
+                let gaps = match leader {
+                    Some(_) => gaps::find(c, &tree.root.task.id)?,
+                    None => Gaps::default(),
+                };
+                due.push((tree, gaps));
+            }
+            Ok((due, rested))
+        })?;
         let mut reminders = Vec::new();
         let mut files = Vec::new();
         {
@@ -259,7 +259,7 @@ impl PlanReviews {
                 if times >= MOST_REMINDERS {
                     files.push((tree.root, gaps));
                 } else {
-                    reminders.push(reminder(&tree.root, &gaps));
+                    reminders.push(reminder(&tree.root, &gaps.all()));
                     let now = (tree.changed_at, times.saturating_add(1));
                     reminded.insert(tree.root.task.id.clone(), now);
                 }

@@ -228,14 +228,24 @@ pub(super) fn needs_you(rest: &str) -> Option<Said> {
         })
         .unwrap_or_default();
     let (url, checks) = (address(rest), failed_checks(rest));
+    let gap = gap(&what);
     some(
         label,
         tf!(
-            "任务做完了，但 {what}。{tried}{checks}\n重新打开任务，写清楚怎么办，或者自己改这个 PR。\n{url}",
+            "任务做完了，但{gap}{what}。{tried}{checks}\n重新打开任务，写清楚怎么办，或者自己改这个 PR。\n{url}",
             "The task is done, but {what}.{tried}{checks}\nReopen the task and say what to do, or fix the PR yourself.\n{url}"
         ),
         Next::OpenTask,
     )
+}
+
+/// Chinese before `PR` or `@name` has a space, before Chinese none.
+fn gap(what: &str) -> &'static str {
+    if what.starts_with(|c: char| c.is_ascii()) {
+        " "
+    } else {
+        ""
+    }
 }
 
 /// It passed alone, and not with what Captain merged into it since (`git/ship/recheck.rs`).
@@ -297,6 +307,7 @@ fn changed_nothing(what: &str, said: &str) -> Option<Said> {
             tf!("{who} 要求修改它的 PR", "{who} asked for changes on its PR"),
         )
     };
+    let gap = gap(&what);
     let why = said.strip_prefix(SAID).map_or_else(
         || t!("。", ".").to_owned(),
         |s| tf!("，理由是：\n> {s}", ". It said:\n> {s}"),
@@ -304,7 +315,7 @@ fn changed_nothing(what: &str, said: &str) -> Option<Said> {
     some(
         label,
         tf!(
-            "任务做完了，但 {what}。它的 agent 看过了，什么都没改{why}\n\n重新打开任务，写清楚怎么办，或者自己去 PR 上回复。\n{url}",
+            "任务做完了，但{gap}{what}。它的 agent 看过了，什么都没改{why}\n\n重新打开任务，写清楚怎么办，或者自己去 PR 上回复。\n{url}",
             "The task is done, but {what}. Its agent looked at it and changed nothing{why}\n\nReopen the task and say what to do, or answer on the PR yourself.\n{url}"
         ),
         Next::OpenTask,
