@@ -23,25 +23,32 @@ fn in_hooks(run: &Run, background: bool) -> bool {
 }
 
 impl Verify {
-    /// Waits, before the check `panel` of the task is acted on, until its worker's turn is over.
-    pub(super) async fn turn_over(&self, task_id: &str, panel: u64) -> Result<(), CaptainError> {
+    /// Waits, before the check `panel` of the task is acted on, until its worker's turn is over:
+    /// also the one in which it answers the person. False: it goes on and on.
+    pub(super) async fn turn_over(&self, task_id: &str, panel: u64) -> Result<bool, CaptainError> {
         let start = Instant::now();
+        let mut at_work = false;
         while !self.stopping() && start.elapsed() < LIMIT {
             let seq = match self.lock().in_flight.get(task_id) {
                 Some(Flight::Panel(p)) if p.id == panel && !p.starting && p.answered() => p.seq,
-                _ => return Ok(()),
+                _ => return Ok(true),
             };
             let Some(worker) = self.worker_of(task_id)? else {
-                return Ok(());
+                return Ok(true);
             };
             let background = self.rt.run_control().has_background_work(&worker.id);
             // Working before its first `Stop` is the turn it handed over in: `last_words` waits.
-            let sent_on = worker.state == RunState::Working && self.turned_since(&worker.id, seq);
-            if !in_hooks(&worker, background) && !sent_on {
-                return Ok(());
+            let sent_on = matches!(
+                worker.state,
+                RunState::Working | RunState::WaitingPermission
+            ) && self.turned_since(&worker.id, seq);
+            let unheard = worker.state.is_live() && self.unheard(task_id, &worker.id);
+            if !in_hooks(&worker, background) && !sent_on && !unheard {
+                return Ok(true);
             }
+            at_work = sent_on;
             tokio::time::sleep(LOOK).await;
         }
-        Ok(())
+        Ok(!at_work)
     }
 }

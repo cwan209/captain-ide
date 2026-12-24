@@ -147,16 +147,16 @@ impl Browser {
             };
             match self.allow(p, &call).await {
                 Ok(_) => format!(
-                    "[captain] The person allowed {host} in this task tree's browser; you may retry."
+                    "[capi] The person allowed {host} in this task tree's browser; you may retry."
                 ),
                 Err(e) => {
                     tracing::warn!(error = %e, host, "could not allow a host the person approved");
-                    format!("[captain] The person allowed {host}, but it could not be added: {e}")
+                    format!("[capi] The person allowed {host}, but it could not be added: {e}")
                 }
             }
         } else {
             format!(
-                "[captain] The person did not allow {host} in this task tree's browser ({answer})."
+                "[capi] The person did not allow {host} in this task tree's browser ({answer})."
             )
         };
         if let Some(run) = ask.run_id.as_deref()

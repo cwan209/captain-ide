@@ -1,5 +1,5 @@
-# A Captain that runs the shell command it is sent after "RUN " (with its own run's identity), for
-# tests that need a plan Captain drafted. Anything else gets the idle answer.
+# A Quoll that runs the shell command it is sent after "RUN " (with its own run's identity), for
+# tests that need a plan Quoll drafted. Anything else gets the idle answer.
 steps:
   - repeat:
       steps:

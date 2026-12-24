@@ -674,6 +674,11 @@ pub trait Adapter: Send + Sync {
     fn stray_prompt_reply(&self, _prompt: &str) -> Option<String> {
         None
     }
+    /// What the prompt hook prints to have the agent read `note` beside the prompt; `None`: this
+    /// agent cannot be told anything there.
+    fn prompt_note_reply(&self, _note: &str) -> Option<String> {
+        None
+    }
     /// Drop per-run translation state once the run is over.
     fn forget(&self, run_id: &str);
     /// Where the agent keeps the log of session `session_ref`, most likely first; the daemon reads

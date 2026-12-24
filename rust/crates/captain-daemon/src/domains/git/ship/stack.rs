@@ -95,7 +95,16 @@ impl ShipTrees {
         lower: &Task,
         repo_p: &Path,
     ) -> Result<bool, CaptainError> {
-        let mut done = self.worktrees.restack(repo_p, upper, lower).await?;
+        let below = self.worktrees.branch_of(&lower.id);
+        let landed = self.merged_pr(repo_p, &below).await?;
+        if let Some(pr) = &landed {
+            self.fetch_head(repo_p, pr).await;
+        }
+        let landed = landed.map(|pr| pr.head_ref_oid);
+        let mut done = self
+            .worktrees
+            .restack(repo_p, upper, landed.as_deref())
+            .await?;
         if matches!(done, Restacked::Conflicts(_)) {
             let (_, onto) = self.worktrees.fetch_default(repo_p).await?;
             if let Some(merged) = self.past_squashes(upper, repo_p, &onto).await? {
@@ -123,7 +132,7 @@ impl ShipTrees {
             route_to: Some(asks.route_for(&upper.id)?),
             task_id: Some(upper.id.clone()),
             body: format!(
-                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Captain updates the PR when it passes again.",
+                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Quoll updates the PR when it passes again.",
                 lower.title, upper.title
             ),
             run_id: None,
@@ -165,7 +174,7 @@ impl ShipTrees {
         let id = &now.id;
         let remote = self.worktrees.remote_name(repo_p).await;
         let note = format!(
-            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            "[capi] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
             short_id(id),
             now.title,
             lower.title

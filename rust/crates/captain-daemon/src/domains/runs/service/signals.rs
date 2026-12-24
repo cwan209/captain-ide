@@ -3,7 +3,9 @@
 use std::path::Path;
 
 use captain_adapters::{AgentEvent, Approvals, BlockedKind, RawSignal, RunContext};
-use captain_core::{AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams, UsageParams};
+use captain_core::{
+    AskKind, Confidence, Run, RunRole, RunState, TaskIntent, UpdateRunParams, UsageParams,
+};
 use serde_json::Value;
 
 use super::super::reduce::state_after;
@@ -46,7 +48,7 @@ impl Runs {
                 AgentEvent::UserInput { text, origin, .. } => {
                     *origin = st.written.who(run_id, text);
                     if origin.is_none() {
-                        tracing::warn!(run_id, "Captain got a prompt that nobody here wrote");
+                        tracing::warn!(run_id, "Quoll got a prompt that nobody here wrote");
                     }
                 }
                 AgentEvent::TurnEnded { .. } | AgentEvent::Interrupted => {
@@ -71,6 +73,33 @@ impl Runs {
             _ => None,
         })?;
         self.adapter(&run.adapter).ok()?.stray_prompt_reply(text)
+    }
+
+    /// What a worker is told beside a prompt it gets while its task is handed over: a question does
+    /// not end the check (Luke 12/24: "done?" set his task back to todo). Whether the words ask for
+    /// more work only the worker can tell, so it is the one to take the task back.
+    #[must_use]
+    pub fn said_during_check(&self, run_id: &str, events: &[AgentEvent]) -> Option<String> {
+        if !events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::UserInput { .. }))
+        {
+            return None;
+        }
+        let run = self.get(run_id).ok()?;
+        if run.role != RunRole::Worker || run.trial_id.is_some() {
+            return None;
+        }
+        let id = run.task_id.as_deref()?;
+        let task = self.store.query(|c| c.task_get(id)).ok()?.task.task;
+        if task.intent != TaskIntent::Verify {
+            return None;
+        }
+        let note = format!(
+            "[system] You handed this task over and its check goes on while you answer. If the message is a question or a remark, answer it and nothing else: change no file, commit nothing and leave the task's status alone. If it asks for more work, or the work turns out not to be finished, first take the task back with `capi task set {id} --intent todo --expect-version {}`, which ends the check; then do the work, commit it and hand the task over again.",
+            task.version
+        );
+        self.adapter(&run.adapter).ok()?.prompt_note_reply(&note)
     }
 
     /// `capi run heartbeat`: liveness for the reaper, no state change.
@@ -334,7 +363,7 @@ impl Runs {
                 run,
                 NeedsUser::WorkspaceTrust,
                 format!(
-                    "Claude is showing its workspace trust dialog in {cwd}. Captain does not answer it; take over the terminal and choose, or stop the run."
+                    "Claude is showing its workspace trust dialog in {cwd}. Quoll does not answer it; take over the terminal and choose, or stop the run."
                 ),
                 None,
             );

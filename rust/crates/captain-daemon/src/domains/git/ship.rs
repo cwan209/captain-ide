@@ -444,7 +444,7 @@ impl ShipTrees {
         self.note(
             &task.id,
             format!(
-                "PR attached (opened by Captain{draft}): {url}{}",
+                "PR attached (opened by Quoll{draft}): {url}{}",
                 hook.in_history()
             ),
         )?;
@@ -504,7 +504,7 @@ impl ShipTrees {
             ..AskListParams::default()
         };
         let open = self.store.query(|c| c.ask_all(&open))?;
-        if open.iter().any(|a| a.body == p.body) {
+        if open.iter().any(|a| a.text() == p.body) {
             return Ok(());
         }
         self.store

@@ -166,6 +166,8 @@ pub enum Row {
         path: String,
         /// `old → new` for a rename, else the path.
         label: String,
+        /// The path before a rename.
+        old: Option<String>,
         status: FileStatus,
         /// `+3 −1`, or 二进制.
         counts: String,
@@ -202,6 +204,7 @@ pub fn rows(d: &DiffResult) -> Vec<Row> {
             Some(old) if old != &f.path => format!("{old} → {}", f.path),
             _ => f.path.clone(),
         },
+        old: f.old_path.clone().filter(|old| old != &f.path),
         status: f.status,
         counts: counts(f),
         overlap: overlap.contains(f.path.as_str()),
