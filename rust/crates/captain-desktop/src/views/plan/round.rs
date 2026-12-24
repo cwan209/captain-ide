@@ -148,7 +148,8 @@ impl Round {
         let n = self.comments;
         let left = n - self.answered;
         let when = ago(now - self.said_at);
-        let told = (self.answered > 0).then(|| {
+        // Stopped, the first line says what is left.
+        let told = (self.answered > 0 && self.stage != Stage::Stopped).then(|| {
             tf!(
                 "已回答 {} 条，还有 {left} 条",
                 "Answered: {}, still to go: {left}",

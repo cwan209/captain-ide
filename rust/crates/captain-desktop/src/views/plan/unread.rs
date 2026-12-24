@@ -156,6 +156,21 @@ impl PlanPage {
         })
     }
 
+    /// The same on one line.
+    pub(super) fn news_brief(&self) -> Option<String> {
+        let facts = &self.unread.facts;
+        if !facts.is_empty() {
+            return Some(facts.join(" · "));
+        }
+        let n = self.new_answers();
+        (n > 0).then(|| {
+            tf!(
+                "回答了你的 {n} 条评论，在右边",
+                "Comments answered, at the right: {n}"
+            )
+        })
+    }
+
     /// What changed, then each comment that was answered, with the start of the answer.
     pub(super) fn news(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let answered: Vec<(String, String, String)> = self

@@ -88,8 +88,8 @@ pub struct PlanPage {
     pub(super) unread: Unread,
     /// Where those changes are (`marked.rs`).
     pub(super) marks: super::marked::Marks,
-    /// The writer's note in the bar shows whole.
-    pub(super) note_open: bool,
+    /// The bar shows all it has to say, not only the first of it.
+    pub(super) bar_open: bool,
     /// Where the writer is with the person's words (`round_bar.rs`).
     pub(super) watch: Watch,
     /// Reads of the plan not answered yet.
@@ -197,7 +197,7 @@ impl PlanPage {
             picks: Vec::new(),
             unread: Unread::default(),
             marks: super::marked::Marks::default(),
-            note_open: false,
+            bar_open: false,
             watch: Watch::new(cx),
             reading: 0,
             talk: Vec::new(),

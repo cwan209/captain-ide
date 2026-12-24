@@ -35,11 +35,11 @@ fn rewrite(page: &Entity<PlanPage>, text: &str, cx: &mut TestAppContext) {
 fn a_rewritten_plan_is_shown_before_it_can_be_approved(cx: &mut TestAppContext) {
     let (handle, page, store) = open(cx);
     draw(handle, cx, |w, _| {
-        assert!(w.try_find("plan-changed").is_none());
+        assert!(w.try_find("plan-bar-brief").is_none());
     });
     rewrite(&page, "把数据库删掉\n先做后端，重试三次再报错", cx);
     draw(handle, cx, |w, cx| {
-        let said = w.find("plan-changed").label().unwrap().to_owned();
+        let said = w.find("plan-bar-brief").label().unwrap().to_owned();
         assert_eq!(said, "只改了计划正文的文字，任务没变");
         // The click that was meant for the plan before that.
         w.click("plan-approve", cx);
@@ -55,7 +55,7 @@ fn a_rewritten_plan_is_shown_before_it_can_be_approved(cx: &mut TestAppContext) 
         w.press(key, cx);
     });
     draw(handle, cx, |w, _| {
-        assert!(w.try_find("plan-changed").is_some());
+        assert!(w.try_find("plan-bar-brief").is_some());
         assert!(w.find("plan-notice").label().unwrap().contains("没有批准"));
     });
     assert!(calls(cx, &store, "plan.approve").is_empty());
@@ -87,7 +87,7 @@ fn what_changed_while_the_person_was_away_is_news_too(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     draw(handle, cx, |w, _| {
-        let said = w.find("plan-changed").label().unwrap().to_owned();
+        let said = w.find("plan-bar-brief").label().unwrap().to_owned();
         assert_eq!(said, "任务：改了 1 个");
     });
 }
