@@ -124,8 +124,6 @@ pub struct TaskTable {
     pub(super) open: HashSet<String>,
     /// Groups whose tasks are folded away.
     pub(super) shut: HashSet<String>,
-    /// Tasks picked to be broken down further.
-    pub(in crate::views::plan) down: Vec<String>,
     _subs: Vec<Subscription>,
     _kept: Subscription,
 }
@@ -192,7 +190,6 @@ impl TaskTable {
             menu_row: None,
             open: HashSet::new(),
             shut: HashSet::new(),
-            down: Vec::new(),
             _subs: subs,
             _kept: kept,
         }

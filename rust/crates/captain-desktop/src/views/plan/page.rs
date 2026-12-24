@@ -82,12 +82,8 @@ pub struct PlanPage {
     pub(super) code_open: HashMap<usize, bool>,
     /// How many options of a decision fit next to each other (`compare.rs`).
     pub(super) abreast: usize,
-    /// Decisions the person wants another way, each with the option picked (`swaps.rs`).
-    pub(super) swaps: Vec<super::swaps::Pick>,
-    /// Tasks the person wants broken down further (`breakdown.rs`).
-    pub(super) down: Vec<String>,
-    /// The review the picks went out with: they stay on the page until the writer submits again.
-    pub(super) handed: Option<String>,
+    /// Options picked that the comments do not have yet (`swaps.rs`).
+    pub(super) picks: Vec<super::swaps::Pick>,
     /// What someone else changed since the person read the plan (`unread.rs`).
     pub(super) unread: Unread,
     /// The writer's note in the bar shows whole.
@@ -187,9 +183,7 @@ impl PlanPage {
             bare: false,
             code_open: HashMap::new(),
             abreast: 1,
-            swaps: Vec::new(),
-            down: Vec::new(),
-            handed: None,
+            picks: Vec::new(),
             unread: Unread::default(),
             note_open: false,
             watch: Watch::new(cx),
@@ -289,20 +283,15 @@ impl PlanPage {
 
     /// Something was read: the page shows it.
     pub(super) fn landed(&mut self, cx: &mut Context<Self>) {
-        if let (Some(old), Some(now)) = (&self.handed, self.data.review())
-            && *old != now.id
-        {
-            self.handed = None;
-            self.came_back();
-            self.down.clear();
-            self.show_down(cx);
-        }
         self.compare(self.reading == 0, cx);
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.show_talk(cx);
         self.highlights_stale = true;
         self.follow_thread(cx);
+        if self.reading == 0 {
+            self.send_picks(cx);
+        }
         cx.notify();
     }
 
@@ -358,10 +347,9 @@ impl PlanPage {
     pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
         if a.call.method == "ask.answer" && r.is_ok() {
             self.spoke(cx);
-            self.handed = a.call.params["id"].as_str().map(ToOwned::to_owned);
             // Until the page reads again: that review can't be answered twice.
-            let gone = self.handed.clone();
-            self.data.reviews.retain(|r| Some(&r.id) != gone.as_ref());
+            let gone = a.call.params["id"].as_str();
+            self.data.reviews.retain(|r| Some(r.id.as_str()) != gone);
         }
         self.say(
             match r {

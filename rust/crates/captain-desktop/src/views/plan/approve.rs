@@ -97,19 +97,7 @@ impl PlanPage {
         {
             return;
         }
-        if self.changes() > 0 {
-            self.hand_over_by_key(cx);
-        } else {
-            self.approve_by_key(b.approve, cx);
-        }
-    }
-
-    /// ⌘↵ presses the main button, and with decisions to change that is 交给负责人改.
-    fn hand_over_by_key(&mut self, cx: &mut Context<Self>) {
-        match self.unsent(cx) {
-            Some(why) => self.say((why.to_owned(), true), cx),
-            None => self.hand_over(cx),
-        }
+        self.approve_by_key(b.approve, cx);
     }
 
     /// The approve button. A mouse click is deliberate, so a comment without a reply does not stop
@@ -121,19 +109,25 @@ impl PlanPage {
         }
         if ev.is_keyboard() {
             self.approve_by_key(a, cx);
-        } else if let Some(why) = self.unsent(cx).or_else(|| self.unread()) {
-            self.say((why.to_owned(), true), cx);
+        } else if let Some(why) = self.stopped_by(cx) {
+            self.say((why, true), cx);
         } else {
             self.approve(a, cx);
         }
     }
 
     fn approve_by_key(&mut self, a: Action, cx: &mut Context<Self>) {
-        let why = self.unsent(cx).or_else(|| self.unread());
-        match why.or_else(|| self.unanswered()) {
-            Some(why) => self.say((why.to_owned(), true), cx),
+        let why = self.stopped_by(cx);
+        match why.or_else(|| self.unanswered().map(ToOwned::to_owned)) {
+            Some(why) => self.say((why, true), cx),
             None => self.approve(a, cx),
         }
+    }
+
+    /// Why nothing approves now, no mouse either.
+    fn stopped_by(&self, cx: &Context<Self>) -> Option<String> {
+        let why = self.unsent(cx).or_else(|| self.unread());
+        why.map(ToOwned::to_owned).or_else(|| self.held())
     }
 
     /// Why no key approves now: a comment of the person's that nobody took up. The ⌘↵ that sent it,

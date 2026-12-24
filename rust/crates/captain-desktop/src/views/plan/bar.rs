@@ -21,6 +21,23 @@ const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
     "ctrl-enter"
 };
 
+fn say_checking(lines: &mut Vec<String>) {
+    // Nothing for the person to do yet, so no colour asks them to.
+    let head = t!(
+        "计划还在检查，先不用你批准",
+        "The plan is being checked; no need to approve yet"
+    );
+    head.clone_into(&mut lines[0]);
+    lines.insert(
+        1,
+        t!(
+            "检查完按钮就能点；检查出的问题由负责人处理",
+            "The button works once the check is done; the leader deals with what it finds"
+        )
+        .to_owned(),
+    );
+}
+
 impl PlanPage {
     /// A plan check still reading this tree: the daemon refuses approval until it reports (#806),
     /// so the bar says so instead of offering a button that fails.
@@ -59,20 +76,7 @@ impl PlanPage {
         let on_its_way = stage == Some(Stage::Handing) || self.data.own_comments() < self.commented;
         let wait = checking || at_work || on_its_way || approving;
         if checking {
-            // Nothing for the person to do yet, so no colour asks them to.
-            let head = t!(
-                "计划还在检查，先不用你批准",
-                "The plan is being checked; no need to approve yet"
-            );
-            head.clone_into(&mut b.lines[0]);
-            b.lines.insert(
-                1,
-                t!(
-                    "检查完按钮就能点；检查出的问题由负责人处理",
-                    "The button works once the check is done; the leader deals with what it finds"
-                )
-                .to_owned(),
-            );
+            say_checking(&mut b.lines);
         }
         if let Some(r) = &round {
             // The round counts them, and says how each stands.
@@ -97,6 +101,12 @@ impl PlanPage {
         }
         // The news says it better.
         let moved = b.moved.take().filter(|_| news.is_none());
+        // Else the round says it.
+        let unmet = self.held().filter(|_| !wait);
+        let no = wait || unmet.is_some();
+        if let Some(why) = unmet {
+            b.lines.insert(1, why);
+        }
         let asked = self.questions(cx);
         if asked > 0 && !checking {
             b.lines.insert(1, asked_line(asked, wait));
@@ -144,7 +154,11 @@ impl PlanPage {
                         .children(moved.map(|l| div().text_sm().child(l))),
                 )
                 .children(stopped.then(|| Self::go_on_button(cx)))
-                .child(self.main_button(b.approve.clone(), wait || self.just_changed(), cx))
+                .child(Self::main_button(
+                    b.approve.clone(),
+                    no || self.just_changed(),
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
@@ -197,28 +211,8 @@ impl PlanPage {
         ))
     }
 
-    /// 批准并开始; with decisions to change, handing those over comes first. Approving would start
-    /// the plan as it is written and drop the picks without a word.
-    fn main_button(&self, approve: Action, wait: bool, cx: &mut Context<Self>) -> AnyElement {
-        let n = self.changes();
-        if n > 0 {
-            let label = tf!(
-                "交给负责人改 {n} 处",
-                "Send the leader changes to make: {n}"
-            );
-            return parts::with_keys(
-                "plan-hand-over-keys",
-                parts::primary("plan-hand-over", label)
-                    .disabled(wait)
-                    .on_click(cx.listener(|p, _, _, cx| p.hand_over(cx))),
-                t!(
-                    "负责人改好后会再交上来；想直接批准，先选回推荐的",
-                    "The leader changes the plan and submits it again; to approve as it is, pick the recommended options again"
-                ),
-                parts::key(APPROVE_KEY),
-            )
-            .into_any_element();
-        }
+    /// 批准并开始.
+    fn main_button(approve: Action, wait: bool, cx: &mut Context<Self>) -> AnyElement {
         parts::with_keys(
             "plan-approve-keys",
             parts::primary("plan-approve", t!("批准并开始", "Approve and start"))

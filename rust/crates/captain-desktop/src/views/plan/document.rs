@@ -166,6 +166,11 @@ impl Document {
         self.pieces.iter().position(|p| p.what == what)
     }
 
+    /// Where it is in the file.
+    pub(super) fn range_of(&self, what: What) -> Option<Range<usize>> {
+        Some(self.pieces.get(self.find(what)?)?.range.clone())
+    }
+
     pub(super) fn all(&self, what: What) -> impl Iterator<Item = usize> {
         let mine = move |(i, p): (usize, &Piece)| (p.what == what).then_some(i);
         self.pieces.iter().enumerate().filter_map(mine)

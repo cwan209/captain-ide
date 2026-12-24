@@ -51,28 +51,10 @@ pub fn approve(d: &PlanData, root: &PlanNode) -> Action {
     )
 }
 
-/// Whether t!("要求修改", "Request changes") can go to anyone: only a plan Captain submitted.
+/// Whether an agent handed the plan in, which can change it: then the daemon takes notes on it.
 #[must_use]
 pub fn can_send_back(ask: &ReviewAsk) -> bool {
     ask.body.contains(SEND_BACK)
-}
-
-/// t!("要求修改", "Request changes") with a note: the answer to the review, which the daemon sends to Captain. `None` for a
-/// blank note or a plan nobody submitted for review.
-#[must_use]
-pub fn send_back(ask: &ReviewAsk, note: &str) -> Option<Action> {
-    let note = note.trim();
-    (can_send_back(ask) && !note.is_empty()).then(|| {
-        action(
-            t!("要求修改", "Request changes"),
-            t!(
-                "已打回，备注交给了写计划的 agent",
-                "Sent back; your note went to the plan's writer"
-            ),
-            "ask.answer",
-            json!({"id": ask.id, "text": note}),
-        )
-    })
 }
 
 /// Keep one split option (#108); its siblings are dropped.
