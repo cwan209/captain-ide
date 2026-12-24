@@ -26,6 +26,8 @@ export const FakePrSchema = z.object({
   author: z.string().optional(),
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']).default('OPEN'),
   headSha: z.string().default('0000000aaaa'),
+  /** When its newest commit was made. */
+  headAt: z.string().default('2026-01-01T00:00:00Z'),
   /** What merging it made on the base. */
   mergeSha: z.string().nullable().default(null),
   headRef: z.string().default('feature'),
