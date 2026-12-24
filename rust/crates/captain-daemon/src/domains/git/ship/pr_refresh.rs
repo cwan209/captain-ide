@@ -6,18 +6,18 @@
 
 use std::path::Path;
 
-use captain_core::Task;
+use captain_core::{Core, ReadEventsParams, Task};
+use captain_protocol::CaptainError;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::ShipTrees;
+use super::pr_checked::{self, Renewed};
 use super::units::Base;
 use crate::domains::captain::checkpoint::hex_prefix;
 use crate::domains::git::cmd::run_gh;
 
 const MARK: &str = "<!-- captain-pr-text ";
-/// Between a worker's words and what the check found, before a digest of the latter.
-const CHECKED: &str = "<!-- captain-checked ";
 const KEPT: &str = "What somebody changed of the PR's title and text on GitHub stays as it is, and so does a PR from before Quoll updated them.";
 
 /// Who worded a PR. A worker may replace Captain's words, Captain never a worker's.
@@ -43,7 +43,7 @@ struct Shown {
 }
 
 /// A digest blind to what GitHub does to line ends.
-fn digest(text: &str) -> String {
+pub(super) fn digest(text: &str) -> String {
     hex_prefix(
         &Sha256::digest(text.replace("\r\n", "\n").trim().as_bytes()),
         8,
@@ -123,42 +123,39 @@ fn rewritten(
     Some((Shown { title, body }, kept))
 }
 
-/// The words above [`CHECKED`], and whether what stands below is as the daemon wrote it.
-fn above_check(text: &str) -> (&str, bool) {
-    let Some((words, rest)) = text.split_once(CHECKED) else {
-        return (text, false);
-    };
-    let whole = rest
-        .split_once("-->")
-        .is_some_and(|(sum, found)| sum.trim() == digest(found));
-    (words, whole)
-}
-
-/// A worker that words its PR leaves out what the check found, which it can't know yet, and a
-/// reviewer missed it (real Claude, 12/23): it goes below the worker's words. It is renewed there
-/// also when the words above were changed on GitHub: an agent had done that with `gh pr edit`, and
-/// the PR went on showing the check of the work before (real Claude, 12/24). `None`: the text is
-/// not a worker's, or somebody changed it since and there is no whole check to renew.
-fn with_check(now: &Shown, checked: &str) -> Option<Shown> {
-    let (was, old) = worded(&now.body)?;
-    let as_given = was.text == digest(old);
-    let (words, whole) = above_check(old);
-    let ours = was.by == By::Worker
-        && (as_given || whole)
-        && now.body.trim_end().ends_with("-->")
-        && !checked.is_empty();
-    if !ours {
+/// The PR with what the check found now, whoever wrote the words around it: a worker leaves it out,
+/// as it can't know it yet, and a reviewer missed it (real Claude, 12/23). `ours`: the daemon or an
+/// agent opened the PR. `None`: there is nothing to renew, or somebody took it out, with all the rest or alone,
+/// or changed it.
+fn with_check(now: &Shown, checked: &str, ours: bool) -> Option<Shown> {
+    if checked.is_empty() || now.body.trim().is_empty() {
         return None;
     }
-    let words = words.replace("\r\n", "\n");
-    let (words, checked) = (words.trim_end(), checked.trim_end());
-    let text = format!("{words}\n\n{CHECKED}{} -->\n{checked}", digest(checked));
-    // The digest of words that are somebody else's goes on not fitting.
-    let sum = if as_given { digest(&text) } else { was.text };
-    Some(Shown {
+    let body = now.body.replace("\r\n", "\n");
+    let shown = |body: String| Shown {
         title: now.title.clone(),
-        body: format!("{text}\n\n{}", mark(By::Worker, &was.title, &sum)),
-    })
+        body,
+    };
+    let Some((was, old)) = worded(&body) else {
+        // Not even the mark is left: an agent wrote the text anew.
+        return match pr_checked::renewed(&body, checked) {
+            Renewed::Yes(text) => ours.then(|| shown(text)),
+            Renewed::Missing => ours.then(|| shown(pr_checked::below(&body, checked))),
+            Renewed::Theirs => None,
+        };
+    };
+    let after = body.rsplit_once(MARK)?.1.split_once("-->")?.1;
+    let as_given = was.text == digest(old) && after.trim().is_empty();
+    let text = match pr_checked::renewed(old, checked) {
+        Renewed::Yes(text) => text,
+        Renewed::Missing if as_given && was.by == By::Worker => pr_checked::below(old, checked),
+        Renewed::Missing | Renewed::Theirs => return None,
+    };
+    let text = text.trim_end();
+    // The digest of words that are somebody else's goes on not fitting.
+    let sum = if as_given { digest(text) } else { was.text };
+    let mark = mark(was.by, &was.title, &sum);
+    Some(shown(format!("{text}\n\n{mark}{after}")))
 }
 
 /// `gh api`'s path of a PR. Not `gh pr edit`: older versions also ask for Projects (classic), which
@@ -166,6 +163,27 @@ fn with_check(now: &Shown, checked: &str) -> Option<Shown> {
 pub(super) fn api_path(url: &str) -> String {
     let path = url.trim_start_matches("https://github.com/");
     format!("repos/{}", path.replace("/pull/", "/pulls/"))
+}
+
+/// What the check of a task found, for its PR.
+struct Checked<'a> {
+    text: &'a str,
+    ours: bool,
+}
+
+/// Whether the daemon or an agent opened the PR for the task, by the task's notes. One that the
+/// person opened themselves gets nothing added.
+fn opened_by_quoll(c: &Core, task_id: &str, url: &str) -> Result<bool, CaptainError> {
+    let events = c.read_events(&ReadEventsParams {
+        limit: Some(i64::MAX),
+        entity: Some("task".into()),
+        entity_id: Some(task_id.to_owned()),
+        ..ReadEventsParams::default()
+    })?;
+    Ok(events
+        .iter()
+        .filter_map(|e| e.payload.get("text")?.as_str())
+        .any(|t| t.contains("PR attached (opened by") && t.split_whitespace().any(|w| w == url)))
 }
 
 impl ShipTrees {
@@ -178,7 +196,7 @@ impl ShipTrees {
         by: By,
         title: Option<&str>,
         body: Option<&str>,
-        checked: &str,
+        checked: Option<&Checked<'_>>,
     ) -> Result<bool, String> {
         let gh = self.gh(repo_p).await;
         let view = ["pr", "view", url, "--json", "title,body"];
@@ -188,7 +206,13 @@ impl ShipTrees {
         }
         let now: Shown = serde_json::from_str(&now.stdout).map_err(|e| e.to_string())?;
         let new = rewritten(&now, by, title, body);
-        let Some((new, kept)) = new.or_else(|| Some((with_check(&now, checked)?, true))) else {
+        // Where the whole text is Captain's own, this finds the part as it should be.
+        let with = |pr: &Shown| checked.and_then(|c| with_check(pr, c.text, c.ours));
+        let new = match new {
+            Some((new, kept)) => Some((with(&new).unwrap_or(new), kept)),
+            None => with(&now).map(|new| (new, true)),
+        };
+        let Some((new, kept)) = new else {
             return Ok(false);
         };
         if new.title == now.title && new.body == now.body.replace("\r\n", "\n") {
@@ -223,8 +247,13 @@ impl ShipTrees {
             }
         };
         let (title, body) = (Some(text.title.as_str()), Some(text.body.as_str()));
+        let ours = self.store.query(|c| opened_by_quoll(c, &task.id, url));
+        let checked = Checked {
+            text: &text.checked,
+            ours: ours.unwrap_or(false),
+        };
         if let Err(why) = self
-            .reword(repo_p, url, By::Captain, title, body, &text.checked)
+            .reword(repo_p, url, By::Captain, title, body, Some(&checked))
             .await
         {
             tracing::warn!(task = task.id, url, why, "PR text not updated");
@@ -240,7 +269,10 @@ impl ShipTrees {
         title: Option<&str>,
         body: Option<&str>,
     ) {
-        let said = match self.reword(repo_p, url, By::Worker, title, body, "").await {
+        let said = match self
+            .reword(repo_p, url, By::Worker, title, body, None)
+            .await
+        {
             Ok(true) => return,
             Ok(false) => KEPT.to_owned(),
             Err(why) => format!("Could not change the PR's title and text: {why}"),
@@ -289,41 +321,45 @@ mod tests {
 
     #[test]
     fn what_the_check_found_goes_below_a_workers_words() {
+        let check = |now: &Shown, text: &str| with_check(now, text, true);
         let words = pr("fix: a", &signed(By::Worker, "fix: a", "Mine."));
-        let one = with_check(&words, "## Verification\n\nOne.").unwrap();
-        assert!(
-            one.body.starts_with("Mine.\n\n<!--") && one.body.contains("One."),
-            "{one:?}"
-        );
+        let one = check(&words, "One.").unwrap();
+        assert!(one.body.starts_with("Mine.\n\n<!--"), "{one:?}");
         let on_github = pr("fix: a", &one.body.replace('\n', "\r\n"));
-        let two = with_check(&on_github, "Two.").unwrap();
-        assert!(
-            two.body.contains("Two.") && !two.body.contains("One."),
-            "{two:?}"
-        );
+        let two = check(&on_github, "Two.").unwrap();
+        let has = |p: &Shown, t: &str| p.body.contains(t);
+        assert!(has(&two, "Two.") && !has(&two, "One."), "{two:?}");
         // Somebody changed the words, or what the check found as well.
         let theirs = pr("fix: a", &two.body.replace("Mine", "Theirs"));
-        let three = with_check(&theirs, "Three.").unwrap();
-        assert!(
-            three.body.starts_with("Theirs.") && !three.body.contains("Two."),
-            "{three:?}"
-        );
+        let three = check(&theirs, "Three.").unwrap();
+        assert!(three.body.starts_with("Theirs.") && !has(&three, "Two."));
         let (_, kept) = rewritten(&three, By::Worker, None, Some("New.")).unwrap();
         assert!(kept);
-        let four = with_check(&three, "Four.").unwrap();
-        assert!(four.body.contains("Four.") && !four.body.contains("Three."));
         let both = pr("fix: a", &theirs.body.replace("Two", "Too"));
-        assert_eq!(with_check(&both, "Three."), None);
+        assert_eq!(check(&both, "Three."), None);
         // The worker words it anew: the old check was of the old work.
         let (new, _) = rewritten(&two, By::Worker, None, Some("New.")).unwrap();
         assert_eq!(new.body, signed(By::Worker, "fix: a", "New."));
-        for not in [
-            pr("fix: a", &words.body.replace("Mine", "Theirs")),
-            pr("fix: a", &signed(By::Captain, "fix: a", "Mine.")),
-        ] {
-            assert_eq!(with_check(&not, "One."), None);
-        }
-        assert_eq!(with_check(&words, ""), None, "no check passed");
+        let taken_out = pr("fix: a", &words.body.replace("Mine", "Theirs"));
+        assert_eq!(check(&taken_out, "One."), None);
+        assert_eq!(check(&words, ""), None, "no check passed");
+    }
+
+    #[test]
+    fn a_text_an_agent_wrote_anew_shows_the_check_too() {
+        // Captain's words, one sentence of them changed.
+        let body = format!("Did it.\n\n{}\n\n_Opened._", pr_checked::part("One."));
+        let now = signed(By::Captain, "fix: a", &body).replace("Did it", "Did it well");
+        let new = with_check(&pr("fix: a", &now), "Two.", true).unwrap();
+        assert!(new.body.starts_with("Did it well.") && new.body.contains("_Opened._"));
+        assert!(new.body.contains("Two.") && !new.body.contains("One."));
+        // Nothing of the daemon's left.
+        let anew = pr("fix: a", "All new.");
+        let new = with_check(&anew, "Two.", true).unwrap();
+        assert_eq!(new.body, pr_checked::below("All new.", "Two."));
+        let again = with_check(&new, "Three.", true).unwrap();
+        assert_eq!(again.body, pr_checked::below("All new.", "Three."));
+        assert_eq!(with_check(&anew, "Two.", false), None, "the person's PR");
     }
 
     #[test]

@@ -9,6 +9,7 @@ use captain_core::{Task, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
+use super::pr_checked;
 use super::units::Base;
 use crate::domains::git::cmd::git;
 use crate::domains::git::worktrees::{HEADS, has_han};
@@ -141,7 +142,7 @@ pub(super) fn for_reviewers(summary: &str) -> String {
         .filter(|l| !account(l))
         .map(|l| match l.strip_prefix(DETAILS) {
             Some(rest) if account(rest) => DETAILS,
-            _ => l,
+            _ => written_on(l, &account),
         })
         .collect();
     while lines
@@ -151,6 +152,16 @@ pub(super) fn for_reviewers(summary: &str) -> String {
         lines.pop();
     }
     lines.join("\n")
+}
+
+/// The line up to where such an account begins behind other sentences (real Claude, 12/25).
+fn written_on<'a>(line: &'a str, account: &impl Fn(&str) -> bool) -> &'a str {
+    let ends = ['.', '。', ';', '；'];
+    line.char_indices()
+        .filter(|(_, c)| matches!(c, 'L' | 'D'))
+        .map(|(at, _)| line.split_at(at))
+        .find(|(before, rest)| before.trim_end().ends_with(ends) && account(rest))
+        .map_or(line, |(before, _)| before.trim_end())
 }
 
 /// The line `PR title: …` of a brief, which the leader's guide asks for. A part that brought member
@@ -380,7 +391,7 @@ impl ShipTrees {
             )
         };
         let checked = if passed {
-            joined(&[verification.clone(), acceptance.clone()])
+            joined(&[verification, acceptance.clone()])
         } else {
             String::new()
         };
@@ -392,8 +403,11 @@ impl ShipTrees {
             } else {
                 format!("## Tasks\n\n{}", kids.join("\n"))
             },
-            verification,
-            acceptance,
+            if passed {
+                pr_checked::part(&checked)
+            } else {
+                acceptance
+            },
             format!(
                 "_Opened by Quoll for task {} {}._",
                 short_id(&task.id),

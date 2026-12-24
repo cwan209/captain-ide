@@ -70,6 +70,11 @@ fn a_reviewer_does_not_read_about_lessons() {
         for_reviewers(mixed),
         "all 2 criteria hold\n\nDetails:\nran `make test`\nLessons learned: none"
     );
+    let on = "Ran `make test`, see Decision 3 of the plan. Decision 1: kept, sorted. Decision 2: not touched";
+    assert_eq!(
+        for_reviewers(on),
+        "Ran `make test`, see Decision 3 of the plan."
+    );
     let only = "all 2 criteria hold\n\nDetails:\nLesson 1, Ports: does not apply";
     assert_eq!(for_reviewers(only), "all 2 criteria hold");
 }
