@@ -68,7 +68,7 @@ impl Captain {
         true
     }
 
-    fn ask_after_crashes(&self, list: &str) {
+    pub(super) fn ask_after_crashes(&self, list: &str) {
         let p = CreateAskParams {
             body: format!(
                 "Quoll stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n{list}"

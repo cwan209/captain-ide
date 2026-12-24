@@ -35,6 +35,20 @@ const UPKEEP: [&str; 6] = [
     "Continue from the checkpoint above",
 ];
 
+/// The daemon's own words to Captain, which nobody needs an answer to.
+pub(super) fn is_upkeep(m: &CaptainMessage) -> bool {
+    m.origin == Origin::System && UPKEEP.iter().any(|u| renamed(&m.body).starts_with(u))
+}
+
+/// The ids of the messages the person took back.
+pub(super) fn recalled(items: &[CaptainMessage]) -> HashSet<&str> {
+    items
+        .iter()
+        .filter(|m| m.kind == CaptainMessageKind::Event)
+        .filter_map(|m| m.body.strip_prefix(RECALLED)?.split(' ').next())
+        .collect()
+}
+
 fn is_told(body: &str) -> bool {
     let body = renamed(body);
     [CUT_OFF, CRASHED, OUTAGE, LIMIT]
@@ -98,14 +112,7 @@ fn unanswered<'a>(
         .iter()
         .rfind(|i| told.contains(items[**i].turn_id.as_str()))
         .map_or(since, |i| since.max(i + 1));
-    let recalled: HashSet<&str> = items
-        .iter()
-        .filter(|m| m.kind == Event)
-        .filter_map(|m| m.body.strip_prefix(RECALLED)?.split(' ').next())
-        .collect();
-    let upkeep = |m: &CaptainMessage| {
-        m.origin == Origin::System && UPKEEP.iter().any(|u| renamed(&m.body).starts_with(u))
-    };
+    let recalled = recalled(items);
     let unread: HashSet<usize> = unread
         .iter()
         .filter_map(|u| {
@@ -118,14 +125,14 @@ fn unanswered<'a>(
     items
         .iter()
         .enumerate()
-        .filter(|(i, m)| (*i >= since || unread.contains(i)) && m.kind == UserText && !upkeep(m))
+        .filter(|(i, m)| (*i >= since || unread.contains(i)) && m.kind == UserText && !is_upkeep(m))
         .map(|(_, m)| m)
         .filter(|m| !closed.contains(m.turn_id.as_str()) && !recalled.contains(m.id.as_str()))
         .collect()
 }
 
-pub(super) fn list(cut: &[CaptainMessage]) -> String {
-    cut.iter()
+pub(super) fn list<'a>(cut: impl IntoIterator<Item = &'a CaptainMessage>) -> String {
+    cut.into_iter()
         .enumerate()
         .map(|(i, m)| {
             let who = if m.origin == Origin::User {

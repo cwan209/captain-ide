@@ -25,6 +25,23 @@ pub struct ChatRow {
 #[derive(Debug, Default)]
 pub struct Waiting(Vec<Turn>);
 
+impl Waiting {
+    /// Without what only the daemon or an unknown hand typed there: nobody waits for that.
+    #[must_use]
+    pub fn sent(mut self) -> Self {
+        self.0
+            .retain(|t| t.text.is_some() || t.origin == Origin::User);
+        self
+    }
+
+    /// Turn id, sender and wire text of each, oldest first.
+    pub fn each(&self) -> impl Iterator<Item = (&str, Origin, &str)> {
+        self.0
+            .iter()
+            .map(|t| (t.id.as_str(), t.origin, t.wire.as_str()))
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Turn {
     id: String,

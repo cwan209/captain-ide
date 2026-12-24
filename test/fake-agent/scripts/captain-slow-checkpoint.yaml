@@ -1,0 +1,28 @@
+# Quoll whose turn goes on for a while after it wrote its checkpoint: what is sent meanwhile waits
+# in the queue of a session that is about to end.
+reply: 'Quoll: {input}'
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'continuing from Quoll checkpoint'
+                steps:
+                  - stop: 'ok'
+              - contains: 'please checkpoint'
+                steps:
+                  - sh: capi captain checkpoint --note "nothing pending" --json
+                  - sh: sleep 3
+                  - stop: 'Checkpoint written.'
+              - contains: 'need a decision'
+                steps:
+                  - sh: capi ask create "Self-host WireGuard or use Tailscale?" --route-to user --json
+                  - stop: 'Asked in Needs you.'
+              - contains: 'Tailscale'
+                steps:
+                  - stop: 'Tailscale it is.'
+              - contains: 'second thought'
+                steps:
+                  - stop: 'Thought about it.'
+            default:
+              - stop: 'Noted.'
