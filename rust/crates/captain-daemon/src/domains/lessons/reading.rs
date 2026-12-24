@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use captain_adapters::{Adapter, Answer, Question};
+use captain_adapters::{Adapter, Answer, NoAnswer, Question};
 use captain_core::domains::lessons::{FinishedTree, Lesson, LessonListParams, ProposeParams};
 use captain_core::domains::tasks::LogParams;
 use captain_protocol::{CaptainError, ErrorCode};
@@ -144,10 +144,12 @@ impl Reading {
         })?;
         let noted: Vec<Lesson> = noted.items;
         let docs = self.docs(Path::new(&repo)).await;
-        let prompt = distil::prompt(&tree.title, &record.text, &docs, &noted);
+        let prompt = distil::prompt(&tree.title, &record, &docs, &noted);
         let found = match self.ask(prompt).await {
-            Ok(a) => distil::lessons(&a.text, &record.text, &noted).map(|l| (l, a.cost_usd)),
-            Err(e) => Err(e),
+            Ok(a) => distil::lessons(&a.text, &record, &noted).map(|l| (l, a.cost_usd)),
+            // It would fail for any task: read this one once that is over, however long it takes.
+            Err(no) if no.passes => return Err(failed(no.why)),
+            Err(no) => Err(failed(no.why)),
         };
         match found {
             Ok((lessons, cost)) => {
@@ -214,7 +216,7 @@ impl Reading {
         out.join("\n\n")
     }
 
-    async fn ask(&self, prompt: String) -> Result<Answer, CaptainError> {
+    async fn ask(&self, prompt: String) -> Result<Answer, NoAnswer> {
         let cfg = &self.rt.config;
         let q = Question {
             system: distil::SYSTEM.into(),
@@ -228,7 +230,10 @@ impl Reading {
             .adapters
             .values()
             .find_map(|a| Some((a, a.question_plan(&q)?)))
-            .ok_or_else(|| failed("no agent here answers a single question"))?;
+            .ok_or_else(|| NoAnswer {
+                why: "no agent here answers a single question".into(),
+                passes: true,
+            })?;
         let out = proc::run(Spec {
             program: &plan.file,
             args: plan.args,
@@ -239,13 +244,13 @@ impl Reading {
             ..Spec::default()
         })
         .await;
-        agent.answer(&out.stdout).map_err(|why| {
+        agent.answer(&out.stdout).map_err(|mut no| {
             let said = clip(&out.stderr, 300);
-            failed(if said.is_empty() {
-                why
-            } else {
-                format!("{why}: {said}")
-            })
+            if !said.is_empty() {
+                no.why = format!("{}: {said}", no.why);
+            }
+            no.passes |= out.code == proc::NOT_STARTED;
+            no
         })
     }
 }

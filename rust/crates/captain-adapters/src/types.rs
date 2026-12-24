@@ -24,7 +24,7 @@ mod step;
 mod tool_talk;
 
 pub use check_call::{CheckCall, CheckEnd};
-pub use question::{Answer, Question, QuestionPlan};
+pub use question::{Answer, NoAnswer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
     StepKind, StepTokens,
@@ -150,12 +150,15 @@ pub struct RunPolicy {
     pub max_turns: Option<u32>,
 }
 
-/// What is left of a worker's sandbox. In both, Captain's own secrets stay closed to the file tools.
+/// What is left of the sandbox. In all of them, Captain's own secrets stay closed to the file tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confine {
     /// Any file and any host, but for the person's own settings, their keys and Captain's files.
     Personal,
+    /// Any file, host and sign-in, but no writes to the run's directory and its repository: a role
+    /// that gives the work to others.
+    ReadOnly,
     /// Nothing: no sandbox.
     Nothing,
 }
@@ -687,8 +690,11 @@ pub trait Adapter: Send + Sync {
         None
     }
     /// The answer in what the plan's program printed, or why there is none.
-    fn answer(&self, _stdout: &str) -> Result<Answer, String> {
-        Err("this agent answers no single question".into())
+    fn answer(&self, _stdout: &str) -> Result<Answer, NoAnswer> {
+        Err(NoAnswer {
+            why: "this agent answers no single question".into(),
+            passes: false,
+        })
     }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;

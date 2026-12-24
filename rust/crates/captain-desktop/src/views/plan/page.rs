@@ -98,6 +98,8 @@ pub struct PlanPage {
     pub(super) talk: Vec<Card>,
     /// The section of the plan that the person reads (`toc.rs`).
     pub(super) chosen: super::sections::Section,
+    /// The task that the person just gave a subtask: the page goes with it (`toc.rs`).
+    pub(super) split: Option<String>,
     /// The contents have room for every task's name.
     pub(super) wide_contents: bool,
     /// Too narrow for the comments beside the text.
@@ -202,6 +204,7 @@ impl PlanPage {
             reading: 0,
             talk: Vec::new(),
             chosen: super::sections::Section::default(),
+            split: None,
             wide_contents: true,
             narrow: false,
             list_over: false,
@@ -315,6 +318,7 @@ impl PlanPage {
         let mut talk = cards(&self.data);
         self.mark_new(&mut talk, cx);
         self.talk = talk;
+        self.stay_with_tasks(cx);
         self.lay_out(cx);
         self.sort_talk();
         let newest = self.newest_answers().first().map(|c| c.id.clone());

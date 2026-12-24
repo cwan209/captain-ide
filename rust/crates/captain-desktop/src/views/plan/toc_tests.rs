@@ -119,6 +119,46 @@ fn a_part_that_is_gone_leaves_the_overview(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_page_goes_with_the_task_on_it(cx: &mut TestAppContext) {
+    let (handle, page) = open(1400., cx);
+    let (part, other) = (shop::id("30"), shop::id("10"));
+    let show = |d: &super::data::PlanData, cx: &mut TestAppContext| {
+        cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
+        cx.run_until_parked();
+        cx.update(|cx| page.read(cx).section())
+    };
+    let whole = cx.update(|cx| page.read(cx).data.clone());
+    // Its last subtask gone, or new ones in it: it stays the part it was.
+    click(handle, &format!("plan-go-{part}"), cx);
+    let mut bare = whole.clone();
+    bare.nodes.retain(|n| n.parent_id.as_ref() != Some(&part));
+    for d in [&bare, &whole] {
+        assert_eq!(show(d, cx), Some(Section::Part(part.clone())));
+    }
+    // Moved under another part, it shows there.
+    let mut moved = whole.clone();
+    for n in moved.nodes.iter_mut().filter(|n| n.id == part) {
+        n.parent_id = Some(other.clone());
+    }
+    assert_eq!(show(&moved, cx), Some(Section::Part(other)));
+
+    // A plan of one level is one page. The person's first subtask divides it; an agent's does not
+    // take the person anywhere.
+    let mut flat = whole.clone();
+    flat.nodes
+        .retain(|n| n.parent_id.is_none() || n.parent_id.as_ref() == Some(&whole.root_id));
+    for (split, to) in [
+        (None, Section::Overview),
+        (Some(part.clone()), Section::Part(part.clone())),
+    ] {
+        cx.update(|cx| page.update(cx, |p, _| p.chosen = Section::Overview));
+        assert_eq!(show(&flat, cx), None);
+        cx.update(|cx| page.update(cx, |p, _| p.split = split));
+        assert_eq!(show(&whole, cx), Some(to));
+    }
+}
+
+#[gpui_kit::test]
 fn a_narrow_page_names_only_the_parts(cx: &mut TestAppContext) {
     let (handle, _) = open(700., cx);
     assert!(there(handle, &format!("plan-go-{}", shop::id("10")), cx));
@@ -142,4 +182,21 @@ fn a_part_starts_at_its_top(cx: &mut TestAppContext) {
         let top = cx.update(|cx| page.read(cx).doc.list.logical_scroll_top());
         assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
     }
+}
+
+/// A part with no tasks of its own is one task: all of it shows, and nothing splits it by accident.
+#[gpui_kit::test]
+fn a_part_of_one_task_shows_all_of_it(cx: &mut TestAppContext) {
+    let (handle, page) = open(1400., cx);
+    let mut d = cx.update(|cx| page.read(cx).data.clone());
+    let (part, up) = (shop::id("30"), Some(shop::id("30")));
+    d.nodes.retain(|n| n.parent_id != up);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    click(handle, &format!("plan-go-{part}"), cx);
+    assert!(there(handle, &row("30"), cx));
+    assert!(there(handle, &format!("table-addline-{part}"), cx));
+    assert!(there(handle, &format!("table-down-{part}"), cx));
+    assert!(!there(handle, "table-add", cx));
+    assert!(!there(handle, &row("21"), cx));
 }

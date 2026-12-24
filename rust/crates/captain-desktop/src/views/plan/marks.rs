@@ -96,7 +96,7 @@ pub fn blocks(d: &PlanData) -> Vec<Block> {
             | What::After
             | What::AfterDrawing
             | What::Approach
-            | What::LeftOut => Place::Opening,
+            | What::LeftOut(_) => Place::Opening,
             What::Question(i) | What::About(i) | What::Why(i) | What::Side(i, ..) => {
                 Place::Decision(i)
             }

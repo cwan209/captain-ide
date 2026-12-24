@@ -41,6 +41,9 @@ pub struct FinishedTree {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRecord {
     pub text: String,
+    /// When it was read before: what came since, out of `text`. The person has decided on the
+    /// lessons of the rest, and nothing says which of them they dropped.
+    pub fresh: Option<String>,
     /// Something happened, since it was last read, that a lesson could come from.
     pub telling: bool,
 }
@@ -62,6 +65,7 @@ struct Reader<'a> {
     conn: &'a Connection,
     since: &'a str,
     out: Vec<String>,
+    fresh: Vec<String>,
     telling: bool,
 }
 
@@ -81,6 +85,13 @@ impl Reader<'_> {
 
     fn told(&mut self, at: &str, tells: bool) {
         self.telling |= tells && at > self.since;
+    }
+
+    fn add(&mut self, at: &str, line: String) {
+        if at > self.since {
+            self.fresh.push(line.clone());
+        }
+        self.out.push(line);
     }
 
     fn task(&mut self, id: &str) -> Result<()> {
@@ -109,8 +120,7 @@ impl Reader<'_> {
             let start: String = text.chars().take(90).collect();
             self.told(&at, start.contains("conflict"));
             let who = actor.split(':').next().unwrap_or_default();
-            self.out
-                .push(format!("- LOG ({kind}, {who}): {}", clip(&text, 700)));
+            self.add(&at, format!("- LOG ({kind}, {who}): {}", clip(&text, 700)));
         }
         Ok(())
     }
@@ -127,7 +137,7 @@ impl Reader<'_> {
                 .filter(|l| !l.starts_with("- [pass]"))
                 .collect();
             let failed = clip(&failed.join("\n"), 800);
-            self.out.push(format!("- CHECK {result} {count}: {failed}"));
+            self.add(&at, format!("- CHECK {result} {count}: {failed}"));
         }
         Ok(())
     }
@@ -142,16 +152,15 @@ impl Reader<'_> {
             let answer = clip(&answer, 500);
             // The failed check itself is above.
             if what.starts_with("verify_fail") {
-                self.out
-                    .push(format!("- ANSWER TO THE FAILED CHECK: {answer}"));
+                self.add(&at, format!("- ANSWER TO THE FAILED CHECK: {answer}"));
                 continue;
             }
             self.told(&at, what == "question to user" && !answer.is_empty());
             let what = what.split(':').next().unwrap_or_default();
-            self.out.push(format!(
-                "- ASK ({what}): {}\n  ANSWER: {answer}",
-                clip(&body, 500)
-            ));
+            self.add(
+                &at,
+                format!("- ASK ({what}): {}\n  ANSWER: {answer}", clip(&body, 500)),
+            );
         }
         Ok(())
     }
@@ -166,11 +175,8 @@ impl Reader<'_> {
             let person = author == "user";
             self.told(&at, person);
             let who = if person { "the person" } else { "an agent" };
-            self.out.push(format!(
-                "- COMMENT by {who} on \"{}\": {}",
-                clip(&quote, 60),
-                clip(&body, 350)
-            ));
+            let (quote, body) = (clip(&quote, 60), clip(&body, 350));
+            self.add(&at, format!("- COMMENT by {who} on \"{quote}\": {body}"));
         }
         Ok(())
     }
@@ -237,6 +243,7 @@ impl Core {
             conn: &self.conn,
             since: since.first().map_or("", String::as_str),
             out: Vec::new(),
+            fresh: Vec::new(),
             telling: false,
         };
         for id in subtree_ids(&self.conn, root)? {
@@ -247,8 +254,10 @@ impl Core {
             "{}\n\n# What the person wrote in the chat meanwhile (may be about other tasks)\n{chat}",
             clip(&r.out.join("\n"), MAX_RECORD)
         );
+        let again = !r.since.is_empty();
         Ok(TreeRecord {
             text,
+            fresh: again.then(|| clip(&r.fresh.join("\n"), MAX_RECORD)),
             telling: r.telling,
         })
     }

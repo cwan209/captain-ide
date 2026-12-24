@@ -6,6 +6,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, px};
 
+use super::commands::lasted;
 use super::entries::{Entry, progress};
 use super::log::{Item, Step};
 use super::view::CheckView;
@@ -20,13 +21,13 @@ use crate::{t, tf};
 /// Lines of an output that show without a click: its last ones.
 const FOLDED: usize = 3;
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
 /// The last `n` lines of `s`.
-fn end_of(s: &str, n: usize) -> &str {
+pub(super) fn end_of(s: &str, n: usize) -> &str {
     let from = s
         .rmatch_indices('\n')
         .nth(n - 1)
@@ -146,7 +147,7 @@ impl CheckView {
             _ => div().text_color(muted).child("•").into_any_element(),
         };
         let took = s.start.zip(s.end).map(|(a, b)| b - a).filter(|n| *n > 0);
-        let took = took.map(|n| tf!("{n} 秒", "{n} s"));
+        let took = took.map(lasted);
         let ended: Vec<String> = s.trouble().into_iter().chain(took).collect();
         let ended = ended.join(" · ");
         let shows_command = s.tool == "Bash";
@@ -263,7 +264,7 @@ impl CheckView {
     }
 }
 
-fn output(text: &str, cx: &Context<CheckView>) -> AnyElement {
+pub(super) fn output(text: &str, cx: &Context<CheckView>) -> AnyElement {
     div()
         .text_xs()
         .font_family(crate::ui::mono(cx))
@@ -282,7 +283,7 @@ impl Render for CheckView {
             .size_full();
         let Some(e) = self.chosen(&all) else {
             return page.child(parts::empty(
-                t!("还没有验收 agent 在跑", "No verifier is at work yet"),
+                t!("现在没有在验收", "Nothing is being checked now"),
                 t!(
                     "仓库配置了检查命令时先跑它们，然后验收 agent 才开始",
                     "The repository's check commands run first, if it has any; then the verifier starts"
@@ -310,7 +311,7 @@ impl Render for CheckView {
             .px_3()
             .py_2()
             .gap_1()
-            .children(Self::commands(e, cx))
+            .children(Self::command_rows(self.commands_of(e), cx).or_else(|| Self::commands(e, cx)))
             .children(self.items(e, cx))
             .children(verdict)
             // Off the lower edge.

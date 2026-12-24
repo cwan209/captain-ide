@@ -55,7 +55,8 @@ pub struct Spec<'a> {
     pub said: Option<&'a Said>,
 }
 
-/// Asks a group to end when the call is dropped (the daemon stops) before its child ended.
+/// Asks a group to end when the call is dropped (the daemon stops, nobody wants the answer any more)
+/// before its child ended.
 struct EndOnDrop(Option<Pid>);
 
 impl Drop for EndOnDrop {
@@ -144,7 +145,8 @@ pub async fn run(spec: Spec<'_>) -> Output {
         .id()
         .and_then(|p| i32::try_from(p).ok())
         .map(Pid::from_raw);
-    let mut end = EndOnDrop(group.filter(|_| spec.grace.is_some()));
+    // The person's own command (`linger`) is a shell: killing only that leaves its tests running.
+    let mut end = EndOnDrop(group.filter(|_| spec.grace.is_some() || spec.linger.is_some()));
     if let (Some(file), Some(pid)) = (spec.pid_file, group)
         && let Err(e) = std::fs::write(file, pid.to_string())
     {
@@ -331,6 +333,21 @@ mod tests {
         assert!(o.timed_out);
         assert_eq!(o.code, TIMED_OUT);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_command_takes_what_its_shell_started_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let went_on = dir.path().join("went-on");
+        let script = format!("(sleep 1; touch {}) & wait", went_on.display());
+        let spec = Spec {
+            linger: Some(Duration::from_secs(1)),
+            ..sh(&script, 20_000)
+        };
+        let dropped = tokio::time::timeout(Duration::from_millis(300), run(spec)).await;
+        assert!(dropped.is_err());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!went_on.exists());
     }
 
     #[tokio::test]

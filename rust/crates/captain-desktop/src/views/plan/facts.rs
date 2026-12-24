@@ -4,6 +4,7 @@
 use super::changed::{Change, Kind, Read};
 use super::data::{PlanData, PlanNode};
 use super::marks::{Place, blocks, spots};
+use super::parts::Decision;
 use crate::{t, tf};
 
 /// Decisions named; more are counted.
@@ -103,11 +104,31 @@ fn decisions(read: &Read, now: &PlanData) -> Option<String> {
         .iter()
         .filter(|d| d.question.is_some() && was(&d.question).is_none())
         .count();
+    let dropped = dropped(old, new);
     let more = turned.len().saturating_sub(NAMED);
     let mut said: Vec<String> = turned.into_iter().take(NAMED).collect();
     said.extend((more > 0).then(|| tf!("还改了 {more} 个", "{more} more changed")));
     said.extend((new_ones > 0).then(|| tf!("新加了 {new_ones} 个", "{new_ones} new")));
+    said.extend(match dropped.as_slice() {
+        [] => None,
+        [q] => Some(tf!("去掉了「{q}」", "“{q}” is gone")),
+        more => Some(tf!("去掉了 {} 个", "{} gone", more.len())),
+    });
     (!said.is_empty()).then(|| tf!("决定：{}", "Decisions: {}", said.join(t!("；", "; "))))
+}
+
+/// The questions the plan no longer answers. No place on the page can carry a mark for them, and the
+/// person approved without knowing (12/24). One asked in other words with the same choice is there.
+fn dropped<'a>(old: &'a [Decision], new: &[Decision]) -> Vec<&'a str> {
+    let known = |d: &Decision| old.iter().any(|o| o.question == d.question);
+    let there = |o: &Decision| {
+        new.iter()
+            .any(|d| d.question == o.question || d.choice == o.choice && !known(d))
+    };
+    old.iter()
+        .filter(|o| !there(o))
+        .filter_map(|o| o.question.as_deref())
+        .collect()
 }
 
 #[cfg(test)]

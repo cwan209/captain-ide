@@ -1896,8 +1896,10 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   记 `[unchecked]`，不算任务失败；不停、不删不是自己启动的容器和进程（Luke 12/24）。
   daemon 从命令前后的 hook 记下 worker 和 verifier 跑过的检查（测试、lint、构建）：命令、提交、有没有未提交的改动、结果、耗时、输出结尾，存 `checks-seen.json`。
   命令前后和开始验收时文件内容都一致才算（先测后提交也算），写进 brief 和任务历史，verifier 不再重跑；管道或 `;` 盖住退出码的，由它自己读输出。worker 口头说的不算证据。
+  只认在本任务工作树里跑的：命令里 `cd` 到或写到别处的路径、先 `git stash`/`checkout`、开头是 `!`、带变量或子 shell 的，都不记（跑通的可能是别的代码），verifier 自己跑。
   verifier 12 分钟没有得到任何新结果（反复跑同一条命令、结果一样，或者什么都不做）就停掉，自动重来一次，再不行发卡片。正在跑的命令不算停滞，跑满 1 小时才算。
   检查丢了（任务在等检查，却没有检查在跑，或 verifier 的进程没了而没人知道）：watchdog 看到两次就自动重新开始，每次交接只补一次，之后发卡片。worker 的终端被人接管不影响这一条。
+  检查被撤掉时（任务状态变了、归档了），daemon 自己正在跑的验证命令也一起停，连同它们启动的子进程；以前会在后台跑完。
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
@@ -2321,7 +2323,12 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
   - `sandbox`：12/23 之前的限制。没有 `permissionMode: "auto"`、或 `agents` 读不出来时也是它。
   - 前两种都保留和"活怎么落地"有关的规则（`LANDING_BASH`、`STAY_ON_TASK_BRANCH`：不合并 PR、不推默认分支、不换分支、不动
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
-    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话沙箱照旧（§22.2），daemon 的 verify 命令只有 `auto` 时不进沙箱。
+    卡片还开着，点了没用）。daemon 的 verify 命令只有 `auto` 时不进沙箱。
+  - trial 变体和它的 verifier 跟着同一个开关（12/24），不许推送、开 PR 的规则（`TRIAL_DENY`）照旧。
+  - leader：`auto` 时网络、Docker、登录信息全开，只留一条，不能写仓库（`Confine::ReadOnly`；拦住 Bash 里的 `>` 只能靠沙箱），也不能
+    申请离开沙箱，所以不出卡片，提示词让它把改动交给任务。其他两档时沙箱照旧。Captain 的沙箱不变：它的 Bash
+    本来只能跑 `capi` 和几条查看命令（`--plain-bash`），放开也用不上。follow-up 会话一直用原来的沙箱（§22.2）：它不经
+    auto mode，没有人判断它的命令。
   - verifier 跟着这个开关走：`auto` 时没有沙箱，`personal` 时用同一个沙箱，只有仓库自己的命令能到外面重跑，`sandbox` 时照旧。它仍然
     没有 Edit/Write，危险命令全部照拒，它的请求从不变成卡片，直接拒绝；动了工作目录，结论作废。
 - 每个 run 有自己的临时目录（12/23，所有角色）：`/tmp/capi-<uid 的 36 进制>/<8 位>`，用 `CLAUDE_CODE_TMPDIR` 交给 Claude。Claude 默认的
