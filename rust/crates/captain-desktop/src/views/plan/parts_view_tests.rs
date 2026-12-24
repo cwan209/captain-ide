@@ -44,9 +44,9 @@ fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) 
         let top = |id: &'static str| window.find(id).bounds().top();
         let order = [
             "plan-goal",
+            "plan-table",
             "plan-decision-0",
             "plan-decision-1",
-            "plan-table",
             "plan-risk-0",
         ];
         assert!(order.windows(2).all(|w| top(w[0]) < top(w[1])), "in order");
@@ -147,7 +147,9 @@ fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
         let card = "plan-card-ct_00000000000000000000000000000001";
         let card = window.find(card).bounds();
         let goal = window.find("plan-goal").bounds();
-        let next = window.find("plan-decision-0").bounds();
+        let next = window.find("plan-table").bounds();
+        // What there is to do comes before what to choose (Luke 12/24).
+        assert!(next.top() < window.find("plan-decision-0").bounds().top());
         assert!(card.top() >= goal.bottom() && card.bottom() <= next.top());
         assert!(window.find("plan-strip").bounds().bottom() <= goal.top());
     })
