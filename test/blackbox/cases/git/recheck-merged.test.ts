@@ -120,7 +120,7 @@ describe.skipIf(!realDaemonAvailable())(
       await land('broken');
       await w.clock.advance('61s');
       await until('the agent to get it', async () => (await count('no longer passes with')) === 1);
-      await until('Quoll to hear it', async () => (await heard('not to merge this PR')) === 1);
+      await until('Quoll to hear it', async () => (await heard('not to merge this one')) === 1);
       await until('it to be mended', async () => (await verifiers()) === 3);
       await until('it to be done', async () => (await intent()) === 'done');
       await until('it to be pushed', () => {
@@ -146,7 +146,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.clock.advance('61s');
       await until('the agent to get it', async () => (await count('is merged already')) === 1);
       await until('Quoll to hear it', async () => (await heard('comes as a new PR')) === 1);
-      expect(await heard('not to merge this PR')).toBe(0);
+      expect(await heard('not to merge this one')).toBe(0);
       await until('it to be done', async () => (await intent()) === 'done');
       await until('the new PR', async () => (await count('opened by Quoll, draft')) === 2);
       expect(await cards()).toEqual([]);
