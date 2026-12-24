@@ -37,8 +37,8 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::lessons::giving;
 use crate::domains::limits::Limiter;
 use crate::domains::run_tmp;
-use crate::domains::scheduler::SchedulerConfig;
 use crate::domains::scheduler::leader_guide::leader_brief;
+use crate::domains::scheduler::{SchedulerConfig, before_reopen};
 use crate::domains::tasks::decided::halted_after;
 use crate::domains::tasks::input::{check_effort, check_model};
 use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
@@ -300,6 +300,14 @@ impl RunsDomain {
         if let Some(l) = &self.limits {
             l.spawn(&call.caller)?;
         }
+        // Asked for without words or a model of its own, a task that is open again goes back to its
+        // agent, as when the scheduler starts it (`reopened.rs`).
+        let plain = p.brief.is_none() && p.model.is_none() && p.effort.is_none();
+        let before = if plain && task.phase == TaskPhase::Approved {
+            self.store.query(|c| before_reopen(c, &task.id, role))?
+        } else {
+            None
+        };
         let since = self.runs.rt().clock.now_iso();
         let brief = match p.brief {
             Some(b) => b,
@@ -333,7 +341,10 @@ impl RunsDomain {
             .unwrap_or_else(|| self.runs.opts.default_model.clone());
         let mut req = StartRunRequest::new(&task.id, role, brief, model);
         req.effort = effort;
-        let run = self.runs.start_run(req, &call.caller.actor).await?;
+        let run = match before {
+            Some(prev) => self.runs.take_up_again(&prev.id, req).await?,
+            None => self.runs.start_run(req, &call.caller.actor).await?,
+        };
         if top {
             // Recorded now, so the task page shows its terminal while it plans.
             let p = SetLeaderParams {
