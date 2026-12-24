@@ -43,7 +43,7 @@ pub struct Round {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Writer {
     pub at_work: bool,
-    /// No leader ever wrote on it: Captain does.
+    /// No leader ever wrote on it: Quoll does.
     pub captain: bool,
     /// When it last gave a sign of itself.
     pub signal_at: Option<i64>,
@@ -56,7 +56,7 @@ impl Writer {
         let run = leader.and_then(|id| d.runs.get(id));
         let live = run.filter(|r| r.ended_at.is_none());
         Self {
-            // Without a leader the plan is Captain's to change.
+            // Without a leader the plan is Quoll's to change.
             at_work: match live {
                 Some(r) => r.at_work(),
                 None => crate::views::captain::chat::reports_working(d),
@@ -140,10 +140,11 @@ impl Round {
     #[must_use]
     pub fn lines(&self, writer: &Writer, now: i64) -> Vec<String> {
         let who = if writer.captain {
-            t!("Quoll", "Quoll")
+            t!("Quoll ", "Quoll")
         } else {
             t!("负责人", "The leader")
         };
+        let to = if writer.captain { " Quoll" } else { who };
         let n = self.comments;
         let left = n - self.answered;
         let when = ago(now - self.said_at);
@@ -171,7 +172,7 @@ impl Round {
                 t!("正在把你的要求交过去", "Handing over what you asked for").to_owned()
             }
             (Stage::Handing, false, _) => tf!(
-                "正在把你的 {n} 条评论交给{who}",
+                "正在把你的 {n} 条评论交给{to}",
                 "Handing over your comments ({n})"
             ),
             (Stage::Stopped, true, _) => tf!(
