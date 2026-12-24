@@ -68,6 +68,8 @@ mod home_shell_ui;
 mod home_ui;
 #[path = "launch_ui.rs"]
 mod launch_ui;
+#[path = "lessons_ui.rs"]
+mod lessons_ui;
 #[path = "newtask_ui.rs"]
 mod newtask_ui;
 #[path = "notify_ui.rs"]

@@ -7,6 +7,7 @@ use captain_core::{AskKind, CommentListParams, CommentThreadState, Core};
 use captain_protocol::CaptainError;
 
 use super::{PLAN_REVIEW_SEND_BACK, PlanReviews, draft_roots, planner};
+use crate::domains::plans::ended_planner;
 use crate::domains::text::utf16_prefix;
 use crate::run_control::short_id;
 
@@ -106,10 +107,16 @@ impl PlanReviews {
                  to put it back in their Needs you. Do not approve it yourself.",
                 short_id(&root.task.id)
             ));
-            let to = planner(c, &root.task.id)?;
-            Ok(Some((root.task.id, to, text.join("\n"))))
+            let live = planner(c, &root.task.id)?;
+            // With its run over, the leader is resumed, as for a comment: Quoll did not write this
+            // plan, and nobody changed it (exploratory test 12/24).
+            let ended = match live {
+                Some(_) => None,
+                None => ended_planner(c, &root.task.id)?,
+            };
+            Ok(Some((root.task.id, live, ended, text.join("\n"), answer.clone())))
         })?;
-        let Some((root_id, to, text)) = text else {
+        let Some((root_id, live, ended, text, words)) = text else {
             return Ok(());
         };
         *self
@@ -119,12 +126,21 @@ impl PlanReviews {
             .entry(root_id.clone())
             .or_default() += 1;
         self.forget_gaps(&root_id);
-        self.comments.discard_for(&root_id, to.as_deref());
+        let to = live.as_ref().or(ended.as_ref());
+        self.comments.discard_for(&root_id, to.map(String::as_str));
         let rc = self.rt.run_control();
-        let sent = match &to {
-            Some(run) => rc.send_to_run(run, &text, Origin::System).await.map(|_| ()),
-            None => rc.relay_to_captain(&text).await,
+        let mut sent = match (&live, &ended) {
+            (Some(run), _) => rc.send_to_run(run, &text, Origin::System).await.map(|_| ()),
+            (None, Some(run)) => rc
+                .write_to_agent(run, &text, &words, Origin::System)
+                .await
+                .map(|_| ()),
+            (None, None) => rc.relay_to_captain(&text).await,
         };
+        if let (Err(err), Some(run)) = (&sent, &ended) {
+            tracing::warn!(run, error = %err, "could not resume the leader of a sent-back plan");
+            sent = rc.relay_to_captain(&text).await;
+        }
         if let Err(err) = sent {
             tracing::warn!(ask = ask_id, error = %err, "could not hand a sent-back plan to its planner");
         }

@@ -9,6 +9,7 @@ pub enum State {
     Off,
     /// Working, starting, or with turns queued: the spinner.
     Busy,
+    /// Nothing to say: the title shows no state (Luke 12/24).
     Idle,
 }
 
@@ -17,17 +18,6 @@ pub struct Title {
     pub state: State,
     /// `opus · 上下文 42% · $1.00 · 评测 24h $0.25`; only the eval spend while Captain is off.
     pub detail: String,
-}
-
-impl State {
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => t!("未启动", "Not started"),
-            Self::Busy => t!("在忙", "Busy"),
-            Self::Idle => t!("空闲", "Idle"),
-        }
-    }
 }
 
 /// The spend is what all of Captain's runs cost (its current run's when that is unknown), then the model trials of the last 24 hours (§21.6):

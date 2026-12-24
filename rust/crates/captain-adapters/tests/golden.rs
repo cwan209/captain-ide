@@ -92,8 +92,13 @@ fn without_rust_only(mut plan: Value) -> Value {
             hooks.retain(|h| {
                 h.pointer("/hooks/0/command")
                     .and_then(Value::as_str)
-                    .is_none_or(|c| !c.contains(" --keep-out "))
+                    .is_none_or(|c| !c.contains(" --keep-out ") && !c.ends_with(" --starts"))
             });
+            if hooks.is_empty()
+                && let Some(h) = settings.get_mut("hooks").and_then(Value::as_object_mut)
+            {
+                h.shift_remove("PreToolUse");
+            }
         }
         for path in [
             "/sandbox/filesystem/denyRead",

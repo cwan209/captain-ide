@@ -59,7 +59,7 @@ mod other_captain;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
-mod pr_buttons;
+pub mod pr_buttons;
 mod pr_refresh;
 mod pr_text;
 #[cfg(test)]

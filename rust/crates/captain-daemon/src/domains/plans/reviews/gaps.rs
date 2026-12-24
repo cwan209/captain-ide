@@ -11,17 +11,57 @@ use captain_core::domains::tasks::TaskTreeParams;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{PlanReviews, is_live_node};
+use crate::domains::plans::levels::{one_by_one, too_wide};
 use crate::run_control::short_id;
 
 /// Refused this often, a plan goes to the person as it is: better one with a gap than a leader
 /// that never gets through.
 const MOST_REFUSALS: u32 = 2;
 
+/// A submit this soon after a refusal was sent without reading it: leaders wrote `capi plan submit …
+/// || capi plan submit …` in one go (real Claude, 12/24). It hears the same again.
+const UNREAD_MS: i64 = 3_000;
+
+/// What a tree's leader was refused so far.
+#[derive(Debug, Default)]
+pub(super) struct Told {
+    times: u32,
+    at_ms: i64,
+}
+
 /// From this many subtasks on, the person needs an introduction to find their way.
 const NEEDS_OPENING: usize = 3;
 
-/// One sentence for each thing the plan of the tree lacks.
-pub(super) fn find(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
+/// What keeps a plan from the person, one sentence each.
+#[derive(Debug, Default)]
+pub(super) struct Gaps {
+    /// What the person needs to read the plan.
+    opening: Vec<String>,
+    /// Levels with too many tasks.
+    wide: Vec<String>,
+    /// Worth a second look and maybe right: said with the first refusal, and never to the person.
+    look: Vec<String>,
+}
+
+impl Gaps {
+    pub(super) fn all(&self) -> Vec<String> {
+        [&self.opening, &self.wide, &self.look]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+}
+
+pub(super) fn find(c: &Core, root_id: &str) -> Result<Gaps, CaptainError> {
+    Ok(Gaps {
+        opening: no_opening(c, root_id)?,
+        wide: too_wide(c, root_id)?,
+        look: one_by_one(c, root_id)?,
+    })
+}
+
+fn no_opening(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
     let tree = c.task_tree(&TaskTreeParams {
         root_id: Some(root_id.to_owned()),
         ..TaskTreeParams::default()
@@ -93,13 +133,21 @@ fn drawable(drawing: &str) -> bool {
 }
 
 /// The submitter's note, which says so when the plan reaches the person with gaps.
-pub(super) fn noted(note: Option<&str>, gaps: &[String]) -> Option<String> {
-    let note = note.map(str::trim).filter(|n| !n.is_empty());
-    if gaps.is_empty() {
-        return note.map(str::to_owned);
+pub(super) fn noted(note: Option<&str>, gaps: &Gaps) -> Option<String> {
+    let mut said: Vec<&str> = note
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .into_iter()
+        .collect();
+    if !gaps.opening.is_empty() {
+        said.push("This plan is not complete: its leader left out what helps you to read it.");
     }
-    let warning = "This plan is not complete: its leader left out what helps you to read it.";
-    Some(note.map_or_else(|| warning.to_owned(), |n| format!("{n}\n\n{warning}")))
+    if !gaps.wide.is_empty() {
+        said.push(
+            "This plan has more than four tasks side by side: its leader was asked to group them and did not.",
+        );
+    }
+    (!said.is_empty()).then(|| said.join("\n\n"))
 }
 
 impl PlanReviews {
@@ -112,37 +160,57 @@ impl PlanReviews {
     }
 
     /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times.
-    pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &[String]) -> Result<(), CaptainError> {
+    pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &Gaps) -> Result<(), CaptainError> {
         let mut told = self
             .told_gaps
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if gaps.is_empty() {
-            told.remove(root_id);
+        let told = told.entry(root_id.to_owned()).or_default();
+        let now = self.rt.clock.now_ms();
+        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS;
+        let read = told.times - u32::from(unread);
+        let mut left = [&gaps.opening[..], &gaps.wide].concat();
+        if read == 0 {
+            left.extend_from_slice(&gaps.look);
+        }
+        // The count stays: a plan that is taken now was looked at, and is not held up for the same
+        // when its leader submits it again after the plan check.
+        if left.is_empty() {
             return Ok(());
         }
-        let times = told.entry(root_id.to_owned()).or_default();
-        if *times >= MOST_REFUSALS {
+        if read >= MOST_REFUSALS {
             tracing::warn!(
                 task = root_id,
-                gaps = gaps.len(),
+                gaps = left.len(),
                 "a plan with gaps goes to the person"
             );
             return Ok(());
         }
-        *times += 1;
+        if !unread {
+            *told = Told {
+                times: read + 1,
+                at_ms: now,
+            };
+        }
         let id = short_id(root_id);
         Err(CaptainError::new(
             ErrorCode::Validation,
             format!(
-                "the person has not seen the plan {id} yet, it still lacks: {}",
-                gaps.join("; ")
+                "the person has not seen the plan {id} yet, this comes first:\n{}",
+                list(&left)
             ),
         )
         .with_hint(format!(
-            "add all of it to the plan's JSON (step 3 of your brief), keep the rest, write it with capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json>, then submit again"
+            "do all of it in one go, then submit again. What belongs in the plan's JSON (step 3 of your brief): keep the rest and write it with capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json>"
         )))
     }
+}
+
+fn list(gaps: &[String]) -> String {
+    let lines: Vec<String> = (gaps.iter().enumerate())
+        .map(|(i, g)| format!("{}. {g}", i + 1))
+        .collect();
+    lines.join("\n")
 }
 
 #[cfg(test)]

@@ -463,4 +463,66 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(b)}`)).toBe(`${b.id}.txt`);
     expect((await notes(w, b.id)).some((n) => n.includes('is not on main'))).toBe(true);
   });
+
+  // GitHub says "merged" for it too, and the work reaches nobody (random test, 12/24).
+  test('a stacked PR merged into a branch whose PR was closed: the person hears of it', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
+      ).task;
+    const [a, b] = [await sub('A'), await sub('B')];
+    await w.capJson`task block ${a.id} ${b.id}`;
+    for (const t of [a, b]) {
+      await w.cap`run start ${t.id}`;
+      await until(`the PR of ${t.title}`, async () =>
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
+      );
+    }
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    const hub = join(w.home, '..', 'hub');
+    execFileSync('git', ['clone', '-q', w.remote, hub]);
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', hub, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+        { encoding: 'utf8' },
+      ).trim();
+    const [lower, upper] = [branchOf(a), branchOf(b)];
+    const headOf = (branch: string) => git('rev-parse', `origin/${branch}`);
+    const pr = (number: number, headRef: string, baseRef: string) => ({
+      repo: 'acme/app',
+      number,
+      headRef,
+      baseRef,
+      headSha: headOf(headRef),
+    });
+    const [one, two] = [pr(1, lower, 'main'), pr(2, upper, lower)];
+    git('checkout', '-q', lower);
+    git('merge', '-q', '--no-ff', '--no-edit', `origin/${upper}`);
+    git('push', '-q', 'origin', lower);
+    w.github?.set([
+      { ...one, state: 'CLOSED' as const },
+      { ...two, state: 'MERGED' as const, mergeSha: git('rev-parse', 'HEAD') },
+    ]);
+    await w.capJson`source poll gh-mine`;
+    const cards = async () =>
+      (
+        await w.capJson<{ items: { taskId: string; body: string }[] }>`ask list --state open`
+      ).items.filter((x) => x.taskId === b.id && x.body.includes('whose own PR was closed'));
+    await until('the card', async () => (await cards()).length > 0);
+    expect((await cards())[0]?.body).toContain('https://github.com/acme/app/pull/1');
+    const creates = (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
+    expect(creates).toHaveLength(2);
+  });
 });

@@ -15,6 +15,9 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 const MAX_GIVEN: usize = 3;
+/// Without it a worker told "from now on" also wrote it to Claude's own memory, a permission card a
+/// file (seen 12/24).
+const NOTED: &str = "What the person asks for beyond this task (“from now on …”) is noted when the task is finished, and they decide there what stays. Follow it in this task, and do not write it to a memory file.";
 
 /// What an agent started in `role` gets. A verifier judges by the task alone. (An eval does not come
 /// here: its variants must all get the same.)
@@ -57,7 +60,7 @@ fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, Captai
         repo: Some(repo_of(rt, &root).display().to_string()),
     })?;
     if kept.items.is_empty() {
-        return Ok(None);
+        return Ok(Some(NOTED.to_owned()));
     }
     let about = format!("{} {} {}", task.title, task.brief, task.acceptance);
     let all = kept.items.len();
@@ -74,7 +77,7 @@ fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, Captai
         ));
     }
     Ok(Some(format!(
-        "## Lessons from earlier tasks in this repository\n\nThe person kept these. One may be out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win.\n\n{}",
+        "## Lessons from earlier tasks in this repository\n\nThe person kept these. One may be out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win. Write in the language of this task, whatever language a lesson is in.\n\n{}\n\n{NOTED}",
         lines.join("\n")
     )))
 }

@@ -98,3 +98,13 @@ fn a_no_repo_tree_says_which_directory_goes() {
         "会删掉 1 个任务（无仓库，目录 x）、0 次运行和它们的日志；注意：1 个任务有没提交的改动，2 个 PR 还开着"
     );
 }
+
+#[test]
+fn it_says_that_kept_lessons_stay() {
+    let s = summary(&json!({"tasks": 1, "runs": 2, "lessons": 2}));
+    assert!(
+        s.ends_with("你从它留下的 2 条经验还在，不想要就去资料里丢掉"),
+        "{s}"
+    );
+    assert!(!summary(&json!({"tasks": 1, "lessons": 0})).contains("经验"));
+}

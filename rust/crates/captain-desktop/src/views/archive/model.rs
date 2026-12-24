@@ -212,9 +212,16 @@ pub fn summary(r: &Value) -> String {
     let (tasks, runs) = (n("tasks"), n("runs"));
     let s = |n: u64| if n == 1 { "" } else { "s" };
     let (ts, rs) = (s(tasks), s(runs));
+    let kept = match n("lessons") {
+        0 => String::new(),
+        n => tf!(
+            "。你从它留下的 {n} 条经验还在，不想要就去资料里丢掉",
+            ". The lessons you kept from it stay ({n}); drop them in the Library if you want"
+        ),
+    };
     tf!(
-        "会删掉 {tasks} 个任务{place}、{runs} 次运行和它们的日志{warn}",
-        "Deletes {tasks} task{ts}{place}, {runs} run{rs} and the logs{warn}"
+        "会删掉 {tasks} 个任务{place}、{runs} 次运行和它们的日志{warn}{kept}",
+        "Deletes {tasks} task{ts}{place}, {runs} run{rs} and the logs{warn}{kept}"
     )
 }
 
