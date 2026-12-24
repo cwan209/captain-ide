@@ -128,6 +128,8 @@ mod term_ime_keys;
 mod term_input;
 #[path = "term_pane.rs"]
 mod term_pane;
+#[path = "term_paste.rs"]
+mod term_paste;
 #[path = "term_select.rs"]
 mod term_select;
 #[path = "term_splits.rs"]
