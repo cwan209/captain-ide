@@ -388,9 +388,11 @@ impl Watchdog {
         let Why::Quiet(run) = &s.why else {
             return Ok(false);
         };
-        let asked = self
+        let mut asked = self
             .store
             .query(|c| open_questions(c, &c.run_get(run)?.run, &s.task))?;
+        // It does not wait for the answer to one it goes on without.
+        asked.retain(|a| a.goes_on_with.is_none());
         for a in &asked {
             tracing::warn!(
                 task = s.task,

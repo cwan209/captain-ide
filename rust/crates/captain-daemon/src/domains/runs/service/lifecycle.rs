@@ -23,16 +23,18 @@ impl Runs {
     // ---- exit --------------------------------------------------------------------------------
 
     /// The asks nobody waits for once `run_id` has ended; `replaced`: another run goes on for it. A
-    /// question it did not wait for outlives it: `asks/goes_on.rs` finds who hears the answer.
+    /// question it did not wait for outlives it: `asks/goes_on.rs` finds who hears the answer. Not in
+    /// an eval, whose versions are compared as they were made.
     fn moot_asks(&self, run_id: &str, replaced: bool) -> Result<Vec<Ask>, CaptainError> {
         self.store.query(|c| {
+            let in_eval = c.run_get(run_id)?.run.trial_id.is_some();
             let mut v = c.ask_open_stuck_of_run(run_id)?;
             // Its questions from before a daemon restart too: they have the old run's id.
             for id in c.run_and_before(run_id)? {
                 let own = format!("run:{id}");
                 v.extend(c.ask_open_of_run(&id)?.into_iter().filter(|a| {
                     let unread = id == run_id && a.is_card(AskReason::NotDelivered, NOT_DELIVERED);
-                    let waits = a.author == own && a.goes_on_with.is_none();
+                    let waits = a.author == own && (in_eval || a.goes_on_with.is_none());
                     a.kind == AskKind::Question && (unread || (waits && !replaced))
                 }));
             }

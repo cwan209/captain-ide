@@ -77,11 +77,12 @@ impl Trials {
             .ok_or_else(|| not_found(format!("trial {} has no variant {k}", full.trial.id)))
     }
 
-    /// What the run asked that nobody has answered yet.
+    /// What the run asked and waits for: nobody has answered it yet. A question it goes on without
+    /// would keep a finished variant waiting for good.
     fn open_asks_of(&self, run: &Run) -> usize {
         self.asks_of(run)
             .iter()
-            .filter(|a| a.state == AskState::Open)
+            .filter(|a| a.state == AskState::Open && a.goes_on_with.is_none())
             .count()
     }
 

@@ -117,6 +117,26 @@ async fn a_leader_that_asks_on_cards_or_settles_leaves_nothing_to_file() {
     assert_eq!(sent(&h).len(), 2);
 }
 
+/// Exploratory HS163, 12/24: a question it goes on without hid the one it stops for, and closing
+/// it told the leader to settle what it had settled.
+#[tokio::test]
+async fn a_question_the_leader_goes_on_without_is_not_what_it_waits_for() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    let beside = json!({"body": "One PR?", "taskId": root, "routeTo": "user",
+        "options": ["One", "Two"], "goesOnWith": "One"});
+    let asked = h.call_as(&leader, "ask.create", beside, CallOptions::default());
+    let id = asked.await.unwrap()["ask"]["id"].clone();
+    let net = &h.domains.leader_questions;
+    net.on_turn_ended(&run_of(&leader), "Postgres or SQLite?")
+        .await
+        .unwrap();
+    assert_eq!(sent(&h).len(), 1);
+    h.ok("ask.dismiss", json!({"id": id})).await;
+    settle().await;
+    assert_eq!(sent(&h).len(), 1);
+}
+
 /// The person answered while the leader's turn still ran: the same question came as a second card.
 #[tokio::test]
 async fn a_question_answered_before_the_turn_ends_is_not_filed_again() {

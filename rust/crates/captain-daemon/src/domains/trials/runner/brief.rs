@@ -21,6 +21,12 @@ const NOT_THEIRS: &str = "- The agent was told not to push, not to open a pull r
 /// verifier could not look at, and another does not.
 const CANNOT_LOOK: &str = "- A check that cannot run here (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand; judge that criterion from the rest of what you read, and say in the summary that the check was not run here.\n- A criterion about how a page looks or behaves: do not start a Chrome of your own; use `curl` on a server and stop every server you start. If that does not show it, the criterion does not count as met, and the summary says that it could not be checked, not that the work is wrong.";
 
+/// How the frozen task heads what an approved plan holds it to (`plans/decided.rs`). An ordinary check
+/// holds the work against that since 12/24; judged by the criteria only, the version that broke it
+/// could win (exploratory HS164).
+const DECIDED: &str = "\n## Decided with the person\n";
+const DECIDED_RULE: &str = "The person approved the lines under \"Decided with the person\" in the task above. They are no criteria and take no place in the total. But work that goes against one is at most partial, even when every criterion holds and even when the brief asks for it: say in the summary which one, and what the work does instead. Only the person's own words, quoted here, change one.";
+
 impl Trials {
     pub(super) fn version_brief(
         &self,
@@ -117,6 +123,7 @@ fn verifier_brief(
         findings::count(acceptance, told.messages > 0).unwrap_or_default(),
         answers_add_nothing.to_owned(),
         SETTLED.to_owned(),
+        if snapshot.contains(DECIDED) { DECIDED_RULE } else { "" }.to_owned(),
         findings::older_failures(base_sha),
         "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`".to_owned(),
         "pass = every criterion holds; partial = some do; fail = none do, or the work is missing. Judge only what the criteria and the person's quoted requests say. You may run the code to check it; do not change, create or commit any file in this directory: a verifier that changed it has its verdict thrown away. Always record a verdict before you stop.".to_owned(),
@@ -130,6 +137,14 @@ fn verifier_brief(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_person_decided_holds_for_a_version_too() {
+        let brief = |task: &str| verifier_brief(task, "", &Told::default(), "abc123", &[]);
+        let decided = "# Add login\n\n## Decided with the person\n\n…\n\n- EUR only";
+        assert!(brief(decided).contains(DECIDED_RULE));
+        assert!(!brief("# Add login").contains(DECIDED_RULE));
+    }
 
     #[test]
     fn it_names_no_model_and_says_what_the_total_is() {

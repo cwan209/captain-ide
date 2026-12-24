@@ -163,7 +163,14 @@ pub fn next_step(method: &str, result: &Value) -> Option<String> {
     if method != "ask.create" {
         return None;
     }
-    let id = result.get("ask")?.get("id")?.as_str()?;
+    let ask = result.get("ask")?;
+    let id = ask.get("id")?.as_str()?;
+    // Told how to wait, it might stand still after all.
+    if let Some(went) = ask.get("goesOnWith").and_then(Value::as_str) {
+        return Some(format!(
+            "next: do not wait, go on with \"{went}\". Another answer comes to you as a message.\n"
+        ));
+    }
     Some(format!(
         "next: the answer comes to you as a message. To block until then, run \
          `capi wait --any {}:answered,dismissed --timeout 90s` (exit 8 = timed out: run it again); \
@@ -427,6 +434,9 @@ mod tests {
         let next = next_step("ask.create", &json!({"ask": {"id": id}})).unwrap();
         assert!(next.contains("capi wait --any a_89abcdef:answered,dismissed"));
         assert_eq!(exit_code_for_result(&json!({"outcome": "timeout"})), 8);
+        let beside = json!({"ask": {"id": id, "goesOnWith": "One PR"}});
+        let next = next_step("ask.create", &beside).unwrap();
+        assert!(next.contains("go on with \"One PR\"") && !next.contains("capi wait"));
     }
 
     #[test]
