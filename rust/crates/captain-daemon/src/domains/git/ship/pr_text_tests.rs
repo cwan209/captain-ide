@@ -120,6 +120,36 @@ async fn a_subtasks_pr_leaves_out_the_one_it_builds_on() {
     assert!(!text.body.contains("queue"), "{}", text.body);
 }
 
+/// Real Claude, 12/25: #10 on top of #9 had main merged in, and for a while the title of #4.
+#[tokio::test]
+async fn a_stacked_pr_leaves_out_what_others_brought_to_main() {
+    let s = Setup::new();
+    let root = create(&s.st, json!({"title": "root", "prPerSubtask": true}));
+    let sub = |title: &str| create(&s.st, json!({"title": title, "parentId": root.id}));
+    let (a, b) = (sub("a"), sub("b"));
+    let dep = AddDepParams {
+        blocker_id: a.id.clone(),
+        blocked_id: b.id.clone(),
+    };
+    s.st.command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+        .unwrap();
+    let wa = s.wt.ensure(&a.id).await.unwrap();
+    commit_file(Path::new(&wa.path), "a.txt", "x\n");
+    commit_file(&s.ws, "others.txt", "x\n");
+    let wb = s.wt.ensure(&b.id).await.unwrap();
+    let dir = Path::new(&wb.path);
+    sh_git(dir, &["merge", "-q", "--no-edit", "main"]);
+    commit_file(dir, "b.txt", "x\n");
+    let base = Base {
+        branch: s.wt.branch_of(&a.id),
+        ..Base::default()
+    };
+    let branch = s.wt.branch_of(&b.id);
+    let text = s.ship.pr_text(&b, &s.ws, &branch, &base).await.unwrap();
+    assert!(text.title.contains("b.txt"), "{}", text.title);
+    assert!(!text.body.contains("others.txt"), "{}", text.body);
+}
+
 #[test]
 fn a_tree_of_several_commits_goes_by_its_own_title() {
     let s = Setup::new();
