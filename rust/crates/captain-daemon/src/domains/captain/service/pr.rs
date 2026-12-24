@@ -143,6 +143,26 @@ fn order(
     Err(why)
 }
 
+/// `text` as a Markdown quote.
+fn quote(text: &str) -> String {
+    let lines = text.lines().map(|l| format!("> {l}"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// How Captain asks for `p` on a card whose answer then counts.
+fn card_hint(p: &PrOrder) -> String {
+    let (verb, url) = (p.action.name(), &p.url);
+    let (question, more) = match p.action {
+        Action::Comment => (format!("Comment on {url}: <the full comment>"), true),
+        Action::Label => (format!("Label {url} <the label>?"), true),
+        _ => (format!("{verb} {url}?"), false),
+    };
+    let text = if more { " and the same --text" } else { "" };
+    format!(
+        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}"
+    )
+}
+
 /// The line in the chat, in the language of `words`.
 fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, words: &str) -> String {
     let number = url.rsplit('/').next().unwrap_or_default();
@@ -159,8 +179,8 @@ fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, words:
         (Action::Merge, false) => format!("Asked GitHub to merge {link}; it is not merged yet"),
         (Action::Close, true) => format!("已关闭 {link}"),
         (Action::Close, false) => format!("Closed {link}"),
-        (Action::Comment, true) => format!("已在 {link} 留言"),
-        (Action::Comment, false) => format!("Commented on {link}"),
+        (Action::Comment, true) => format!("已在 {link} 留言：\n\n{}", quote(text)),
+        (Action::Comment, false) => format!("Commented on {link}:\n\n{}", quote(text)),
         (Action::Label, true) => format!("已给 {link} 加标签 `{text}`"),
         (Action::Label, false) => format!("Labelled {link} `{text}`"),
     }
@@ -267,9 +287,8 @@ impl Captain {
         };
         let cards = self.store.query(|c| c.ask_all(&answered))?;
         order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
-            CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}.")).with_hint(
-                "ask them on a card that names the PR, for example `capi ask create \"Merge <url>?\" --route-to user --options \"Merge\" --options \"Leave it\"`, and run this again with their answer as --words",
-            )
+            CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))
+                .with_hint(card_hint(p))
         })
     }
 }
