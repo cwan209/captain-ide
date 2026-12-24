@@ -5,6 +5,10 @@
 //! A dropped lesson leaves nothing behind: its row goes, and its events with it, as a deleted
 //! task's do (§5.9).
 
+mod record;
+
+pub use record::{FinishedTree, MAX_TRIES, TreeRecord};
+
 use captain_protocol::IdKind;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -48,6 +52,9 @@ pub struct NewLesson {
 pub struct ProposeParams {
     pub task_id: String,
     pub repo: String,
+    /// When its record was taken: what happens to the tree after that is read another time.
+    pub read_at: String,
+    /// None is an answer too: the tree counts as read.
     pub lessons: Vec<NewLesson>,
 }
 
@@ -200,6 +207,7 @@ impl Core {
     ) -> Result<CommandOutput<Lessons>> {
         self.command("lesson.propose", ctx, p, |tx| {
             let task = load_task(tx.conn, &p.task_id)?;
+            record::mark_read(tx.conn, &task.id, &p.read_at)?;
             let mut items = Vec::new();
             for new in &p.lessons {
                 let l = Lesson {
