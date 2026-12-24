@@ -96,6 +96,14 @@ pub fn keep_json<T: Serialize + ?Sized>(path: &Path, value: &T, sync: bool) -> s
     keep(path, Some(body), sync)
 }
 
+/// What [`keep`] was last given for `path`, also when the disk refused it.
+pub fn kept(path: &Path) -> std::io::Result<Vec<u8>> {
+    if let Some(content) = owed().get(path) {
+        return Ok(content.clone());
+    }
+    std::fs::read(path)
+}
+
 /// Writes what [`keep`] could not write below `home`.
 pub fn settle(home: &Path) {
     owed().retain(|path, content| {
@@ -157,6 +165,7 @@ mod tests {
         }
         settle(dir.path());
         assert!(at("a").is_dir(), "the disk still refuses it");
+        assert_eq!(kept(&at("a")).unwrap(), b"[\"old\"]");
         for n in ["a", "b", "c"] {
             std::fs::remove_dir(at(n)).unwrap();
         }

@@ -258,6 +258,7 @@ impl Captain {
     /// nothing left unanswered there is no first message, so the resume costs no turn; else it is
     /// told what was cut off (`unanswered`).
     pub async fn recover(&self) -> Result<(), CaptainError> {
+        self.record_owed();
         let named = tokio::fs::read(&self.opts.state_file)
             .await
             .ok()

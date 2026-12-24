@@ -248,7 +248,9 @@ impl Captain {
         };
         let mut page = self.history(&recent)?;
         let mut unheard = self.runs.never_taken(&last.id);
-        unheard.retain(|text| open_row(&page.items, text).is_none());
+        unheard.retain(|text| {
+            open_row(&page.items, text).is_none() && !self.unrecorded.has(&last.id, text)
+        });
         if !unheard.is_empty() {
             for text in &unheard {
                 self.record_unheard(&last.id, text);
