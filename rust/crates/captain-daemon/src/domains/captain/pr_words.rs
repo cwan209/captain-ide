@@ -11,8 +11,10 @@ use regex::Regex;
 use serde::Deserialize;
 
 use given::is_given_to;
+use several::{HowMany, is_among, several};
 
 mod given;
+mod several;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +31,8 @@ pub enum Action {
 pub struct Said<'a> {
     pub words: &'a str,
     pub before: Vec<&'a str>,
+    /// The open PRs of the repository of the PR in question, where GitHub was asked.
+    pub open: BTreeSet<String>,
 }
 
 /// The patterns are constants, checked by the tests; one that did not compile would match nothing.
@@ -291,7 +295,7 @@ pub fn takes_back(later: &str, action: Action) -> bool {
 }
 
 /// `words` without the name of `url`'s repository where it says which PR is meant ("the site PR",
-/// "site #41", "site 那个 PR"), and whether it was there. Nowhere else: a repository can have the
+/// "site #41", "site 那个 PR", "site 那三个"), and whether it was there. Nowhere else: a repository can have the
 /// name of any word.
 fn without_repo(words: &str, url: &str) -> (String, bool) {
     let words = spaced(words);
@@ -301,7 +305,7 @@ fn without_repo(words: &str, url: &str) -> (String, bool) {
     };
     let (name, owner) = (regex::escape(name), regex::escape(owner));
     let pattern = format!(
-        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull request)\b)"
+        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull requests?)\b|[那这]?\s*[两俩二三四五六2-9]\s*个|[那这]?俩)"
     );
     let Some(re) = regex(&pattern) else {
         return (words, false);
@@ -324,13 +328,17 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         words = all_words.replacen(given, " ", 1);
     }
     let (words, repo_named) = without_repo(&words, url);
+    let (words, how_many) = match several(&spaced(&words)) {
+        Some((words, how)) if text.is_none() => (words, Some(how)),
+        _ => (words, None),
+    };
     if !action.asked_for(&spaced(&words)) {
         return Some("the person's words do not ask for this".to_owned());
     }
     if !is_plain(&words, action) {
         return Some("the person's words say more than a plain order to do this now".to_owned());
     }
-    which(said, &words, repo_named, action, url)
+    which(said, &words, (repo_named, how_many), action, url)
 }
 
 /// Why the person's `answer` to the card `question` is no order to do `action` on the PR at `url`.
@@ -386,10 +394,11 @@ fn numbers(own: &str, in_chat: &BTreeSet<String>) -> Vec<(Option<String>, String
 
 /// Why it is not clear that `own`, the words of `said` without quotes and the text, is about the PR
 /// at `url`. `repo_named`: they named its repository, so the PRs of others are not in question.
+/// `how_many`: the order is for several.
 fn which(
     said: &Said<'_>,
     own: &str,
-    repo_named: bool,
+    (repo_named, how_many): (bool, Option<HowMany>),
     action: Action,
     url: &str,
 ) -> Option<String> {
@@ -418,6 +427,19 @@ fn which(
         prs.retain(|u| !repo_named || u.starts_with(&format!("https://{repo}/pull/")));
         prs
     };
+    let none = BTreeSet::new();
+    // What is open there says which PR is meant only when they named the repository.
+    let open = if repo_named { &said.open } else { &none };
+    if let Some(how) = how_many {
+        let quoted = quoted(said.words);
+        let chat: Vec<&str> = quoted
+            .as_deref()
+            .map_or_else(|| said.before.iter().rev().copied().collect(), |q| vec![q]);
+        let chat = chat.into_iter().map(in_question);
+        return (!is_among(how, chat, open, url)).then(|| {
+            "it is not clear which PRs the person means: those named last in the chat are not as many, or not this one".to_owned()
+        });
+    }
     let in_chat: BTreeSet<String> = said.before.iter().flat_map(|t| in_question(t)).collect();
     let numbers = numbers(&own, &in_chat);
     let this = |(r, n): &(Option<String>, String)| {
@@ -430,7 +452,8 @@ fn which(
         if same.clone().any(|u| u != url) {
             return Some("the chat has several PRs with this number".to_owned());
         }
-        if same.next().is_none() && action == Action::Merge {
+        let known = same.next().is_some() || open.contains(url);
+        if !known && action == Action::Merge {
             return Some("the chat does not show which repository's PR this is".to_owned());
         }
         return mixed_up();
@@ -446,8 +469,15 @@ fn which(
         },
         |q| in_question(&q),
     );
-    (last != BTreeSet::from([url.to_owned()]))
-        .then(|| "it is not clear which PR the person means".to_owned())
+    let this = BTreeSet::from([url.to_owned()]);
+    (last != this && *open != this).then(|| {
+        let why = "it is not clear which PR the person means";
+        if last.is_empty() {
+            format!("{why}: the chat named none before")
+        } else {
+            format!("{why}: the PRs named last in the chat are not this one alone")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -460,6 +490,7 @@ mod tests {
         let said = Said {
             words,
             before: before.to_vec(),
+            ..Said::default()
         };
         refusal(&said, action, PR, text).is_none()
     }

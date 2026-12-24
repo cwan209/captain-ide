@@ -194,7 +194,10 @@ function pr(
   if (args[1] === 'list') {
     const wanted = (flag(args, '--state') ?? 'open').toUpperCase();
     const found = state.prs.filter(
-      (p) => p.repo === repo && p.headRef === head && (wanted === 'ALL' || p.state === wanted),
+      (p) =>
+        p.repo === repo &&
+        (head === undefined || p.headRef === head) &&
+        (wanted === 'ALL' || p.state === wanted),
     );
     const fields = (flag(args, '--json') ?? '').split(',');
     const shown = found
