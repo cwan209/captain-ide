@@ -52,14 +52,14 @@ pub struct CheckView {
     /// The store's news when the verdicts were read.
     verdicts_at: Option<(u64, u64)>,
     pub(super) logs: HashMap<String, Seen>,
-    /// Steps unfolded by a click: the run and the step's place.
+    /// Steps and check commands unfolded by a click: of which run or check, and the place.
     pub(super) open: HashSet<(String, usize)>,
     pub(super) scroll: ScrollHandle,
     /// The next picture leaves the page where it is: the person unfolded a step to read it.
     stay: bool,
     pub(super) focus: FocusHandle,
     reading: Option<Task<()>>,
-    /// The check commands that run now, and those before each verifier.
+    /// The check commands that run now, and those of each check that is over, by its key.
     pub(super) now: Vec<Check>,
     pub(super) before: HashMap<String, Vec<Check>>,
     pub(super) following: Option<Task<()>>,
@@ -145,6 +145,7 @@ impl CheckView {
             let _ = this.update(cx, |this, cx| match got {
                 Some(v) if v != this.verdicts => {
                     this.verdicts = v;
+                    this.read_on(cx);
                     cx.notify();
                 }
                 Some(_) => {}
@@ -187,17 +188,17 @@ impl CheckView {
     /// Reads the chosen log on: piece after piece up to its end, then once a second while its
     /// verifier works.
     fn read_on(&mut self, cx: &mut Context<Self>) {
-        if self.reading.is_some() || !self.shown {
+        if !self.shown {
             return;
         }
         let all = self.entries(cx);
-        let Some((run, live)) = self
-            .chosen(&all)
-            .and_then(|e| Some((e.run.clone()?, e.live)))
-        else {
+        let Some(e) = self.chosen(&all) else {
             return;
         };
-        self.read_commands(&run, cx);
+        self.read_commands(e, cx);
+        let (Some(run), live, None) = (e.run.clone(), e.live, &self.reading) else {
+            return;
+        };
         let seen = self.logs.entry(run.clone()).or_default();
         if seen.whole {
             return;

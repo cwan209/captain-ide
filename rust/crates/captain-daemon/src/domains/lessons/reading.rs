@@ -1,4 +1,4 @@
-//! Reads finished trees for lessons, one at a time, while `"lessons": { "enabled": true }` is in
+//! Reads finished trees for lessons, one at a time, unless `"lessons": { "enabled": false }` is in
 //! `config.json`. Off, what finishes is passed over, so that turning it on never pays for old work.
 //!
 //! A tree is read once it has been finished for a while and its pull requests are merged or closed:
@@ -155,7 +155,9 @@ impl Reading {
             Ok((lessons, cost)) => {
                 let what = match lessons.len() {
                     0 => "nothing here for later tasks".to_owned(),
-                    n => format!("{n} noted, for the person to keep or drop"),
+                    n => format!(
+                        "{n} noted for later tasks in this repository; drop what you do not want in the Library"
+                    ),
                 };
                 let cost = cost.map_or_else(String::new, |c| format!(" (${c:.2})"));
                 done.lessons = lessons;

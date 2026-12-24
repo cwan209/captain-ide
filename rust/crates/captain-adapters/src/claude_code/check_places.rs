@@ -326,8 +326,8 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
     let mut unread = false;
     // Something after the check may have changed files.
     let mut written = false;
-    // The `cd`s so far.
-    let mut way = String::new();
+    // The `cd`s and settings so far, which hold for a later check too, and the paths in the settings.
+    let (mut way, mut set) = (String::new(), Vec::new());
     let (parts, grouped) = commands(line)?;
     for Part { op, words } in parts {
         // What comes after a check hides its exit code, or `||` whether it ran at all.
@@ -380,15 +380,19 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         if check && !repair && written {
             // The checks before that saw other files than this one, which is the one that counts.
             out = Where {
-                places: vec![dir.clone()],
+                places: [vec![dir.clone()], set.clone()].concat(),
                 edits: true,
                 sure: op != "||",
                 checks: way.clone(),
             };
             (written, unread) = (false, false);
         }
-        if check {
+        // `export PYTEST_ADDOPTS='-k one'`: told without it, one test would read as all of them.
+        if check || !tool {
             add(&mut out.checks, &kept);
+        }
+        if !check && !tool {
+            add(&mut way, &kept);
         }
         // Without edits a tool or a formatter shows as a change between before and after.
         written |= checked && (repair || !check && tool);
@@ -400,7 +404,11 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
             if path.starts_with('~') || path.contains(UNKNOWN) {
                 return None;
             }
-            out.places.push(from(&dir, path));
+            let place = from(&dir, path);
+            if !check && !tool {
+                set.push(place.clone());
+            }
+            out.places.push(place);
         }
     }
     out.sure &= !grouped;
@@ -508,6 +516,16 @@ mod tests {
         assert_eq!(checks, "cd app && make lint && pytest -k 'a or b'");
         let line = "cd app && pytest a.py; echo x > b.py; make test";
         assert_eq!(go(line).unwrap().checks, "cd app && make test");
+        // The settings hold for the last check too, and so do the places they name.
+        let line = "export PYTEST_ADDOPTS='-k one'; make lint; echo x > b.py; make test";
+        let checks = go(line).unwrap().checks;
+        assert_eq!(checks, "export 'PYTEST_ADDOPTS=-k one' && make test");
+        assert!(!inside(
+            "export PYTHONPATH=/copy; make lint; echo x > b.py; make test"
+        ));
+        let line = "export PYTEST_ADDOPTS='-k one' && sed -i s/a/b/ a.py && npm ci && make test";
+        let checks = go(line).unwrap().checks;
+        assert_eq!(checks, "export 'PYTEST_ADDOPTS=-k one' && make test");
     }
 
     #[test]

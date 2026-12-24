@@ -1,6 +1,7 @@
 //! What the verify commands say while they run (`verdict.checks`, 1.66.0). A verdict keeps only the
 //! output of the one that failed, and only at the end. Those before a verifier are kept beside its
-//! run, so they go when that run is cleaned up.
+//! run, and those that failed beside the worker's, whose next failure replaces them: they go when
+//! that run is cleaned up.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -167,7 +168,7 @@ impl Live<'_> {
         lock(&self.shown.checks).get_mut(n).map(f)
     }
 
-    /// Kept beside the verifiers that started after them.
+    /// Kept beside the verifiers that started after them, or the worker they send back to work.
     pub fn keep(&self, runs_dir: &Path, runs: &[String]) {
         let checks = self.shown.read();
         if checks.is_empty() {

@@ -1,5 +1,5 @@
 //! `lesson.*`: what finished tasks taught. Who may do what is decided in core; [`reading`] reads
-//! finished trees in the background, once the person turned that on.
+//! finished trees in the background, unless the person turned that off.
 
 use std::sync::Arc;
 
@@ -16,6 +16,11 @@ pub mod giving;
 mod reading;
 
 use reading::Reading;
+
+/// Whether this daemon has anything to do with lessons at all: test runs do not, unless they ask.
+fn here(rt: &Runtime) -> bool {
+    rt.config.flag("CAPTAIN_LESSONS")
+}
 
 #[derive(Debug)]
 pub struct LessonBook {
@@ -55,7 +60,7 @@ impl Domain for LessonBook {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
-        if self.rt.config.flag("CAPTAIN_LESSONS") {
+        if here(&self.rt) {
             let (rt, store) = (Arc::clone(&self.rt), Arc::clone(&self.store));
             tokio::spawn(Reading::new(rt, store, Arc::clone(&self.worktrees)).run());
         }

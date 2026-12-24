@@ -4,8 +4,8 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, ListOffset, SharedString, TestSupportExt as _, Window,
-    div, px,
+    AnyElement, App, Context, Div, FontWeight, ListOffset, SharedString, TestSupportExt as _,
+    Window, div, px,
 };
 
 use super::data::PlanNode;
@@ -216,6 +216,11 @@ impl PlanPage {
                     .child(number.to_string())
                     .child(div().min_w_0().child(n.title.clone())),
             )
+            .children(
+                all.iter()
+                    .find(|r| r.id == n.id && self.wide_contents)
+                    .and_then(|r| after(r, t!("等", "After"), cx)),
+            )
             .children(self.tasks_in(&Section::Part(n.id.clone()), all, cx))
     }
 
@@ -233,20 +238,15 @@ impl PlanPage {
         let mine = all.iter().filter(|r| {
             of_task(&self.data, &r.id) == *section && *section != Section::Part(r.id.clone())
         });
-        let colour = |part: Option<u8>| part.map_or(muted, |p| Tone::Part(p).hsla(cx));
         let lines: Vec<(String, Div)> = mine
             .map(|r| {
-                let far = r.after.iter().filter(|a| a.part != r.part);
-                let far: Vec<_> = far
-                    .map(|a| div().text_color(colour(a.part)).child(a.number.clone()))
-                    .collect();
                 let line = h_flex()
                     .items_start()
                     .gap_2()
                     .child(
                         div()
                             .flex_none()
-                            .text_color(colour(r.part))
+                            .text_color(r.part.map_or(muted, |p| Tone::Part(p).hsla(cx)))
                             .child(r.number.clone()),
                     )
                     .child(
@@ -255,16 +255,7 @@ impl PlanPage {
                             .flex_wrap()
                             .gap_x_1()
                             .child(div().min_w_0().child(r.title.clone()))
-                            .when(!far.is_empty(), |d| {
-                                d.child(
-                                    h_flex()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(t!("· 等", "· after"))
-                                        .children(far),
-                                )
-                            }),
+                            .children(after(r, t!("· 等", "· after"), cx)),
                     );
                 (r.id.clone(), line)
             })
@@ -392,4 +383,24 @@ fn overview(wide: bool, cx: &gpui_kit::App) -> Div {
                 .child(t!("总览", "Overview")),
         )
         .children(wide.then(|| div().text_xs().text_color(Tone::Muted.hsla(cx)).child(what)))
+}
+
+/// Which tasks of other parts this one waits for: `等 2`.
+fn after(r: &TaskRow, word: &'static str, cx: &App) -> Option<Div> {
+    let muted = Tone::Muted.hsla(cx);
+    let far = r.after.iter().filter(|a| a.part != r.part);
+    let far: Vec<_> = far
+        .map(|a| {
+            let colour = a.part.map_or(muted, |p| Tone::Part(p).hsla(cx));
+            div().text_color(colour).child(a.number.clone())
+        })
+        .collect();
+    (!far.is_empty()).then(|| {
+        h_flex()
+            .gap_1()
+            .text_xs()
+            .text_color(muted)
+            .child(word)
+            .children(far)
+    })
 }

@@ -7,7 +7,7 @@ use super::asks::daemon_text;
 use super::sidebar::rollup::awaits_word;
 use super::status::Status;
 use super::task::rows::still_waits;
-use crate::store::model::{CheckNow, Data, Node};
+use crate::store::model::{CheckNow, Data, Dep, Node};
 use crate::ui::activity::Activity;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -41,12 +41,15 @@ pub fn standing(
             None => counted(),
         },
         Status::Idle if awaits_word(d, n) => t!("等你说还缺什么", "Say what is missing").to_owned(),
-        Status::Idle => match count {
-            Some((done, of)) if done < of => {
-                tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
+        Status::Idle => {
+            let label = waits_in(d, n).unwrap_or_else(|| label.to_owned());
+            match count {
+                Some((done, of)) if done < of => {
+                    tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
+                }
+                _ => label,
             }
-            _ => label.to_owned(),
-        },
+        }
         Status::Blocked => held_by(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
         Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
@@ -133,6 +136,20 @@ pub fn held_by(d: &Data, n: &Node) -> Option<String> {
         }
     }
     None
+}
+
+/// What holds up a task where nobody works: what it waits for, or else the first of its subtasks
+/// that waits for a merge or for something outside it. "Not running" named no reason (12/24).
+fn waits_in(d: &Data, n: &Node) -> Option<String> {
+    held_by(d, n).or_else(|| {
+        let from_outside = |x: &&Dep| {
+            still_waits(d, x)
+                && d.is_under(&x.blocked_id, &n.id)
+                && (x.until_merged == Some(true) || !d.is_under(&x.blocker_id, &n.id))
+        };
+        let x = d.deps.iter().find(from_outside)?;
+        waits_for(d, d.node(&x.blocked_id)?)
+    })
 }
 
 fn waits_for(d: &Data, n: &Node) -> Option<String> {

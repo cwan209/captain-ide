@@ -12,7 +12,7 @@
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
 1.68.0（12/24）：加 `captain.readPr`（Captain 自己读一个 PR 的标题、说明、文件、评论，带 `diff` 时还有代码，用来回答人的问题，不建任务）。只有 Captain 能调用，什么都不改；太长的部分会截断，`cut` 写明是哪些。
 1.67.0（12/24）：加 `run.steps`（agent 说了什么、跑了什么：每条命令的起止时间、退出码和输出的结尾，verifier 和 worker 都一样）。`capi run log` 不带 `--offset`、`--limit`、`--json` 时把它印成文字。
-1.66.0（12/24）：加 `verdict.checks`（验收命令和它们打印的内容：正在跑的，或带 `runId` 时某个验收 agent 之前跑过的；输出只留末尾），只读。
+1.66.0（12/24）：加 `verdict.checks`（验收命令和它们打印的内容：正在跑的，或带 `runId` 时某个验收 agent 之前跑过的，或让某个 worker 返工的那一轮；输出只留末尾），只读。
 1.63.0（12/24）：加 `captain.pr`（人在聊天里明确要求的一件 PR 小事：approve、merge、close、留言、加标签，Captain 直接做，不建任务）。只有 Captain 能调用；`words` 是人说的原话，daemon 自己核对那句话是人最近说的（或人在点名这个 PR 的卡片上的回答），说的就是这个动作和这个 PR，否则拒绝。每句话只算一次，做了什么在聊天里有一行。
 1.56.0（12/24）：加 `lesson.list`、`lesson.keep`、`lesson.drop`（做完的任务里得出的经验，只有人能留下或丢掉，留下的才给同仓库后来的任务），实体 `lesson` 和它的三个事件；`task.delete` 加可选 `dropLessons`，结果加可选 `lessons`（留下的经验有几条）。
 1.54.0（12/24）：`plan.setParts` 的 `parts` 加可选 `background`（现在怎样、为什么要改）；decision 加可选 `question`（要决定什么）、`background`（没看过别的内容的人要知道什么才能选）、`details` 和 `alternatives`（最多 3 个别的选项）。每个选项回答同样的几件事：`does`、`pros`、`cons`、`effort`、`changes`，页面才能并排比较。`alternatives` 和旧的 `alternative` 二选一。

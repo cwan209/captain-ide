@@ -21,8 +21,9 @@ use crate::{t, tf};
 
 /// Lines of an output that show without a click: its last ones.
 const FOLDED: usize = 3;
-/// Characters a line may have on average there: `capi whoami --json` prints one line, and it
-/// filled the page (Mac mini 12/24).
+/// Characters of a line that shows in one row: more than the widest window has room for.
+const ROW: usize = 400;
+/// Characters a line may have on average where lines wrap.
 const WIDE: usize = 160;
 
 pub(super) fn now() -> i64 {
@@ -43,6 +44,25 @@ pub(super) fn end_of(s: &str, n: usize) -> Cow<'_, str> {
     }
 }
 
+/// The last lines that say something, each in one row: `capi whoami --json` prints one long line,
+/// and it filled the page (Mac mini 12/24).
+fn last_lines(s: &str, n: usize) -> Vec<String> {
+    let said = s.lines().rev().filter(|l| !l.trim().is_empty()).take(n);
+    let mut rows: Vec<String> = said.map(|l| l.chars().take(ROW).collect()).collect();
+    rows.reverse();
+    rows
+}
+
+pub(super) fn last_rows(s: &str, n: usize, cx: &Context<CheckView>) -> AnyElement {
+    let row = |l: String| div().truncate().child(l);
+    v_flex()
+        .text_xs()
+        .font_family(crate::ui::mono(cx))
+        .text_color(Tone::Muted.hsla(cx))
+        .children(last_lines(s, n).into_iter().map(row))
+        .into_any_element()
+}
+
 /// What a step does, in the verifier's words or ours.
 fn heading(s: &Step) -> String {
     if s.is_verdict() {
@@ -58,6 +78,10 @@ fn heading(s: &Step) -> String {
         },
         str::to_owned,
     )
+}
+
+fn hands_in(i: &Item) -> bool {
+    matches!(i, Item::Step(s) if s.is_verdict() && s.ok == Some(true))
 }
 
 impl CheckView {
@@ -85,7 +109,9 @@ impl CheckView {
     fn head(&self, e: &Entry, one: bool, cx: &Context<Self>) -> AnyElement {
         let data = self.store.read(cx).data();
         let seen = e.run.as_ref().and_then(|r| self.logs.get(r));
-        let at = seen.filter(|_| e.live).map(|s| s.log.at());
+        // It goes on for some seconds after its verdict, but not at a criterion.
+        let going = e.live && !self.judged(e);
+        let at = seen.filter(|_| going).map(|s| s.log.at());
         let acceptance = data.node(&self.task).map(|n| n.acceptance.as_str());
         let line = progress(&at.unwrap_or_default(), acceptance.unwrap_or_default());
         v_flex()
@@ -96,12 +122,12 @@ impl CheckView {
                     .test_support()
                     .aria_label(SharedString::from(e.label.clone()))
                     .gap_2()
-                    .when(e.live, |d| {
+                    .when(going, |d| {
                         d.child(StatusRing::new("check-ring", Ring::Running))
                     })
                     // Several have their buttons above, which say it.
                     .when(one, |d| d.child(div().text_sm().child(e.label.clone())))
-                    .when(e.live, |d| {
+                    .when(going, |d| {
                         d.child(
                             div()
                                 .text_xs()
@@ -159,16 +185,17 @@ impl CheckView {
         let took = took.map(lasted);
         let ended: Vec<String> = trouble(s).into_iter().chain(took).collect();
         let ended = ended.join(" · ");
-        let shows_command = s.tool == "Bash";
+        // The verdict's holds all of its text, which its card shows.
+        let shows_command = s.tool == "Bash" && (open || !s.is_verdict());
         let command = if open {
             s.what.as_str()
         } else {
             s.what.lines().next().unwrap_or_default()
         };
         let out = if open {
-            Cow::from(s.out.as_str())
+            output(&s.out, cx)
         } else {
-            end_of(&s.out, FOLDED)
+            last_rows(&s.out, FOLDED, cx)
         };
         let at = s.criteria();
         let number = (!at.is_empty()).then(|| {
@@ -214,8 +241,8 @@ impl CheckView {
                         .child(command.to_owned()),
                 )
             })
-            .when(!out.is_empty() && !s.is_verdict(), |d| {
-                d.child(div().pl_6().child(output(&out, cx)))
+            .when(!s.out.is_empty() && !s.is_verdict(), |d| {
+                d.child(div().pl_6().child(out))
             })
             .when(open && s.cut, |d| {
                 let cut = t!(
@@ -225,6 +252,12 @@ impl CheckView {
                 d.child(div().pl_6().text_xs().text_color(muted).child(cut))
             })
             .into_any_element()
+    }
+
+    /// Whether its verdict is in: the news of it can come after the log's.
+    fn judged(&self, e: &Entry) -> bool {
+        let seen = e.run.as_ref().and_then(|r| self.logs.get(r));
+        e.verdict.is_some() || seen.is_some_and(|s| s.log.items.iter().any(hands_in))
     }
 
     fn items(&self, e: &Entry, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -244,12 +277,17 @@ impl CheckView {
         };
         let seen = self.logs.get(run);
         // Its turn is cut short once it handed in the verdict, and Claude calls that an error.
-        let done = |i: &Item| matches!(i, Item::Step(s) if s.is_verdict() && s.ok == Some(true));
-        let judged = e.verdict.is_some() || seen.is_some_and(|s| s.log.items.iter().any(done));
+        let judged = self.judged(e);
+        // What it says after that is the verdict once more, often broken off.
+        let end = seen.and_then(|s| s.log.items.iter().position(hands_in));
         let mut out: Vec<AnyElement> = seen
             .into_iter()
             .flat_map(|s| s.log.items.iter().enumerate())
-            .filter(|(_, item)| !(judged && matches!(item, Item::Failed(_))))
+            .filter(|(i, item)| match item {
+                Item::Failed(_) => !judged,
+                Item::Note(_) => end.is_none_or(|end| *i < end),
+                Item::Step(_) => true,
+            })
             .map(|(i, item)| match item {
                 Item::Note(said) => div()
                     .px_2()
@@ -325,6 +363,20 @@ impl Render for CheckView {
                         .child(marks::prose(&score::summary(&v.summary), cx)),
                 )
         });
+        let failed = e.run.is_none() && e.commands.is_some();
+        let not_begun = failed.then(|| {
+            let why = t!(
+                "验收 agent 没有开始：检查命令全部通过，它才开始。",
+                "The verifier did not start: it starts once every check command has passed."
+            );
+            div()
+                .id("check-not-begun")
+                .test_support()
+                .px_2()
+                .py_1()
+                .text_sm()
+                .child(why)
+        });
         let body = v_flex()
             .id("check-body")
             .size_full()
@@ -333,11 +385,18 @@ impl Render for CheckView {
             .px_3()
             .py_2()
             .gap_1()
-            .children(Self::command_rows(self.commands_of(e), cx).or_else(|| Self::commands(e, cx)))
+            .children(self.command_rows(e, cx).or_else(|| Self::commands(e, cx)))
+            .children(not_begun)
             .children(self.items(e, cx))
             .children(verdict)
             // Off the lower edge.
-            .child(div().flex_none().h(px(12.)));
+            .child(
+                div()
+                    .id("check-body-end")
+                    .test_support()
+                    .flex_none()
+                    .h(px(12.)),
+            );
         page.child(
             v_flex()
                 .size_full()
@@ -373,5 +432,7 @@ mod tests {
         assert_eq!(end_of(&one_line, 3).chars().count(), 3 * WIDE + 1);
         assert!(end_of(&one_line, 3).starts_with('…'));
         assert_eq!(end_of(&"x".repeat(3 * WIDE), 3).len(), 3 * WIDE);
+        assert_eq!(last_lines("a\n\nb\nc\n", 2), ["b", "c"]);
+        assert_eq!(last_lines(&one_line, 3).concat().chars().count(), ROW);
     }
 }

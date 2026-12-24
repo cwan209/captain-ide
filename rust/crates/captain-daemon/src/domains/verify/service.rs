@@ -421,6 +421,10 @@ impl Verify {
         };
         if !commands.is_empty() {
             let failed = results.iter().find(|r| !r.ok);
+            // Before the verdict: whoever hears of it reads them at once.
+            if let (Some(_), Some(w)) = (failed, &worker) {
+                live.keep(&self.rt.config.runs_dir, std::slice::from_ref(&w.id));
+            }
             let verdict = self.record(&RecordVerdictParams {
                 task_id: task.id.clone(),
                 run_id: worker.as_ref().map(|w| w.id.clone()),

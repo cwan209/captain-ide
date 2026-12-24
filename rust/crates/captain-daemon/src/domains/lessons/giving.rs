@@ -1,4 +1,4 @@
-//! The lessons the person kept, in the brief of a later task in the same repository: a few, those
+//! The lessons kept, in the brief of a later task in the same repository: a few, those
 //! that share most with the task by plain word counting. On 82 real tasks that found the fitting
 //! lesson as well as was needed (13 of 15 trial queries, 12/24), without a model or an index.
 
@@ -17,7 +17,7 @@ use crate::store::Store;
 const MAX_GIVEN: usize = 3;
 /// Without it a worker told "from now on" also wrote it to Claude's own memory, a permission card a
 /// file (seen 12/24).
-const NOTED: &str = "What the person asks for beyond this task (“from now on …”) is noted when the task is finished, and they decide there what stays. Follow it in this task, and do not write it to a memory file.";
+const NOTED: &str = "What the person asks for beyond this task (“from now on …”) is noted when the task is finished, for later tasks. Follow it in this task, and do not write it to a memory file.";
 
 /// What an agent started in `role` gets. A verifier judges by the task alone. (An eval does not come
 /// here: its variants must all get the same.)
@@ -37,13 +37,19 @@ pub fn brief_for(
 /// `task.brief` with the lessons, while they are on.
 pub fn brief(rt: &Runtime, store: &Store, id: &str) -> Result<BriefResult, CaptainError> {
     let mut out = store.query(|c| c.task_brief(id))?;
-    if workspace_config::load(&rt.config.home).lessons.enabled
+    if on(rt)
         && let Some(section) = store.query(|c| section(rt, c, id))?
     {
         out.brief.push_str("\n\n");
         out.brief.push_str(&section);
     }
     Ok(out)
+}
+
+/// A section that cannot be used turns nothing on.
+fn on(rt: &Runtime) -> bool {
+    let cfg = workspace_config::load(&rt.config.home);
+    super::here(rt) && cfg.usable("lessons").is_ok() && cfg.lessons.enabled
 }
 
 fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, CaptainError> {
@@ -77,7 +83,7 @@ fn section(rt: &Runtime, core: &Core, id: &str) -> Result<Option<String>, Captai
         ));
     }
     Ok(Some(format!(
-        "## Lessons from earlier tasks in this repository\n\nThe person kept these. One may be out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win. Write in the language of this task, whatever language a lesson is in.\n\n{}\n\n{NOTED}",
+        "## Lessons from earlier tasks in this repository\n\nNoted when those were finished; nobody may have checked them. One may be wrong, out of date or have nothing to do with this task: where it goes against the task or the code, the task and the code win. Write in the language of this task, whatever language a lesson is in.\n\n{}\n\n{NOTED}",
         lines.join("\n")
     )))
 }

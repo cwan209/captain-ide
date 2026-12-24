@@ -16,7 +16,8 @@ use super::entries::verifier_of;
 use super::log::{Item, Log};
 use crate::store::Store;
 use crate::store::live::Reply;
-use crate::store::model::{CheckNow, Data, unix_seconds};
+use crate::store::model::{CheckNow, Data, Node, unix_seconds};
+use crate::views::status::Status;
 
 const EVERY: Duration = Duration::from_secs(3);
 /// A command is named once it runs this long: the short ones would only flicker by.
@@ -83,7 +84,7 @@ impl Watch {
             out.push((ask, reply));
         };
         let mut live = Vec::new();
-        for n in data.nodes.iter().filter(|n| n.intent == "verify") {
+        for n in (data.nodes.iter()).filter(|n| n.intent == "verify" || may_be_checked(data, n)) {
             let task = n.id.clone();
             let Some(run) = verifier_of(data, &n.id).map(|r| r.id.clone()) else {
                 let params = json!({"taskId": task});
@@ -114,6 +115,12 @@ impl Watch {
                         continue;
                     };
                     let running = commands.iter().find(|c| c.state == State::Running);
+                    let handed_over = |n: &Node| n.intent == "verify";
+                    let known = self.store.read(cx).data().node(&task);
+                    // Else these are the commands of the check that failed.
+                    if running.is_none() && !known.is_some_and(handed_over) {
+                        continue;
+                    }
                     let at = running.and_then(|c| Some((c.command.clone(), c.began()?)));
                     all.insert(task, check_now(began, at, now));
                 }
@@ -155,6 +162,13 @@ impl Watch {
             Some((run.task_id.clone()?, check_now(began, at, now)))
         })
     }
+}
+
+/// Whether the last check of `n` failed and may have been started again: the daemon tells nobody of
+/// it before its commands have ended. "Not running", it said for as long (12/24).
+fn may_be_checked(d: &Data, n: &Node) -> bool {
+    let failed = n.verdict.as_ref().is_some_and(|v| v.result != "pass");
+    failed && n.intent == "todo" && !matches!(Status::of(d, n), Status::NeedsYou | Status::Running)
 }
 
 impl Seen {

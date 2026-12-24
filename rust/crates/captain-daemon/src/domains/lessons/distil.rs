@@ -34,7 +34,7 @@ Write title and body in the language the person writes in. Most tasks teach noth
 Answer: {"lessons": [{"kind": "rule|pitfall|fact", "title": "<at most 12 words>", "body": "<at most 2 sentences: what to do, and when>", "evidence": "<short exact quote from the record>"}]}"#;
 
 /// For a task that was read before.
-const AGAIN: &str = "The task was read for lessons before, and the person has decided on those, the ones they did not want too. Write down only what the lines below teach, which came since, and give a quote from these lines as evidence for every kind.";
+const AGAIN: &str = "The task was read for lessons before, and the person has dropped those they did not want. Write down only what the lines below teach, which came since, and give a quote from these lines as evidence for every kind.";
 
 pub fn prompt(title: &str, record: &TreeRecord, docs: &str, noted: &[Lesson]) -> String {
     let noted: Vec<String> = noted
@@ -73,7 +73,7 @@ fn said(evidence: &str, record: &str) -> bool {
     parts.peek().is_some() && parts.all(|p| record.contains(&words(p)))
 }
 
-/// The lessons in the model's answer that can be shown to the person.
+/// The lessons in the model's answer that later tasks may get.
 pub fn lessons(
     answer: &str,
     record: &TreeRecord,

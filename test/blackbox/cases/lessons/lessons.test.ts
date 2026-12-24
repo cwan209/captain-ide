@@ -1,5 +1,5 @@
-// Luke 12/24: what a finished task taught reaches later tasks of the same repository, but only once
-// that is turned on and only what the person kept.
+// Luke 12/24: what a finished task taught reaches later tasks of the same repository by itself, and
+// the person drops what they do not want.
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,7 +36,7 @@ const brief = async (w: World, id: string) =>
   (await w.capJson<{ brief: string }>`task brief ${id}`).brief;
 
 describe.skipIf(!realDaemonAvailable())('lessons', () => {
-  test('from a finished task, over the person, to a later one', async () => {
+  test('from a finished task to a later one, until the person drops it', async () => {
     const w = await world({
       env: {
         CAPTAIN_LESSONS: '1',
@@ -45,7 +45,6 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
         CAPTAIN_CLAUDE_PATH: model(),
       },
     });
-    writeFileSync(join(w.home, 'config.json'), '{"lessons":{"enabled":true}}');
     const first = await task(w, 'Menu');
     await w.capJson`comment add ${first.id} --field brief --quote b --body ${'Prices with A$'}`;
     const { version } = (await w.capJson<{ task: Task }>`task show ${first.id}`).task;
@@ -53,11 +52,11 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
 
     await expect.poll(() => lessons(w), { timeout: 20_000 }).toHaveLength(1);
     const [found] = await lessons(w);
-    expect(found).toMatchObject({ title: 'Prices', state: 'proposed', taskId: first.id });
+    expect(found).toMatchObject({ title: 'Prices', state: 'kept', taskId: first.id });
 
     const later = await task(w, 'Till');
-    expect(await brief(w, later.id)).not.toContain('Prices');
-    await w.capJson`lesson keep ${found?.id ?? ''}`;
     expect(await brief(w, later.id)).toContain('- **Prices** Write A$.');
+    await w.capJson`lesson drop ${found?.id ?? ''}`;
+    expect(await brief(w, later.id)).not.toContain('Prices');
   });
 });

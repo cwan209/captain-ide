@@ -53,7 +53,7 @@ use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
 use shadow::{Step, acting};
-use stuck::{clear_start_failure, raise_start_failure};
+use stuck::{changed_at, clear_start_failure, raise_start_failure};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SchedulerConfig {
@@ -85,8 +85,9 @@ impl SchedulerConfig {
 
 #[derive(Debug, Default)]
 struct State {
-    /// Tasks that failed to start, at the version they failed at: retried once they change.
-    failed: HashMap<String, i64>,
+    /// Tasks that failed to start, and when they or those above them had last changed: retried once
+    /// they change again.
+    failed: HashMap<String, String>,
     /// Worker runs of split tasks already decided on (split.rs).
     split_seen: HashSet<String>,
     subs: Vec<Subscription>,
@@ -227,6 +228,11 @@ impl Scheduler {
     }
 
     async fn dispatch(&self, task: &TaskNode) {
+        // Asked before the start: a change that comes during it calls for another one.
+        let changed = self
+            .store
+            .query(|c| changed_at(c, &task.task.id))
+            .unwrap_or_else(|_| task.task.updated_at.clone());
         let started = async {
             let brief = giving::brief(&self.rt, &self.store, &task.task.id)?.brief;
             let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
@@ -261,9 +267,7 @@ impl Scheduler {
                 // A task that can't start (bad model, git failure) must not block the rest of the
                 // queue, nor be retried on every event: it waits for a person, until someone
                 // changes it.
-                self.lock()
-                    .failed
-                    .insert(task.task.id.clone(), task.task.version);
+                self.lock().failed.insert(task.task.id.clone(), changed);
                 tracing::error!(task = task.task.id, error = %err, "scheduler could not start a task");
                 if let Err(ask_err) = raise_start_failure(
                     &self.store,

@@ -364,7 +364,11 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         )?;
         data.nodes = tree.nodes;
         data.deps = tree.deps;
-        order::subtasks(&mut data.nodes, &data.deps);
+        let deps = data.deps.iter();
+        let deps: Vec<_> = deps
+            .map(|x| (x.blocker_id.as_str(), x.blocked_id.as_str()))
+            .collect();
+        order::subtasks(&mut data.nodes, &deps);
     }
     if dirty.runs {
         let runs: Runs = call(conn, "run.list", &json!({"limit": RUNS_PAGE}))?;
