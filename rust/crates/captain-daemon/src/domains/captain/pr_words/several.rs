@@ -5,7 +5,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, BARE, Said, URL, all, is_plain, matches, regex, spaced, urls, without};
+use super::{
+    Action, BARE, NOT, PRAISE, Said, URL, all, is_plain, matches, own_lines, regex, spaced, urls,
+    without,
+};
 
 /// How many PRs an order is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +107,38 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
         return None;
     }
     found.map(|how| (left, how))
+}
+
+/// How many messages back a "not yet" that names no PR may still be about one of the rest.
+const LATELY: usize = 5;
+
+/// Whether the person said "not yet" about `url` in `mine`, their messages before the order. "43 先别合"
+/// and then "其余的都合了吧": 43 is open and named in the chat, and just what they do not mean
+/// (exploratory TQ99, 12/24). An order that names 43 lifts it, and so does an answer to a card.
+pub(super) fn is_held(how: HowMany, mine: &[&str], url: &str) -> bool {
+    // "Those three" counts it.
+    if matches!(how, HowMany::Count(_)) {
+        return false;
+    }
+    let number = url.rsplit('/').next().unwrap_or_default();
+    mine.iter().rev().enumerate().any(|(ago, m)| {
+        if !matches(&NOT, &without(&PRAISE, &spaced(&own_lines(m)))) {
+            return false;
+        }
+        // Also in what they quote or answer: "Merge <url>?" and "Leave it".
+        let prs = urls(m);
+        let rest = without(&URL, m);
+        let numbers: Vec<&str> = all(&BARE)
+            .into_iter()
+            .flat_map(|r| r.find_iter(&rest))
+            .map(|n| n.as_str())
+            .collect();
+        if prs.is_empty() && numbers.is_empty() {
+            let merges = rest.contains('合') || rest.to_lowercase().contains("merge");
+            return merges && ago < LATELY && matches!(how, HowMany::Rest(_));
+        }
+        prs.contains(url) || numbers.contains(&number)
+    })
 }
 
 /// Whether `url` is one of "the rest". `named`: every PR the chat named. Nobody says which these are,
@@ -285,7 +320,7 @@ mod tests {
                 words,
                 before: before.to_vec(),
                 open: open.iter().map(|n| site(*n)).collect(),
-                own: BTreeSet::new(),
+                ..Said::default()
             };
             refusal(&said, Action::Merge, PR, None).is_none()
         };
@@ -315,6 +350,7 @@ mod tests {
                 before: before.to_vec(),
                 open: all(open),
                 own: all(own),
+                ..Said::default()
             };
             refusal(&said, Action::Merge, PR, None).is_none()
         };
@@ -364,6 +400,44 @@ mod tests {
         for words in ["merge the other PR", "merge the other one"] {
             assert!(yes(words, &chat, &[41], &own), "{words}");
         }
+    }
+
+    #[test]
+    fn a_pr_they_held_up_is_none_of_the_rest() {
+        let given = |words: &str, mine: &[&str]| {
+            let all: BTreeSet<String> = [41, 42, 43].map(site).into();
+            let ready = format!("{} {} {}", site(41), site(42), site(43));
+            let mut before = vec![ready.as_str()];
+            before.extend(mine);
+            let said = Said {
+                words,
+                before,
+                mine: mine.to_vec(),
+                open: all.clone(),
+                own: all.clone(),
+            };
+            let yes = |n: &u32| refusal(&said, Action::Merge, &site(*n), None).is_none();
+            [41, 42, 43].into_iter().filter(yes).collect::<Vec<_>>()
+        };
+        let card = format!(
+            "Answer to your question a_1:\n> Merge {}?\nLeave it",
+            site(43)
+        );
+        for words in ["其余的都合了吧", "剩下的都合并", "merge the rest"] {
+            for held in ["43 先别合", "don't merge #43 yet", "#43 等 CI", &card] {
+                assert_eq!(given(words, &[held, "ok"]), [41, 42], "{words} {held}");
+            }
+            // Which one is not said.
+            assert!(given(words, &["这个先别合"]).is_empty(), "{words}");
+            for fine in ["43 没问题", "不用改名", "先看看日志"] {
+                assert_eq!(given(words, &[fine]), [41, 42, 43], "{words} {fine}");
+            }
+        }
+        for words in ["都合了吧", "merge them all"] {
+            assert_eq!(given(words, &["43 先别合"]), [41, 42], "{words}");
+        }
+        let words = "那三个都合了吧";
+        assert_eq!(given(words, &["43 先别合"]), [41, 42, 43]);
     }
 
     #[test]

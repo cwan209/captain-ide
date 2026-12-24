@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use given::is_given_to;
-use several::{HowMany, is_among, is_list, is_of_the_rest, several};
+use several::{HowMany, is_among, is_held, is_list, is_of_the_rest, several};
 
 mod given;
 mod several;
@@ -31,6 +31,8 @@ pub enum Action {
 pub struct Said<'a> {
     pub words: &'a str,
     pub before: Vec<&'a str>,
+    /// Of those, the person's own messages.
+    pub mine: Vec<&'a str>,
     /// The open PRs of the repository of the PR in question, where GitHub was asked.
     pub open: BTreeSet<String>,
     /// The PRs Quoll opened.
@@ -443,6 +445,9 @@ fn which(
     let none = BTreeSet::new();
     // What is open there says which PR is meant only when they named the repository.
     let open = if repo_named { &said.open } else { &none };
+    if how_many.is_some_and(|how| is_held(how, &said.mine, url)) {
+        return Some("the person held this PR up before".to_owned());
+    }
     if let Some(HowMany::Rest(count)) = how_many {
         let named = said.before.iter().flat_map(|t| in_question(t)).collect();
         let these = quoted(said.words).is_none() && is_of_the_rest(count, &named, said, url);
