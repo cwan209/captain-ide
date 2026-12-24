@@ -201,6 +201,12 @@ impl Round {
                 "You wrote {when}. You are told when it is done, and can approve then"
             ),
             Stage::Handing => return vec![head],
+            // It may have stopped half-way through a change.
+            Stage::Stopped if !self.sent_back => t!(
+                "点「让它继续」接着改；现在批准，就按计划现在写的开始",
+                "“Let it go on” has it carry on; approve now and it starts as the plan is written"
+            )
+            .to_owned(),
             Stage::Stopped => t!(
                 "点「让它继续」，它会接着原来的对话做",
                 "“Let it go on” has it carry on from where it was"

@@ -130,8 +130,8 @@ impl PlanPage {
         if self.new_answers() > 0 && !changed {
             let words = if self.unread.known {
                 t!(
-                    "你的评论有了回答，计划没有改，等你批准",
-                    "Your comments have answers; the plan did not change and awaits your approval"
+                    "你的评论有了回答，计划这次没有改，等你批准",
+                    "Your comments have answers; the plan did not change this time and awaits your approval"
                 )
             } else {
                 t!(

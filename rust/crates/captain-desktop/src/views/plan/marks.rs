@@ -86,6 +86,7 @@ pub fn blocks(d: &PlanData) -> Vec<Block> {
         return Vec::new();
     };
     let mut out: Vec<Block> = Vec::new();
+    let mut copied = 0;
     for (what, r) in pieces(d, None) {
         let words = md.get(r.clone()).unwrap_or_default().trim();
         if r.start >= prose.end || r.end <= prose.start || words.is_empty() {
@@ -134,8 +135,13 @@ pub fn blocks(d: &PlanData) -> Vec<Block> {
             }
             b.keys.push(words.to_owned());
         }
-        b.text
-            .push_str(md.get(whole_lines(md, &r)).unwrap_or_default());
+        // Several pieces may stand on one line, as the things left out do.
+        let line = whole_lines(md, &r);
+        if line.start < copied {
+            continue;
+        }
+        copied = line.end;
+        b.text.push_str(md.get(line).unwrap_or_default());
         b.text.push('\n');
     }
     out
@@ -156,11 +162,18 @@ pub fn spots(was: &[Block], now: &[Block], changes: &[Change]) -> Vec<Spot> {
         out.extend(texts(was, now));
     }
     out.extend(changes.iter().filter_map(|c| {
-        let gone = c.lines.iter().filter(|(m, _)| *m != Mark::Added);
+        let now = c.lines.iter().filter(|(m, _)| *m == Mark::Added);
+        let now: Vec<&str> = now.map(|(_, l)| l.as_str()).collect();
+        let now = now.join("\n");
+        let gone = c.lines.iter().filter_map(|(m, l)| match m {
+            Mark::Added => None,
+            Mark::Removed => sentences_gone(l, &now),
+            Mark::Note => Some(l.clone()),
+        });
         Some(Spot {
             place: Place::Task(c.task.clone()?),
             new: c.kind == Kind::Added,
-            was: gone.map(|(_, l)| l.clone()).collect(),
+            was: gone.collect(),
         })
     }));
     out
@@ -221,45 +234,32 @@ fn texts(was: &[Block], now: &[Block]) -> Vec<Spot> {
         .collect()
 }
 
-/// The plan goes with an option it did not have, in place of one that is gone, and the two read
-/// alike: most likely the same option in other words. It said "the choice was" as if the leader had
-/// chosen anew (a try with a real leader, 12/24). `old` and `new`: every option, the choice first.
+/// The plan went from one of its options to another that both versions could name. Else its option
+/// reads otherwise now or is a new one, which no comparison of words can tell apart: "the choice
+/// was" stood over one that was only reworded (real leader, 12/24). Every option, the choice first.
 #[must_use]
-pub fn reworded(old: &[&str], new: &[&str]) -> bool {
+pub fn switched(old: &[&str], new: &[&str]) -> bool {
     match (old.first(), new.first()) {
-        (Some(was), Some(is)) => !new.contains(was) && !old.contains(is) && alike(was, is),
+        (Some(was), Some(is)) => was != is && (new.contains(was) || old.contains(is)),
         _ => false,
     }
 }
 
-/// At least three in five characters are shared, in order.
-fn alike(a: &str, b: &str) -> bool {
-    let b: Vec<char> = b.chars().collect();
-    let mut row = vec![0_usize; b.len() + 1];
-    let mut len = 0;
-    for x in a.chars() {
-        len += 1;
-        let mut before = 0;
-        for (i, y) in b.iter().enumerate() {
-            let above = row[i + 1];
-            row[i + 1] = if x == *y {
-                before + 1
-            } else {
-                above.max(row[i])
-            };
-            before = above;
-        }
-    }
-    10 * row[b.len()] >= 3 * (len + b.len())
+/// Without the number of a list: one put in above moved them all on.
+fn unnumbered(s: &str) -> &str {
+    let rest = s.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = rest.strip_prefix(". ").filter(|_| rest.len() < s.len());
+    rest.unwrap_or(s)
 }
 
-/// The sentences of `line` that `now` does not have; "…" stands for the others.
-fn sentences_gone(line: &str, now: &str) -> String {
+/// The sentences of `line` that `now` does not have, with "…" for the others. `None` when it has
+/// them all: something was only added.
+fn sentences_gone(line: &str, now: &str) -> Option<String> {
     let label = plain::label(line);
     let mut out = String::new();
     let mut left_out = false;
-    for s in line[label.len()..].split_inclusive(['。', '；', '！', '？']) {
-        if now.contains(s.trim()) {
+    for s in line[label.len()..].split_inclusive(['。', '；', '！', '？', '·']) {
+        if now.contains(unnumbered(s.trim_matches([' ', '。', '；', '·']))) {
             left_out = true;
             continue;
         }
@@ -268,12 +268,8 @@ fn sentences_gone(line: &str, now: &str) -> String {
         }
         out.push_str(s);
     }
-    match (out.is_empty(), left_out) {
-        // The words are all there, in another order.
-        (true, _) => line.to_owned(),
-        (_, true) => format!("{label}{out}…"),
-        (_, false) => format!("{label}{out}"),
-    }
+    let end = if left_out { "…" } else { "" };
+    (!out.is_empty()).then(|| format!("{label}{out}{end}"))
 }
 
 /// What `o` said that `n` does not. Words that only stand elsewhere in it are not gone.
@@ -286,16 +282,16 @@ fn gone(o: &Block, n: &Block) -> Vec<String> {
     let named = |l: &str| n.keys.iter().skip(1).any(|k| l.ends_with(k.as_str()));
     let options = |b: &Block| -> Vec<String> { b.keys.iter().skip(1).cloned().collect() };
     let (old, new) = (options(o), options(n));
-    let same = reworded(
+    let switched = switched(
         &old.iter().map(String::as_str).collect::<Vec<_>>(),
         &new.iter().map(String::as_str).collect::<Vec<_>>(),
     );
     let mut out: Vec<String> = turned
         .map(|c| {
-            if same {
-                tf!("这个选项原来写作「{c}」", "This option read “{c}”")
-            } else {
+            if switched {
                 tf!("原来选的是「{c}」", "It was “{c}”")
+            } else {
+                tf!("这里原来写的是「{c}」", "It read “{c}” here")
             }
         })
         .into_iter()
@@ -306,7 +302,7 @@ fn gone(o: &Block, n: &Block) -> Vec<String> {
             // The choice was named just now.
             .filter(|(_, l)| turned != Some(l))
             .filter(|(m, l)| *m == Mark::Removed && !now.contains(l) && !named(l))
-            .map(|(_, l)| sentences_gone(&l, &text)),
+            .filter_map(|(_, l)| sentences_gone(&l, &text)),
     );
     if o.drawings != n.drawings && !o.drawings.is_empty() {
         out.push(t!("图和原来不一样", "The drawing was another one").to_owned());
