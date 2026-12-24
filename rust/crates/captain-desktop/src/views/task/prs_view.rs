@@ -1,5 +1,5 @@
-//! The PR strip under the task page's tabs, on every tab: one line per PR with its state, checks,
-//! review, conflicts and what Captain is doing about it. Nothing at all for a task without PRs.
+//! The PR strip under the task page's tabs, on every tab: one line per PR: where it stands,
+//! its title, what else is known and who is on it. Nothing at all for a task without PRs.
 //! What it says is [`super::prs`]'s.
 
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AsyncApp, Context, Entity, SharedString, Task, TestSupportExt as _,
-    WeakEntity, Window, div, px, rems,
+    WeakEntity, Window, div, rems,
 };
 use serde_json::{Value, json};
 
@@ -22,15 +22,16 @@ use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::t;
+use crate::ui::parts;
+use crate::ui::status_ring::{Ring, StatusRing};
 use crate::ui::tone::Tone;
-use crate::ui::{motion, parts};
 
 /// A poll that finds nothing new sends no event, and "checked 1 min ago" goes stale by itself.
 const AGAIN: Duration = Duration::from_secs(60);
 /// Unfolded, a long list scrolls instead of pushing the page out (rems: it grows with the text).
 const MOST_HIGH: f32 = 15.;
-/// The state's column, so the titles of all rows start at one line (rems).
-const STATE_WIDE: f32 = 5.25;
+/// The mark and the gap after it, so that a note starts under the state (rems).
+const MARK_WIDE: f32 = 1.375;
 
 pub struct PrStrip {
     store: Entity<Store>,
@@ -238,29 +239,17 @@ impl PrStrip {
 
     fn row(n: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
         let id = |what: &str| SharedString::from(format!("pr-{what}-{n}"));
-        let state = r.state.1.hsla(cx);
-        let edge = if r.state.1 == Tone::Text {
-            Tone::Muted.hsla(cx)
-        } else {
-            state
-        };
-        let pill = div()
-            .flex_none()
-            .w(rems(STATE_WIDE))
-            .rounded_full()
-            .border_1()
-            .border_color(edge)
-            .text_xs()
-            .text_center()
-            .text_color(state)
-            .child(r.state.0.clone());
-        let doing = r.doing.as_ref().map(|d| {
-            h_flex()
-                .flex_none()
-                .gap_1()
-                .children(r.busy.then(|| motion::spinner(px(12.), d.1.hsla(cx))))
-                .child(words(d, cx))
-        });
+        // The words beside it give way before the title does.
+        let beside = h_flex().min_w_0().flex_shrink(8.).gap_3().children(
+            std::iter::once(&(r.place.clone(), Tone::Muted))
+                .chain(&r.facts)
+                .filter(|(text, _)| !text.is_empty())
+                .map(|f| words(f, cx)),
+        );
+        let doing = r
+            .doing
+            .as_ref()
+            .map(|d| h_flex().flex_none().gap_1().child(words(d, cx)));
         let refresh = (r.refresh && !r.busy).then(|| {
             parts::secondary(id("refresh"), t!("刷新状态", "Refresh status"), cx)
                 .xsmall()
@@ -278,38 +267,27 @@ impl PrStrip {
                     nav::go(to, cx);
                 }),
         };
-        // The state, the title and the buttons share the first line; what is known about the PR is
-        // under the title.
         let first = h_flex()
             .gap_2()
-            .child(pill)
+            .child(StatusRing::new(id("mark"), mark(r)))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+                    .flex_none()
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(r.title.clone()),
+                    .text_color(r.state.1.hsla(cx))
+                    .child(r.state.0.clone()),
             )
+            .child(div().min_w_0().truncate().text_sm().child(r.title.clone()))
+            .child(beside)
+            .child(div().flex_1())
             .children(doing)
-            .children(
-                (r.refresh && r.busy && r.doing.is_none())
-                    .then(|| motion::spinner(px(12.), Tone::Muted.hsla(cx))),
-            )
             .children(refresh)
             .child(act.xsmall());
-        let known = (!r.place.is_empty() || !r.facts.is_empty()).then(|| {
-            h_flex()
-                .gap_3()
-                .min_w_0()
-                .children((!r.place.is_empty()).then(|| words(&(r.place.clone(), Tone::Muted), cx)))
-                // How the PR stands stays whole; where it is gives way (a small window or large text).
-                .children(r.facts.iter().map(|f| words(f, cx).flex_none()))
-        });
         let note = r.note.as_ref().map(|(text, tone)| {
             div()
                 .w_full()
+                .pl(rems(MARK_WIDE))
                 .whitespace_normal()
                 .text_xs()
                 .text_color(tone.hsla(cx))
@@ -319,16 +297,26 @@ impl PrStrip {
             .id(id("row"))
             .test_support()
             .aria_label(SharedString::from(r.label()))
+            .px_1()
             .py_1()
+            .when(n > 0, |d| {
+                d.border_t_1().border_color(Tone::Border.hsla(cx))
+            })
             .child(first)
-            .child(
-                v_flex()
-                    .pl(rems(STATE_WIDE + 0.5))
-                    .min_w_0()
-                    .children(known)
-                    .children(note),
-            )
+            .children(note)
             .into_any_element()
+    }
+}
+
+/// The shape of a row's state, by what its colour means.
+fn mark(r: &Row) -> Ring {
+    match r.state.1 {
+        _ if r.busy => Ring::Running,
+        Tone::NeedsYou => Ring::Failed,
+        Tone::Waiting => Ring::NeedsYou,
+        Tone::Success => Ring::Done,
+        Tone::Running => Ring::Running,
+        _ => Ring::Todo,
     }
 }
 
@@ -352,7 +340,6 @@ impl Render for PrStrip {
         let few = prs::shown(&rows);
         let hidden = rows.len() - few;
         let up = if self.open { rows.len() } else { few };
-        let summary = prs::summary(&rows);
         let lines: Vec<AnyElement> = rows[..up]
             .iter()
             .enumerate()
@@ -380,13 +367,6 @@ impl Render for PrStrip {
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
             .bg(Tone::Surface.hsla(cx).opacity(0.6))
-            .when(!summary.is_empty(), |c| {
-                c.child(
-                    h_flex()
-                        .gap_3()
-                        .children(summary.iter().map(|w| words(w, cx))),
-                )
-            })
             .child(
                 v_flex()
                     .id("pr-rows")

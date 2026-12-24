@@ -1,17 +1,18 @@
 //! What the PR strip on the task page says (Luke 12/22: "pr 很重要，应该一眼就能看到"): `task.prs`
 //! read leniently, put in order, in words. The strip itself is [`super::prs_view`].
 //!
-//! Red only where the person is needed: a failing check an agent is on is amber.
+//! One line per PR, which leads with where it stands (Luke 12/24, versions 1 and 4 of four). Red
+//! only where nobody is on what went wrong.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::links::PrStatus;
 use super::menu::calls::Call;
-use crate::store::model::{ago, unix_seconds};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+mod standing;
 mod unread;
 
 /// More open PRs than this fold away, so the strip leaves the page its room.
@@ -198,92 +199,6 @@ fn place(repo: &str, task: &str, page: &str, title: &dyn Fn(&str) -> Option<Stri
     }
 }
 
-/// Checks, review and conflicts of an open PR. `yours`: nobody but the person is on what is wrong.
-fn facts(s: &PrStatus, yours: bool) -> Vec<Words> {
-    let bad = if yours { Tone::NeedsYou } else { Tone::Caution };
-    let checks = match s.checks.as_deref() {
-        Some("SUCCESS") => Some((t!("CI 过了", "CI passed").into(), Tone::Success)),
-        Some("FAILURE" | "ERROR") => Some((t!("CI 没过", "CI failed").into(), bad)),
-        Some("PENDING" | "EXPECTED") => Some((t!("CI 在跑", "CI running").into(), Tone::Muted)),
-        Some(other) => Some((format!("CI {other}"), Tone::Muted)),
-        None => None,
-    };
-    let review = match s.review.as_deref() {
-        Some("APPROVED") => Some((t!("已批准", "approved"), Tone::Success)),
-        Some("CHANGES_REQUESTED") => Some((t!("要求修改", "changes requested"), bad)),
-        Some("REVIEW_REQUIRED") => Some((t!("等 review", "awaiting review"), Tone::Muted)),
-        _ => None,
-    };
-    let merge = match s.mergeable.as_str() {
-        "CONFLICTING" => Some((t!("有冲突", "conflicts"), bad)),
-        "MERGEABLE" => Some((t!("没有冲突", "no conflicts"), Tone::Muted)),
-        _ => None,
-    };
-    let owned = |(text, tone): (&str, Tone)| (text.to_owned(), tone);
-    checks
-        .into_iter()
-        .chain(review.map(owned))
-        .chain(merge.map(owned))
-        .collect()
-}
-
-/// What Captain is doing about an open PR.
-fn doing(p: &Pr, now_s: i64) -> Option<Words> {
-    let about = p.doing.about.as_deref();
-    let (text, tone) = match p.doing.state.as_str() {
-        "working" => (
-            match about {
-                Some("ci") => t!("agent 正在修 CI", "an agent is fixing CI"),
-                Some("conflict") => t!("agent 正在解决冲突", "an agent is resolving conflicts"),
-                Some("review") => t!(
-                    "agent 正在按 review 修改",
-                    "an agent is addressing the review"
-                ),
-                _ => t!("agent 正在看评论", "an agent is reading the comments"),
-            },
-            Tone::Running,
-        ),
-        "told" => (
-            t!(
-                "已告诉 agent，它现在没在动",
-                "an agent was told, but is idle"
-            ),
-            Tone::Caution,
-        ),
-        "you" if about == Some("approved") => {
-            (t!("等你合并", "waiting for you to merge"), Tone::Waiting)
-        }
-        "you" => (t!("等你处理", "waiting for you"), Tone::Waiting),
-        "nobody" => (t!("没有 agent 在处理", "no agent is on it"), Tone::Waiting),
-        // Its agent's changes are on the PR: the next look is the reviewer's.
-        "watching" if about == Some("review") => (
-            t!("改好了，等审阅者再看", "changed, waiting for the reviewer"),
-            Tone::Muted,
-        ),
-        "watching" => {
-            let seen = p.polled_at.as_deref().and_then(unix_seconds);
-            let ago = seen.map(|at| ago(now_s - at)).unwrap_or_default();
-            let failing = p.source_state.as_deref().is_some_and(|s| s != "ok");
-            return Some(if failing {
-                (
-                    tf!(
-                        "没读到最新的，这是 {ago}的状态",
-                        "not up to date, as of {ago}"
-                    ),
-                    Tone::Caution,
-                )
-            } else {
-                (
-                    tf!("在盯着，{ago}看过", "watching, checked {ago}"),
-                    Tone::Muted,
-                )
-            });
-        }
-        _ => return None,
-    };
-    Some((text.to_owned(), tone))
-}
-
 /// The state and the note of a PR nobody has read yet.
 fn unread_words(p: &Pr, look: &Look) -> (Words, Option<Words>) {
     let why = if p.key.is_none() {
@@ -338,22 +253,16 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, 
         (true, false) => name,
         (true, true) => p.url.clone(),
     };
-    let yours = matches!(p.doing.state.as_str(), "you" | "nobody");
-    let (state, rank) = match p.status.as_ref().map(|s| (s.state.as_str(), s.draft)) {
-        Some(("MERGED", _)) => ((t!("已合并", "Merged"), Tone::Success), ENDED),
-        Some(("CLOSED", _)) => ((t!("已关闭", "Closed"), Tone::Muted), ENDED),
-        Some((_, draft)) => {
-            let word = if draft {
-                t!("草稿", "Draft")
-            } else {
-                t!("开着", "Open")
-            };
+    let (state, rank) = match p.status.as_ref().map(|s| s.state.as_str()) {
+        Some("MERGED") => ((t!("已合并", "Merged"), Tone::Success), ENDED),
+        Some("CLOSED") => ((t!("已关闭", "Closed"), Tone::Muted), ENDED),
+        Some(_) => {
             let rank = match p.doing.state.as_str() {
                 "you" | "nobody" => YOURS,
                 "working" | "told" => AGENTS,
                 _ => QUIET,
             };
-            ((word, Tone::Text), rank)
+            (("", Tone::Muted), rank)
         }
         None => (("", Tone::Muted), QUIET),
     };
@@ -370,13 +279,20 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, 
         let note = why.map(|e| (unread::explain(e), Tone::Caution));
         ((state.0.to_owned(), state.1), note)
     };
+    let (state, facts, on_it) = match open {
+        Some(s) => {
+            let s = standing::standing(p, s, now_s);
+            (s.state, s.facts, s.doing)
+        }
+        None => (state, Vec::new(), None),
+    };
     Row {
         rank,
         state,
         title: name,
         place: place(repo, &p.task_id, page, title),
-        facts: open.map_or_else(Vec::new, |s| facts(s, yours)),
-        doing: open.and_then(|_| doing(p, now_s)),
+        facts,
+        doing: on_it,
         busy: (open.is_some() && p.doing.state == "working")
             || ((unread || note.is_some()) && look.busy),
         act: Act::Open(p.url.clone()),
@@ -386,21 +302,17 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, 
 }
 
 fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) -> Row {
-    let (state, what) = if f.step == "push" {
-        (t!("没推上去", "Not pushed"), t!("推送失败", "Push failed"))
+    let state = if f.step == "push" {
+        t!("没推上去", "Not pushed")
     } else {
-        (
-            t!("没开成", "Not opened"),
-            t!("推上去了，但 PR 没开成", "Pushed, but no PR was opened"),
-        )
+        t!("PR 没开成", "PR not opened")
     };
-    let why = f.reason.lines().next().unwrap_or_default();
     Row {
         rank: YOURS,
         state: (state.to_owned(), Tone::NeedsYou),
         title: title(&f.task_id).unwrap_or_default(),
         place: String::new(),
-        facts: vec![(tf!("{what}：{why}", "{what}: {why}"), Tone::NeedsYou)],
+        facts: vec![(standing::why_failed(&f.reason), Tone::Muted)],
         doing: Some((t!("等你处理", "waiting for you").to_owned(), Tone::Waiting)),
         note: None,
         busy: false,
@@ -452,38 +364,6 @@ pub fn more(hidden: &[Row]) -> String {
             "{n} more, {ended} of them merged or closed"
         ),
     }
-}
-
-/// `5 个 PR · 1 个等你 · 1 个 agent 在处理`; a single one speaks for itself.
-#[must_use]
-pub fn summary(rows: &[Row]) -> Vec<Words> {
-    if rows.len() < 2 {
-        return Vec::new();
-    }
-    let count = |rank| rows.iter().filter(|r| r.rank == rank).count();
-    // A push that failed has a row but no PR yet.
-    let n = rows
-        .iter()
-        .filter(|r| matches!(r.act, Act::Open(_)))
-        .count();
-    let (yours, agents) = (count(YOURS), count(AGENTS));
-    let mut out = Vec::new();
-    if n > 0 {
-        out.push((tf!("{n} 个 PR", "{n} PRs"), Tone::Muted));
-    }
-    if yours > 0 {
-        out.push((
-            tf!("{yours} 个等你", "{yours} waiting for you"),
-            Tone::NeedsYou,
-        ));
-    }
-    if agents > 0 {
-        out.push((
-            tf!("{agents} 个交给了 agent", "{agents} with an agent"),
-            Tone::Running,
-        ));
-    }
-    out
 }
 
 #[cfg(test)]

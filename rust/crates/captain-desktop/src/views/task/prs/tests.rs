@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::store::model::unix_seconds;
 
 const NOW: &str = "2026-12-22T10:05:00.000Z";
 
@@ -59,22 +60,20 @@ fn what_waits_on_the_person_is_first_and_what_ended_last() {
     assert_eq!(
         labels,
         [
-            "没推上去 · 任务 t_5 · 推送失败：remote: denied · 等你处理",
-            "开着 · #4 PR 4 · acme/shop · 子任务「任务 t_4」 · 有冲突 · 没有 agent 在处理",
-            "开着 · #3 PR 3 · acme/shop · 子任务「任务 t_3」 · CI 没过 · agent 正在修 CI",
-            "草稿 · #2 PR 2 · acme/shop · 子任务「任务 t_2」 · CI 在跑 · 没有冲突 · 在盯着，3 分钟前看过",
+            "没推上去 · 任务 t_5 · denied · 等你处理",
+            "有冲突 · #4 PR 4 · acme/shop · 子任务「任务 t_4」 · 没有 agent 在处理",
+            "agent 正在修 CI · #3 PR 3 · acme/shop · 子任务「任务 t_3」",
+            "CI 在跑 · #2 PR 2 · acme/shop · 子任务「任务 t_2」 · 草稿 · 没有冲突",
             "已合并 · #1 PR 1 · acme/shop",
         ]
     );
-    // Red is for the person: the check an agent is on is not.
-    assert_eq!(rows[1].facts[0].1, Tone::NeedsYou);
-    assert_eq!(rows[2].facts[0].1, Tone::Caution);
+    // Red is for what nobody is on: the check an agent is fixing is not.
+    assert_eq!(rows[1].state.1, Tone::NeedsYou);
+    assert_eq!(rows[2].state.1, Tone::Running);
     assert!(rows[2].busy);
     assert_eq!(rows[0].act, Act::Handle("t_5".into()));
     assert_eq!(shown(&rows), 3);
     assert_eq!(more(&rows[3..]), "还有 2 个，其中 1 个已合并或关闭");
-    let said: Vec<String> = summary(&rows).into_iter().map(|(t, _)| t).collect();
-    assert_eq!(said, ["4 个 PR", "2 个等你", "1 个交给了 agent"]);
 }
 
 #[test]
@@ -85,7 +84,7 @@ fn one_pr_shows_whatever_its_state() {
         &doing("none", &Value::Null),
     );
     let rows = rows_of(&[merged], &json!([]));
-    assert_eq!((shown(&rows), summary(&rows).len()), (1, 0));
+    assert_eq!(shown(&rows), 1);
     assert_eq!(shown(&rows_of(&[], &json!([]))), 0);
     assert_eq!(read(&json!("garbage")), Prs::default());
 }
@@ -101,7 +100,7 @@ fn says_when_github_cannot_be_read_and_when_only_the_merge_is_left() {
         &doing("you", &json!("approved")),
     );
     let rows = rows_of(&[stale, approved], &json!([]));
-    assert_eq!(rows[0].doing, Some(("等你合并".into(), Tone::Waiting)));
+    assert_eq!(rows[0].state, ("可以合并".into(), Tone::Waiting));
     assert_eq!(
         rows[1].doing,
         Some(("没读到最新的，这是 3 分钟前的状态".into(), Tone::Caution))
@@ -144,16 +143,12 @@ fn an_approved_pr_waits_for_the_merge_even_without_a_card() {
             s[k] = v.clone();
         }
         let rows = rows_of(&[item(1, &s, &doing("watching", &Value::Null))], &json!([]));
-        rows[0].doing.clone().map(|(text, _)| text)
+        rows[0].state.0.clone()
     };
-    assert_eq!(says(json!({})).as_deref(), Some("等你合并"));
-    for not_yet in [
-        json!({"draft": true}),
-        json!({"checks": "PENDING"}),
-        json!({"mergeable": "UNKNOWN"}),
-    ] {
-        assert_eq!(says(not_yet).as_deref(), Some("在盯着，3 分钟前看过"));
-    }
+    assert_eq!(says(json!({})), "可以合并");
+    assert_eq!(says(json!({"draft": true})), "草稿");
+    assert_eq!(says(json!({"checks": "PENDING"})), "CI 在跑");
+    assert_eq!(says(json!({"mergeable": "UNKNOWN"})), "已批准");
 }
 
 fn unread_row(error: &Value, look: &Look) -> Row {
@@ -222,7 +217,7 @@ fn a_review_that_was_answered_waits_for_the_reviewer_not_for_the_person() {
         rows[0].doing,
         Some(("改好了，等审阅者再看".into(), Tone::Muted))
     );
-    assert!(!summary(&rows).iter().any(|(t, _)| t.contains("等你")));
+    assert_eq!(rows[0].state, ("要求修改".into(), Tone::Muted));
 }
 
 #[test]
@@ -247,4 +242,36 @@ fn what_ends_a_task_says_which_of_its_prs_stay_open() {
     assert_eq!(of("task.update", set("cancelled")), task);
     assert_eq!(of("task.update", set("done")), None);
     assert_eq!(of("run.stop", json!({"id": "r_1"})), None);
+}
+
+/// Luke 12/24: "conflicts 也是一个 status".
+#[test]
+fn a_conflict_is_a_status_of_its_own() {
+    let both = open(&json!({"mergeable": "CONFLICTING", "checks": "FAILURE", "draft": true}));
+    let row = |state: &str, about: Value| {
+        rows_of(&[item(1, &both, &doing(state, &about))], &json!([])).remove(0)
+    };
+    let left = row("nobody", json!("conflict"));
+    assert_eq!(left.state, ("有冲突".into(), Tone::NeedsYou));
+    assert_eq!(left.facts[0], ("CI 没过".into(), Tone::Caution));
+    let fixing = row("working", json!("conflict"));
+    assert_eq!(fixing.state, ("agent 正在解决冲突".into(), Tone::Running));
+    // The agent is on the other one: that is what goes on now.
+    let fixing = row("working", json!("ci"));
+    assert_eq!(fixing.state.0, "agent 正在修 CI");
+    assert_eq!(fixing.facts[0].0, "有冲突");
+    let idle = row("told", json!("conflict"));
+    assert_eq!(idle.state, ("有冲突".into(), Tone::Caution));
+}
+
+#[test]
+fn a_failed_push_says_why_in_a_few_words() {
+    let why = |s: &str| standing::why_failed(s);
+    assert_eq!(
+        why(
+            "fatal: unable to access 'https://github.com/acme/shop.git/': Could not resolve host: github.com"
+        ),
+        "连不上 GitHub"
+    );
+    assert_eq!(why("remote: permission denied\nmore"), "permission denied");
 }
