@@ -39,6 +39,7 @@ use crate::domains::limits::Limiter;
 use crate::domains::run_tmp;
 use crate::domains::scheduler::SchedulerConfig;
 use crate::domains::scheduler::leader_guide::leader_brief;
+use crate::domains::tasks::decided::halted_after;
 use crate::domains::tasks::input::{check_effort, check_model};
 use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
@@ -299,10 +300,22 @@ impl RunsDomain {
         if let Some(l) = &self.limits {
             l.spawn(&call.caller)?;
         }
+        let since = self.runs.rt().clock.now_iso();
         let brief = match p.brief {
             Some(b) => b,
             None => giving::hand(self.runs.rt(), &self.store, &task.id, role).await?,
         };
+        // A model picks the lessons in it, for seconds. An agent on a task cancelled meanwhile did it
+        // and handed it over, and it was open again (exploratory TQ97, 12/24).
+        if self.store.query(|c| halted_after(c, &task.id, &since))? {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "{} was cancelled or paused meanwhile: no agent was started",
+                    task.id
+                ),
+            ));
+        }
         // A leader started by hand gets the job a scheduled one gets; on a draft top-level task
         // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).
         let top = role == RunRole::Leader && task.parent_id.is_none();

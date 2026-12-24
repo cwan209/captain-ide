@@ -31,13 +31,14 @@ use crate::terminal::{TerminalClient, TerminalSink, encode_snapshot};
 use super::credit::{Flow, snapshot_screen_len};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Calls that run the repository's checks or wait for a server elsewhere, minutes sometimes. The next
+/// Calls that run the repository's checks or wait for a server or a model, minutes sometimes. The next
 /// request does not wait for them. Not for one that carries words: those must arrive in order.
 const LONG: &[&str] = &[
     "captain.pr",
     "connector.complete",
     "connector.login",
     "repo.create",
+    "run.start",
     "source.poll",
     "source.pr",
     "task.mergePr",
