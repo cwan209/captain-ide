@@ -2,6 +2,7 @@
 //! subtasks' work, start an agent, use a connector.
 
 use super::checkout::half_merged;
+use super::runs::{TOO_OLD, too_old};
 use super::start::cause;
 use super::work::bullets;
 use super::{Next, Said, between, reason, some};
@@ -360,6 +361,11 @@ fn died(rest: &str) -> Option<Said> {
         .map(|w| format!("\n{w}"))
         .unwrap_or_default();
     let does = lines.next().unwrap_or_default();
+    let old = if rest.ends_with(TOO_OLD) {
+        too_old()
+    } else {
+        ""
+    };
     let how = first
         .rsplit_once(" (")
         .and_then(|(_, h)| h.split_once(')'))
@@ -395,8 +401,8 @@ fn died(rest: &str) -> Option<Said> {
     some(
         t!("Claude 打不开", "Claude won't start"),
         tf!(
-            "Claude 一启动就退出了（{how}），什么都没做。{words}\n{does}",
-            "Claude ended right after it started ({how}), before it did anything.{words}\n{does}"
+            "Claude 一启动就退出了（{how}），什么都没做。{words}{old}\n{does}",
+            "Claude ended right after it started ({how}), before it did anything.{words}{old}\n{does}"
         ),
         next,
     )
