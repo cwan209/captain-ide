@@ -54,6 +54,17 @@ fn a_variant_failed_for_changing_nothing_says_so() {
     }))
     .unwrap_or_default();
     assert_eq!(variant_verdict_label(&judged).0, "不过 0/3");
+    // Nobody judged it: "Done" read like a result (exploratory HS117, 12/24).
+    let unread: super::model::Variant = parse(&json!({
+        "variant": 4, "model": "sonnet", "outcome": "finished",
+        "verify": {"commands": "none", "verdict": null, "summary": "Nothing was checked: x"},
+        "diff": {"files": 0, "insertions": 0, "deletions": 0}
+    }))
+    .unwrap_or_default();
+    assert_eq!(
+        variant_verdict_label(&unread),
+        ("没有结论".into(), Look::Caution)
+    );
 }
 
 #[test]

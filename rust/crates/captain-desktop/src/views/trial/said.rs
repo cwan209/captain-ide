@@ -1,10 +1,12 @@
 //! What Captain itself wrote where a version's report stands, in the app's language: the daemon
 //! writes it in English, and the page showed it as it came (12/23).
 
+use crate::views::asks::daemon_text::stray;
 use crate::{t, tf};
 
 const NO_VERDICT: &str = "the verifier ended without a verdict";
 const CHANGED: &str = "the worktree changed while it was judged; the verdict was thrown away";
+const NOT_LOOKED_AT: &str = "Nothing was checked: ";
 const KEPT: &str = "; what was undone is on branch ";
 
 /// The report as this app says it; a verifier's own words stay as they are.
@@ -48,6 +50,11 @@ fn ours(report: &str) -> Option<String> {
             None => t!("验收没给出结论", "The verifier ended without a verdict").into(),
         });
     }
+    if let Some(why) = report.strip_prefix(NOT_LOOKED_AT) {
+        let known = why.split_once(". ").map_or(why, |(first, _)| first);
+        let why = stray(known).unwrap_or_else(|| why.to_owned());
+        return Some(tf!("没有验收：{why}", "Not checked: {why}"));
+    }
     let rest = report.strip_prefix(CHANGED)?;
     let said = t!(
         "验收时文件被改动过，这次结论作废",
@@ -85,6 +92,14 @@ mod tests {
             (
                 "the worktree changed while it was judged; the verdict was thrown away; what was undone is on branch captain/t_1-saved-1",
                 "验收时文件被改动过，这次结论作废；撤掉的改动在分支 captain/t_1-saved-1",
+            ),
+            (
+                "Nothing was checked: git could not read /w/t_1-try-1: fatal: not a git repository",
+                "没有验收：git could not read /w/t_1-try-1: fatal: not a git repository",
+            ),
+            (
+                "Nothing was checked: /w/t_1-try-1 is on branch fix, not on captain/t_1-try-1",
+                "没有验收：任务的文件夹停在分支 `fix` 上，不是任务自己的分支。",
             ),
             ("空列表时少了表头", "空列表时少了表头"),
         ] {
