@@ -1,0 +1,117 @@
+//! A failed push in the PR strip: the card's words and first button are there, and the card itself
+//! is not under it a second time (Luke 12/24).
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::{Ask, Data};
+use captain_protocol::{CaptainError, ErrorCode};
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+use serde_json::json;
+
+fn data() -> Data {
+    Data {
+        loose_asks: vec![Ask {
+            id: "a_9".into(),
+            task_id: Some("t_root".into()),
+            kind: "event".into(),
+            body: "Task t_root \"重写登录流程\" passed verification. Could not push captain/t_root to origin: fatal: unable to access 'https://github.com/acme/shop.git/': Could not resolve host: github.com".into(),
+            state: "open".into(),
+            ..Ask::default()
+        }],
+        ..support::sample()
+    }
+}
+
+fn open(cx: &mut TestAppContext, answers: bool) -> support::TestApp {
+    let app = support::open_wide(cx, data(), 1280.);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| match method {
+                "task.prs" => Ok(json!({"items": [], "failed": [{"taskId": "t_root",
+                    "askId": "a_9", "step": "push", "branch": "captain/t_root",
+                    "reason": "Could not resolve host: github.com"}]})),
+                "ask.answer" if !answers => {
+                    Err(CaptainError::new(ErrorCode::Internal, "the daemon is busy"))
+                }
+                _ => Ok(json!({"items": []})),
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    app
+}
+
+fn label(app: &support::TestApp, cx: &mut TestAppContext, id: &'static str) -> String {
+    app.window(cx, |w, _| {
+        let found = w.try_find(id).and_then(|e| e.label().map(str::to_owned));
+        found.unwrap_or_default()
+    })
+}
+
+fn there(app: &support::TestApp, cx: &mut TestAppContext, id: &'static str) -> bool {
+    app.window(cx, |w, _| w.try_find(id).is_some())
+}
+
+#[gpui_kit::test]
+fn the_strip_says_it_once_and_tries_again(cx: &mut TestAppContext) {
+    let app = open(cx, true);
+    let said = label(&app, cx, "pr-row-0");
+    assert!(
+        said.starts_with("没推上去 · 重写登录流程 · 任务做完了，但代码没能推到 GitHub"),
+        "{said}"
+    );
+    assert!(!said.contains("fatal"), "{said}");
+    assert!(!there(&app, cx, "ask-a_9"), "said twice");
+    app.window(cx, |w, cx| w.click("pr-again-0", cx));
+    let sent = app.calls(cx);
+    let sent = sent.iter().find(|c| c.method == "ask.answer");
+    assert_eq!(sent.expect("an answer").params["id"], "a_9");
+    let said = label(&app, cx, "pr-row-0");
+    assert!(said.starts_with("正在再试 · 重写登录流程"), "{said}");
+    assert!(!there(&app, cx, "pr-again-0"));
+}
+
+#[gpui_kit::test]
+fn an_answer_that_fails_brings_the_buttons_back(cx: &mut TestAppContext) {
+    let app = open(cx, false);
+    app.window(cx, |w, cx| w.click("pr-again-0", cx));
+    assert!(there(&app, cx, "pr-again-0"));
+    assert_ne!(label(&app, cx, "strip-words"), "");
+    assert!(!there(&app, cx, "ask-a_9"));
+}
+
+#[gpui_kit::test]
+fn details_bring_the_card_and_leave_a_line(cx: &mut TestAppContext) {
+    let app = open(cx, true);
+    app.window(cx, |w, cx| w.click("tab-plan", cx));
+    app.window(cx, |w, cx| w.click("pr-details-0", cx));
+    let work = Route::Task {
+        id: "t_root".into(),
+        tab: TaskTab::Work,
+    };
+    assert_eq!(app.route(cx), work);
+    assert!(there(&app, cx, "ask-a_9"));
+    let said = label(&app, cx, "pr-row-0");
+    assert_eq!(said, "没推上去 · 重写登录流程 · 连不上 GitHub · 等你处理");
+}
+
+#[gpui_kit::test]
+fn telling_captain_opens_the_cards_box_with_the_keyboard_in_it(cx: &mut TestAppContext) {
+    let app = open(cx, true);
+    app.window(cx, |w, cx| w.click("pr-tell-0", cx));
+    assert!(there(&app, cx, "ask-a_9-input"));
+    app.window(cx, |w, cx| w.input("用另一个分支", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent = app.calls(cx);
+    let sent = sent.iter().find(|c| c.method == "ask.answer");
+    assert!(
+        sent.expect("an answer")
+            .params
+            .to_string()
+            .contains("用另一个分支")
+    );
+}

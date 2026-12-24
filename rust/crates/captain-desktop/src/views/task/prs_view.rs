@@ -10,14 +10,15 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AsyncApp, Context, Entity, SharedString, Task, TestSupportExt as _,
-    WeakEntity, Window, div, rems,
+    AnyElement, App, AsyncApp, Context, Entity, SharedString, Subscription, Task,
+    TestSupportExt as _, WeakEntity, Window, div, rems,
 };
 use serde_json::{Value, json};
 
 use super::menu::calls::Call;
 use super::pr_track;
 use super::prs::{self, Act, Look, Pr, Prs, Row, Words};
+use super::prs_failed::Cards;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -25,6 +26,7 @@ use crate::t;
 use crate::ui::parts;
 use crate::ui::status_ring::{Ring, StatusRing};
 use crate::ui::tone::Tone;
+use crate::views::asks::held;
 
 /// A poll that finds nothing new sends no event, and "checked 1 min ago" goes stale by itself.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -34,7 +36,7 @@ const MOST_HIGH: f32 = 15.;
 const MARK_WIDE: f32 = 1.375;
 
 pub struct PrStrip {
-    store: Entity<Store>,
+    pub(super) store: Entity<Store>,
     /// The page's task.
     task: String,
     prs: Prs,
@@ -43,12 +45,14 @@ pub struct PrStrip {
     looked: HashSet<String>,
     open: bool,
     /// Its page is on screen.
-    here: bool,
+    pub(super) here: bool,
+    pub(super) cards: Cards,
     /// Counts the reads, so a slow one never lands on a newer one.
     reads: u64,
     /// The store's news when it was last read.
     at: Option<u64>,
     _clock: Task<()>,
+    _answers: Subscription,
 }
 
 impl std::fmt::Debug for PrStrip {
@@ -82,6 +86,12 @@ impl PrStrip {
                 }
             }
         });
+        // An answer that did not go through brings its buttons back.
+        let answers = held::answers(cx);
+        let answers = cx.observe(&answers, |this, _, cx| {
+            this.take_cards(cx);
+            cx.notify();
+        });
         Self {
             store,
             task,
@@ -90,9 +100,11 @@ impl PrStrip {
             looked: HashSet::new(),
             open: false,
             here: true,
+            cards: Cards::default(),
             reads: 0,
             at: None,
             _clock: clock,
+            _answers: answers,
         }
     }
 
@@ -102,7 +114,7 @@ impl PrStrip {
         self.here = here;
         if !here {
             self.looked.clear();
-            return;
+            return self.take_cards(cx);
         }
         let data = self.store.read(cx).data();
         // A new PR comes with a subscription; "task" is a note about one, or a subtask's title.
@@ -113,6 +125,7 @@ impl PrStrip {
         if self.at.replace(news) != Some(news) || came {
             self.fetch(cx);
         }
+        self.take_cards(cx);
     }
 
     fn fetch(&mut self, cx: &mut Context<Self>) {
@@ -140,6 +153,7 @@ impl PrStrip {
                         this.look.failed = None;
                     }
                     this.prs = next;
+                    this.take_cards(cx);
                     cx.notify();
                 }
                 if this.unread().any(|p| !this.looked.contains(&p.url)) {
@@ -211,6 +225,7 @@ impl PrStrip {
         this.update(cx, |this, cx| {
             this.reads += 1;
             this.prs = prs::read(&v);
+            this.take_cards(cx);
             cx.notify();
             this.unread()
                 .filter(|p| p.source_error.is_none())
@@ -237,7 +252,22 @@ impl PrStrip {
             .filter(|p| p.status.is_none() && p.key.is_some())
     }
 
-    fn row(n: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn rows(&self, cx: &App) -> Vec<Row> {
+        let data = self.store.read(cx).data();
+        let title = |id: &str| data.node(id).map(|n| n.title.clone());
+        prs::rows(&self.prs, &self.task, &title, &self.look, now_s())
+    }
+
+    /// How many of `rows` are on screen.
+    pub(super) fn up(&self, rows: &[Row]) -> usize {
+        if self.open {
+            rows.len()
+        } else {
+            prs::shown(rows)
+        }
+    }
+
+    pub(super) fn row(n: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
         let id = |what: &str| SharedString::from(format!("pr-{what}-{n}"));
         // The words beside it give way before the title does.
         let beside = h_flex().min_w_0().flex_shrink(8.).gap_3().children(
@@ -309,7 +339,7 @@ impl PrStrip {
 }
 
 /// The shape of a row's state, by what its colour means.
-fn mark(r: &Row) -> Ring {
+pub(super) fn mark(r: &Row) -> Ring {
     match r.state.1 {
         _ if r.busy => Ring::Running,
         Tone::NeedsYou => Ring::Failed,
@@ -331,19 +361,17 @@ fn words((text, tone): &Words, cx: &App) -> gpui_kit::Div {
 
 impl Render for PrStrip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let data = self.store.read(cx).data();
-        let title = |id: &str| data.node(id).map(|n| n.title.clone());
-        let rows = prs::rows(&self.prs, &self.task, &title, &self.look, now_s());
+        let rows = self.rows(cx);
         if rows.is_empty() {
             return div().into_any_element();
         }
         let few = prs::shown(&rows);
         let hidden = rows.len() - few;
-        let up = if self.open { rows.len() } else { few };
+        let up = self.up(&rows);
         let lines: Vec<AnyElement> = rows[..up]
             .iter()
             .enumerate()
-            .map(|(n, r)| Self::row(n, r, cx))
+            .map(|(n, r)| self.block(n, r, cx).unwrap_or_else(|| Self::row(n, r, cx)))
             .collect();
         let fold = (hidden > 0).then(|| {
             let label = if self.open {
@@ -355,6 +383,7 @@ impl Render for PrStrip {
                 .xsmall()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open = !this.open;
+                    this.take_cards(cx);
                     cx.notify();
                 }))
         });
