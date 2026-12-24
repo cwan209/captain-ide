@@ -3,6 +3,7 @@
 //! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
 //! The edge between sidebar and page drags to resize the sidebar; the width is kept.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
@@ -58,6 +59,8 @@ pub struct Frame {
     beside: Entity<Beside>,
     /// The tray had something to show when last looked at.
     trayful: bool,
+    /// Permission cards seen so far: each opens the tray once.
+    permissions: HashSet<String>,
     /// Cards that pages asked for so far.
     wants: usize,
     /// The page the tray was last set for.
@@ -123,6 +126,7 @@ impl Frame {
             cards: CardsAt::Shut,
             beside,
             trayful: false,
+            permissions: HashSet::new(),
             wants: answers.read(cx).wants,
             slot: String::new(),
             pages: Vec::new(),
@@ -171,6 +175,7 @@ impl Frame {
         // Another tab of the same task leaves the tray as it is.
         if std::mem::replace(&mut self.slot, slot) != self.slot {
             self.trayful = self.tray.read(cx).shows(cx);
+            self.new_permission(cx);
             let open = self.trayful && self.opens_itself(window, cx);
             self.set_tray(open, cx);
             if self.trayful && !self.room_beside(window, cx) {
@@ -214,14 +219,29 @@ impl Frame {
         self.tray.update(cx, |t, cx| t.turn(window, cx));
     }
 
-    /// The cards changed. The first one to come while Home is open opens the tray; it never closes
-    /// by itself, or it would go from under the person's hands with the last answer.
+    /// A permission card that was not there before.
+    fn new_permission(&mut self, cx: &App) -> Option<String> {
+        let now = self.tray.read(cx).permissions(cx);
+        let new = now.iter().find(|id| !self.permissions.contains(*id));
+        let new = new.cloned();
+        self.permissions.extend(now);
+        new
+    }
+
+    /// The cards changed. The first one to come while Home is open opens the tray, and so does each
+    /// permission: its agent stands still, and behind other cards nobody saw it (Luke 12/24). It
+    /// never closes by itself, or it would go from under the person's hands with the last answer.
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.tray.read(cx).shows(cx);
-        let came = now && !std::mem::replace(&mut self.trayful, now);
+        let first = now && !std::mem::replace(&mut self.trayful, now);
+        let permission = self.new_permission(cx).filter(|_| !self.tray_open());
+        let came = first || permission.is_some();
         if came && !self.tray_open() && self.opens_itself(window, cx) {
             // The keyboard stays where it is: what is being typed answers no card.
             self.set_tray(true, cx);
+            if let Some(id) = permission {
+                self.tray.update(cx, |t, cx| t.point_at(id, cx));
+            }
         } else if came && !self.tray_open() && !self.room_beside(window, cx) {
             self.cards = CardsAt::Tucked;
         }

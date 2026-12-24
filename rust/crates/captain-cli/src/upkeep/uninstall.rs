@@ -11,7 +11,7 @@ use serde::Serialize;
 use super::Env;
 use super::desktop_app::{app_path, is_our_app, old_app_path};
 use super::foreground;
-use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, is_our_shim};
+use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, PRODUCT_CLI_NAME, install_layout, is_our_shim};
 
 pub const UNINSTALL_USAGE: &str = "capi uninstall [--purge] --yes   (preview with --dry-run)";
 
@@ -33,7 +33,10 @@ pub fn plan_uninstall(env: &Env, purge: bool, macos: bool) -> UninstallPlan {
     let l = install_layout(env);
     let mut remove = Vec::new();
     let mut keep = Vec::new();
-    for name in std::iter::once(CLI_NAME).chain(LEGACY_CLI_NAMES) {
+    for name in [PRODUCT_CLI_NAME, CLI_NAME]
+        .into_iter()
+        .chain(LEGACY_CLI_NAMES)
+    {
         let p = l.bin_dir.join(name);
         if is_our_shim(&p) {
             remove.push(p);
@@ -235,23 +238,32 @@ mod tests {
         let h = d.path();
         let bin = h.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(
-            bin.join("capi"),
-            format!(
-                "#!/bin/sh\nCAPTAIN_HOME=\"{0}/.captain\" exec \"{0}/.captain/daemon/current/bin/capi\" \"$@\"\n",
-                h.display()
-            ),
-        )
-        .unwrap();
+        let shim = format!(
+            "#!/bin/sh\nCAPTAIN_HOME=\"{0}/.captain\" exec \"{0}/.captain/daemon/current/bin/capi\" \"$@\"\n",
+            h.display()
+        );
+        for name in ["quoll", "capi"] {
+            std::fs::write(bin.join(name), &shim).unwrap();
+        }
         std::fs::write(bin.join("cap"), "#!/bin/sh\necho someone else's\n").unwrap();
         std::fs::create_dir_all(h.join(".captain/daemon/abc")).unwrap();
         std::fs::create_dir_all(h.join(".captain/worktrees/t1")).unwrap();
         let p = plan_uninstall(&env(h), false, false);
-        assert_eq!(p.remove, vec![bin.join("capi"), h.join(".captain/daemon")]);
+        assert_eq!(
+            p.remove,
+            vec![
+                bin.join("quoll"),
+                bin.join("capi"),
+                h.join(".captain/daemon")
+            ]
+        );
         assert_eq!(p.keep.len(), 2);
         assert!(p.keep[0].ends_with("cap (not written by Quoll)"));
         let p = plan_uninstall(&env(h), true, true);
-        assert_eq!(p.remove, vec![bin.join("capi"), h.join(".captain")]);
+        assert_eq!(
+            p.remove,
+            vec![bin.join("quoll"), bin.join("capi"), h.join(".captain")]
+        );
         assert_eq!(p.worktrees, vec![h.join(".captain/worktrees/t1")]);
         let lines = describe(&p, true);
         assert_eq!(lines[0], "would stop the daemon and remove its LaunchAgent");

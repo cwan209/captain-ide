@@ -33,6 +33,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849",
     "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf",
     "1023e6cec2d824a6785182130dd264750aa0ac91446919a7d66d993da671f5a9",
+    "36f21090e4ee71db1b1c9b825dd3f2836fb0eefc7ff07806898d04b61ced3c56",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -177,18 +178,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
-    /// The default as shipped until 12/24, when nothing said which model a task needs and Opus
-    /// approved a PR (Luke 12/24).
-    fn old_without_models() -> String {
+    /// The default as shipped until 12/24, when one command on a PR was a task too.
+    fn old_without_pr_orders() -> String {
         let start = TASK_SIZING_SKILL
-            .find("## Model and effort: no more than the work needs")
+            .find("## No task: one thing on a PR")
             .unwrap();
-        let end = TASK_SIZING_SKILL.find("## Complex: plan first").unwrap();
+        let end = TASK_SIZING_SKILL.find("## Simple: one task").unwrap();
         format!(
             "{}{}",
             &TASK_SIZING_SKILL[..start],
             &TASK_SIZING_SKILL[end..]
         )
+    }
+
+    /// The default before that, when nothing said which model a task needs and Opus
+    /// approved a PR (Luke 12/24).
+    fn old_without_models() -> String {
+        let now = old_without_pr_orders();
+        let start = now
+            .find("## Model and effort: no more than the work needs")
+            .unwrap();
+        let end = now.find("## Complex: plan first").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
         .replace(
             "--phase approved --model <m> --effort <e> --brief \"<what>\"\n--acceptance \"<how we know>\"` (model and effort: see below),\nthen",
             "--phase approved --brief \"<what>\" --acceptance \"<how we know>\"`,\nthen",
@@ -339,13 +350,19 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "36f21090e4ee71db1b1c9b825dd3f2836fb0eefc7ff07806898d04b61ced3c56",
+            "b9b18a3ddaa57b16a1d97e12538f62ef01c7ca517318bad6a3faf34bd72bf7b4",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),
             "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
         );
+    }
+
+    #[test]
+    fn the_default_before_pr_orders_is_an_earlier_one() {
+        let hash = sha256_hex(old_without_pr_orders().as_bytes());
+        assert!(EARLIER_DEFAULTS.contains(&hash.as_str()), "{hash}");
     }
 
     #[test]

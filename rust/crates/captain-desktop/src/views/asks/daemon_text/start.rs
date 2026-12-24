@@ -3,6 +3,7 @@
 //! the task page, where nothing helps (exploratory test 12/23).
 
 use super::{between, reason};
+use crate::views::problem;
 use crate::{t, tf};
 
 /// Before the hint.
@@ -12,10 +13,12 @@ const MOVED_END: &str = ": this task's work is there";
 const LINK: &str = "make a link at the old place, then restart the daemon: ";
 const APART: &str = "waits for several subtasks whose branches conflict: ";
 const NOT_MERGED: &str = " does not merge (";
-const NAME_TAKEN: &str = "the repository has a branch named captain, ";
+const NAME_TAKEN: &str = "the repository has a branch named ";
 const RENAME: &str = "Rename it: ";
 const SLOW: &str = "git took too long to put the files into ";
 const SLOW_END: &str = " and was stopped";
+const REPO_AWAY: &str = " has work in the repository ";
+const REPO_AWAY_END: &str = ", which is not there";
 const BUSY: &str = "a git command Quoll started earlier ";
 
 /// Why, and what to do about it where that is not on the task page.
@@ -28,7 +31,11 @@ pub(in crate::views::asks) fn cause(text: &str) -> (String, Option<String>) {
 
 fn known(text: &str) -> Option<(String, String)> {
     if let Some((was, is)) = between(text, MOVED, MOVED_END).and_then(|m| m.split_once(" to ")) {
-        let link = text.split_once(LINK)?.1.trim().trim_end_matches('.');
+        // Some cards are cut before the command.
+        let link = text.split_once(LINK).map_or_else(
+            || format!("ln -s '{is}' '{was}'"),
+            |(_, l)| l.trim().trim_end_matches('.').to_owned(),
+        );
         return Some((
             tf!(
                 "Quoll 的文件夹从 {was} 移到了 {is}，git 还记着旧位置；什么都没丢",
@@ -55,14 +62,13 @@ fn known(text: &str) -> Option<(String, String)> {
             .to_owned(),
         ));
     }
-    if text.contains(NAME_TAKEN) {
+    if let Some(name) = between(text, NAME_TAKEN, ", ") {
         let rename = between(text, RENAME, FIX)?.trim_end_matches('.');
         return Some((
-            t!(
-                "仓库里有一个叫 captain 的分支，git 就建不了 Quoll 自己的分支（captain/…）",
-                "the repository has a branch named captain, so git cannot make Quoll's own branches (captain/…)"
-            )
-            .to_owned(),
+            tf!(
+                "仓库里有一个叫 {name} 的分支，git 就建不了 Quoll 自己的分支（{name}/…）",
+                "the repository has a branch named {name}, so git cannot make Quoll's own branches ({name}/…)"
+            ),
             tf!("给它改个名：\n{rename}", "Rename it:\n{rename}"),
         ));
     }
@@ -73,6 +79,35 @@ fn known(text: &str) -> Option<(String, String)> {
                 "git took too long to put the files into {dir} and was stopped; nothing is left there"
             ),
             t!("可以直接再来一次。", "You can simply try again.").to_owned(),
+        ));
+    }
+    if let Some(repo) = between(text, REPO_AWAY, REPO_AWAY_END) {
+        return Some((
+            tf!(
+                "这个任务的代码在仓库 {repo} 里，现在那里没有这个文件夹",
+                "this task's work is in the repository {repo}, and that folder is not there now"
+            ),
+            t!(
+                "把它放回原处；搬走了的话，在原处放一个指向新位置的链接也行。",
+                "Put it back; if you moved it, a link at the old place that points to the new one is enough."
+            )
+            .to_owned(),
+        ));
+    }
+    if problem::disk_is_full(text) {
+        return Some((
+            t!("磁盘满了", "the disk is full").to_owned(),
+            t!("清出一些空间。", "Free some space.").to_owned(),
+        ));
+    }
+    if problem::disk_fails(text) {
+        return Some((
+            t!("磁盘读写出错", "the disk could not be read or written").to_owned(),
+            t!(
+                "多半过一会儿就好；老是这样就检查一下磁盘。",
+                "It often passes by itself; if it keeps coming back, check the disk."
+            )
+            .to_owned(),
         ));
     }
     text.contains(BUSY).then(|| {
@@ -115,16 +150,27 @@ mod tests {
             "原因：它等的几个子任务改了同样的地方，合不到一起（captain/t_2：a.rs, b.rs）。\n在计划页给这几个子任务排好先后，再重新打开后一个，让它的 agent 合并前一个的分支。\n然后点「重试」。"
         );
         let taken = card(
-            "the repository has a branch named captain, and next to it git cannot make Quoll's own branches (captain/<task>). Rename it: git -C /w/app branch -m captain <new name>.",
+            "the repository has a branch named quoll, and next to it git cannot make Quoll's own branches (quoll/<task>). Rename it: git -C /w/app branch -m quoll <new name>.",
         );
         assert!(
-            taken.contains("\ngit -C /w/app branch -m captain <new name>\n"),
+            taken.contains("\ngit -C /w/app branch -m quoll <new name>\n"),
             "{taken}"
         );
         let slow = card(
             "git took too long to put the files into /w/t_1 and was stopped (killed after 60 s); nothing is left there, so it can be started again. Fix: set CAPTAIN_GIT_WRITE_TIMEOUT_S.",
         );
         assert!(slow.contains("放文件太久"), "{slow}");
+        assert_eq!(
+            card("mkdir /h/runs/r_1: No space left on device (os error 28)."),
+            "原因：磁盘满了。\n清出一些空间。\n然后点「重试」。"
+        );
+        let away = card(
+            "\"Shop\" has work in the repository /w/app, which is not there. Fix: if you moved it, a link at the old place is enough: ln -s <where it is now> '/w/app'.",
+        );
+        assert!(
+            away.starts_with("原因：这个任务的代码在仓库 /w/app 里"),
+            "{away}"
+        );
         let other = card("/w/app is not a git repository. Fix: capi task set --repo.");
         assert_eq!(
             other,
@@ -137,6 +183,7 @@ mod tests {
         daemon_writes(&[
             ("scheduler/stuck.rs", &[FIX]),
             ("asks.rs", &[FIX]),
+            ("git/worktrees/repos.rs", &[REPO_AWAY, REPO_AWAY_END]),
             ("git/worktrees/moved.rs", &[MOVED, MOVED_END, LINK]),
             ("git/worktrees/pr_units.rs", &[APART, NOT_MERGED]),
             (

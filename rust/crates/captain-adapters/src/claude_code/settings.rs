@@ -95,6 +95,17 @@ fn hook_args(event: &str, cap_path: &str) -> String {
     }
 }
 
+fn before_bash(cap: &str, args: &str, timeout: u64) -> Value {
+    json!({
+        "matcher": "Bash",
+        "hooks": [{
+            "type": "command",
+            "command": format!("{cap} hook PreToolUse{args}"),
+            "timeout": timeout,
+        }],
+    })
+}
+
 #[must_use]
 pub fn build_settings(
     cap_path: &str,
@@ -135,14 +146,7 @@ pub fn build_settings(
     });
     if watched {
         let locked = if locked { " --sandbox-locked" } else { "" };
-        pre.push(json!({
-            "matcher": "Bash",
-            "hooks": [{
-                "type": "command",
-                "command": format!("{cap} hook PreToolUse{locked}"),
-                "timeout": PERMISSION_HOOK_TIMEOUT_S,
-            }],
-        }));
+        pre.push(before_bash(&cap, locked, PERMISSION_HOOK_TIMEOUT_S));
     }
     // Lookups run; a gated role has the rest refused, except through the run's own servers, which
     // are left to Claude's rules and the daemon's proxy.
@@ -179,14 +183,12 @@ pub fn build_settings(
     if matches!(writes, Writes::OnlyIn(_)) {
         // The same role's Bash runs `capi` with text in it: backticks and `$(` there are run by
         // the shell, whatever an allow rule approved (#752).
-        pre.push(json!({
-            "matcher": "Bash",
-            "hooks": [{
-                "type": "command",
-                "command": format!("{cap} hook PreToolUse --plain-bash"),
-                "timeout": HOOK_TIMEOUT_S,
-            }],
-        }));
+        pre.push(before_bash(&cap, " --plain-bash", HOOK_TIMEOUT_S));
+    }
+    if !watched && !matches!(writes, Writes::OnlyIn(_)) {
+        // The hook above also says that a command starts. The daemon counts tests as run on some
+        // files only when it saw them start (`verify/service/proven.rs`).
+        pre.push(before_bash(&cap, " --starts", HOOK_TIMEOUT_S));
     }
     if !pre.is_empty() {
         hooks.insert("PreToolUse".into(), Value::Array(pre));
@@ -255,7 +257,8 @@ mod tests {
         assert_eq!(hook(Some(&own[..]), false), ["^mcp__", gated]);
         assert_eq!(hook(Some(&own[..]), true), [web, gated]);
         assert_eq!(hook(None, true), [web, reads]);
-        assert_eq!(hook(None, false), ["", ""]);
+        let starts = "'/bin/capi' hook PreToolUse --starts";
+        assert_eq!(hook(None, false), ["Bash", starts]);
     }
 
     #[test]
@@ -287,7 +290,7 @@ mod tests {
         };
         let s = build_settings("/bin/capi", None, false, McpHook::default(), keep);
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 1);
+        assert_eq!(pre.len(), 2);
         assert_eq!(
             pre[0]["hooks"][0]["command"],
             "'/bin/capi' hook PreToolUse --keep-out '/h' '/h/worktrees/t'"

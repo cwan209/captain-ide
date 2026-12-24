@@ -58,6 +58,12 @@ async fn only_what_was_kept_and_only_once_it_is_on() {
         assert!(of(id).contains("- **Prices with A$** Body."));
         assert!(!of(id).contains("Not looked at"));
     }
+    let fresh = Harness::new(true).await;
+    on(&fresh);
+    let id = create(&fresh.store, json!({ "title": "First" })).id;
+    let first = brief(&fresh.rt, &fresh.store, &id).unwrap().brief;
+    assert!(first.contains("do not write it to a memory file"));
+    assert!(!first.contains("## Lessons"), "none kept yet");
     let judge = brief_for(&h.rt, &h.store, &root.id, RunRole::Verifier).unwrap();
     assert!(!judge.contains("Lessons"));
     assert!(!of(&none.id).contains("Lessons"), "no repository");

@@ -68,7 +68,7 @@ impl Worktrees {
         if let Err(left) = self.clear_unfinished(repo, path).await {
             tracing::warn!(path = %path.display(), error = %left, "half-made worktree not removed yet");
         }
-        if args.first() == Some(&"-b") && self.branch_exists(repo, "captain").await {
+        if args.first() == Some(&"-b") && self.branch_exists(repo, "quoll").await {
             return Err(CaptainError::new(ErrorCode::Conflict, taken(repo)));
         }
         Err(refused(e, path))
@@ -117,11 +117,11 @@ impl Worktrees {
     }
 }
 
-/// Git keeps a branch as a file, so `captain` leaves no room for `captain/<task>`. Its own words
+/// Git keeps a branch as a file, so `quoll` leaves no room for `quoll/<task>`. Its own words
 /// for that say nothing about what to do (exploratory G38, 12/22).
 fn taken(repo: &Path) -> String {
     format!(
-        "the repository has a branch named captain, and next to it git cannot make Quoll's own branches (captain/<task>). Rename it: {} branch -m captain <new name>",
+        "the repository has a branch named quoll, and next to it git cannot make Quoll's own branches (quoll/<task>). Rename it: {} branch -m quoll <new name>",
         git_in(repo)
     )
 }
@@ -248,15 +248,15 @@ mod tests {
     #[tokio::test]
     async fn a_branch_in_the_way_of_captains_own_is_named_with_what_to_do() {
         let w = slow_repo();
-        sh_git(&w.repo, &["branch", "captain"]);
+        sh_git(&w.repo, &["branch", "quoll"]);
         let e = w.worktrees("60").ensure(&w.task).await.unwrap_err();
         assert_eq!(e.body.code, ErrorCode::Conflict);
         let rename = format!(
-            "Rename it: git -C {} branch -m captain <new name>",
+            "Rename it: git -C {} branch -m quoll <new name>",
             w.repo.display()
         );
         assert!(e.body.message.ends_with(&rename), "{}", e.body.message);
-        sh_git(&w.repo, &["branch", "-m", "captain", "mine"]);
+        sh_git(&w.repo, &["branch", "-m", "quoll", "mine"]);
         w.starts().await;
     }
 

@@ -57,8 +57,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "it is stacked on #{n}, so it would go into #{n} and not into the default branch; merge #{n} first"
         ));
     }
-    if let Some(why) = no_room(m) {
-        return Some(own(why));
+    if let Some(why) = no_room(m).map(own).or_else(|| settings(m)) {
+        return Some(why);
     }
     match e.code() {
         ErrorCode::DaemonUnavailable => {
@@ -121,6 +121,34 @@ fn no_room(m: &str) -> Option<&'static str> {
     })
 }
 
+/// The words the system and SQLite use for a full disk.
+#[must_use]
+pub fn disk_is_full(m: &str) -> bool {
+    m.contains("No space left on device") || m.contains("database or disk is full")
+}
+
+/// The disk itself failed, in the system's words or `SQLite`'s.
+#[must_use]
+pub fn disk_fails(m: &str) -> bool {
+    m.contains("disk I/O error") || m.contains("Input/output error")
+}
+
+/// config.json has a mistake in it, and Quoll does not guess past it. Which one stays in the
+/// JSON reader's words, with its line: that is what the person looks for in the file.
+fn settings(m: &str) -> Option<String> {
+    let (_, what) = m.split_once("your settings can't be used: ")?;
+    let what = what
+        .split_once(" (correct the file")
+        .map_or(what, |(w, _)| w);
+    let what = what
+        .strip_prefix("config.json")
+        .map_or(what, |w| w.trim_start_matches([':', ' ']));
+    Some(tf!(
+        "Quoll 文件夹里的 config.json 写错了，改好再试（{what}）",
+        "config.json in Quoll's folder has a mistake; correct it, then try again ({what})"
+    ))
+}
+
 /// What git itself said, out of "git worktree add --quiet /long/path … failed (128): fatal: …"
 /// (`domains/git/cmd.rs`): the command and its paths hid the reason on a one-line notice.
 fn git_says(m: &str) -> Option<&str> {
@@ -140,8 +168,29 @@ fn git_says(m: &str) -> Option<&str> {
 /// [`known`] for a reason inside a longer text, a card's: there is no error code then.
 #[must_use]
 pub fn in_text(m: &str) -> Option<String> {
+    if disk_is_full(m) {
+        return Some(own(t!("磁盘满了", "the disk is full")));
+    }
+    if disk_fails(m) {
+        return Some(own(t!(
+            "磁盘读写出错",
+            "the disk could not be read or written"
+        )));
+    }
+    let stopped = || {
+        if m.contains(" was stopped before it started") {
+            return Some(own(t!(
+                "它还没启动就被停掉了",
+                "it was stopped before it started"
+            )));
+        }
+        m.contains("the daemon is stopping")
+            .then(|| own(t!("Quoll 当时正在关闭", "Quoll was closing then")))
+    };
     no_room(m)
         .map(own)
+        .or_else(|| settings(m))
+        .or_else(stopped)
         .or_else(|| with_place(m))
         .or_else(|| git_says(m).map(own))
 }
@@ -242,7 +291,23 @@ fn input(m: &str) -> Option<String> {
 
 fn runs(m: &str) -> Option<&'static str> {
     let has = |s: &str| m.contains(s);
-    Some(if has(" already has a worker running") {
+    let ended = ["exited", "killed", "interrupted", "failed"];
+    let is_over = |s: &str| {
+        s.strip_prefix("run r_")
+            .and_then(|s| s.split_once(" is "))
+            .is_some_and(|(_, state)| ended.contains(&state))
+    };
+    Some(if is_over(m) {
+        t!(
+            "这个 agent 已经结束了，所以没有做成",
+            "this agent has already ended, so nothing was done"
+        )
+    } else if has(" was stopped before it started") {
+        t!(
+            "还没启动就被停掉了，要做就再开始一次",
+            "it was stopped before it started; start it again if you want it"
+        )
+    } else if has(" already has a worker running") {
         t!(
             "这个任务已经有 agent 在做",
             "an agent is already working on this task"
@@ -341,6 +406,16 @@ fn tasks(m: &str) -> Option<&'static str> {
             "这样会变成互相等，谁也开始不了",
             "the tasks would wait for each other and none could start"
         )
+    } else if has(" is not a sibling at the target position") {
+        t!(
+            "那里的任务刚刚变过，请再拖一次",
+            "the tasks there have just changed; drag it again"
+        )
+    } else if has("run(s) in this subtree are still active") {
+        t!(
+            "它或它的子任务还有 agent 在跑，先停掉",
+            "an agent is still running on it or a subtask; stop that first"
+        )
     } else if has("would deadlock with the task tree") {
         t!(
             "会卡死：上级要等子任务都做完，子任务就不能再等上级",
@@ -402,7 +477,17 @@ fn tasks(m: &str) -> Option<&'static str> {
 
 fn trials(m: &str) -> Option<&'static str> {
     let has = |s: &str| m.contains(s);
-    Some(if has(" has subtasks") {
+    Some(if has("the daily trial budget is ") {
+        t!(
+            "今天评测的钱不够这一次用：把这次的预算调小，或在 config.json 里调高 trials.dailyBudgetUsd",
+            "today's budget for evals does not cover this one: lower its budget, or raise trials.dailyBudgetUsd in config.json"
+        )
+    } else if has("past trials on tasks of this size cost ") {
+        t!(
+            "按以前的花费，这次的预算不够：调高预算，或少比几个",
+            "going by past costs, the budget is too small: raise it, or compare fewer"
+        )
+    } else if has(" has subtasks") {
         t!(
             "这个任务有子任务，评测只能用在没有子任务的任务上",
             "this task has subtasks; an eval runs only on a task without any"
@@ -460,6 +545,11 @@ fn pages(m: &str) -> Option<&'static str> {
             )
         } else if m.ends_with(" is not a file") {
             t!("这是一个文件夹，不是文件", "this is a folder, not a file")
+        } else if has("search failed: timed out") {
+            t!(
+                "仓库太大，15 秒没搜完：多打几个字再搜",
+                "the repository is too big to search in 15 seconds: type more and search again"
+            )
         } else if m.ends_with(" is not in this diff") {
             t!("这个文件现在没有改动", "this file has no changes any more")
         } else if m.starts_with("slug \"") && m.ends_with("\" is taken") {

@@ -1,4 +1,4 @@
-//! What the verify commands say while they run (`verdict.checks`, 1.62.0). A verdict keeps only the
+//! What the verify commands say while they run (`verdict.checks`, 1.66.0). A verdict keeps only the
 //! output of the one that failed, and only at the end. Those before a verifier are kept beside its
 //! run, so they go when that run is cleaned up.
 

@@ -98,6 +98,9 @@ impl Adapter for FakeAgent {
     fn tool_step(&self, raw: &RawSignal) -> Option<captain_adapters::ToolStep> {
         self.inner.tool_step(raw)
     }
+    fn check_call(&self, raw: &RawSignal) -> Option<captain_adapters::CheckCall> {
+        self.inner.check_call(raw)
+    }
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         self.inner.is_at_input_prompt(screen)
     }
@@ -140,6 +143,16 @@ impl Adapter for FakeAgent {
     }
     fn only_ends(&self, signal: &str, payload: &serde_json::Value) -> Vec<i32> {
         self.inner.only_ends(signal, payload)
+    }
+    fn runs_own_code(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+        folder: &std::path::Path,
+        captain_home: &std::path::Path,
+    ) -> bool {
+        self.inner
+            .runs_own_code(signal, payload, folder, captain_home)
     }
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)
