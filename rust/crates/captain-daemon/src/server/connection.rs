@@ -31,6 +31,21 @@ use crate::terminal::{TerminalClient, TerminalSink, encode_snapshot};
 use super::credit::{Flow, snapshot_screen_len};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Calls that run the repository's checks or wait for a server elsewhere, minutes sometimes. The next
+/// request does not wait for them. Not for one that carries words: those must arrive in order.
+const LONG: &[&str] = &[
+    "captain.pr",
+    "connector.complete",
+    "connector.login",
+    "repo.create",
+    "source.poll",
+    "source.pr",
+    "task.mergePr",
+    "task.openPr",
+    "task.prs",
+    "task.readyPr",
+    "task.verify",
+];
 /// A client this far behind is dropped (`lagged`) and resubscribes or re-attaches (§9.1).
 pub const MAX_BACKLOG: usize = 1024 * 1024;
 
@@ -192,6 +207,42 @@ struct TerminalState {
     flow: Option<Arc<Flow>>,
 }
 
+type Request = (Caller, u64, String, Value, CallOptions);
+
+/// Requests on one connection answer in order; callers rely on it for read-your-writes. Except the
+/// long ones: the app has one connection, and nothing new reached it while one was served.
+async fn serve_requests(
+    mut requests: mpsc::UnboundedReceiver<Request>,
+    outbox: Outbox,
+    closed: CancellationToken,
+    rt: Arc<Runtime>,
+    dispatcher: Dispatcher,
+) {
+    while let Some((caller, id, method, params, opts)) = requests.recv().await {
+        outbox.room(&closed).await;
+        // Nobody is left to read this answer. A change that was asked for is still made.
+        if closed.is_cancelled() && !changes_something(&method) {
+            continue;
+        }
+        if let Err(e) = still_valid(&caller, rt.runs().as_ref(), &rt.tokens) {
+            outbox.answer(id, &method, Err(*e.body));
+            continue;
+        }
+        let long = LONG.contains(&method.as_str());
+        let (dispatcher, outbox, closed) = (dispatcher.clone(), outbox.clone(), closed.clone());
+        let serve = async move {
+            let answer = dispatcher.dispatch(&caller, &method, params, opts, closed);
+            let answer = answer.await;
+            outbox.answer(id, &method, answer);
+        };
+        if long {
+            tokio::spawn(serve);
+        } else {
+            serve.await;
+        }
+    }
+}
+
 /// Serve one connection until either side closes it.
 pub async fn serve_connection<R, W>(
     mut reader: R,
@@ -231,31 +282,14 @@ pub async fn serve_connection<R, W>(
 
     // Aborts handlers still waiting for this caller, such as a permission hook Claude has killed.
     let closed = rt.shutdown.child_token();
-    // Requests on one connection answer in order; callers rely on it for read-your-writes.
-    let (req_tx, mut req_rx) =
-        mpsc::unbounded_channel::<(Caller, u64, String, Value, CallOptions)>();
-    let req_outbox = outbox.clone();
-    let req_cancel = closed.clone();
-    let credentials = Arc::clone(&rt);
-    let req_task = tokio::spawn(async move {
-        while let Some((caller, id, method, params, opts)) = req_rx.recv().await {
-            req_outbox.room(&req_cancel).await;
-            // Nobody is left to read this answer. A change that was asked for is still made.
-            if req_cancel.is_cancelled() && !changes_something(&method) {
-                continue;
-            }
-            let answer =
-                match still_valid(&caller, credentials.runs().as_ref(), &credentials.tokens) {
-                    Ok(()) => {
-                        dispatcher
-                            .dispatch(&caller, &method, params, opts, req_cancel.clone())
-                            .await
-                    }
-                    Err(e) => Err(*e.body),
-                };
-            req_outbox.answer(id, &method, answer);
-        }
-    });
+    let (req_tx, req_rx) = mpsc::unbounded_channel();
+    let req_task = tokio::spawn(serve_requests(
+        req_rx,
+        outbox.clone(),
+        closed.clone(),
+        Arc::clone(&rt),
+        dispatcher,
+    ));
 
     let mut conn = Conn {
         rt,
@@ -315,7 +349,7 @@ struct Conn {
     subs: HashMap<u64, Sub>,
     /// Set when the client is the desktop app.
     app: Option<AppHere>,
-    req_tx: mpsc::UnboundedSender<(Caller, u64, String, Value, CallOptions)>,
+    req_tx: mpsc::UnboundedSender<Request>,
 }
 
 fn changes_something(method: &str) -> bool {
