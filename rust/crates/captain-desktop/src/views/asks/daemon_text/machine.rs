@@ -7,6 +7,7 @@ const DISK_LOW: &str = "The disk with Captain's data is almost full ";
 const FREE: &str = " MB free)";
 const UNTIL: &str = " Captain starts no new agent until ";
 const DISK_WAS_FULL: &str = "The disk with Captain's data ran full";
+const DISK_FAILED: &str = "The disk with Captain's data failed for a moment";
 const ROOM: &str = " There is room again (";
 const LIMIT: &str = "The usage limit is reached";
 const UNCHECKED: &str = "Claude Code refuses what agents want to run";
@@ -109,6 +110,17 @@ pub(super) fn machine(b: &str) -> Option<Said> {
             Next::Read,
         );
     }
+    if b.starts_with(DISK_FAILED) {
+        return some(
+            t!("磁盘出过错", "Disk failed briefly"),
+            t!(
+                "Captain 存数据的磁盘有一会儿读写出错（不是写满），那段时间的进展没能记下来。Captain 已经重启，重新看过每个任务，正在接着做。\n你现在不用处理。如果这张卡片又出现，请检查一下磁盘。",
+                "The disk that holds Captain's data failed to read or write for a moment (it is not full), and what happened meanwhile could not be recorded. Captain restarted, looked at every task again and goes on.\nNothing for you to do now. If this card comes again, check the disk."
+            )
+            .to_owned(),
+            Next::Read,
+        );
+    }
     if b.starts_with(LIMIT) {
         // When it resets stands in the agent's own words.
         let says = b.split_once(SAYS).map_or("", |(_, s)| s.trim());
@@ -160,6 +172,13 @@ mod tests {
             ),
             (
                 card(
+                    "The disk with Captain's data failed for a moment (it is not full), and Captain could not record what happened in that time. Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now. If this card comes again, check the disk. Close this card when you have read it.",
+                ),
+                "Captain",
+                Next::Read,
+            ),
+            (
+                card(
                     "The usage limit is reached. Captain starts no new agent. It tries again by itself, and once that works every agent goes on from where it stopped. Close this card to try right now.\nThe agent says: You've hit your session limit · resets 3pm",
                 ),
                 "resets 3pm",
@@ -199,7 +218,10 @@ mod tests {
     #[test]
     fn the_daemon_still_writes_the_markers() {
         daemon_writes(&[
-            ("disk.rs", &[DISK_LOW, FREE, UNTIL, DISK_WAS_FULL, ROOM]),
+            (
+                "disk.rs",
+                &[DISK_LOW, FREE, UNTIL, DISK_WAS_FULL, DISK_FAILED, ROOM],
+            ),
             ("backup.rs", &[NO_BACKUP, NEWEST, FILE_GONE]),
             ("runs/service/limit.rs", &[LIMIT, "\\nThe agent says: "]),
             ("runs/service/unchecked.rs", &[UNCHECKED]),
