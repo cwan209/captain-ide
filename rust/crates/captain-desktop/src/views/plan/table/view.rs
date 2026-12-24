@@ -1,15 +1,15 @@
-//! The task table as a GPUI view: a header, one row per task and a box that adds a task. Cells
+//! The task table as a GPUI view: one row per task and a box that adds a task. Cells
 //! edit in place: click a title or a done-when line to type over it (Enter keeps it, Esc drops it),
 //! click size, model or effort to step through the choices. What each edit sends is decided in
 //! `ops.rs`/`shape.rs`; the page that owns the table sends it (`TableEvent::Edit`).
 
-use std::cell::Cell as Shared;
-use std::collections::HashSet;
+use std::cell::{Cell as Shared, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, MouseButton, Pixels, Point,
@@ -22,11 +22,10 @@ use super::super::edits::split;
 use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
 use super::place::keep_place;
 use super::rows::{TaskRow, rows};
-use super::says::tasks_and_steps;
+use crate::t;
 use crate::ui::kept;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
-use crate::{t, tf};
 
 pub(super) const NUMBER_W: f32 = 56.;
 /// The box for a new title. The column itself takes the room the others leave, at least the least.
@@ -91,6 +90,8 @@ pub enum TableEvent {
     Talk(String, Point<Pixels>),
     /// The person wants the form with this task's brief, done-when lines, model and effort.
     Form(String),
+    /// The person wants this task broken down further, or no longer.
+    BreakDown(String),
     /// The person clicked a link in a task's brief.
     Link(String),
     /// The cell that had the keyboard is gone, and nothing else has it.
@@ -111,6 +112,9 @@ pub struct TaskTable {
     add: Entity<InputState>,
     /// Where the box that adds a task ends, as last drawn.
     add_ends: Rc<Shared<Pixels>>,
+    /// Where the table starts, and each of its rows, as last drawn.
+    pub(super) top: Rc<Shared<Pixels>>,
+    pub(super) starts: Rc<RefCell<HashMap<String, Pixels>>>,
     /// Rows came since the page last looked.
     grown: bool,
     /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
@@ -118,6 +122,10 @@ pub struct TaskTable {
     pub(in crate::views::plan) menu_row: Option<String>,
     /// Rows opened to all there is to know about the task.
     pub(super) open: HashSet<String>,
+    /// Groups whose tasks are folded away.
+    pub(super) shut: HashSet<String>,
+    /// Tasks picked to be broken down further.
+    pub(in crate::views::plan) down: Vec<String>,
     _subs: Vec<Subscription>,
     _kept: Subscription,
 }
@@ -178,9 +186,13 @@ impl TaskTable {
             kept_as,
             add,
             add_ends: Rc::default(),
+            top: Rc::default(),
+            starts: Rc::default(),
             grown: false,
             menu_row: None,
             open: HashSet::new(),
+            shut: HashSet::new(),
+            down: Vec::new(),
             _subs: subs,
             _kept: kept,
         }
@@ -191,6 +203,8 @@ impl TaskTable {
         let before = self.rows.len();
         self.rows = rows(&data);
         self.grown |= self.rows.len() > before;
+        // Drawn again they may start elsewhere.
+        self.starts.borrow_mut().clear();
         let was = std::mem::replace(&mut self.data, data);
         if let Some(target) = self.editing.take() {
             let text = self.editor.read(cx).value().to_string();
@@ -382,7 +396,7 @@ impl TaskTable {
 impl Render for TaskTable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
-        let ends = Rc::clone(&self.add_ends);
+        let (top, ends) = (Rc::clone(&self.top), Rc::clone(&self.add_ends));
         let rows: Vec<_> = self
             .rows
             .clone()
@@ -393,6 +407,7 @@ impl Render for TaskTable {
                 let own = r.depth == 0 && r.leaf && before > 0;
                 Some((own, r))
             })
+            .filter(|(_, r)| !self.hidden(r))
             .flat_map(|(own, r)| {
                 let head = own.then(|| {
                     div()
@@ -406,14 +421,6 @@ impl Render for TaskTable {
                 head.into_iter().chain([self.row(&r, cx)])
             })
             .collect();
-        let count = match tasks_and_steps(&self.data) {
-            (0, _) => None,
-            (n, 0 | 1) => Some(tf!("{n} 个任务", "{n} in all")),
-            (n, steps) => Some(tf!(
-                "{n} 个任务，分 {steps} 步做完",
-                "{n} in all, in {steps} steps"
-            )),
-        };
         v_flex()
             .id("plan-table")
             .test_support()
@@ -429,17 +436,11 @@ impl Render for TaskTable {
             )
             .w_full()
             .gap_1()
+            .relative()
             .child(
-                h_flex()
-                    .gap_3()
-                    .items_baseline()
-                    .child(
-                        div()
-                            .text_base()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(t!("要做的事", "Tasks")),
-                    )
-                    .children(count.map(|c| div().text_sm().text_color(muted).child(c))),
+                canvas(move |b, _, _| top.set(b.top()), |_, (), _, _| ())
+                    .absolute()
+                    .size_full(),
             )
             .children(rows)
             .child(

@@ -8,6 +8,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
 use super::super::cmd::git_ok_untrimmed;
+use super::forget::forget_gone;
 use super::pin::refs;
 use super::saved::Snapshot;
 use super::state::{is_build_junk, plain_files};
@@ -237,7 +238,7 @@ impl Worktrees {
                 ));
             }
         }
-        self.g(repo_p, &["worktree", "prune"]).await?;
+        forget_gone(repo_p, path)?;
         self.removed(path).await;
         tracing::info!(path = %path.display(), "worktree removed");
         Ok(())
@@ -321,7 +322,7 @@ impl Worktrees {
         }
         remove_all(path)?;
         if let Some(r) = &repo {
-            self.raw(Path::new(r), &["worktree", "prune"]).await;
+            forget_gone(Path::new(r), path)?;
         }
         self.removed(path).await;
         Ok(true)

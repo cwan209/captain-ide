@@ -197,3 +197,26 @@ fn a_draft_worked_on_and_finished_under_done_work_reopens_it() {
         assert!(core.news_since_last_status(&root).unwrap());
     }
 }
+
+/// Exploratory C28, 12/24: a tree cancelled in the middle of its check and taken up again was never
+/// checked. One that was done when it was cancelled waits for the person to say what is missing.
+#[test]
+fn taking_back_a_cancel_goes_on_where_the_tree_was() {
+    for (was, news) in [
+        (TaskIntent::Verify, true),
+        (TaskIntent::Todo, true),
+        (TaskIntent::Done, false),
+    ] {
+        let mut core = Core::open_in_memory().unwrap();
+        let root = create(&mut core, "root", None);
+        let a = create(&mut core, "a", Some(&root));
+        set_intent(&mut core, &a, TaskIntent::Done);
+        if was != TaskIntent::Todo {
+            set_intent(&mut core, &root, was);
+        }
+        set_intent(&mut core, &root, TaskIntent::Cancelled);
+        assert!(!core.news_since_last_status(&root).unwrap());
+        set_intent(&mut core, &root, TaskIntent::Todo);
+        assert_eq!(core.news_since_last_status(&root).unwrap(), news, "{was:?}");
+    }
+}

@@ -82,7 +82,7 @@ fn the_cards_read_well() {
             ask(
                 "interrupted",
                 run,
-                "Run r_01a2 could not resume its session, and a fresh start failed too. Start it again.",
+                "Run r_01a2 could not resume its session, and a fresh start failed too: no such model. Start it again, or restart the daemon: it tries again then.",
             ),
             "",
             Next::Start { leader: false },

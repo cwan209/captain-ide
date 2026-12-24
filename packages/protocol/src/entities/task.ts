@@ -61,6 +61,11 @@ export type Task = z.infer<typeof TaskSchema>;
 export const TaskDepSchema = z.object({
   blockerId: TaskIdSchema,
   blockedId: TaskIdSchema,
+  /**
+   * The work waits until the person merged the PR of the first task: true while it waits, false once
+   * it is merged. Absent: done is enough.
+   */
+  untilMerged: z.boolean().optional(),
 });
 export type TaskDep = z.infer<typeof TaskDepSchema>;
 

@@ -55,12 +55,10 @@ impl TerminalClient for Client {
             if direct {
                 let mut h = lock(&self.m.half_line);
                 *h = half_line_after(bytes, h.is_some()).then(std::time::Instant::now);
-            } else {
-                // Captain's own terminal is its chat; only a take-over's lines go on a task.
-                let lines = lock(&self.m.typed).feed(bytes);
-                for line in lines {
-                    self.hooks.typed(&self.m.run_id, line);
-                }
+            }
+            let lines = lock(&self.m.typed).feed(bytes);
+            for line in lines {
+                self.hooks.typed(&self.m.run_id, line);
             }
             let _ = p.write(bytes);
         }

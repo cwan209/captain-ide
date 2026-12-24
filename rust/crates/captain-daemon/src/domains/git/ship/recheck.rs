@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use captain_core::{Core, Task, TaskIntent, VerdictStage};
+use captain_core::{Core, Task, TaskIntent, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,6 +18,7 @@ use super::landing::STOP_WAIT;
 use super::late::CheckAgain;
 use crate::domains::git::send_back::SendBack;
 use crate::domains::sources::pr_checks::{checks_seen, has_checks};
+use crate::domains::verify::service::findings::nothing_failed;
 use crate::events::Committed;
 
 /// Ends the note of a merge Captain made in a finished task's branch.
@@ -25,6 +26,8 @@ pub(in crate::domains) const UNCHECKED: &str = "The two together were not verifi
 const CHECKING: &str = "Checked again together with what was merged in: this repository has no CI";
 /// Captain reads it too (`captain/service/recheck_news.rs`).
 pub(in crate::domains) const BROKEN: &str = "no longer passes with what was merged in";
+/// Follows [`BROKEN`] when the person merged the PR before that was known.
+pub(in crate::domains) const TOO_LATE: &str = ", and its PR is merged already";
 /// Several PRs merged in a row are one check.
 const QUIET_MS: i64 = 60_000;
 const TICK: Duration = Duration::from_secs(5);
@@ -101,6 +104,25 @@ pub(in crate::domains) fn was_recheck(c: &Core, task_id: &str) -> Result<bool, C
     Ok(since <= 1)
 }
 
+/// What the last of these checks found wrong, when nobody was told.
+fn unheard(c: &Core, task_id: &str) -> Result<Option<String>, CaptainError> {
+    if !was_recheck(c, task_id)? {
+        return Ok(None);
+    }
+    let last = c
+        .verdict_list(task_id)?
+        .into_iter()
+        .find(|v| v.stage == VerdictStage::Verifier);
+    let Some(last) = last.filter(|v| v.result != VerdictResult::Pass && !nothing_failed(v)) else {
+        return Ok(None);
+    };
+    let told = c
+        .task_past(task_id)?
+        .iter()
+        .any(|i| i.ts >= last.created_at && i.text.contains(BROKEN));
+    Ok((!told).then_some(last.summary))
+}
+
 impl ShipTrees {
     /// Bus listener, under the store lock: only notes what to look at.
     pub(super) fn hear_merges(&self, batch: &Committed) {
@@ -159,6 +181,13 @@ impl ShipTrees {
             .store
             .query(|c| Ok((c.task_get(id)?.task.task, unchecked(c, id)?)))?;
         if !open || task.intent != TaskIntent::Done || task.archived_at.is_some() {
+            // Begun by a daemon that stopped between the verdict and what follows from it.
+            if !due.begun
+                && let Some(why) = self.store.query(|c| unheard(c, id))?
+            {
+                let task = id.to_owned();
+                self.on_broke(&Broke { task, why }).await?;
+            }
             self.rechecks.forget(id);
             return Ok(());
         }
@@ -184,7 +213,8 @@ impl ShipTrees {
         Ok(())
     }
 
-    /// Only work that had passed, whose PR somebody can still merge, and that no CI runs on.
+    /// Only work that had passed, whose PR can still be merged or was, and that no CI runs on. A PR
+    /// merged within the wait brought the two together to the default branch: nothing else tells.
     async fn wants_check(&self, task: &Task) -> Result<bool, CaptainError> {
         if !self.passed(&task.id)? || self.store.query(|c| checks_seen(c, &task.id))? {
             return Ok(false);
@@ -196,9 +226,29 @@ impl ShipTrees {
         if has_checks(repo) || has_checks(Path::new(&rec.path)) {
             return Ok(false);
         }
-        let branch = self.worktrees.branch_of(&task.id);
-        let pr = self.last_pr(repo, &branch).await?;
-        Ok(pr.is_some_and(|p| p.state == "OPEN"))
+        // The PR was open when the merge went into it. A GitHub that gives no answer now, or not to
+        // this login, is no reason to drop the check: nobody would hear that the two do not fit.
+        Ok(match self.pr_state(repo, &task.id).await {
+            Ok(state) => state.is_none_or(|s| s != "CLOSED"),
+            Err(e) => {
+                tracing::warn!(task = task.id, error = %e, "checking a merged branch without knowing its PR");
+                true
+            }
+        })
+    }
+
+    async fn pr_state(&self, repo: &Path, id: &str) -> Result<Option<String>, CaptainError> {
+        let branch = self.worktrees.branch_of(id);
+        Ok(self.last_pr(repo, &branch).await?.map(|p| p.state))
+    }
+
+    /// Whether the PR of `id` is merged. Not known: taken as open, the wait costs nothing.
+    async fn is_merged(&self, id: &str) -> bool {
+        let Ok(Some(rec)) = self.store.query(|c| c.worktree_for_task(id)) else {
+            return false;
+        };
+        let state = self.pr_state(Path::new(&rec.repo), id).await;
+        matches!(state, Ok(Some(s)) if s == "MERGED")
     }
 
     pub(super) async fn on_broke(&self, b: &Broke) -> Result<(), CaptainError> {
@@ -206,6 +256,8 @@ impl ShipTrees {
         if task.intent != TaskIntent::Done || task.archived_at.is_some() {
             return Ok(());
         }
+        let merged = self.is_merged(&task.id).await;
+        let late = if merged { TOO_LATE } else { "" };
         let past = self.store.query(|c| c.task_past(&task.id))?;
         let tries = past.iter().filter(|i| i.text.contains(BROKEN)).count();
         if tries < MAX_FIXES {
@@ -216,12 +268,18 @@ impl ShipTrees {
             };
             let id = &task.id;
             let log = format!(
-                "It {BROKEN}; sent back to its agent ({} of {MAX_FIXES})",
+                "It {BROKEN}{late}; sent back to its agent ({} of {MAX_FIXES})",
                 tries + 1
             );
             let note = format!(
-                "[capi] Task {id} \"{}\" was done and verified. Then Quoll merged other work into its branch, without a conflict, and the two together fail:\n{}\n\nThe task is open again; mending this is your job. See what came in with `git log -m --first-parent`, keep what both sides meant, run the task's checks, commit, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
-                task.title, b.why
+                "[capi] Task {id} \"{}\" was done and verified. Then Quoll merged other work into its branch, without a conflict, and the two together fail:\n{}\n\nThe task is open again; mending this is your job. See what came in with `git log -m --first-parent`, keep what both sides meant, run the task's checks, commit, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. {}\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
+                task.title,
+                b.why,
+                if merged {
+                    "Its PR is merged already, so the default branch fails the same way: Quoll opens a new PR when you are done."
+                } else {
+                    "Quoll updates the PR when it is done."
+                }
             );
             match back.send(&task, log, &note).await {
                 Ok(_) => return Ok(()),
@@ -233,7 +291,12 @@ impl ShipTrees {
         self.ask_offering(
             &task,
             &format!(
-                "Its PR {BROKEN}, so do not merge it yet. Reopen the task and say what to do.\n{}",
+                "Its PR {BROKEN}{}. Reopen the task and say what to do.\n{}",
+                if merged {
+                    ". It is merged already, so the default branch fails too"
+                } else {
+                    ", so do not merge it yet"
+                },
                 b.why
             ),
             &[],
@@ -256,5 +319,43 @@ impl ShipTrees {
             .broke_sub
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(sub);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::RecordVerdictParams;
+    use serde_json::json;
+
+    use super::super::landing::tests::Setup;
+    use super::*;
+
+    /// A daemon that died between the verdict and the send-back left the task done, its PR broken
+    /// and nobody told (explored with kills, 12/24).
+    #[tokio::test]
+    async fn a_failed_check_nobody_heard_of_is_found() {
+        let w = Setup::new();
+        let t = w.work("one", "a.txt", "a\n").await;
+        let judged = |result: &str, summary: &str| {
+            let v: RecordVerdictParams = serde_json::from_value(json!({
+                "taskId": t.id, "runId": null, "verifierRunId": null, "stage": "verifier",
+                "result": result, "summary": summary
+            }))
+            .unwrap();
+            w.st.command_as("system", |c, ctx| c.verdict_record(ctx, &v))
+                .unwrap();
+        };
+        let left = || w.st.query(|c| unheard(c, &t.id)).unwrap();
+        w.passed(&t);
+        assert_eq!(left(), None);
+        std::thread::sleep(Duration::from_millis(5));
+        w.ship.note(&t.id, format!("{CHECKING}.")).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        judged("fail", "- [fail] the tests are red");
+        assert_eq!(left().as_deref(), Some("- [fail] the tests are red"));
+        w.ship
+            .note(&t.id, format!("It {BROKEN}; sent back"))
+            .unwrap();
+        assert_eq!(left(), None);
     }
 }

@@ -7,15 +7,43 @@ use gpui_kit::{AsyncWindowContext, Context, Entity, Window};
 use serde_json::{Value, json};
 
 use super::actions::{Action, action, refusal};
+use super::comments::Draft;
 use super::page::PlanPage;
-use super::table::Typed;
 use super::table::ops::Edit;
+use super::table::{TableEvent, Typed};
 use crate::store::Store;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::Item;
 use crate::{t, tf};
 
 impl PlanPage {
+    /// What the task table asks of the page.
+    pub(super) fn on_table(
+        &mut self,
+        ev: &TableEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ev {
+            TableEvent::Edit(e) => {
+                // The last edit's notice must not stand for this one while it runs.
+                self.notice = None;
+                self.run_edit(e.clone(), None, window, cx);
+            }
+            TableEvent::Typed(e, typed) => {
+                self.notice = None;
+                self.run_edit(e.clone(), Some(typed.clone()), window, cx);
+            }
+            TableEvent::Notice(text, bad) => self.say((text.clone(), *bad), cx),
+            TableEvent::Comment(id) => self.start(Draft::Node(id.clone()), window, cx),
+            TableEvent::Talk(id, at) => self.open_talk(id, *at, window, cx),
+            TableEvent::Form(id) => self.open_form(id, window, cx),
+            TableEvent::BreakDown(id) => self.break_down(id, cx),
+            TableEvent::Link(url) => self.follow_link(url, cx),
+            TableEvent::Left => window.focus(&self.focus, cx),
+        }
+    }
+
     /// The sidebar's edit form for `id`: the table has no room for a brief, and a task added by its
     /// title could not be approved without one (12/23).
     pub(super) fn open_form(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

@@ -41,7 +41,7 @@ impl Captain {
         });
         p.append_prompt = Some(format!(
             "{}\n\n{}",
-            task_sizing_block(&path).await,
+            task_sizing_block(&path, &self.rt.config.default_model).await,
             drafts_pointer(&drafts)
         ));
         p

@@ -66,7 +66,7 @@ impl Verify {
         task: &Task,
         own: Option<&OwnWork>,
         path: &str,
-        commands: &[String],
+        commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let brief = self.brief(task, own, commands)?;
         let Some(own) = own else {
@@ -80,11 +80,13 @@ impl Verify {
         })
     }
 
+    /// `commands`: the person's checks that passed, or `None` where the task changed no file they
+    /// could be about.
     pub(super) fn brief(
         &self,
         task: &Task,
         own: Option<&OwnWork>,
-        commands: &[String],
+        commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let (
             person::Notes {
@@ -110,14 +112,16 @@ impl Verify {
             own.map_or_else(String::new, landed_before),
             if base_sha.is_none() {
                 "- There is no repository, so no build or test commands.".to_owned()
-            } else if commands.is_empty() {
+            } else if let Some([]) = commands {
                 // Dogfood #305: nobody ran the repository's own linters and the PR would fail them.
                 "- No verify commands are configured for this repository. If the worker's evidence names none of the repository's own checks (the linters, formatters and tests its config sets), run the ones that only read (e.g. a linter without --fix) and say in the summary what they report.".to_owned()
-            } else {
+            } else if let Some(commands) = commands {
                 format!(
                     "- These already passed here: {}.",
                     commands.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
                 )
+            } else {
+                super::light::NO_FILE_CHANGED.to_owned()
             },
             if evidence.is_empty() && !below.is_empty() {
                 String::new()

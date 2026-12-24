@@ -5,6 +5,8 @@
 //! `cells` and `menu` draw it.
 
 pub mod links;
+pub mod map;
+pub mod map_layout;
 pub mod merge;
 pub mod ops;
 pub mod rows;
@@ -13,6 +15,10 @@ pub mod shape;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod cells;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod groups;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod head;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

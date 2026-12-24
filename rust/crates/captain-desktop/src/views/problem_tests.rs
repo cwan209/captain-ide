@@ -57,6 +57,8 @@ daemon:domains/git/worktrees/trials.rs | before picking again | task t_1's workt
 daemon:domains/code/service/browse.rs | has no files yet | task t_1 has no files yet
 daemon:domains/code/service/browse.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
 daemon:domains/code/paths.rs | no such file: | no such file: a.rs
+daemon:domains/code/paths.rs | path leaves the worktree: | path leaves the worktree: a.rs
+daemon:domains/code/service/browse.rs | is not a file | libs/sub is not a file
 daemon:domains/code/service/changes.rs | is not in this diff | a.rs is not in this diff
 core:domains/wiki/commands.rs | is taken | slug "x" is taken
 daemon:server/connection.rs | is too large to send | the answer to task.report is too large to send: frame of 17000000 bytes exceeds 16777216
@@ -118,6 +120,7 @@ fn the_exact_reason_wins_over_the_general_one() {
     assert_eq!(not_found("no such file: a.rs"), "文件已经不在了");
     let link = CaptainError::new(ErrorCode::Forbidden, "path leaves the worktree: a.rs");
     assert!(reason(&link).starts_with("这是个链接"));
+    assert!(not_found("libs/sub is not a file").starts_with("这是一个文件夹"));
     let conflict = |m: &str| reason(&CaptainError::new(ErrorCode::Conflict, m));
     assert_eq!(
         conflict("task t_1 has no subtasks to check"),
