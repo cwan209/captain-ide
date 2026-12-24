@@ -56,6 +56,12 @@ impl TaskTable {
         matches!(&self.only, Some(Section::Part(id)) if *id == r.id)
     }
 
+    /// Whether the page is about this one task, which has none under it: all of it shows.
+    pub(super) fn alone(&self, id: &str) -> bool {
+        matches!(&self.only, Some(Section::Part(p)) if p == id)
+            && self.rows.iter().any(|r| r.id == id && r.leaf)
+    }
+
     /// Shades the row of a task, unfolds the groups it is in, and says how far down the table it
     /// starts, if it was drawn there yet.
     pub(in crate::views::plan) fn point_at(
