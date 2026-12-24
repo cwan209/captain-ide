@@ -14,8 +14,8 @@ use captain_adapters::{AgentEvent, Origin};
 use captain_core::domains::asks::DismissParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::{
-    Ask, AskKind, AskListParams, AskState, CreateAskParams, ReadEventsParams, Run, RunRole, Task,
-    TaskIntent,
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, ReadEventsParams, Run, RunRole,
+    RunState, Task, TaskIntent,
 };
 use captain_protocol::{AskReason, CaptainError};
 
@@ -277,11 +277,15 @@ impl WorkerHandover {
         Ok(())
     }
 
-    /// Whether `run` ended or is about to be stopped, or its task moved on.
+    /// Whether `run` ended or is about to be stopped, works again (that turn has an end of its own),
+    /// or its task moved on, to the person too.
     fn over(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
         self.store.query(|c| {
-            Ok(c.run_get(&run.id)?.run.state.is_terminal()
+            let now = c.run_get(&run.id)?.run.state;
+            Ok(now.is_terminal()
+                || (now == RunState::Working && run.state != RunState::Working)
                 || c.task_get(&task.id)?.task.task.intent != TaskIntent::Todo
+                || still_failing::with_person(c, run, &task.id)?
                 || halted_after(c, &task.id, &run.created_at)?)
         })
     }
