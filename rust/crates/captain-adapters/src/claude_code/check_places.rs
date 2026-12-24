@@ -491,6 +491,10 @@ mod tests {
             assert!(inside(line) && !at.unwrap().edits, "{line}");
         }
         assert!(inside("make test > /tmp/o 2>&1; echo \"exit=$?\""));
+        // What the verifier's brief tells it to write.
+        assert!(inside(
+            "out=$(mktemp); make test > \"$out\" 2>&1; echo \"exit $?\"; echo \"$out\"; tail -n 40 \"$out\""
+        ));
         // Neither its exit code nor its output says how it went.
         let blind = "f=$(mktemp); cd app && make test > \"$f\" 2>&1; echo \"exit=$?\" >> \"$f\"; echo \"$f\"";
         assert_eq!(go(blind), None);
