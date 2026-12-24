@@ -17,8 +17,10 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod question;
 mod session;
 
+pub use question::{Answer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
     StepKind, StepTokens,
@@ -650,6 +652,14 @@ pub trait Adapter: Send + Sync {
     /// such request.
     fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {
         None
+    }
+    /// How to ask the model one question without a session; `None`: this agent cannot.
+    fn question_plan(&self, _q: &Question) -> Option<QuestionPlan> {
+        None
+    }
+    /// The answer in what the plan's program printed, or why there is none.
+    fn answer(&self, _stdout: &str) -> Result<Answer, String> {
+        Err("this agent answers no single question".into())
     }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;

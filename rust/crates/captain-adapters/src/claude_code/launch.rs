@@ -38,15 +38,21 @@ fn dirname(path: &str) -> &str {
     }
 }
 
-#[must_use]
-pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String> {
+/// What a Claude process gets of the daemon's own environment.
+pub(super) fn host_env(host: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     for &key in ENV_ALLOWLIST.iter().chain(&CLAUDE_ENV) {
-        if let Some(v) = spec.host_env.get(key).filter(|v| !v.is_empty()) {
+        if let Some(v) = host.get(key).filter(|v| !v.is_empty()) {
             env.insert(key.to_owned(), v.clone());
         }
     }
-    env.extend(network_env(&spec.host_env));
+    env.extend(network_env(host));
+    env
+}
+
+#[must_use]
+pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String> {
+    let mut env = host_env(&spec.host_env);
     // Agents call `capi`; the daemon's own copy comes first so agent and daemon never differ.
     let cap_dir = dirname(&spec.cap_path);
     let path = env

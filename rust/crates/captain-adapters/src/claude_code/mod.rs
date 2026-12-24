@@ -11,6 +11,7 @@ mod input;
 mod jq_read;
 pub mod launch;
 pub mod models;
+mod question;
 mod read_only;
 pub mod recall;
 mod same_file;
@@ -294,6 +295,14 @@ impl Adapter for ClaudeCode {
             json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } })
                 .to_string(),
         )
+    }
+
+    fn question_plan(&self, q: &crate::types::Question) -> Option<crate::types::QuestionPlan> {
+        Some(question::plan(q))
+    }
+
+    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, String> {
+        question::answer(stdout)
     }
 
     fn forget(&self, run_id: &str) {
