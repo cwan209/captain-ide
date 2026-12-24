@@ -1,5 +1,5 @@
 {
-  "protocol": "1.53.0",
+  "protocol": "1.54.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -495,7 +495,7 @@
       "hidden": false
     },
     "plan.setParts": {
-      "summary": "Write the plan in parts: goal, decisions (each with its reason and the alternative), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.",
+      "summary": "Write the plan in parts: goal, decisions (each with its reason and the options it was chosen from), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.",
       "examples": [
         "capi plan write t_7f3a --parts-file plan.json --expect-version 0"
       ],

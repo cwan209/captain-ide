@@ -30,6 +30,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "3570c5d0941b64e32dafea831d43c83b53d1aaeb49623463a08c135970eb8f28",
     "3125a473bb1ba18b91a5ec08c5b1e06a58444b14d52294c2cce4cebe0db55caa",
     "339cab20b43f7be4cff035d4a70d711bd9d894e2786a3ab134a079ad2457ea2f",
+    "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -174,6 +175,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default as shipped until 12/24, when Captain listed a plan check's findings to the person
+    /// (`testdata/task_sizing_hand_split_1223.md`).
+    fn old_with_findings_told() -> String {
+        let start = TASK_SIZING_SKILL
+            .find("If the person made the subtasks and asks what")
+            .unwrap();
+        let end = TASK_SIZING_SKILL.find("## Always").unwrap();
+        format!(
+            "{}{}{}",
+            &TASK_SIZING_SKILL[..start],
+            include_str!("testdata/task_sizing_hand_split_1223.md"),
+            &TASK_SIZING_SKILL[end..]
+        )
+    }
+
     /// The default as shipped until 12/23 evening: up to five questions at once, and a plan "in
     /// Needs you" while it was still being checked (real Claude, round 6).
     fn old_with_five_questions() -> String {
@@ -193,7 +209,7 @@ it waits for them. The
         for now in [questions, submits] {
             assert!(TASK_SIZING_SKILL.contains(now));
         }
-        TASK_SIZING_SKILL
+        old_with_findings_told()
             .replace(questions, "2. the questions whose answers change the work (scope, what is left out, which repository,
    constraints, how the result is checked): only those, at most about five;
 3. what you propose: the scope, the rough approach, simple (one task run now) or a plan first, and
@@ -294,7 +310,7 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849",
+            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
     }
@@ -308,6 +324,10 @@ it waits for them. The
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        assert_eq!(
+            sha256_hex(old_with_findings_told().as_bytes()),
+            "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849"
+        );
         assert_eq!(
             sha256_hex(old_with_five_questions().as_bytes()),
             "339cab20b43f7be4cff035d4a70d711bd9d894e2786a3ab134a079ad2457ea2f"

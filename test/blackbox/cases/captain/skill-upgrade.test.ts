@@ -18,12 +18,26 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
-/** Added 12/23 (a follow-up goes into the tree it belongs to); taken out first. */
+/** Changed 12/24 (findings go to the leader, not the person); skills.rs swaps the old block back the same way. */
+const FINDINGS_TOLD = (() => {
+  const old = readFileSync(
+    join(
+      REPO_ROOT,
+      'rust/crates/captain-daemon/src/domains/captain/testdata/task_sizing_hand_split_1223.md',
+    ),
+    'utf8',
+  );
+  const start = CURRENT.indexOf('If the person made the subtasks and asks what');
+  const end = CURRENT.indexOf('## Always', start);
+  if (start < 0 || end < 0) throw new Error('task_sizing.md lost the hand-split section');
+  return `${CURRENT.slice(0, start)}${old}${CURRENT.slice(end)}`;
+})();
+/** Added 12/23 (a follow-up goes into the tree it belongs to); taken out next. */
 const WITHOUT_TREES = (() => {
-  const start = CURRENT.indexOf('## First: does it belong to a tree you already have?');
-  const end = CURRENT.indexOf('## Talk it through first', start);
+  const start = FINDINGS_TOLD.indexOf('## First: does it belong to a tree you already have?');
+  const end = FINDINGS_TOLD.indexOf('## Talk it through first', start);
   if (start < 0 || end < 0) throw new Error('task_sizing.md lost the existing-tree section');
-  return `${CURRENT.slice(0, start)}${CURRENT.slice(end)}`;
+  return `${FINDINGS_TOLD.slice(0, start)}${FINDINGS_TOLD.slice(end)}`;
 })();
 /** Changed 12/22 (the terminal UI is gone); skills.rs swaps the old words back the same way. */
 const NAMING_TUI = (() => {

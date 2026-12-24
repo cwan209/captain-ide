@@ -121,6 +121,9 @@ impl CodeView {
 
     /// Lines or words of the open diff are selected: a new diff would drop them.
     pub(in crate::views::code) fn has_selection(&self, cx: &App) -> bool {
+        if let Some(repo) = self.repo_on_screen() {
+            return repo.read(cx).has_selection(cx);
+        }
         matches!(&self.shown, Shown::Patch { state, .. } if {
             let s = state.read(cx);
             s.selected_lines().is_some() || !s.selected_text(cx).is_empty()

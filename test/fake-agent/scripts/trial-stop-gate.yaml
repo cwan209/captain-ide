@@ -1,0 +1,14 @@
+# A trial variant's worker in a repository whose own Stop hook runs the tests, for longer than a
+# stopped agent gets to go. Captain's hook for the same Stop comes at once; the tests are red, so the
+# agent is sent on in the same turn and fixes them. Claude reports `result` only after all of it.
+- sh: |
+    set -e
+    echo work > work.txt; git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -qm work
+- emit: { hook: Stop, payload: { last_assistant_message: 'Done.', stop_hook_active: false } }
+- sleep: 9s
+- sh: |
+    set -e
+    echo fixed > fixed.txt; git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -qm fix
+- stop: 'The tests are green.'

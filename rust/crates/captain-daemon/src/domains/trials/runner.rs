@@ -34,6 +34,7 @@ pub(super) mod cancelled;
 mod numbers;
 pub(super) mod restart;
 mod stop;
+pub(super) mod turn_end;
 mod views;
 
 pub(super) use numbers::cost_of;
@@ -156,7 +157,9 @@ impl Trials {
                     self.follow_asks(run);
                     return;
                 }
-                self.work_ended(&run.id);
+                if !self.in_stop_hooks(run) {
+                    self.work_ended(&run.id);
+                }
             }
             Some(Phase::Judging {
                 verifier, verdict, ..
