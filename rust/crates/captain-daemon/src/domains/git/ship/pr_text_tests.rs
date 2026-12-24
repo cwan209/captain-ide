@@ -40,8 +40,23 @@ fn one_commit_gives_its_body_and_several_a_list() {
     assert_eq!(changes(&one).as_deref(), Some("Because of b."));
     let bare = [commit("fix: a", "")];
     assert_eq!(changes(&bare).as_deref(), Some("- fix: a"));
-    let two = [commit("fix: a", "x"), commit("test: a", "")];
+    let two = [commit("fix: a", ""), commit("test: a", "")];
     assert_eq!(changes(&two).as_deref(), Some("- fix: a\n- test: a"));
+    // A correction leaves what the first commit said.
+    let mended = [
+        commit("fix: a", "Because of b.\n\n    code"),
+        commit("test: a", ""),
+        commit("fix: c", "It was d."),
+    ];
+    assert_eq!(
+        changes(&mended).as_deref(),
+        Some("- fix: a\n\n  Because of b.\n\n      code\n\n- test: a\n- fix: c\n\n  It was d.")
+    );
+    let mut long = vec![commit("fix: a", "x"); 6];
+    long[0].body = "Because of b.".into();
+    let text = changes(&long).unwrap();
+    assert!(text.starts_with("- fix: a\n\n  Because of b.\n\n- fix: a\n- fix: a"));
+    assert!(!text.contains("  x"), "{text}");
     let many = vec![commit("fix: a", ""); 32];
     let text = changes(&many).unwrap();
     assert!(text.ends_with("- … and 2 more commits"), "{text}");
