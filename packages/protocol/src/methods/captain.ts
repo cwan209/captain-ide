@@ -69,14 +69,24 @@ export const captainMethods = defineMethods('captain', {
   say: method({
     summary:
       'Quoll only: show the person a message in the dock. The way Quoll decides to interrupt them; everything else it does stays folded.',
-    params: z.object({ text: z.string().min(1).max(20_000) }),
+    params: z.object({
+      text: z.string().min(1).max(20_000),
+      /**
+       * 1.72.0: the text is the whole list of PRs that wait for the person. It takes the place of
+       * the last one: an `event` row `pr-list <new message id> <old message id>` says which.
+       */
+      prList: z.boolean().optional(),
+    }),
     result: z.object({ message: CaptainMessageSchema }),
     mutates: true,
     perm: { captain: 'own_run' },
     cli: {
       positional: ['text'],
       fileArgs: ['text'],
-      examples: ['capi captain say "PR #12 is green and waiting for your review"'],
+      examples: [
+        'capi captain say "PR #12 is green and waiting for your review"',
+        'capi captain say --pr-list "1. #12 login\\n2. #13 bookings, after #12"',
+      ],
     },
   }),
 
