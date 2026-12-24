@@ -7,6 +7,7 @@ fn item(id: &str, parent: Option<usize>) -> Item {
         title: id.into(),
         parent,
         status: Status::Todo,
+        held: None,
         needs_inside: false,
         progress: None,
         kids: 0,

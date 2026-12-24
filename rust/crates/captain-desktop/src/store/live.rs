@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Restart, Run, Spent};
+use super::order;
 use super::picks;
 use super::silence::Silence;
 use crate::{t, tf};
@@ -361,6 +362,7 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         )?;
         data.nodes = tree.nodes;
         data.deps = tree.deps;
+        order::subtasks(&mut data.nodes, &data.deps);
     }
     if dirty.runs {
         let runs: Runs = call(conn, "run.list", &json!({"limit": RUNS_PAGE}))?;

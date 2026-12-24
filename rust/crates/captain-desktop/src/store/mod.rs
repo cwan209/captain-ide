@@ -4,6 +4,7 @@
 pub mod live;
 pub mod model;
 pub mod notice;
+pub mod order;
 pub mod picks;
 mod shell_env;
 pub mod silence;

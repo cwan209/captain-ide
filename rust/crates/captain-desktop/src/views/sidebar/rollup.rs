@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::store::model::{Data, Node};
-use crate::views::status::Status;
+use crate::views::status::{Status, goes_on_below};
 
 /// The parents that have something to say about what is below them. Made once per redraw in one
 /// pass over the tasks, for all rows.
@@ -43,8 +43,15 @@ impl<'a> Rollup<'a> {
         match Status::of(d, n) {
             own @ (Status::Option | Status::Cancelled | Status::Archived) => own,
             _ if self.needs_you.contains(n.id.as_str()) => Status::NeedsYou,
-            // The daemon keeps a parent "todo" between two subtasks; to the person it is under way.
-            Status::Todo if self.begun.contains(n.id.as_str()) => Status::Running,
+            // The daemon keeps a parent "todo" between two subtasks; to the person it is under way,
+            // unless what is left waits for someone: its mark turned with nobody at work (12/24).
+            Status::Todo | Status::Idle if self.begun.contains(n.id.as_str()) => {
+                if goes_on_below(d, n) {
+                    Status::Running
+                } else {
+                    Status::Idle
+                }
+            }
             own => own,
         }
     }
@@ -93,6 +100,9 @@ mod tests {
         };
         assert_eq!(state(&d, "g"), Some(Status::Todo));
         d.nodes[2].display_state = "done".into();
+        // Nobody starts the other one by itself.
+        assert_eq!(state(&d, "g"), Some(Status::Idle));
+        d.nodes[3].display_state = "ready".into();
         assert_eq!(state(&d, "g"), Some(Status::Running));
         assert_eq!(state(&d, "b"), Some(Status::Todo));
         d.loose_asks.push(Ask {

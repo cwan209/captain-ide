@@ -32,7 +32,7 @@ pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -
             }
             _ => label.to_owned(),
         },
-        Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
+        Status::Blocked => held_by(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
         Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
         Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
@@ -72,7 +72,11 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
         Kind::Question => daemon_text::said(ask)
             .map(|s| s.label)
             .filter(|l| *l != Kind::Question.label())
-            .unwrap_or_else(question),
+            .unwrap_or_else(|| match ask.kind.as_str() {
+                // Nobody asks there: a conflict, a check that could not start.
+                "stuck" => t!("看卡片", "see the card"),
+                _ => question(),
+            }),
         Kind::TerminalQuestion => question(),
         Kind::VerifyFail | Kind::Void => t!("验收没过", "check failed"),
         Kind::Blocked => t!("没做完", "not finished"),
@@ -82,6 +86,24 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
 
 fn question() -> &'static str {
     t!("回答问题", "question")
+}
+
+/// What `n` waits for itself, or else what holds the closest task above it that is held.
+#[must_use]
+pub fn held_by(d: &Data, n: &Node) -> Option<String> {
+    let mut at = Some(n);
+    // A loop in bad data must end.
+    for _ in 0..64 {
+        let n = at?;
+        if let Some(words) = waits_for(d, n) {
+            return Some(words);
+        }
+        at = n.parent_id.as_deref().and_then(|p| d.node(p));
+        if at.is_some_and(|above| above.intent == "blocked") {
+            return Some(t!("上级任务已暂停", "The task above is paused").to_owned());
+        }
+    }
+    None
 }
 
 fn waits_for(d: &Data, n: &Node) -> Option<String> {
