@@ -314,3 +314,71 @@ async fn a_plan_with_gaps_is_refused_twice_at_most() {
     settle().await;
     assert!(submit(&h, &l, &root).await.is_err());
 }
+
+/// Luke 12/24: seven tasks in one row, planned twice.
+#[tokio::test]
+async fn a_plan_with_five_side_by_side_or_a_long_row_goes_back_to_its_leader() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    let mut tasks = Vec::new();
+    for title in ["one", "two", "three", "four", "five"] {
+        tasks.push(draft(&h, Some(&l), title, &root).await);
+    }
+    for w in tasks.windows(2) {
+        let p = json!({"blockerId": w[0], "blockedId": w[1]});
+        as_leader(&h, &l, "task.addDep", p).await;
+    }
+    let parts = json!({"goal": "Fast reads", "opening": {
+        "problem": "Slow.",
+        "today": {"text": "Each read asks the disk."},
+        "after": {"text": "Most ask the memory.", "drawing": "flowchart LR\n  a --> b"},
+        "approach": "The engine first.",
+    }});
+    let p = json!({"id": root, "parts": parts, "expectVersion": 0});
+    as_leader(&h, &l, "plan.setParts", p).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(
+        e.message
+            .contains("1. \"KV cache\" has 5 subtasks side by side"),
+        "{}",
+        e.message
+    );
+    assert!(
+        e.message.contains("2. Under \"KV cache\", 5 subtasks wait"),
+        "{}",
+        e.message
+    );
+
+    let part = draft(&h, Some(&l), "Reads are fast", &root).await;
+    for t in &tasks[1..] {
+        let v = h.ok("task.get", json!({"id": t})).await["task"]["version"].clone();
+        let p = json!({"id": t, "newParentId": part, "expectVersion": v});
+        as_leader(&h, &l, "task.move", p).await;
+    }
+    // Four of them still wait one for the other, which was said once and may be right.
+    let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
+    assert!(
+        !review["body"].as_str().unwrap().contains("side by side"),
+        "{review}"
+    );
+}
+
+#[tokio::test]
+async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    for title in ["one", "two", "three", "four", "five"] {
+        draft(&h, Some(&l), title, &root).await;
+    }
+    let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
+    as_leader(&h, &l, "plan.setProse", prose).await;
+    for _ in 0..2 {
+        let e = submit(&h, &l, &root).await.unwrap_err();
+        assert!(e.message.contains("side by side"), "{}", e.message);
+    }
+    let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
+    let body = review["body"].as_str().unwrap();
+    assert!(body.contains("more than four tasks side by side"), "{body}");
+}
