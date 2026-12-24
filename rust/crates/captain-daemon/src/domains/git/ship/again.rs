@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use super::ShipTrees;
 use super::gh_read;
-use crate::domains::git::cmd::{GhOptions, GitOptions, git, git_ok};
+use crate::domains::git::cmd::{GhOptions, GitOptions, NOT_THEIRS, git, git_ok};
 use crate::domains::git::worktrees::{Restacked, Worktrees};
 
 /// One PR as `gh pr list --json` describes it.
@@ -241,7 +241,12 @@ impl ShipTrees {
         {
             let head = format!("refs/pull/{}/head", pr.number);
             let remote = self.worktrees.remote_name(repo_p).await;
-            let _ = Box::pin(git(repo_p, &["fetch", "--quiet", &remote, &head], &opts)).await;
+            let _ = Box::pin(git(
+                repo_p,
+                &["fetch", "--quiet", NOT_THEIRS, &remote, &head],
+                &opts,
+            ))
+            .await;
         }
     }
 }

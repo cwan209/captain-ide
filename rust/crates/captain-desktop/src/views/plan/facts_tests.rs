@@ -78,3 +78,22 @@ fn words_alone_are_said_to_be_only_words() {
         ["只改了计划正文的文字，任务没变"]
     );
 }
+
+#[test]
+fn a_decision_that_is_gone_is_named() {
+    let all = || {
+        vec![
+            decision("存哪里？", "SQLite"),
+            decision("要缓存吗？", "不要"),
+            decision("重试几次？", "不要"),
+        ]
+    };
+    let was = plan("x", all());
+    let left = |n: usize| plan("y", all().into_iter().take(n).collect());
+    assert_eq!(said(&was, &left(2)), ["决定：去掉了「重试几次？」"]);
+    assert_eq!(said(&was, &left(1)), ["决定：去掉了 2 个"]);
+
+    let mut asked = all();
+    asked[2].question = Some("失败了重试几次？".into());
+    assert_eq!(said(&was, &plan("y", asked)), ["决定：新加了 1 个"]);
+}

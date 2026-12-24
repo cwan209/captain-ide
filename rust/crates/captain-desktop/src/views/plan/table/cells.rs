@@ -95,7 +95,11 @@ impl TaskTable {
                             .children(self.mark(r, cx)),
                     )
                     .child(Self::wait_handle(r, cx))
-                    .child(self.fold(r, cx))
+                    .child(if self.alone(&r.id) {
+                        div().w(px(FOLD_W)).flex_none().into_any_element()
+                    } else {
+                        self.fold(r, cx).into_any_element()
+                    })
                     .child(Self::talk(r, cx)),
             )
             .children(self.shows_lines(&r.id).then(|| {
@@ -144,7 +148,7 @@ impl TaskTable {
         let (tid, title) = (r.id.clone(), r.title.clone());
         h_flex()
             .gap_2()
-            .items_baseline()
+            .items_center()
             // One of several ways to split the work: the person picks one.
             .children(r.option.then_some("◇"))
             .child(
@@ -164,6 +168,8 @@ impl TaskTable {
                     })),
             )
             .children(self.group_fold(r, cx))
+            // It was under all the rest of an opened task, where nobody looked for it.
+            .children(self.down_button(r, cx))
             .into_any_element()
     }
 
@@ -344,15 +350,7 @@ impl TaskTable {
             }))
             .child(head(t!("怎样算做完", "Done when")))
             .child(self.lines(r, cx))
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .pt_1()
-                    .gap_3()
-                    .justify_between()
-                    .child(Self::settings(r, cx))
-                    .children(self.down_button(r, cx)),
-            )
+            .child(div().pt_1().child(Self::settings(r, cx)))
     }
 
     fn lines(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -446,7 +444,7 @@ impl TaskTable {
         };
         let tid = r.id.clone();
         can_break_down(&self.data, n).then(|| {
-            parts::secondary(id("down", &r.id), label, cx)
+            parts::quiet(id("down", &r.id), label)
                 .xsmall()
                 .disabled(asked)
                 .flex_none()

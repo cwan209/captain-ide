@@ -98,8 +98,7 @@ pub struct PlanPage {
     pub(super) talk: Vec<Card>,
     /// The section of the plan that the person reads (`toc.rs`).
     pub(super) chosen: super::sections::Section,
-    /// The task that the page goes with once it is a part: the person just gave it a subtask, or it
-    /// was the part that showed.
+    /// The task that the person just gave a subtask: the page goes with it (`toc.rs`).
     pub(super) split: Option<String>,
     /// The contents have room for every task's name.
     pub(super) wide_contents: bool,
