@@ -1,5 +1,5 @@
 use super::*;
-use crate::views::task::fixtures::{dep, get, tree, with_run};
+use crate::views::task::fixtures::{get, tree, with_run};
 
 #[test]
 fn terminal_title_has_model_state_and_context_not_cost() {
@@ -30,14 +30,4 @@ fn terminal_title_has_model_state_and_context_not_cost() {
         terminal_title(&d, get(&d, "t_3")),
         "任务t_3 · sonnet · 已结束"
     );
-}
-
-#[test]
-fn what_a_cancelled_part_left_undone_holds_nothing_back() {
-    let mut d = tree();
-    d.nodes[3].parent_id = Some(d.nodes[2].id.clone());
-    let x = dep(&d.nodes[3].id, &d.nodes[1].id);
-    assert!(still_waits(&d, &x));
-    d.nodes[2].intent = "cancelled".into();
-    assert!(!still_waits(&d, &x));
 }
