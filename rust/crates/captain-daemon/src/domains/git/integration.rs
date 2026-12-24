@@ -315,6 +315,7 @@ impl Integration {
         }
         self.close(open, "the conflict changed")?;
         let cp = CreateAskParams {
+            goes_on_with: None,
             options: Vec::new(),
             reason: Some(AskReason::MergeConflict),
             kind: Some(AskKind::Stuck),

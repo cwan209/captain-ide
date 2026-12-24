@@ -10,7 +10,7 @@ use captain_adapters::Origin;
 use captain_core::{Ask, AskKind, AskState};
 use captain_protocol::ErrorCode;
 
-use super::Asks;
+use super::{Asks, goes_on};
 use crate::domains::heard::agents_are_back;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::run_control::short_id;
@@ -45,7 +45,8 @@ impl Asks {
         // The person's answer reaches the agent as the person's own words (#132); a leader's
         // or Captain's stays relayed, so it can't grant what only the person can.
         let (run, text, origin) = if by == "user" {
-            let text = format!("Answer to your question {id}:\n{answer}");
+            let went = goes_on::note(ask);
+            let text = format!("Answer to your question {id}:{went}\n{answer}");
             if ask.kind == AskKind::Stuck {
                 // Answering "Claude is not trusted here" means "go again" (#342).
                 if rc.start_again_after_trust(asker).await {
@@ -58,7 +59,10 @@ impl Asks {
             }
         } else {
             let Some(up) = up else { return };
-            let text = format!("[Quoll] Answer to your question {id} from {by}:\n{answer}");
+            let text = format!(
+                "[Quoll] Answer to your question {id} from {by}:{}\n{answer}",
+                goes_on::note(ask)
+            );
             (up, text, Origin::Agent)
         };
         if let Err(e) = rc.send_to_run(&run, &text, origin).await {

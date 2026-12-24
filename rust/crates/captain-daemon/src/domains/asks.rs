@@ -34,6 +34,7 @@ pub(crate) fn with_fix(e: &CaptainError) -> String {
     format!("{}.{hint}", e.body.message.trim_end_matches('.'))
 }
 
+pub(crate) mod goes_on;
 mod route;
 mod untold;
 
@@ -54,6 +55,7 @@ pub struct CreateParams {
     pub route_to: Option<String>,
     #[serde(default)]
     pub options: Vec<String>,
+    pub goes_on_with: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,6 +175,7 @@ impl Asks {
             kind: None,
             route_to: Some(route_to),
             options: p.options,
+            goes_on_with: p.goes_on_with,
             request_id: None,
         };
         Ok(self
@@ -235,6 +238,8 @@ impl Asks {
             && ask.kind != AskKind::PlanReview
             && ask.author != "captain"
             && !accepted
+            // It did that already: hearing it would only start one more turn.
+            && !goes_on::as_it_went(&ask)
         {
             self.untold.set(&ask.id, call.caller.actor.clone());
             self.tell_asker(ask.clone(), call.caller.actor.clone());
@@ -549,6 +554,7 @@ mod tests {
             .create(
                 &call(&rt, caller),
                 CreateParams {
+                    goes_on_with: None,
                     options: Vec::new(),
                     body: "which API?".into(),
                     task_id: None,
@@ -635,6 +641,7 @@ mod tests {
         let root = create(&st, json!({"title": "root"}));
         let leader = live_run(&st, Some(&root.id), RunRole::Leader);
         let p = CreateAskParams {
+            goes_on_with: None,
             reason: None,
             options: Vec::new(),
             body: "verify failed".into(),

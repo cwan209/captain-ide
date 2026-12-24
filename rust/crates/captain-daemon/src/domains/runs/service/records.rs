@@ -204,6 +204,7 @@ impl Runs {
         request_id: Option<String>,
     ) {
         self.file_ask(&CreateAskParams {
+            goes_on_with: None,
             reason: None,
             options: Vec::new(),
             body,
@@ -226,6 +227,7 @@ impl Runs {
         options: Vec<String>,
     ) {
         self.file_ask(&CreateAskParams {
+            goes_on_with: None,
             reason: Some(reason),
             options,
             body,

@@ -101,6 +101,7 @@ impl Tasks {
         }
         tracing::warn!(orphans = ?all, "orphans found");
         let p = CreateAskParams {
+            goes_on_with: None,
             reason: Some(AskReason::OrphanFiles),
             options: Vec::new(),
             body,

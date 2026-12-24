@@ -133,6 +133,7 @@ async fn a_push_that_failed_is_listed_while_its_card_is_open() {
     let task = create(&h.store, json!({"title": "Docs"}));
     let card = |how: &str, text: &str| {
         let p = captain_core::CreateAskParams {
+            goes_on_with: None,
             reason: None,
             options: Vec::new(),
             body: format!("Task {} \"Docs\"{how}{text}", task.id),
@@ -223,6 +224,7 @@ async fn a_finished_tasks_pr_that_went_back_to_its_agent() {
     assert_eq!(doing().await["about"], "review");
     // It changed nothing: the card is the person's.
     let card = captain_core::CreateAskParams {
+        goes_on_with: None,
         reason: Some(captain_protocol::AskReason::PrNeedsYou),
         options: Vec::new(),
         body: format!(

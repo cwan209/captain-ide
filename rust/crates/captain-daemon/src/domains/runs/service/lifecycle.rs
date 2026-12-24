@@ -22,7 +22,8 @@ use super::{
 impl Runs {
     // ---- exit --------------------------------------------------------------------------------
 
-    /// The asks nobody waits for once `run_id` has ended; `replaced`: another run goes on for it.
+    /// The asks nobody waits for once `run_id` has ended; `replaced`: another run goes on for it. A
+    /// question it did not wait for outlives it: `asks/goes_on.rs` finds who hears the answer.
     fn moot_asks(&self, run_id: &str, replaced: bool) -> Result<Vec<Ask>, CaptainError> {
         self.store.query(|c| {
             let mut v = c.ask_open_stuck_of_run(run_id)?;
@@ -31,7 +32,8 @@ impl Runs {
                 let own = format!("run:{id}");
                 v.extend(c.ask_open_of_run(&id)?.into_iter().filter(|a| {
                     let unread = id == run_id && a.is_card(AskReason::NotDelivered, NOT_DELIVERED);
-                    a.kind == AskKind::Question && (unread || (a.author == own && !replaced))
+                    let waits = a.author == own && a.goes_on_with.is_none();
+                    a.kind == AskKind::Question && (unread || (waits && !replaced))
                 }));
             }
             Ok(v)

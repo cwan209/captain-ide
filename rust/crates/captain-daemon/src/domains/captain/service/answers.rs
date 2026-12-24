@@ -11,6 +11,7 @@ use captain_core::{Ask, AskKind, AskState, Origin};
 use serde_json::Value;
 
 use super::Captain;
+use crate::domains::asks::goes_on;
 use crate::domains::captain::chat::Pending;
 use crate::events::Committed;
 use crate::run_control::short_id;
@@ -58,6 +59,13 @@ impl Captain {
         if ask.author != "captain" {
             if by == "user" {
                 self.on_trust_answered(&ask).await;
+                if self
+                    .store
+                    .query(|c| goes_on::too_late(c, &ask))
+                    .unwrap_or(false)
+                {
+                    return self.hear(goes_on_card(&ask)).await;
+                }
                 if heard_by_nobody(&ask) && !self.is_trust_card(&ask) {
                     return self.hear(about_card(&ask)).await;
                 }
@@ -117,6 +125,17 @@ fn heard_by_nobody(ask: &Ask) -> bool {
         && ask.run_id.is_none()
         && !answer.is_empty()
         && !ask.options.iter().any(|o| o == answer)
+}
+
+/// An answer that changes work whose agent is gone. The chat agent puts it right (its role prompt
+/// says how); the quote says what was done instead.
+fn goes_on_card(ask: &Ask) -> Pending {
+    let went = ask.goes_on_with.as_deref().unwrap_or_default();
+    let body = format!("went on with “{went}”: {}", in_one_line(&ask.body));
+    about_card(&Ask {
+        body,
+        ..ask.clone()
+    })
 }
 
 /// The same first line as an answer to Captain's own question, which the chat shows as the
@@ -186,6 +205,7 @@ mod tests {
     fn only_typed_words_on_a_card_without_an_agent_go_to_captain() {
         let card = |kind, run: Option<&str>, answer: &str| Ask {
             reason: None,
+            goes_on_with: None,
             kind,
             run_id: run.map(str::to_owned),
             answer: Some(answer.to_owned()),

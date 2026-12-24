@@ -40,10 +40,12 @@ pub(crate) const COLUMNS: &[&str] = &[
     "close_reason",
     "options",
     "reason",
+    "goes_on_with",
 ];
 
 const SELECT: &str = "SELECT id, task_id, run_id, kind, route_to, author, body, answer, decision_wiki_id, \
-    state, created_at, answered_at, request_id, closed_by, close_reason, options, reason FROM asks";
+    state, created_at, answered_at, request_id, closed_by, close_reason, options, reason, \
+    goes_on_with FROM asks";
 
 /// Rows carry `request_id`, which is not on the wire: it is dropped when parsing.
 fn select_asks(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<Vec<Ask>> {
@@ -87,6 +89,9 @@ pub struct CreateAskParams {
     /// Answers to offer as buttons (1.29.0); the protocol caps them at four.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// One of `options`, when the asker goes on with it meanwhile (1.71.0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on_with: Option<String>,
     /// Why the daemon raises it (1.50.0); not in the protocol's params, so agents cannot set it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<AskReason>,
@@ -327,8 +332,15 @@ impl Core {
                 closed_by: None,
                 close_reason: None,
                 options: p.options.iter().map(|o| o.trim().to_owned()).collect(),
+                goes_on_with: p.goes_on_with.as_ref().map(|o| o.trim().to_owned()),
                 reason: p.reason.map(|r| r.as_str().to_owned()),
             };
+            if let Some(o) = &ask.goes_on_with
+                && !ask.options.contains(o)
+            {
+                return Err(validation(format!("\"{o}\" is not one of the options"))
+                    .hint("repeat the option you go on with, word for word"));
+            }
             if let Some(ask) = again::said_already(tx, &ask, p.request_id.as_deref())? {
                 return Ok(AskResult { ask });
             }

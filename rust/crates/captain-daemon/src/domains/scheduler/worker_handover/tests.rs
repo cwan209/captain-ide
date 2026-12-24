@@ -193,6 +193,7 @@ async fn the_card_after_a_denied_permission_says_so() {
     let t = task(&h, "free disk space", None).await;
     let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
     let p = CreateAskParams {
+        goes_on_with: None,
         reason: None,
         options: Vec::new(),
         body: "Bash: rm -r cache".into(),

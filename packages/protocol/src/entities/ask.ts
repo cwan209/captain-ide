@@ -34,6 +34,11 @@ export const AskSchema = z.object({
    */
   options: z.array(z.string()).optional(),
   /**
+   * 1.71.0: the one of `options` the asker works on with meanwhile, so nothing waits for the answer.
+   * Such a question stays open after its task is done; another answer than this one is work again.
+   */
+  goesOnWith: z.string().optional(),
+  /**
    * 1.50.0: why the daemon raised this card, as a fixed code (`merge_conflict`), so that programs
    * tell cards apart without reading `body`, whose words may change. Absent on asks from agents and
    * on cards nobody gave a code yet. New codes may come: treat an unknown one as absent.

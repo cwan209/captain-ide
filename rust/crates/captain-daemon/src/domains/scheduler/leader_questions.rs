@@ -226,6 +226,7 @@ impl LeaderQuestions {
             return Ok(());
         }
         let p = CreateAskParams {
+            goes_on_with: None,
             reason: None,
             options: Vec::new(),
             body: format!(

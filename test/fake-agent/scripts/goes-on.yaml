@@ -1,0 +1,9 @@
+# A worker that asks beside its work: it goes on with its own recommendation and hands over.
+- sh: capi ask create "Keep the 550 lines in one PR?" --options "One PR" --options "Two PRs" --goes-on-with "One PR" --json
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Done: one PR, handed to verification.'

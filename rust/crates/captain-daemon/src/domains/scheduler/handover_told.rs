@@ -49,9 +49,11 @@ pub fn carry(from: &Path, to: &Path) {
     }
 }
 
-/// Whether an ask of `run`'s own is still open on its task ([`open_questions`]).
+/// Whether `run` waits for an answer to an ask of its own on its task ([`open_questions`]). One that it
+/// goes on without is no reason to stand still.
 pub fn has_open_question(c: &Core, run: &Run, task_id: &str) -> Result<bool, CaptainError> {
-    Ok(!open_questions(c, run, task_id)?.is_empty())
+    let open = open_questions(c, run, task_id)?;
+    Ok(open.iter().any(|a| a.goes_on_with.is_none()))
 }
 
 /// The asks of `run`'s own still open on its task, also those from before a restart: the run that

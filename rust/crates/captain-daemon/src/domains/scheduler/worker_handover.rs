@@ -439,6 +439,7 @@ impl WorkerHandover {
             return Ok(());
         }
         let p = CreateAskParams {
+            goes_on_with: None,
             reason: Some(reason),
             options: Vec::new(),
             body,

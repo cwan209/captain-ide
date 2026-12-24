@@ -315,6 +315,8 @@ fn replay(file: &Path) -> Vec<String> {
                             r.remove("options");
                             // 1.50: neither do reasons.
                             r.remove("reason");
+                            // 1.71: nor what is gone on with.
+                            r.remove("goes_on_with");
                         }
                         if k == "comment_threads" {
                             r.remove("code");

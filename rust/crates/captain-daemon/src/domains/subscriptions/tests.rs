@@ -471,6 +471,7 @@ async fn a_card_of_shipping_goes_when_its_trouble_is_settled() {
     let h = H::new().await;
     let card = |trouble: &str| {
         let p = captain_core::CreateAskParams {
+            goes_on_with: None,
             reason: Some(captain_protocol::AskReason::PrNeedsYou),
             options: Vec::new(),
             body: format!(
