@@ -1,6 +1,8 @@
 //! What a verifier is told.
 
-use super::{Verify, findings, person, told};
+use std::path::Path;
+
+use super::{Verify, findings, person, proven, told};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
 use crate::domains::verify::uncommitted::sections;
@@ -88,11 +90,23 @@ impl Verify {
             return Ok(brief);
         };
         let found = sections(&self.worktrees, &task.id, path, &own.base).await;
-        Ok(if found.is_empty() {
-            brief
-        } else {
-            format!("{brief}\n\n{found}")
-        })
+        let seen = match commands {
+            Some(_) => {
+                let seen = self.proven.on(&task.id, Path::new(path)).await;
+                if !seen.is_empty() {
+                    // The person and Captain ask what stands behind a worker's word, too.
+                    self.note(&task.id, &proven::noted(&seen))?;
+                }
+                proven::section(&seen)
+            }
+            // The task changed no file, so it needs no checks of the repository's.
+            None => String::new(),
+        };
+        Ok([brief, found, seen]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 
     /// `commands`: the person's checks that passed, or `None` where the task changed no file they

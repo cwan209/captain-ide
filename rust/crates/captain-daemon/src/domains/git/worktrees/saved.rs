@@ -38,6 +38,16 @@ pub(super) enum Snapshot {
     Unsaveable,
 }
 
+/// What a worktree held at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilesNow {
+    /// The same for the same files: committing them leaves it as it is.
+    pub id: String,
+    pub commit: String,
+    /// Nothing uncommitted.
+    pub clean: bool,
+}
+
 impl Worktrees {
     /// Keep the uncommitted work of every dirty worktree; refused, naming them, when some of it
     /// cannot be kept. With `dry_run` only the check is done.
@@ -142,6 +152,22 @@ impl Worktrees {
                 .collect(),
             unpushed: false,
         }))
+    }
+
+    /// The files in `dir`, committed or not. `None` where git cannot say.
+    pub async fn files_now(&self, dir: &Path) -> Option<FilesNow> {
+        let Ok(Snapshot::Commit(sha)) = self.snapshot(dir, "files").await else {
+            return None;
+        };
+        let args = ["rev-parse", &format!("{sha}^{{tree}}"), &format!("{sha}^")];
+        let out = self.g(dir, &args).await.ok()?;
+        let (id, commit) = out.split_once('\n')?;
+        let changed = self.g(dir, &["diff-tree", "--name-only", commit, id]).await;
+        Some(FilesNow {
+            id: id.to_owned(),
+            commit: commit.trim().to_owned(),
+            clean: changed.ok()?.trim().is_empty(),
+        })
     }
 
     /// Commits the worktree's uncommitted files without touching its index, HEAD or files.
