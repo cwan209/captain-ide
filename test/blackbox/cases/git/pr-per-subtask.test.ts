@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -62,15 +62,15 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const creates = (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
     const by = new Map(creates.map((x) => [flag(x, '--head'), x]));
     expect(creates).toHaveLength(3);
-    expect(flag(by.get(`captain/${a.id}`) ?? [], '--base')).toBe('main');
-    expect(flag(by.get(`captain/${b.id}`) ?? [], '--base')).toBe('main');
-    const stacked = by.get(`captain/${c.id}`) ?? [];
-    expect(flag(stacked, '--base')).toBe(`captain/${a.id}`);
+    expect(flag(by.get(branchOf(a)) ?? [], '--base')).toBe('main');
+    expect(flag(by.get(branchOf(b)) ?? [], '--base')).toBe('main');
+    const stacked = by.get(branchOf(c)) ?? [];
+    expect(flag(stacked, '--base')).toBe(branchOf(a));
     expect(flag(stacked, '--body')).toMatch(/^> Stacked on https:\/\/github\.com\/.+\/pull\/\d/);
 
     // Each branch holds its own work only; the stacked one also has what it waits for.
     const files = (t: Task) =>
-      execFileSync('git', ['-C', w.remote, 'ls-tree', '--name-only', `captain/${t.id}`], {
+      execFileSync('git', ['-C', w.remote, 'ls-tree', '--name-only', branchOf(t)], {
         encoding: 'utf8',
       })
         .split('\n')
@@ -104,7 +104,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     };
     const left = await cancelling(a);
     expect(left?.taskId).toBe(c.id);
-    expect(left?.undo).toContain(`push origin captain/${c.id}`);
+    expect(left?.undo).toContain(`push origin ${branchOf(c)}`);
     expect(await cancelling(b)).toBeUndefined();
 
     // A's PR is squashed into main: C's PR gets main merged in and goes against it.
@@ -117,17 +117,17 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       );
     execFileSync('git', ['clone', '-q', w.remote, hub]);
     git('checkout', '-q', 'main');
-    git('merge', '-q', '--squash', `origin/captain/${a.id}`);
+    git('merge', '-q', '--squash', `origin/${branchOf(a)}`);
     git('commit', '-q', '-m', 'A (#1)');
     git('push', '-q', 'origin', 'main');
     const pr = (t: Task, number: number, state: 'OPEN' | 'MERGED') => ({
       repo: 'acme/app',
       number,
-      headRef: `captain/${t.id}`,
+      headRef: branchOf(t),
       state,
     });
     const numbers = new Map(creates.map((x, i) => [flag(x, '--head'), i + 1]));
-    const n = (t: Task) => numbers.get(`captain/${t.id}`) ?? 0;
+    const n = (t: Task) => numbers.get(branchOf(t)) ?? 0;
     await w.capJson`source add gh-mine --kind github-pr`;
     w.github?.set([]);
     await w.capJson`source poll gh-mine`;
@@ -149,7 +149,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(edits[0]?.[3]).toBe(`repos/acme/app/pulls/${n(c)}`);
     expect(flag(edits[0] ?? [], '-f')).toBe('base=main');
     git('fetch', '-q');
-    expect(git('diff', '--name-only', 'origin/main', `origin/captain/${c.id}`).trim()).toBe(
+    expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(c)}`).trim()).toBe(
       `${c.id}.txt`,
     );
   });
@@ -193,11 +193,9 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     };
     await both(b);
     await until('the upper one to be merged', () => {
-      const files = execFileSync(
-        'git',
-        ['-C', w.repo, 'ls-tree', '--name-only', `captain/${root.id}`],
-        { encoding: 'utf8' },
-      );
+      const files = execFileSync('git', ['-C', w.repo, 'ls-tree', '--name-only', branchOf(root)], {
+        encoding: 'utf8',
+      });
       return Promise.resolve(files.includes('same.txt'));
     });
     await both(a);
@@ -245,7 +243,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     // Main has another file of the same name as B's.
     execFileSync('git', ['clone', '-q', w.remote, hub]);
     as(hub, 'checkout', '-q', 'main');
-    as(hub, 'merge', '-q', '--squash', `origin/captain/${a.id}`);
+    as(hub, 'merge', '-q', '--squash', `origin/${branchOf(a)}`);
     writeFileSync(join(hub, `${b.id}.txt`), 'from main\n');
     as(hub, 'add', '-A');
     as(hub, 'commit', '-q', '-m', 'A (#1)');
@@ -253,11 +251,11 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const pr = (t: Task, number: number, baseRef: string, state: 'OPEN' | 'MERGED') => ({
       repo: 'acme/app',
       number,
-      headRef: `captain/${t.id}`,
+      headRef: branchOf(t),
       baseRef,
       state,
     });
-    w.github?.set([pr(a, 1, 'main', 'MERGED'), pr(b, 2, `captain/${a.id}`, 'OPEN')]);
+    w.github?.set([pr(a, 1, 'main', 'MERGED'), pr(b, 2, branchOf(a), 'OPEN')]);
     await w.capJson`source poll gh-mine`;
     // The stand-in agent looks at its files and does nothing; the merge is made here.
     await until('the agent to have the conflict', async () => {
@@ -312,14 +310,14 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const hub = join(w.home, '..', 'hub');
     execFileSync('git', ['clone', '-q', w.remote, hub]);
     as(hub, 'checkout', '-q', 'main');
-    as(hub, 'merge', '-q', '--squash', `origin/captain/${a.id}`);
+    as(hub, 'merge', '-q', '--squash', `origin/${branchOf(a)}`);
     as(hub, 'commit', '-q', '-m', 'A (#1)');
     as(hub, 'push', '-q', 'origin', 'main');
     w.github?.set([
       {
         repo: 'acme/app',
         number: 1,
-        headRef: `captain/${a.id}`,
+        headRef: branchOf(a),
         baseRef: 'main',
         state: 'MERGED',
       },
@@ -380,19 +378,19 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
         { encoding: 'utf8' },
       ).trim();
     const squash = (t: Task, into: string) => {
-      const headSha = git('rev-parse', `origin/captain/${t.id}`);
+      const headSha = git('rev-parse', `origin/${branchOf(t)}`);
       git('checkout', '-q', into);
-      git('merge', '-q', '--squash', `origin/captain/${t.id}`);
+      git('merge', '-q', '--squash', `origin/${branchOf(t)}`);
       git('commit', '-q', '-m', t.title);
       git('push', '-q', 'origin', into);
       return {
-        headRef: `captain/${t.id}`,
+        headRef: branchOf(t),
         baseRef: into,
         headSha,
         mergeSha: git('rev-parse', 'HEAD'),
       };
     };
-    const merged = [squash(a, 'main'), squash(b, `captain/${a.id}`)];
+    const merged = [squash(a, 'main'), squash(b, branchOf(a))];
     w.github?.set(
       merged.map((m, i) => ({ repo: 'acme/app', number: i + 1, state: 'MERGED' as const, ...m })),
     );
@@ -401,11 +399,11 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
     await until('another PR', () => Promise.resolve(creates().length === 3));
     const again = creates()[2] ?? [];
-    expect(flag(again, '--head')).toBe(`captain/${b.id}`);
+    expect(flag(again, '--head')).toBe(branchOf(b));
     expect(flag(again, '--base')).toBe('main');
     expect(flag(again, '--title')).toBe(`work on ${b.id}`);
     git('fetch', '-q');
-    expect(git('diff', '--name-only', 'origin/main', `origin/captain/${b.id}`)).toBe(`${b.id}.txt`);
+    expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(b)}`)).toBe(`${b.id}.txt`);
     expect((await notes(w, b.id)).some((n) => n.includes('is not on main'))).toBe(true);
   });
 });

@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchIn, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 
 afterEach(closeAllWorlds);
@@ -51,7 +51,7 @@ const auto = { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' };
 /** One worker did it, it passed its check, and it is on main; no agent is left. */
 async function landed(w: World, id: string): Promise<void> {
   await until('the task to be done', async () => (await get(w, id)).intent === 'done');
-  const branch = `captain/${id}`;
+  const branch = branchIn(w.repo, id);
   await until('it to land on main', () => Promise.resolve(sha(w, 'main') === sha(w, branch)));
   expect(
     execFileSync('git', ['ls-tree', '--name-only', 'main'], { cwd: w.repo, encoding: 'utf8' }),

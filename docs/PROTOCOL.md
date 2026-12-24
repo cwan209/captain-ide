@@ -10,8 +10,10 @@
 1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
+1.56.0（12/24）：加 `lesson.list`、`lesson.keep`、`lesson.drop`（做完的任务里得出的经验，只有人能留下或丢掉，留下的才给同仓库后来的任务），实体 `lesson` 和它的三个事件；`task.delete` 加可选 `dropLessons`，结果加可选 `lessons`（留下的经验有几条）。
 1.54.0（12/24）：`plan.setParts` 的 `parts` 加可选 `background`（现在怎样、为什么要改）；decision 加可选 `question`（要决定什么）、`background`（没看过别的内容的人要知道什么才能选）、`details` 和 `alternatives`（最多 3 个别的选项）。每个选项回答同样的几件事：`does`、`pros`、`cons`、`effort`、`changes`，页面才能并排比较。`alternatives` 和旧的 `alternative` 二选一。
 1.53.0（12/23）：`browser.click` 加可选 `dialog`（`accept`：这一次点击弹出的确认框答「确定」，不写就是「取消」），结果加可选 `dialog`（弹了什么、怎么答的）。加 `browser.upload`（给网页选文件）。agent 只能在本机网页上用这两样，只能传自己任务文件夹里的文件。权限同 `browser.click`。
+1.57.0（12/24）：加 `task.mergePr`（合并任务的 PR，用 GitHub 上那个仓库默认的合并方式，可带 `headSha`：人看到的提交，变了就不合并）和 `task.readyPr`（把草稿 PR 标成 ready for review）。只有人能调用，agent 不行；`task.mergePr` 不能撤销，要 `confirmed`。
 1.50.0（12/23）：ask 加可选 `reason`（daemon 出这张卡的原因，固定代码，例如 `merge_conflict`；程序认卡片看它，不再匹配正文的英文）。没有代码的旧卡和 agent 自己提的问题没有这个字段；不认识的代码当作没有。
 1.49.0（12/23）：加 `task.prs`（一个任务和它下面所有任务的 PR：标题、状态，以及 Captain 正在为它做什么；没推上去的也在里面，§12）。
 1.48.0（12/23）：加 `task.result`（任务的 agent 收尾时写的话，加每个直接子任务的一小段，给桌面版「结果」页用）。
