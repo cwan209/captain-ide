@@ -24,7 +24,7 @@ use crate::app::strip;
 use crate::store::Changed;
 use crate::store::model::Node;
 use crate::ui::tone::Tone;
-use crate::ui::{motion, parts};
+use crate::ui::{motion, parts, scroll};
 use crate::views::call::failed;
 use crate::views::problem::was_offline;
 use crate::views::task::forms_view::Send;
@@ -430,28 +430,29 @@ impl Render for ArchivePage {
                 cx,
             )
         });
-        div()
-            .id("archive")
-            .size_full()
-            .overflow_y_scroll()
-            .p_6()
-            .text_color(Tone::Text.hsla(cx))
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(820.))
-                    .mx_auto()
-                    .child(
-                        div()
-                            .pb_3()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t!("归档", "Archive")),
-                    )
-                    .children(notice.map(|n| div().pb_3().child(n)))
-                    .children(empty)
-                    .children(list)
-                    .children(more),
-            )
+        scroll::page(
+            "archive-scroll",
+            div()
+                .id("archive")
+                .p_6()
+                .text_color(Tone::Text.hsla(cx))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_w(px(820.))
+                        .mx_auto()
+                        .child(
+                            div()
+                                .pb_3()
+                                .text_xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(t!("归档", "Archive")),
+                        )
+                        .children(notice.map(|n| div().pb_3().child(n)))
+                        .children(empty)
+                        .children(list)
+                        .children(more),
+                ),
+        )
     }
 }

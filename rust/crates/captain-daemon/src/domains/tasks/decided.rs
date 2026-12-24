@@ -4,10 +4,11 @@
 
 use std::collections::HashSet;
 
-use captain_core::{Core, Event, ReadEventsParams, TaskIntent};
+use captain_core::{AskKind, AskListParams, AskState, Core, Event, ReadEventsParams, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 
 use crate::caller::Caller;
+use crate::domains::policies::typed_input::TYPED_MARK;
 use crate::runtime::Runtime;
 
 /// Refuses a change of status by a run that was told to stop. It has a few seconds to exit, and
@@ -175,6 +176,52 @@ pub(super) fn refuse_undoing(
     ))
 }
 
+/// A worker drops its own task only on someone's word: an answer to a question of its, or what the
+/// person told it. Dropping work is not its decision, and nobody would look for what is missing.
+pub(super) fn refuse_dropping(
+    c: &Core,
+    caller: &Caller,
+    task_ref: &str,
+    to: Option<TaskIntent>,
+) -> Result<(), CaptainError> {
+    let Some(run) = caller.run.as_ref().filter(|r| r.role == Role::Worker) else {
+        return Ok(());
+    };
+    if to != Some(TaskIntent::Cancelled) {
+        return Ok(());
+    }
+    let task = c.task_get(task_ref)?.task.task.id;
+    let own = c.run_and_before(&run.id)?;
+    let answered = c
+        .ask_all(&AskListParams {
+            task_id: Some(task.clone()),
+            state: Some(AskState::Answered),
+            ..AskListParams::default()
+        })?
+        .iter()
+        .any(|a| {
+            a.kind != AskKind::Permission && a.run_id.as_ref().is_some_and(|id| own.contains(id))
+        });
+    let told = || -> Result<bool, CaptainError> {
+        Ok(c.task_past(&task)?.iter().any(|i| {
+            i.kind == "task.logged"
+                && own
+                    .iter()
+                    .any(|id| i.text.contains(&format!("{TYPED_MARK} worker {id} ")))
+        }))
+    };
+    if answered || told()? {
+        return Ok(());
+    }
+    Err(CaptainError::new(
+        ErrorCode::Conflict,
+        "nobody said that this task is not to be done",
+    )
+    .with_hint(format!(
+        "ask first, with your reason: capi ask create \"<question>\" --task-id {task}"
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use captain_core::RunRole;
@@ -294,6 +341,27 @@ mod tests {
         set(&h, &lead, &kid, "cancelled").await.unwrap();
         let e = set(&h, &w, &kid, "verify").await.unwrap_err();
         assert!(e.message.contains("its leader set this task to cancelled"));
+    }
+
+    #[tokio::test]
+    async fn a_worker_drops_its_task_only_on_an_answer() {
+        let h = Harness::new(true).await;
+        let slow = task(&h, "too slow to be worth it", None).await;
+        let w = h.agent(RunRole::Worker, Some(&slow));
+        let refused = set(&h, &w, &slow, "cancelled").await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict);
+        let p = json!({"body": "20 ms cannot be done. Go on?", "taskId": slow, "routeTo": "user"});
+        let ask = h
+            .call_as(&w, "ask.create", p, CallOptions::default())
+            .await
+            .unwrap();
+        assert!(set(&h, &w, &slow, "cancelled").await.is_err(), "still open");
+        h.ok(
+            "ask.answer",
+            json!({"id": ask["ask"]["id"], "text": "Drop it"}),
+        )
+        .await;
+        set(&h, &w, &slow, "cancelled").await.unwrap();
     }
 
     #[tokio::test]

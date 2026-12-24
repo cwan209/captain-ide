@@ -1,0 +1,8 @@
+# A trial variant's worker that commits, and ends its turn once its repository is gone.
+- sh: |
+    set -e
+    echo work > work.txt; git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -qm work
+    REPO=$(git rev-parse --path-format=absolute --git-common-dir)
+    while [ -e "$REPO" ]; do sleep 0.2; done
+- stop: 'Committed.'

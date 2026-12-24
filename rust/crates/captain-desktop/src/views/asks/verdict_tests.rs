@@ -157,3 +157,28 @@ fn a_line_that_could_not_be_checked_keeps_its_end() {
     // One that holds needs no more than its name.
     assert!(r.checks[1].text.ends_with('…'));
 }
+
+/// Folded under the click, in English, a worker's question went unseen.
+#[test]
+fn a_worker_that_stopped_instead_of_mending_it_says_so_first() {
+    let body = |found: &str, last: &str| {
+        read(&format!(
+            "Verification of \"t\" partial (1/2):\n{found}\n\n{STOPPED}\n{last}"
+        ))
+    };
+    let lines = "A test fails.\n- [pass] builds\n- [fail] tests: one fails";
+    let r = body(lines, "Which linter\ndo you want?");
+    assert_eq!(
+        r.lead,
+        "2 条里有 1 条没过。\n执行者没有改好就停了，它最后说：Which linter do you want?"
+    );
+    assert_eq!(r.checks.len(), 2);
+    assert!(!r.details.contains("Its worker"), "{}", r.details);
+    assert!(body(lines, "").lead.ends_with("没有改好就停了。"));
+    let long = "word ".repeat(80);
+    assert!(body("One fails.", &long).details.ends_with(long.trim()));
+    crate::views::asks::daemon_text::testkit::daemon_writes(&[(
+        "scheduler/still_failing.rs",
+        &[STOPPED],
+    )]);
+}

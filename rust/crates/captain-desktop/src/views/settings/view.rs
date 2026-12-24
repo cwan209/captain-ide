@@ -21,6 +21,7 @@ use crate::ui::appearance::{self, Appearance};
 use crate::ui::launch::{Job, launcher};
 use crate::ui::mono;
 use crate::ui::parts;
+use crate::ui::scroll;
 use crate::ui::text_size;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -495,16 +496,10 @@ impl Render for SettingsPage {
         page.id("settings")
             .flex()
             .when(narrow, gpui_kit::Styled::flex_col)
-            .child(
-                div()
-                    .id("settings-main")
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p_6()
-                    .child(main),
-            )
+            .child(div().flex_1().min_w_0().min_h_0().child(scroll::page(
+                "settings-scroll",
+                div().id("settings-main").p_6().child(main),
+            )))
             .child(
                 div()
                     .id("settings-aside")

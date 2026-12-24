@@ -82,6 +82,8 @@ pub struct TreeView {
     data: Data,
     root: String,
     opened: HashSet<String>,
+    /// Those a draft opened by itself: once each, so that one the person shut stays shut.
+    unfolded: HashSet<String>,
     selected: Option<String>,
     /// The opened task the camera aims at; the whole tree when none.
     looking: Option<String>,
@@ -127,7 +129,8 @@ impl Focusable for TreeView {
 }
 
 impl TreeView {
-    /// The tree of the main task `root`, all subtasks shut.
+    /// The tree of the main task `root`: a plan still to be read with all its layers, any other one
+    /// with its subtasks shut.
     pub fn new(store: Entity<Store>, root: String, say: Say, cx: &mut Context<Self>) -> Self {
         let subs = [
             cx.subscribe(&store, |this, store, _: &Changed, cx| {
@@ -145,6 +148,7 @@ impl TreeView {
             data: store.read(cx).data().clone(),
             root,
             opened: HashSet::new(),
+            unfolded: HashSet::new(),
             selected: None,
             looking: None,
             camera: Camera::default(),
@@ -164,8 +168,25 @@ impl TreeView {
             asks: None,
             _subs: subs,
         };
+        this.open_draft();
         this.show_wanted(cx);
         this
+    }
+
+    /// The layers of a plan are what the person reviews, so a draft shows them, also the ones its
+    /// leader adds while the picture is up.
+    fn open_draft(&mut self) {
+        if self
+            .data
+            .node(&self.root)
+            .is_some_and(|n| n.phase == "draft")
+        {
+            for id in nests(&self.data, &self.root) {
+                if self.unfolded.insert(id.clone()) {
+                    self.opened.insert(id);
+                }
+            }
+        }
     }
 
     fn show_wanted(&mut self, cx: &mut Context<Self>) {
@@ -184,6 +205,7 @@ impl TreeView {
         self.opened.retain(|id| !gone(id));
         self.looking.take_if(|id| gone(id));
         self.data = data;
+        self.open_draft();
         let now = self.picture();
         for item in before.iter().flat_map(|p| &p.items) {
             let done = |i: &&Item| i.id == item.id && i.status == Status::Done;

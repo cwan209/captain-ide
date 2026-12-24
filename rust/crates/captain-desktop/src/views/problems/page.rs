@@ -20,6 +20,7 @@ use crate::problems::store::Problem;
 use crate::problems::{facts, pdf};
 use crate::ui::launch::{Job, launcher};
 use crate::ui::parts;
+use crate::ui::scroll;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -343,56 +344,57 @@ impl Render for ProblemsPage {
                 self.row(i, p, small, cx)
             })
             .collect();
-        v_flex()
-            .id("problems")
-            .size_full()
-            .overflow_y_scroll()
-            .p_4()
-            .gap_3()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(div().flex_1().text_lg().child(tf!(
-                        "问题报告（{}）",
-                        "Problem reports ({})",
-                        list.len()
-                    )))
-                    .when(unsent > 0, |r| {
-                        r.child(
-                            parts::secondary(
-                                "problems-send",
-                                tf!("只发文字（{}）…", "Send words only ({})…", unsent),
-                                cx,
+        scroll::page(
+            "problems-scroll",
+            v_flex()
+                .id("problems")
+                .p_4()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(div().flex_1().text_lg().child(tf!(
+                            "问题报告（{}）",
+                            "Problem reports ({})",
+                            list.len()
+                        )))
+                        .when(unsent > 0, |r| {
+                            r.child(
+                                parts::secondary(
+                                    "problems-send",
+                                    tf!("只发文字（{}）…", "Send words only ({})…", unsent),
+                                    cx,
+                                )
+                                .on_click(|_, window, cx| send::open(window, cx)),
                             )
-                            .on_click(|_, window, cx| send::open(window, cx)),
-                        )
-                    })
-                    .when(packed.is_none(), |r| {
-                        r.child(
-                            parts::primary(
-                                "problems-pack",
-                                t!("打包成一个 PDF", "Pack into one PDF"),
+                        })
+                        .when(packed.is_none(), |r| {
+                            r.child(
+                                parts::primary(
+                                    "problems-pack",
+                                    t!("打包成一个 PDF", "Pack into one PDF"),
+                                )
+                                .disabled(self.packing)
+                                .on_click(cx.listener(|this, _, _, cx| this.pack(cx))),
                             )
-                            .disabled(self.packing)
-                            .on_click(cx.listener(|this, _, _, cx| this.pack(cx))),
-                        )
-                    }),
-            )
-            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!(
-                "都只存在这台电脑上。先看一遍再打包，发不发由你。",
-                "Kept on this computer only. Look them over, then pack; sending is up to you."
-            )))
-            .children(self.notice.clone().map(|n| {
-                div()
-                    .id("problems-notice")
-                    .test_support()
-                    .aria_label(SharedString::from(n.clone()))
-                    .text_sm()
-                    .text_color(Tone::Caution.hsla(cx))
-                    .child(n)
-            }))
-            .children(packed.map(|f| self.packed(&f, cx)))
-            .children(rows)
-            .into_any_element()
+                        }),
+                )
+                .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!(
+                    "都只存在这台电脑上。先看一遍再打包，发不发由你。",
+                    "Kept on this computer only. Look them over, then pack; sending is up to you."
+                )))
+                .children(self.notice.clone().map(|n| {
+                    div()
+                        .id("problems-notice")
+                        .test_support()
+                        .aria_label(SharedString::from(n.clone()))
+                        .text_sm()
+                        .text_color(Tone::Caution.hsla(cx))
+                        .child(n)
+                }))
+                .children(packed.map(|f| self.packed(&f, cx)))
+                .children(rows),
+        )
+        .into_any_element()
     }
 }

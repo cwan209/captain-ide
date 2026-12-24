@@ -19,8 +19,8 @@ use super::popover::Pop;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{parts, scroll};
 use crate::views::captain::links;
 
 impl PlanPage {
@@ -200,7 +200,7 @@ impl PlanPage {
             .into_any_element()
     }
 
-    fn follow_link(&self, url: &str, cx: &mut Context<Self>) {
+    pub(super) fn follow_link(&self, url: &str, cx: &mut Context<Self>) {
         let opened = links::open_in_task(url, &self.data.root_id, cx);
         cx.spawn(async move |this, cx| {
             if let Some((text, tone)) = opened.await {
@@ -284,13 +284,14 @@ impl PlanPage {
             // Long lines wrap inside the document instead of pushing the column off the window.
             .min_w_0()
             .h_full()
-            .child(
+            .child(scroll::with_bar(
                 list(
                     self.doc.list.clone(),
                     cx.processor(|p, at, _, cx| p.row(at, cx)),
                 )
                 .size_full(),
-            )
+                &self.doc.list,
+            ))
             .captain_menu(
                 Rc::new(menu),
                 Rc::new(move |id, window, cx| {

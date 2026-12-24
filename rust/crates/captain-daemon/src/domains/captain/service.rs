@@ -29,6 +29,7 @@ mod done_news;
 mod last_question;
 mod launch;
 mod made;
+mod outage;
 mod part_pr;
 mod policy;
 mod raw;
@@ -679,6 +680,14 @@ impl crate::run_control::CaptainInbox for Captain {
 
     fn style_note(&self, run_id: &str, text: &str) {
         self.keep_style_note(run_id, text);
+    }
+
+    fn go_on<'a>(
+        &'a self,
+        run_id: &'a str,
+        by: crate::run_control::StoppedBy,
+    ) -> crate::domain::BoxFuture<'a, bool> {
+        Box::pin(self.give_back(run_id, by))
     }
 }
 

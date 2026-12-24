@@ -508,15 +508,22 @@ fn message(core: &Core, items: &[Item]) -> Option<String> {
 }
 
 fn describe(core: &Core, t: &CommentThread) -> String {
-    let node = core
-        .task_nodes()
-        .ok()
-        .and_then(|n| n.get(&t.task_id).cloned());
+    let nodes = core.task_nodes().unwrap_or_default();
+    let node = nodes.get(&t.task_id).cloned();
+    // The Plan page's comment on the plan as a whole (Luke 12/24), not on the top task's own text.
+    let whole = node.as_ref().is_some_and(|n| {
+        n.task.parent_id.is_none()
+            && (n.task.phase == TaskPhase::Draft
+                || nodes
+                    .values()
+                    .any(|c| c.task.parent_id.as_ref() == Some(&t.task_id)))
+    });
     let name = node.map_or_else(
         || format!("deleted task {}", short_id(&t.task_id)),
         |n| format!("\"{}\" ({})", n.task.title, short_id(&t.task_id)),
     );
     match t.field {
+        CommentField::Node if whole => format!("the whole plan of {name}"),
         CommentField::Node => name,
         CommentField::PlanProse => format!("{name} · plan prose"),
         f => format!("{name} · {}", f.as_str()),
