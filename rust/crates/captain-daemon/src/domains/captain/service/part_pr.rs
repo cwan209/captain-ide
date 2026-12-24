@@ -9,15 +9,17 @@ use serde_json::Value;
 
 use super::Captain;
 
-/// The task and the top-level one, when it is a direct subtask with its own PR.
+/// The task and the top-level one, when it is a subtask with its own PR.
 fn part(c: &Core, id: &str) -> Result<Option<(Task, Task)>, CaptainError> {
     let task = c.task_get(id)?.task.task;
-    let Some(parent) = &task.parent_id else {
+    if !c.is_pr_unit(&task)? {
         return Ok(None);
-    };
-    let top = c.task_get(parent)?.task.task;
-    let own = top.parent_id.is_none() && top.pr_per_subtask == Some(true);
-    Ok(own.then_some((task, top)))
+    }
+    let mut top = task.clone();
+    while let Some(parent) = &top.parent_id {
+        top = c.task_row(parent)?;
+    }
+    Ok(Some((task, top)))
 }
 
 /// What Captain reads when a part is done that has a PR already: it was taken up again, for a
@@ -41,7 +43,7 @@ fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
     )))
 }
 
-/// What Captain reads when the first PR of a direct subtask is on record; `None` for any other
+/// What Captain reads when the first PR of such a subtask is on record; `None` for any other
 /// artifact.
 fn part_pr(c: &Core, event: &Value) -> Result<Option<String>, CaptainError> {
     let artifact = |key: &str| {
