@@ -18,9 +18,8 @@ fn in_time(quiet: i64, after: i64) -> bool {
 }
 
 impl Captain {
-    pub(super) fn cooling(&self, live: &Run) -> bool {
-        let long = |p| p >= self.opts.checkpoint_idle_ctx_pct;
-        if live.state != RunState::Idle || !live.ctx_pct.is_some_and(long) {
+    pub(super) fn cooling(&self, live: &Run, ctx_pct: f64) -> bool {
+        if live.state != RunState::Idle || ctx_pct < self.opts.checkpoint_idle_ctx_pct {
             return false;
         }
         let newest = self.history(&CaptainHistoryParams {

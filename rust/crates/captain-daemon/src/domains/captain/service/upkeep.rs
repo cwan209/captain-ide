@@ -24,6 +24,9 @@ pub(super) fn hours(ms: i64) -> String {
     }
 }
 
+/// How much more of its context a session must have used than it began with.
+const WORTH_A_FRESH_START_PCT: f64 = 15.0;
+
 impl Captain {
     /// `capi captain checkpoint` (§11): store Captain's note with the daemon's digest, write the
     /// files, and (rotate, the default) replace the session once its current turn is over. Only a
@@ -96,6 +99,7 @@ impl Captain {
         if target.as_deref() != Some(live.id.as_str()) || !self.daemon_driven() {
             return;
         }
+        self.lock().afresh = Some((None, None));
         self.stop_for_switch(Some(&live)).await;
         // Through deliver, so the first input is a dock row: it is what makes the new session one
         // that can be resumed later (resumableRun).
@@ -107,14 +111,18 @@ impl Captain {
             })
             .await
         {
-            Ok((_, run_id, _)) => self.note(
-                &run_id,
-                &format!(
-                    "Fresh session from the checkpoint (was {})",
-                    short_id(&live.id)
-                ),
-            ),
-            Err(e) => tracing::error!(error = %e, "captain rotation failed"),
+            Ok((_, run_id, _)) => {
+                self.lock().afresh = Some((Some(run_id.clone()), None));
+                let was = short_id(&live.id);
+                self.note(
+                    &run_id,
+                    &format!("Fresh session from the checkpoint (was {was})"),
+                );
+            }
+            Err(e) => {
+                self.lock().afresh = None;
+                tracing::error!(error = %e, "captain rotation failed");
+            }
         }
     }
 
@@ -172,10 +180,9 @@ impl Captain {
             .unwrap_or(started_ms);
         let since = last_ms.max(started_ms);
         let age = self.rt.clock.now_ms() - since;
-        let full = live
-            .ctx_pct
-            .is_some_and(|p| p >= self.opts.checkpoint_at_ctx_pct);
-        let cooling = self.cooling(&live);
+        let grown = live.ctx_pct.filter(|p| self.grown(&live.id, *p));
+        let full = grown.is_some_and(|p| p >= self.opts.checkpoint_at_ctx_pct);
+        let cooling = grown.is_some_and(|p| self.cooling(&live, p));
         if age < self.opts.checkpoint_every_ms && !full && !cooling {
             return;
         }
@@ -208,6 +215,20 @@ impl Captain {
             ),
         )
         .await;
+    }
+
+    /// False while a session that began from a checkpoint holds little more than it began with:
+    /// another one would begin as full. With much set up and a small window, Captain started
+    /// afresh once a minute with nobody there (exploratory I106, 12/24).
+    fn grown(&self, run_id: &str, pct: f64) -> bool {
+        let mut st = self.lock();
+        match st.afresh.as_mut() {
+            Some((None, _)) => false,
+            Some((Some(id), began)) if id == run_id => {
+                pct >= *began.get_or_insert(pct) + WORTH_A_FRESH_START_PCT
+            }
+            _ => true,
+        }
     }
 
     /// Something the person or an agent sent Captain after `since` (ms).

@@ -176,6 +176,9 @@ struct State {
     beside: Option<beside::Beside>,
     /// Words of the person's that `deliver` sent, until their prompt comes back by the hook.
     delivered: Vec<String>,
+    /// The session that last began from a checkpoint (`None` while it is being started), and how
+    /// full it was then (`grown`).
+    afresh: Option<(Option<String>, Option<f64>)>,
     /// News that waits for the next message (`mention`).
     mentions: Vec<String>,
     /// `(run, note)` from the reply style check, for the person's next message (`style_note`).
@@ -260,6 +263,7 @@ impl Captain {
                 last_note: None,
                 beside: None,
                 delivered: Vec::new(),
+                afresh: None,
                 mentions: Vec::new(),
                 style_note: None,
             }),
