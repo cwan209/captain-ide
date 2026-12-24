@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::data::PlanData;
 use super::super::edits::split;
+use super::super::marked::Marks;
 use super::super::sections::Section;
 use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
 use super::place::keep_place;
@@ -127,6 +128,8 @@ pub struct TaskTable {
     pub(super) shut: HashSet<String>,
     /// The section of the plan it shows; `None` shows every task.
     pub(super) only: Option<Section>,
+    /// The tasks that changed since the person read the plan.
+    pub(in crate::views::plan) marks: Marks,
     _subs: Vec<Subscription>,
     _kept: Subscription,
 }
@@ -203,6 +206,7 @@ impl TaskTable {
             open: HashSet::new(),
             shut: HashSet::new(),
             only: None,
+            marks: Marks::default(),
             _subs: subs,
             _kept: kept,
         }

@@ -91,10 +91,16 @@ pub fn authorize(
     lookup: &dyn ScopeLookup,
 ) -> Result<(), CaptainError> {
     let Some(scope) = spec.perm.get(&caller.kind).copied() else {
-        return Err(forbidden(format!(
-            "{} may not call {method}",
-            role_name(caller.kind)
-        )));
+        let err = forbidden(format!("{} may not call {method}", role_name(caller.kind)));
+        // One with an empty part in its own plan tried both, and had to find the way (12/24).
+        let drops = matches!(method, "task.archive" | "task.delete");
+        return Err(if drops && caller.kind == Role::Leader {
+            err.with_hint(
+                "to drop a subtask, cancel it: `capi task set <id> --intent cancelled --expect-version <its version>`",
+            )
+        } else {
+            err
+        });
     };
     let empty = Map::new();
     let p = params.as_object().unwrap_or(&empty);

@@ -101,20 +101,14 @@ fn the_persons_own_changes_are_no_news() {
 }
 
 #[test]
-fn a_long_text_is_cut_and_a_plan_handed_in_again_is_new() {
+fn a_new_text_is_all_there_and_a_plan_handed_in_again_is_new() {
     let d = plan("");
     let read = Read::of(&d, &HashMap::new()).unwrap();
     let text: Vec<String> = (0..40).map(|i| format!("第 {i} 行")).collect();
     let mut now = plan(&text.join("\n"));
     let c = read.changes(&now, &HashMap::new());
-    assert_eq!(c[0].lines.len(), SHOWN + 1);
-    assert_eq!(c[0].lines[SHOWN].1, "还有 34 行，在计划里看");
-    // Written anew: what came shows too, not only what went.
+    assert_eq!(c[0].lines.len(), 40);
     let read = Read::of(&now, &HashMap::new()).unwrap();
-    let anew = plan(&text.join("，\n"));
-    let c = read.changes(&anew, &HashMap::new());
-    let of = |mark| c[0].lines.iter().filter(|(m, _)| *m == mark).count();
-    assert_eq!((of(Mark::Removed), of(Mark::Added)), (SHOWN, SHOWN));
     assert!(read.is_for(&now));
     now.reviews[0].id = "r2".into();
     assert!(!read.is_for(&now));

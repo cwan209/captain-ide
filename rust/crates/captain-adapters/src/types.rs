@@ -24,7 +24,7 @@ mod step;
 mod tool_talk;
 
 pub use check_call::{CheckCall, CheckEnd};
-pub use question::{Answer, Question, QuestionPlan};
+pub use question::{Answer, NoAnswer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
     StepKind, StepTokens,
@@ -687,8 +687,11 @@ pub trait Adapter: Send + Sync {
         None
     }
     /// The answer in what the plan's program printed, or why there is none.
-    fn answer(&self, _stdout: &str) -> Result<Answer, String> {
-        Err("this agent answers no single question".into())
+    fn answer(&self, _stdout: &str) -> Result<Answer, NoAnswer> {
+        Err(NoAnswer {
+            why: "this agent answers no single question".into(),
+            passes: false,
+        })
     }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;

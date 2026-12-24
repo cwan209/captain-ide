@@ -25,16 +25,23 @@ use crate::{t, tf};
 
 impl CodeView {
     /// Whether a file is left out of the list as a test. The open one never is: its diff would
-    /// stand there without a row.
-    fn hides(&self, path: &str) -> bool {
-        is_test(path) && self.selected.as_deref() != Some(path)
+    /// stand there without a row. Nor is one with comments, or an answer to one would go unseen.
+    fn hides(&self, path: &str, commented: &HashMap<String, usize>) -> bool {
+        is_test(path) && self.selected.as_deref() != Some(path) && !commented.contains_key(path)
+    }
+
+    /// The files with comments that are not done with, and how many each has.
+    fn commented(&self, cx: &App) -> HashMap<String, usize> {
+        let notes = self.notes.read(cx);
+        counts(notes.threads(), notes.drafts(cx))
     }
 
     /// The rows the list shows. [`CodeView::rows`] has the hidden tests too.
     pub(in crate::views::code) fn listed_rows(&self, cx: &App) -> Vec<Row> {
         let mut rows = self.rows();
         if hiding(cx) && !self.is_plain() {
-            rows.retain(|r| !matches!(r, Row::File { path, .. } if self.hides(path)));
+            let commented = self.commented(cx);
+            rows.retain(|r| !matches!(r, Row::File { path, .. } if self.hides(path, &commented)));
         }
         rows
     }
@@ -53,7 +60,8 @@ impl CodeView {
         }
         let on = hiding(cx);
         let label = if on {
-            let n = tests.iter().filter(|p| self.hides(p)).count();
+            let commented = self.commented(cx);
+            let n = tests.iter().filter(|p| self.hides(p, &commented)).count();
             tf!("已隐藏测试文件：{n}", "Test files hidden: {n}")
         } else {
             t!("隐藏测试文件", "Hide test files").to_owned()
@@ -67,8 +75,10 @@ impl CodeView {
 
     fn hide_tests(&mut self, on: bool, cx: &mut Context<Self>) {
         cx.default_global::<HideTests>().set(on);
+        let commented = self.commented(cx);
+        let goes = |path: &str| is_test(path) && !commented.contains_key(path);
         // The open diff goes with its row, to the first file left.
-        if on && self.selected.as_deref().is_some_and(is_test) {
+        if on && self.selected.as_deref().is_some_and(goes) {
             self.selected = None;
             self.page = None;
             self.shown = Shown::Nothing;
@@ -96,7 +106,7 @@ impl CodeView {
         let plain = self.state.is_plain(&self.task_id);
         let notes = self.notes.read(cx);
         let (threads, drafts) = (notes.threads(), notes.drafts(cx));
-        let counts = counts(threads, drafts);
+        let counts = self.commented(cx);
         let all = self.rows();
         let listed: Vec<&str> = all
             .iter()

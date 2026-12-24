@@ -102,7 +102,7 @@ fn word(v: &Variant, s: Stage) -> (String, Look) {
             t!("在等你回答", "Waits for your answer").into(),
             Look::Plain,
         ),
-        Stage::Checking => (t!("验收中", "Being checked").into(), Look::Plain),
+        Stage::Checking => (t!("验收中", "Verifying").into(), Look::Plain),
         Stage::Passed | Stage::Short | Stage::Stopped => {
             let (text, look) = variant_verdict_label(v);
             if look == Look::Dim {

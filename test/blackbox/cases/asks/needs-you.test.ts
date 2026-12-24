@@ -148,32 +148,36 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test('allowing a command for the task covers that exact command and nothing else (1.39.0)', async () => {
-    const w = await world({ agents: { worker: 'ask-same-command' } });
-    const { task } = await w.capJson<{ task: Task }>`task new ${'Clear the cache'}`;
-    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-    const first = await openAsk(w, '--route-to user');
-    expect(first.body).toContain('uv cache clean');
-    await w.capJson`ask decide ${first.id} --decision allow --scope task`;
-    // The same command again runs without a card; one more word asks again.
-    const second = await openAsk(w, '--route-to user');
-    expect(second.body).toContain('uv cache clean ruff');
-    await w.capJson`ask decide ${second.id} --decision deny`;
-    // Not a command that leaves the sandbox: there is nothing to remember.
-    const write = await openAsk(w, '--route-to user');
-    const refused = await w.cap`ask decide ${write.id} --decision allow --scope task`;
-    expect(refused.code).not.toBe(0);
-    await w.capJson`ask decide ${write.id} --decision deny`;
-    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
-    expect(
-      w
-        .agentLog()
-        .filter((e) => e.t === 'permission')
-        .map((e) => e['approved']),
-    ).toEqual([true, true, false, false]);
-    await w.cap`run stop ${run.id} --yes`;
-    expect((await checkInvariants(w)).violations).toEqual([]);
-  });
+  // Without a sandbox the second kind is the only one, and it could not be allowed for the task (12/24).
+  test.each(['ask-same-command', 'ask-stopped-command'])(
+    'allowing a command for the task covers that exact command and nothing else (%s)',
+    async (worker) => {
+      const w = await world({ agents: { worker } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Clear the cache'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const first = await openAsk(w, '--route-to user');
+      expect(first.body).toContain('uv cache clean');
+      await w.capJson`ask decide ${first.id} --decision allow --scope task`;
+      // The same command again runs without a card; one more word asks again.
+      const second = await openAsk(w, '--route-to user');
+      expect(second.body).toContain('uv cache clean ruff');
+      await w.capJson`ask decide ${second.id} --decision deny`;
+      // Not a command: there is nothing to remember.
+      const write = await openAsk(w, '--route-to user');
+      const refused = await w.cap`ask decide ${write.id} --decision allow --scope task`;
+      expect(refused.code).not.toBe(0);
+      await w.capJson`ask decide ${write.id} --decision deny`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      expect(
+        w
+          .agentLog()
+          .filter((e) => e.t === 'permission')
+          .map((e) => e['approved']),
+      ).toEqual([true, true, false, false]);
+      await w.cap`run stop ${run.id} --yes`;
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
 
   // Luke 12/23: every commit has its own message, so a yes to the exact command never counted again.
   test('allowing a commit for the task covers its next commits, and nothing chained on', async () => {

@@ -1,0 +1,19 @@
+# Quoll drafts a plan and never submits it, also not when reminded: its review is filed for it, and
+# the plan is checked like a submitted one (real Claude, 12/24).
+reply: 'Quoll: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task new "Login" --brief "users can log in" --acceptance "login works end to end" --json | $J data.task.id)
+      capi task new "Login API" --parent "$ROOT" --brief "POST /login" --acceptance "200 on good creds" --json
+      capi task new "Login page" --parent "$ROOT" --brief "form calling /login" --acceptance "form logs in" --json
+      capi plan prose "$ROOT" --prose "First the API, then the login page on top of it." --expect-version 0 --json
+  - stop: 'Drafted.'
+  - wait_input: { contains: 'plan not submitted', timeout: 60s }
+  - stop: 'ok'
+  - wait_input: { contains: 'The findings are yours to deal with', timeout: 60s }
+  - sh: |
+      ROOT=$(capi task tree --json | node $FAKE_AGENT_DIR/jget.ts data.nodes.0.id)
+      capi task log "$ROOT" --kind note --text "captain heard the plan check" --json
+  - stop: 'Read the findings.'
