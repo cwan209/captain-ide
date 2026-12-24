@@ -74,6 +74,10 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
     }
     release(w, a.id);
     await until('done', async () => (await node(w, a.id)).intent === 'done', 60_000);
+    // Its files stay while someone works there, and the next look is ten minutes later.
+    await until('its agents to be gone', async () =>
+      (await runs(w)).every((r) => r.taskId !== a.id || r.endedAt !== null),
+    );
     expect(existsSync(built(a.id))).toBe(true);
     free(4000);
     await until('it to go', () => Promise.resolve(!existsSync(built(a.id))));

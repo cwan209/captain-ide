@@ -70,8 +70,9 @@ pub(super) async fn record(h: &Harness, run_id: &str, task: &str, v: serde_json:
 }
 
 /// Spawned work here runs git: give it real time, not just yields.
+/// Half a minute at most: on a busy machine five seconds were too few.
 pub(super) async fn until(mut cond: impl FnMut() -> bool) {
-    for _ in 0..250 {
+    for _ in 0..1500 {
         if cond() {
             return;
         }
