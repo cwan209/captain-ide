@@ -475,10 +475,14 @@ impl Runs {
             let repo = std::path::Path::new(&repo);
             let mut text = how_to_push(w, repo, &w.branch_of(t), req.role == RunRole::Leader).await;
             // A trial's variants all start from the same commit.
-            if req.trial.is_none()
-                && let Some(missing) = w.work_not_here(repo, t).await
-            {
-                text = format!("{text}\n\n{missing}");
+            if req.trial.is_none() {
+                let missing = [
+                    w.work_not_here(repo, t).await,
+                    w.persons_commits(repo, t).await,
+                ];
+                for missing in missing.into_iter().flatten() {
+                    text = format!("{text}\n\n{missing}");
+                }
             }
             let p = &mut spec.policy.append_prompt;
             *p = Some(
