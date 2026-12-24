@@ -215,8 +215,9 @@ fn rows_say_how_they_stand_and_what_they_cost_under_the_pointer(cx: &mut TestApp
         // Close under it: the mark beside both lines once pushed the words out of the row.
         let gap = under.bounds().origin.y - w.find("title-t_root").bounds().bottom();
         assert!(gap.abs() < gpui_kit::px(1.), "{gap:?}");
-        assert_eq!(w.find("task-state-t_b").label(), Some("等待中"));
-        assert!(w.try_find("task-standing-t_b").is_none());
+        let waits = w.find("task-standing-t_b").label().map(str::to_owned);
+        assert_eq!(waits.as_deref(), Some("等「加重试」"));
+        assert!(w.try_find("task-state-t_b").is_none());
         assert!(w.try_find("task-cost-t_root").is_none());
     });
     app.window(cx, |w, cx| w.hover("task-t_root", cx));
