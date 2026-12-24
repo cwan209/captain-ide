@@ -51,6 +51,17 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
         v.state = "exited".into();
     }
     assert_eq!(Status::of(&d, &leaf), Status::Idle);
+    // Handed in: the check commands run, and no verifier has started yet.
+    let mut handed_in = leaf.clone();
+    handed_in.intent = "verify".into();
+    assert_eq!(Status::of(&d, &handed_in), Status::Verifying);
+    if let Some(r) = d.runs.get_mut("r_leaf") {
+        r.state = "working".into();
+    }
+    assert_eq!(Status::of(&d, &handed_in), Status::Running);
+    if let Some(r) = d.runs.get_mut("r_leaf") {
+        r.state = "idle".into();
+    }
     let (id, mut check) = run("r_p", "leaf", "verifier", "working");
     check.purpose = Some("plan_check".into());
     d.runs.insert(id, check);

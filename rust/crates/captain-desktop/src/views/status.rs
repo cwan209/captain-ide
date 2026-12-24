@@ -62,6 +62,9 @@ impl Status {
             return Self::Verifying;
         }
         match n.display_state.as_str() {
+            // The check commands run before any verifier, while the worker sits at its prompt: the
+            // daemon calls that "running", and it read "nobody is on it".
+            "running" if n.intent == "verify" && d.run_of(n).is_some_and(idle) => Self::Verifying,
             // A parent's leader idles while its children work, so a parent counts as idle only once
             // nothing below it works either (it read "Running" for hours, Mac mini 12/22).
             "running" if d.run_of(n).is_some_and(idle) && !busy_below(d, n) => Self::Idle,
