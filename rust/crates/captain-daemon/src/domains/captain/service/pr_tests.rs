@@ -116,6 +116,17 @@ fn a_wait_does_not_wear_off_after_a_card() {
     chat.extend((1..=6).map(|i| said(&format!("m_{i}"), 10 - i, "thanks")));
     assert!(order(&chat[1..], std::slice::from_ref(&yes), &p, NOW).is_ok());
     assert!(order(&chat, std::slice::from_ref(&yes), &p, NOW).is_err());
+    // The click itself, as the chat has it, does not hold up what it orders (real Claude, 12/24).
+    let echo = |id: &str, answer: &str| {
+        let text = format!("Answer to your question {id}:\n> Merge {PR}?\n{answer}");
+        [said("m_9", 29, &text)]
+    };
+    let yes_alone = std::slice::from_ref(&yes);
+    assert_eq!(
+        order(&echo("a_1", "Merge"), yes_alone, &p, NOW),
+        Ok("a_1".into())
+    );
+    assert!(order(&echo("a_2", "Leave it"), yes_alone, &p, NOW).is_err());
     assert!(order(&[], &[yes, card(5, "Leave it")], &p, NOW).is_err());
 }
 

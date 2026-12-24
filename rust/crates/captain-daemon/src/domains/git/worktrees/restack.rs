@@ -11,7 +11,7 @@ use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::Worktrees;
-use crate::domains::git::cmd::{GitOptions, git};
+use crate::domains::git::cmd::{GitOptions, NOT_THEIRS, git};
 use crate::domains::proc::Output;
 
 const FETCH_AGAIN: usize = 5;
@@ -167,7 +167,7 @@ impl Worktrees {
             ..self.git_options(repo)
         };
         let remote = self.remote_name(repo).await;
-        let args = ["fetch", "--quiet", &remote, spec];
+        let args = ["fetch", "--quiet", NOT_THEIRS, &remote, spec];
         let mut out = Box::pin(git(repo, &args, &opts)).await;
         for _ in 0..FETCH_AGAIN {
             if out.code == 0 || !out.stderr.contains("cannot lock ref") {
@@ -379,6 +379,17 @@ mod tests {
                 .await
                 .unwrap()
         }
+    }
+
+    #[tokio::test]
+    async fn a_fetch_leaves_the_persons_own_fetch_head_alone() {
+        let s = stack().await;
+        sh_git(&s.repo, &["fetch", "-q", "origin", "main"]);
+        let file = s.repo.join(".git/FETCH_HEAD");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let lower = s.worktrees.branch_of(&s.lower.id);
+        s.worktrees.fetch_branch(&s.repo, &lower).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     }
 
     #[tokio::test]

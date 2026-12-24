@@ -71,12 +71,18 @@ pub(super) fn only_own(command: &str, cwd: &Path, folder: &Path, captain_home: &
 }
 
 /// What "Allow for this task" counts for on a line that is no commit: the command without the
-/// lookups and the log files around it, which differ every time. `None`: nothing to leave out, or
-/// the line cannot be followed.
+/// lookups and the log files around it, which differ every time. What is piped into a command and the
+/// variables set for it stay: they say what it does and where, and a yes to `echo 'select 1' | psql`
+/// was one to any SQL (12/24). `None`: nothing to leave out, or the line cannot be followed.
 pub(super) fn kind_of(command: &str, cwd: &Path) -> Option<String> {
     let steps = steps(command, cwd)?;
     let mut kind = Vec::new();
+    // The lookups of this pipe so far.
+    let mut fed: Vec<String> = Vec::new();
     for (c, dir) in &steps {
+        if !c.piped {
+            fed.clear();
+        }
         let place = Place {
             dir,
             folder: cwd,
@@ -86,9 +92,11 @@ pub(super) fn kind_of(command: &str, cwd: &Path) -> Option<String> {
         if !c.writes.iter().all(|w| place.writable(w)) {
             return None;
         }
-        if place.looks(c, &words) {
+        if place.looks(c, &words) && words.first() != Some(&"export") {
+            fed.push(words.join("\0"));
             continue;
         }
+        kind.append(&mut fed);
         let mut key = dir.display().to_string();
         for w in docker_kind(&words, &place).unwrap_or(words) {
             key.push('\0');
