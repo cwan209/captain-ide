@@ -209,6 +209,11 @@ impl Asks {
             return Ok(self.store.command(call, |c, ctx| c.ask_advise(ctx, p))?.ask);
         }
         super::verify::service::answers::only_the_person_accepts(&before, p, &call.caller.actor)?;
+        // Before it is recorded: once the task is done, Quoll hears it instead.
+        let late = before.state == AskState::Open && self.too_late(&before, p)?;
+        if late && call.caller.actor != "user" {
+            return Err(goes_on::nobody_hears(&before));
+        }
         let for_model =
             before.state == AskState::Open && super::runs::service::asks_for_model(&before);
         if for_model {
@@ -240,6 +245,7 @@ impl Asks {
             && !accepted
             // It did that already: hearing it would only start one more turn.
             && !goes_on::as_it_went(&ask)
+            && !late
         {
             self.untold.set(&ask.id, call.caller.actor.clone());
             self.tell_asker(ask.clone(), call.caller.actor.clone());
@@ -365,7 +371,7 @@ impl Asks {
             target,
             [
                 format!("[Quoll] {what} {id} for you from {from}{task}:"),
-                ask.body.clone(),
+                format!("{}{}", ask.body, goes_on::offered(ask)),
                 String::new(),
                 format!("{how}: capi ask answer {id} --text \"...\""),
                 format!("Can't answer it: capi ask route {id} --route-to user"),
