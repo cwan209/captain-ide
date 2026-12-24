@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::Scheduler;
 use crate::clock::ms_from_iso;
-use crate::domains::sources::pr_status::pr_status_of;
+use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
 
 /// Begins the note on a task whose turn will not come by itself. Captain reads it.
@@ -60,20 +60,6 @@ pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
     Ok(out)
 }
 
-/// What a source last said about the PR: `OPEN`, `MERGED` or `CLOSED`.
-fn state_of(c: &Core, key: &str) -> Result<Option<String>, CaptainError> {
-    let mut newest: Option<(String, String)> = None;
-    for source in c.source_list()? {
-        if let Some(it) = c.source_items(&source.id)?.remove(key)
-            && let Some(status) = pr_status_of(&it.snapshot)
-            && newest.as_ref().is_none_or(|(at, _)| *at < it.polled_at)
-        {
-            newest = Some((it.polled_at, status.state));
-        }
-    }
-    Ok(newest.map(|(_, state)| state))
-}
-
 fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let first = c.task_row(&dep.blocker_id)?;
     match first.intent {
@@ -98,7 +84,7 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     }
     let mut states = Vec::new();
     for key in &prs {
-        states.push(state_of(c, key)?);
+        states.push(last_seen(c, key)?.map(|s| s.state));
     }
     let all = |over: &[&str]| {
         states
