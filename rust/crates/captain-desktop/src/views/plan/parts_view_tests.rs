@@ -267,3 +267,56 @@ fn a_long_plan_has_a_bar_that_scrolls_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(at(cx) < px(-100.), "{:?}", at(cx));
 }
+
+#[gpui_kit::test]
+fn a_line_under_the_goal_goes_to_the_decisions(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_demo(1200., 500., cx);
+    let top = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            let card = w.try_find("plan-decision-0")?.bounds().top();
+            Some(card - w.find("plan-doc").bounds().top())
+        })
+        .unwrap()
+    };
+    assert!(top(cx).is_none_or(|y| y > px(300.)));
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        w.click("plan-to-decisions", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(top(cx).is_some_and(|y| y >= px(0.) && y < px(120.)));
+}
+
+/// With a real leader (12/24) such a plan was an empty table, and the work stood folded at the end.
+#[gpui_kit::test]
+fn a_plan_without_subtasks_shows_its_brief_where_the_tasks_would_be(cx: &mut TestAppContext) {
+    use super::document::Row;
+    let (_, page, _) = open_demo(1200., 2400., cx);
+    let mut d = cx.update(|cx| page.read(cx).data.clone());
+    let root = d.root_id.clone();
+    d.nodes.retain(|n| n.id == root);
+    let doc = d.doc.as_mut().unwrap();
+    doc.markdown = doc.markdown.replacen('\n', "\n\n网断了要能重试\n", 1);
+    for s in doc.sections.iter_mut().filter(|s| s.line > 0) {
+        s.line += 2;
+    }
+    doc.sections.push(super::data::Section {
+        task_id: root.clone(),
+        field: super::data::Field::Brief,
+        line: 2,
+        col: 0,
+    });
+    d.nodes[0].brief = "网断了要能重试".into();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let p = page.read(cx);
+        assert_eq!(
+            p.doc.rows[..4],
+            [Row::Goal, Row::TasksHead, Row::Tasks, Row::Brief]
+        );
+        assert!(matches!(p.doc.rows[4], Row::Piece(_)));
+    });
+}
