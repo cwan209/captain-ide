@@ -58,6 +58,13 @@ daemon:domains/code/service/browse.rs | has no files yet | task t_1 has no files
 daemon:domains/code/service/browse.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
 daemon:domains/code/paths.rs | no such file: | no such file: a.rs
 daemon:domains/code/paths.rs | path leaves the worktree: | path leaves the worktree: a.rs
+daemon:domains/runs/service/lifecycle.rs | is | run r_01a2 is exited
+daemon:domains/runs/service/start.rs | was stopped before it started | run r_01a2 was stopped before it started
+core:domains/tasks/commands.rs | is not a sibling at the target position | t_1 is not a sibling at the target position
+core:domains/tasks/commands/checks.rs | run(s) in this subtree are still active | 2 run(s) in this subtree are still active
+daemon:domains/trials/budget.rs | the daily trial budget is $ | the daily trial budget is $30.00; $0.00 spent in the last 24 hours leaves $30.00, less than this trial's $40.00
+daemon:domains/trials/budget.rs | past trials on tasks of this size cost $ | past trials on tasks of this size cost $9.00 for these variants, more than its budget of $5.00
+daemon:domains/code/service/browse.rs | search failed: | search failed: timed out
 daemon:domains/code/service/browse.rs | is not a file | libs/sub is not a file
 daemon:domains/code/service/changes.rs | is not in this diff | a.rs is not in this diff
 core:domains/wiki/commands.rs | is taken | slug "x" is taken
