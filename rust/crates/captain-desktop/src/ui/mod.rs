@@ -3,6 +3,9 @@
 //! code colours (`syntax`), things that move (`motion`), the
 //! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`), scroll bars (`scroll`), the app's own small files ([`saved`]).
 
+pub mod activity;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod activity_mark;
 pub mod appearance;
 pub mod diagram;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

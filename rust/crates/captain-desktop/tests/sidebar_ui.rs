@@ -211,7 +211,9 @@ fn rows_say_how_they_stand_and_what_they_cost_under_the_pointer(cx: &mut TestApp
         // The cost waits for the pointer: it took the title's room (240 px sidebar).
         let under = w.find("task-standing-t_root");
         assert_eq!(under.label(), Some("等你处理 · 0/2"));
-        assert!(under.bounds().origin.y >= w.find("title-t_root").bounds().bottom());
+        // Close under it: the mark beside both lines once pushed the words out of the row.
+        let gap = under.bounds().origin.y - w.find("title-t_root").bounds().bottom();
+        assert!(gap.abs() < gpui_kit::px(1.), "{gap:?}");
         assert_eq!(w.find("task-state-t_b").label(), Some("等待中"));
         assert!(w.try_find("task-standing-t_b").is_none());
         assert!(w.try_find("task-cost-t_root").is_none());

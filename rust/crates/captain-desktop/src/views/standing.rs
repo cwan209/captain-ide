@@ -6,6 +6,7 @@ use super::asks::card::Kind;
 use super::status::Status;
 use super::task::rows::still_waits;
 use crate::store::model::{Data, Node};
+use crate::ui::activity::Activity;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -13,8 +14,20 @@ use crate::{t, tf};
 /// `status` is the one its mark shows; `count`, how many of its subtasks are done of how many, is
 /// left out where that stands beside it anyway.
 #[must_use]
-pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -> Option<String> {
-    let label = status.label();
+pub fn standing(
+    d: &Data,
+    n: &Node,
+    status: Status,
+    doing: Option<Activity>,
+    count: Option<(u32, u32)>,
+) -> Option<String> {
+    let label = match doing.filter(|_| status == Status::Running) {
+        Some(Activity::Coding) => t!("正在写代码", "Writing code"),
+        Some(Activity::Testing) => t!("正在测试", "Running tests"),
+        Some(Activity::Debugging) => t!("正在排查问题", "Debugging"),
+        Some(Activity::Reading) => t!("正在看代码", "Reading"),
+        _ => status.label(),
+    };
     let counted = || match count {
         Some((done, of)) => format!("{label} · {done}/{of}"),
         None => label.to_owned(),

@@ -167,6 +167,9 @@ pub struct Run {
     pub agent_status: Option<String>,
     /// Why it is blocked: permission, question or auth.
     pub agent_status_kind: Option<String>,
+    /// What it works on right now, as its tools show it (protocol 1.59.0): coding, testing,
+    /// debugging, reading.
+    pub activity: Option<String>,
     /// Which version of an eval it works on.
     pub variant: Option<u32>,
 }
