@@ -1,15 +1,16 @@
 //! The grammars `language` names are compiled in (a missing gpui-kit feature leaves a file grey
 //! without any error), and code is coloured differently in the dark and light themes.
 
-use gpui_kit::HighlightStyle;
 use gpui_kit::component::Rope;
 use gpui_kit::component::diff::DiffFile;
 use gpui_kit::component::highlighter::{
     HighlightTheme, LanguageConfig, LanguageRegistry, SyntaxHighlighter,
 };
+use gpui_kit::{HighlightStyle, Hsla};
 
 use super::grammars::{register, with_languages};
 use super::tree::language;
+use crate::ui::syntax::tuned;
 
 const PATHS: &[&str] = &[
     "a.rs",
@@ -82,6 +83,71 @@ fn rust_keywords_are_coloured_per_theme() {
     assert!(dark.color.is_some(), "dark: keyword has no colour");
     assert!(light.color.is_some(), "light: keyword has no colour");
     assert_ne!(dark.color, light.color);
+}
+
+/// The colour of each piece of `code`, as the app draws it.
+fn colours(language: &str, code: &str) -> Vec<(String, Option<Hsla>)> {
+    register();
+    let theme = tuned(&HighlightTheme::default_dark());
+    let mut h = SyntaxHighlighter::new(language);
+    h.update(None, &Rope::from_str(code), None);
+    h.styles(&(0..code.len()), &theme)
+        .into_iter()
+        .filter_map(|(r, s)| Some((code.get(r)?.to_owned(), s.color)))
+        .collect()
+}
+
+/// Luke 12/24: functions and variables had no colours of their own.
+#[test]
+fn functions_types_and_variables_are_coloured() {
+    let theme = tuned(&HighlightTheme::default_dark());
+    let kind = |name: &str| theme.style.syntax.style(name).and_then(|s| s.color);
+    let go = "func Total(ctx Context, rows []Row) int {\n\tsum := 0\n\tfor _, row := range rows {\n\t\tsum += parse(row.Cost)\n\t}\n\treturn sum\n}\n";
+    // Hunks as a diff shows them: from the end of an import list into a `var (` that goes on, and
+    // from inside a function to past its end.
+    let head = "\t\"example.com/shop/errs\"\n)\n\nconst missing = \"NOT FOUND\"\n\nvar (\n\terrEmpty = errs.New(\"no rows\")\n";
+    let hunk = "\t\tif len(row.Error) > 0 {\n\t\t\tcode := log.Str(\"code\", row.Code)\n\t\t\tif code == missing {\n\t\t\t\tsave(ctx, code)\n\t\t\t}\n\t\t\tcontinue\n\t\t}\n\n\t\trows = append(rows, row)\n\t}\n\treturn rows\n}\n";
+    let rust = "fn total(rows: &[Row]) -> u32 {\n    let sum = parse(rows);\n    sum\n}\n";
+    let ts = "function total(rows: Row[]) {\n  const sum = parse(rows);\n  return sum;\n}\n";
+    let py = "def total(rows):\n    sum = parse(rows)\n    return sum\n";
+    let java =
+        "class A {\n  int total(Row rows) {\n    int sum = parse(rows);\n    return sum;\n  }\n}\n";
+    let kt = "fun total(rows: Row): Int {\n    val sum = parse(rows)\n    return sum\n}\n";
+    let mut wrong = Vec::new();
+    for (language, code, function, variable, type_) in [
+        ("go", go, "parse", "sum", Some("Row")),
+        ("go", head, "New", "errEmpty", None),
+        ("go", hunk, "save", "code", None),
+        ("rust", rust, "parse", "sum", Some("Row")),
+        ("typescript", ts, "parse", "sum", Some("Row")),
+        (
+            "javascript",
+            &ts.replace(": Row[]", ""),
+            "parse",
+            "sum",
+            None,
+        ),
+        ("python", py, "parse", "sum", None),
+        ("java", java, "parse", "sum", Some("Row")),
+        ("kotlin", kt, "parse", "sum", Some("Row")),
+    ] {
+        let got = colours(language, code);
+        let wanted = [
+            (Some(function), "function"),
+            (Some(variable), "variable"),
+            (type_, "type"),
+        ];
+        for (word, name) in wanted {
+            let Some(word) = word else { continue };
+            let of: Vec<_> = got.iter().filter(|(w, _)| w == word).collect();
+            if of.is_empty() || of.iter().any(|(_, c)| *c != kind(name)) {
+                wrong.push(format!(
+                    "{language}: {word} is not coloured as a {name}: {got:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Pieces of `code` that get a colour of their own.
