@@ -15,8 +15,8 @@ use super::resume_again::After;
 const PROMPT_AFTER_START: std::time::Duration = std::time::Duration::from_secs(30);
 
 use super::{
-    NOT_DELIVERED, NeedsUser, Queued, RESTARTED_AT_TRUST, RESTARTED_ON_MODEL, Runs, agent_state,
-    conflict, lock, uuid_v4,
+    NOT_DELIVERED, NeedsUser, Queued, RESTARTED_AT_TRUST, RESTARTED_ON_MODEL, Runs,
+    STOPPED_BY_PERSON, agent_state, conflict, lock, uuid_v4,
 };
 
 impl Runs {
@@ -129,6 +129,7 @@ impl Runs {
         // The reason stays on the run row and in run.ended (12/17: "killed (exit 143)", no why).
         let signal = match &retry {
             None if at_start => ENDED_AT_START,
+            None if to == RunState::Killed && self.stopped_by_person(run_id) => STOPPED_BY_PERSON,
             None => "process:exit",
             Some(r) if r.new_model => RESTARTED_ON_MODEL,
             Some(_) => RESTARTED_AT_TRUST,
@@ -528,13 +529,12 @@ impl Runs {
     pub async fn stop_run(&self, r: &str, opts: StopOptions) -> Result<Run, CaptainError> {
         let run = self.get(r)?;
         if run.state == RunState::Queued {
-            self.transition(
-                &run.id,
-                RunState::Killed,
-                Confidence::Certain,
-                "user:stop",
-                None,
-            );
+            let signal = if self.stopped_by_person(&run.id) {
+                STOPPED_BY_PERSON
+            } else {
+                "user:stop"
+            };
+            self.transition(&run.id, RunState::Killed, Confidence::Certain, signal, None);
             let mut waiting = self.take_queued(&run.id);
             waiting.retain(|m| m.origin == Origin::User);
             self.hand_back(&run.id, waiting);

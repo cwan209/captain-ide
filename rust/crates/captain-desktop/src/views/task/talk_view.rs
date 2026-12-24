@@ -32,6 +32,7 @@ pub fn view(
             .text_color(Tone::Muted.hsla(cx))
             .child(text);
         let (input, page) = (input.clone(), page.clone());
+        let (words, asks) = (input.clone(), page.clone());
         h_flex()
             .flex_wrap()
             .gap_2()
@@ -62,6 +63,19 @@ pub fn view(
                             ),
                         });
                     }),
+                )
+            })
+            // To go on without a word there was only the right-click menu (real Claude, 12/25).
+            .when(talk == Talk::Continue, |c| {
+                c.child(
+                    parts::secondary("talk-go-on", t!("接着做", "Go on"), cx)
+                        .small()
+                        .flex_none()
+                        .on_click(move |_, window, cx| {
+                            let text = words.update(cx, |i, cx| i.take(window, cx));
+                            let text = text.unwrap_or_else(|| t!("接着做", "Go on").to_owned());
+                            asks.update(cx, |p, cx| p.send_input(text, false, window, cx));
+                        }),
                 )
             })
     });

@@ -544,6 +544,20 @@ fn a_stopped_worker_can_go_on_and_a_paused_task_has_no_box(cx: &mut TestAppConte
         assert!(w.try_find("term-input").is_some());
         assert!(w.try_find("talk-reopen").is_none());
     });
+    let said = |cx: &mut TestAppContext| {
+        let sent = app.calls(cx).into_iter().filter(|c| c.method == "run.send");
+        sent.map(|c| c.params["text"].as_str().unwrap_or("").to_owned())
+            .collect::<Vec<_>>()
+    };
+    // Without a word, or with one.
+    app.window(cx, |w, cx| w.click("talk-go-on", cx));
+    assert_eq!(said(cx), ["接着做"]);
+    app.window(cx, |w, cx| {
+        w.click("term-input", cx);
+        w.input("先写测试", cx);
+    });
+    app.window(cx, |w, cx| w.click("talk-go-on", cx));
+    assert_eq!(said(cx), ["接着做", "先写测试"]);
     app.set_data(cx, with_worker("blocked", "killed"));
     app.window(cx, |w, _| assert!(w.try_find("term-input").is_none()));
 }

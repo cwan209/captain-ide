@@ -119,8 +119,9 @@ impl After {
 /// Says that the run ended. A message box under the terminal says itself how to go on; without one
 /// the line does.
 #[must_use]
-pub fn end_line(state: &str, next: After) -> String {
+pub fn end_line(state: &str, by_person: bool, next: After) -> String {
     let how = match state {
+        "killed" if by_person => t!("你停掉了这次运行", "You stopped this run"),
         "killed" => t!("运行已被停止", "The run was stopped"),
         "interrupted" => t!("运行被中断", "The run was interrupted"),
         _ => t!("运行已结束", "The run ended"),
@@ -290,7 +291,7 @@ mod tests {
         let all = bytes(&evs);
         assert_eq!(all, "screenmore");
         assert_eq!(
-            end_line("exited", After::Box),
+            end_line("exited", false, After::Box),
             "── 运行已结束 · 只读回放 ──"
         );
         assert!(matches!(
@@ -398,8 +399,9 @@ mod tests {
     #[test]
     fn nothing_recorded_still_says_it_ended() {
         assert_eq!(events(None, Vec::new(), "killed", None).len(), 1);
-        let line = end_line("killed", After::Start);
+        let line = end_line("killed", false, After::Start);
         assert!(line.contains("运行已被停止") && line.contains("启动运行"));
+        assert!(end_line("killed", true, After::Box).contains("你停掉了这次运行"));
         let after = |intent: &str, boxed| {
             let n = Node {
                 intent: intent.into(),
@@ -410,7 +412,7 @@ mod tests {
         assert_eq!(after("todo", false), After::Start);
         assert_eq!(after("blocked", false), After::Resume);
         assert_eq!(after("blocked", true), After::Box);
-        assert!(end_line("exited", After::Reopen).contains("重新打开"));
+        assert!(end_line("exited", false, After::Reopen).contains("重新打开"));
     }
 
     #[test]
