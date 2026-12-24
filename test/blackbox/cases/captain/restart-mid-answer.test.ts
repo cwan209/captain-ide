@@ -80,6 +80,20 @@ describe.skipIf(!realDaemonAvailable())(
       });
     });
 
+    // The app writes to the run it knows, which after a restart is over until it hears of the new one.
+    test('words to the run from before the restart reach Quoll', async () => {
+      const w = await captain();
+      await hello(w);
+      const before = await run(w);
+      await w.daemon.stop();
+      await w.daemon.start();
+      await until('Quoll back', async () => (await run(w))?.resumedFrom === before?.id);
+      await w.capJson`run send ${before?.id ?? ''} --text ${'are you there?'}`;
+      await until('the words', () => Promise.resolve(got(w, 'are you there?')));
+      const said = (await history(w)).filter((m) => m.body === 'are you there?');
+      expect(said).toHaveLength(1);
+    });
+
     test('a message out of Claude’s queue counts, the one answered before it does not', async () => {
       const w = await captain();
       await hello(w);

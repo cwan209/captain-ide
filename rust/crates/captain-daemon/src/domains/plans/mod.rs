@@ -15,7 +15,7 @@ mod planner_tests;
 
 use std::collections::{HashMap, HashSet};
 
-use captain_core::{Core, RunPurpose, RunRole, TaskIntent, TaskNode, TaskPhase};
+use captain_core::{Core, RunPurpose, RunRole, RunState, TaskIntent, TaskNode, TaskPhase};
 use captain_protocol::CaptainError;
 
 pub use check::PlanCheck;
@@ -88,9 +88,11 @@ pub(crate) fn planner(c: &Core, task_id: &str) -> Result<Option<String>, Captain
     }
     Ok(c.runs_active()?
         .into_iter()
+        // One that waits to start is its planner too: in the second after a restart the plan it
+        // was still writing went to the person as finished (a day with real Claude, 12/24).
         .find(|r| {
             r.run.role == RunRole::Leader
-                && r.run.state.is_live()
+                && (r.run.state.is_live() || r.run.state == RunState::Queued)
                 && r.run.task_id.as_deref() == Some(root.task.id.as_str())
         })
         .map(|r| r.run.id))
