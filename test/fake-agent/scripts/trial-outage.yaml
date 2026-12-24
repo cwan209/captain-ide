@@ -1,0 +1,10 @@
+# A trial variant's worker while Claude's servers are down for its first turn; then it works.
+- emit:
+    hook: StopFailure
+    payload: { error: server_error, last_assistant_message: 'API Error: 529 Overloaded.' }
+- wait_input: { contains: 'Continue with your task', timeout: 60s }
+- sh: |
+    set -e
+    echo work > work.txt; git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -qm work
+- stop: 'Committed.'

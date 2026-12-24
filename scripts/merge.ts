@@ -113,8 +113,11 @@ async function aheadOf(own: string[]): Promise<Map<string, string>> {
   return found;
 }
 
-/** The PRs of `prs` that did not land, after giving them time to. */
-async function notLanded(prs: Iterable<string>): Promise<string[]> {
+/**
+ * The PRs of `prs` that did not land, after giving them time to. A list: the keys of a Map can be gone
+ * through once only, and the second look then found that everything had landed (12/24).
+ */
+async function notLanded(prs: string[]): Promise<string[]> {
   const end = Date.now() + LAND_LIMIT_MS;
   for (;;) {
     const left: string[] = [];
@@ -158,7 +161,7 @@ async function retest(
     const conclusion = await runRetest(label, [...first.values(), ...prs.values()]);
     say(`re-test: ${conclusion ?? 'did not end in 20 minutes'}`);
     if (conclusion === undefined) return { why: 'the re-test did not end' };
-    const missing = await notLanded(first.keys());
+    const missing = await notLanded([...first.keys()]);
     if (missing.length > 0) {
       say(`tested with ${missing.map((n) => `#${n}`).join(' ')}, which did not land: once more`);
       continue;

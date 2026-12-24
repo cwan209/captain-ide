@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -60,7 +60,7 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     await w.capJson`wait --any ${run.id}:idle,exited --timeout 60s`;
 
     // The commit is on the subtask's branch in beta, and alpha never saw it.
-    expect(git(join(ws, 'beta'), 'log', '--format=%s', `captain/${child.id}`)).toContain(
+    expect(git(join(ws, 'beta'), 'log', '--format=%s', branchOf(child))).toContain(
       `work on ${child.id}`,
     );
     expect(git(join(ws, 'alpha'), 'branch', '--list', 'captain/*')).toBe('');

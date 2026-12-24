@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { node, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -36,7 +36,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`run start ${idea.id}`;
 
       const pushed = () =>
-        execFileSync('git', ['log', '--format=%s', `captain/${top.id}`], {
+        execFileSync('git', ['log', '--format=%s', branchOf(top)], {
           cwd: w.remote,
           encoding: 'utf8',
         });
