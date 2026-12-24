@@ -22,6 +22,7 @@ use super::limits::Limiter;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::heard::Heard;
+use crate::domains::lessons::giving;
 use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
@@ -472,7 +473,7 @@ impl Domain for Tasks {
         reg.sync("task.commits", move |p: IdOnly, _: &Call| me.commits(&p.id))?;
         let me = Arc::clone(&self);
         reg.sync("task.brief", move |p: IdOnly, _: &Call| {
-            me.store.query(|c| c.task_brief(&p.id))
+            giving::brief(&me.rt, &me.store, &p.id)
         })?;
         async_method!(reg, self, "task.archive", |me, p: ArchiveParams, call| me
             .archive(p, &call)
