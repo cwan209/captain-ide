@@ -55,7 +55,7 @@ pub fn given(text: &str) -> Option<(&str, &'static str)> {
 
 /// What a quote of Captain's message quotes, also one from before the product was renamed.
 fn words(quote: &str) -> Option<&str> {
-    let old = || quote.strip_prefix("> Capi: ");
+    let old = || quote.strip_prefix("> Captain: ");
     quote.strip_prefix("> Capi: ").or_else(old)
 }
 
@@ -342,7 +342,7 @@ mod tests {
     fn a_mark_from_before_the_rename_stays_on_its_message() {
         let lines = [
             line(Who::Captain, "t_1", "Done."),
-            line(Who::You, "t_2", "> Capi: Done.\n\n👍"),
+            line(Who::You, "t_2", "> Captain: Done.\n\n👍"),
         ];
         assert_eq!(on(&lines), [(1, (0, THUMB))]);
     }

@@ -26,7 +26,7 @@ const WORD_CHARS: usize = 20;
 
 /// Who said it, as Captain reads it: "You" there would be Captain itself. Every language's, for a
 /// message can come back to the box after a switch. The last is the product's old name.
-const NAMES: [&str; 4] = ["Capi", "我", "Me", "Capi"]; // lang: as-is
+const NAMES: [&str; 4] = ["Capi", "我", "Me", "Captain"]; // lang: as-is
 
 /// Quotes this message in the input box.
 pub type OnQuote = Arc<dyn Fn(&Line, &mut Window, &mut App)>;

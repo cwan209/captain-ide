@@ -150,16 +150,16 @@ mod tests {
             body: body.into(),
             ..Ask::default()
         };
-        let old = "Capi could not verify \"Fix Capi\": disk full. Nobody is checking the task now. Once that is fixed, verify it again.";
+        let old = "Captain could not verify \"Fix Captain\": disk full. Nobody is checking the task now. Once that is fixed, verify it again.";
         assert_eq!(
             said(&ask(old)),
-            said(&ask(&old.replacen("Capi", "Capi", 1)))
+            said(&ask(&old.replacen("Captain", "Capi", 1)))
         );
         assert!(said(&ask(old)).is_some());
         // The person's own words stay theirs.
-        let old = "Capi stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n1. The person: What is Capi?";
+        let old = "Captain stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n1. The person: What is Captain?";
         let s = said(&ask(old)).unwrap();
-        assert!(s.text.contains("What is Capi?"), "{}", s.text);
+        assert!(s.text.contains("What is Captain?"), "{}", s.text);
     }
 
     #[test]
