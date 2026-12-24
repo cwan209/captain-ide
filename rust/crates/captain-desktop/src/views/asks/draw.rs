@@ -13,9 +13,12 @@ use gpui_kit::{
 
 use super::body;
 use super::card::{self, Act, Card, Kind};
+use super::held;
 use super::quiet::{self, columns};
 use super::texts::Texts;
 use super::view::{Cards, box_words, inline};
+use crate::app::nav;
+use crate::app::routes::Route;
 use crate::t;
 use crate::ui::motion;
 use crate::ui::parts;
@@ -49,10 +52,8 @@ impl Cards {
         } else if live {
             t!("按数字键直接选", "Press the number to choose")
         } else {
-            t!(
-                "点一下这张卡片，就能按数字键选",
-                "Click this card to choose with number keys"
-            )
+            // Said of every button, it lay over the next card's text and button (12/24).
+            ""
         };
         let name = SharedString::from(format!("ask-{id}-{i}"));
         let long = whole || columns(&b.label) > ONE_LINE;
@@ -75,8 +76,10 @@ impl Cards {
             this.act(&card, &pressed, window, cx);
         }));
         let keys = SharedString::from(format!("ask-{id}-{i}-keys"));
-        if tips && i < 9 {
+        if tips && live && i < 9 {
             parts::with_keys(keys, button, tip, Kbd::label((i + 1).to_string()))
+        } else if tips && !tip.is_empty() {
+            div().id(keys).flex_none().child(button.tooltip(tip))
         } else {
             div().id(keys).flex_none().child(button)
         }
@@ -168,6 +171,39 @@ impl Cards {
         )
     }
 
+    /// The task's title: a link to the task's own page, a subtask's too. Underlined on every card,
+    /// closed or open: the way there was a button on a few open cards, and not found (12/24).
+    fn title(c: &Card, title: String, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // A card outlives its task's row for a moment, and then has nowhere to lead.
+        let task = c
+            .task_id
+            .clone()
+            .filter(|t| nav::store(cx).read(cx).data().node(t).is_some());
+        div()
+            .id(SharedString::from(format!("ask-{}-title", c.ask_id)))
+            .test_support()
+            .aria_label(SharedString::from(title.clone()))
+            // No wider than its words: beside them a click opens the card, as before.
+            .self_start()
+            .max_w_full()
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_normal()
+            .map(|d| match task {
+                None => d.child(title),
+                Some(task) => d
+                    .underline()
+                    .hover(|d| d.text_color(Tone::Muted.hsla(cx)))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        // The card just answered may have moved this one under the pointer.
+                        if !held::settling(cx) {
+                            nav::go(Route::task(task.clone()), cx);
+                        }
+                    }))
+                    .child(format!("{title}\u{a0}›")),
+            })
+    }
+
     /// The heading every card shows; a click opens or closes the card.
     fn head(&self, c: &Card, open: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // On the task's own page its name stands above (Luke 12/23).
@@ -243,15 +279,7 @@ impl Cards {
                             .child(beside),
                     ),
             )
-            .children(title.map(|t| {
-                div()
-                    .id(SharedString::from(format!("ask-{id}-title")))
-                    .test_support()
-                    .aria_label(SharedString::from(t.clone()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .whitespace_normal()
-                    .child(t)
-            }))
+            .children(title.map(|t| Self::title(c, t, cx)))
             .children(quiet::gist(c).filter(|_| !open).map(|g| {
                 div()
                     .id(SharedString::from(format!("ask-{id}-gist")))

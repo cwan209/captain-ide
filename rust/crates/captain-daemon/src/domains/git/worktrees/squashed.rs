@@ -74,6 +74,56 @@ impl Worktrees {
         let full = format!("refs/heads/{}", self.branch_of(&unit.id));
         let old = self.g(repo, &["rev-parse", &full]).await?;
         let onto = self.g(repo, &["rev-parse", onto]).await?;
+        let tree = match self.merged_tree(repo, &old, &onto, landed).await? {
+            Ok(tree) => tree,
+            Err(files) => return Ok(Restacked::Conflicts(files)),
+        };
+        let message = format!("Merge {}", self.default_branch(repo).await);
+        let mut args = self.ident(repo).await;
+        args.extend(
+            [
+                "commit-tree",
+                &tree,
+                "-p",
+                &old,
+                "-p",
+                &onto,
+                "-m",
+                &message,
+            ]
+            .map(str::to_owned),
+        );
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let new = self.g(repo, &args).await?;
+        self.advance(repo, unit, &full, &old, &new).await
+    }
+
+    /// Whether GitHub, which does not look at `landed`, would refuse a merge of `unit`'s branch into
+    /// `onto` that is fine, or make another one: a line that is in both can land twice, and nobody
+    /// hears of a conflict (round 7).
+    pub async fn lands_wrongly(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        onto: &str,
+        landed: &[Landed],
+    ) -> Result<bool, CaptainError> {
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
+        let Ok(right) = self.merged_tree(repo, &full, onto, landed).await? else {
+            return Ok(false);
+        };
+        let theirs = self.merged_tree(repo, &full, onto, &[]).await?;
+        Ok(theirs != Ok(right))
+    }
+
+    /// The files of `onto` merged into `old`, or which of them conflict.
+    async fn merged_tree(
+        &self,
+        repo: &Path,
+        old: &str,
+        onto: &str,
+        landed: &[Landed],
+    ) -> Result<Result<String, Vec<String>>, CaptainError> {
         let mut history = String::new();
         for l in landed {
             let head = format!("{}^{{commit}}", l.head);
@@ -96,31 +146,23 @@ impl Worktrees {
             "--write-tree",
             "--name-only",
             "--no-messages",
-            &old,
-            &onto,
+            old,
+            onto,
         ];
         let r = Box::pin(git(repo, &merge, &opts)).await;
         let mut lines = r.stdout.lines();
         let tree = lines.next().unwrap_or_default();
         match r.code {
-            0 => {}
+            0 => Ok(Ok(tree.to_owned())),
             1 => {
                 let files = lines.filter(|l| !l.is_empty()).map(str::to_owned);
-                return Ok(Restacked::Conflicts(files.collect()));
+                Ok(Err(files.collect()))
             }
             code => {
                 let why = r.stderr.trim();
-                return Err(internal(format!("git merge-tree failed ({code}): {why}")));
+                Err(internal(format!("git merge-tree failed ({code}): {why}")))
             }
         }
-        let message = format!("Merge {}", self.default_branch(repo).await);
-        let mut args = self.ident(repo).await;
-        args.extend(
-            ["commit-tree", tree, "-p", &old, "-p", &onto, "-m", &message].map(str::to_owned),
-        );
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let new = self.g(repo, &args).await?;
-        self.advance(repo, unit, &full, &old, &new).await
     }
 }
 
@@ -254,6 +296,26 @@ mod tests {
         r.squash(&three);
         let main = std::fs::read_to_string(r.hub.join("app.txt")).unwrap();
         assert_eq!(main, last);
+    }
+
+    /// The README of round 7: git alone merges it without a conflict, with one line twice.
+    #[tokio::test]
+    async fn a_merge_that_would_land_a_line_twice_is_noticed() {
+        let mut r = Repo::new();
+        let one = r.work(None, "import a\n\nprint a\nonce\n").await;
+        let two = r
+            .work(Some(&one), "import a\n\nprint a\nonce\n\nmore\n")
+            .await;
+        let beside = r.work(None, "import a\nimport z\n\nprint a\n").await;
+        r.squash(&one);
+        let (_, onto) = r.worktrees.fetch_default(&r.ws).await.unwrap();
+        for (w, wrongly) in [(&two, true), (&beside, false)] {
+            let got = r
+                .worktrees
+                .lands_wrongly(&r.ws, &w.task, &onto, &r.landed)
+                .await;
+            assert_eq!(got.unwrap(), wrongly, "{}", w.task.title);
+        }
     }
 
     /// A person changed the lower PR after the upper one was cut from it, and more on main.
