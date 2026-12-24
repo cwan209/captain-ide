@@ -418,7 +418,7 @@ mod tests {
         if stayed {
             kill_recorded(&[start_of(hidden)], GRACE, list_processes).await;
         }
-        assert_eq!((read, ended, stayed), (HashMap::new(), vec![], true));
+        assert_eq!((read, ended.pids, stayed), (HashMap::new(), vec![], true));
     }
 
     #[cfg(target_os = "macos")]
