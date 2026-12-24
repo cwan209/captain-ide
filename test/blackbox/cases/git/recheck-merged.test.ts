@@ -50,6 +50,17 @@ async function finished() {
       ['-C', hub, '-c', 'user.name=w', '-c', 'user.email=w@example.com', ...args],
       { encoding: 'utf8' },
     ).trim();
+  /** The person merges the PR as it is. */
+  const mergePr = async () => {
+    const [headSha, mergeSha] = [`origin/${branchOf(task)}`, 'origin/main'].map((r) => {
+      git('fetch', '-q');
+      return git('rev-parse', r);
+    });
+    gh.set([
+      { repo: 'acme/app', number: 1, headRef: branchOf(task), headSha, mergeSha, state: 'MERGED' },
+    ]);
+    await w.capJson`source poll gh-mine`;
+  };
   let merges = 0;
   /** Somebody lands `file` on main, and GitHub cannot merge the PR any more, but Captain can. */
   const land = async (file: string, checks: 'SUCCESS' | null = null) => {
@@ -81,7 +92,7 @@ async function finished() {
     (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.filter(
       (m) => m.origin === 'agent' && m.kind === 'user_text' && m.body.includes(what),
     ).length;
-  return { w, heard, land, count, verifiers, intent, cards, git, task };
+  return { w, heard, land, mergePr, count, verifiers, intent, cards, git, task };
 }
 
 describe.skipIf(!realDaemonAvailable())(
@@ -117,6 +128,19 @@ describe.skipIf(!realDaemonAvailable())(
         const files = git('ls-tree', '--name-only', `origin/${branchOf(task)}`).split('\n');
         return Promise.resolve(!files.includes('broken'));
       });
+      expect(await cards()).toEqual([]);
+    });
+
+    test('a PR merged within the wait is still checked, and mended in a new one', async () => {
+      const { w, heard, land, mergePr, count, intent, cards } = await finished();
+      await land('broken');
+      await mergePr();
+      await w.clock.advance('61s');
+      await until('the agent to get it', async () => (await count('is merged already')) === 1);
+      await until('Captain to hear it', async () => (await heard('comes as a new PR')) === 1);
+      expect(await heard('not to merge this PR')).toBe(0);
+      await until('it to be done', async () => (await intent()) === 'done');
+      await until('the new PR', async () => (await count('opened by Captain, draft')) === 2);
       expect(await cards()).toEqual([]);
     });
 
