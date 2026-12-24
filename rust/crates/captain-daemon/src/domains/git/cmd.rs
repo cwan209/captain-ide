@@ -73,6 +73,11 @@ const WRITERS: [&str; 10] = [
     "worktree",
 ];
 
+/// For every fetch the daemon makes. A repository has one `FETCH_HEAD`, and in the person's checkout
+/// it is theirs: `git fetch origin x && git checkout FETCH_HEAD` got whatever the daemon had fetched
+/// in between (#1821).
+pub(super) const KEEP_FETCH_HEAD: &str = "--no-write-fetch-head";
+
 /// The command in git's arguments, past its own options.
 pub(super) fn command_of<'a>(args: &[&'a str]) -> &'a str {
     let mut it = args.iter();

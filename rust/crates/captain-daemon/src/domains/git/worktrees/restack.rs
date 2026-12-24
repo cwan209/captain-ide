@@ -11,7 +11,7 @@ use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::Worktrees;
-use crate::domains::git::cmd::{GitOptions, git};
+use crate::domains::git::cmd::{GitOptions, KEEP_FETCH_HEAD, git};
 use crate::domains::proc::Output;
 
 const FETCH_AGAIN: usize = 5;
@@ -167,7 +167,7 @@ impl Worktrees {
             ..self.git_options(repo)
         };
         let remote = self.remote_name(repo).await;
-        let args = ["fetch", "--quiet", &remote, spec];
+        let args = ["fetch", "--quiet", KEEP_FETCH_HEAD, &remote, spec];
         let mut out = Box::pin(git(repo, &args, &opts)).await;
         for _ in 0..FETCH_AGAIN {
             if out.code == 0 || !out.stderr.contains("cannot lock ref") {
@@ -405,6 +405,21 @@ mod tests {
         sh_git(&s.upper_dir, &["merge-base", "--is-ancestor", &head, &now]);
         assert_eq!(s.restack().await, Restacked::Done);
         assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), now);
+    }
+
+    /// The daemon's fetch ran between a person's `git fetch` and what they did with it (#1821).
+    #[tokio::test]
+    async fn a_fetch_leaves_the_persons_fetch_head_alone() {
+        let s = stack().await;
+        let from = s.worktrees.branch_of(&s.lower.id);
+        sh_git(&s.repo, &["fetch", "-q", "origin", &from]);
+        let theirs = sh_git(&s.repo, &["rev-parse", "FETCH_HEAD"]);
+        commit_file(&s.hub, "other.txt", "x\n");
+        sh_git(&s.hub, &["push", "-q", "origin", "main"]);
+        let (_, onto) = s.worktrees.fetch_default(&s.repo).await.unwrap();
+        let fetched = sh_git(&s.repo, &["rev-parse", &onto]);
+        assert_eq!(fetched, sh_git(&s.hub, &["rev-parse", "main"]));
+        assert_eq!(sh_git(&s.repo, &["rev-parse", "FETCH_HEAD"]), theirs);
     }
 
     /// Real Claude, 12/23: a verifier counted what else was on main as the upper one's change.
