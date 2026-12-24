@@ -634,6 +634,8 @@ mod tests {
             "ask.decide",
             "task.verify",
             "task.delete",
+            "task.mergePr",
+            "task.readyPr",
             "run.takeover",
         ] {
             let err = check(&t, method, &json!({"id": "t_root"})).unwrap_err();

@@ -58,6 +58,7 @@ mod other_captain;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
+mod pr_buttons;
 mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
@@ -575,6 +576,16 @@ impl Domain for ShipTrees {
         reg.method("task.openPr", move |p: open_pr::Params, _: Call| {
             let me = Arc::clone(&me);
             async move { me.open_for_worker(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.mergePr", move |p: pr_buttons::Merge, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.merge_for_person(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.readyPr", move |p: pr_buttons::Ready, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.ready_for_person(&p).await }
         })?;
         Ok(())
     }
