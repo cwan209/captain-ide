@@ -224,6 +224,12 @@ impl Runs {
 
     async fn deliver_now(&self, run: &Run, m: Queued) -> SendOutcome {
         let (Ok(adapter), Some(plan)) = (self.adapter(&run.adapter), self.plan_of(&run.id)) else {
+            if run.role == RunRole::Captain && m.origin == Origin::User {
+                // Its process is gone and the row does not say so yet, for long when the disk is
+                // full (exploratory round 121, 12/24). As below: the next session gets it.
+                self.leave_with(&run.id, m);
+                return SendOutcome::Queued;
+            }
             self.sent(&run.id, &m.msg_id, false);
             return SendOutcome::AskedUser;
         };

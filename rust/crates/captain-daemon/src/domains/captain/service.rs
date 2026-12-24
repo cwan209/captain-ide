@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{
-    AddMessageParams, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Page, Run,
-    RunRole, RunState,
+    CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Page, Run, RunRole, RunState,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
@@ -45,6 +44,7 @@ mod structure;
 mod style_note;
 mod trust_ask;
 mod unanswered;
+mod unrecorded;
 mod upkeep;
 
 pub use policy::{captain_policy, drafts_dir};
@@ -208,6 +208,7 @@ pub struct Captain {
     done_news: done_news::Waiting,
     /// Answers Captain may not have heard yet, with who gave them (`answers.rs`).
     untold: InFlightFile<String>,
+    unrecorded: unrecorded::Rows,
     /// One order on a PR at a time, so none is carried out twice.
     pr_orders: tokio::sync::Mutex<pr_begun::Begun>,
 }
@@ -247,6 +248,7 @@ impl Captain {
         let pr_orders = tokio::sync::Mutex::new(pr_begun::Begun::new(&opts.home));
         let untold = InFlightFile::named(&opts.home, "captain-answers-untold.json");
         untold.load();
+        let unrecorded = unrecorded::Rows::new(&opts.home);
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -282,6 +284,7 @@ impl Captain {
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
             untold,
+            unrecorded,
             pr_orders,
         })
     }
@@ -375,31 +378,6 @@ impl Captain {
 
     fn now(&self) -> String {
         self.rt.clock.now_iso()
-    }
-
-    fn record(
-        &self,
-        run_id: &str,
-        row: &ChatRow,
-        actor: &str,
-    ) -> Result<CaptainMessage, CaptainError> {
-        let p = AddMessageParams {
-            run_id: run_id.to_owned(),
-            turn_id: row.turn_id.clone(),
-            origin: row.origin,
-            kind: row.kind,
-            body: row.body.clone(),
-            ok: row.ok,
-        };
-        self.store
-            .command_as(actor, |c, ctx| c.captain_add_message(ctx, &p))
-            .map(|r| r.message)
-    }
-
-    fn record_logged(&self, run_id: &str, row: &ChatRow) {
-        if let Err(e) = self.record(run_id, row, "system") {
-            tracing::warn!(run_id, error = %e, "dock row not recorded");
-        }
     }
 
     fn note(&self, run_id: &str, body: &str) {

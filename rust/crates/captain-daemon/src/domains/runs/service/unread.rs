@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
 use super::{Queued, Runs, State, lock, uuid_v4};
-use crate::files::{keep, keep_json};
+use crate::files::{keep, keep_json, kept};
 use crate::runtime::private_dir;
 
 const FILE: &str = "unread.json";
@@ -144,6 +144,16 @@ impl Runs {
             .or_default()
             .extend(messages);
         self.save_unread(&st, run_id);
+    }
+
+    /// Adds `m` to what Captain's run left when its process ended: the next session gets it.
+    pub(super) fn leave_with(&self, run_id: &str, m: Queued) {
+        let _st = lock(&self.st);
+        let mut left = self.kept(run_id).unwrap_or_default();
+        left.queued.push(m);
+        if let Err(e) = keep_json(&self.unread_file(run_id), &left, false) {
+            tracing::warn!(run_id, error = %e, "a message to Quoll waits for the disk");
+        }
     }
 
     /// `run_id` starts with this message in its first prompt. A daemon that dies before the agent
@@ -349,7 +359,7 @@ impl Runs {
     }
 
     fn kept(&self, run_id: &str) -> Option<Kept> {
-        let text = std::fs::read(self.unread_file(run_id)).ok()?;
+        let text = kept(&self.unread_file(run_id)).ok()?;
         serde_json::from_slice(&text)
             .inspect_err(|e| tracing::warn!(run_id, error = %e, "unread messages cannot be read"))
             .ok()
