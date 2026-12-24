@@ -5,7 +5,7 @@ pub type Pair = (f32, f32);
 
 const SMALLEST: f32 = 0.1;
 const LARGEST: f32 = 6.;
-/// Fitted, a small picture does not grow past this.
+/// Fitted, a small drawing does not grow past this.
 const FITTED: f32 = 1.5;
 /// Left free around a fitted picture.
 const MARGIN: f32 = 16.;
@@ -19,14 +19,36 @@ pub struct Place {
 }
 
 /// Fitted into its window until the person zooms or drags.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Zoom(Option<Place>);
+#[derive(Clone, Copy, Debug)]
+pub struct Zoom {
+    place: Option<Place>,
+    /// Fitted, it does not grow past this.
+    fitted: f32,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            place: None,
+            fitted: FITTED,
+        }
+    }
+}
 
 impl Zoom {
+    /// For a picture made of pixels, which blurs when it grows.
+    #[must_use]
+    pub const fn of_pixels() -> Self {
+        Self {
+            place: None,
+            fitted: 1.,
+        }
+    }
+
     #[must_use]
     pub fn place(self, window: Pair, picture: Pair) -> Place {
-        self.0.map_or_else(
-            || fitted(window, picture),
+        self.place.map_or_else(
+            || fitted(window, picture, self.fitted),
             |p| Place {
                 at: kept(p, window, picture),
                 ..p
@@ -41,7 +63,7 @@ impl Zoom {
         let scale = (was.scale * factor).clamp(SMALLEST.min(was.scale), LARGEST);
         let k = scale / was.scale;
         let to = |at: f32, around: f32| around - (around - at) * k;
-        self.0 = Some(Place {
+        self.place = Some(Place {
             scale,
             at: (to(was.at.0, around.0), to(was.at.1, around.1)),
         });
@@ -54,19 +76,19 @@ impl Zoom {
             ..was
         };
         to.at = kept(to, window, picture);
-        self.0 = Some(to);
+        self.place = Some(to);
     }
 
     pub fn fit(&mut self) {
-        self.0 = None;
+        self.place = None;
     }
 }
 
-fn fitted(window: Pair, picture: Pair) -> Place {
+fn fitted(window: Pair, picture: Pair, most: f32) -> Place {
     let one = |w: f32, p: f32| (w - 2. * MARGIN).max(1.) / p.max(1.);
     let scale = one(window.0, picture.0)
         .min(one(window.1, picture.1))
-        .min(FITTED);
+        .min(most);
     let mid = |w: f32, p: f32| (w - p * scale) / 2.;
     Place {
         scale,
@@ -102,6 +124,8 @@ mod tests {
         assert!((p.scale - 0.5).abs() < 0.001 && near(p.at, (16., 91.)));
         let p = Zoom::default().place(WINDOW, (100., 100.));
         assert!((p.scale - FITTED).abs() < 0.001 && near(p.at, (141., 91.)));
+        let p = Zoom::of_pixels().place(WINDOW, (100., 100.));
+        assert!((p.scale - 1.).abs() < 0.001 && near(p.at, (166., 116.)));
     }
 
     #[test]

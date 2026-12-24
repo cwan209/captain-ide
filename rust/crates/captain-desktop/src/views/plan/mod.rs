@@ -15,6 +15,7 @@ pub mod labels;
 pub mod model;
 pub mod parts;
 pub mod pieces;
+pub mod plain;
 pub mod round;
 pub mod table;
 

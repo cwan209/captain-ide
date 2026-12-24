@@ -50,6 +50,12 @@ export const RunSchema = z.object({
   agentStatus: z.enum(['idle', 'working', 'blocked', 'done', 'error']).optional(),
   /** Why it is blocked; only means something while agentStatus is blocked. Since 1.27. */
   agentStatusKind: z.enum(['permission', 'question', 'auth']).optional(),
+  /**
+   * What it works on right now, told by the tools it uses; absent when they do not say, and after a
+   * daemon restart until it uses the next one. `debugging`: a test failed and nothing was changed
+   * since. Since 1.59.
+   */
+  activity: z.enum(['coding', 'testing', 'debugging', 'reading']).optional(),
 });
 export type Run = z.infer<typeof RunSchema>;
 
