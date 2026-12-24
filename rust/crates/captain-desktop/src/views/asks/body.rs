@@ -97,10 +97,7 @@ pub fn body(
             )
         })
         .when(c.outside, |d| {
-            let text = t!(
-                "⚠ 能改到任务文件夹以外的东西",
-                "⚠ Can change things outside the task's folder"
-            );
+            let text = t!("⚠ 运行时不受任务的限制", "⚠ Runs without the task's limits");
             d.child(
                 div()
                     .text_xs()

@@ -28,7 +28,8 @@ pub struct Wish {
     pub command: String,
     /// All of it as written, when the card shows less.
     pub whole: String,
-    /// It can change things outside the task's folder.
+    /// It runs outside the sandbox. That says nothing about what it does: the line used to warn of
+    /// changes under a command that only read (Luke 12/24).
     pub outside: bool,
 }
 
