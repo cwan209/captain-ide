@@ -4,7 +4,7 @@
 //! y/N first), the parent's criterion still read "after delete 1 the item is gone", and the
 //! verifier, who never saw the answer, returned partial.
 
-use captain_adapters::marks::OUTSIDE_SANDBOX;
+use captain_adapters::marks::COMMANDS;
 use captain_core::domains::tasks::{HistoryItem, TaskTreeParams};
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
@@ -83,7 +83,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
         person.extend(answers(&asks).into_iter().map(|a| format!("- {on}{a}")));
         refused.extend(refusals(&asks).into_iter().map(|r| format!("  - {on}{r}")));
         allowed.extend(
-            allowed_outside(&asks)
+            allowed_commands(&asks)
                 .into_iter()
                 .map(|r| format!("  - {on}{r}")),
         );
@@ -183,11 +183,12 @@ fn refusals(asks: &[Ask]) -> Vec<String> {
         .collect()
 }
 
-/// Cards for a command outside the sandbox that the person allowed. The verifier saw such a command
-/// in the worker's evidence and called it a way around the sandbox (Mac mini 12/22).
-fn allowed_outside(asks: &[Ask]) -> Vec<String> {
+/// Cards for a command that the person allowed. The verifier saw one in the worker's evidence and
+/// called it a way around the sandbox (Mac mini 12/22). Without a sandbox auto mode stops commands,
+/// and nobody is asked for the verifier: it must know of the person's yes there too.
+fn allowed_commands(asks: &[Ask]) -> Vec<String> {
     asks.iter()
-        .filter(|a| a.kind == AskKind::Permission && a.body.contains(OUTSIDE_SANDBOX))
+        .filter(|a| a.kind == AskKind::Permission && COMMANDS.iter().any(|m| a.body.contains(m)))
         .filter(|a| a.answer.as_deref().is_some_and(|s| s.starts_with("allow")))
         .map(|a| clip(&one_line(&a.body), 300))
         .collect()
@@ -426,6 +427,7 @@ mod tests {
             ("deny", "Bash: go clean -modcache"),
             ("allow", "Bash: uv cache clean"),
             ("allow", "Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
+            ("allow", "⚠ NEEDS YOUR YES · Bash: gh pr comment 12"),
         ] {
             let p = captain_core::CreateAskParams {
                 body: body.into(),
@@ -456,7 +458,7 @@ mod tests {
         );
         assert!(!b.contains("uv cache clean"), "{b}");
         assert!(
-            b.contains("the worker recorded no output of it.\n  - Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
+            b.contains("the worker recorded no output of it.\n  - Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old\n  - ⚠ NEEDS YOUR YES · Bash: gh pr comment 12"),
             "{b}"
         );
     }
