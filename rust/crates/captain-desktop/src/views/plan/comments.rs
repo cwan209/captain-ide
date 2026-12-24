@@ -321,7 +321,7 @@ impl PlanPage {
 
     /// Something to act on in the comments.
     fn has_talk(&self) -> bool {
-        self.talk.iter().any(|c| !c.resolved) || matches!(self.drafting, Draft::SendBack(_))
+        self.talk.iter().any(|c| !c.settled()) || matches!(self.drafting, Draft::SendBack(_))
     }
 
     /// The box and the notice as they show outside the popover and the bar: (box, notice).
@@ -338,21 +338,27 @@ impl PlanPage {
     /// How many comments are open, and the way from one to the next.
     fn count(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let open = self.talk.iter().filter(|c| !c.resolved).count();
+        let new = self.talk.iter().filter(|c| c.new_answer).count();
+        let words = [
+            Some(t!("评论", "Comments").to_owned()),
+            (open > 0).then(|| tf!("{open} 条没解决", "{open} open")),
+            (new > 0).then(|| tf!("{new} 条新回答", "new answers: {new}")),
+        ];
+        let words = words.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         h_flex()
             .gap_2()
             .child(
                 div()
+                    .id("plan-comments-count")
+                    .test_support()
+                    .aria_label(SharedString::from(words.clone()))
                     .flex_1()
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(if open > 0 {
-                        tf!("评论 · {open} 条没解决", "Comments · {open} open")
-                    } else {
-                        t!("评论", "Comments").to_owned()
-                    }),
+                    .child(words),
             )
             .children(self.whole_button(cx))
-            .children((open > 0).then(|| Self::steps(cx)))
+            .children((open + new > 0).then(|| Self::steps(cx)))
     }
 
     /// Over the text while the comments sit under their words: a plan in parts, or a window with
@@ -532,6 +538,7 @@ impl PlanPage {
                 "reply" => p.open_thread(id, None, window, cx),
                 _ => {
                     if let Some(t) = &thread {
+                        p.read_answer(&t.id, cx);
                         p.run(toggle_resolved(t), cx);
                     }
                 }
@@ -553,7 +560,7 @@ impl PlanPage {
             .border_1()
             .border_color(Tone::Border.hsla(cx))
             .bg(Tone::Background.hsla(cx))
-            .when(c.resolved || c.orphaned, |d| d.opacity(0.7))
+            .when(c.settled() || c.orphaned, |d| d.opacity(0.7))
             .on_click(move |_, window, cx| {
                 let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
             })
@@ -561,7 +568,7 @@ impl PlanPage {
                 div()
                     .text_xs()
                     .text_color(muted)
-                    .when(c.resolved, gpui_kit::Styled::truncate)
+                    .when(c.settled(), gpui_kit::Styled::truncate)
                     .child(tf!(
                         "{}「{}」",
                         "{} “{}”",
@@ -575,8 +582,8 @@ impl PlanPage {
                         c.quote
                     )),
             )
-            .children(c.resolved.then(|| Self::settled(c, cx)))
-            .children(c.comments.iter().filter(|_| !c.resolved).enumerate().map(
+            .children(c.settled().then(|| Self::settled(c, cx)))
+            .children(c.comments.iter().filter(|_| !c.settled()).enumerate().map(
                 |(i, (who, body))| {
                     // Replies sit under the first comment, as in the popover's thread.
                     div()
@@ -593,6 +600,7 @@ impl PlanPage {
                         ))
                 },
             ))
+            .children(Self::read_button(c, cx))
             .captain_menu(Rc::new(menu), pick)
             .into_any_element()
     }
