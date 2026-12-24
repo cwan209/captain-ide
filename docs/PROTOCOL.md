@@ -10,6 +10,7 @@
 1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
+1.70.0（12/24）：经验每周自动整理一次。`LessonState` 加 `removed`（`lesson.list` 只在 `state: removed` 时列出，`lesson.keep` 恢复），实体加可选 `byPerson`、`removedWhy`，事件加 `lesson.removed`。
 1.69.0（12/24）：`lesson.list` 加可选 `givenTo`（这个任务的 agent 拿到的那几条经验）。经验从这版起默认留下，`proposed` 只剩以前等人决定的。
 1.68.0（12/24）：加 `captain.readPr`（Captain 自己读一个 PR 的标题、说明、文件、评论，带 `diff` 时还有代码，用来回答人的问题，不建任务）。只有 Captain 能调用，什么都不改；太长的部分会截断，`cut` 写明是哪些。
 1.67.0（12/24）：加 `run.steps`（agent 说了什么、跑了什么：每条命令的起止时间、退出码和输出的结尾，verifier 和 worker 都一样）。`capi run log` 不带 `--offset`、`--limit`、`--json` 时把它印成文字。

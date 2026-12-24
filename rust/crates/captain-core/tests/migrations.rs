@@ -347,6 +347,8 @@ fn rust_only_migrations_add_only_their_tables() {
             "events_type",
             // v26
             "lesson_looks",
+            // v30
+            "lesson_tidies",
             "lessons",
             // v29
             "lessons_given",

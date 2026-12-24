@@ -7,8 +7,10 @@
 //! task's do (§5.9).
 
 mod record;
+mod tidy;
 
 pub use record::{FinishedTree, MAX_TRIES, TreeRecord};
+pub use tidy::Removal;
 
 use captain_protocol::IdKind;
 use rusqlite::Connection;
@@ -32,12 +34,18 @@ pub struct Lesson {
     pub title: String,
     pub body: String,
     pub evidence: String,
-    /// `kept`, or `proposed`: it waits for the person, and later tasks do not get it.
+    /// `kept`, or later tasks do not get it: `proposed` waits for the person, `removed` was taken
+    /// out by the weekly tidy-up.
     pub state: String,
     pub task_id: String,
     pub task_title: String,
     pub created_at: String,
     pub updated_at: String,
+    /// The person kept, reworded or brought it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_person: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_why: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,17 +104,18 @@ pub struct Kept {
 }
 
 const SELECT: &str = "SELECT id, repo, kind, title, body, evidence, state, task_id, task_title, \
-                      created_at, updated_at FROM lessons";
+                      created_at, updated_at, by_person, removed_why FROM lessons";
 
 /// Insert or overwrite from the full row (commands and replay alike).
 fn put(conn: &Connection, l: &Lesson) -> Result<()> {
     execute(
         conn,
         "INSERT INTO lessons (id, repo, kind, title, body, evidence, state, task_id, task_title,
-                              created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                              created_at, updated_at, by_person, removed_why)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, body = excluded.body,
-           state = excluded.state, updated_at = excluded.updated_at",
+           state = excluded.state, updated_at = excluded.updated_at,
+           by_person = excluded.by_person, removed_why = excluded.removed_why",
         &[
             &l.id,
             &l.repo,
@@ -119,6 +128,8 @@ fn put(conn: &Connection, l: &Lesson) -> Result<()> {
             &l.task_title,
             &l.created_at,
             &l.updated_at,
+            &l.by_person,
+            &l.removed_why,
         ],
     )
     .map(drop)
@@ -176,7 +187,7 @@ pub(crate) fn forget_tasks(tx: &mut Tx<'_>, tasks_json: &str, kept_too: bool) ->
 /// Rebuild from one `lesson.*` event.
 pub(crate) fn replay(conn: &Connection, kind: &str, id: &str, p: &Obj) -> Result<()> {
     match kind {
-        "lesson.proposed" | "lesson.kept" => {
+        "lesson.proposed" | "lesson.kept" | "lesson.removed" => {
             let row = p
                 .get("lesson")
                 .cloned()
@@ -199,7 +210,8 @@ fn only_the_person(ctx: &Ctx) -> Result<()> {
 }
 
 impl Core {
-    /// Those waiting for the person first, then the newest.
+    /// Those waiting for the person first, then the newest. What the tidy-up removed only when
+    /// asked for: an older app would show it as kept.
     pub fn lesson_list(&self, p: &LessonListParams) -> Result<Lessons> {
         let given_to = p
             .given_to
@@ -209,7 +221,7 @@ impl Core {
         let items = select(
             &self.conn,
             &format!(
-                "{SELECT} WHERE (?1 IS NULL OR state = ?1) AND (?2 IS NULL OR repo = ?2)
+                "{SELECT} WHERE state IS coalesce(?1, nullif(state, 'removed')) AND (?2 IS NULL OR repo = ?2)
                  AND (?3 IS NULL
                       OR id IN (SELECT lesson_id FROM lessons_given WHERE task_id = ?3))
                  ORDER BY state = 'kept', created_at DESC, id DESC"
@@ -241,6 +253,8 @@ impl Core {
                     task_title: task.title.clone(),
                     created_at: tx.now().to_owned(),
                     updated_at: tx.now().to_owned(),
+                    by_person: false,
+                    removed_why: None,
                 };
                 write(tx, "lesson.proposed", &l)?;
                 items.push(l);
@@ -278,6 +292,8 @@ impl Core {
                     .ok_or_else(|| internal("lesson row vanished"))?;
             let before = lesson.clone();
             "kept".clone_into(&mut lesson.state);
+            lesson.by_person = true;
+            lesson.removed_why = None;
             if let Some(t) = &p.title {
                 t.trim().clone_into(&mut lesson.title);
             }
