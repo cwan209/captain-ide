@@ -1,12 +1,14 @@
 //! The code tab's patches: kept ones shown at once, fetched ahead one at a time, built diffs
 //! reused when going back. Part of [`super::CodeView`]; split off to keep `view.rs` small.
 
+use std::sync::Arc;
+
 use gpui_kit::component::diff::{
-    DiffFile, DiffLinePosition, DiffParseOptions, DiffSide, DiffState,
+    Diff, DiffFile, DiffLinePosition, DiffParseOptions, DiffSide, DiffState,
 };
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, div};
 
 use super::super::editor_line::{first_line, same_place};
 use super::super::flipped;
@@ -264,6 +266,32 @@ impl CodeView {
                 Err(_) => {}
             }
         });
+    }
+
+    /// The diff of the open file, with its comments.
+    pub(super) fn patch_body(&self, state: &Entity<DiffState>, text: &Arc<str>) -> AnyElement {
+        let (cards, notes, text) = (self.notes.clone(), self.notes.clone(), text.clone());
+        // Wrapped, not clipped: split columns otherwise cut long lines at their edge
+        // and only a shared sideways scroll shows the rest (desktop dogfood #604).
+        let diff = Diff::new(state)
+            .line_number(true)
+            .sticky_header(true)
+            .soft_wrap(true)
+            .annotations(self.marks.2.iter().cloned())
+            .render_annotation(move |a, _, cx| {
+                let (id, placed) = (a.id().to_string(), a.position().is_some());
+                cards.update(cx, |n, cx| n.card(&id, placed, cx))
+            })
+            .on_add_annotation(move |range, window, cx| {
+                notes.update(cx, |n, cx| n.comment_on(range, &text, window, cx));
+            });
+        div()
+            .id("code-diff")
+            .test_support()
+            .aria_label("diff")
+            .size_full()
+            .child(diff)
+            .into_any_element()
     }
 
     /// Fetch the next queued patch ahead, one at a time so the daemon stays free for clicks.
