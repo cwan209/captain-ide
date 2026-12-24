@@ -36,7 +36,7 @@ pub(super) fn commits_in(command: &str, cwd: &Path) -> Option<PathBuf> {
 }
 
 /// `to` seen from `dir`. A `..` may lead elsewhere through a symlink, `-` and `~` anywhere.
-fn below(dir: &Path, to: &str) -> Option<PathBuf> {
+pub(super) fn below(dir: &Path, to: &str) -> Option<PathBuf> {
     let plain = !to.starts_with(['-', '~', '$'])
         && !to.contains('*')
         && Path::new(to)
@@ -45,7 +45,7 @@ fn below(dir: &Path, to: &str) -> Option<PathBuf> {
     plain.then(|| dir.join(to))
 }
 
-fn root_of(dir: &Path) -> Option<PathBuf> {
+pub(super) fn root_of(dir: &Path) -> Option<PathBuf> {
     let real = dir.canonicalize().ok()?;
     real.ancestors()
         .find(|d| d.join(".git").exists())
@@ -53,7 +53,7 @@ fn root_of(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Whether this step of `git` commits; `None` when it is neither that nor a look at the work.
-fn git_step(args: &[&str]) -> Option<bool> {
+pub(super) fn git_step(args: &[&str]) -> Option<bool> {
     let (verb, rest) = args.split_first()?;
     let has = |bad: &[&str]| {
         rest.iter().any(|w| {

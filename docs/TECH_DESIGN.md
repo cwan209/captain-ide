@@ -2356,7 +2356,10 @@ secret / password / token、连接串、cookie、浏览器存储、API key 或�
 Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
 只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。
 重定向、命令替换、没列出的参数一律照旧弹卡。沙箱外打印文件（`cat`）和 `git` 也照旧弹卡：前者只可能多读到 Captain 自己的密钥，
-后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。Captain 自己的文件另外再按解析后的真实路径查一次，碰到就照常弹卡。
+后者会执行目录配置里写的程序。
+任务自己仓库的命令（make 目标、包脚本、测试和构建、`docker compose`、提交）在沙箱外也不弹卡（Luke 12/24："本repo的命令不用block啊"，`shell_own.rs`），
+只要整行没有写明任务文件夹以外的路径，也不是发布、部署或安装到系统。这不是一道墙：这些命令跑的是 agent 可能改过的代码，能做本人能做的一切；
+沙箱内能连 Docker 也一样，容器可以挂载任意文件夹。`workerLimits: sandbox` 时照旧弹卡。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。Captain 自己的文件另外再按解析后的真实路径查一次，碰到就照常弹卡。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 
@@ -2756,8 +2759,8 @@ main ──●──────────────────────
               captain/t_c ──────────────────┘
 ```
 
-- 本文里的 `captain/<task>` 指任务自己的分支。12/24 起新分支叫 `captain/<单号>-<标题>-<id 末 4 位>`（如
-  `captain/ABC-123-latency-report-7f3a`），规则见 `git/worktrees/naming.rs`；名字建好就不变，以 worktree 记录为准，旧分支保留旧名。
+- 本文里的 `captain/<task>` 指任务自己的分支。12/24 起新分支叫 `quoll/<单号>-<标题>-<id 末 4 位>`（如
+  `quoll/ABC-123-latency-report-7f3a`），规则见 `git/worktrees/naming.rs`；名字建好就不变，以 worktree 记录为准，旧分支保留旧名，`captain/` 开头的照样认得。
 - 顶层任务批准时，从 `main` 建集成分支 `captain/<task>`，记下 `base_sha`。
 - 每个子任务从父分支切出自己的分支 `captain/<task>`，在自己的 git worktree 里跑（worker 的 `cwd` 就是它）。
   子任务的 PR 指向**父分支**，合并方式用 merge commit（或 squash，但每个子任务在父分支上留下恰好一个提交）。

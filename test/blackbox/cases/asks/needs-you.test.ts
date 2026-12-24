@@ -1,7 +1,7 @@
 // #25 acceptance: an agent's permission request lands in Needs you, the user decides it there, and
 // the agent carries on; a worker's question goes to its leader and the answer comes back.
 // Runs with CAPTAIN_BLACKBOX_REAL=1 (set in CI).
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   ANSWER_IN_TERMINAL,
@@ -178,6 +178,9 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
   // Luke 12/23: every commit has its own message, so a yes to the exact command never counted again.
   test('allowing a commit for the task covers its next commits, and nothing chained on', async () => {
     const w = await world({ agents: { worker: 'ask-commits' } });
+    // Without it a commit in the task's own repository gives no card at all.
+    const limits = { agents: { workerLimits: 'sandbox' } };
+    writeFileSync(join(w.home, 'config.json'), JSON.stringify(limits));
     const { task } = await w.capJson<{ task: Task }>`task new ${'Write the page'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     const first = await openAsk(w, '--route-to user');
@@ -193,6 +196,28 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
         .filter((e) => e.t === 'permission')
         .map((e) => e['approved']),
     ).toEqual([true, true, false]);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  // Luke 12/24, on a card for `make test`: the repository's own commands need not be blocked.
+  test("the repository's own commands need no card, what reaches further does", async () => {
+    const w = await world({ agents: { worker: 'ask-own-repo' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Run the tests'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    expect(first.body).toContain('make deploy');
+    await w.capJson`ask decide ${first.id} --decision allow --scope task`;
+    const second = await openAsk(w, '--route-to user');
+    expect(second.body).toContain('make test > ~/.zshrc');
+    await w.capJson`ask decide ${second.id} --decision deny`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    expect(
+      w
+        .agentLog()
+        .filter((e) => e.t === 'permission')
+        .map((e) => e['approved']),
+    ).toEqual([true, true, true, true, true, false]);
     await w.cap`run stop ${run.id} --yes`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
