@@ -67,6 +67,8 @@ enum Shown {
         body: Body,
         /// Made at the first render, which has the window an editor needs.
         editor: Option<Entity<EditorState>>,
+        /// The diff it holds, if it is a patch.
+        inner: Option<Inner>,
     },
     /// A file with comments that the diff does not list any more.
     Gone(String),
@@ -290,11 +292,15 @@ impl CodeView {
                     return;
                 }
                 this.shown = match reply.and_then(|v| parse::<ReadResult>("code.read", v)) {
-                    Ok(r) => Shown::Text {
-                        path,
-                        body: r.body(),
-                        editor: None,
-                    },
+                    Ok(r) => {
+                        let body = r.body();
+                        Shown::Text {
+                            inner: this.held(&path, &body, cx),
+                            path,
+                            body,
+                            editor: None,
+                        }
+                    }
                     Err(e) => Shown::Error(crate::views::problem::reason(&e).into()),
                 };
                 this.read_page(cx);
@@ -357,11 +363,11 @@ impl CodeView {
 
     pub(super) fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.mode = mode;
-        if let Shown::Patch { state, inner, .. } = &self.shown {
+        if let Some(inner) = self.held_diff() {
+            inner.set_mode(mode, cx);
+        }
+        if let Shown::Patch { state, .. } = &self.shown {
             state.update(cx, |s, cx| s.set_mode(mode, cx));
-            if let inner::AsPatch::Yes(inner) = inner {
-                inner.set_mode(mode, cx);
-            }
         }
         cx.notify();
     }
@@ -424,6 +430,7 @@ impl CodeView {
             path,
             body: Body::Text(text),
             editor: editor @ None,
+            ..
         } = &mut self.shown
         {
             grammars::register();
@@ -543,7 +550,9 @@ impl CodeView {
                 }
             })
             .when(
-                markdown || matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
+                markdown
+                    || self.held_diff().is_some()
+                    || matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
                 |d| d.child(self.header(cx)),
             )
             .children(self.cut_line(cx))

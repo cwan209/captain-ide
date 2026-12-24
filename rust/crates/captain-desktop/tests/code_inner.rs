@@ -37,18 +37,25 @@ struct Page {
 fn open(cx: &mut TestAppContext, path: &str, status: &str, diff: &str, text: &str) -> Page {
     let app = support::open(cx, support::sample());
     let now = Rc::new(RefCell::new((diff.to_owned(), text.to_owned())));
+    // A task without a repository has only files.
+    let view = if status == "plain" {
+        "none"
+    } else {
+        "worktree"
+    };
     let (file, status, from) = (path.to_owned(), status.to_owned(), now.clone());
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
             s.answer_with(move |method, params| {
                 let (diff, text) = from.borrow().clone();
                 Ok(match method {
-                    "code.diff" => json!({"taskId": "t_a", "view": "worktree", "base": null,
+                    "code.diff" => json!({"taskId": "t_a", "view": view, "base": null,
                         "head": null, "truncated": false, "note": null, "pending": [],
                         "overlaps": [], "patch": params["path"].as_str().map(|_| &diff),
                         "files": [{"path": file, "oldPath": null, "status": status,
                             "additions": diff.len(), "deletions": 0, "binary": false,
                             "tasks": ["t_a"]}]}),
+                    "code.tree" => json!({"root": {}, "truncated": false, "files": [file]}),
                     "code.read" => json!({"taskId": "t_a", "path": file, "content": text,
                         "size": text.len(), "binary": false, "truncated": false}),
                     "comment.list" => json!({"threads": []}),
@@ -218,4 +225,14 @@ fn what_cannot_be_drawn_is_shown_as_it_is(cx: &mut TestAppContext) {
     );
     assert!(p.shows(cx, "code-diff"));
     assert!(!p.shows(cx, "code-raw"));
+}
+
+#[gpui_kit::test]
+fn a_task_without_a_repository_draws_it_too(cx: &mut TestAppContext) {
+    let p = open(cx, "pr.patch", "plain", "", HELD);
+    assert!(p.shows(cx, "patch-diff"));
+    p.click(cx, "code-raw");
+    assert!(p.shows(cx, "code-text"));
+    p.click(cx, "code-split");
+    assert!(p.shows(cx, "patch-diff"));
 }
