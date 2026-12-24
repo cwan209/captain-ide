@@ -24,7 +24,7 @@ mod work;
 pub use standing::GO_ON;
 pub use stray::stray;
 pub use unanswered::to_send_again;
-pub use work::{RETRY, command, deliver};
+pub use work::{KEEPS_TRYING, RETRY, command, deliver};
 
 use crate::store::model::Ask;
 use crate::views::problem;

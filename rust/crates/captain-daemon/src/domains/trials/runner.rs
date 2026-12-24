@@ -28,6 +28,7 @@ use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
+mod again;
 pub(super) mod asking;
 mod brief;
 pub(super) mod cancelled;
@@ -249,8 +250,12 @@ impl Trials {
         let me = Arc::clone(self);
         let run_id = run_id.to_owned();
         tokio::spawn(async move {
+            let mut outcome = TrialOutcome::Failed;
             let res = async {
                 let ended = me.store.query(|c| c.run_get(&run_id))?.run;
+                if ended.state == RunState::Idle {
+                    outcome = TrialOutcome::Finished;
+                }
                 if restart::session_gone(&ended) {
                     return me.start_over(&key.0, key.1).await;
                 }
@@ -259,7 +264,8 @@ impl Trials {
             };
             if let Err(err) = res.await {
                 tracing::error!(trial = key.0, variant = key.1, error = %err, "could not finish a trial variant");
-                me.lock().variants.remove(&key);
+                me.not_judged(&key, outcome, TrialCommands::None, &err)
+                    .await;
             }
         });
     }
@@ -310,6 +316,7 @@ impl Trials {
         if let Err(e) = self.worktrees.commit_leftovers(path).await {
             tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
         }
+        self.worktrees.comparable(path, base).await?;
         let (files, _, _) = self.worktrees.diff_size(path, &full.trial.base_sha).await;
         if files == 0 {
             // Nothing to judge: a verifier shown a finished base would pass the empty work.
@@ -401,6 +408,8 @@ impl Trials {
                     let mut st = self.lock();
                     st.by_run.insert(v.id.clone(), (trial_id.clone(), k));
                     if let Some(live) = st.variants.get_mut(&(trial_id.clone(), k)) {
+                        // What the worker got over is no reason for a verifier without a verdict.
+                        live.error = None;
                         live.phase = Phase::Judging {
                             run: worker_run.to_owned(),
                             verifier: v.id.clone(),
@@ -540,13 +549,14 @@ impl Trials {
                 .await;
             if let Err(err) = res {
                 tracing::error!(trial = trial_id, variant = k, error = %err, "could not record a trial variant");
-                me.lock().variants.remove(&(trial_id, k));
+                me.not_judged(&(trial_id, k), TrialOutcome::Finished, commands, &err)
+                    .await;
             }
         });
     }
 
     async fn record_judged(
-        &self,
+        self: &Arc<Self>,
         trial_id: &str,
         k: i64,
         commands: TrialCommands,
@@ -580,6 +590,9 @@ impl Trials {
             return self
                 .end_variant(trial_id, k, finished, commands, verdict)
                 .await;
+        }
+        if error.is_none() && self.verify_again(&full, row, commands).await? {
+            return Ok(());
         }
         let why = error.map_or_else(
             || "the verifier ended without a verdict".to_owned(),
@@ -667,6 +680,24 @@ impl Trials {
             "trial variant ended"
         );
         Ok(())
+    }
+
+    /// Captain could not check the variant: its repository was moved away, or the disk is full.
+    /// Forgotten, it "ran" for good and held its task (exploratory HS113, 12/24).
+    async fn not_judged(
+        &self,
+        (trial_id, k): &(String, i64),
+        outcome: TrialOutcome,
+        commands: TrialCommands,
+        err: &CaptainError,
+    ) {
+        let judged = Judged::unchecked(&err.body.message);
+        let ended = self
+            .end_variant(trial_id, *k, outcome, commands, Some(judged))
+            .await;
+        if let Err(e) = ended {
+            tracing::error!(trial = trial_id, variant = k, error = %e, "could not end a trial variant");
+        }
     }
 
     /// A variant whose worker never started: failed, nothing spent.

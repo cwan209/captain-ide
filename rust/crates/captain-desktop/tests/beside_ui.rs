@@ -6,8 +6,11 @@
 mod support;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use captain_desktop::app::routes::Route;
+use captain_desktop::ui::open_path::OpenWith;
+use captain_desktop::ui::tone::Tone;
 use captain_desktop::views::home::beside;
 use gpui_kit::base::test_support::texts;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
@@ -269,4 +272,22 @@ fn code_opens_at_its_line_and_the_message_box_keeps_the_keys(cx: &mut TestAppCon
     let seen = lines_in_sight(cx);
     assert!(seen.contains(&8) && !seen.contains(&299), "{seen:?}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), lines.join("\n"));
+}
+
+/// Only a file shown beside the chat gave the keys back: after any other link the next words typed
+/// were lost.
+#[gpui_kit::test]
+fn a_link_that_shows_nothing_here_leaves_the_keys_with_the_message(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.bin"), [0, 1, 2]).unwrap();
+    // One is not there, the other is for the editor. Finder and Preview have no stand-in here.
+    for name in ["gone.md", "a.bin"] {
+        cx.update(|cx| cx.set_global(OpenWith(Arc::new(|_| ("ok".into(), Tone::Muted)))));
+        let app = open(cx, &dir.path().join(name), 1280.);
+        click_words(&app, "the report", cx);
+        cx.run_until_parked();
+        assert!(has(&app, "captain-notice", cx) && !has(&app, "beside", cx));
+        typed(&app, cx);
+        assert!(sends(&app, cx), "{name}");
+    }
 }

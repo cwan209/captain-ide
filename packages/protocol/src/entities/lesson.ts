@@ -16,7 +16,7 @@ export type LessonState = z.infer<typeof LessonStateSchema>;
 /** What a finished task taught, for later tasks in the same repository. Since 1.56. */
 export const LessonSchema = z.object({
   id: LessonIdSchema,
-  /** As on the task it came from. */
+  /** The directory of the repository its task worked in. */
   repo: z.string(),
   kind: LessonKindSchema,
   title: z.string(),

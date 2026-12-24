@@ -277,3 +277,34 @@ async fn a_comment_goes_to_the_run_that_took_over() {
         .collect();
     assert_eq!(to, [new.as_str()]);
 }
+
+/// Luke 12/24: a comment on the plan as a whole. Named by the top task alone, it read as one on
+/// that task's own title.
+#[tokio::test]
+async fn a_comment_on_the_top_task_of_a_plan_is_on_the_whole_plan() {
+    let h = Harness::new(true).await;
+    let mut ids = Vec::new();
+    for title in ["plan", "part"] {
+        let parent = ids.first().cloned().unwrap_or(serde_json::Value::Null);
+        let mut p = json!({"title": title, "phase": "draft"});
+        if !parent.is_null() {
+            p["parentId"] = parent;
+        }
+        ids.push(h.ok("task.create", p).await["task"]["id"].clone());
+    }
+    let leader = live_run(&h.store, ids[0].as_str(), RunRole::Leader).id;
+    for (id, body) in ids.iter().zip(["more layers", "too big"]) {
+        let p = json!({"taskId": id, "field": "node", "body": body});
+        h.ok("comment.add", p).await;
+    }
+    settle().await;
+    h.domains.comments.flush().await;
+    settle().await;
+    let told = h.runs.calls().into_iter().find_map(|c| match c {
+        RunCall::Send(to, t) if to == leader => Some(t),
+        _ => None,
+    });
+    let told = told.expect("the leader hears it");
+    assert!(told.contains("the whole plan of \"plan\""), "{told}");
+    assert!(!told.contains("the whole plan of \"part\""), "{told}");
+}

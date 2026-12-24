@@ -491,6 +491,24 @@ impl Worktrees {
         Ok(())
     }
 
+    /// An error when git cannot compare `dir` with `base`. [`Self::diff_size`] then counts no file,
+    /// which reads as "the variant changed nothing" of one whose repository was moved away.
+    pub async fn comparable(&self, dir: &Path, base: &str) -> Result<(), CaptainError> {
+        if !dir.exists() {
+            return Err(validation(format!("{} is gone", dir.display())));
+        }
+        let commit = format!("{base}^{{commit}}");
+        let r = self.raw(dir, &["rev-parse", "--verify", &commit]).await;
+        if r.code == 0 {
+            return Ok(());
+        }
+        let why = r.stderr.trim();
+        Err(validation(format!(
+            "git could not read {}: {why}",
+            dir.display()
+        )))
+    }
+
     /// Files changed, lines added and removed in `dir` since `base`, uncommitted work and new
     /// files included (what a verifier sees with `git diff <base>`).
     pub async fn diff_size(&self, dir: &Path, base: &str) -> (i64, i64, i64) {

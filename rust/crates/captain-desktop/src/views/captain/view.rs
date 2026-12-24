@@ -9,8 +9,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, SharedString, Subscription,
-    TestSupportExt as _, Window, div,
+    AnyElement, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable as _, SharedString,
+    Subscription, TestSupportExt as _, Window, div,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -131,6 +131,12 @@ fn attach(run: &str) -> Connect {
     let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.body.message);
     Box::new(move |cols, rows| opts.and_then(|o| Source::attach_direct(&o, &id, cols, rows)))
 }
+
+/// A clicked link was dealt with. The click gave the keyboard to the words around it.
+#[derive(Debug, Clone, Copy)]
+pub struct LinkFollowed;
+
+impl EventEmitter<LinkFollowed> for CaptainPanel {}
 
 impl CaptainPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -453,7 +459,9 @@ impl CaptainPanel {
     fn open_link(url: &str, cx: &mut Context<Self>) {
         let opened = links::open(url, cx);
         cx.spawn(async move |this, cx| {
-            let Some((text, tone)) = opened.await else {
+            let said = opened.await;
+            let _ = this.update(cx, |_, cx| cx.emit(LinkFollowed));
+            let Some((text, tone)) = said else {
                 return;
             };
             let notice = Some((text, tone == Tone::NeedsYou));

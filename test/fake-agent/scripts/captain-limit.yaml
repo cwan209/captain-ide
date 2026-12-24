@@ -1,0 +1,12 @@
+# Captain runs into the usage limit with the person's message and once more at the first try after it.
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your session limit · resets 3pm" }
+- wait_input: { contains: 'usage limit was reached', timeout: 30s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your session limit · resets 3pm" }
+- wait_input: { contains: 'usage limit was reached', timeout: 30s }
+- stop: 'Here is your answer.'

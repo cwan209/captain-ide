@@ -221,6 +221,19 @@ fn an_action_during_a_sign_in_does_not_take_its_answer() {
     let now = Instant::now();
     let set = json!({"connector": {"roles": ["leader", "worker"]}});
     assert_eq!(p.answer(role, Ok(set), now), None);
+    let said = |p: &Page| p.notice.clone().unwrap().0;
+    assert_eq!(
+        said(&p),
+        "jira：给 leader, worker。正在跑的 leader 停下后，你再给它发消息时才用得上"
+    );
+    for (roles, words) in [
+        (json!(["worker"]), "jira：给 worker"),
+        (json!([]), "jira：现在没有 agent 能用"),
+    ] {
+        let set = json!({"connector": {"roles": roles}});
+        p.answer(Act::ToggleRole("jira".into(), "leader"), Ok(set), now);
+        assert_eq!(said(&p), words);
+    }
     let page = json!({"authorizeUrl": "https://auth.example.com/a"});
     let open = p.answer(login, Ok(page), now);
     assert_eq!(open.as_deref(), Some("https://auth.example.com/a"));

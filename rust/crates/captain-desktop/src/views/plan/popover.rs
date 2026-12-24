@@ -329,7 +329,7 @@ impl PlanPage {
                 .and_then(|d| quote_at(&self.data, d, r.clone()))
                 .map(|q| as_read(&q.quote))
                 .unwrap_or_default(),
-            (Pop::Task(id), None) => self.data.node(id).map_or("", |n| &n.title).to_owned(),
+            (Pop::Task(id), None) => super::model::about(&self.data, id).unwrap_or_default(),
             _ => String::new(),
         };
         let body = v_flex()
@@ -362,6 +362,9 @@ impl PlanPage {
                 // Only the thread shrinks when the box is full; the quote, box and buttons keep
                 // their height (the quote was cut in half).
                 div()
+                    .id("plan-pop-quote")
+                    .test_support()
+                    .aria_label(SharedString::from(quote.trim().to_owned()))
                     .flex_none()
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))

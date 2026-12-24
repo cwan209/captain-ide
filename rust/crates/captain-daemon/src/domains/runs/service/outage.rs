@@ -9,8 +9,9 @@ use std::time::Duration;
 use captain_core::Run;
 
 use super::{Runs, lock};
+use crate::run_control::StoppedBy;
 
-const GO_ON: &str = "Your last turn ended because Claude's servers could not be reached or were overloaded. Continue with your task from where you stopped.";
+pub(super) const GO_ON: &str = "Your last turn ended because Claude's servers could not be reached or were overloaded. Continue with your task from where you stopped.";
 const FIRST_MS: i64 = 60_000;
 const LONGEST_MS: i64 = 60 * 60_000;
 /// About seven hours: what still fails then does not pass by itself.
@@ -62,7 +63,9 @@ impl Runs {
                     return;
                 }
             }
-            if lock(&me.outages).0.get(&id) == Some(&n) && !me.tell_to_go_on(&id, GO_ON).await {
+            if lock(&me.outages).0.get(&id) == Some(&n)
+                && !me.tell_to_go_on(&id, StoppedBy::Outage).await
+            {
                 me.outage_is_over(&id);
             }
         });

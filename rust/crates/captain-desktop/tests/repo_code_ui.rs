@@ -6,8 +6,8 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
-use gpui_kit::TestAppContext;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{ClickOptions, TestWindowExt as _};
+use gpui_kit::{Modifiers, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 const PATCH: &str = "diff --git a/src/api/a.rs b/src/api/a.rs\n--- a/src/api/a.rs\n+++ b/src/api/a.rs\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n";
@@ -19,6 +19,25 @@ fn diff(params: &Value, view: &str, patch: &str) -> Value {
         "note": null, "patch": params["path"].as_str().map(|_| patch), "pending": [],
         "overlaps": [], "files": [{"path": "src/api/a.rs", "oldPath": null, "status": "modified",
         "additions": 1, "deletions": 1, "binary": false, "tasks": ["t_a"]}]})
+}
+
+/// One name wide enough to click without knowing the font.
+const CALL: &str = "call_a_name_that_is_wide_enough_to_click();\n";
+
+/// `call…` is defined once, in b.rs; the plain words are in two files.
+fn search(params: &Value) -> Value {
+    let query = params["query"].as_str().unwrap();
+    let line =
+        |path: &str, line: u32, text: &str| json!({"path": path, "line": line, "text": text});
+    let items = match (query.contains("func"), params["regex"] == true) {
+        (true, _) if query.contains("call_a") => vec![line("src/api/b.rs", 40, "fn call_a_n() {")],
+        (_, true) => vec![],
+        _ => vec![
+            line("README.md", 1, "  plain words"),
+            line("docs/a.md", 1, "plain"),
+        ],
+    };
+    json!({"root": {}, "engine": "git-grep", "truncated": false, "items": items})
 }
 
 fn open(cx: &mut TestAppContext, content: &'static str, view: &'static str) -> support::TestApp {
@@ -38,10 +57,17 @@ fn open(cx: &mut TestAppContext, content: &'static str, view: &'static str) -> s
                     }
                     "code.read" => {
                         let changed = params["path"] == "src/api/a.rs";
-                        let text = if changed { content } else { "plain\n" };
-                        json!({"root": {}, "path": params["path"], "size": 9, "binary": false,
+                        let text = match params["path"].as_str() {
+                            _ if changed => content.to_owned(),
+                            Some("src/main.rs") => CALL.repeat(12),
+                            Some("src/api/b.rs") => "line\n".repeat(80),
+                            _ => "plain\n".to_owned(),
+                        };
+                        let binary = content == "binary\n" && !changed;
+                        json!({"root": {}, "path": params["path"], "size": 9, "binary": binary,
                             "tooLarge": false, "content": text})
                     }
+                    "code.search" => search(params),
                     _ => json!({}),
                 })
             });
@@ -145,6 +171,20 @@ fn changes_that_do_not_fit_the_file_are_not_marked(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui_kit::test]
+fn a_file_that_cannot_be_shown_has_a_way_back(cx: &mut TestAppContext) {
+    let app = open(cx, "binary\n", "worktree");
+    app.window(cx, |w, cx| w.click(("code-row", 0usize), cx));
+    click(&app, cx, "code-mode-repo");
+    app.window(cx, |w, cx| w.click(("repo-row", 5usize), cx));
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, _| assert!(w.try_find("repo-file").is_none()));
+    click(&app, cx, "repo-back");
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("repo-file").label(), Some("src/api/a.rs"));
+    });
+}
+
 /// What is written over the file that is open in both modes.
 fn note(cx: &mut TestAppContext, content: &'static str) -> String {
     let app = open(cx, content, "worktree");
@@ -191,4 +231,54 @@ fn a_file_that_went_away_says_so(cx: &mut TestAppContext) {
 fn a_task_without_a_repository_has_no_second_mode(cx: &mut TestAppContext) {
     let app = open(cx, "", "none");
     app.window(cx, |w, _| assert!(w.try_find("code-mode-repo").is_none()));
+}
+
+fn file(app: &support::TestApp, cx: &mut TestAppContext) -> String {
+    app.window(cx, |w, _| w.find("repo-file").label().unwrap().to_owned())
+}
+
+#[gpui_kit::test]
+fn a_name_goes_to_its_definition_and_back(cx: &mut TestAppContext) {
+    let app = open(cx, "keep\nnew\n", "worktree");
+    click(&app, cx, "code-mode-repo");
+    app.window(cx, |w, cx| {
+        w.click("repo-filter", cx);
+        w.input("main", cx);
+        w.press("enter", cx);
+    });
+    app.window(cx, |_, _| ());
+    let at = ClickOptions::new().with_offset(point(px(180.), px(100.)));
+    // A plain click only puts the cursor there.
+    app.window(cx, |w, cx| w.click_with_options("repo-file", at, cx));
+    assert_eq!(file(&app, cx), "src/main.rs");
+    let at = at.with_modifiers(cx.update(|cx| Modifiers::secondary_key(cx)));
+    app.window(cx, |w, cx| w.click_with_options("repo-file", at, cx));
+    app.window(cx, |_, _| ());
+    assert_eq!(file(&app, cx), "src/api/b.rs");
+    click(&app, cx, "repo-back");
+    assert_eq!(file(&app, cx), "src/main.rs");
+    click(&app, cx, "repo-ahead");
+    assert_eq!(file(&app, cx), "src/api/b.rs");
+}
+
+#[gpui_kit::test]
+fn the_text_of_the_files_is_searched_too(cx: &mut TestAppContext) {
+    let app = open(cx, "keep\nnew\n", "worktree");
+    click(&app, cx, "code-mode-repo");
+    app.window(cx, |w, cx| {
+        w.click("repo-filter", cx);
+        w.input("plain", cx);
+    });
+    // No file is called that: Enter searches the text, as the button does.
+    app.window(cx, |w, cx| w.press("enter", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("repo-place", 0usize)).label(), Some("README.md:1"));
+    });
+    app.window(cx, |w, cx| w.click(("repo-place", 1usize), cx));
+    app.window(cx, |_, _| ());
+    assert_eq!(file(&app, cx), "docs/a.md");
+    // The list stays for the next one, until it is closed.
+    app.window(cx, |w, _| assert!(w.try_find("repo-places").is_some()));
+    click(&app, cx, "repo-places-close");
+    app.window(cx, |w, _| assert!(w.try_find("repo-places").is_none()));
 }
