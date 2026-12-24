@@ -19,8 +19,8 @@ use super::popover::Pop;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{parts, scroll};
 use crate::views::captain::links;
 
 impl PlanPage {
@@ -284,13 +284,14 @@ impl PlanPage {
             // Long lines wrap inside the document instead of pushing the column off the window.
             .min_w_0()
             .h_full()
-            .child(
+            .child(scroll::with_bar(
                 list(
                     self.doc.list.clone(),
                     cx.processor(|p, at, _, cx| p.row(at, cx)),
                 )
                 .size_full(),
-            )
+                &self.doc.list,
+            ))
             .captain_menu(
                 Rc::new(menu),
                 Rc::new(move |id, window, cx| {
