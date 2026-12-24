@@ -418,8 +418,27 @@ fn read_loop(mut stream: UnixStream, mut decoder: FrameDecoder, shared: &Arc<Sha
     }
 }
 
+/// A daemon newer than this client may send events and frames of kinds it does not know: they are
+/// passed over (docs/PROTOCOL.md). Ending the connection over one left an app that was open during
+/// an update without any news. A call still gets its answer: that it can't be read.
+fn unreadable(frame: &Value, e: CaptainError, shared: &Shared) -> Result<(), CaptainError> {
+    match frame.get("t").and_then(Value::as_str) {
+        Some("res") => {
+            let id = frame.get("id").and_then(Value::as_u64);
+            if let Some(tx) = id.and_then(|id| lock(&shared.pending).remove(&id)) {
+                let _ = tx.send(Err(e));
+            }
+            Ok(())
+        }
+        None | Some("reject") => Err(e),
+        Some(_) => Ok(()),
+    }
+}
+
 fn dispatch(frame: &Value, shared: &Shared) -> Result<(), CaptainError> {
-    check_server_frame(frame)?;
+    if let Err(e) = check_server_frame(frame) {
+        return unreadable(frame, e, shared);
+    }
     let id = frame.get("id").and_then(Value::as_u64);
     match frame.get("t").and_then(Value::as_str) {
         Some("res") => {
@@ -478,6 +497,8 @@ fn dispatch(frame: &Value, shared: &Shared) -> Result<(), CaptainError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::channel;
+
     use super::*;
 
     #[test]
@@ -516,5 +537,45 @@ mod tests {
         // The desktop app starts a daemon when it reads "not running".
         assert!(!e.body.message.contains("not running"), "{e}");
         assert_eq!(e.body.hint.as_deref(), Some(BUSY_HINT));
+    }
+
+    #[test]
+    fn what_a_newer_daemon_adds_does_not_end_the_connection() {
+        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let shared = Shared {
+            writer: Mutex::new(ours),
+            pending: Mutex::default(),
+            subs: Mutex::default(),
+            closed: Mutex::default(),
+            next_id: AtomicU64::new(1),
+        };
+        let (tx, answer) = channel();
+        lock(&shared.pending).insert(7, tx);
+        let (tx, events) = channel();
+        let topics = Vec::new();
+        let sub = Sub {
+            topics,
+            tx,
+            last_seq: None,
+        };
+        lock(&shared.subs).insert(1, sub);
+        let event = |seq: u64, kind: &str| {
+            json!({"t": "evt", "sub": 1, "later": true, "event": {
+                "seq": seq, "ts": "2026-12-24T05:00:00.000Z", "actor": "system", "type": kind,
+                "entity": "task", "entityId": "t_1", "payload": {}, "cmdId": null, "later": 1,
+            }})
+        };
+        for frame in [
+            event(1, "task.invented_later"),
+            json!({"t": "invented_later"}),
+            event(2, "task.updated"),
+            json!({"t": "res", "id": 7, "ok": "perhaps"}),
+        ] {
+            dispatch(&frame, &shared).unwrap();
+        }
+        let got: Vec<Value> = events.try_iter().collect();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0]["seq"], 2);
+        assert!(answer.try_recv().unwrap().is_err());
     }
 }

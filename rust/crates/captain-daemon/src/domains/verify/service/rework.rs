@@ -1,49 +1,44 @@
 //! A task whose worker is still changing it is not ready to judge (dogfood #343): the person told
 //! the worker something while its task was being verified, the worker committed, and the verdict
 //! was voided with a card telling the person to undo what "the verifier" did. Such a check is
-//! dropped and the task goes back to its worker, who hands it over again when it is done.
+//! dropped and the task goes back to its worker, who hands it over again when it is done. Words
+//! alone drop nothing.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use captain_adapters::Origin;
 use captain_core::{ReadEventsParams, RunState, TaskIntent};
 use captain_protocol::CaptainError;
 
-use super::{Flight, Panel, Verify};
+use super::{Panel, Verify};
 use crate::run_control::short_id;
 
 impl Verify {
-    /// The person spoke to `task_id`'s worker (typed in its terminal, or sent it a message).
-    /// Returns whether a check was dropped for it.
-    pub async fn person_spoke_to_worker(
-        self: &Arc<Self>,
-        task_id: &str,
-    ) -> Result<bool, CaptainError> {
-        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
-        let flight = {
-            let mut st = self.lock();
-            st.spoke.insert(task_id.to_owned(), Instant::now());
-            st.in_flight.remove(task_id)
+    /// The person spoke to `task_id`'s worker (typed in its terminal, or sent it a message). That
+    /// ends no check: most such words are questions (Luke 12/24: "done?" set his task back to todo).
+    /// The worker takes the task back when they ask for more (`runs/service/signals.rs`), and a
+    /// change it makes without doing so is seen when the verdict comes.
+    pub fn person_spoke_to_worker(&self, task_id: &str) {
+        let spoke = Spoke {
+            at: Instant::now(),
+            seq: self.log_head(),
         };
-        if flight.is_none() && task.intent != TaskIntent::Verify {
-            return Ok(false);
-        }
-        if let Some(Flight::Panel(p)) = &flight {
-            self.saved.done(task_id, p.id);
-            for run in &p.runs {
-                self.stop_quietly(run).await;
-            }
-        }
-        if flight.is_none() {
-            self.saved.forget(task_id);
-        }
+        self.lock().spoke.insert(task_id.to_owned(), spoke);
+    }
+
+    /// Whether the person's words are so fresh that `worker` may not have begun to answer them.
+    pub(super) fn unheard(&self, task_id: &str, worker: &str) -> bool {
+        let spoke = self.lock().spoke.get(task_id).copied();
+        spoke.is_some_and(|s| s.at.elapsed() < HEARD && !self.turned_since(worker, s.seq))
+    }
+
+    /// Its worker is still in a turn it began during the check: what it does there is not checked.
+    pub(super) async fn never_ended(&self, task_id: &str) -> Result<(), CaptainError> {
         self.back_to_worker(
             task_id,
-            "The person spoke to you while this task was being verified, so that check was dropped.",
+            "You are still at work on this task after you handed it over, so its check does not count.",
         )
-        .await?;
-        Ok(true)
+        .await
     }
 
     /// The worktree changed during the check while its worker was still at work, or after the
@@ -66,7 +61,7 @@ impl Verify {
         let busy = worker.as_ref().is_some_and(|w| {
             matches!(w.state, RunState::Working | RunState::WaitingPermission)
                 || self.turned_since(&w.id, flight.seq)
-        }) || spoke.is_some_and(|t| spoke_near(t, flight.started));
+        }) || spoke.is_some_and(|s| spoke_near(s.at, flight.started));
         if busy {
             self.back_to_worker(
                 task_id,
@@ -117,7 +112,7 @@ impl Verify {
         if let Some(w) = self.worker_of(task_id)?.filter(|w| w.state.is_live()) {
             let id = short_id(task_id);
             let text = format!(
-                "[captain] {why} When you are done, hand it over again: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
+                "[capi] {why} When you are done, hand it over again: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
             );
             if let Err(err) = self
                 .rt
@@ -136,63 +131,21 @@ impl Verify {
 /// worker's turn when it hands over.
 const HANDOVER_GRACE: Duration = Duration::from_secs(120);
 
+/// Claude starts a turn well within this after Enter.
+const HEARD: Duration = Duration::from_secs(5);
+
+/// When the person last spoke to a worker.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Spoke {
+    at: Instant,
+    /// The event log's head then.
+    seq: i64,
+}
+
 fn spoke_near(spoke: Instant, started: Instant) -> bool {
     spoke + HANDOVER_GRACE >= started
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testkit::{Harness, live_run};
-    use captain_core::RunRole;
-
-    /// #670: the worker took a new brief, committed during the check and went idle before the
-    /// verdict; only its new turn tells its change from the verifier's.
-    #[tokio::test]
-    async fn a_new_worker_turn_during_the_check_is_seen_but_the_handover_turn_end_is_not() {
-        let h = Harness::new(true).await;
-        let task = h
-            .ok(
-                "task.create",
-                serde_json::json!({"title": "t", "brief": "b"}),
-            )
-            .await["task"]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let run = live_run(&h.store, Some(&task), RunRole::Worker).id;
-        let to = |state: &str| {
-            let p: captain_core::domains::runs::TransitionParams = serde_json::from_value(
-                serde_json::json!({"id": run, "to": state, "confidence": "certain", "signal": "hook"}),
-            )
-            .unwrap();
-            h.store
-                .command_as("system", |c, ctx| c.run_transition(ctx, &p))
-                .unwrap();
-        };
-        to("working");
-        let v = &h.domains.verify;
-        let seq = h.store.query(captain_core::Core::last_seq).unwrap();
-        to("idle");
-        assert!(
-            !v.turned_since(&run, seq),
-            "the handover turn ending is no new turn"
-        );
-        to("working");
-        to("idle");
-        assert!(v.turned_since(&run, seq));
-    }
-
-    #[test]
-    fn words_just_before_or_during_the_check_count() {
-        let started = Instant::now();
-        assert!(spoke_near(started, started));
-        assert!(spoke_near(started + Duration::from_secs(5), started));
-        if let Some(t) = started.checked_sub(Duration::from_secs(1)) {
-            assert!(spoke_near(t, started));
-        }
-        if let Some(t) = started.checked_sub(Duration::from_secs(600)) {
-            assert!(!spoke_near(t, started));
-        }
-    }
-}
+#[path = "rework_tests.rs"]
+mod tests;

@@ -64,7 +64,7 @@ impl Runs {
             .get_ask(card)
             .is_some_and(|a| a.state == AskState::Open);
         if open {
-            self.dismiss(card, "Captain restarted and tries again");
+            self.dismiss(card, "Quoll restarted and tries again");
         }
         open
     }

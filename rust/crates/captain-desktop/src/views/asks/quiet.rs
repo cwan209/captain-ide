@@ -28,7 +28,8 @@ pub struct Wish {
     pub command: String,
     /// All of it as written, when the card shows less.
     pub whole: String,
-    /// It can change things outside the task's folder.
+    /// It runs outside the sandbox. That says nothing about what it does: the line used to warn of
+    /// changes under a command that only read (Luke 12/24).
     pub outside: bool,
 }
 
@@ -59,12 +60,12 @@ pub fn shorten(
         *only = lead;
         *details = words;
     }
-    if a.body.ends_with(KEEPS_TRYING)
+    if captain_protocol::renamed(&a.body).ends_with(KEEPS_TRYING)
         && let Some(last) = shown.last_mut()
     {
         *last += t!(
-            "Captain 会继续自动重试，推上去后这张卡片会自己关掉。",
-            " Captain keeps trying by itself, and this card closes once the code is out."
+            "Quoll 会继续自动重试，推上去后这张卡片会自己关掉。",
+            " Quoll keeps trying by itself, and this card closes once the code is out."
         );
     }
     (shown, Wish::default())

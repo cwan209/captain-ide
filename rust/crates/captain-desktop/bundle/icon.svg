@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- The source of icon.png, a quoll asleep in the shape of a Q, on the macOS icon grid (824 px body,
+     185 px corners). The PNG is checked in, so builds need no SVG tool. After a change, here:
+     rsvg-convert -w 1024 icon.svg -o icon.png -->
+<defs>
+<clipPath id="b">
+<rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="#14555A"/>
+<g clip-path="url(#b)">
+<path d="M600 640C680 690 720 770 836 790C868 796 872 842 838 846C690 860 590 790 520 700Z" fill="#9C6140"/>
+<circle cx="500" cy="490" r="212" fill="none" stroke="#B5764C" stroke-width="176"/>
+<circle cx="318" cy="372" r="20" fill="#fff"/>
+<circle cx="392" cy="290" r="26" fill="#fff"/>
+<circle cx="490" cy="252" r="18" fill="#fff"/>
+<circle cx="590" cy="274" r="28" fill="#fff"/>
+<circle cx="682" cy="350" r="20" fill="#fff"/>
+<circle cx="726" cy="440" r="26" fill="#fff"/>
+<circle cx="700" cy="540" r="18" fill="#fff"/>
+<circle cx="462" cy="330" r="14" fill="#fff"/>
+<circle cx="640" cy="404" r="14" fill="#fff"/>
+<circle cx="286" cy="530" r="70" fill="#9C6140"/>
+<circle cx="286" cy="536" r="40" fill="#F59AA6"/>
+<circle cx="408" cy="516" r="74" fill="#C4845A"/>
+<circle cx="408" cy="522" r="43" fill="#F59AA6"/>
+<path d="M196 680C190 580 270 530 360 540C470 552 540 640 640 700C664 716 656 752 628 756C520 780 420 806 330 796C250 786 202 750 196 680Z" fill="#C4845A"/>
+<path d="M250 770C340 730 470 740 640 700C664 716 656 752 628 756C520 780 420 806 330 796C300 792 272 784 250 770Z" fill="#FFF3E3"/>
+<circle cx="300" cy="606" r="16" fill="#fff"/>
+<circle cx="362" cy="590" r="13" fill="#fff"/>
+<circle cx="250" cy="660" r="15" fill="#fff"/>
+<circle cx="330" cy="656" r="12" fill="#fff"/>
+<path d="M392 672Q432 712 476 688" stroke="#17141C" stroke-width="18" stroke-linecap="round" fill="none"/>
+<ellipse cx="640" cy="724" rx="36" ry="30" fill="#F59AA6"/>
+</g>
+</svg>

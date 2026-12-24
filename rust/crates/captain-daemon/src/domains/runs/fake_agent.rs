@@ -147,6 +147,9 @@ impl Adapter for FakeAgent {
     fn stray_prompt_reply(&self, prompt: &str) -> Option<String> {
         self.inner.stray_prompt_reply(prompt)
     }
+    fn prompt_note_reply(&self, note: &str) -> Option<String> {
+        self.inner.prompt_note_reply(note)
+    }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)
     }

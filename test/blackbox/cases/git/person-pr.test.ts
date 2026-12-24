@@ -65,7 +65,7 @@ describe.skipIf(!realDaemonAvailable())('the person and a PR', { timeout: 120_00
     expect(calls(w, 'merge').at(-1)).toEqual(['pr', 'merge', URL, '--squash']);
     const said = await notes(w, task.id);
     expect(said.some((t) => t.includes('Marked ready for review by the person'))).toBe(true);
-    expect(said.some((t) => t.includes('Merged by the person in Captain'))).toBe(true);
+    expect(said.some((t) => t.includes('Merged by the person in Quoll'))).toBe(true);
   });
 
   test('one stacked on another waits for it: its merge would not reach main', async () => {

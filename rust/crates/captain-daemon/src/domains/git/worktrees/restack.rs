@@ -50,19 +50,28 @@ pub enum Theirs {
 }
 
 impl Worktrees {
-    /// Brings origin's default branch into `unit`'s branch after `lower`'s PR was merged there.
+    /// Brings origin's default branch into `unit`'s branch after a PR below it was merged there,
+    /// whose last commit was `landed`. Not the lower branch as it is now: worked on since, it can
+    /// have `unit`'s own commits in it, and they would count as merged and be dropped without a word
+    /// (exploratory LD93, 12/24). Without that commit an ordinary merge, which can only conflict.
     pub async fn restack(
         &self,
         repo: &Path,
         unit: &Task,
-        lower: &Task,
+        landed: Option<&str>,
     ) -> Result<Restacked, CaptainError> {
-        let left = format!("refs/heads/{}", self.branch_of(&lower.id));
-        self.follow(repo, unit, &left).await
+        if let Some(landed) = landed {
+            let commit = format!("{landed}^{{commit}}");
+            if self.raw(repo, &["cat-file", "-e", &commit]).await.code == 0 {
+                return self.follow(repo, unit, landed).await;
+            }
+        }
+        let (_, onto) = self.fetch_default(repo).await?;
+        self.follow(repo, unit, &onto).await
     }
 
-    /// The same from `left`, the last commit of `unit`'s history that was merged there: a branch
-    /// below it, or its own earlier PR.
+    /// The same from `left`, which was merged there: the last commit of a PR below it, or of its own
+    /// earlier one.
     pub async fn follow(
         &self,
         repo: &Path,
@@ -361,9 +370,12 @@ mod tests {
             sh_git(&self.hub, &["push", "-q", "origin", "main"]);
         }
 
+        /// After the lower PR was merged as origin has it.
         async fn restack(&self) -> Restacked {
+            let lower = self.worktrees.branch_of(&self.lower.id);
+            let landed = format!("refs/remotes/origin/{lower}");
             self.worktrees
-                .restack(&self.repo, &self.upper, &self.lower)
+                .restack(&self.repo, &self.upper, Some(&landed))
                 .await
                 .unwrap()
         }
@@ -418,6 +430,39 @@ mod tests {
         sh_git(&s.hub, &["push", "-q", "origin", "main"]);
         assert_eq!(s.restack().await, Restacked::Done);
         assert_eq!(own().await, "notes.txt");
+    }
+
+    /// Exploratory LD93, 12/24: the lower task's agent merged the tree's branch, with the upper
+    /// one's finished work in it. The upper one's files were gone after this.
+    #[tokio::test]
+    async fn work_the_lower_branch_took_in_after_its_merge_is_not_dropped() {
+        let s = stack().await;
+        commit_file(&s.upper_dir, "upper.txt", "mine\n");
+        s.squash(None);
+        let low = s.worktrees.ensure(&s.lower.id).await.unwrap();
+        let from = s.worktrees.branch_of(&s.upper.id);
+        sh_git(
+            Path::new(&low.path),
+            &["merge", "-q", "--no-ff", "--no-edit", &from],
+        );
+        let head = sh_git(&s.upper_dir, &["rev-parse", "HEAD"]);
+        // A commit nobody here has: nothing says what landed.
+        let unknown = s
+            .worktrees
+            .restack(&s.repo, &s.upper, Some(&"1".repeat(40)))
+            .await;
+        assert_eq!(
+            unknown.unwrap(),
+            Restacked::Conflicts(vec!["notes.txt".into()])
+        );
+        assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), head);
+
+        assert_eq!(s.restack().await, Restacked::Done);
+        let changed = sh_git(
+            &s.upper_dir,
+            &["diff", "--name-only", "origin/main", "HEAD"],
+        );
+        assert_eq!(changed, "notes.txt\nupper.txt");
     }
 
     #[tokio::test]

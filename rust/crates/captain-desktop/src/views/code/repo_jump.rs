@@ -66,6 +66,9 @@ impl RepoView {
         let Shown::File(f) = &self.shown else {
             return None;
         };
+        if let Some(line) = f.drawn(self.held).and_then(|i| i.top_line(cx)) {
+            return Some((f.path.clone(), line));
+        }
         let top = f.state.read(cx).top_visible_line(DiffSide::Modified);
         let top = top.and_then(|l| u32::try_from(l.line()).ok()).unwrap_or(1);
         Some((f.path.clone(), top))

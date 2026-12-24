@@ -4,8 +4,10 @@
 //! report an agent is still writing grows as you read.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Editor, EditorState, Position};
 use gpui_kit::component::v_flex;
@@ -23,6 +25,9 @@ use crate::t;
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::code::grammars;
+use crate::views::code::inner::is_patch;
+use crate::views::code::inner_draw::Inner;
+use crate::views::code::review::Side;
 use crate::views::code::tree::language;
 
 /// How often the file is looked at while its page is on screen.
@@ -45,6 +50,8 @@ enum Shown {
         source: String,
         /// None for a file that is not Markdown.
         doc: Option<Entity<Doc>>,
+        /// The diff it holds, if it is a patch.
+        diff: Option<Inner>,
         /// Made at the first look at the source, which has the window an editor needs.
         editor: Option<Entity<EditorState>>,
         /// The editor holds an older text.
@@ -198,13 +205,18 @@ impl ReaderPage {
             }
             Read::Text(text) => {
                 if let Shown::Text {
-                    source, doc, stale, ..
+                    source,
+                    doc,
+                    diff,
+                    stale,
+                    ..
                 } = &mut self.shown
                 {
                     if *source != text {
                         if let Some(doc) = doc {
                             doc.update(cx, |d, cx| d.set(text.clone(), cx));
                         }
+                        *diff = held(&self.path, &text, diff.as_ref(), cx);
                         *source = text;
                         *stale = true;
                     }
@@ -214,6 +226,7 @@ impl ReaderPage {
                 Shown::Text {
                     doc: is_markdown(&self.path)
                         .then(|| cx.new(|cx| Doc::new(text.clone(), base, cx))),
+                    diff: held(&self.path, &text, None, cx),
                     source: text,
                     editor: None,
                     stale: false,
@@ -233,10 +246,20 @@ impl ReaderPage {
     }
 
     fn go_to_line(&mut self, cx: &mut Context<Self>) {
-        if let Shown::Text { doc: Some(doc), .. } = &self.shown
-            && let Some(line) = self.line.take()
-        {
-            doc.update(cx, |d, cx| d.show_line(line, cx));
+        match &self.shown {
+            Shown::Text { doc: Some(doc), .. } => {
+                if let Some(line) = self.line.take() {
+                    doc.update(cx, |d, cx| d.show_line(line, cx));
+                }
+            }
+            Shown::Text {
+                diff: Some(diff), ..
+            } => {
+                if let Some(line) = self.line.take() {
+                    diff.go(line, cx);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -305,7 +328,15 @@ impl ReaderPage {
     }
 
     fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let text = matches!(self.shown, Shown::Text { doc: Some(_), .. });
+        let ways = match &self.shown {
+            Shown::Text { doc: Some(_), .. } => {
+                Some([t!("排版", "Rendered"), t!("源码", "Source")])
+            }
+            Shown::Text { diff: Some(_), .. } => {
+                Some([t!("改动", "Changes"), t!("原文", "As text")])
+            }
+            _ => None,
+        };
         h_flex()
             .w_full()
             .flex_none()
@@ -315,20 +346,24 @@ impl ReaderPage {
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
             .when(!self.beside, |d| d.child(self.name(cx)))
-            .when(text, |d| {
+            .children(ways.map(|ways| {
                 let view = cx.entity().downgrade();
-                d.child(parts::segmented(
+                parts::segmented(
                     "reader-view",
-                    [t!("排版", "Rendered"), t!("源码", "Source")],
+                    ways,
                     usize::from(self.source),
                     move |i, _, cx| {
                         let _ = view.update(cx, |this, cx| {
                             this.source = i == 1;
+                            // The text opens at the place read to in the diff.
+                            if let Shown::Text { diff: Some(d), .. } = &this.shown {
+                                this.line = d.top_line(cx).filter(|_| this.source);
+                            }
                             cx.notify();
                         });
                     },
-                ))
-            })
+                )
+            }))
             .child(
                 parts::secondary("reader-edit", t!("在编辑器打开", "Open in editor"), cx)
                     .on_click(cx.listener(|this, _, _, cx| this.edit(cx))),
@@ -349,10 +384,14 @@ impl ReaderPage {
             Shown::Note(text) => note(text, cx),
             Shown::Text { doc: Some(doc), .. } if !self.source => doc.clone().into_any_element(),
             Shown::Text {
+                diff: Some(diff), ..
+            } if !self.source => diff.draw(|d| d, cx),
+            Shown::Text {
                 source,
                 doc,
                 editor,
                 stale,
+                ..
             } => {
                 // In place: a report that is still being written is read at the same time.
                 if let Some(editor) = editor.as_ref().filter(|_| *stale) {
@@ -397,6 +436,15 @@ impl ReaderPage {
             }
         }
     }
+}
+
+/// The diff in a file that is a patch. `was`: the same before the file changed.
+fn held(path: &Path, text: &str, was: Option<&Inner>, cx: &mut App) -> Option<Inner> {
+    if is_markdown(path) || !is_patch(&path.to_string_lossy(), text) {
+        return None;
+    }
+    let place = (Arc::from(""), Side::New); // nothing is commented on here
+    Inner::read(text, place, (false, DiffMode::Unified), was, cx)
 }
 
 fn note(text: &'static str, cx: &App) -> AnyElement {

@@ -418,7 +418,11 @@ impl TaskPage {
                 } else {
                     terminal::attach(&r, self.store.read(cx))
                 };
-                let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
+                let first = cx.new(|cx| {
+                    TermPane::new(r.clone(), connect, cx)
+                        .in_dir(&dir)
+                        .taking_files()
+                });
                 let pane = Pane {
                     run: r,
                     ended,
