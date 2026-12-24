@@ -5,6 +5,7 @@
 //! constant here drifts from it. Typed param/result structs are added by the crates that own each
 //! method; they must round-trip through the snapshot's schema (see `api::Api::check_params`).
 
+pub mod agent_log;
 pub mod api;
 pub mod ask_reason;
 pub mod error;

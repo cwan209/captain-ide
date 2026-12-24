@@ -1,5 +1,5 @@
 {
-  "protocol": "1.66.0",
+  "protocol": "1.67.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -598,7 +598,7 @@
       "hidden": false
     },
     "run.log": {
-      "summary": "A run's raw terminal output from its log file, in byte ranges: finished runs replay from it.",
+      "summary": "What a run said and ran, as text, like `capi run steps`. With --offset, --limit or --json: the raw bytes of its log file.",
       "examples": [
         "capi run log r_42ab --offset 0 --limit 65536 --json"
       ],
@@ -629,6 +629,14 @@
       "summary": "Start a run on a task. Model and effort default to the task, then config.",
       "examples": [
         "capi run start t_9c1d --model opus --effort high"
+      ],
+      "hidden": false
+    },
+    "run.steps": {
+      "summary": "What an agent said and ran: each command with how long it took, how it ended and the end of its output.",
+      "examples": [
+        "capi run steps r_42ab",
+        "capi run steps r_42ab --json"
       ],
       "hidden": false
     },
