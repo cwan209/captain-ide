@@ -60,6 +60,17 @@ pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
     Ok(out)
 }
 
+fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
+    let mut at = Some(task.to_owned());
+    while let Some(id) = at {
+        if id == top {
+            return Ok(true);
+        }
+        at = c.task_row(&id)?.parent_id;
+    }
+    Ok(false)
+}
+
 fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let first = c.task_row(&dep.blocker_id)?;
     match first.intent {
@@ -71,6 +82,18 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let prs = prs_of(c, &first.id)?;
     if prs.is_empty() {
         let tree = c.worktree_for_task(&first.id)?;
+        // A subtask is merged into the task above it, whose PR is still to come. One in the same
+        // tree does not wait for that: the PR waits for it.
+        if tree.is_some()
+            && let Some(above) = &first.parent_id
+            && !is_under(c, &dep.blocked_id, above)?
+        {
+            let dep = TaskDep {
+                blocker_id: above.clone(),
+                ..dep.clone()
+            };
+            return stand(c, &dep, now_ms);
+        }
         // Without a repository there is nothing to merge, and Captain may have merged it itself.
         if tree.is_none_or(|w| w.merged_sha.is_some()) {
             return Ok(Stand::Merged);
