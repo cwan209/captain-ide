@@ -2,13 +2,21 @@
 //! changes, in place of the last one. While somebody merged four stacked PRs one by one, twelve
 //! messages came in twelve minutes, "do not merge #8 yet" three times (real Claude, 12/24).
 
+use std::sync::Mutex;
+
 use captain_core::domains::captain::CaptainHistoryParams;
-use captain_core::{CaptainMessage, CaptainMessageKind, Origin};
+use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::{CaptainMessage, CaptainMessageKind, Core, Origin};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use super::Captain;
+use crate::clock::ms_from_iso;
 use crate::domains::captain::chat::ChatRow;
+use crate::domains::sources::pr_checks::last_seen;
+use crate::domains::subscriptions::pr_links::prs_in;
+use crate::domains::subscriptions::service::Observed;
+use crate::own_lock;
 
 /// Starts the history row that names a list and the one it replaces, `-` for none:
 /// `pr-list <new> <old>`. The desktop hides the old one (`views/captain/chat.rs`).
@@ -17,6 +25,11 @@ const PR_LIST: &str = "pr-list ";
 /// How many rows back the last list is looked for. Every command Quoll ran is a row too, so an
 /// afternoon is well over a thousand.
 const LOOK_BACK: i64 = 5000;
+
+/// The person merges several one after the other; the list is sent anew once.
+const QUIET_MS: i64 = 15_000;
+const AT_MOST_MS: i64 = 60_000;
+const AT_HAND_MS: i64 = 2 * 3_600_000;
 
 /// The list that stands in the chat now.
 fn standing(items: &[CaptainMessage]) -> Option<&CaptainMessage> {
@@ -28,17 +41,154 @@ fn standing(items: &[CaptainMessage]) -> Option<&CaptainMessage> {
     items.iter().find(|m| m.id == id)
 }
 
+fn last_list(c: &Core) -> Result<Option<CaptainMessage>, CaptainError> {
+    let page = c.captain_history(&CaptainHistoryParams {
+        limit: Some(LOOK_BACK),
+        cursor: None,
+    })?;
+    Ok(standing(&page.items).cloned())
+}
+
+/// Whether a list names the PR `key` (`owner/repo#7`): by its address, or by its number.
+fn names(list: &str, key: &str) -> bool {
+    let Some((repo, n)) = key.rsplit_once('#') else {
+        return false;
+    };
+    [format!("{repo}/pull/{n}"), format!("#{n}")]
+        .iter()
+        .any(|name| {
+            list.match_indices(name).any(|(at, _)| {
+                let after = list.get(at + name.len()..).and_then(|s| s.chars().next());
+                !after.is_some_and(|c| c.is_ascii_digit())
+            })
+        })
+}
+
+/// The PRs of tasks that `list` names, each once.
+fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
+    let all = c.artifact_list(&ArtifactListParams {
+        kind: Some("pr".into()),
+        ..ArtifactListParams::default()
+    })?;
+    let mut keys: Vec<String> = all
+        .iter()
+        .flat_map(|a| prs_in(&a.ref_))
+        .map(|(key, _)| key)
+        .filter(|key| names(list, key))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    Ok(keys)
+}
+
+/// The PRs of a list that is fresh enough for the person to be at it: they are looked at more
+/// often, so that the list follows what they merge.
+pub(in crate::domains) fn prs_at_hand(c: &Core, now_ms: i64) -> Result<Vec<String>, CaptainError> {
+    let fresh =
+        |m: &CaptainMessage| ms_from_iso(&m.created_at).is_some_and(|at| now_ms - at < AT_HAND_MS);
+    match last_list(c)?.filter(fresh) {
+        Some(list) => prs_named(c, &list.body),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// What the chat agent reads when PRs of its list were merged or closed on GitHub; `None` when it
+/// names none of them. It called three merged PRs ready to merge for eight minutes, and never said
+/// that a fourth had conflicts (real Claude, 12/25).
+fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
+    let Some(list) = last_list(c)? else {
+        return Ok(None);
+    };
+    let named: Vec<&str> = gone
+        .iter()
+        .filter(|key| names(&list.body, key))
+        .map(String::as_str)
+        .collect();
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let mut left = Vec::new();
+    for key in prs_named(c, &list.body)? {
+        let Some(pr) = last_seen(c, &key)?.filter(|s| s.state == "OPEN") else {
+            continue;
+        };
+        let how = match (pr.mergeable.as_str(), pr.checks.as_deref()) {
+            ("CONFLICTING", _) => "has conflicts, so it cannot be merged yet; Quoll sees to them",
+            (_, Some("SUCCESS")) => "its checks passed",
+            (_, Some("FAILURE" | "ERROR")) => "its checks failed, so it is not to be merged yet",
+            (_, Some(_)) => "its checks still run",
+            (_, None) => "no checks seen",
+        };
+        left.push(format!("- {key}: {how}"));
+    }
+    let left = if left.is_empty() {
+        "None of the others in it is open.".to_owned()
+    } else {
+        format!(
+            "The others in it, as GitHub had them last:\n{}",
+            left.join("\n")
+        )
+    };
+    Ok(Some(format!(
+        "Merged or closed on GitHub since your list of PRs: {}. {left}\nBring the list up to date now (`capi captain say --pr-list`), without those and with what holds for the others now. No other step.",
+        named.join(", ")
+    )))
+}
+
+/// PRs that ended on GitHub, until the person has been through with them.
+#[derive(Debug, Default)]
+pub(super) struct Ended {
+    keys: Mutex<Vec<(String, i64)>>,
+}
+
+/// Those to tell of now: nothing more came for a while, or the first has waited long enough.
+fn due(ended: &mut Vec<(String, i64)>, now_ms: i64) -> Vec<String> {
+    let (first, last) = (
+        ended.iter().map(|(_, at)| *at).min(),
+        ended.iter().map(|(_, at)| *at).max(),
+    );
+    let ripe = last.is_some_and(|at| now_ms - at >= QUIET_MS)
+        || first.is_some_and(|at| now_ms - at >= AT_MOST_MS);
+    if !ripe {
+        return Vec::new();
+    }
+    ended.drain(..).map(|(key, _)| key).collect()
+}
+
 impl Captain {
+    /// A `source.observed` event.
+    pub(super) fn pr_seen(&self, event: &Value) {
+        let Some(o) = Observed::of_event(event) else {
+            return;
+        };
+        if matches!(o.change.kind.as_str(), "pr.merged" | "pr.closed") {
+            let now = self.rt.clock.now_ms();
+            own_lock::lock(&self.ended_prs.keys).push((o.item_key, now));
+        }
+    }
+
+    pub(super) async fn say_list_moved(&self) {
+        if self.live().is_none() {
+            return;
+        }
+        let gone = due(
+            &mut own_lock::lock(&self.ended_prs.keys),
+            self.rt.clock.now_ms(),
+        );
+        if gone.is_empty() {
+            return;
+        }
+        match self.store.query(|c| moved_on(c, &gone)) {
+            Ok(Some(text)) => self.notify(Origin::Agent, &text).await,
+            Ok(None) => {}
+            Err(e) => tracing::warn!(error = %e, "Quoll does not hear that its list of PRs is old"),
+        }
+    }
+
     /// `capi captain say --pr-list`. The same words again are no news: nothing moves in the chat.
     pub fn say_pr_list(&self, caller_run: &str, text: &str) -> Result<Value, CaptainError> {
-        let page = self.store.query(|c| {
-            c.captain_history(&CaptainHistoryParams {
-                limit: Some(LOOK_BACK),
-                cursor: None,
-            })
-        })?;
-        let last = standing(&page.items);
-        if let Some(same) = last.filter(|m| m.body.trim() == text.trim()) {
+        let last = self.store.query(last_list)?;
+        if let Some(same) = last.as_ref().filter(|m| m.body.trim() == text.trim()) {
             return Ok(json!({ "message": same }));
         }
         let said = self.say(caller_run, text)?;
@@ -52,11 +202,36 @@ impl Captain {
                 body: format!(
                     "{PR_LIST}{} {}",
                     of("id"),
-                    last.map_or("-", |m| m.id.as_str())
+                    last.as_ref().map_or("-", |m| m.id.as_str())
                 ),
                 ok: None,
             },
         );
         Ok(said)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_names_a_pr_by_number_or_address() {
+        let list = "1. [#7 登录](https://github.com/a/b/pull/7) 可以合\n2. #12，等 #7";
+        assert!(names(list, "a/b#7") && names(list, "a/b#12"));
+        assert!(!names(list, "a/b#1") && !names(list, "a/b#2"));
+        assert!(names("https://github.com/a/b/pull/3.", "a/b#3"));
+        assert!(!names("https://github.com/a/b/pull/34", "a/b#3"));
+    }
+
+    #[test]
+    fn several_merges_in_a_row_are_one_message() {
+        let mut ended = vec![("a/b#1".to_owned(), 0), ("a/b#2".to_owned(), 10_000)];
+        assert!(due(&mut ended, 20_000).is_empty());
+        assert_eq!(due(&mut ended, 25_000), ["a/b#1", "a/b#2"]);
+        assert!(ended.is_empty());
+        // Somebody who goes on and on is told in between.
+        let mut ended = vec![("a/b#1".to_owned(), 0), ("a/b#2".to_owned(), 59_000)];
+        assert_eq!(due(&mut ended, AT_MOST_MS).len(), 2);
     }
 }
