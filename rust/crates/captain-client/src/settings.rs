@@ -5,11 +5,12 @@
 use serde_json::{Map, Value};
 
 /// Sections the daemon and the app read.
-const SECTIONS: [&str; 11] = [
+const SECTIONS: [&str; 12] = [
     "agents",
     "browser",
     "editor",
     "git",
+    "lessons",
     "mcp",
     "notifications",
     "replyStyle",
@@ -27,15 +28,16 @@ const CHOICES: [(&str, &str, &[&str]); 4] = [
     ("git", "pullRequest", &["draft", "ready", "off"]),
 ];
 
-const SWITCHES: [(&str, &str); 3] = [
+const SWITCHES: [(&str, &str); 4] = [
     ("agents", "loadUserSettings"),
     ("agents", "userMcp"),
+    ("lessons", "enabled"),
     ("notifications", "whenClosed"),
 ];
 
 /// The names a section knows. The daemon leaves out a whole section for one it does not know,
 /// except in `agents`.
-const KEYS: [(&str, &[&str]); 9] = [
+const KEYS: [(&str, &[&str]); 10] = [
     (
         "agents",
         &[
@@ -50,6 +52,7 @@ const KEYS: [(&str, &[&str]); 9] = [
         &["headed", "chrome", "maxRunning", "idleMinutes"],
     ),
     ("git", &["integration", "pullRequest"]),
+    ("lessons", &["enabled"]),
     ("notifications", &["whenClosed"]),
     (
         "replyStyle",
