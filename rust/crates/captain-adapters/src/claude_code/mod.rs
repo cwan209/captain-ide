@@ -3,6 +3,7 @@
 mod activity;
 pub mod approval;
 mod check_call;
+mod check_places;
 pub mod closing_log;
 pub mod context_log;
 mod draft;
