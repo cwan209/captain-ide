@@ -366,12 +366,27 @@ impl WikiView {
             cx.notify();
             return;
         };
-        Self::call(call.method, &call.params, cx, |this, reply, cx| {
-            let Some((draft, _)) = &mut this.editing else {
+        let sent = draft.text.clone();
+        Self::call(call.method, &call.params, cx, move |this, reply, cx| {
+            let Some((draft, text)) = &mut this.editing else {
                 return;
             };
             let before = draft.base().to_owned();
             match draft.on_save(reply) {
+                // Typed on while the daemon was slow: those words went away with the editor, under
+                // a "Saved" (exploratory test 12/23).
+                Saved::Ok if text.read(cx).value() != sent.as_str() => {
+                    strip::say(
+                        t!(
+                            "已保存，之后又写的还没有保存",
+                            "Saved, but not what you wrote since"
+                        ),
+                        cx,
+                    );
+                    this.theirs = None;
+                    this.notice = None;
+                    this.keep(cx);
+                }
                 Saved::Ok => {
                     let (back, page) = (draft.undo_call(&before), cx.weak_entity());
                     let title = this.shown.as_ref().map(|s| s.page.summary.title.clone());
