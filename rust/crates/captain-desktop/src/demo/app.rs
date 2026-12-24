@@ -122,7 +122,7 @@ pub fn open(cx: &mut App) -> Task<gpui_kit::Result<(AnyWindowHandle, Entity<Demo
             cx,
         ))),
         titlebar: Some(gpui_kit::TitlebarOptions {
-            title: Some("Captain — G0-b 组件演示".into()),
+            title: Some("Capi — G0-b 组件演示".into()),
             ..Default::default()
         }),
         ..Default::default()

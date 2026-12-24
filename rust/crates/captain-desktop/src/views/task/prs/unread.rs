@@ -38,15 +38,15 @@ pub fn explain(reason: &str) -> String {
     }
     if has(&["no such file", "enoent"]) {
         return t!(
-            "Captain 找不到 gh 命令。装好 GitHub CLI（brew install gh），再重启 Captain。",
-            "Captain cannot find the gh command. Install GitHub CLI (brew install gh), then restart Captain."
+            "Capi 找不到 gh 命令。装好 GitHub CLI（brew install gh），再重启 Capi。",
+            "Capi cannot find the gh command. Install GitHub CLI (brew install gh), then restart Capi."
         )
         .to_owned();
     }
     if has(&["rate limit"]) {
         return t!(
             "GitHub 暂时限制了读取次数，过一会儿会自动再读。",
-            "GitHub is limiting reads for now. Captain tries again by itself."
+            "GitHub is limiting reads for now. Capi tries again by itself."
         )
         .to_owned();
     }

@@ -106,7 +106,7 @@ fn a_terminal_only_permission_takes_the_terminal_over_and_says_why_first() {
         c.body[0],
         "Claude Code 在它自己的对话框里问。点「去终端回答」到它的终端里答。"
     );
-    let late = format!("Bash: ls\n\nCaptain stopped waiting for a decision. {ANSWER_IN_TERMINAL}");
+    let late = format!("Bash: ls\n\nCapi stopped waiting for a decision. {ANSWER_IN_TERMINAL}");
     let d = data(vec![ask("a_2", Some("t_2"), "permission", &late)]);
     assert!(card(&d, &d.loose_asks[0]).body[0].starts_with("等了太久没人处理"));
     assert_eq!(
@@ -132,7 +132,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
             "a_3",
             Some("t_2"),
             "interrupted",
-            "Run r_1 was working when Captain stopped; resuming it failed. Start it again.",
+            "Run r_1 was working when Capi stopped; resuming it failed. Start it again.",
         ),
         ask("a_4", None, "question", "用哪个域名？"),
         ask(
@@ -164,7 +164,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
     assert_eq!(cs[0].body, vec!["看过、批准后才开始运行。".to_owned()]);
     assert_eq!(cs[1].body, ["tests failed", "说说要怎么改。"]);
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
-    assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
+    assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Capi", 0));
     assert!(cs[4].body[0].starts_with("检查过程中"));
 }
 
@@ -312,8 +312,8 @@ fn an_ask_user_question_is_known_by_its_tool_and_shows_each_question_even_when_c
 
 #[test]
 fn a_run_that_carried_on_after_a_restart_is_a_quiet_note_without_ids() {
-    let resumed = "Run r_01a2932009 was working when the Captain daemon stopped. Its session was resumed as r_01a2932081, but the step in progress may not have finished.";
-    let failed = "Run r_01a2932009 was working when the Captain daemon stopped; resuming it failed. Start it again.";
+    let resumed = "Run r_01a2932009 was working when the Capi daemon stopped. Its session was resumed as r_01a2932081, but the step in progress may not have finished.";
+    let failed = "Run r_01a2932009 was working when the Capi daemon stopped; resuming it failed. Start it again.";
     let d = data(vec![
         ask("a_1", Some("t_2"), "interrupted", resumed),
         ask("a_2", Some("t_2"), "interrupted", failed),
@@ -450,14 +450,14 @@ fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
 
 #[test]
 fn a_task_that_could_not_start_is_tried_again_or_told_to_captain() {
-    let body = "Captain could not start the leader of \"主任务\": no such model. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.";
+    let body = "Capi could not start the leader of \"主任务\": no such model. Fix it and change the task (or start it by hand); Capi tries again only then, or after a daemon restart.";
     let mut a = ask("a_1", Some("t_1"), "stuck", body);
     a.run_id = None;
     let d = data(vec![a]);
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!(
         (c.label, labels(&c).as_str()),
-        ("启动不了", "重试 · 打开任务 · 告诉 Captain… · 不处理")
+        ("启动不了", "重试 · 打开任务 · 告诉 Capi… · 不处理")
     );
     let Act::Call(again) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0])
@@ -482,12 +482,12 @@ fn an_agent_that_ended_goes_on_in_its_own_conversation() {
     a.run_id = None;
     let d = data(vec![a.clone()]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!(labels(&c), "重试 · 打开任务 · 告诉 Captain… · 不处理");
+    assert_eq!(labels(&c), "重试 · 打开任务 · 告诉 Capi… · 不处理");
 
     a.options = vec!["Go on".into()];
     let d = data(vec![a]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!(labels(&c), "接着做 · 打开任务 · 告诉 Captain… · 不处理");
+    assert_eq!(labels(&c), "接着做 · 打开任务 · 告诉 Capi… · 不处理");
     let Act::Call(go_on) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0])
     };
@@ -495,7 +495,7 @@ fn an_agent_that_ended_goes_on_in_its_own_conversation() {
     assert_eq!(go_on.call, answer);
 }
 
-const DIRTY: &str = "Task t_1 \"x\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_1";
+const DIRTY: &str = "Task t_1 \"x\" passed verification. There is no PR host, so Capi merges finished work into main itself, but /w has uncommitted changes, which Capi never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_1";
 
 /// In the real app (12/22) the person had cleared the way and the card had nothing to press.
 #[test]
@@ -570,7 +570,7 @@ fn an_agents_question_says_who_asks() {
     captains.run_id = None;
     let mut d = data(vec![led, captains]);
     let labels = |d: &Data| cards(d).iter().map(|c| c.label).collect::<Vec<_>>();
-    assert_eq!(labels(&d), ["问你", "Captain 问你"]);
+    assert_eq!(labels(&d), ["问你", "Capi 问你"]);
     d.runs.insert(
         "r_1".into(),
         Run {
@@ -579,7 +579,7 @@ fn an_agents_question_says_who_asks() {
             ..Run::default()
         },
     );
-    assert_eq!(labels(&d), ["负责人问你", "Captain 问你"]);
+    assert_eq!(labels(&d), ["负责人问你", "Capi 问你"]);
 }
 
 #[test]
@@ -600,7 +600,7 @@ fn two_cards_go_somewhere_other_than_the_task() {
     let c = card(
         &d,
         &ask(
-            "Claude ended right after it started on \"X\" (exit code 1), before it did anything.\nIt printed nothing.\nAgents on two tasks in a row ended like this. Captain starts no other agent until one works.",
+            "Claude ended right after it started on \"X\" (exit code 1), before it did anything.\nIt printed nothing.\nAgents on two tasks in a row ended like this. Capi starts no other agent until one works.",
         ),
     );
     assert_eq!(c.buttons.len(), 1);
@@ -620,7 +620,7 @@ fn a_main_task_whose_check_failed_can_be_checked_again_from_its_card() {
         labels(&cards(&d)[0])
     };
     a.run_id = None;
-    assert_eq!(shown(&a), "重新验收 · 打开任务 · 告诉 Captain… · 不处理");
+    assert_eq!(shown(&a), "重新验收 · 打开任务 · 告诉 Capi… · 不处理");
     a.run_id = Some("r_1".into());
     assert_eq!(shown(&a), "给它留话 · 重新验收 · 打开任务 · 不处理");
 }

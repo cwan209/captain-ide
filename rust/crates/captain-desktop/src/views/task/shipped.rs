@@ -6,6 +6,7 @@
 //!
 //! Results are external data: parsed leniently with serde, unknown fields ignored.
 
+use captain_protocol::renamed;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -137,11 +138,11 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
             Some(branch.to_owned()),
         ));
     }
-    if note.starts_with("There is no PR host, so Captain") {
+    if renamed(note).starts_with("There is no PR host, so Capi") {
         return Some((
             t!(
-                "没有 PR 托管，Captain 没能自己合入（详情见「等你处理」）",
-                "No PR host, and Captain could not land it itself (see Needs you)"
+                "没有 PR 托管，Capi 没能自己合入（详情见「等你处理」）",
+                "No PR host, and Capi could not land it itself (see Needs you)"
             )
             .to_owned(),
             Tone::NeedsYou,
@@ -234,7 +235,7 @@ pub fn read(items: &[Item]) -> Shipped {
         {
             out.prs.push(NotedPr {
                 url,
-                draft: note.starts_with("PR attached (opened by Captain, draft)")
+                draft: renamed(note).starts_with("PR attached (opened by Capi, draft)")
                     || note.starts_with("PR attached (opened by its worker, draft)"),
             });
         }

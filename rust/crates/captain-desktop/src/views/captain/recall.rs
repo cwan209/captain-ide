@@ -36,8 +36,8 @@ impl Recall {
         if line.sent == Sent::Stopped {
             // What it had written by then never reaches the history.
             let text = t!(
-                "已停下；Captain 读过这条，没写完的回答在「终端」里",
-                "Stopped; Captain had read this, its unfinished answer is under “Terminal”"
+                "已停下；Capi 读过这条，没写完的回答在「终端」里",
+                "Stopped; Capi had read this, its unfinished answer is under “Terminal”"
             );
             return Some(
                 h_flex()
@@ -78,8 +78,8 @@ impl Recall {
                         .xsmall()
                         .disabled(self.busy)
                         .tooltip(t!(
-                            "撤回这条，文字放回输入框。Captain 已经开始做的话会停下，做过的事不会撤销",
-                            "Take this message back into the input box. If Captain has started on it, it stops; what it already did stays done"
+                            "撤回这条，文字放回输入框。Capi 已经开始做的话会停下，做过的事不会撤销",
+                            "Take this message back into the input box. If Capi has started on it, it stops; what it already did stays done"
                         ))
                         .on_click(move |ev: &ClickEvent, window, cx| {
                             // The second half of a double click: the message before this one has
@@ -146,7 +146,7 @@ mod tests {
             "一二三四五六七八九十一二…"
         );
         // By the person's own words, not by the quote above them or an image's path.
-        assert_eq!(start_of("> Captain: 开始吗？\n\n先别"), "先别");
+        assert_eq!(start_of("> Capi: 开始吗？\n\n先别"), "先别");
         assert_eq!(start_of("看图\n\n![image](/tmp/a.png)"), "看图");
         assert_eq!(start_of("![image](/tmp/a.png)"), "图片");
     }

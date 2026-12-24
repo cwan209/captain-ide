@@ -9,7 +9,7 @@ use super::shipped::Item;
 /// The daemon's marks: `the person typed in the terminal of worker r_1 (message): text`,
 /// `Captain passed on a request to worker r_1: text`.
 const PERSON: &str = "note: the person typed in the terminal of ";
-const CAPTAIN: &str = "note: Captain passed on a request to ";
+const CAPTAIN: &str = "note: Capi passed on a request to ";
 
 /// The messages to its agents, oldest first. A question about the finished task asks for nothing,
 /// and what was typed in a terminal can be anything.
@@ -24,7 +24,12 @@ pub fn requests(history: &[Item]) -> Vec<String> {
                     .filter(|(who, _)| !who.contains('('))?
                     .1
             } else {
-                i.text.strip_prefix(CAPTAIN)?.split_once(": ")?.1
+                {
+                    // From before the product was renamed too; the request itself stays as written.
+                    let old = || i.text.strip_prefix("note: Capi passed on a request to ");
+                    let rest = i.text.strip_prefix(CAPTAIN).or_else(old)?;
+                    rest.split_once(": ")?.1
+                }
             };
             Some(said.trim().to_owned()).filter(|s| !s.is_empty())
         })
@@ -73,7 +78,7 @@ mod tests {
             item("task.updated", "intent: verify → done"),
             item(
                 "task.logged",
-                "note: Captain passed on a request to worker r_2: add a README",
+                "note: Capi passed on a request to worker r_2: add a README",
             ),
         ];
         assert_eq!(

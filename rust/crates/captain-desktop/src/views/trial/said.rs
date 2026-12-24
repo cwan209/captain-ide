@@ -1,6 +1,8 @@
 //! What Captain itself wrote where a version's report stands, in the app's language: the daemon
 //! writes it in English, and the page showed it as it came (12/23).
 
+use captain_protocol::renamed;
+
 use crate::{t, tf};
 
 const NO_VERDICT: &str = "the verifier ended without a verdict";
@@ -14,10 +16,10 @@ pub fn in_our_words(report: &str) -> String {
 }
 
 fn ours(report: &str) -> Option<String> {
-    if let Some(rest) = report.strip_prefix("Captain restarted while this variant ran") {
+    if let Some(rest) = renamed(report).strip_prefix("Capi restarted while this variant ran") {
         let said = t!(
-            "做到一半时 Captain 后台重启了，没能接着做",
-            "Captain restarted while this one was working, and it could not go on"
+            "做到一半时 Capi 后台重启了，没能接着做",
+            "Capi restarted while this one was working, and it could not go on"
         );
         return Some(match rest.strip_prefix(", and it could not go on: ") {
             Some(why) => tf!("{said}：{why}", "{said}: {why}"),
@@ -70,8 +72,8 @@ mod tests {
     fn the_daemons_reasons_are_said_in_the_apps_language() {
         for (daemon, app) in [
             (
-                "Captain restarted while this variant ran, and it could not go on: its task is archived",
-                "做到一半时 Captain 后台重启了，没能接着做：its task is archived",
+                "Capi restarted while this variant ran, and it could not go on: its task is archived",
+                "做到一半时 Capi 后台重启了，没能接着做：its task is archived",
             ),
             (
                 "the variant changed nothing: no commit or file differs from the trial's start",

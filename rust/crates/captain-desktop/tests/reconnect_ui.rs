@@ -169,7 +169,7 @@ fn an_error_from_offline_goes_once_connected(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("archive-notice").is_none()));
     answer(&app, cx, down);
     app.go(cx, Route::Connectors);
-    let shown = "读连接器失败：没连上 Captain 后台，连上后再试";
+    let shown = "读连接器失败：没连上 Capi 后台，连上后再试";
     app.window(cx, |w, _| assert!(w.try_find_by_label(shown).is_some()));
     restart(&app, cx, |_, _| Ok(json!({"items": []})));
     app.window(cx, |w, _| assert!(w.try_find_by_label(shown).is_none()));
@@ -187,7 +187,7 @@ fn a_send_refused_offline_stops_saying_so_once_connected(cx: &mut TestAppContext
     });
     app.window(cx, |w, _| {
         let said = w.find("captain-notice").label().map(str::to_owned);
-        assert!(said.unwrap().contains("没连上 Captain 后台"));
+        assert!(said.unwrap().contains("没连上 Capi 后台"));
     });
     restart(&app, cx, |_, _| Ok(json!({})));
     app.window(cx, |w, _| assert!(w.try_find("captain-notice").is_none()));
@@ -205,7 +205,7 @@ fn a_daemon_that_does_not_answer_is_said_in_the_title_bar(cx: &mut TestAppContex
     };
     assert_eq!(said(cx), None);
     cx.update(|cx| app.store.update(cx, |s, cx| s.set_silent(true, cx)));
-    assert_eq!(said(cx).as_deref(), Some("Captain 后台没有回应"));
+    assert_eq!(said(cx).as_deref(), Some("Capi 后台没有回应"));
     cx.update(|cx| app.store.update(cx, |s, cx| s.set_silent(false, cx)));
     assert_eq!(said(cx), None);
 }

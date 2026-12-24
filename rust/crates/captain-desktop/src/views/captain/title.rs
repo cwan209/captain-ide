@@ -81,43 +81,43 @@ pub fn title(c: Option<&Captain>, reports_working: bool) -> Title {
 pub fn empty_text(d: &Data) -> String {
     if !d.connected {
         return t!(
-            "没连上 Captain 后台。它起来后这里会自动连上；一直连不上就在终端跑 \
+            "没连上 Capi 后台。它起来后这里会自动连上；一直连不上就在终端跑 \
              `capi daemon status` 看看。",
-            "Not connected to the Captain daemon. This connects by itself once it is \
+            "Not connected to the Capi daemon. This connects by itself once it is \
              up; if it never does, run `capi daemon status` in a terminal."
         )
         .to_owned();
     }
     let Some(c) = &d.captain else {
-        return t!("正在读 Captain 的状态…", "Reading Captain's status…").to_owned();
+        return t!("正在读 Capi 的状态…", "Reading Capi's status…").to_owned();
     };
     match (c.mode.as_str(), c.run.as_ref()) {
         ("" | "off", None) => t!(
-            "Captain 还没开始。在下面说一句话，它就会启动。",
-            "Captain hasn't started. Say something below and it will start."
+            "Capi 还没开始。在下面说一句话，它就会启动。",
+            "Capi hasn't started. Say something below and it will start."
         )
         .to_owned(),
         // Someone stopped it, or took back the message it was starting with: nothing went wrong.
         ("" | "off", Some(r)) if r.state == "killed" => t!(
-            "Captain 已停下。在下面说一句话，它就会重新启动。",
-            "Captain is stopped. Say something below to start it again."
+            "Capi 已停下。在下面说一句话，它就会重新启动。",
+            "Capi is stopped. Say something below to start it again."
         )
         .to_owned(),
         ("" | "off", Some(r)) => tf!(
-            "Captain 上一次的会话已经结束（{}）。在下面说一句话会重新启动它；\
+            "Capi 上一次的会话已经结束（{}）。在下面说一句话会重新启动它；\
              一直起不来就看 ~/.captain/logs。",
-            "Captain's last session ended ({}). Say something below to start it again; if it \
+            "Capi's last session ended ({}). Say something below to start it again; if it \
              never comes up, look in ~/.captain/logs.",
             ended(&r.state)
         ),
         ("headless", _) => t!(
-            "Captain 在后台模式运行，没有终端。在下面的输入框跟它说话。",
-            "Captain runs in background mode with no terminal. Talk to it in the box below."
+            "Capi 在后台模式运行，没有终端。在下面的输入框跟它说话。",
+            "Capi runs in background mode with no terminal. Talk to it in the box below."
         )
         .to_owned(),
         _ => t!(
-            "Captain 在运行，正在接上它的终端…",
-            "Captain is running; attaching to its terminal…"
+            "Capi 在运行，正在接上它的终端…",
+            "Capi is running; attaching to its terminal…"
         )
         .to_owned(),
     }
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn the_empty_panel_says_why_captain_is_not_there() {
         let mut d = Data::default();
-        assert!(empty_text(&d).starts_with("没连上 Captain 后台"));
+        assert!(empty_text(&d).starts_with("没连上 Capi 后台"));
         d.connected = true;
         d.captain = Some(Captain {
             mode: "off".into(),
@@ -190,7 +190,7 @@ mod tests {
         });
         assert_eq!(
             empty_text(&d),
-            "Captain 还没开始。在下面说一句话，它就会启动。"
+            "Capi 还没开始。在下面说一句话，它就会启动。"
         );
         d.captain = Some(Captain {
             mode: "off".into(),
@@ -204,7 +204,7 @@ mod tests {
         if let Some(r) = d.captain.as_mut().and_then(|c| c.run.as_mut()) {
             r.state = "killed".into();
         }
-        assert!(empty_text(&d).starts_with("Captain 已停下"));
+        assert!(empty_text(&d).starts_with("Capi 已停下"));
         d.captain = Some(Captain {
             mode: "headless".into(),
             ..Captain::default()

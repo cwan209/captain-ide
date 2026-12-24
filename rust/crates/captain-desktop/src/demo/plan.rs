@@ -324,7 +324,7 @@ fn review() -> Value {
     json!({
         "id": "a_00000000000000000000000000000001", "taskId": ROOT, "runId": null,
         "kind": "plan_review", "routeTo": "user", "author": "captain",
-        "body": "计划写好了，请审核。\nSend it back to Captain if it needs changes.",
+        "body": "计划写好了，请审核。\nSend it back to Capi if it needs changes.",
         "answer": null, "decisionWikiId": null, "state": "open", "createdAt": AT,
         "answeredAt": null, "closedBy": null, "closeReason": null,
     })

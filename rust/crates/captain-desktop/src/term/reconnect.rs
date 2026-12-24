@@ -142,8 +142,8 @@ fn without_reason(ev: TermEvent) -> TermEvent {
 /// Whether the pane is still there to be told.
 fn say_lost(events: &async_channel::Sender<TermEvent>) -> bool {
     let msg = tf!(
-        "和 Captain 后台断开了，正在重连…",
-        "Disconnected from the Captain daemon, reconnecting…"
+        "和 Capi 后台断开了，正在重连…",
+        "Disconnected from the Capi daemon, reconnecting…"
     );
     events.send_blocking(TermEvent::Error(msg)).is_ok()
 }
@@ -188,8 +188,8 @@ fn reattach(
         }
     }
     let _ = events.send_blocking(TermEvent::Error(tf!(
-        "和 Captain 后台断开了，5 分钟内没连上",
-        "Disconnected from the Captain daemon; no connection for 5 minutes"
+        "和 Capi 后台断开了，5 分钟内没连上",
+        "Disconnected from the Capi daemon; no connection for 5 minutes"
     )));
     None
 }

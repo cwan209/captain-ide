@@ -43,7 +43,7 @@ fn a_landing_without_a_pr_host_says_where_it_went() {
 fn work_merged_by_hand_no_longer_needs_the_person() {
     let s = read(&[
         note(
-            "There is no PR host, so Captain merges finished work into main itself, but /r has uncommitted changes.",
+            "There is no PR host, so Capi merges finished work into main itself, but /r has uncommitted changes.",
         ),
         note("Merged by hand: captain/t_1 is on main now."),
     ]);
@@ -56,7 +56,7 @@ fn work_merged_by_hand_no_longer_needs_the_person() {
 #[test]
 fn prs_from_notes_join_the_pr_group_once() {
     let s = read(&[
-        note("PR attached (opened by Captain, draft): https://github.com/o/r/pull/7"),
+        note("PR attached (opened by Capi, draft): https://github.com/o/r/pull/7"),
         note("PR attached (its branch captain/t_1): https://github.com/o/r/pull/7"),
         note("Pushed b; it already has a PR: https://github.com/o/r/pull/9"),
         // Not a ship note: an agent's own text mentioning a PR does not count.
@@ -112,8 +112,8 @@ fn a_pr_the_daemon_recorded_is_left_to_the_strip() {
         ..Artifact::default()
     };
     let shipped = read(&[
-        note("PR attached (opened by Captain): https://github.com/o/r/pull/9"),
-        note("PR attached (opened by Captain): https://github.com/o/r/pull/7"),
+        note("PR attached (opened by Capi): https://github.com/o/r/pull/9"),
+        note("PR attached (opened by Capi): https://github.com/o/r/pull/7"),
     ]);
     let left = without_known_prs(merge(Vec::new(), &shipped), &[artifact]);
     let urls: Vec<_> = left.iter().flat_map(|g| &g.links).collect();
@@ -126,8 +126,8 @@ fn failures_need_the_person() {
     for n in [
         "Could not push captain/t_1 to origin: denied",
         "Pushed captain/t_1, but gh could not open a PR: no auth",
-        "There is no PR host, so Captain merges finished work into main itself, but main kept getting new commits while Captain was merging.",
-        "There is no PR host, so Captain merges a finished tree into main itself, but /r has uncommitted changes.",
+        "There is no PR host, so Capi merges finished work into main itself, but main kept getting new commits while Capi was merging.",
+        "There is no PR host, so Capi merges a finished tree into main itself, but /r has uncommitted changes.",
     ] {
         let (_, tone, _) = read(&[note(n)]).outcome.expect(n);
         assert_eq!(tone, Tone::NeedsYou, "{n}");

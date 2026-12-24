@@ -367,7 +367,7 @@ pub fn main(args: &[String]) -> ExitCode {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1200.), px(800.)), cx)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Captain".into()),
+                    title: Some("Capi".into()),
                     ..Default::default()
                 }),
                 ..Default::default()

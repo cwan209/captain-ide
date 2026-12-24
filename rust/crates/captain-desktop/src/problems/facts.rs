@@ -45,8 +45,8 @@ pub fn app_version() -> String {
         .take(8)
         .collect();
     match short {
-        Some(v) => format!("Captain v{v} ({build})"),
-        None => format!("Captain {build}"),
+        Some(v) => format!("Capi v{v} ({build})"),
+        None => format!("Capi {build}"),
     }
 }
 

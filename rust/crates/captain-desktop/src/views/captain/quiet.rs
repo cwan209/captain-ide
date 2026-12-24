@@ -230,10 +230,10 @@ mod tests {
         assert!(reply_to("agent", news, "👀").is_empty());
         assert_eq!(reply_to("user", "以后都用中文", "👍").len(), 2);
         // A 👎 or ❓ asks for words: whatever comes back shows.
-        for asks in ["> Captain: 开始吗？\n\n👎", "> Captain: 开始吗？\n\n❓"] {
+        for asks in ["> Capi: 开始吗？\n\n👎", "> Capi: 开始吗？\n\n❓"] {
             assert_eq!(reply_to("user", asks, "好的。").len(), 2);
         }
-        let theirs = "> Captain: 开始吗？\n\n👍";
+        let theirs = "> Capi: 开始吗？\n\n👍";
         for nothing in ["👍", "👀", "ok", "好的。"] {
             assert_eq!(reply_to("user", theirs, nothing), [theirs], "{nothing}");
         }

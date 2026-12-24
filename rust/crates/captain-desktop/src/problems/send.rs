@@ -203,12 +203,12 @@ mod tests {
             text: String::new(),
             ..p.clone()
         };
-        let out = unsent(&[gone, silent, p.clone()], "Captain v1");
+        let out = unsent(&[gone, silent, p.clone()], "Capi v1");
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].0, p);
         assert_eq!(
             serde_json::to_value(&out[0].1).unwrap(),
-            json!({"text": "字太小", "page": "主页", "version": "Captain v1"})
+            json!({"text": "字太小", "page": "主页", "version": "Capi v1"})
         );
     }
 

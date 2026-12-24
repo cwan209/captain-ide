@@ -51,7 +51,7 @@ pub fn kind_phrase(k: Option<Kind>) -> &'static str {
         Some(Kind::Tool) => t!("在跑命令", "running commands"),
         Some(Kind::Subagent) => t!("子 agent 在干活", "subagents working"),
         Some(Kind::WaitPerson) => t!("在等你回答", "waiting for you"),
-        Some(Kind::Captain) => t!("Captain 在处理", "Captain handling it"),
+        Some(Kind::Captain) => t!("Capi 在处理", "Capi handling it"),
         Some(Kind::Idle) => t!("空闲", "idle"),
         None => t!("其他", "other"),
     }

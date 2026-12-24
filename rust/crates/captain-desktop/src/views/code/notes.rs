@@ -447,8 +447,8 @@ fn sent(reply: &Value) -> &'static str {
             "Saved; the task's next agent sees them when it starts"
         ),
         Some("captain") => t!(
-            "联系不上做这个任务的 agent，已转给 Captain",
-            "The task's agent could not be reached; Captain has them"
+            "联系不上做这个任务的 agent，已转给 Capi",
+            "The task's agent could not be reached; Capi has them"
         ),
         _ => t!(
             "已发给做这个任务的 agent，它会在评论下面回复",

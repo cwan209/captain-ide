@@ -55,8 +55,8 @@ pub const SYSTEM_SETTINGS: &str =
 #[must_use]
 pub fn words() -> &'static str {
     t!(
-        "macOS 不允许 Captain 发通知，有事等你时你收不到提醒",
-        "macOS does not let Captain notify you, so you get no word when something waits for you"
+        "macOS 不允许 Capi 发通知，有事等你时你收不到提醒",
+        "macOS does not let Capi notify you, so you get no word when something waits for you"
     )
 }
 

@@ -19,7 +19,7 @@ fn the_cards_read_well() {
             ask(
                 "permission",
                 None,
-                "New GitHub repository: Captain wants a private copy of the repository notes (/w/notes) on GitHub.\nAllow runs `gh repo create` under your GitHub account and pushes main to it as origin; finished trees then open PRs there. Deny keeps it on this computer only (finished trees land on its main).\n\nAsked by: captain\nVisibility: private\nRepository: notes",
+                "New GitHub repository: Capi wants a private copy of the repository notes (/w/notes) on GitHub.\nAllow runs `gh repo create` under your GitHub account and pushes main to it as origin; finished trees then open PRs there. Deny keeps it on this computer only (finished trees land on its main).\n\nAsked by: captain\nVisibility: private\nRepository: notes",
             ),
             "notes",
             Next::Decide,
@@ -55,7 +55,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "Claude has not been trusted in the workspace /w, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
+                "Claude has not been trusted in the workspace /w, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
             ),
             "/w",
             Next::YesNo,

@@ -7,7 +7,7 @@ use crate::{t, tf};
 
 const HELD_BACK: &str = "Not merged or pushed: ";
 const SUBMODULE: &str = "commits in a submodule that are not pushed (";
-const GOES_ON: &str = " and Captain goes on by itself: ";
+const GOES_ON: &str = " and Capi goes on by itself: ";
 const ELSEWHERE: &str = "It is not delivered: ";
 const ELSEWHERE_END: &str = " Put that work on the task's branch";
 const PR_BELOW: &str = "The PR below ";
@@ -45,8 +45,8 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
         return some(
             label,
             tf!(
-                "任务做完了，但子模块 {paths} 里有提交还没推送，别人拿不到完整的代码，所以没有合入。\n把它们推上去，Captain 会自己接着交付：\n{push}",
-                "The work is done, but the submodule {paths} has commits that are not pushed, so nobody else could check it out, and it is not merged.\nPush them, and Captain goes on by itself:\n{push}"
+                "任务做完了，但子模块 {paths} 里有提交还没推送，别人拿不到完整的代码，所以没有合入。\n把它们推上去，Capi 会自己接着交付：\n{push}",
+                "The work is done, but the submodule {paths} has commits that are not pushed, so nobody else could check it out, and it is not merged.\nPush them, and Capi goes on by itself:\n{push}"
             ),
             Next::OpenTask,
         );
@@ -69,8 +69,8 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
         return some(
             label,
             tf!(
-                "任务做完了，但仓库里没有 main 或 master，别的分支又不止一个，Captain 不知道该合到哪个，所以没有合入。代码还在任务的分支上。\n告诉它主分支叫什么，再点「再试一次」：\n{name}",
-                "The work is done, but the repository has no main or master and more than one other branch, so Captain cannot tell where to merge it. It is still on the task's branch.\nName the main branch, then click “Try again”:\n{name}"
+                "任务做完了，但仓库里没有 main 或 master，别的分支又不止一个，Capi 不知道该合到哪个，所以没有合入。代码还在任务的分支上。\n告诉它主分支叫什么，再点「再试一次」：\n{name}",
+                "The work is done, but the repository has no main or master and more than one other branch, so Capi cannot tell where to merge it. It is still on the task's branch.\nName the main branch, then click “Try again”:\n{name}"
             ),
             Next::Deliver,
         );
@@ -84,8 +84,8 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
     some(
         t!("PR 要改目标分支", "PR needs a new base"),
         tf!(
-            "它下面的 PR 已经合并，但 Captain 没能把这个任务的 PR 改到 {base}：{why}。\n到 GitHub 上把 PR 的目标分支改成 {base}。",
-            "The PR below it was merged, but Captain could not point this task's PR at {base}: {why}.\nChange the PR's base branch to {base} on GitHub."
+            "它下面的 PR 已经合并，但 Capi 没能把这个任务的 PR 改到 {base}：{why}。\n到 GitHub 上把 PR 的目标分支改成 {base}。",
+            "The PR below it was merged, but Capi could not point this task's PR at {base}: {why}.\nChange the PR's base branch to {base} on GitHub."
         ),
         Next::OpenTask,
     )
@@ -98,8 +98,8 @@ fn elsewhere(rest: &str) -> Option<Said> {
         let names = bullets(between(rest, REMOTES, REMOTES_END)?);
         let config = between(rest, SAY_WHICH, THEN_AGAIN)?;
         tf!(
-            "任务做完了，但仓库有几个远程，没有一个叫 origin，Captain 不知道该推到哪个、在哪里开 PR：\n{names}\n选一个，把名字填进去运行，再点「再试一次」：\n{config}",
-            "The work is done, but the repository has several remotes and none is called origin, so Captain cannot tell where to push it and open the PR:\n{names}\nPut the name of one in this command and run it, then click “Try again”:\n{config}"
+            "任务做完了，但仓库有几个远程，没有一个叫 origin，Capi 不知道该推到哪个、在哪里开 PR：\n{names}\n选一个，把名字填进去运行，再点「再试一次」：\n{config}",
+            "The work is done, but the repository has several remotes and none is called origin, so Capi cannot tell where to push it and open the PR:\n{names}\nPut the name of one in this command and run it, then click “Try again”:\n{config}"
         )
     } else if rest.contains(BARE) {
         let base = between(rest, BARE, ". ")?;
@@ -107,8 +107,8 @@ fn elsewhere(rest: &str) -> Option<Said> {
         // Before "is on another branch" in `work`, which told the person to switch back: there is
         // nothing to switch in a bare repository (exploratory test 12/23).
         tf!(
-            "任务做完了，但这是一个 bare 仓库，也没有哪个 worktree 在 {base} 上，Captain 没有地方合并。要把 {base} 移到任务的提交上，运行：\n{by_hand}",
-            "The work is done, but this is a bare repository and none of its worktrees is on {base}, so Captain has no place to merge it. To move {base} to the task's work, run:\n{by_hand}"
+            "任务做完了，但这是一个 bare 仓库，也没有哪个 worktree 在 {base} 上，Capi 没有地方合并。要把 {base} 移到任务的提交上，运行：\n{by_hand}",
+            "The work is done, but this is a bare repository and none of its worktrees is on {base}, so Capi has no place to merge it. To move {base} to the task's work, run:\n{by_hand}"
         )
     } else if rest.contains(NO_CONFLICT) {
         let by_hand = rest.rsplit_once(TO_MERGE)?.1.trim();
@@ -149,7 +149,7 @@ mod tests {
             ),
             (
                 card(
-                    "Not merged or pushed yet: captain/t_1 points at commits in a submodule that are not pushed (libs/a, libs/b). Nobody else could check it out. Nothing is lost. Push them, to this branch or one of your own, and Captain goes on by itself: git -C /w/a push origin 1a2b:refs/heads/captain/t_1 && git -C /w/b push origin 3c4d:refs/heads/captain/t_1",
+                    "Not merged or pushed yet: captain/t_1 points at commits in a submodule that are not pushed (libs/a, libs/b). Nobody else could check it out. Nothing is lost. Push them, to this branch or one of your own, and Capi goes on by itself: git -C /w/a push origin 1a2b:refs/heads/captain/t_1 && git -C /w/b push origin 3c4d:refs/heads/captain/t_1",
                 ),
                 "\ngit -C /w/a push origin 1a2b:refs/heads/captain/t_1 && git -C /w/b push",
                 Next::OpenTask,
@@ -163,7 +163,7 @@ mod tests {
             ),
             (
                 card(
-                    "Captain could not deliver it: /w/a has no main or master, and more than one other branch, so Captain can't tell which one finished work goes into. Name it with `git -C /w/a config init.defaultBranch <branch>`, then try again. Nothing is lost: the work is on the branch captain/t_1.",
+                    "Capi could not deliver it: /w/a has no main or master, and more than one other branch, so Capi can't tell which one finished work goes into. Name it with `git -C /w/a config init.defaultBranch <branch>`, then try again. Nothing is lost: the work is on the branch captain/t_1.",
                 ),
                 "\ngit -C /w/a config init.defaultBranch <branch>",
                 Next::Deliver,
@@ -177,21 +177,21 @@ mod tests {
             ),
             (
                 card(
-                    "This repository has several remotes (fork, upstream) and none is called origin, so Captain does not know where to push the work and open its pull request. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Say which one: git -C /w/a config remote.pushDefault <name>, then try again. Or merge it into main without a pull request: git -C /w/a merge --no-edit captain/t_1",
+                    "This repository has several remotes (fork, upstream) and none is called origin, so Capi does not know where to push the work and open its pull request. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Say which one: git -C /w/a config remote.pushDefault <name>, then try again. Or merge it into main without a pull request: git -C /w/a merge --no-edit captain/t_1",
                 ),
                 "- fork\n- upstream\n",
                 Next::Deliver,
             ),
             (
                 card(
-                    "There is no PR host, so Captain merges finished work into main itself, but /w/a.git is a bare repository and none of its worktrees is on main. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To move main to it: git -C /w/a.git fetch . captain/t_1:main",
+                    "There is no PR host, so Capi merges finished work into main itself, but /w/a.git is a bare repository and none of its worktrees is on main. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To move main to it: git -C /w/a.git fetch . captain/t_1:main",
                 ),
                 "\ngit -C /w/a.git fetch . captain/t_1:main",
                 Next::Deliver,
             ),
             (
                 card(
-                    "There is no PR host, so Captain merges finished work into main itself, but git could not combine it with the other work that landed there first, and named no conflict. Files left uncommitted in the task's own directory are the usual cause. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/a merge --no-edit captain/t_1",
+                    "There is no PR host, so Capi merges finished work into main itself, but git could not combine it with the other work that landed there first, and named no conflict. Files left uncommitted in the task's own directory are the usual cause. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/a merge --no-edit captain/t_1",
                 ),
                 "\ngit -C /w/a merge --no-edit captain/t_1",
                 Next::Deliver,

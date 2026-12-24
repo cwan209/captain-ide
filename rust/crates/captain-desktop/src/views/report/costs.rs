@@ -369,7 +369,7 @@ pub fn part_kind(kind: &str) -> &'static str {
     match kind {
         "tool" => t!("工具定义", "Tool definition"),
         "system" => t!("系统提示", "System prompt"),
-        "role" => t!("Captain 角色提示", "Captain role prompt"),
+        "role" => t!("Capi 角色提示", "Capi role prompt"),
         "attachment" => t!("附加内容", "Attachment"),
         "brief" => t!("任务说明", "Brief"),
         _ => t!("其它", "Other"),
@@ -388,7 +388,7 @@ pub fn part_name(name: &str) -> &str {
         "MCP instructions" => t!("MCP 说明", "MCP instructions"),
         "hook context" => t!("hook 注入", "Hook context"),
         "Claude Code system prompt" => t!("Claude Code 系统提示", "Claude Code system prompt"),
-        "Captain role prompt" => t!("Captain 角色提示", "Captain role prompt"),
+        "Capi role prompt" => t!("Capi 角色提示", "Capi role prompt"),
         "brief" => t!("任务说明", "Brief"),
         "other reminders" => t!("其它提醒", "Other reminders"),
         other => other,

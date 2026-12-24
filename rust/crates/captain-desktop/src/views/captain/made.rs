@@ -249,7 +249,7 @@ mod tests {
             assert_eq!(done(yes, 0), HashSet::from([0]), "{yes}");
         }
         assert_eq!(done("可以，先做登录", 0), HashSet::from([2]));
-        assert_eq!(done("可以", 1), HashSet::from([1]), "Captain's own idea");
+        assert_eq!(done("可以", 1), HashSet::from([1]), "Capi's own idea");
     }
 
     #[test]

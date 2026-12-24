@@ -21,7 +21,7 @@ impl Who {
     pub fn label(self) -> &'static str {
         match self {
             Self::You => t!("你", "You"),
-            Self::Captain => "Captain",
+            Self::Captain => "Capi",
         }
     }
 }
@@ -408,7 +408,7 @@ mod tests {
         let page = json!({"nextCursor": null, "items": [
             item("user", "user_text", "  你好  "),
             item("system", "event", "checkpoint"),
-            item("user", "assistant_text", "我是 Captain，负责拆任务。"),
+            item("user", "assistant_text", "我是 Capi，负责拆任务。"),
             item("user", "tool_call", "Bash: capi task list"),
             item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
             item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
@@ -423,7 +423,7 @@ mod tests {
             got,
             vec![
                 (Who::You, "你好".to_owned()),
-                (Who::Captain, "我是 Captain，负责拆任务。".to_owned()),
+                (Who::Captain, "我是 Capi，负责拆任务。".to_owned()),
                 (Who::Captain, "好的，我去看一下 worker 的结果。".to_owned()),
                 (Who::You, "回答你的问题：Python".to_owned()),
                 (Who::You, "> Which database?\n\nSQLite".to_owned()),

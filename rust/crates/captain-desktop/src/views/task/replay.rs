@@ -239,8 +239,8 @@ fn keyframe(r: &Value) -> Option<(u64, Screen)> {
 pub fn unread(e: &CaptainError, state: &str, exit_code: Option<i64>) -> Vec<TermEvent> {
     let text = if e.code() == ErrorCode::DaemonUnavailable {
         t!(
-            "没连上 Captain 后台，连上后这里会显示这次运行的画面",
-            "Not connected to the Captain daemon; this run's screen shows here once connected"
+            "没连上 Capi 后台，连上后这里会显示这次运行的画面",
+            "Not connected to the Capi daemon; this run's screen shows here once connected"
         )
         .to_owned()
     } else {

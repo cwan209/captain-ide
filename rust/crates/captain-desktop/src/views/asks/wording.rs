@@ -62,7 +62,8 @@ pub fn last_words(a: &Ask) -> &str {
 /// The body in the person's words, or `None` to show it as written.
 #[must_use]
 pub fn person_text(a: &Ask) -> Option<String> {
-    let b = a.body.as_str();
+    let body = captain_protocol::renamed(&a.body);
+    let b = &*body;
     if is_handover(a) {
         let last = last_words(a);
         // What to do about it is on the buttons, so the text does not say it again.
@@ -94,28 +95,25 @@ pub fn person_text(a: &Ask) -> Option<String> {
             .and_then(|(_, r)| r.split_once(". "))
             .map(|(branch, _)| {
                 tf!(
-                    "\nCaptain 没能把文件全部还原，改过的内容存在分支 {branch} 上。",
-                    "\nCaptain could not put every file back; the changes are on the branch {branch}."
+                    "\nCapi 没能把文件全部还原，改过的内容存在分支 {branch} 上。",
+                    "\nCapi could not put every file back; the changes are on the branch {branch}."
                 )
             });
         return Some(format!("{text}{}", kept.unwrap_or_default()));
     }
     if let Some(rest) = b.strip_prefix(TRUST_WS) {
-        let ws = rest
-            .split(", so Captain cannot start")
-            .next()
-            .unwrap_or(rest);
+        let ws = rest.split(", so Capi cannot start").next().unwrap_or(rest);
         return Some(tf!(
-            "Claude 还没信任工作区 {ws}，Captain 起不来。点「回答」（A）写「信任」，就替你信任这个文件夹；\
+            "Claude 还没信任工作区 {ws}，Capi 起不来。点「回答」（A）写「信任」，就替你信任这个文件夹；\
              也可以自己在那里开一次 claude，选 Yes, I trust this folder。",
-            "Claude does not trust the workspace {ws} yet, so Captain cannot start. Click “Answer” \
+            "Claude does not trust the workspace {ws} yet, so Capi cannot start. Click “Answer” \
              (A) and write “trust” to trust this folder for you; or open claude there once \
              yourself and choose Yes, I trust this folder."
         ));
     }
     // "when Captain stopped" until #4xx, "when the Captain daemon stopped" since.
     if a.kind == "interrupted"
-        || (b.starts_with("Run ") && b.contains("Captain") && b.contains(" stopped"))
+        || (b.starts_with("Run ") && b.contains("Capi") && b.contains(" stopped"))
     {
         return Some(interrupted(b).into());
     }
@@ -127,11 +125,11 @@ pub fn person_text(a: &Ask) -> Option<String> {
         );
         // Written by an agent as "I": say who that is.
         let who = if a.author == "captain" {
-            "Captain"
+            "Capi"
         } else {
             t!("写计划的 agent", "The agent that wrote it")
         };
-        return Some(match b.split_once(NOTE_MARK) {
+        return Some(match a.body.split_once(NOTE_MARK) {
             Some((_, note)) => tf!("{next}\n{who}：{}", "{next}\n{who}: {}", note.trim()),
             None => next.to_owned(),
         });
@@ -150,23 +148,23 @@ pub fn person_text(a: &Ask) -> Option<String> {
 fn interrupted(b: &str) -> &'static str {
     if b.contains("safe mode") {
         t!(
-            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。点窗口顶部的“重启”，它会接着跑。",
-            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Click “restart” at the top of the window: the agent carries on then."
+            "Capi 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。点窗口顶部的“重启”，它会接着跑。",
+            "Capi's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Click “restart” at the top of the window: the agent carries on then."
         )
     } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
         t!(
-            "Captain 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
-            "This task's agent was working when Captain restarted and could not be resumed. Start it again."
+            "Capi 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
+            "This task's agent was working when Capi restarted and could not be resumed. Start it again."
         )
     } else if b.contains("background processes are gone") {
         t!(
-            "Captain 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
-            "This task's agent was running something in the background when Captain restarted. The session is back, but the background processes are gone; check whether they need to run again."
+            "Capi 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
+            "This task's agent was running something in the background when Capi restarted. The session is back, but the background processes are gone; check whether they need to run again."
         )
     } else {
         t!(
-            "Captain 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
-            "This task's agent was working when Captain restarted. The session is back and running, but that step may not have finished; check the result."
+            "Capi 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
+            "This task's agent was working when Capi restarted. The session is back and running, but that step may not have finished; check the result."
         )
     }
 }
@@ -189,12 +187,12 @@ mod tests {
         for body in [
             "A verifier changed the worktree of t_503c14e8 (its HEAD or files differ from when it started), so its verdict is void. Look at `git status` there, undo what it did, and verify again (`capi task verify t_503c14e8`).",
             "The worktree of t_503c14e8 changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify t_503c14e8`).",
-            "Run r_01a2 was working when Captain stopped. Its session was resumed as r_01a3, but the step in progress may not have finished.",
-            "Run r_01a2 was idle with background work running when Captain stopped. Its session was resumed as r_01a3; the background processes are gone.",
-            "Run r_01a2 was working when Captain stopped; resuming it failed. Start it again.",
-            "Run r_01a2 was working when Captain stopped and cannot be resumed. Start it again.",
-            "Run r_01a2 was working when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.",
-            "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v>. Send it back to Captain with a note: capi ask answer <this ask> --text \"...\".\n---\n先看批次 2",
+            "Run r_01a2 was working when Capi stopped. Its session was resumed as r_01a3, but the step in progress may not have finished.",
+            "Run r_01a2 was idle with background work running when Capi stopped. Its session was resumed as r_01a3; the background processes are gone.",
+            "Run r_01a2 was working when Capi stopped; resuming it failed. Start it again.",
+            "Run r_01a2 was working when Capi stopped and cannot be resumed. Start it again.",
+            "Run r_01a2 was working when Capi stopped. Capi is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.",
+            "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v>. Send it back to Capi with a note: capi ask answer <this ask> --text \"...\".\n---\n先看批次 2",
         ] {
             let t = person_text(&ask(body)).unwrap_or_default();
             assert!(!t.is_empty(), "{body}");
@@ -212,12 +210,12 @@ mod tests {
         );
         assert_eq!(person_text(&ask("用哪个域名？")), None);
         let trust = person_text(&ask(
-            "Claude has not been trusted in the workspace /w/x, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
+            "Claude has not been trusted in the workspace /w/x, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
         ))
         .unwrap_or_default();
         assert!(trust.contains("/w/x") && trust.contains("信任"), "{trust}");
         // Where the changes are, if Captain could not put every file back.
-        let kept = person_text(&ask("The worktree of t_1 changed, so the verdict is void. Captain could not put it all back; `a.rs` as changed are on branch captain/kept-1. You, the verifier or the worker changed it."))
+        let kept = person_text(&ask("The worktree of t_1 changed, so the verdict is void. Capi could not put it all back; `a.rs` as changed are on branch captain/kept-1. You, the verifier or the worker changed it."))
             .unwrap_or_default();
         assert!(kept.contains("分支 captain/kept-1 上"), "{kept}");
         assert!(is_void(&ask("… so its verdict is void. …")));

@@ -139,10 +139,7 @@ impl CaptainPanel {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
-                .placeholder(t!(
-                    "发给 Captain，⇧回车换行",
-                    "Message Captain, ⇧Enter: new line"
-                ))
+                .placeholder(t!("发给 Capi，⇧回车换行", "Message Capi, ⇧Enter: new line"))
         });
         let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
@@ -346,7 +343,7 @@ impl CaptainPanel {
         self.list.sync(&rows, thinking.is_some(), cx);
         if rows.is_empty() {
             let text = if self.pane.is_some() {
-                t!("还没有对话。在下面说一句话；Captain 的全部输出在「Captain 终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Captain's terminal”.").to_owned()
+                t!("还没有对话。在下面说一句话；Capi 的全部输出在「Capi 终端」里。", "No conversation yet. Say something below; all of Capi's output is under “Capi's terminal”.").to_owned()
             } else {
                 empty
             };
@@ -443,7 +440,7 @@ impl CaptainPanel {
         self.pane = run.map(|run| {
             let connect = attach(&run);
             let pane = cx.new(|cx| {
-                TermPane::new("Captain".into(), connect, cx).with_roots(open_path::captain_roots)
+                TermPane::new("Capi".into(), connect, cx).with_roots(open_path::captain_roots)
             });
             (run, pane)
         });
@@ -518,7 +515,7 @@ fn heading(state: State, held: bool) -> String {
         State::Idle => t!("○ 空闲", "○ Idle"),
         State::Off => t!("· 未启动", "· Not started"),
     };
-    format!("Captain {state}")
+    format!("Capi {state}")
 }
 
 impl Render for CaptainPanel {

@@ -141,8 +141,8 @@ pub(super) fn prs(b: &str) -> Option<Said> {
         return some(
             label,
             tf!(
-                "{what}。Captain 已经交给 agent 处理，但它没有动静，也没有负责人能接手。\n{url}",
-                "{what}. Captain gave it to an agent, but there is no sign of work on it, and no leader can take it over.\n{url}"
+                "{what}。Capi 已经交给 agent 处理，但它没有动静，也没有负责人能接手。\n{url}",
+                "{what}. Capi gave it to an agent, but there is no sign of work on it, and no leader can take it over.\n{url}"
             ),
             Next::OpenTask,
         );

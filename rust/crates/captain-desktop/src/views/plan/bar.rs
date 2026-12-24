@@ -52,8 +52,8 @@ impl PlanPage {
         Some(
             if crate::views::captain::chat::reports_working(d) {
                 t!(
-                    "Captain 正在工作，会处理你的评论",
-                    "Captain is at work and will take up your comments"
+                    "Capi 正在工作，会处理你的评论",
+                    "Capi is at work and will take up your comments"
                 )
             } else {
                 // The daemon gathers them while the plan is under review (`plans/comments.rs`).

@@ -186,8 +186,8 @@ impl Render for RepoPick {
         })
         .when(started(&self.d, &self.n), |c| {
             let text = t!(
-                "已经开工了：选了别的，Captain 会在那里重建这个任务，旧的归档",
-                "Work has started: pick another and Captain makes the task again there and archives this one"
+                "已经开工了：选了别的，Capi 会在那里重建这个任务，旧的归档",
+                "Work has started: pick another and Capi makes the task again there and archives this one"
             );
             c.child(note("repo-started", text.to_owned(), Tone::Muted, cx))
         })

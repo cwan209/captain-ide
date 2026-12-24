@@ -65,14 +65,14 @@ impl Render for SafeMode {
         let why = self.failed.clone().unwrap_or_else(|| {
             if !crashed {
                 return t!(
-                    "你重新编译过 Captain，后台还是编译之前启动的，新的修复不起作用。重启后 agent 会接着做",
-                    "Captain was built again after the daemon started, so the daemon has none of the changes. Agents go on after a restart"
+                    "你重新编译过 Capi，后台还是编译之前启动的，新的修复不起作用。重启后 agent 会接着做",
+                    "Capi was built again after the daemon started, so the daemon has none of the changes. Agents go on after a restart"
                 )
                 .to_owned();
             }
             t!(
-                "Captain 后台连续崩溃，所以不再启动任务。重启后会接着跑；日志在 Captain 文件夹的 logs 里",
-                "The Captain daemon crashed repeatedly, so it starts no tasks. They go on after a restart; its log is in logs, in Captain's folder"
+                "Capi 后台连续崩溃，所以不再启动任务。重启后会接着跑；日志在 Capi 文件夹的 logs 里",
+                "The Capi daemon crashed repeatedly, so it starts no tasks. They go on after a restart; its log is in logs, in Capi's folder"
             )
             .to_owned()
         });

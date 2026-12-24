@@ -8,7 +8,7 @@ use crate::views::asks::daemon_text;
 /// The start of a quoted card (`captain/service/answers.rs`), before the task and the text.
 const CARD: &str = "> Needs-you card";
 /// Texts that name their task in quotes; elsewhere a quoted word is not a title.
-const NAMED: [&str; 2] = ["Captain could not start ", "Task "];
+const NAMED: [&str; 2] = ["Capi could not start ", "Task "];
 
 /// `asked`, the message's first line, in the app's language; as it was when it quotes no card.
 pub fn in_words(asked: &str) -> String {
@@ -31,7 +31,7 @@ pub fn in_words(asked: &str) -> String {
     let line = said.text.lines().next().unwrap_or_default();
     let title = NAMED
         .iter()
-        .find(|start| card.starts_with(**start))
+        .find(|start| captain_protocol::renamed(card).starts_with(**start))
         .and_then(|_| card.split('"').nth(1));
     match title {
         Some(title) => tf!(
@@ -51,7 +51,7 @@ mod tests {
     fn a_quoted_card_reads_as_the_card_did() {
         // As the daemon cuts it, at 400 characters: its end, which the card's words look for, is
         // gone.
-        let start = "> Needs-you card of task t_ad09c300: Captain could not start \"换价格牌\": \"换价格牌\" (t_01a2) has no repository to run in: /w/bakery does not exist. Fix: capi task set t_01a2 --repo <directory under the workspace> --expect-version 1, or --no-repo when the work is not code in a repository (`ca…";
+        let start = "> Needs-you card of task t_ad09c300: Capi could not start \"换价格牌\": \"换价格牌\" (t_01a2) has no repository to run in: /w/bakery does not exist. Fix: capi task set t_01a2 --repo <directory under the workspace> --expect-version 1, or --no-repo when the work is not code in a repository (`ca…";
         let ci = "> Needs-you card of task t_9c4af06d: Task t_9c4af06d \"页脚\" passed verification. Its PR needs you: PR acme/app#27: CI failed on 1a2b3c4. An agent already tried to fix it 2 times. Reopen the task and say what to do, or fix the PR yourself.…";
         let comment = "> Needs-you card: PR acme/app#23: new comment by @leo https://github.com/acme/app/pull/23";
         assert_eq!(

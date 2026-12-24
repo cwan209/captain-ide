@@ -55,7 +55,7 @@ pub(super) fn plan() -> PlanData {
             task_id: Some("t_0001".into()),
             kind: "plan_review".into(),
             author: "captain".into(),
-            body: "请审核\nSend it back to Captain".into(),
+            body: "请审核\nSend it back to Capi".into(),
             ..ReviewAsk::default()
         }],
         loaded: true,
@@ -380,7 +380,7 @@ fn a_long_review_note_wraps_and_keeps_the_buttons_on_screen(cx: &mut TestAppCont
     let (handle, page, _) = open(cx);
     let mut d = plan();
     d.reviews[0].body = format!(
-        "请审核\nSend it back to Captain\n---\n{}",
+        "请审核\nSend it back to Capi\n---\n{}",
         "请看看这里的拆分。".repeat(60)
     );
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));

@@ -89,13 +89,15 @@ fn reason(s: &str) -> String {
 /// The card's words, or `None` when the ask is not one of the daemon's shapes.
 #[must_use]
 pub fn said(a: &Ask) -> Option<Said> {
-    let b = a.body.as_str();
+    // Cards from before the product was renamed are still open after the upgrade.
+    let body = captain_protocol::renamed(&a.body);
+    let b = &*body;
     if a.kind == "permission" {
         return runs::waits_in_terminal(b).or_else(|| access::permission(a));
     }
     // First: some start like the shapes in `work`.
     standing::standing(b)
-        .or_else(|| unanswered::unanswered(b))
+        .or_else(|| unanswered::unanswered(&a.body))
         .or_else(|| prs::prs(b))
         .or_else(|| work::work(b))
         .or_else(|| runs::runs(b))
@@ -137,7 +139,28 @@ fn some(label: &'static str, text: String, next: Next) -> Option<Said> {
 
 #[cfg(test)]
 mod tests {
-    use super::laid_out;
+    use super::{laid_out, said};
+    use crate::store::model::Ask;
+
+    /// Cards that were open when the product was renamed.
+    #[test]
+    fn a_card_with_the_old_name_is_known() {
+        let ask = |body: &str| Ask {
+            kind: "stuck".into(),
+            body: body.into(),
+            ..Ask::default()
+        };
+        let old = "Capi could not verify \"Fix Capi\": disk full. Nobody is checking the task now. Once that is fixed, verify it again.";
+        assert_eq!(
+            said(&ask(old)),
+            said(&ask(&old.replacen("Capi", "Capi", 1)))
+        );
+        assert!(said(&ask(old)).is_some());
+        // The person's own words stay theirs.
+        let old = "Capi stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n1. The person: What is Capi?";
+        let s = said(&ask(old)).unwrap();
+        assert!(s.text.contains("What is Capi?"), "{}", s.text);
+    }
 
     #[test]
     fn a_list_ends_and_a_command_is_code() {

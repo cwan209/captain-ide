@@ -79,7 +79,7 @@ impl Summary {
 pub fn author_label(author: &str) -> &'static str {
     match author {
         "user" => t!("你", "You"),
-        "captain" => "Captain",
+        "captain" => "Capi",
         "system" => t!("系统", "System"),
         "external" => t!("外部", "External"),
         a if a.starts_with("run:") => "agent",

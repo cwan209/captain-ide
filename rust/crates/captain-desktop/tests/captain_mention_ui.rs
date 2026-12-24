@@ -178,7 +178,7 @@ fn a_pull_request_opened_meanwhile_is_known(cx: &mut TestAppContext) {
     typed(&app, "@", cx);
     assert_eq!(reads(cx), 2, "the chat's links and the list");
     tell(cx, json!({"entity": "task", "type": "artifact.added"}));
-    assert_eq!(reads(cx), 3, "the chat's links, with no news from Captain");
+    assert_eq!(reads(cx), 3, "the chat's links, with no news from Capi");
     typed(&app, "1", cx);
     assert_eq!(reads(cx), 4, "the list");
     tell(cx, json!({"entity": "task", "type": "task.updated"}));

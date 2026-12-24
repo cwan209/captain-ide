@@ -249,7 +249,7 @@ impl Captain {
     #[must_use]
     pub fn parts(&self, now_s: i64) -> Vec<String> {
         if self.mode == "off" || self.mode.is_empty() {
-            return vec![t!("captain ⚫ 未启动", "captain ⚫ not started").into()];
+            return vec![t!("Capi ⚫ 未启动", "Capi ⚫ not started").into()];
         }
         let state = self.run.as_ref().map_or("", |r| r.state.as_str());
         let busy = state == "working" || state == "starting" || self.pending_turns > 0;
@@ -268,7 +268,7 @@ impl Captain {
         if let Some(at) = self.last_checkpoint_at.as_deref().and_then(unix_seconds) {
             parts.push(format!("checkpoint {}", ago(now_s - at)));
         }
-        parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
+        parts.insert(0, format!("Capi {}", if busy { "🔄" } else { "💤" }));
         if let Some(spent) = self.trial_spent_usd.filter(|s| *s > 0.0) {
             parts.push(tf!("评测 24h {}", "evals 24h {}", usd(spent, false)));
         }
@@ -600,11 +600,11 @@ mod tests {
         let now = 1_797_663_383 + 190;
         assert_eq!(
             c.label(now),
-            "captain 💤 · opus · ctx 42% · checkpoint 3 分钟前"
+            "Capi 💤 · opus · ctx 42% · checkpoint 3 分钟前"
         );
         assert_eq!(
             c.label(now - 180),
-            "captain 💤 · opus · ctx 42% · checkpoint 刚刚"
+            "Capi 💤 · opus · ctx 42% · checkpoint 刚刚"
         );
         // Trial spend over the last 24 hours (§21.6), only once something was spent.
         let mut spent = c.clone();
@@ -621,23 +621,23 @@ mod tests {
                     "costUsd": 1.254, "costIsEstimate": false},
         }))
         .unwrap();
-        assert_eq!(status.label(now), "captain 🔄 · opus · $1.25");
+        assert_eq!(status.label(now), "Capi 🔄 · opus · $1.25");
         let mut est = status.clone();
         if let Some(r) = est.run.as_mut() {
             r.cost_usd = Some(0.0421);
             r.cost_is_estimate = true;
         }
-        assert_eq!(est.label(now), "captain 🔄 · opus · ~$0.042");
+        assert_eq!(est.label(now), "Capi 🔄 · opus · ~$0.042");
         let mut none = status;
         if let Some(r) = none.run.as_mut() {
             r.cost_usd = Some(0.0);
         }
-        assert_eq!(none.label(now), "captain 🔄 · opus");
+        assert_eq!(none.label(now), "Capi 🔄 · opus");
         let off = Captain {
             mode: "off".into(),
             ..Captain::default()
         };
-        assert_eq!(off.label(now), "captain ⚫ 未启动");
+        assert_eq!(off.label(now), "Capi ⚫ 未启动");
     }
 
     use super::*;

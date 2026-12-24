@@ -16,25 +16,27 @@ pub fn reason(e: &CaptainError) -> String {
 /// language, because the language may change while one is shown.
 #[must_use]
 pub fn was_offline(notice: &str) -> bool {
-    notice.contains("没连上 Captain 后台，连上后再试") // lang: as-is
-        || notice.contains("onnected to the Captain daemon; try again once connected")
+    notice.contains("没连上 Capi 后台，连上后再试") // lang: as-is
+        || notice.contains("onnected to the Capi daemon; try again once connected")
 }
 
 /// The reason, when it is one this app has words for.
 #[must_use]
 pub fn known(e: &CaptainError) -> Option<String> {
-    let m = e.body.message.as_str();
+    // The daemon can be an older one than the app.
+    let message = captain_protocol::renamed(&e.body.message);
+    let m = &*message;
     // Refused at once by a daemon that answers, so "not connected" would be wrong.
     if m.contains("safe mode") {
         return Some(own(t!(
-            "Captain 后台连续崩溃，进了安全模式，不启动新的运行；点窗口顶部的“重启”",
-            "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new; click “restart” at the top of the window"
+            "Capi 后台连续崩溃，进了安全模式，不启动新的运行；点窗口顶部的“重启”",
+            "the Capi daemon crashed repeatedly and is in safe mode, so it starts nothing new; click “restart” at the top of the window"
         )));
     }
     if m.contains("need the daemon web port") {
         return Some(own(t!(
-            "Captain 后台的网页端口没开（可能被别的程序占用），登录后回不来；空出端口后重启后台",
-            "the Captain daemon's web port is not open (another program may use it), so a sign-in cannot come back; free the port, then restart the daemon"
+            "Capi 后台的网页端口没开（可能被别的程序占用），登录后回不来；空出端口后重启后台",
+            "the Capi daemon's web port is not open (another program may use it), so a sign-in cannot come back; free the port, then restart the daemon"
         )));
     }
     if let Some((program, _)) = m.split_once(" is not installed, or not on the daemon's PATH") {
@@ -54,8 +56,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
     match e.code() {
         ErrorCode::DaemonUnavailable => {
             return Some(own(t!(
-                "没连上 Captain 后台，连上后再试",
-                "not connected to the Captain daemon; try again once connected"
+                "没连上 Capi 后台，连上后再试",
+                "not connected to the Capi daemon; try again once connected"
             )));
         }
         ErrorCode::Internal => {
@@ -68,8 +70,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
             }
             if m.contains("database is locked") {
                 return Some(own(t!(
-                    "别的程序正占着 Captain 的数据库；关掉它再试",
-                    "another program is holding Captain's database; close it and try again"
+                    "别的程序正占着 Capi 的数据库；关掉它再试",
+                    "another program is holding Capi's database; close it and try again"
                 )));
             }
             if let Some(why) = with_place(m) {
@@ -78,10 +80,7 @@ pub fn known(e: &CaptainError) -> Option<String> {
             if let Some(why) = git_says(m) {
                 return Some(tf!("git 出错：{why}", "git failed: {why}"));
             }
-            return Some(tf!(
-                "Captain 内部出错：{m}",
-                "Captain hit an internal error: {m}"
-            ));
+            return Some(tf!("Capi 内部出错：{m}", "Capi hit an internal error: {m}"));
         }
         _ => {}
     }
@@ -143,8 +142,8 @@ fn folder_gone(p: &str) -> String {
     // A task's own folder: Captain makes it again from the task's branch.
     if p.contains("/worktrees/t_") {
         return tf!(
-            "任务的工作目录 {p} 被删掉了，重试时 Captain 会重新建一个",
-            "the task's folder {p} was deleted; Captain makes it again when you retry"
+            "任务的工作目录 {p} 被删掉了，重试时 Capi 会重新建一个",
+            "the task's folder {p} was deleted; Capi makes it again when you retry"
         );
     }
     tf!(
@@ -167,20 +166,20 @@ fn with_place(m: &str) -> Option<String> {
             return Some(folder_gone(p));
         }
     }
-    if let Some((_, p)) = m.split_once("Captain may not read ") {
+    if let Some((_, p)) = m.split_once("Capi may not read ") {
         return Some(tf!(
-            "系统不让 Captain 读 {p}，请在系统设置 > 隐私与安全性 > 文件与文件夹里允许，然后重启后台",
-            "Captain may not read {p}: allow it in System Settings > Privacy & Security > Files and Folders, then restart the daemon"
+            "系统不让 Capi 读 {p}，请在系统设置 > 隐私与安全性 > 文件与文件夹里允许，然后重启后台",
+            "Capi may not read {p}: allow it in System Settings > Privacy & Security > Files and Folders, then restart the daemon"
         ));
     }
     if let Some(p) = before(" is not a git repository") {
         let p = p.strip_prefix("workspace ").unwrap_or(p);
         return Some(tf!("{p} 不是 git 仓库", "{p} is not a git repository"));
     }
-    if let Some(p) = before(" is in Captain's home, not a repository") {
+    if let Some(p) = before(" is in Capi's home, not a repository") {
         return Some(tf!(
-            "{p} 是 Captain 自己的文件夹，不能当仓库用",
-            "{p} is Captain's own folder, not a repository to work in"
+            "{p} 是 Capi 自己的文件夹，不能当仓库用",
+            "{p} is Capi's own folder, not a repository to work in"
         ));
     }
     if let Some(p) = before(" has no commit on its default branch") {
@@ -192,8 +191,8 @@ fn with_place(m: &str) -> Option<String> {
     // The reason first: the path is long, and a notice may show only its first line.
     before(" exists but is not a worktree of this repository").map(|p| {
         tf!(
-            "放代码的文件夹里有 Captain 不认识的文件，它不会覆盖；把这个文件夹挪走再试：{p}",
-            "its code folder holds files Captain does not know and will not overwrite; move this folder away and try again: {p}"
+            "放代码的文件夹里有 Capi 不认识的文件，它不会覆盖；把这个文件夹挪走再试：{p}",
+            "its code folder holds files Capi does not know and will not overwrite; move this folder away and try again: {p}"
         )
     })
 }
@@ -282,30 +281,30 @@ fn runs(m: &str) -> Option<&'static str> {
 
 fn captain(m: &str) -> Option<&'static str> {
     let has = |s: &str| m.contains(s);
-    Some(if has("Captain is open in a terminal") {
+    Some(if has("Capi is open in a terminal") {
         t!(
-            "Captain 正在终端里开着，请在那里跟它说",
-            "Captain is open in a terminal; talk to it there"
+            "Capi 正在终端里开着，请在那里跟它说",
+            "Capi is open in a terminal; talk to it there"
         )
     } else if has("Claude has not been trusted in") || has("waits for you to trust its folder") {
         t!(
-            "Captain 还没启动：要先信任它的文件夹",
-            "Captain has not started: trust its folder first"
+            "Capi 还没启动：要先信任它的文件夹",
+            "Capi has not started: trust its folder first"
         )
     } else if has("there is a newer message") {
         t!(
             "后面还有更新的消息，先撤回那一条",
             "there is a newer message; take that one back first"
         )
-    } else if has("has not reached Captain yet") {
+    } else if has("has not reached Capi yet") {
         t!(
-            "消息还没送到 Captain，过一会儿再试",
-            "the message has not reached Captain yet; try again in a moment"
+            "消息还没送到 Capi，过一会儿再试",
+            "the message has not reached Capi yet; try again in a moment"
         )
     } else if has("already answered this message") || has("turn ended before it could be stopped") {
         t!(
-            "Captain 已经回复完了，撤不回来",
-            "Captain has already answered it"
+            "Capi 已经回复完了，撤不回来",
+            "Capi has already answered it"
         )
     } else if has("there is no message to take back")
         || has("is not working on this message now")
@@ -317,8 +316,8 @@ fn captain(m: &str) -> Option<&'static str> {
         )
     } else if has("terminal has a question open or text typed in it") {
         t!(
-            "Captain 的终端里有没答的问题或没发的字，先处理掉",
-            "Captain's terminal has an open question or unsent text; deal with that first"
+            "Capi 的终端里有没答的问题或没发的字，先处理掉",
+            "Capi's terminal has an open question or unsent text; deal with that first"
         )
     } else {
         return None;

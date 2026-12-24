@@ -29,7 +29,7 @@ fn chinese_by_default_and_the_menu_switches_and_remembers(cx: &mut TestAppContex
     // The open window follows: the frame rebuilt its pages in English.
     app.window(cx, |w, _| {
         assert_eq!(w.find("tray").label(), Some("Needs you · 1"));
-        assert_eq!(w.find("captain-input").label(), Some("Talk to Captain"));
+        assert_eq!(w.find("captain-input").label(), Some("Talk to Capi"));
     });
     assert_eq!(language::load(&file), Language::English);
 

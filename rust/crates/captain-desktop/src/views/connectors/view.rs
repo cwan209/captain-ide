@@ -544,7 +544,7 @@ impl Render for ConnectorsPage {
                 div()
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
-                    .child(t!("agent 通过 Captain 用这些 MCP 服务器。读取都可以；写操作只允许列出的工具，其他一律拒绝。右键一行看全部操作。", "Agents use these MCP servers through Captain. Reading is always allowed; of the tools that change something, only the listed ones are. Right-click a row for all actions.")),
+                    .child(t!("agent 通过 Capi 用这些 MCP 服务器。读取都可以；写操作只允许列出的工具，其他一律拒绝。右键一行看全部操作。", "Agents use these MCP servers through Capi. Reading is always allowed; of the tools that change something, only the listed ones are. Right-click a row for all actions.")),
             )
             .child(list)
             .children(notice)

@@ -339,7 +339,7 @@ fn author(author: &str, cx: &App) -> String {
             }
         }
         None if author == "user" => t!("你", "You").into(),
-        None if author == "captain" => "Captain".into(),
+        None if author == "captain" => "Capi".into(),
         None => author.to_owned(),
     }
 }

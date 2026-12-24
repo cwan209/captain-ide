@@ -338,15 +338,15 @@ fn the_box_on_a_card_nobody_runs_says_that_captain_reads_it(cx: &mut TestAppCont
         id: "a_s".into(),
         task_id: Some("t_a".into()),
         kind: "stuck".into(),
-        body: "Captain could not start \"加重试\": no such model. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.".into(),
+        body: "Capi could not start \"加重试\": no such model. Fix it and change the task (or start it by hand); Capi tries again only then, or after a daemon restart.".into(),
         state: "open".into(),
         ..Ask::default()
     }];
     let app = open(cx, data);
     app.window(cx, |_, _| ());
     app.window(cx, |w, _| {
-        assert_eq!(w.find("ask-a_s-send").label(), Some("告诉 Captain"));
-        assert_eq!(w.find("ask-a_s-input").label(), Some("告诉 Captain…"));
+        assert_eq!(w.find("ask-a_s-send").label(), Some("告诉 Capi"));
+        assert_eq!(w.find("ask-a_s-input").label(), Some("告诉 Capi…"));
     });
 }
 
@@ -417,7 +417,7 @@ fn work_that_did_not_land_is_copied_or_tried_again(cx: &mut TestAppContext) {
         id: "a_l".into(),
         task_id: Some("t_root".into()),
         kind: "event".into(),
-        body: "Task t_root \"重写登录流程\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_root. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_root".into(),
+        body: "Task t_root \"重写登录流程\" passed verification. There is no PR host, so Capi merges finished work into main itself, but /w has uncommitted changes, which Capi never touches. Nothing is lost: the work is on the branch captain/t_root. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_root".into(),
         state: "open".into(),
         ..Ask::default()
     }];

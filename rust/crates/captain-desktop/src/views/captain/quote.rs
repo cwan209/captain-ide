@@ -25,8 +25,8 @@ const ENOUGH_CHARS: usize = 24;
 const WORD_CHARS: usize = 20;
 
 /// Who said it, as Captain reads it: "You" there would be Captain itself. Every language's, for a
-/// message can come back to the box after a switch.
-const NAMES: [&str; 3] = ["Captain", "我", "Me"]; // lang: as-is
+/// message can come back to the box after a switch. The last is the product's old name.
+const NAMES: [&str; 4] = ["Capi", "我", "Me", "Capi"]; // lang: as-is
 
 /// Quotes this message in the input box.
 pub type OnQuote = Arc<dyn Fn(&Line, &mut Window, &mut App)>;
@@ -294,17 +294,17 @@ mod tests {
     #[test]
     fn a_quote_says_who_and_the_first_line_that_says_something() {
         let captain = |t: &str| of(Who::Captain, t).unwrap_or_default();
-        assert_eq!(captain("Done."), "> Captain: Done.");
-        assert_eq!(captain("## Plan\n\n- a\n- b"), "> Captain: Plan a b");
-        assert_eq!(captain("```sh\nls\n```"), "> Captain: ls");
+        assert_eq!(captain("Done."), "> Capi: Done.");
+        assert_eq!(captain("## Plan\n\n- a\n- b"), "> Capi: Plan a b");
+        assert_eq!(captain("```sh\nls\n```"), "> Capi: ls");
         assert_eq!(of(Who::You, "你好").unwrap_or_default(), "> 我: 你好");
         // A reply that quotes is quoted by its own words.
-        assert_eq!(captain("> Captain: old\n\nnew"), "> Captain: new");
-        assert_eq!(captain("![a.png](/t/a.png)"), "> Captain: 🖼 a.png");
+        assert_eq!(captain("> Capi: old\n\nnew"), "> Capi: new");
+        assert_eq!(captain("![a.png](/t/a.png)"), "> Capi: 🖼 a.png");
         assert_eq!(of(Who::You, "```\n```"), None);
         assert_eq!(
             captain("| 名称 | 数量 |\n| :--- | ---: |\n| 登录 | 3 |"),
-            "> Captain: 名称 · 数量 登录 · 3"
+            "> Capi: 名称 · 数量 登录 · 3"
         );
     }
 
@@ -331,11 +331,11 @@ mod tests {
 
     #[test]
     fn a_message_comes_apart_as_it_was_put_together() {
-        for q in ["> Captain: Done.", "> 我: 你好", "> Me: a: b"] {
+        for q in ["> Capi: Done.", "> 我: 你好", "> Me: a: b"] {
             let m = message(Some(q), "one\n\ntwo");
             assert_eq!(split(&m), (Some(q), "one\n\ntwo"));
         }
-        for typed in ["> Note: mine\n\nx", "> Captain: only", "a\n\nb"] {
+        for typed in ["> Note: mine\n\nx", "> Capi: only", "a\n\nb"] {
             assert_eq!(split(typed), (None, typed));
         }
     }
@@ -343,8 +343,8 @@ mod tests {
     #[test]
     fn above_the_box_a_link_shows_its_text() {
         assert_eq!(
-            plain("> Captain: **Done**: [Fix `x`](captain://task/t_1) [1] [y"),
-            "Captain: Done: Fix x [1] [y"
+            plain("> Capi: **Done**: [Fix `x`](captain://task/t_1) [1] [y"),
+            "Capi: Done: Fix x [1] [y"
         );
     }
 }

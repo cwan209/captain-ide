@@ -13,7 +13,7 @@ use crate::{t, tf};
 
 /// A plan Captain submitted carries this in its ask body (protocol `PLAN_REVIEW_SEND_BACK`); the
 /// person's own plan does not, and has nobody to send it back to.
-pub const SEND_BACK: &str = "Send it back to Captain";
+pub const SEND_BACK: &str = "Send it back to Capi";
 
 /// A control's daemon call with the words around it: `label` names it in a refusal, `ok` is the
 /// notice on success, and a `confirm` item asks once more before `call` goes out (confirmed).
@@ -54,7 +54,7 @@ pub fn approve(d: &PlanData, root: &PlanNode) -> Action {
 /// Whether t!("要求修改", "Request changes") can go to anyone: only a plan Captain submitted.
 #[must_use]
 pub fn can_send_back(ask: &ReviewAsk) -> bool {
-    ask.body.contains(SEND_BACK)
+    captain_protocol::renamed(&ask.body).contains(SEND_BACK)
 }
 
 /// t!("要求修改", "Request changes") with a note: the answer to the review, which the daemon sends to Captain. `None` for a

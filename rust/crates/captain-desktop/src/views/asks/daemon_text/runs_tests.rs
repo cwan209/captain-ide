@@ -46,7 +46,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Source github-pr keeps failing to poll: gh: not signed in\nCaptain retries with backoff (at most hourly). After fixing it (for github-pr usually `gh auth status`), `capi source poll github-pr` checks now; `capi source set github-pr --no-enabled` silences it.",
+                "Source github-pr keeps failing to poll: gh: not signed in\nCapi retries with backoff (at most hourly). After fixing it (for github-pr usually `gh auth status`), `capi source poll github-pr` checks now; `capi source set github-pr --no-enabled` silences it.",
             ),
             "gh: not signed in",
             Next::OpenTask,
@@ -107,7 +107,7 @@ fn a_turn_that_failed_reads_well() {
             ask(
                 "stuck",
                 run,
-                "Claude cannot use the model \"gpt-9\" for \"Say hi\": there is no such model, or your account may not use it. Answer with a model's name: Captain sets it on the task and starts it again.\nClaude says: There's an issue with the selected model (gpt-9).",
+                "Claude cannot use the model \"gpt-9\" for \"Say hi\": there is no such model, or your account may not use it. Answer with a model's name: Capi sets it on the task and starts it again.\nClaude says: There's an issue with the selected model (gpt-9).",
             ),
             "gpt-9",
             Next::Choose,
@@ -125,7 +125,7 @@ fn a_turn_that_failed_reads_well() {
             ask(
                 "stuck",
                 run,
-                "Claude stopped with an error on \"Say hi\" and waits. Captain has it go on by itself once Claude answers again. Send it a message to try right now.\nClaude says: API Error: 529 Overloaded",
+                "Claude stopped with an error on \"Say hi\" and waits. Capi has it go on by itself once Claude answers again. Send it a message to try right now.\nClaude says: API Error: 529 Overloaded",
             ),
             "529 Overloaded",
             Next::OpenTask,

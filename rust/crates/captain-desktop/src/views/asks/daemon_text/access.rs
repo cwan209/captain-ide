@@ -15,7 +15,7 @@ const NETWORK_HOST: &str = "主机："; // lang: as-is
 const BROWSER: &str = "Allow agents to use the shared browser on ";
 const BROWSER_END: &str = " for this task tree?";
 const TRUST: &str = "Claude has not been trusted in the workspace ";
-const TRUST_END: &str = ", so Captain cannot start.";
+const TRUST_END: &str = ", so Capi cannot start.";
 const TRIAL: &str = "A leader wants to run a trial on task ";
 const TRIAL_END: &str = " agents may start alone.";
 
@@ -98,8 +98,8 @@ pub(super) fn yes_or_no(b: &str) -> Option<Said> {
         return some(
             allow(),
             tf!(
-                "Claude 还没信任 {ws}，所以 Captain 起不来。\n允许：替你信任这个文件夹。",
-                "Claude does not trust {ws} yet, so Captain cannot start.\nAllow: trust this folder for you."
+                "Claude 还没信任 {ws}，所以 Capi 起不来。\n允许：替你信任这个文件夹。",
+                "Claude does not trust {ws} yet, so Capi cannot start.\nAllow: trust this folder for you."
             ),
             Next::YesNo,
         );
