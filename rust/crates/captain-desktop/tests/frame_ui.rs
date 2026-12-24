@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use captain_desktop::app::nav::KEYS;
 use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::Restart;
 use captain_desktop::ui::menu::{Menu, MenuExt as _};
 use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
@@ -69,13 +70,24 @@ fn safe_mode_has_a_restart_button_in_the_bar(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.window(cx, |w, _| assert!(w.try_find("safe-mode").is_none()));
     let mut d = support::sample();
-    d.safe_mode = true;
+    d.restart = Some(Restart::Crashed);
     app.set_data(cx, d);
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("safe-mode").label(),
             Some("后台崩溃，任务已停：重启")
         );
+    });
+}
+
+/// A new app on the daemon of the build before said nothing about it (12/24).
+#[gpui_kit::test]
+fn an_old_local_daemon_has_a_restart_button_in_the_bar(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.restart = Some(Restart::OldBuild);
+    let app = support::open(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("safe-mode").label(), Some("后台还是旧版：重启"));
     });
 }
 

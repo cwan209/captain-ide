@@ -30,13 +30,14 @@ fn say(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}");
 }
 
-/// Is a daemon answering on this home's socket? Any welcome or reject to a hello means yes.
+/// Is a daemon answering on this home's socket? Any welcome or reject to a hello means yes. One that
+/// is busy gets some time: `capi update` would take it for gone and restart it under its agents.
 #[must_use]
 pub fn probe_daemon(env: &Env) -> bool {
     let Ok(mut opts) = ClientOptions::from_env(env) else {
         return false;
     };
-    opts.connect_timeout = Duration::from_secs(1);
+    opts.connect_timeout = Duration::from_secs(10);
     match Connection::connect(&opts) {
         Ok(_) => true,
         // Refused with a protocol error: something speaks Captain there.
@@ -46,7 +47,7 @@ pub fn probe_daemon(env: &Env) -> bool {
 
 /// One call to the daemon this environment points at.
 pub fn call_daemon(env: &Env, method: &str, params: &Value) -> Result<Value, CaptainError> {
-    let conn = Connection::connect(&ClientOptions::from_env(env)?)?;
+    let conn = Connection::connect(&ClientOptions::from_env(env)?.patient())?;
     conn.call(method, params, &CallOptions::default())
 }
 

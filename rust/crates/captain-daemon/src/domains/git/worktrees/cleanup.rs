@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::super::cmd::git_ok_untrimmed;
 use super::pin::refs;
+use super::saved::Snapshot;
 use super::state::{is_build_junk, plain_files};
 use super::{
     DirtyDir, PurgeResult, SubtreeWorktrees, Worktrees, exists, filter_overrides, internal,
@@ -307,6 +308,11 @@ impl Worktrees {
             return Ok(false);
         }
         let repo = self.repo_of_worktree(path).await?;
+        if let Some(r) = &repo
+            && !self.keep_uncommitted(path, Path::new(r)).await?
+        {
+            return Ok(false);
+        }
         let p = path.to_string_lossy();
         // Registered with the repository: let git drop it; otherwise it is just a directory.
         if let Some(r) = &repo {
@@ -319,6 +325,31 @@ impl Worktrees {
         }
         self.removed(path).await;
         Ok(true)
+    }
+
+    /// What is uncommitted in a worktree about to go, put on a branch: its task is unknown, so nobody
+    /// can have said that the work is not wanted (exploratory LD70, 12/24). `false` when it cannot be.
+    async fn keep_uncommitted(&self, path: &Path, repo: &Path) -> Result<bool, CaptainError> {
+        if self.dirty_files(path).await?.is_empty() {
+            return Ok(true);
+        }
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let kept = "Uncommitted work in a worktree of no known task";
+        let Snapshot::Commit(sha) = self.snapshot(path, kept).await? else {
+            tracing::warn!(path = %path.display(), "holds work no branch can keep: not removed");
+            return Ok(false);
+        };
+        let branch = self.keep_on_branch(&name, repo, &sha).await?;
+        tracing::warn!(path = %path.display(), branch, "uncommitted work moved to a branch");
+        Ok(true)
+    }
+
+    /// How many uncommitted files an orphan holds.
+    pub async fn uncommitted_in(&self, path: &Path) -> usize {
+        match self.repo_of_worktree(path).await {
+            Ok(Some(_)) => self.dirty_files(path).await.map_or(0, |f| f.len()),
+            _ => 0,
+        }
     }
 
     /// Directories under the worktrees directory no task accounts for (§5.9 step 4). Listed,

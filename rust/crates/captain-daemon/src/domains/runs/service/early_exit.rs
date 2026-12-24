@@ -29,6 +29,11 @@ const LEAD: &str = "Claude ended right after it started ";
 /// What only the card says that stops every other start.
 const HELD: &str = "Captain starts no other agent";
 
+/// Claude Code refuses what it does not know: Captain's arguments before 2.1.200 or so, one of its
+/// hooks before 2.1.339 (exploratory I98, 12/23).
+pub(super) const TOO_OLD: &str =
+    "This Claude Code is most likely too old for Captain: update it (`claude update`).";
+
 /// Of the end of the run's log, enough for an error and the screen around it.
 const LOG_TAIL: u64 = 16 * 1024;
 const MAX_WORDS: usize = 300;
@@ -174,6 +179,11 @@ impl Runs {
             || "It printed nothing.".to_owned(),
             |w| format!("Its last words: {w}"),
         );
+        let old = if words.contains("unknown option") {
+            format!("\n{TOO_OLD}")
+        } else {
+            String::new()
+        };
         let next = match &run.task_id {
             _ if tell == Tell::Held => format!(
                 "Agents on two tasks in a row ended like this. {HELD} until one works; now and then it tries one again. Fix it (`capi doctor` checks Claude), then close this card to go on at once."
@@ -187,7 +197,7 @@ impl Runs {
         };
         let p = CreateAskParams {
             // Not on the run: its cards close when it ends, and it has.
-            body: format!("{LEAD}{on} ({how}), before it did anything.\n{words}\n{next}"),
+            body: format!("{LEAD}{on} ({how}), before it did anything.\n{words}\n{next}{old}"),
             task_id: run.task_id.clone(),
             kind: Some(AskKind::Stuck),
             reason: Some(AskReason::EndedAtStart),

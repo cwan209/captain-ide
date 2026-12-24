@@ -489,6 +489,7 @@ impl Render for SettingsPage {
                     .children(self.rows(cx)),
             );
         let file = self.file(cx);
+        let has_lines = self.settings.exists && !self.settings.lines.is_empty();
         let page = div().size_full().text_color(Tone::Text.hsla(cx));
         // A narrow window keeps the file in sight too, below the rows: a row points at its line.
         page.id("settings")
@@ -510,7 +511,10 @@ impl Render for SettingsPage {
                     .flex_none()
                     .map(|d| {
                         if narrow {
-                            d.w_full().h(relative(0.45)).border_t_1()
+                            // Nothing to show there: the rows keep the height.
+                            d.w_full()
+                                .when(has_lines, |d| d.h(relative(0.45)))
+                                .border_t_1()
                         } else {
                             d.w(px(340.)).h_full().border_l_1()
                         }

@@ -2,7 +2,7 @@
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, div, rems};
 
 use super::page::TaskPage;
 use super::talk::{Talk, line};
@@ -23,13 +23,17 @@ pub fn view(
             .id("talk-line")
             .test_support()
             .aria_label(text)
-            .flex_1()
+            // In a narrow pane it takes a line of its own: beside the button it was a column of
+            // one or two words a line, and the terminal above it was gone.
+            .flex_grow(1.)
+            .flex_basis(rems(16.))
             .min_w_0()
             .text_xs()
             .text_color(Tone::Muted.hsla(cx))
             .child(text);
         let (input, page) = (input.clone(), page.clone());
         h_flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .child(says)

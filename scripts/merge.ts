@@ -163,18 +163,22 @@ async function retest(
       say(`tested with ${missing.map((n) => `#${n}`).join(' ')}, which did not land: once more`);
       continue;
     }
+    if (conclusion !== 'success' && first.size > 0) {
+      say('the others have landed, and one of them may be why: once more without them');
+      continue;
+    }
     if (conclusion !== 'success') {
       return {
         why:
           prs.size > 1
-            ? 'the re-test of all of them failed'
+            ? 'the re-test of all of them failed, or they conflict: try fewer at once'
             : 'merge main into it, fix what fails, push',
       };
     }
     const tested = [...own, ...first.keys()];
     if (coveredSince(start, tested)) return { since: start, tested };
   }
-  return { why: `main moved during ${String(RETESTS)} re-tests: run this again` };
+  return { why: `no re-test of ${String(RETESTS)} passed on what main is now: run this again` };
 }
 
 /** Whether nothing but `tested` landed since; says what did. */

@@ -231,6 +231,7 @@ fn the_daemon_still_writes_every_marker() {
                 FIX_FILE,
             ],
         ),
+        ("runs/service/early_exit.rs", &[TOO_OLD]),
         ("sources/defaults.rs", &[SOURCE]),
     ]);
 }

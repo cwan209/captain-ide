@@ -12,6 +12,8 @@ use captain_core::{Ask, AskState, RunRole, Task, TaskIntent, TaskPhase, TaskTree
 use captain_protocol::{AskReason, CaptainError};
 
 use super::ShipTrees;
+use super::restored::still_told;
+use super::unverified::is_offer;
 
 /// Before the branches. The desktop card reads it.
 const LEFT_OPEN: &str = " Unfinished subtasks keep their commits on their own branches: ";
@@ -85,11 +87,46 @@ impl ShipTrees {
         let told = self
             .asks_of(task)?
             .iter()
-            .any(|a| is_card(a) && (a.state == AskState::Open || a.created_at >= since));
+            .any(|a| is_card(a) && still_told(a, &since));
         if told {
             return Ok(());
         }
         self.card(task, left.trim_start(), &[], AskReason::WorkNotDelivered)
+    }
+
+    /// One of them was finished, given up or moved away since: a new card in place of `ask` says
+    /// what is left now. The old one said that work is not delivered which its button delivers.
+    pub(super) async fn name_again(&self, ask: &Ask) -> Result<(), CaptainError> {
+        let (Some(id), Some(at)) = (&ask.task_id, ask.body.find(LEFT_OPEN)) else {
+            return Ok(());
+        };
+        let (own, named) = ask.body.split_at(at);
+        let task = self.store.query(|c| c.task_get(id))?.task.task;
+        let Some(rec) = self.store.query(|c| c.worktree_for_task(id))? else {
+            return Ok(());
+        };
+        let repo = Path::new(&rec.repo);
+        let left = self.left_open(&task, repo).await?.unwrap_or_default();
+        if left == named {
+            return Ok(());
+        }
+        let p = DismissParams {
+            id: ask.id.clone(),
+            reason: Some("a new card says what is left now".into()),
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+        if !is_offer(ask) {
+            return self.card(&task, left.trim_start(), &[], AskReason::WorkNotDelivered);
+        }
+        let Some(answer) = ask.options.first() else {
+            return Ok(());
+        };
+        let base = self.worktrees.default_branch(repo).await;
+        // What else the card said, e.g. which commits came after a first answer.
+        let end = format!(", not in {base}.");
+        let more = own.split_once(&end).map_or("", |(_, more)| more);
+        self.offer_card(&task, repo, &base, answer, more).await
     }
 
     /// The card that offers the tree's work names them now.
