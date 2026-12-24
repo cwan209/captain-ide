@@ -8,12 +8,12 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use captain_core::{RunRole, Task, TaskIntent};
-use captain_protocol::{AskReason, CaptainError};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use serde_json::Value;
 
 use super::landing::STOP_WAIT;
 use super::recheck::UNCHECKED;
-use super::{ShipTrees, auto_pr};
+use super::{ShipTrees, auto_pr, is_offline};
 use crate::config::DaemonConfig;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::send_back::{SendBack, logged};
@@ -134,6 +134,7 @@ impl ShipTrees {
         head.map_or(Ok(None), |h| self.store.query(|c| task_of_branch(c, h)))
     }
 
+    /// An error when the network was away: `news.rs` tries again then.
     pub(super) async fn on_trouble(&self, o: &Observed) -> Result<(), CaptainError> {
         let (Some(trouble), Some(task)) = (
             Trouble::of(&o.change.kind),
@@ -156,7 +157,17 @@ impl ShipTrees {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&task.id);
-        out.or_else(|e| self.ask_about(&task, o, &format!(" {}", e.body.message)))
+        match out {
+            Err(e) if !is_offline(&e.body.message) => self.not_mended(o, &e),
+            out => out,
+        }
+    }
+
+    /// The person hears of trouble with a PR that nobody could look into.
+    pub(super) fn not_mended(&self, o: &Observed, why: &CaptainError) -> Result<(), CaptainError> {
+        looks_after(&self.rt.config, &self.store, o).map_or(Ok(()), |task| {
+            self.ask_about(&task, o, &format!(" {}", why.body.message))
+        })
     }
 
     /// A conflict met while the task is open is its agent's to hear about, but one that has handed
@@ -177,7 +188,10 @@ impl ShipTrees {
         };
         // First: a task opened again meanwhile keeps it anew.
         self.conflicts.forget(id);
-        let out = self.on_trouble(&o).await;
+        let out = match self.on_trouble(&o).await {
+            Err(e) if !self.rt.shutdown.is_cancelled() => self.not_mended(&o, &e),
+            out => out,
+        };
         // A stopping daemon is refused git, its store and agents: the next one looks again.
         if self.rt.shutdown.is_cancelled() {
             self.conflicts.set(id, o);
@@ -206,6 +220,24 @@ impl ShipTrees {
         }
     }
 
+    /// As `pushed`; an error when the push waits for the network. It goes out later by itself, but
+    /// then nobody knew any more what had to be mended (exploratory test, 12/24).
+    async fn pushed_or_away(
+        &self,
+        task: &Task,
+        repo: &Path,
+        branch: &str,
+    ) -> Result<bool, CaptainError> {
+        let out = self.pushed(task, repo, branch).await?;
+        if !out && self.waits.is_waiting(&task.id) {
+            return Err(CaptainError::new(
+                ErrorCode::Internal,
+                format!("{branch} is not pushed: the network is down"),
+            ));
+        }
+        Ok(out)
+    }
+
     async fn mend(&self, task: &Task, trouble: Trouble, o: &Observed) -> Result<(), CaptainError> {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&task.id))? else {
             return self.ask_about(task, o, "");
@@ -214,7 +246,7 @@ impl ShipTrees {
         let branch = self.worktrees.branch_of(&task.id);
         // First what somebody pushed to the PR: an agent would look for the failure in older code,
         // and a merge made without it could not be pushed.
-        if !self.pushed(task, repo, &branch).await? {
+        if !self.pushed_or_away(task, repo, &branch).await? {
             return Ok(());
         }
         let Some(base) = self.pr_base(task, repo).await? else {
@@ -250,7 +282,7 @@ impl ShipTrees {
                 match merged {
                     // GitHub does not try as hard as git here does.
                     Restacked::Done => {
-                        if !self.pushed(task, repo, &branch).await? {
+                        if !self.pushed_or_away(task, repo, &branch).await? {
                             return Ok(());
                         }
                         return self.note(

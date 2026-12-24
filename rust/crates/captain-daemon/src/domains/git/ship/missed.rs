@@ -10,14 +10,14 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::again::Pr;
-use super::{ShipTrees, auto_pr};
+use super::{ShipTrees, auto_pr, is_offline};
 use crate::domains::git::cmd::git;
 use crate::domains::git::worktrees::is_task_branch;
 use crate::domains::workspace_config::PullRequestMode;
 
 impl ShipTrees {
     /// `pr` was merged into the branch of another task's PR after that one was merged. `false` also
-    /// when git cannot tell.
+    /// when git cannot tell; an error when the network is away, so that it is asked again.
     pub(super) async fn missed_main(&self, repo: &Path, pr: &Pr) -> Result<bool, CaptainError> {
         let base = &pr.base_ref_name;
         if pr.state != "MERGED" || !is_task_branch(base) {
@@ -28,8 +28,10 @@ impl ShipTrees {
             return Ok(false);
         };
         // The merge is on origin only.
-        if self.worktrees.fetch_branch(repo, base).await.is_err() {
-            return Ok(false);
+        match self.worktrees.fetch_branch(repo, base).await {
+            Ok(_) => {}
+            Err(e) if is_offline(&e.body.message) => return Err(e),
+            Err(_) => return Ok(false),
         }
         self.fetch_head(repo, &below).await;
         let opts = self.worktrees.git_options(repo);

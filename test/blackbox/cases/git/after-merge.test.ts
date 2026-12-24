@@ -192,8 +192,14 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
 
   // Merged into the lower branch after that one's own PR was merged: both PRs say "merged", and the
   // work is not on main. The task started without it, before the next PR was there (random test, 12/24).
-  test('waits for the next PR when the lower one had been merged before', async () => {
+  // With the network away at that moment it still did, and the news of the merge was lost: no next PR.
+  test.each([
+    ['', false],
+    [', also while origin does not answer', true],
+  ])('waits for the next PR when the lower one had been merged before%s', async (_, away) => {
     const { w, low, up, then, git } = await stacked();
+    const mine = (...args: string[]) => execFileSync('git', ['-C', w.repo, 'config', ...args]);
+    const nowhere = 'url.http://127.0.0.1:1/.insteadOf';
     const heads = [low, up].map((t) => git('rev-parse', branchOf(t)));
     const [lowHead = '', upHead = ''] = heads;
     const land = (head: string, onto: string) => {
@@ -216,11 +222,17 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     const lower = { ...one, mergeSha: land(lowHead, 'main') };
     const upper = { ...two, baseRef: branchOf(low), mergeSha: land(upHead, branchOf(low)) };
     w.github?.set([lower, upper]);
+    if (away) mine(nowhere, w.remote);
     await w.capJson`source poll gh-mine`;
     const idle = async () => {
       const now = await node(w, then.id);
       expect([now.intent, now.currentRunId]).toEqual(['todo', null]);
     };
+    if (away) {
+      await new Promise((r) => setTimeout(r, 5000));
+      await idle();
+      mine('--unset', nowhere);
+    }
     await until('the next PR', async () => {
       await idle();
       const past = await w.capJson<{ items: { text: string }[] }>`task history ${up.id}`;
