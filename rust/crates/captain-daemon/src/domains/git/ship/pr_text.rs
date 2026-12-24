@@ -18,6 +18,8 @@ use crate::run_control::short_id;
 
 /// Past this many the list says how many more there are.
 const MAX_LISTED: usize = 30;
+/// Up to so many commits are listed with their whole messages; of more, only the first is.
+const MAX_TOLD: usize = 5;
 /// A longer line of a brief is no title.
 const MAX_TITLE: usize = 100;
 
@@ -63,7 +65,25 @@ pub(super) fn parse(log: &str) -> Vec<Commit> {
         .collect()
 }
 
-/// What the commits change, or `None` without any.
+/// One commit in a list, with the rest of its message below it when `told`.
+fn listed(c: &Commit, told: bool) -> String {
+    let mut out = format!("- {}", c.subject);
+    if told && !c.body.is_empty() {
+        out.push('\n');
+        for line in c.body.lines() {
+            out.push('\n');
+            if !line.trim().is_empty() {
+                out.push_str("  ");
+                out.push_str(line);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// What the commits change, or `None` without any. A PR sent back for one correction had its full
+/// description cut down to two subjects (real Claude, 12/24).
 pub(super) fn changes(commits: &[Commit]) -> Option<String> {
     match commits {
         [] => None,
@@ -74,8 +94,12 @@ pub(super) fn changes(commits: &[Commit]) -> Option<String> {
             let mut lines: Vec<String> = many
                 .iter()
                 .take(MAX_LISTED)
-                .map(|c| format!("- {}", c.subject))
+                .enumerate()
+                .map(|(i, c)| listed(c, i == 0 || many.len() <= MAX_TOLD))
                 .collect();
+            if let Some(last) = lines.last_mut() {
+                last.truncate(last.trim_end().len());
+            }
             if many.len() > MAX_LISTED {
                 lines.push(format!("- … and {} more commits", many.len() - MAX_LISTED));
             }

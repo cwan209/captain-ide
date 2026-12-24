@@ -5,7 +5,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, BARE, Said, URL, all, is_plain, matches, regex, spaced, urls, without};
+use super::{
+    Action, BARE, NOT, PRAISE, Said, URL, all, is_plain, matches, own_lines, regex, spaced, urls,
+    without,
+};
 
 /// How many PRs an order is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,10 +21,13 @@ pub(super) enum HowMany {
     Rest(Option<usize>),
 }
 
-/// "those three", "那三个 PR": the number stands in the first or the second group.
+/// "those three", "2 PRs", "那三个 PR". A digit alone is the number of a PR: "merge #2" was an order
+/// for both of two PRs, and none at all for #2 when it was the only one.
 static COUNTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b(?:all |both )?(?:of )?(?:the |these |those )?(two|three|four|five|six|[2-9])(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"(?i)\b(?:all |both )?(?:of )?(?:the |these |those )?(two|three|four|five|six)(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"\b(?:(?:all|both) (?:of )?(?:(?:the|these|those) )?|(?:the|these|those) )([2-9])(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"\b([2-9])(?: of them| prs| pull requests)\b(?:\s*都)?|",
         r"[那这]?\s*([两俩二三四五六2-9])\s*个\s*(?:prs?|pull requests?)?",
     ))
 });
@@ -33,9 +39,13 @@ static ALL: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?i)\b(?:all of them|them all|all (?:the |these |those )?(?:prs|pull requests)|them|all)\b|全部|全都|都",
     )
 });
+/// "The other PR" is one, so it counts only when one is left.
 static REST: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others?)\b(?: (two|three|four|five|six|[2-9])\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
+        r"(?i)\b(?:the )?(remaining|other) (?:pr|pull request|one)\b|",
+        r"\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others)\b(?: (two|three|four|five|six|[2-9])\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
+        r"\b(?:all )?(?:of )?(?:the )?other (?:(two|three|four|five|six|[2-9])\b(?: ones| prs| pull requests)?|(?:ones|prs|pull requests))\b|",
+        r"\b(?:the )?(other)\b|",
         r"(?:剩下|其余|余下|其他)的?\s*(?:([两俩二三四五六2-9])\s*个|几个)?\s*(?:prs?\b|pull requests?\b)?",
     ))
 });
@@ -56,8 +66,9 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
         return None;
     }
     let count = |c: &regex::Captures<'_>| {
-        let word = c.get(1).or_else(|| c.get(2))?.as_str().to_lowercase();
+        let word = c.iter().skip(1).flatten().next()?.as_str().to_lowercase();
         Some(match word.as_str() {
+            "remaining" | "other" => 1,
             "two" | "两" | "俩" | "二" => 2,
             "three" | "三" => 3,
             "four" | "四" => 4,
@@ -96,6 +107,38 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
         return None;
     }
     found.map(|how| (left, how))
+}
+
+/// How many messages back a "not yet" that names no PR may still be about one of the rest.
+const LATELY: usize = 5;
+
+/// Whether the person said "not yet" about `url` in `mine`, their messages before the order. "43 先别合"
+/// and then "其余的都合了吧": 43 is open and named in the chat, and just what they do not mean
+/// (exploratory TQ99, 12/24). An order that names 43 lifts it, and so does an answer to a card.
+pub(super) fn is_held(how: HowMany, mine: &[&str], url: &str) -> bool {
+    // "Those three" counts it.
+    if matches!(how, HowMany::Count(_)) {
+        return false;
+    }
+    let number = url.rsplit('/').next().unwrap_or_default();
+    mine.iter().rev().enumerate().any(|(ago, m)| {
+        if !matches(&NOT, &without(&PRAISE, &spaced(&own_lines(m)))) {
+            return false;
+        }
+        // Also in what they quote or answer: "Merge <url>?" and "Leave it".
+        let prs = urls(m);
+        let rest = without(&URL, m);
+        let numbers: Vec<&str> = all(&BARE)
+            .into_iter()
+            .flat_map(|r| r.find_iter(&rest))
+            .map(|n| n.as_str())
+            .collect();
+        if prs.is_empty() && numbers.is_empty() {
+            let merges = rest.contains('合') || rest.to_lowercase().contains("merge");
+            return merges && ago < LATELY && matches!(how, HowMany::Rest(_));
+        }
+        prs.contains(url) || numbers.contains(&number)
+    })
 }
 
 /// Whether `url` is one of "the rest". `named`: every PR the chat named. Nobody says which these are,
@@ -235,13 +278,49 @@ mod tests {
     }
 
     #[test]
+    fn a_digit_is_a_pr_unless_it_counts() {
+        let given = |words: &str, chat: &[u32]| {
+            let urls: Vec<String> = chat.iter().map(|n| site(*n)).collect();
+            let before = urls.join(" and ");
+            let said = Said {
+                words,
+                before: vec![&before],
+                ..Said::default()
+            };
+            let yes = |n: &&u32| refusal(&said, Action::Merge, &site(**n), None).is_none();
+            chat.iter().filter(yes).copied().collect::<Vec<_>>()
+        };
+        for words in [
+            "merge #2",
+            "merge 2",
+            "merge PR 2",
+            "合并 #2",
+            "把 2 合并了",
+        ] {
+            for chat in [&[2][..], &[2, 5], &[2, 5, 7]] {
+                assert_eq!(given(words, chat), [2], "{words} {chat:?}");
+            }
+            assert!(given(words, &[5, 7]).is_empty(), "{words}");
+        }
+        for words in [
+            "merge 2 PRs",
+            "merge the 2",
+            "merge those 2 PRs",
+            "把 2 个都合并",
+        ] {
+            assert_eq!(given(words, &[2, 5]), [2, 5], "{words}");
+            assert!(given(words, &[2, 5, 7]).is_empty(), "{words}");
+        }
+    }
+
+    #[test]
     fn what_is_open_in_the_repository_may_settle_it() {
         let yes = |words: &str, before: &[&str], open: &[u32]| {
             let said = Said {
                 words,
                 before: before.to_vec(),
                 open: open.iter().map(|n| site(*n)).collect(),
-                own: BTreeSet::new(),
+                ..Said::default()
             };
             refusal(&said, Action::Merge, PR, None).is_none()
         };
@@ -271,6 +350,7 @@ mod tests {
                 before: before.to_vec(),
                 open: all(open),
                 own: all(own),
+                ..Said::default()
             };
             refusal(&said, Action::Merge, PR, None).is_none()
         };
@@ -285,6 +365,9 @@ mod tests {
             "merge the rest",
             "please merge the remaining two PRs in order",
             "merge all the others",
+            "merge the other PRs",
+            "merge the other 2",
+            "merge the other two PRs",
         ] {
             assert!(yes(words, &chat, &[41, 42], &own), "{words}");
             // Where GitHub was not asked, nothing says what is open.
@@ -297,6 +380,10 @@ mod tests {
             assert!(!yes(words, &[&done, &b], &[41, 42], &own), "{words}");
         }
         for words in [
+            "merge the other PR",
+            "merge the other one",
+            "merge the other",
+            "merge the remaining PR",
             "剩下的三个都合了吧",
             "剩下的都合了吗",
             "剩下的都合并了",
@@ -310,6 +397,47 @@ mod tests {
         ] {
             assert!(!yes(words, &chat, &[41, 42], &own), "{words}");
         }
+        for words in ["merge the other PR", "merge the other one"] {
+            assert!(yes(words, &chat, &[41], &own), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_pr_they_held_up_is_none_of_the_rest() {
+        let given = |words: &str, mine: &[&str]| {
+            let all: BTreeSet<String> = [41, 42, 43].map(site).into();
+            let ready = format!("{} {} {}", site(41), site(42), site(43));
+            let mut before = vec![ready.as_str()];
+            before.extend(mine);
+            let said = Said {
+                words,
+                before,
+                mine: mine.to_vec(),
+                open: all.clone(),
+                own: all.clone(),
+            };
+            let yes = |n: &u32| refusal(&said, Action::Merge, &site(*n), None).is_none();
+            [41, 42, 43].into_iter().filter(yes).collect::<Vec<_>>()
+        };
+        let card = format!(
+            "Answer to your question a_1:\n> Merge {}?\nLeave it",
+            site(43)
+        );
+        for words in ["其余的都合了吧", "剩下的都合并", "merge the rest"] {
+            for held in ["43 先别合", "don't merge #43 yet", "#43 等 CI", &card] {
+                assert_eq!(given(words, &[held, "ok"]), [41, 42], "{words} {held}");
+            }
+            // Which one is not said.
+            assert!(given(words, &["这个先别合"]).is_empty(), "{words}");
+            for fine in ["43 没问题", "不用改名", "先看看日志"] {
+                assert_eq!(given(words, &[fine]), [41, 42, 43], "{words} {fine}");
+            }
+        }
+        for words in ["都合了吧", "merge them all"] {
+            assert_eq!(given(words, &["43 先别合"]), [41, 42], "{words}");
+        }
+        let words = "那三个都合了吧";
+        assert_eq!(given(words, &["43 先别合"]), [41, 42, 43]);
     }
 
     #[test]

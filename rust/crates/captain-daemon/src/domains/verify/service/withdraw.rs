@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::LogParams;
 use captain_core::{Core, ReadEventsParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
@@ -194,20 +194,7 @@ impl Verify {
         next: impl FnOnce(&Core, &Task) -> Result<TaskIntent, CaptainError>,
     ) -> Result<bool, CaptainError> {
         // A task's worker is stopped by the finished-tasks job, as for one finished any other way.
-        let out = self.store.command_as("system", |c, ctx| {
-            let task = c.task_get(task_id)?.task.task;
-            let intent = next(c, &task)?;
-            let p = UpdateParams {
-                id: task.id,
-                expect_version: task.version,
-                patch: TaskPatch {
-                    intent: Some(intent),
-                    ..TaskPatch::default()
-                },
-            };
-            c.task_update(ctx, &p)
-        })?;
-        Ok(out.changed)
+        self.store.move_task(task_id, next)
     }
 
     pub(super) fn open_kids(&self, task_id: &str) -> Result<bool, CaptainError> {

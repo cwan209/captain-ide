@@ -95,7 +95,8 @@ impl Worktrees {
         );
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let new = self.g(repo, &args).await?;
-        self.advance(repo, unit, &full, &old, &new).await
+        let done = self.advance(repo, unit, &full, &old, &new).await?;
+        self.note_brought_in(repo, (&old, &onto, &new), done).await
     }
 
     /// Whether GitHub, which does not look at `landed`, would refuse a merge of `unit`'s branch into
