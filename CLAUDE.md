@@ -5,8 +5,8 @@ code comments points to; where they differ, the code and ARCHITECTURE.md win. UI
 
 ## Name
 
-The product is called **Capi** since 12/24 (Luke), the coordinating agent too. Every text a person or an
-agent reads says Capi (`rust/scripts/product-name.sh` checks the Rust strings). What tools depend on keeps
+The product is called **Quoll** since 12/24 (Luke), the coordinating agent too. Every text a person or an
+agent reads says Quoll (`rust/scripts/product-name.sh` checks the Rust strings). What tools depend on keeps
 the old name: crates, types, `captaind`, `~/.captain`, `CAPTAIN_*`, bundle ids, release files, and code
 comments. Compare stored daemon text through `captain_protocol::renamed`: old cards still say Captain.
 
@@ -38,7 +38,7 @@ The product is the Rust workspace under `rust/`. TypeScript, a pnpm workspace, h
 `PROTOCOL_VERSION` and run `pnpm protocol:api`. A breaking change is a new major version in its own PR,
 for Luke to approve. Never edit a snapshot in `packages/protocol/api/`.
 
-## Capi v2 (Rust, `rust/`)
+## Quoll v2 (Rust, `rust/`)
 
 Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS daemon, core, adapters,
 CLI and TUI it replaced were deleted 12/23 (Luke). New work goes in the Cargo workspace under `rust/`.
@@ -79,7 +79,7 @@ test:blackbox <files>`) before merging, and whoever broke main fixes it first.
   add. Keep PRs under ~400 changed lines and one concern each.
 - External data is parsed with serde and checked against the protocol snapshot (`captain_protocol::Api`),
   never trusted. Errors are `CaptainError` with the snapshot's codes.
-- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`, 1.28.0 status `defaultModel`, 1.29.0 ask `options`, 1.30.0 `code.dir`, 1.31.0 leader `plan.submit`, 1.32.0 trial `baseline`/`original`, 1.33.0 leader `verdict.record --task-id`, 1.34.0 report `startup`/`rewarm`/`planning`/`byRole`, 1.35.0 report run `context`, 1.37.0 `captain.recall`, 1.38.0 report `lang`, 1.39.0 `ask.decide` `scope`, 1.40.0 `task.openPr`, 1.41.0 task `prPerSubtask`, 1.42.0 `comment.review`, 1.43.0 `task.tree` `maxText`, 1.44.0 `plan.setParts`, 1.46.0 `task.update`/`task.delete` `stillShips`, 1.47.0 comment `prefix`/`suffix`, 1.48.0 `task.result`, 1.49.0 `task.prs`, 1.50.0 ask `reason`, 1.51.0 `plan.approve` `seen`, 1.52.0 `browser.press`/`browser.resize`, 1.53.0 `browser.upload` and click `dialog`); `captain-protocol` embeds it.
+- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`, 1.28.0 status `defaultModel`, 1.29.0 ask `options`, 1.30.0 `code.dir`, 1.31.0 leader `plan.submit`, 1.32.0 trial `baseline`/`original`, 1.33.0 leader `verdict.record --task-id`, 1.34.0 report `startup`/`rewarm`/`planning`/`byRole`, 1.35.0 report run `context`, 1.37.0 `captain.recall`, 1.38.0 report `lang`, 1.39.0 `ask.decide` `scope`, 1.40.0 `task.openPr`, 1.41.0 task `prPerSubtask`, 1.42.0 `comment.review`, 1.43.0 `task.tree` `maxText`, 1.44.0 `plan.setParts`, 1.46.0 `task.update`/`task.delete` `stillShips`, 1.47.0 comment `prefix`/`suffix`, 1.48.0 `task.result`, 1.49.0 `task.prs`, 1.50.0 ask `reason`, 1.51.0 `plan.approve` `seen`, 1.52.0 `browser.press`/`browser.resize`, 1.53.0 `browser.upload` and click `dialog`, 1.54.0 plan `background`, decision `question`/`background`/`details`/`alternatives`, 1.56.0 `lesson.*`, 1.57.0 `task.mergePr`/`task.readyPr`); `captain-protocol` embeds it.
   Additions only, and through the L0 thread.
 - `core` commands are synchronous.
 - captain-desktop links its headless tests into one program: a new `tests/<name>.rs` is added to `tests/ui.rs`

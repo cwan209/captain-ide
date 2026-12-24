@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -417,7 +417,7 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
     // The task's own work is the #0 baseline: its one file, and the verifier's pass.
     const shown = await w.capJson<TrialView & { baseline: Baseline | null }>`trial show ${id}`;
     expect(shown.baseline).toMatchObject({
-      branch: `captain/${task.id}`,
+      branch: branchOf(task),
       diff: { files: 1, insertions: 1, deletions: 0 },
       verdict: { verdict: 'pass' },
     });
@@ -466,7 +466,8 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
         verifier: 'trial-verify-lingers',
       },
     });
-    const task = await leafTask(w);
+    // Two criteria, as its verifier counts them: refused, it said nothing for a minute.
+    const task = await leafTask(w, 'Add a greeting', '1. work.txt exists\n2. it is committed');
     const started =
       await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet,haiku'} --budget ${'2'}`;
     const id = started.trial?.id ?? '';

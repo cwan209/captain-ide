@@ -70,7 +70,7 @@ describe('stream-json logs', () => {
     ]);
   });
 
-  test('verifier and Capi runs may be headless; workers and leaders never', () => {
+  test('verifier and Quoll runs may be headless; workers and leaders never', () => {
     expect(maybeHeadless({ role: 'verifier' })).toBe(true);
     expect(maybeHeadless({ role: 'captain' })).toBe(true);
     expect(maybeHeadless({ role: 'worker' })).toBe(false);

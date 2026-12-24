@@ -2,7 +2,8 @@
 //! reads the text, `layout` places one level of boxes and lines, `compound` nests groups (all
 //! platform-free, so Linux CI tests them); `view` draws them in a Markdown document. Sequence
 //! diagrams have the same three parts: `sequence`, `sequence_layout`, `sequence_view`. `fit` shrinks either into a narrow
-//! panel.
+//! panel; `zoom` is the arithmetic of one
+//! shown on its own.
 
 mod compound;
 mod finish;
@@ -18,4 +19,5 @@ mod sequence_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub use view::with_diagrams;
+pub use view::{Drawing, OnOpen, with_diagrams, with_opening_diagrams};
+pub mod zoom;

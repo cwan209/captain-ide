@@ -10,10 +10,10 @@ describe('dock rendering rules (§11)', () => {
   test("the person's turns are bubbles with tool calls folded; agent turns fold to one line", () => {
     const items = dockItems(messages(), false);
     expect(items.map((i) => i.kind)).toEqual([
-      'note', // Capi started
+      'note', // Quoll started
       'bubble', // You
       'tools',
-      'bubble', // Capi
+      'bubble', // Quoll
       'folded', // the agent turn
       'bubble', // captain say, outside the fold
       'bubble',

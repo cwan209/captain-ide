@@ -120,7 +120,7 @@ describe('errors', () => {
 });
 
 describe('permission asks only the terminal can answer', () => {
-  test('a body ending in ANSWER_IN_TERMINAL is not decidable in Capi; other kinds never are', () => {
+  test('a body ending in ANSWER_IN_TERMINAL is not decidable in Quoll; other kinds never are', () => {
     expect(decidableInCaptain({ kind: 'permission', body: 'Bash: rm -rf build' })).toBe(true);
     expect(
       decidableInCaptain({

@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -62,7 +62,7 @@ describe.skipIf(!realDaemonAvailable())('git.integration direct', { timeout: 180
     const w = await start();
     set(w, 'direct');
     const { subs } = await delivered(w, () => undefined);
-    const own = subs.map((t) => `captain/${t.id}`).sort();
+    const own = subs.map((t) => branchOf(t)).sort();
     await until('both PRs', () => Promise.resolve(heads(w).length >= 2));
     expect(heads(w)).toEqual(own);
   });
@@ -73,12 +73,10 @@ describe.skipIf(!realDaemonAvailable())('git.integration direct', { timeout: 180
       set(w, 'direct');
     });
     await until('the PR', () => Promise.resolve(heads(w).length >= 1));
-    expect(heads(w)).toEqual([`captain/${root.id}`]);
-    const files = execFileSync(
-      'git',
-      ['-C', w.remote, 'ls-tree', '--name-only', `captain/${root.id}`],
-      { encoding: 'utf8' },
-    );
+    expect(heads(w)).toEqual([branchOf(root)]);
+    const files = execFileSync('git', ['-C', w.remote, 'ls-tree', '--name-only', branchOf(root)], {
+      encoding: 'utf8',
+    });
     for (const t of subs) expect(files).toContain(`${t.id}.txt`);
   });
 });

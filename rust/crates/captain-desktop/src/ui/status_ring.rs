@@ -1,5 +1,5 @@
 //! The mark of a state: a ring that turns while something is being done, a tick when it is done,
-//! a red dot when it waits for the person. Every state has its own shape, so none relies on its
+//! a person when it waits for the person, a red cross when it failed. Every state has its own shape, so none relies on its
 //! colour. Only the three at work move, and without redrawing the window ([`super::motion`]).
 
 use std::time::Duration;
@@ -33,6 +33,7 @@ pub enum Ring {
     Planning,
     /// Its agent rests: a half-filled ring.
     Idle,
+    /// Waits for the person: a disc with a person in it.
     NeedsYou,
     Done,
     Failed,
@@ -77,7 +78,7 @@ impl Ring {
                 r##"<circle cx="8" cy="8" r="6.5"/><path d="M8 4a4 4 0 0 1 0 8z" fill="#000" stroke="none"/>"##
             ),
             Self::NeedsYou => shape!(
-                r##"<path fill="#000" stroke="none" fill-rule="evenodd" d="M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM7 4h2v5H7zM7 10.4h2v2H7z"/>"##
+                r##"<path fill="#000" stroke="none" fill-rule="evenodd" d="M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM8 3.4a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6zM3.9 11.9h8.2c-.4-1.9-2-3-4.1-3s-3.7 1.1-4.1 3z"/>"##
             ),
             Self::Done => shape!(r#"<path d="M2.8 8.6l3.4 3.5 7-8"/>"#),
             Self::Failed => shape!(r#"<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>"#),
@@ -96,9 +97,9 @@ impl Ring {
 
     fn tone(self) -> Tone {
         match self {
-            Self::NeedsYou => Tone::NeedsYou,
+            Self::NeedsYou => Tone::Waiting,
             Self::Done => Tone::Success,
-            Self::Failed => Tone::Caution,
+            Self::Failed => Tone::NeedsYou,
             Self::Running | Self::Verifying | Self::Planning => Tone::Running,
             _ => Tone::Muted,
         }
@@ -205,6 +206,13 @@ mod tests {
         ] {
             assert_eq!(r.turn().is_some(), r.tone() == Tone::Running, "{r:?}");
         }
+    }
+
+    #[test]
+    fn waiting_for_the_person_does_not_look_like_a_failure() {
+        assert_eq!(Ring::NeedsYou.tone(), Tone::Waiting);
+        assert_eq!(Ring::Failed.tone(), Tone::NeedsYou);
+        assert_ne!(Ring::NeedsYou.shape(), Ring::Failed.shape());
     }
 
     #[test]

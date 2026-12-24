@@ -3,7 +3,7 @@ import { expect, test } from './fixtures.ts';
 test('dock: person turns are bubbles, agent turns fold, captain say stands out', async ({
   app,
 }) => {
-  const dock = app.getByRole('region', { name: 'Capi chat' });
+  const dock = app.getByRole('region', { name: 'Quoll chat' });
   await expect(dock.getByText('Hold the side panel until adapters is done.')).toBeVisible();
   const fold = dock.getByRole('button', { name: /agent.*ended: exited/ });
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
@@ -23,8 +23,8 @@ test('dock: person turns are bubbles, agent turns fold, captain say stands out',
 test('dock: send a message, run a slash command, Ctrl+` to the terminal and back', async ({
   app,
 }) => {
-  const dock = app.getByRole('region', { name: 'Capi chat' });
-  const input = dock.getByRole('textbox', { name: 'Message Capi' });
+  const dock = app.getByRole('region', { name: 'Quoll chat' });
+  const input = dock.getByRole('textbox', { name: 'Message Quoll' });
   await input.fill('What is blocked?');
   await input.press('Enter');
   await expect(dock.getByText('What is blocked?', { exact: true })).toBeVisible();
@@ -37,7 +37,7 @@ test('dock: send a message, run a slash command, Ctrl+` to the terminal and back
 
   await app.keyboard.press('Control+Backquote');
   await expect(dock.locator('.xterm')).toBeVisible();
-  await expect(dock.getByRole('textbox', { name: 'Message Capi' })).toHaveCount(0);
+  await expect(dock.getByRole('textbox', { name: 'Message Quoll' })).toHaveCount(0);
   await app.keyboard.press('Control+Backquote');
-  await expect(dock.getByRole('textbox', { name: 'Message Capi' })).toBeVisible();
+  await expect(dock.getByRole('textbox', { name: 'Message Quoll' })).toBeVisible();
 });

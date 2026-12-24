@@ -1,7 +1,7 @@
 # captain-ide
 
 Run a dozen coding agents at once and you become their dispatcher: a dozen terminals to watch, each
-with its own progress, questions and half-finished work, and most of it is noise. Capi is there to
+with its own progress, questions and half-finished work, and most of it is noise. Quoll is there to
 keep that noise away from you. You look at tasks, not at agents, and it calls you when something needs
 **you**.
 
@@ -15,9 +15,9 @@ result nobody could fully check. The rest is meant to be settled without you:
 
 It is early, and some cards still come up that should not. Each of those counts as a bug.
 
-![Home: your tasks and their progress in the sidebar, the talk with Capi in the middle, a question that needs you on the right](docs/images/desktop-01-home.png)
+![Home: your tasks and their progress in the sidebar, the talk with Quoll in the middle, a question that needs you on the right](docs/images/desktop-01-home.png)
 
-Capi is a task-first agent IDE for one person. You tell it what you want, it splits the work into a
+Quoll is a task-first agent IDE for one person. You tell it what you want, it splits the work into a
 task tree, and you review the plan. Agents then do each task in its own git worktree, and a separate
 agent checks the result. A background daemon owns every agent, so closing the app never stops the work.
 
@@ -30,12 +30,12 @@ does not have these yet: the task page's 任务树 (tree) and 结果 (result) ta
 the terminal on Home, the Markdown reader, text size, the keys marked † below, and the looser worker
 limits (its workers run in the strict sandbox).
 
-You use Capi in two ways:
+You use Quoll in two ways:
 
-- **Capi.app**, a native macOS desktop app (Rust, [GPUI](https://crates.io/crates/gpui)) with real
+- **Quoll.app**, a native macOS desktop app (Rust, [GPUI](https://crates.io/crates/gpui)) with real
   terminals inside it. This is the main UI.
 - **`capi`**, the command line, for macOS and Linux. Every action in the app is also a `capi`
-  command, so scripts and agents can drive Capi too.
+  command, so scripts and agents can drive Quoll too.
 
 Both talk to the same daemon (`capi daemon run`). Everything is one Rust workspace under `rust/`.
 
@@ -50,12 +50,12 @@ less install.sh && sh install.sh --workspace ~/repos
 ```
 
 The installer checks the release signature, then puts everything under `~/.captain`,
-`~/.local/bin/capi` and, on macOS, `~/Applications/Capi.app` (no sudo, no Node). `--workspace` is
-the folder your repositories are in, or one repository; it must exist. Open Capi.app; it starts the
+`~/.local/bin/capi` and, on macOS, `~/Applications/Quoll.app` (no sudo, no Node). `--workspace` is
+the folder your repositories are in, or one repository; it must exist. Open Quoll.app; it starts the
 daemon if it isn't running. Upgrade later with `capi upgrade`.
 
-Capi was called Captain until December 2026. Releases up to v0.3.3 still install `Captain.app`; the next
-one turns it into `Capi.app` in the same place. Folders and settings keep the old name (`~/.captain`,
+Quoll was called Captain until December 2026. Releases up to v0.3.3 still install `Captain.app`; the next
+one turns it into `Quoll.app` in the same place. Folders and settings keep the old name (`~/.captain`,
 `CAPTAIN_*`), and so does this repository.
 
 On Linux there is no app, and nothing starts the daemon for you: keep
@@ -66,7 +66,7 @@ On v0.2.0, run `capi self-update` instead: that is what `capi upgrade` was calle
 
 Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
-`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. Capi works
+`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. Quoll works
 through hooks, so your own hooks run in agents too, even with `disableAllHooks` set. A worker may
 use any file and any host its task calls for, with auto mode checking each command; only your own
 settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud sign-ins) stay closed until you
@@ -75,8 +75,8 @@ allow it on a card. `"agents": { "workerLimits": "sandbox" }` brings the strict 
 
 ## How a task goes
 
-**1. Ask Capi.** Type on Home, or press `⌘N` and describe the task, with or without 先做计划 (plan
-first). You can paste pictures too. Capi asks what it needs to know, then works out the title,
+**1. Ask Quoll.** Type on Home, or press `⌘N` and describe the task, with or without 先做计划 (plan
+first). You can paste pictures too. Quoll asks what it needs to know, then works out the title,
 repository and done-when lines. When there is a plan to make, the task's leader agent drafts it. A
 follow-up goes into the task tree it belongs to.
 
@@ -101,7 +101,7 @@ often with one click.
 
 **5. Check the result.** A verifier checks each task against its done-when lines, and done subtasks
 merge into their parent. When the whole tree passes you get a draft PR, or one PR per subtask if you
-asked for that. Capi then watches it: the agent comes back for a conflict, red CI or a requested
+asked for that. Quoll then watches it: the agent comes back for a conflict, red CI or a requested
 change. Without a GitHub remote, the work lands on your default branch.
 
 ![The result tab: what was built, how to try it and what to know, with the PR above](docs/images/desktop-05-result.png)
@@ -130,11 +130,11 @@ Open a task's code in your editor from its menu, page or diff, or with `capi tas
 
 Also built: a library (资料) with a wiki of specs and decisions that feeds later briefs, and the files
 your tasks made; tasks without a repository, several repos in one workspace, an archive, crash and
-restart recovery, Capi checkpoints, daily DB backups, a shared browser for agents, and desktop
+restart recovery, Quoll checkpoints, daily DB backups, a shared browser for agents, and desktop
 notices. Markdown files open inside the app, and Home has an ordinary terminal of your own.
 
 **Connectors** reach Jira, Confluence, Slack and other MCP servers: the daemon signs in and proxies
-them for the agents, so the agents never see a token. Capi is also an [MCP server](docs/MCP.md)
+them for the agents, so the agents never see a token. Quoll is also an [MCP server](docs/MCP.md)
 for outside AI clients.
 
 ## Keys (desktop)
@@ -149,7 +149,7 @@ Right-click almost anything (tasks, tree boxes, cards) for its menu.
 | `⌃Tab`      | the task viewed before this one †   |
 | `⌘N`        | new top-level task                  |
 | `⌘K`        | find a task by name                 |
-| `⌘J`        | Capi: chat ↔ terminal               |
+| `⌘J`        | Quoll: chat ↔ terminal              |
 | `⌘1` … `⌘9` | a task page's tabs, in order †      |
 | ``⌃` ``     | your own terminal on Home †         |
 | `⇧⌘R`       | report a problem                    |
@@ -193,24 +193,24 @@ Slack has no dynamic client registration, so it needs a Slack app of your own:
 
 ### Upkeep
 
-- `capi doctor` checks the install, Capi.app included.
+- `capi doctor` checks the install, Quoll.app included.
 - `capi upgrade` moves you to the newest signed build (the app updates with it): stable releases
   and main's signed prereleases. Add `--stable` for stable releases only, `--dry-run` to check
   without installing. An install built from a main commit is only replaced by a build that holds
   that commit.
-- `capi uninstall --yes` removes Capi and its app; add `--purge` to delete its data too.
+- `capi uninstall --yes` removes Quoll and its app; add `--purge` to delete its data too.
 - Logs are in `~/.captain/logs/`. DB backups are in `~/.captain/backups/`.
 
 ## Older UI
 
 `capi open` (a browser UI) still ships, but it is no longer maintained: it gets no new features and
-no fixes. `capi tui`, the terminal UI, was removed. Use Capi.app or `capi`.
+no fixes. `capi tui`, the terminal UI, was removed. Use Quoll.app or `capi`.
 
 ## Development
 
 Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (in Chinese). Design history: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
 [`docs/proposals/V2-RUST.md`](docs/proposals/V2-RUST.md). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
-Build from source on a Mac with `sh scripts/app.sh`: it puts Capi.app in `~/Applications` and
+Build from source on a Mac with `sh scripts/app.sh`: it puts Quoll.app in `~/Applications` and
 leaves `capi` in `rust/target/release/`. Run it again after a `git pull`, restart the daemon, then
 quit and reopen the app. Don't start `rust/target/release/captain-desktop` itself: without its
 bundle it has no icon and no name in the Dock. Don't point a source build at an older installed

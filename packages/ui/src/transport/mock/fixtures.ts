@@ -106,7 +106,7 @@ export function defaultFixtures(): Fixtures {
   const tasks: Task[] = [
     task(1, null, 'Model-agnostic agent adapters', {
       brief:
-        'Put every agent behind the adapter contract so Capi can spawn, message and stop Claude Code today and other CLIs later.',
+        'Put every agent behind the adapter contract so Quoll can spawn, message and stop Claude Code today and other CLIs later.',
       acceptance: 'Claude adapter passes the contract tests; a second adapter compiles against it.',
       model: 'opus',
       effort: 'high',
@@ -121,7 +121,7 @@ export function defaultFixtures(): Fixtures {
     }),
     task(4, 1, 'Codex adapter', {
       brief:
-        'Implement the adapter contract for the Codex CLI so Capi can spawn and compare Codex runs next to Claude runs.',
+        'Implement the adapter contract for the Codex CLI so Quoll can spawn and compare Codex runs next to Claude runs.',
       acceptance:
         'spawn / send / status / kill conform; cost() returns a number or null with a reason; kill leaves no orphan process.',
       model: 'opus',
@@ -151,7 +151,7 @@ export function defaultFixtures(): Fixtures {
     task(13, null, 'Digest + checkpoint every 2h', {
       intent: 'done',
       model: 'sonnet',
-      brief: 'Capi writes a digest and a checkpoint every two hours of activity.',
+      brief: 'Quoll writes a digest and a checkpoint every two hours of activity.',
     }),
     task(14, null, 'Side panel UI', {
       intent: 'blocked',
@@ -386,7 +386,7 @@ function captainFixture(): { run: Run; messages: CaptainMessage[] } {
     };
   };
   const messages: CaptainMessage[] = [
-    m(1, 'system', 'event', `Capi started (${rid(40).slice(-8)}, opus)`),
+    m(1, 'system', 'event', `Quoll started (${rid(40).slice(-8)}, opus)`),
     m(2, 'user', 'user_text', 'What is blocked right now?'),
     m(2, 'user', 'tool_call', 'Bash: capi task tree --json'),
     m(2, 'user', 'tool_call', 'Bash: capi ask list --state open --json'),

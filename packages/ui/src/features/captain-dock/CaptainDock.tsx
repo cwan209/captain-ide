@@ -202,15 +202,15 @@ export function CaptainDock() {
     }
     const sent = await send.mutate({ text: parsed.text });
     if (sent?.outcome === 'asked_user') {
-      say(local('Not delivered: Capi could not take the message. See Needs you.', 'bad'));
+      say(local('Not delivered: Quoll could not take the message. See Needs you.', 'bad'));
     }
   };
 
   return (
-    <section className="dock" aria-label="Capi chat">
+    <section className="dock" aria-label="Quoll chat">
       <header className="dock-head">
         <span className={`dot ${run === null ? 'muted' : runStateTone(run)}`} />
-        <span className="dock-title">Capi</span>
+        <span className="dock-title">Quoll</span>
         <DockStatus run={run} mode={mode} pending={status.data?.pendingTurns ?? 0} />
         <span className="push" />
         <button
@@ -248,7 +248,7 @@ export function CaptainDock() {
           <XtermView key={run.id} runId={run.id} inputEnabled={run.takenOver} />
           {resident ? (
             <p className="muted dock-hint">
-              Capi&apos;s own terminal, the one the TUI shows. Messages from the dock and from
+              Quoll&apos;s own terminal, the one the TUI shows. Messages from the dock and from
               agents are typed into it; <Kbd>⌃`</Kbd> returns to the chat.
             </p>
           ) : (
@@ -265,7 +265,7 @@ export function CaptainDock() {
               <p className="muted dock-empty">
                 {history.loading
                   ? 'Loading…'
-                  : 'No conversation yet. Your first message starts Capi.'}
+                  : 'No conversation yet. Your first message starts Quoll.'}
               </p>
             ) : null}
             {interleave(items, lines).map((e) =>
@@ -311,9 +311,9 @@ export function CaptainDock() {
             </ul>
           ) : null}
           <textarea
-            aria-label="Message Capi"
+            aria-label="Message Quoll"
             rows={2}
-            placeholder="Message Capi… (/ for commands)"
+            placeholder="Message Quoll… (/ for commands)"
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -376,7 +376,7 @@ function Item(props: { item: DockItem }) {
       return (
         <div className={`dock-msg ${item.who}`}>
           <span className="dock-meta">
-            {item.who === 'you' ? 'You' : 'Capi'} · {clock(item.at)}
+            {item.who === 'you' ? 'You' : 'Quoll'} · {clock(item.at)}
             {item.said ? <span className="badge live">says</span> : null}
           </span>
           <BubbleText who={item.who} text={item.text} said={item.said} />
@@ -394,7 +394,7 @@ function Item(props: { item: DockItem }) {
           >
             {open ? '▾' : '▸'} Ran {item.rows.length} command{item.rows.length === 1 ? '' : 's'}
             {item.failed > 0 ? <span className="tone-bad"> · {item.failed} failed</span> : null}
-            {/* The newest call, so a working Capi shows what it is doing without a click. */}
+            {/* The newest call, so a working Quoll shows what it is doing without a click. */}
             {open ? null : <span className="muted dock-fold-last"> · {lastCall(item.rows)}</span>}
           </button>
           {open ? <Rows rows={item.rows} /> : null}

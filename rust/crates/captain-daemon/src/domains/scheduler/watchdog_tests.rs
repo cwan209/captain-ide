@@ -173,6 +173,49 @@ async fn an_agents_own_card_the_person_dismissed_is_not_told_again() {
 }
 
 #[tokio::test]
+async fn a_question_its_leader_leaves_goes_to_the_person_instead_of_a_card() {
+    let h = Harness::new(true).await;
+    let root = json!({"title": "Whole", "brief": "b", "acceptance": "a", "phase": "approved"});
+    let root = h.ok("task.create", root).await;
+    let part = json!({"title": "Part", "brief": "b", "acceptance": "a", "phase": "approved", "parentId": root["task"]["id"]});
+    let part = h.ok("task.create", part).await;
+    let task = part["task"]["id"].as_str().unwrap();
+    let run = live_run(&h.store, Some(task), captain_core::RunRole::Worker).id;
+    let p = CreateAskParams {
+        body: "Which file is it?".into(),
+        task_id: Some(task.to_owned()),
+        run_id: Some(run.clone()),
+        kind: Some(AskKind::Question),
+        route_to: Some("leader".into()),
+        ..CreateAskParams::default()
+    };
+    h.store
+        .command_as(&format!("run:{run}"), |c, ctx| c.ask_create(ctx, &p))
+        .unwrap();
+    for to in ["working", "idle"] {
+        let p =
+            serde_json::from_value(json!({"id": run, "to": to, "confidence": "certain"})).unwrap();
+        h.store
+            .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+            .unwrap();
+    }
+    let with_person = || -> Vec<String> {
+        let cards = h.domains.watchdog.cards(AskState::Open).unwrap();
+        cards.into_iter().map(|a| a.body).collect()
+    };
+    passes(&h, SLOW_PASSES - 1);
+    assert_eq!(
+        with_person(),
+        Vec::<String>::new(),
+        "its leader may still answer"
+    );
+    passes(&h, 1);
+    assert_eq!(with_person(), vec!["Which file is it?"]);
+    passes(&h, 2 * SLOW_PASSES);
+    assert_eq!(with_person(), vec!["Which file is it?"]);
+}
+
+#[tokio::test]
 async fn forgotten_drafts_get_a_card_that_keeps_up_with_them() {
     let h = Harness::new(true).await;
     let new = async |title: &str, phase: &str, parent: Option<&str>| {

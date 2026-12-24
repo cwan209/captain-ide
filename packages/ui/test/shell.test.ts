@@ -50,7 +50,7 @@ test('age', () => {
   expect(age('2026-12-12T12:00:00Z', now)).toBe('2d');
 });
 
-test('a run Capi stopped reads as stopped, not as a failure, unless it never started', () => {
+test('a run Quoll stopped reads as stopped, not as a failure, unless it never started', () => {
   expect(runLabel({ state: 'killed', lastSignal: 'process:exit' })).toBe('stopped');
   expect(runStateTone({ state: 'killed', lastSignal: 'process:exit' })).toBe('muted');
   expect(runLabel({ state: 'killed', lastSignal: 'spawn_failed' })).toBe('failed to start');

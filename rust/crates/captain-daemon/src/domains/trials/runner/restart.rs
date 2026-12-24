@@ -11,6 +11,8 @@ use captain_core::{Run, RunRole, RunState, TrialCommands, TrialOutcome, TrialSta
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
+use super::pause::Pause;
+use super::turn_end::Turn;
 use super::{Judged, OVER_BUDGET_SHARE, changed_while_judged, cost_of, variant_place};
 use crate::domains::runs::service::early_exit::never_worked;
 use crate::domains::trials::start::variant_brief;
@@ -136,6 +138,8 @@ impl Trials {
                         budget_hit: was.as_ref().is_some_and(|s| s.budget_hit),
                         asked: row.outcome == TrialOutcome::Asked,
                         error: was.as_ref().and_then(|s| s.error.clone()),
+                        turn: Turn::default(),
+                        pause: Pause::default(),
                     },
                 );
                 open.push((full.clone(), row.clone(), was));

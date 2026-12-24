@@ -12,8 +12,8 @@ export function CaptainStatus() {
   const total = spent.data?.captain ?? null;
   const lastCheckpointAt = status.data?.lastCheckpointAt ?? null;
   return (
-    <section className="home-card captain-status" aria-label="Capi status">
-      <h2 className="section-title">Capi</h2>
+    <section className="home-card captain-status" aria-label="Quoll status">
+      <h2 className="section-title">Quoll</h2>
       {captain === null ? (
         <p className="muted">{runs.data === undefined ? '…' : 'Not running.'}</p>
       ) : (

@@ -61,7 +61,7 @@ export function dockItems(messages: readonly CaptainMessage[], showAll: boolean)
     } else if (rest.length > 0 && origin !== 'captain_say') {
       const input = rest.find((r) => r.kind === 'user_text');
       const actions = rest.filter((r) => r.kind === 'tool_call').length;
-      const title = `${input === undefined ? 'Capi on its own' : firstLine(input.body)}${
+      const title = `${input === undefined ? 'Quoll on its own' : firstLine(input.body)}${
         actions === 0 ? '' : ` · ${actions} command${actions === 1 ? '' : 's'}`
       }`;
       out.push({

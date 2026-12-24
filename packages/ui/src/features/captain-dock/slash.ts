@@ -30,9 +30,9 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   cmd('run', '<task>', 'run.start'),
   cmd('kill', '<run>', 'run.stop'),
   cmd('ask', '', 'ask.list', 'Open questions waiting for you.'),
-  cmd('raw', '', 'captain.raw', "Toggle Capi's raw event view."),
-  cmd('term', '', 'captain.terminal', 'Open Capi in a terminal (Ctrl+` toggles).'),
-  cmd('all', '', null, 'Show or fold everything Capi did for agents and the daemon.'),
+  cmd('raw', '', 'captain.raw', "Toggle Quoll's raw event view."),
+  cmd('term', '', 'captain.terminal', 'Open Quoll in a terminal (Ctrl+` toggles).'),
+  cmd('all', '', null, 'Show or fold everything Quoll did for agents and the daemon.'),
   cmd('help', '', null, 'List these commands.'),
 ];
 

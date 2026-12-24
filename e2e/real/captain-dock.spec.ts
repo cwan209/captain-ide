@@ -9,7 +9,7 @@ interface Status {
  * v2: Captain runs as interactive Claude in a pty (CAPTAIN_CAPTAIN_TERMINAL, on in production, forced
  * on here). The dock still sends through captain.send and reads captain.history.
  */
-test.describe('Capi dock, Capi in a terminal', () => {
+test.describe('Quoll dock, Quoll in a terminal', () => {
   test.use({
     worldOptions: { agents: { captain: 'captain' }, env: { CAPTAIN_CAPTAIN_TERMINAL: '1' } },
   });
@@ -18,11 +18,11 @@ test.describe('Capi dock, Capi in a terminal', () => {
     app,
     w,
   }) => {
-    const dock = app.getByRole('region', { name: 'Capi chat' });
-    const input = dock.getByRole('textbox', { name: 'Message Capi' });
+    const dock = app.getByRole('region', { name: 'Quoll chat' });
+    const input = dock.getByRole('textbox', { name: 'Message Quoll' });
     await input.fill('hello');
     await input.press('Enter');
-    await expect(dock.getByText('Hello, I am Capi. Nothing is running yet.')).toBeVisible({
+    await expect(dock.getByText('Hello, I am Quoll. Nothing is running yet.')).toBeVisible({
       timeout: 30_000,
     });
     await expect(dock.getByText('hello', { exact: true })).toBeVisible();
@@ -33,16 +33,16 @@ test.describe('Capi dock, Capi in a terminal', () => {
     // Still a chat once Captain is up: a second message goes in and its answer comes back.
     await input.fill('what is blocked?');
     await input.press('Enter');
-    await expect(dock.getByText('Capi: what is blocked?')).toBeVisible({ timeout: 30_000 });
+    await expect(dock.getByText('Quoll: what is blocked?')).toBeVisible({ timeout: 30_000 });
 
     await app.keyboard.press('Control+Backquote');
     // Captain's own pty, live; what is on screen depends on how far its long first prompt scrolled.
     const term = dock.getByTestId('terminal');
     await expect(term).toHaveAttribute('data-phase', 'live');
-    await expect(dock.getByRole('textbox', { name: 'Message Capi' })).toHaveCount(0);
+    await expect(dock.getByRole('textbox', { name: 'Message Quoll' })).toHaveCount(0);
     await app.keyboard.press('Control+Backquote');
     await expect(input).toBeVisible();
-    await expect(dock.getByText('Capi: what is blocked?')).toBeVisible();
+    await expect(dock.getByText('Quoll: what is blocked?')).toBeVisible();
 
     // The same session throughout: toggling the view never swaps Captain for a headless one.
     const after = await w.capJson<Status>`captain status`;

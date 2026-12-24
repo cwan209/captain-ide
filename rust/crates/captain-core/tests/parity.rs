@@ -288,8 +288,11 @@ fn replay(file: &Path) -> Vec<String> {
     }
     // v17+ is Rust only (trials, wiki): the TS goldens have neither those tables nor those run
     // columns.
-    let rust_only =
-        |k: &str| k.starts_with("trial") || ["wiki_pages", "artifacts", "links"].contains(&k);
+    let rust_only = |k: &str| {
+        k.starts_with("trial")
+            || k.starts_with("lesson")
+            || ["wiki_pages", "artifacts", "links"].contains(&k)
+    };
     let tables = Value::Object(
         c.dump_tables()
             .unwrap()

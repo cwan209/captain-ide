@@ -28,12 +28,15 @@ use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
+mod again;
 pub(super) mod asking;
 mod brief;
 pub(super) mod cancelled;
 mod numbers;
+pub(super) mod pause;
 pub(super) mod restart;
 mod stop;
+pub(super) mod turn_end;
 mod views;
 
 pub(super) use numbers::cost_of;
@@ -85,6 +88,23 @@ pub fn classify(state: RunState, budget_hit: bool, cost: Option<f64>, cap: f64) 
     }
 }
 
+/// Why a verdict is not taken. On a slow machine a verifier can be done before its start is: told
+/// that the variant "already has a verdict", it left without one (exploratory HS111, 12/24).
+fn refusal(has_seat: bool, phase: Option<&Phase>) -> CaptainError {
+    let (says, hint) = if !has_seat && matches!(phase, Some(Phase::Collecting { .. })) {
+        (
+            "this verification is still being set up",
+            "nothing was recorded: run the same command again in a few seconds",
+        )
+    } else {
+        (
+            "this trial variant already has a verdict",
+            "record one verdict per verification",
+        )
+    };
+    CaptainError::new(ErrorCode::Conflict, says).with_hint(hint)
+}
+
 impl Trials {
     fn trial(&self, r: &str) -> Result<TrialFull, CaptainError> {
         self.store.query(|c| c.trial_get(r))
@@ -133,12 +153,15 @@ impl Trials {
     // ---- following runs ----------------------------------------------------------------------
 
     pub(crate) fn on_run_changed(self: &Arc<Self>, run: &Run) {
-        // `errored` too: Claude has given up on the turn and waits at its prompt, and nobody
-        // writes to a variant. Left running, it held the whole trial (exploratory P23, 12/22).
+        // `errored` too: Claude has given up on the turn and waits at its prompt. Left running, it
+        // held the whole trial (exploratory P23, 12/22). One that goes on by itself is waited for.
         let ended =
             matches!(run.state, RunState::Idle | RunState::Errored) || run.state.is_terminal();
         if !ended {
             self.follow_asks(run);
+            return;
+        }
+        if self.is_paused(run) {
             return;
         }
         let phase = {
@@ -156,7 +179,9 @@ impl Trials {
                     self.follow_asks(run);
                     return;
                 }
-                self.work_ended(&run.id);
+                if !self.in_stop_hooks(run) {
+                    self.work_ended(&run.id);
+                }
             }
             Some(Phase::Judging {
                 verifier, verdict, ..
@@ -225,8 +250,12 @@ impl Trials {
         let me = Arc::clone(self);
         let run_id = run_id.to_owned();
         tokio::spawn(async move {
+            let mut outcome = TrialOutcome::Failed;
             let res = async {
                 let ended = me.store.query(|c| c.run_get(&run_id))?.run;
+                if ended.state == RunState::Idle {
+                    outcome = TrialOutcome::Finished;
+                }
                 if restart::session_gone(&ended) {
                     return me.start_over(&key.0, key.1).await;
                 }
@@ -235,7 +264,8 @@ impl Trials {
             };
             if let Err(err) = res.await {
                 tracing::error!(trial = key.0, variant = key.1, error = %err, "could not finish a trial variant");
-                me.lock().variants.remove(&key);
+                me.not_judged(&key, outcome, TrialCommands::None, &err)
+                    .await;
             }
         });
     }
@@ -286,6 +316,7 @@ impl Trials {
         if let Err(e) = self.worktrees.commit_leftovers(path).await {
             tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
         }
+        self.worktrees.comparable(path, base).await?;
         let (files, _, _) = self.worktrees.diff_size(path, &full.trial.base_sha).await;
         if files == 0 {
             // Nothing to judge: a verifier shown a finished base would pass the empty work.
@@ -377,6 +408,8 @@ impl Trials {
                     let mut st = self.lock();
                     st.by_run.insert(v.id.clone(), (trial_id.clone(), k));
                     if let Some(live) = st.variants.get_mut(&(trial_id.clone(), k)) {
+                        // What the worker got over is no reason for a verifier without a verdict.
+                        live.error = None;
                         live.phase = Phase::Judging {
                             run: worker_run.to_owned(),
                             verifier: v.id.clone(),
@@ -430,6 +463,7 @@ impl Trials {
             total: p.total,
             summary: p.summary.clone(),
         };
+        let has_seat = key.is_some();
         let accepted = key.is_some_and(|key| {
             self.save_verdict(&key.0, key.1, &judged);
             let mut st = self.lock();
@@ -444,11 +478,10 @@ impl Trials {
             }
         });
         if !accepted {
-            return Some(Err(CaptainError::new(
-                ErrorCode::Conflict,
-                "this trial variant already has a verdict",
-            )
-            .with_hint("record one verdict per verification")));
+            let variant = run.trial_id.clone().zip(run.variant);
+            let st = self.lock();
+            let phase = variant.and_then(|v| st.variants.get(&v)).map(|l| &l.phase);
+            return Some(Err(refusal(has_seat, phase)));
         }
         Some(Ok(Verdict {
             id: Id::new(IdKind::Verdict).as_str().to_owned(),
@@ -516,13 +549,14 @@ impl Trials {
                 .await;
             if let Err(err) = res {
                 tracing::error!(trial = trial_id, variant = k, error = %err, "could not record a trial variant");
-                me.lock().variants.remove(&(trial_id, k));
+                me.not_judged(&(trial_id, k), TrialOutcome::Finished, commands, &err)
+                    .await;
             }
         });
     }
 
     async fn record_judged(
-        &self,
+        self: &Arc<Self>,
         trial_id: &str,
         k: i64,
         commands: TrialCommands,
@@ -556,6 +590,9 @@ impl Trials {
             return self
                 .end_variant(trial_id, k, finished, commands, verdict)
                 .await;
+        }
+        if error.is_none() && self.verify_again(&full, row, commands).await? {
+            return Ok(());
         }
         let why = error.map_or_else(
             || "the verifier ended without a verdict".to_owned(),
@@ -645,6 +682,24 @@ impl Trials {
         Ok(())
     }
 
+    /// Captain could not check the variant: its repository was moved away, or the disk is full.
+    /// Forgotten, it "ran" for good and held its task (exploratory HS113, 12/24).
+    async fn not_judged(
+        &self,
+        (trial_id, k): &(String, i64),
+        outcome: TrialOutcome,
+        commands: TrialCommands,
+        err: &CaptainError,
+    ) {
+        let judged = Judged::unchecked(&err.body.message);
+        let ended = self
+            .end_variant(trial_id, *k, outcome, commands, Some(judged))
+            .await;
+        if let Err(e) = ended {
+            tracing::error!(trial = trial_id, variant = k, error = %e, "could not end a trial variant");
+        }
+    }
+
     /// A variant whose worker never started: failed, nothing spent.
     pub(crate) async fn end_unstarted(&self, trial_id: &str, k: i64, why: &str) {
         let res = self
@@ -692,7 +747,11 @@ impl Trials {
             trial_id: full.trial.id.clone(),
             variant: row.variant,
             cost_usd: cost_of(&runs),
-            duration_sec: self.seconds_worked(&runs),
+            duration_sec: self.seconds_worked(&runs).map(|s| {
+                (s - live.map_or(0.0, |l| l.pause.lost.as_secs_f64()))
+                    .max(0.0)
+                    .round()
+            }),
             // Claude's own count is one model call per tool call, plus the final answer.
             turns: run.map(|_| tool_calls + 1),
             asks: run.map(|r| i64::try_from(self.asks_of(r).len()).unwrap_or(0)),
@@ -723,5 +782,15 @@ mod tests {
         assert_eq!(classify(RunState::Idle, false, Some(1.99), 2.0), OverBudget);
         assert_eq!(classify(RunState::Killed, false, None, 2.0), Failed);
         assert_eq!(classify(RunState::Errored, false, Some(0.1), 2.0), Failed);
+    }
+
+    #[test]
+    fn a_verifier_without_its_seat_yet_is_told_to_try_again() {
+        let being_set_up = Phase::Collecting { run: "r_1".into() };
+        let hint = |e: CaptainError| e.body.hint.unwrap_or_default();
+        assert!(hint(refusal(false, Some(&being_set_up))).contains("again in a few seconds"));
+        for (has_seat, phase) in [(true, Some(&being_set_up)), (false, None)] {
+            assert!(hint(refusal(has_seat, phase)).contains("one verdict"));
+        }
     }
 }

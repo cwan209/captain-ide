@@ -2,7 +2,7 @@
 // its own, with its commits on its branch only and nobody told.
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -64,7 +64,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(heads(w)).toEqual([]);
       await w.capJson`ask answer ${card?.id ?? ''} --text ${'Open the PR'}`;
       await until('its PR', () => Promise.resolve(heads(w).length > 0));
-      expect(heads(w)).toEqual([`captain/${a.id}`]);
+      expect(heads(w)).toEqual([branchOf(a)]);
     });
 
     test('goes with its old tree when that is finished first', async () => {
@@ -73,7 +73,7 @@ describe.skipIf(!realDaemonAvailable())(
       await until('B to be done', async () => (await task(w, b.id)).intent === 'done');
       if ((await task(w, root.id)).intent !== 'done') await w.cap`task verify ${root.id}`;
       await until('the PR of the tree', () => Promise.resolve(heads(w).length > 0));
-      expect(heads(w)).toEqual([`captain/${root.id}`]);
+      expect(heads(w)).toEqual([branchOf(root)]);
       await until('the card to close', async () => (await cards(w, a.id)).length === 0);
     });
   },
