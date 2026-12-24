@@ -71,6 +71,10 @@ impl PlanPage {
         talk.sort_by_key(Card::settled);
     }
 
+    pub(super) fn new_answers(&self) -> usize {
+        self.talk.iter().filter(|c| c.new_answer).count()
+    }
+
     /// The person has read the answer in this thread.
     pub(super) fn read_answer(&mut self, thread: &str, cx: &mut Context<Self>) {
         let t = self.data.threads.iter().find(|t| t.id == thread);

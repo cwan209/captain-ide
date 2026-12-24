@@ -5,7 +5,6 @@ use captain_client::CallOptions;
 use gpui_kit::{App, ClickEvent, Context, Global, KeyDownEvent, Window};
 
 use super::actions::{Action, refusal};
-use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
 use crate::app::strip;
@@ -55,6 +54,7 @@ impl PlanPage {
         let root = self.data.root_id.clone();
         forget_refusal(&root, cx);
         cx.set_global(Approving(Some(root.clone())));
+        self.looked(cx);
         let opts = CallOptions::default();
         let reply = self
             .store
@@ -154,30 +154,6 @@ impl PlanPage {
             return Some(t!(
                 "没有批准：评论框里还有没发出的话，先发出去或删掉",
                 "Not approved: the comment box holds unsent text; send or delete it first"
-            ));
-        }
-        if written(&self.draft.read(cx).value()) {
-            return Some(match self.drafting {
-                Draft::SendBack(_) | Draft::Node(_) => t!(
-                    "没有批准：框里还有没发出的话，先发出去或删掉",
-                    "Not approved: the box holds unsent text; send or delete it first"
-                ),
-                // Opening a comment put the box away with its words.
-                Draft::Comment | Draft::Reply(_) => t!(
-                    "没有批准：有一段话写了没发出，点「要求修改」能看到，先发出去或删掉",
-                    "Not approved: you wrote something and did not send it; “Request changes” shows it. Send or delete it first"
-                ),
-            });
-        }
-        let waiting = |d: &Draft| match d {
-            Draft::Node(id) => self.data.node(id).is_some(),
-            Draft::SendBack(id) => self.data.reviews.iter().any(|a| a.id == *id),
-            Draft::Comment | Draft::Reply(_) => false,
-        };
-        if self.put_by.iter().any(|(d, _)| waiting(d)) {
-            return Some(t!(
-                "没有批准：给另一个任务写的评论还没发出，点那个任务的 💬 能看到，先发出去或删掉",
-                "Not approved: a comment written for another task is not sent; that task's 💬 shows it. Send or delete it first"
             ));
         }
         if self.asks.read(cx).unsent(cx) {

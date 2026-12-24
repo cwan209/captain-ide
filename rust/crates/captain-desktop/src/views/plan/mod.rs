@@ -8,6 +8,7 @@ pub mod anchor;
 pub mod changed;
 pub mod data;
 pub mod edits;
+pub mod facts;
 pub mod fetch;
 pub mod fold;
 pub mod labels;
@@ -63,6 +64,10 @@ mod parts_view_tests;
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod round_bar;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod round_bar_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

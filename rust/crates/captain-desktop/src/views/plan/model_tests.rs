@@ -96,9 +96,9 @@ fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
             "计划等你批准 · 4 个子任务",
             "1 个缺说明或完成条件：前端",
             "1 条评论没解决",
-            "Captain：先做后端",
         ]
     );
+    assert_eq!(b.note.as_deref(), Some("Captain：先做后端"));
     assert!(b.can_send_back);
     assert_eq!(b.approve.call.params["expectVersion"], 4);
 }
@@ -115,13 +115,7 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
         created_at: "2026-12-20T11:00:18.656Z".into(),
         ..ReviewAsk::default()
     }];
-    let line = |d: &PlanData| {
-        bar(d)
-            .unwrap_or_else(|| unreachable!())
-            .lines
-            .into_iter()
-            .find(|l| l.contains("又改过"))
-    };
+    let line = |d: &PlanData| bar(d).unwrap_or_else(|| unreachable!()).moved;
     for n in &mut d.nodes {
         n.updated_at = "2026-12-20T11:00:17.000Z".into();
     }
@@ -201,8 +195,8 @@ fn a_leaders_note_is_signed_as_in_its_comments() {
         created_at: String::new(),
         ..ReviewAsk::default()
     }];
-    let lines = bar(&d).unwrap_or_else(|| unreachable!()).lines;
-    assert!(lines.iter().any(|l| l == "负责人：拆成三步"), "{lines:?}");
+    let note = bar(&d).unwrap_or_else(|| unreachable!()).note;
+    assert_eq!(note.as_deref(), Some("负责人：拆成三步"));
 }
 
 #[test]
@@ -224,8 +218,8 @@ fn a_task_that_ran_without_a_plan_says_so() {
 fn a_comment_on_a_deleted_task_waits_for_no_reply() {
     let mut d = data();
     d.threads = vec![thread("ct_node", Field::Node, None, "open")];
-    assert!(waits_for_reply(&d));
+    assert_eq!(d.unanswered(), 1);
     let task = d.threads[0].task_id.clone();
     d.nodes.retain(|n| n.id != task);
-    assert!(!waits_for_reply(&d));
+    assert_eq!(d.unanswered(), 0);
 }

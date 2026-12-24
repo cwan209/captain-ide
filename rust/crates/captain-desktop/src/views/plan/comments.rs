@@ -9,11 +9,9 @@ use captain_client::CallOptions;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, Context, Entity, KeyDownEvent, SharedString, TestSupportExt as _, Window, div, px,
-};
+use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::actions::{Action, comment, comment_node, reply, send_back, toggle_resolved};
+use super::actions::{Action, comment, comment_node, reply, toggle_resolved};
 use super::anchor::quote_at;
 use super::model::Card;
 use super::page::PlanPage;
@@ -21,7 +19,6 @@ use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::ui::typing::one_line_tall;
 use crate::{t, tf};
 
 /// What to say when there is nothing to comment on.
@@ -32,19 +29,18 @@ fn no_selection() -> &'static str {
     )
 }
 
-/// What the box under the comment column is typing: a new comment, a reply, or a send-back note.
+/// What the popover's box is for: a new comment, a reply, or a comment on a whole task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Draft {
     Comment,
     Reply(String),
-    SendBack(String),
     /// A comment on a whole task (the table's 💬).
     Node(String),
 }
 
 /// An answer as one stretch of plain words. A line limit counts for each paragraph alone: one of
 /// eight lines showed whole, cut mid-sentence twice (Mac mini 12/23).
-fn in_one(body: &str) -> String {
+pub(super) fn in_one(body: &str) -> String {
     let plain = body.replace("**", "").replace('`', "");
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -53,18 +49,12 @@ fn in_one(body: &str) -> String {
 pub(super) const COLUMN_W: f32 = 340.;
 
 impl PlanPage {
-    /// A box's text went in: a comment on the selection, a reply, a node comment or a
-    /// send-back note.
+    /// The box's text went in.
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sending.is_some() {
             return;
         }
-        let in_pop = !matches!(self.drafting, Draft::SendBack(_));
-        let input = if in_pop {
-            self.pop_input.clone()
-        } else {
-            self.draft.clone()
-        };
+        let input = self.pop_input.clone();
         let text = input.read(cx).value().to_string();
         let action = match self.drafting.clone() {
             Draft::Comment => {
@@ -90,21 +80,6 @@ impl PlanPage {
                 .find(|t| t.id == id)
                 .and_then(|t| reply(t, &text))
                 .ok_or(t!("回复是空的", "The reply is empty")),
-            Draft::SendBack(ask) if !self.data.reviews.iter().any(|a| a.id == ask) => Err(t!(
-                "没发出：这份计划已经不在等你审阅",
-                "Not sent: this plan no longer waits for your review"
-            )),
-            Draft::SendBack(ask) => self
-                .data
-                .reviews
-                .iter()
-                .find(|a| a.id == ask)
-                .filter(|_| !text.trim().is_empty())
-                .and_then(|a| send_back(a, &self.with_swaps(&text)))
-                .ok_or(t!(
-                    "要求修改要写一句为什么",
-                    "Requesting changes needs a sentence on why"
-                )),
             Draft::Node(task) => {
                 comment_node(&task, &text).ok_or(t!("评论是空的", "The comment is empty"))
             }
@@ -141,9 +116,8 @@ impl PlanPage {
             let r = reply.await;
             let _ = this.update_in(cx, |p, window, cx| {
                 if let (Some(draft), true) = (p.sending.take(), r.is_ok()) {
-                    if !matches!(draft, Draft::SendBack(_)) {
-                        p.commented = commented;
-                    }
+                    p.spoke(cx);
+                    p.commented = commented;
                     p.sent(&draft, &input, &text, window, cx);
                 }
                 p.ran(&a, &r, cx);
@@ -161,10 +135,6 @@ impl PlanPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Draft::SendBack(ask) = draft {
-            // Answered: a ⌘↵ before the page reads that must not approve the plan just sent back.
-            self.data.reviews.retain(|r| r.id != *ask);
-        }
         // Words typed since are the next message.
         if input.read(cx).value().as_ref() != text {
             return;
@@ -186,44 +156,7 @@ impl PlanPage {
             Draft::Comment => self.comment_selection(window, cx),
             Draft::Reply(id) => self.open_thread(id, None, window, cx),
             Draft::Node(id) => self.open_task(&id, window, cx),
-            d @ Draft::SendBack(_) => {
-                if !self.pop_gives_way(window, cx) {
-                    return;
-                }
-                self.close_pop(window, cx);
-                // Whatever it says is about something else.
-                self.notice = None;
-                // One box serves both: its placeholder still said to select text and comment
-                // while the person was sending the plan back (Mac mini 12/21).
-                let placeholder = t!("要改什么？", "What should change?");
-                let words = self.swap_words(&d, cx);
-                self.drafting = d;
-                self.draft.update(cx, |s, cx| {
-                    s.set_placeholder(placeholder, window, cx);
-                    if let Some(words) = words {
-                        s.set_value(words, window, cx);
-                    }
-                    s.focus(window, cx);
-                });
-                cx.notify();
-            }
         }
-    }
-
-    /// The box is about to be for `d`: words written for something else are put by, or they would be
-    /// sent there (P5, 12/22: a comment on 甲 went to 丙). What to put in the box, unless what it
-    /// holds is for `d` already.
-    fn swap_words(&mut self, d: &Draft, cx: &Context<Self>) -> Option<String> {
-        let was = self.draft_for.replace(d.clone());
-        if was.as_ref() == Some(d) {
-            return None;
-        }
-        let text = self.draft.read(cx).value().to_string();
-        if let Some(was) = was.filter(|_| !text.trim().is_empty()) {
-            self.put_by.push((was, text));
-        }
-        let mine = self.put_by.iter().position(|(for_, _)| for_ == d);
-        Some(mine.map_or_else(String::new, |i| self.put_by.remove(i).1))
     }
 
     /// The document menu's 评论选中文字: the popover on the last selection, or what to do first.
@@ -235,60 +168,6 @@ impl PlanPage {
             self.notice = Some((no_selection().to_owned(), true));
             cx.notify();
         }
-    }
-
-    /// The comment box with its hint, send button and the last notice. It sits in the comment
-    /// column, except while sending the plan back: then it opens in the bar under the button, where
-    /// the person is looking (dogfood #604: the column's box was below the fold and 要求修改 seemed
-    /// to do nothing).
-    pub(super) fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = Tone::Muted.hsla(cx);
-        let hint: SharedString = match &self.drafting {
-            // Words and replies are written in the popover; the column box never shows these.
-            Draft::Comment | Draft::Reply(_) | Draft::Node(_) => "".into(),
-            Draft::SendBack(_) => t!(
-                "要求修改：说一句要改什么，写计划的负责人会改好再交上来",
-                "Request changes: say what to change; the agent that wrote the plan (usually the tree's leader) revises it and sends it back"
-            )
-            .into(),
-        };
-        v_flex()
-            .gap_2()
-            .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    p.drop_draft(window, cx);
-                }
-            }))
-            .child(div().text_xs().text_color(muted).child(hint))
-            .child(
-                div()
-                    .id("plan-draft")
-                    .test_support()
-                    .child(one_line_tall(&self.draft)),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        parts::secondary("plan-submit", t!("发送", "Send"), cx)
-                            .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
-                    )
-                    .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
-                        parts::secondary("plan-cancel", t!("取消", "Cancel"), cx)
-                            .on_click(cx.listener(|p, _, window, cx| p.drop_draft(window, cx)))
-                    })),
-            )
-            .children(self.notice_line(cx))
-    }
-
-    /// Closes the box, as 取消 and Esc do in the popover. Its words go too: left in a box that is gone
-    /// they would hold back ⌘↵ with nothing to see.
-    fn drop_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.drafting = Draft::Comment;
-        self.draft.update(cx, |s, cx| s.set_value("", window, cx));
-        window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     /// The last notice, in whichever box is open, else at the top of the column.
@@ -321,24 +200,13 @@ impl PlanPage {
 
     /// Something to act on in the comments.
     fn has_talk(&self) -> bool {
-        self.talk.iter().any(|c| !c.settled()) || matches!(self.drafting, Draft::SendBack(_))
-    }
-
-    /// The box and the notice as they show outside the popover and the bar: (box, notice).
-    fn loose_parts(&self) -> (bool, bool) {
-        let boxed = match self.drafting {
-            Draft::Comment | Draft::Reply(_) | Draft::Node(_) => false,
-            Draft::SendBack(_) => super::model::bar(&self.data).is_none(),
-        };
-        // The notice shows here only while no box carries it.
-        let loose = !boxed && self.pop.is_none() && !matches!(self.drafting, Draft::SendBack(_));
-        (boxed, loose)
+        self.talk.iter().any(|c| !c.settled())
     }
 
     /// How many comments are open, and the way from one to the next.
     fn count(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let open = self.talk.iter().filter(|c| !c.resolved).count();
-        let new = self.talk.iter().filter(|c| c.new_answer).count();
+        let new = self.new_answers();
         let words = [
             Some(t!("评论", "Comments").to_owned()),
             (open > 0).then(|| tf!("{open} 条没解决", "{open} open")),
@@ -365,7 +233,6 @@ impl PlanPage {
     /// no room for the column (P9, 12/22: at 900 px it cut the table's columns off).
     pub(super) fn strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         (self.has_talk() || super::model::can_comment(&self.data)).then(|| {
-            let (boxed, _) = self.loose_parts();
             v_flex()
                 .id("plan-strip")
                 .test_support()
@@ -377,7 +244,6 @@ impl PlanPage {
                 .border_b_1()
                 .border_color(Tone::Border.hsla(cx))
                 .child(self.count(cx))
-                .children(boxed.then(|| self.composer(cx)))
                 .into_any_element()
         })
     }
@@ -386,8 +252,7 @@ impl PlanPage {
     /// the whole table down after every edit and let it jump back when it faded, so the next click
     /// or drag met another row (12/23).
     pub(super) fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (_, loose) = self.loose_parts();
-        let line = loose.then(|| self.notice_line(cx)).flatten()?;
+        let line = self.pop.is_none().then(|| self.notice_line(cx)).flatten()?;
         Some(
             div()
                 .id("plan-toast")
@@ -432,7 +297,6 @@ impl PlanPage {
 
     pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let all = &self.talk;
-        let (boxed, loose) = self.loose_parts();
         // #658: the box sat under every card, below the fold once a plan had a few comments, and
         // the page did not scroll to it. It now stays at the top of the column; only the cards
         // under it scroll.
@@ -451,14 +315,13 @@ impl PlanPage {
                     .p_4()
                     .gap_3()
                     .child(self.count(cx))
-                    .children((all.is_empty() && !boxed).then(|| {
+                    .children(all.is_empty().then(|| {
                         div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
                             "在计划里选中文字就能评论，也可以评论整份计划；写计划的 agent 的回复会接在你的评论下面",
                             "Select words in the plan to comment, or comment on the whole plan; replies from the agent that wrote it go under yours"
                         ))
                     }))
-                    .children(boxed.then(|| self.composer(cx)))
-                    .children(loose.then(|| self.notice_line(cx)).flatten()),
+                    .children(self.pop.is_none().then(|| self.notice_line(cx)).flatten()),
             )
             .child(
                 v_flex()

@@ -21,6 +21,7 @@ use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::popover::Pop;
+use super::round_bar::Watch;
 use super::table::{TableEvent, TaskTable};
 use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
@@ -47,12 +48,7 @@ pub struct PlanPage {
     pub(super) highlights_stale: bool,
     /// The last selection, kept while the person clicks into the comment box.
     pub(super) pending: Option<Range<usize>>,
-    pub(super) draft: Entity<TextareaState>,
     pub(super) drafting: Draft,
-    /// What the words in the column's box are for, also while the box is away.
-    pub(super) draft_for: Option<Draft>,
-    /// Words written for another task and not sent, back in the box when its 💬 is clicked.
-    pub(super) put_by: Vec<(Draft, String)>,
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
@@ -91,6 +87,10 @@ pub struct PlanPage {
     pub(super) handed: Option<String>,
     /// What someone else changed since the person read the plan (`unread.rs`).
     pub(super) unread: Unread,
+    /// The writer's note in the bar shows whole.
+    pub(super) note_open: bool,
+    /// Where the writer is with the person's words (`round_bar.rs`).
+    pub(super) watch: Watch,
     /// Reads of the plan not answered yet.
     reading: usize,
     /// The comments as last read, in the order of the text.
@@ -105,10 +105,9 @@ pub struct PlanPage {
     /// The questions its writer still has for the person.
     pub(super) asks: Entity<Cards>,
     _store: Subscription,
-    _enter: Subscription,
     _pop_enter: Subscription,
     _table: Subscription,
-    _kept: [Subscription; 2],
+    _kept: Subscription,
 }
 
 /// A box that grows with its text: a pasted list or code keeps its lines (12/22).
@@ -135,18 +134,6 @@ impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
-        let draft = cx.new(|cx| {
-            several_lines(window, cx).placeholder(t!(
-                "选中计划里的文字，写评论",
-                "Select plan text to comment"
-            ))
-        });
-        // #658: Enter in the comment box did nothing; only the 发送 button sent.
-        let enter = cx.subscribe_in(&draft, window, |p, input, ev: &InputEvent, window, cx| {
-            if sends(ev, input, window, cx) {
-                p.submit(window, cx);
-            }
-        });
         let pop_input = cx.new(|cx| {
             several_lines(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
         });
@@ -160,10 +147,7 @@ impl PlanPage {
             },
         );
         let task = task.into();
-        let kept = [
-            kept::keep(format!("plan {task} box"), &draft, window, cx),
-            kept::keep(format!("plan {task} comment"), &pop_input, window, cx),
-        ];
+        let kept = kept::keep(format!("plan {task} comment"), &pop_input, window, cx);
         let table = cx.new(|cx| TaskTable::new(&task, window, cx));
         let on_table = cx.subscribe_in(
             &table,
@@ -195,10 +179,7 @@ impl PlanPage {
             shown: String::new(),
             highlights_stale: false,
             pending: None,
-            draft,
             drafting: Draft::Comment,
-            draft_for: None,
-            put_by: Vec::new(),
             pop: None,
             pop_at: None,
             last_thread: None,
@@ -220,6 +201,8 @@ impl PlanPage {
             swaps: Vec::new(),
             handed: None,
             unread: Unread::default(),
+            note_open: false,
+            watch: Watch::new(cx),
             reading: 0,
             talk: Vec::new(),
             narrow: false,
@@ -227,7 +210,6 @@ impl PlanPage {
             store,
             table,
             _store: sub,
-            _enter: enter,
             _pop_enter: pop_enter,
             _table: on_table,
             _kept: kept,
@@ -252,10 +234,9 @@ impl PlanPage {
     /// What the person wrote here and did not send yet: a cell, a new task's title or a comment.
     #[must_use]
     pub fn unsent_words(&self, cx: &App) -> Option<String> {
-        let draft = self.draft.read(cx).value();
         let words = self.table.read(cx).unsent_text(cx);
         words
-            .or_else(|| Some(draft.to_string()))
+            .or_else(|| Some(self.pop_input.read(cx).value().to_string()))
             .filter(|w| !w.trim().is_empty())
     }
 
@@ -313,13 +294,6 @@ impl PlanPage {
 
     /// Something was read: the page shows it.
     pub(super) fn landed(&mut self, cx: &mut Context<Self>) {
-        // The plan was answered some other way: an empty 要求修改 box has nothing left to ask.
-        if let Draft::SendBack(ask) = &self.drafting
-            && !self.data.reviews.iter().any(|r| r.id == *ask)
-            && self.draft.read(cx).value().trim().is_empty()
-        {
-            self.drafting = Draft::Comment;
-        }
         if let (Some(old), Some(now)) = (&self.handed, self.data.review())
             && *old != now.id
         {
@@ -391,6 +365,7 @@ impl PlanPage {
     /// Says how an action went and reads the page again.
     pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
         if a.call.method == "ask.answer" && r.is_ok() {
+            self.spoke(cx);
             self.handed = a.call.params["id"].as_str().map(ToOwned::to_owned);
             // Until the page reads again: that review can't be answered twice.
             let gone = self.handed.clone();

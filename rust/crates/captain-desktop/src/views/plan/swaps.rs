@@ -121,22 +121,13 @@ impl PlanPage {
         cx.notify();
     }
 
-    /// `words` for the writer with the picks before them: both go in one message, since the answer
-    /// closes the review.
-    pub(super) fn with_swaps(&self, words: &str) -> String {
-        match self.parts().and_then(|p| note(p, &self.swaps)) {
-            Some(n) if words.trim().is_empty() => n,
-            Some(n) => format!("{n}\n\n{}", words.trim()),
-            None => words.to_owned(),
-        }
-    }
-
     /// 交给负责人改 N 处.
     pub(super) fn hand_over(&mut self, cx: &mut Context<Self>) {
         let action: Option<Action> = self
             .data
             .review()
-            .and_then(|ask| send_back(ask, &self.with_swaps("")));
+            .zip(self.parts().and_then(|p| note(p, &self.swaps)))
+            .and_then(|(ask, note)| send_back(ask, &note));
         if let Some(a) = action {
             self.run(a, cx);
         }
