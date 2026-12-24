@@ -431,3 +431,35 @@ fn finished_prs_are_a_quiet_line_under_the_cards(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("pr-to-review-1", cx));
     assert_eq!(app.route(cx), Route::task("t_b"));
 }
+
+/// "这个 needs you 这边我想要能够跳转到具体的任务那边" (Luke, 12/24): the name of the task on a card.
+#[gpui_kit::test]
+fn a_cards_title_opens_that_very_task(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.loose_asks.push(Ask {
+        id: "a_2".into(),
+        task_id: Some("t_b".into()),
+        kind: "question".into(),
+        body: "用哪个端口？".into(),
+        options: vec!["8080".into(), "9090".into()],
+        state: "open".into(),
+        ..Ask::default()
+    });
+    let app = open(cx, d);
+    // The second card is closed. Beside the words of its title a click still opens it.
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, _| {
+        let (head, title) = (w.find("ask-a_2-head").bounds(), w.find("ask-a_2-title"));
+        assert!(title.bounds().size.width < head.size.width / 2.);
+    });
+    app.window(cx, |w, cx| w.click("ask-a_2-title", cx));
+    assert_eq!(app.route(cx), Route::task("t_b"), "the subtask's own page");
+    // The card is there too, open, and nothing was answered on the way.
+    assert!(shows(&app, cx, "ask-a_2-0") && !shows(&app, cx, "ask-a_1"));
+    assert_eq!(answers(&app, cx), 0);
+    // The open card's title leads there as well.
+    app.go(cx, Route::Settings);
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-title", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
+}
