@@ -183,15 +183,21 @@ fn worked_on(d: &Data, n: &Node) -> bool {
     })
 }
 
-/// Whether work under this task goes on: an agent is at it, or the next one starts by itself.
+/// Whether work under this task goes on: an agent is at it, or the next step starts by itself.
 pub(crate) fn goes_on_below(d: &Data, n: &Node) -> bool {
     working_below(d, n)
         || (d.nodes.iter()).any(|x| {
-            x.display_state == "ready"
-                && x.id != n.id
-                && !worked_on(d, x)
-                && d.is_under(&x.id, &n.id)
+            let below = || d.is_under(&x.id, &n.id);
+            (x.id != n.id && x.display_state == "ready" && !worked_on(d, x) && below())
+                || (is_next(d, x) && (x.id == n.id || below()))
         })
+}
+
+/// A part whose subtasks are all done: the scheduler takes it on by itself.
+fn is_next(d: &Data, x: &Node) -> bool {
+    x.display_state == "todo"
+        && x.parent_id.is_some()
+        && done_of(d, x).is_some_and(|(done, of)| done == of)
 }
 
 /// Whether any run under this task works. Children the store has not read yet count as working.

@@ -87,6 +87,8 @@ daemon 把这棵树的记录交给模型读一次，最多提三条；只有出�
 | agent 说做完了：先跑人配置的检查命令，通过后由一个只读 verifier 判断 | `verify` |
 | 通过的子任务合进父任务的分支；冲突退回给 worker 解决 | `git/integration.rs` |
 | 整棵树通过：推分支、开 draft PR；没有 PR 平台就直接落到默认分支 | `git/ship.rs`、`git/land.rs` |
+| 计划定了"每个子任务一个 PR"时：每个子任务从默认分支（或它等的那个子任务的分支）切出，通过后开自己的 PR，父任务的分支只用来看整体，不推 | `git/worktrees/pr_units.rs`、`git/ship/units.rs` |
+| 等某个 PR 合并后才能做的任务，合并后自动开始 | `scheduler/after_merge.rs` |
 | 停掉做完的 agent，清理 | `scheduler/finished.rs`、`cleanup.rs` |
 
 **不变量**：一个已批准、没做完的任务，要么有 agent 在做，要么在排队，要么在等依赖，要么在检查，要么有一张卡。规则写在
@@ -117,7 +119,8 @@ daemon 可能在任何两行之间被杀。跨多步的动作，要么每步可�
 ## 8. 安全边界
 
 - agent 是不可信的：它的身份是 run token，只能动自己的任务或子树；破坏性操作要人在卡片或确认页上点。
-- agent 的 Bash 在 Claude Code 自带的沙箱里跑；Read、Edit 工具不受沙箱管，靠权限规则另外挡（`claude_code/sandbox.rs`）。钥匙串没有挡住（§22.8）。
+- 默认**没有沙箱**：worker、verifier 和人配置的检查命令能读写人的任何文件、用人的登录，只有 Claude 的 auto mode 逐条判断 agent 的命令（检查命令是人自己写的，直接跑；`agents.permissionMode` 改成别的，就回到完整的沙箱）。这是模型的判断，不是一堵墙，人知道并接受（12/24）。`config.json` 的 `agents.workerLimits` 可以收紧：`personal` 只关上人的个人配置和密钥，`sandbox` 是完整的沙箱。三档写在 `runs/agent_setup.rs`。
+- 其他角色、模型对比（trial）和任务做完后的会话仍在 Claude Code 自带的沙箱里。沙箱只管 Bash；Read、Edit 工具靠权限规则另外挡（`claude_code/sandbox.rs`）。钥匙串没有挡住（§22.8）。
 - 外部文本（PR 评论、issue、网页）是数据，不是指令。
 - daemon 用人的 git 和 gh 登录推分支、开 PR。
 

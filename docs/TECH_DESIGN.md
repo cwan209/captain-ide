@@ -2323,7 +2323,12 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
   - `sandbox`：12/23 之前的限制。没有 `permissionMode: "auto"`、或 `agents` 读不出来时也是它。
   - 前两种都保留和"活怎么落地"有关的规则（`LANDING_BASH`、`STAY_ON_TASK_BRANCH`：不合并 PR、不推默认分支、不换分支、不动
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
-    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话沙箱照旧（§22.2），daemon 的 verify 命令只有 `auto` 时不进沙箱。
+    卡片还开着，点了没用）。daemon 的 verify 命令只有 `auto` 时不进沙箱。
+  - trial 变体和它的 verifier 跟着同一个开关（12/24），不许推送、开 PR 的规则（`TRIAL_DENY`）照旧。
+  - leader：`auto` 时网络、Docker、登录信息全开，只留一条，不能写仓库（`Confine::ReadOnly`；拦住 Bash 里的 `>` 只能靠沙箱），也不能
+    申请离开沙箱，所以不出卡片，提示词让它把改动交给任务。其他两档时沙箱照旧。Captain 的沙箱不变：它的 Bash
+    本来只能跑 `capi` 和几条查看命令（`--plain-bash`），放开也用不上。follow-up 会话一直用原来的沙箱（§22.2）：它不经
+    auto mode，没有人判断它的命令。
   - verifier 跟着这个开关走：`auto` 时没有沙箱，`personal` 时用同一个沙箱，只有仓库自己的命令能到外面重跑，`sandbox` 时照旧。它仍然
     没有 Edit/Write，危险命令全部照拒，它的请求从不变成卡片，直接拒绝；动了工作目录，结论作废。
 - 每个 run 有自己的临时目录（12/23，所有角色）：`/tmp/capi-<uid 的 36 进制>/<8 位>`，用 `CLAUDE_CODE_TMPDIR` 交给 Claude。Claude 默认的

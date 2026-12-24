@@ -224,6 +224,19 @@ pub fn with_looser_verifier(policy: RunPolicy, confine: Confine) -> RunPolicy {
     p
 }
 
+/// A leader that may look anywhere and write nothing of the repository. A yes could not
+/// change that, so it cannot ask to leave the sandbox either.
+#[must_use]
+pub fn with_open_reads(policy: RunPolicy, confine: Confine) -> RunPolicy {
+    let mut p = policy;
+    if let Some(allow) = p.allow_rules.as_mut() {
+        allow.retain(|r| r != "Bash");
+    }
+    p.sandbox_escape = Some(false);
+    p.confine = Some(confine);
+    p
+}
+
 /// A session that answers about a finished task (`service/follow_up.rs`): the leader's lock for
 /// either role. Applied after `agent_setup`, so `agents.permissionMode: auto` does not reopen
 /// it: what no rule allows is refused, not judged. The person's MCP tools are lookups only.
@@ -346,6 +359,26 @@ mod tests {
         assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(p.deny_rules, before.deny_rules);
         assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+    }
+
+    #[test]
+    fn a_leader_that_looks_anywhere_still_changes_nothing() {
+        let before = with_role_rules(RunRole::Leader, None);
+        let p = with_open_reads(before.clone(), Confine::ReadOnly);
+        assert_eq!(p.deny_rules, before.deny_rules);
+        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+        assert_eq!(
+            (p.sandbox_escape, p.read_only_cwd),
+            (Some(false), Some(true))
+        );
+    }
+
+    #[test]
+    fn a_trial_without_a_sandbox_still_pushes_nothing() {
+        let p = with_trial_rules(with_role_rules(RunRole::Worker, None));
+        let deny = without_worker_limits(p, Confine::Nothing).deny_rules;
+        let deny = deny.unwrap_or_default();
+        assert!(TRIAL_DENY.iter().all(|r| deny.iter().any(|d| d == r)));
     }
 
     #[test]

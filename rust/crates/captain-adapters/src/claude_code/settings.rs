@@ -142,7 +142,7 @@ pub fn build_settings(
     let watched = sandbox.is_some_and(|s| match s.confine {
         None => true,
         Some(Confine::Personal) => !locked,
-        Some(Confine::Nothing) => false,
+        Some(Confine::ReadOnly | Confine::Nothing) => false,
     });
     if watched {
         let locked = if locked { " --sandbox-locked" } else { "" };

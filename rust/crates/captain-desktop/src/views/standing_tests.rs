@@ -87,7 +87,11 @@ fn a_task_nobody_is_at_says_so_and_what_is_left() {
     assert_eq!(idle(&d, "t_3").as_deref(), Some("没人在做"));
     set(&mut d, "t_2", "done");
     set(&mut d, "t_3", "done");
+    set(&mut d, "t_1", "running");
     assert_eq!(idle(&d, "t_1").as_deref(), Some("没人在做"));
+    // Taken up again after it was finished: "进行中 · 2/2" for good (12/24).
+    set(&mut d, "t_1", "todo");
+    says(&d, "t_1", "等你说还缺什么", "Say what is missing");
     assert_eq!(tone(Status::Idle), Tone::Muted);
 }
 

@@ -7,6 +7,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use captain_desktop::app::routes::Route;
+use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -28,6 +29,9 @@ fn open(cx: &mut TestAppContext, items: Vec<Value>) -> (support::TestApp, Book) 
         app.store.update(cx, |s, _| {
             s.answer_with(move |method, p| {
                 let mut all = there.lock().unwrap();
+                if p.get("id").is_some() && !all.iter().any(|l| l["id"] == p["id"]) {
+                    return Err(CaptainError::new(ErrorCode::NotFound, "no lesson matches"));
+                }
                 match method {
                     "lesson.keep" => {
                         let l = all.iter_mut().find(|l| l["id"] == p["id"]).unwrap();
@@ -129,4 +133,42 @@ fn the_sidebar_counts_what_waits(cx: &mut TestAppContext) {
     assert_eq!(label(&app, cx), "资料 1");
     click(&app, "lesson-drop", cx);
     assert_eq!(label(&app, cx), "资料");
+}
+
+#[gpui_kit::test]
+fn a_look_at_another_one_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let items = vec![
+        lesson("l_1", "价格带 A$", "proposed"),
+        lesson("l_2", "只用英文提交", "proposed"),
+    ];
+    let (app, book) = open(cx, items);
+    click(&app, "lesson-edit", cx);
+    app.window(cx, |w, cx| w.input("只有员工页。", cx));
+    let row = |n: usize, cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.click(("lesson-row", n), cx));
+        cx.run_until_parked();
+    };
+    row(1, cx);
+    assert_eq!(title(&app, cx), "只用英文提交");
+    row(0, cx);
+    click(&app, "lesson-save", cx);
+    let now = book.lock().unwrap()[0].clone();
+    assert!(now["body"].as_str().unwrap().contains("只有员工页。"));
+    assert_eq!(book.lock().unwrap()[1]["state"], "proposed");
+}
+
+#[gpui_kit::test]
+fn one_dropped_in_a_terminal_leaves_the_list_when_pressed(cx: &mut TestAppContext) {
+    let items = vec![
+        lesson("l_1", "价格带 A$", "proposed"),
+        lesson("l_2", "只用英文提交", "proposed"),
+    ];
+    let (app, book) = open(cx, items);
+    book.lock().unwrap().remove(0);
+    click(&app, "lesson-keep", cx);
+    app.window(cx, |w, _| {
+        assert!(w.find("lesson-error").label().is_some());
+        assert!(w.try_find(("lesson-row", 1_usize)).is_none());
+        assert_eq!(w.find("sidebar-library").label(), Some("资料 1"));
+    });
 }
