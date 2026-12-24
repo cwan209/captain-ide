@@ -672,6 +672,8 @@ pub use remote::Remote;
 pub use restack::{Restacked, Theirs};
 mod saved;
 mod scan;
+mod squashed;
+pub use squashed::Landed;
 mod state;
 mod still_ships;
 mod stray;
