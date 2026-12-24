@@ -47,6 +47,8 @@ pub(super) enum Row {
     Notes,
     /// PLAN.md as it is in the file.
     Source,
+    /// The heading of the tasks and the picture of what waits for what.
+    TasksHead,
     Tasks,
     /// Comments with no words on the page to sit under.
     Talk,
@@ -300,20 +302,32 @@ impl Document {
         });
     }
 
-    /// Scrolls to the task table, unless some of it shows.
+    /// Scrolls to the tasks, unless some of them show.
     pub(super) fn reveal_tasks(&self) {
-        let Some(row) = self.rows.iter().position(|r| *r == Row::Tasks) else {
-            return;
-        };
         let window = self.list.viewport_bounds();
-        let seen = self
-            .list
-            .bounds_for_item(row)
-            .is_some_and(|b| b.top() < window.bottom() && b.bottom() > window.top());
-        if !seen {
+        let seen = |what: &Row| {
+            self.rows
+                .iter()
+                .position(|r| r == what)
+                .and_then(|row| self.list.bounds_for_item(row))
+                .is_some_and(|b| b.top() < window.bottom() && b.bottom() > window.top())
+        };
+        if !seen(&Row::TasksHead) && !seen(&Row::Tasks) {
+            self.go_to(&Row::TasksHead, px(0.));
+        }
+    }
+
+    /// Scrolls to near `down` from the top of the task table.
+    pub(super) fn go_to_task(&self, down: Pixels) {
+        // Some of what stands above stays in view, to show that the page moved.
+        self.go_to(&Row::Tasks, (down - px(48.)).max(px(0.)));
+    }
+
+    pub(super) fn go_to(&self, what: &Row, offset_in_item: Pixels) {
+        if let Some(item_ix) = self.rows.iter().position(|r| r == what) {
             self.list.scroll_to(ListOffset {
-                item_ix: row,
-                offset_in_item: px(0.),
+                item_ix,
+                offset_in_item,
             });
         }
     }

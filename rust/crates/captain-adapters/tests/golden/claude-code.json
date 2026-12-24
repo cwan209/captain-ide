@@ -332,6 +332,7 @@
         "实现登录页面，包括表单校验和错误提示。"
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -396,6 +397,7 @@
         "40"
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -450,6 +452,7 @@
         "3"
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -496,6 +499,7 @@
         "project,local"
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -545,6 +549,7 @@
         "Lead the subtree."
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -599,6 +604,7 @@
         "project,local"
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -651,6 +657,7 @@
         "Write a report."
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",
@@ -700,6 +707,7 @@
         "Lead."
       ],
       "env": {
+        "CLAUDE_CODE_DISABLE_CRON": "1",
         "HOME": "/Users/l",
         "USER": "l",
         "PATH": "/Users/l/.captain/bin/capi dir:/usr/bin:/bin",

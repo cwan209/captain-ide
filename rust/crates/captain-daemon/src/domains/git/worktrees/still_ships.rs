@@ -47,11 +47,15 @@ impl Worktrees {
         };
         // Its own PR delivers it, not the parent's branch; one stacked on it has its commits too.
         if self.is_pr_unit(&task)? {
-            let found = self.ships_above(&task, parent).await;
+            let found = self.ships_above(&task).await;
             return Ok(found.unwrap_or_else(|e| {
                 tracing::warn!(task = task_id, error = %e, "cannot tell whether its changes ship anyway");
                 None
             }));
+        }
+        // The branch above a part is never pushed: the PRs of its subtasks deliver it.
+        if self.store().query(|c| c.is_pr_part(&task))? {
+            return Ok(None);
         }
         let into = self
             .record_of(parent)?
@@ -117,11 +121,7 @@ impl Worktrees {
 
     /// A subtask with its own PR goes away: the PRs stacked on it still have its commits, and
     /// would bring them to the default branch.
-    async fn ships_above(
-        &self,
-        unit: &Task,
-        parent: &str,
-    ) -> Result<Option<StillShips>, CaptainError> {
+    async fn ships_above(&self, unit: &Task) -> Result<Option<StillShips>, CaptainError> {
         let Some(rec) = self.record_of(&unit.id)? else {
             return Ok(None);
         };
@@ -139,11 +139,11 @@ impl Worktrees {
         }
         let own = self.g(repo, &refs(&own)).await?;
         let mut above = Vec::new();
-        for w in self.store().query(captain_core::Core::worktrees_all)? {
-            let t = self.task(&w.task_id)?;
-            if t.id != unit.id
-                && t.parent_id.as_deref() == Some(parent)
-                && t.archived_at.is_none()
+        for t in self.other_units(unit)? {
+            let Some(w) = self.record_of(&t.id)? else {
+                continue;
+            };
+            if t.archived_at.is_none()
                 && t.intent != TaskIntent::Cancelled
                 && w.removed_at.is_none()
                 && Path::new(&w.path).is_dir()

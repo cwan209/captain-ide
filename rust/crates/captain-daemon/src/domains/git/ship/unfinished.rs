@@ -107,12 +107,10 @@ impl ShipTrees {
         if auto_pr(&self.rt.config) == PullRequestMode::Off {
             return Vec::new();
         }
-        let tree = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                depth: Some(1),
-                ..TaskTreeParams::default()
-            })
-        });
+        // Of those below the top, `undelivered` takes only what has a PR of its own.
+        let tree = self
+            .store
+            .query(|c| c.task_tree(&TaskTreeParams::default()));
         match tree {
             Ok(t) => t
                 .nodes

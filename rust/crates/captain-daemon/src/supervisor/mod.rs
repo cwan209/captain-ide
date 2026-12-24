@@ -57,7 +57,7 @@ pub trait SupervisorHooks: Send + Sync {
     fn screen_changed(&self, run_id: &str);
     /// The process is gone and cleaned up; the state recorded now is final.
     fn exited(&self, run_id: &str, info: ExitInfo);
-    /// The person submitted a line in a taken-over terminal (#343, #344).
+    /// The person submitted a line in a terminal (#343, #344); empty for an Enter without text.
     fn typed(&self, _run_id: &str, _line: String) {}
     /// The agent reported its own status over OSC 7501.
     fn program_status(&self, _run_id: &str, _status: ProgramStatus) {}

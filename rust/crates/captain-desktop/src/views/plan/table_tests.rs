@@ -13,7 +13,9 @@ use super::page_tests::{calls, open, plan};
 use crate::store::Store;
 
 /// 后端 (two done-when lines) then 前端 (one), both under the root.
-fn open_table(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
+pub(super) fn open_table(
+    cx: &mut TestAppContext,
+) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
     let (handle, page, store) = open(cx);
     let mut d = plan();
     d.nodes[1].acceptance = "- 返回 200\n- 有测试".into();
@@ -566,4 +568,35 @@ fn a_row_says_what_it_does_and_keeps_the_rest_behind_its_arrow(cx: &mut TestAppC
     act(cx, h, |w, cx| w.click("table-says-t_0002", cx));
     // Opened, the whole brief stands there instead of its first words.
     assert_eq!(shown(cx), [false, true, true]);
+}
+
+/// Luke 12/24: how the tasks depend on each other.
+#[gpui_kit::test]
+fn a_click_in_the_picture_goes_to_the_tasks_row(cx: &mut TestAppContext) {
+    let (h, page, _) = open_table(cx);
+    // Nothing waits, so there is nothing to draw.
+    act(cx, h, |w, _| {
+        assert!(w.try_find("plan-map-t_0003").is_none());
+    });
+    elsewhere(cx, &page, |d| {
+        for i in 4..30 {
+            d.nodes
+                .push(node(&format!("t_{i:04}"), Some("t_0001"), "更多"));
+        }
+        d.deps.push(super::data::Dep {
+            blocker_id: "t_0002".into(),
+            blocked_id: "t_0020".into(),
+        });
+    });
+    act(cx, h, |w, cx| w.click("plan-map-t_0020", cx));
+    // The page does this on the frame after; the test window has no frames of its own.
+    act(cx, h, |_, _| ());
+    assert!(cx.update(|cx| page.update(cx, |p, cx| p.go_to_task("t_0020", cx))));
+    let shaded = cx.update(|cx| page.read(cx).table.read(cx).menu_row.clone());
+    assert_eq!(shaded.as_deref(), Some("t_0020"));
+    act(cx, h, |w, _| {
+        let bar = w.find("plan-doc").bounds();
+        let row = w.find("table-row-t_0020").bounds();
+        assert!(row.top() >= bar.top() && row.bottom() <= bar.bottom());
+    });
 }

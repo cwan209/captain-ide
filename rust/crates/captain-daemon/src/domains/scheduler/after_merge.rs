@@ -60,6 +60,17 @@ pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
     Ok(out)
 }
 
+fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
+    let mut at = Some(task.to_owned());
+    while let Some(id) = at {
+        if id == top {
+            return Ok(true);
+        }
+        at = c.task_row(&id)?.parent_id;
+    }
+    Ok(false)
+}
+
 fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let first = c.task_row(&dep.blocker_id)?;
     match first.intent {
@@ -71,6 +82,18 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let prs = prs_of(c, &first.id)?;
     if prs.is_empty() {
         let tree = c.worktree_for_task(&first.id)?;
+        // A subtask is merged into the task above it, whose PR is still to come. One in the same
+        // tree does not wait for that: the PR waits for it.
+        if tree.is_some()
+            && let Some(above) = &first.parent_id
+            && !is_under(c, &dep.blocked_id, above)?
+        {
+            let dep = TaskDep {
+                blocker_id: above.clone(),
+                ..dep.clone()
+            };
+            return stand(c, &dep, now_ms);
+        }
         // Without a repository there is nothing to merge, and Captain may have merged it itself.
         if tree.is_none_or(|w| w.merged_sha.is_some()) {
             return Ok(Stand::Merged);
@@ -122,7 +145,7 @@ fn never(c: &Core, dep: &TaskDep, why: &str) -> Result<String, CaptainError> {
 
 impl Scheduler {
     /// Lets the tasks go whose PR is merged, and says once which will wait in vain.
-    pub(super) fn settle_merges(&self) -> Result<(), CaptainError> {
+    pub(super) async fn settle_merges(&self) -> Result<(), CaptainError> {
         let now = self.rt.clock.now_ms();
         let looked = self.store.query(|c| {
             let mut out = Vec::new();
@@ -143,6 +166,13 @@ impl Scheduler {
         for (dep, note) in looked {
             let Some(text) = note else {
                 tracing::info!(task = dep.blocked_id, after = dep.blocker_id, "merged");
+                // A tree whose leader planned it meanwhile has its branch already, without the
+                // merged work; its subtasks are cut from that (exploratory TQ76, 12/24).
+                if let Some(w) = &self.worktrees
+                    && let Err(err) = w.start_from_newest(&dep.blocked_id).await
+                {
+                    tracing::warn!(task = dep.blocked_id, error = %err, "it starts without what was merged");
+                }
                 self.store
                     .command_as("system", |c, ctx| c.task_dep_merged(ctx, &dep))?;
                 continue;

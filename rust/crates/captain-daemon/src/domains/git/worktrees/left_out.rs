@@ -130,6 +130,37 @@ impl Worktrees {
         Ok(out.into_iter().map(|(_, l)| l).collect())
     }
 
+    /// Merges what [`Self::left_out`] finds: every finished task under `task_id` into the one above
+    /// it, the deepest first. What does not merge is told as after any other merge.
+    pub async fn bring_in(&self, task_id: &str) -> Result<(), CaptainError> {
+        if self.left_out(task_id).await?.is_empty() {
+            return Ok(());
+        }
+        let top = self.task(task_id)?.id;
+        let mut into: Vec<(usize, String)> = Vec::new();
+        for w in self.store().query(|c| c.worktrees_in_subtree(&top))? {
+            if w.task_id == top || !self.finished_up_to(&w.task_id, &top)? {
+                continue;
+            }
+            let mut above = Vec::new();
+            let mut at = self.task(&w.task_id)?;
+            while at.id != top
+                && let Some(p) = at.parent_id
+            {
+                at = self.task(&p)?;
+                above.push(p);
+            }
+            let depth = above.len();
+            into.extend(above.into_iter().enumerate().map(|(i, p)| (depth - i, p)));
+        }
+        into.sort_by(|a, b| b.cmp(a));
+        into.dedup();
+        for (_, parent) in into {
+            self.integrate(&parent).await?;
+        }
+        Ok(())
+    }
+
     /// `w`'s branch is not there: what it had last, unless that is in `into`.
     async fn gone(
         &self,

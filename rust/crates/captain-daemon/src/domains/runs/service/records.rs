@@ -51,7 +51,7 @@ impl Runs {
     // ---- core access -------------------------------------------------------------------------
 
     pub fn get(&self, r: &str) -> Result<Run, CaptainError> {
-        Ok(self.store.query(|c| c.run_get(r))?.run)
+        Ok(self.with_activity(self.store.query(|c| c.run_get(r))?.run))
     }
 
     pub fn record(&self, r: &str) -> Result<RunRecord, CaptainError> {
@@ -59,7 +59,11 @@ impl Runs {
     }
 
     pub fn list(&self, p: &RunListParams) -> Result<RunPage, CaptainError> {
-        self.store.query(|c| c.run_list(p))
+        let mut page = self.store.query(|c| c.run_list(p))?;
+        page.items = (page.items.into_iter())
+            .map(|r| self.with_activity(r))
+            .collect();
+        Ok(page)
     }
 
     pub(super) fn changed(&self, rec: &RunRecord) {
@@ -244,13 +248,15 @@ impl Runs {
         });
     }
 
-    fn file_ask(&self, p: &CreateAskParams) {
-        if let Err(e) = self
-            .store
+    /// The new card's id.
+    pub(super) fn file_ask(&self, p: &CreateAskParams) -> Option<String> {
+        self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, p))
-        {
-            tracing::error!(run_id = p.run_id.as_deref(), error = %e, "could not file an ask");
-        }
+            .inspect_err(|e| {
+                tracing::error!(run_id = p.run_id.as_deref(), error = %e, "could not file an ask");
+            })
+            .ok()
+            .map(|a| a.ask.id)
     }
 
     pub(super) fn get_ask(&self, id: &str) -> Option<Ask> {
