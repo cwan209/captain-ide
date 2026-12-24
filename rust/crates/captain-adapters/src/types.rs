@@ -653,7 +653,7 @@ pub trait Adapter: Send + Sync {
     fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
         Vec::new()
     }
-    /// Whether `signal` asks to run, outside the sandbox, only what belongs to the repository at
+    /// Whether `signal` asks to run only what belongs to the repository at
     /// `folder` (its make targets, scripts, tests and builds) or to read what holds no secrets.
     fn runs_own_code(
         &self,
@@ -664,7 +664,7 @@ pub trait Adapter: Send + Sync {
     ) -> bool {
         false
     }
-    /// What makes two requests to leave the sandbox the same call: the directory and the command
+    /// What makes two requests to run a command the same call: the directory and the command
     /// without the lookups and log files around it, or the repository when all they do is commit
     /// there. `None` when `signal` is no such request.
     fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {

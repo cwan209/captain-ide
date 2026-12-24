@@ -420,9 +420,9 @@ impl Runs {
             spec.policy = without_worker_limits(spec.policy, confine);
         } else if req.role == RunRole::Verifier
             && req.trial.is_none()
-            && agent_config.loosens_verifier(&spec.policy)
+            && let Some(confine) = agent_config.worker_confine(&spec.policy)
         {
-            spec.policy = with_looser_verifier(spec.policy);
+            spec.policy = with_looser_verifier(spec.policy, confine);
         }
         if spec.policy.confine.is_some() {
             lock(&self.st).own_code_free.insert(id.clone());

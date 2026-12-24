@@ -2301,21 +2301,23 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
   `capi hook PreToolUse --writes-only <drafts>` 限在 drafts 目录。没批准的 connector 工具仍由代理拒。`"acceptEdits"`
   恢复旧的分法（worker 问人，这几个角色 dontAsk）。`/auto-mode-setup` 在 agent 里关掉（它的对话框没人答，还会写
   `~/.claude`）。
-- `agents.workerLimits`（12/23，Luke："Remove the restrictions on workers , rely on auto mode for checking"，之后在卡片上选了
-  "只保护个人配置和密钥"；`"personal"` 默认 | `"auto"` | `"sandbox"`）：worker 的命令由 Claude 的 auto mode 判断。
+- `agents.workerLimits`（`"auto"` 默认 | `"personal"` | `"sandbox"`）：worker、verifier 的命令由 Claude 的 auto mode 判断。12/23 到
+  12/24 的默认是 `personal`（Luke 在卡片上选了"只保护个人配置和密钥"）；真实仓库的测试要用 Docker 和云登录，它拦下的几乎都是正常命令，
+  Luke 12/24 定："我想把sandbox取消了""就靠cc的auto mode自己判断吧"。
   - `personal`：沙箱反过来用，文件和网络全开，只关一张短名单：不能写 shell 配置、`~/.ssh`、`~/.gitconfig`、`~/.claude`、
     LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件（整个 `~/.captain`，只留自己的工作目录和 socket；其他任务的 worktree 按名字的模式挡，启动后新建的也算），碰不到用户的其他终端（`/dev/ttys*`，那里可能正在输密码），不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
     Edit/Write 由 `--keep-out` hook 对同一张名单问人（沙箱管不住它们；不用 deny 规则，因为 Claude 会把它也用在 `>>` 上，点了允许
     也过不去）。真要碰时出一张卡片：Bash 用 `dangerouslyDisableSandbox` 重跑，Edit/Write 自己就会问。私钥和云登录信息另有 Read deny
     规则。`kill`、`ps`、`pgrep`、`lsof` 不进沙箱（沙箱看不到别的进程，worker 停不掉自己起的服务），由 auto mode 判断。
     起因：测试里 auto mode 让 worker 直接改了真实的 `~/.zshrc`。`enableWeakerNetworkIsolation` 要开，否则 `go`、`gh` 校验不了证书。
-  - `auto`：没有沙箱，只剩 auto mode。
+  - `auto`：没有沙箱，只剩 auto mode。它是模型的判断，不是墙：agent 能读到用户的密钥和云登录，测试里 worker 改过真实的 `~/.zshrc`，
+    提示词要求别碰这些，但没有东西强制。用户配置的 verify 命令这时也不进沙箱（`worker_jail`），否则同一条命令 worker 能过、检查过不了。
   - `sandbox`：12/23 之前的限制。没有 `permissionMode: "auto"`、或 `agents` 读不出来时也是它。
   - 前两种都保留和"活怎么落地"有关的规则（`LANDING_BASH`、`STAY_ON_TASK_BRANCH`：不合并 PR、不推默认分支、不换分支、不动
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
-    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话和 daemon 的 verify 命令沙箱照旧（§22.2）。
-  - verifier 跟着这个开关走：`personal` 和 `auto` 时都用 `personal` 的沙箱（能写构建缓存、能下载依赖），`sandbox` 时照旧。它仍然
-    没有 Edit/Write，危险命令全部照拒，也不能申请离开沙箱；动了工作目录，结论作废。
+    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话沙箱照旧（§22.2），daemon 的 verify 命令只有 `auto` 时不进沙箱。
+  - verifier 跟着这个开关走：`auto` 时没有沙箱，`personal` 时用同一个沙箱，只有仓库自己的命令能到外面重跑，`sandbox` 时照旧。它仍然
+    没有 Edit/Write，危险命令全部照拒，它的请求从不变成卡片，直接拒绝；动了工作目录，结论作废。
 - 每个 run 有自己的临时目录（12/23，所有角色）：`/tmp/capi-<uid 的 36 进制>/<8 位>`，用 `CLAUDE_CODE_TMPDIR` 交给 Claude。Claude 默认的
   `/tmp/claude-<uid>` 是这个用户所有会话共用的，一个 worker 在那里改掉过别的会话的文件。路径必须短：
   `<目录>/claude-<uid>` 超过 44 个字符，Claude 会不声不响退回共用目录（2.1.357 实测）。目录名记在 `runs/<id>/tmp-dir`：恢复会话沿用
@@ -3144,7 +3146,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 
 实测结果见 `docs/spikes/M2-sandbox.md`（2026-12-15，Claude Code 2.1.347）。
 
-- 12/23 起普通 worker 和 verifier 默认只有一个很松的沙箱，见 §15 的 `agents.workerLimits`；下面说的是其他角色，和 `"sandbox"` 时的它们。
+- 12/24 起普通 worker 和 verifier 默认没有沙箱，见 §15 的 `agents.workerLimits`；下面说的是其他角色，和 `"sandbox"` 时的它们。
 - 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开。"沙箱外重试"保留
   （`allowUnsandboxedCommands: true`），但重试是一次权限请求，经 PermissionRequest hook 进 Needs you，由 Luke 决定；
   原先关掉它会让越界命令直接 EPERM、悄悄失败（Luke 12/16：越界的要问，不能静默拒）。

@@ -59,6 +59,7 @@ use crate::domains::git::Worktrees;
 use crate::domains::git::ship::late::CheckAgain;
 use crate::domains::git::ship::recheck::MergedIn;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
+use crate::domains::runs::agent_setup::AgentConfig;
 use crate::domains::tasks::input::check_models;
 use crate::events::Committed;
 use crate::run_control::RunChanged;
@@ -747,15 +748,15 @@ impl Domain for Verify {
     }
 }
 
-/// The worker's sandbox for verify commands (§22.5), also used by trials, unless
-/// `CAPTAIN_SANDBOX=0` turned every sandbox off for debugging.
+/// The sandbox for verify commands (§22.5), also used by trials. None when `agents.workerLimits`
+/// gives the worker none, or when `CAPTAIN_SANDBOX=0` turned every sandbox off for debugging.
 pub(crate) async fn worker_jail(
     cfg: &crate::config::DaemonConfig,
     worktrees: &Worktrees,
     cwd: &Path,
 ) -> Jail {
     let host = cfg.vars();
-    if cfg.var("CAPTAIN_SANDBOX") == Some("0") {
+    if cfg.var("CAPTAIN_SANDBOX") == Some("0") || AgentConfig::load(&cfg.home).frees_checks() {
         return Jail::new(host, None);
     }
     let paths = JailPaths {

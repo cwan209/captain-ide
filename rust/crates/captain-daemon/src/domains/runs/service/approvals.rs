@@ -18,9 +18,10 @@ use super::{
     ANSWER_IN_TERMINAL, NeedsUser, RunNeedsUser, Runs, decidable_in_captain, lock, validation,
 };
 
-const NOT_FOR_A_VERIFIER: &str = "Refused: outside the sandbox a reviewer runs only the repository's \
-own commands (`make test`, `go test ./...`, `npm test`), with nothing chained on but looking at \
-their output. Run anything else inside the sandbox. If a criterion cannot be checked that way, say so \
+const NOT_FOR_A_VERIFIER: &str = "Refused: nobody is asked for a reviewer. What it may run \
+without a yes are the repository's own commands (`make test`, `go test ./...`, `npm test`), with \
+nothing chained on but looking at their output. If this one asked to leave the sandbox, run it \
+inside. If a criterion cannot be checked that way, say so \
 in your verdict; do not count it against the work.";
 
 impl Runs {
@@ -158,7 +159,7 @@ impl Runs {
             "it ends only what this run started"
         } else if run.role == RunRole::Verifier && adapter.exact_call(event, payload).is_some() {
             // It has nobody to ask: a card would hold up the check until the person saw it.
-            tracing::info!(run = run_id, "a verifier was refused to leave the sandbox");
+            tracing::info!(run = run_id, "a verifier's request was refused");
             return adapter.approval_reply(&ApprovalDecision {
                 allow: false,
                 message: Some(NOT_FOR_A_VERIFIER.into()),

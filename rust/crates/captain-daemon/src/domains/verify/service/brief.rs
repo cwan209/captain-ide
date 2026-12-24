@@ -13,17 +13,17 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 
 /// A verifier started Chrome in its sandbox, got an error and called the criterion unmet; the next
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
-const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, and a Chrome you start fails in your sandbox, so do not try. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
+const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, so do not start a Chrome. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
 
 /// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
 /// the criterion came back as a third card (real Claude, 12/24, round 8).
-const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you, except where your instructions let you run the repository's own commands outside: where your sandbox stops any other such command, do not ask for it again. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you: run again only what is one of the repository's own checks, as your instructions say, and nothing that changes or deletes something. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
 
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
 fn pull_request(prs: &[String], opens_later: bool) -> String {
-    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Quoll has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
+    const NO_GH: &str = "`gh` may not work for you (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Quoll has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
     if !prs.is_empty() {
         return format!(
             "- Quoll opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
@@ -173,7 +173,7 @@ impl Verify {
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
             "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it under Details as a note if it matters.",
-            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Quoll compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
+            "You may run the code to check it; do not change, create or commit any file in this directory: Quoll compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check that cannot run here (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
