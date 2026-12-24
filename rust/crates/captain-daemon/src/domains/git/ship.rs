@@ -17,7 +17,7 @@ use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
-use super::land::{has_no_origin, which_remote};
+use super::land::{NOTHING_NOTE, has_no_origin, which_remote};
 use super::worktrees::{Locks, Remote, Worktrees};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
@@ -258,7 +258,7 @@ impl ShipTrees {
             }
             self.note(
                 &task.id,
-                format!("Nothing to open a PR for: {branch} has no commits beyond {base}."),
+                format!("{NOTHING_NOTE}{branch} has no commits beyond {base}."),
             )?;
             return Ok(None);
         }

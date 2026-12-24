@@ -7,12 +7,13 @@ use std::collections::HashSet;
 
 use captain_core::domains::tasks::{HistoryParams, LogParams};
 use captain_core::domains::wiki::ArtifactListParams;
-use captain_core::{Core, TaskDep, TaskIntent};
+use captain_core::{Core, Task, TaskDep, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Scheduler;
 use crate::clock::ms_from_iso;
+use crate::domains::git::land::needs_no_pr;
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
 
@@ -28,21 +29,26 @@ enum Stand {
     Never(&'static str),
 }
 
+/// The PRs of `task` and of those under it.
+fn prs_under(c: &Core, task: &str) -> Result<Vec<String>, CaptainError> {
+    let prs = c.artifact_list(&ArtifactListParams {
+        root_id: Some(task.to_owned()),
+        kind: Some("pr".into()),
+        ..ArtifactListParams::default()
+    })?;
+    Ok(prs
+        .iter()
+        .flat_map(|a| prs_in(&a.ref_))
+        .map(|(key, _)| key)
+        .collect())
+}
+
 /// The PRs that bring the work of `task`: its own and those under it, else those of the nearest task
 /// above it that has any.
 fn prs_of(c: &Core, task: &str) -> Result<Vec<String>, CaptainError> {
     let mut at = Some(task.to_owned());
     while let Some(id) = at {
-        let prs = c.artifact_list(&ArtifactListParams {
-            root_id: Some(id.clone()),
-            kind: Some("pr".into()),
-            ..ArtifactListParams::default()
-        })?;
-        let keys: Vec<String> = prs
-            .iter()
-            .flat_map(|a| prs_in(&a.ref_))
-            .map(|(key, _)| key)
-            .collect();
+        let keys = prs_under(c, &id)?;
         if !keys.is_empty() {
             return Ok(keys);
         }
@@ -71,6 +77,45 @@ fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
     Ok(false)
 }
 
+/// `task` landed without a PR or had nothing for one. Where there is nowhere to open PRs, the whole
+/// tree lands at once.
+fn went_without_pr(c: &Core, task: &str) -> Result<bool, CaptainError> {
+    let mut at = Some(task.to_owned());
+    while let Some(id) = at {
+        let past = c.task_past(&id)?;
+        if (past.iter()).any(|i| i.kind == "task.logged" && needs_no_pr(&i.text)) {
+            return Ok(true);
+        }
+        at = c.task_row(&id)?.parent_id;
+    }
+    Ok(false)
+}
+
+/// The tasks at or under `task` that go out as a PR each and still have none, though there is
+/// something to merge. `None` when it has no such tasks at all.
+fn without_pr(c: &Core, task: &str) -> Result<Option<Vec<Task>>, CaptainError> {
+    let (mut any, mut out) = (false, Vec::new());
+    for unit in c.pr_units_of(task)? {
+        // One that `task` is inside of goes out later, with more than this in it.
+        if !is_under(c, &unit.id, task)? {
+            continue;
+        }
+        any = true;
+        if unit.intent != TaskIntent::Cancelled
+            && c.worktree_for_task(&unit.id)?.is_some()
+            && prs_under(c, &unit.id)?.is_empty()
+            && !went_without_pr(c, &unit.id)?
+        {
+            out.push(unit);
+        }
+    }
+    Ok(any.then_some(out))
+}
+
+fn is_old(t: &Task, now_ms: i64) -> bool {
+    ms_from_iso(&t.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS)
+}
+
 fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let first = c.task_row(&dep.blocker_id)?;
     match first.intent {
@@ -79,19 +124,31 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
         _ if first.archived_at.is_some() => return Ok(Stand::Never("it was archived unfinished")),
         _ => return Ok(Stand::Waits),
     }
-    let prs = prs_of(c, &first.id)?;
+    let prs = match without_pr(c, &first.id)? {
+        // The PRs that are there may all be merged while one could not be opened yet.
+        Some(units) if !units.is_empty() => {
+            return Ok(if !units.iter().all(|t| is_old(t, now_ms)) {
+                Stand::Waits
+            } else if units.iter().any(|t| t.id == first.id) {
+                Stand::Never("it is done and has no PR")
+            } else {
+                Stand::Never("a subtask of it has no PR")
+            });
+        }
+        Some(_) => {
+            let prs = prs_under(c, &first.id)?;
+            if prs.is_empty() {
+                return Ok(Stand::Merged);
+            }
+            prs
+        }
+        None => prs_of(c, &first.id)?,
+    };
     if prs.is_empty() {
         let tree = c.worktree_for_task(&first.id)?;
-        // It has a PR of its own then, a moment after it is done; its branch goes into the tree's
-        // before that, which is no merge of the PR.
-        let own_pr = match &first.parent_id {
-            Some(above) => c.task_row(above)?.pr_per_subtask == Some(true),
-            None => false,
-        };
         // A subtask is merged into the task above it, whose PR is still to come. One in the same
         // tree does not wait for that: the PR waits for it.
         if tree.is_some()
-            && !own_pr
             && let Some(above) = &first.parent_id
             && !is_under(c, &dep.blocked_id, above)?
         {
@@ -102,11 +159,10 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
             return stand(c, &dep, now_ms);
         }
         // Without a repository there is nothing to merge, and Captain may have merged it itself.
-        if tree.is_none_or(|w| w.merged_sha.is_some() && !own_pr) {
+        if tree.is_none_or(|w| w.merged_sha.is_some()) {
             return Ok(Stand::Merged);
         }
-        let old = ms_from_iso(&first.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS);
-        return Ok(if old {
+        return Ok(if is_old(&first, now_ms) {
             Stand::Never("it is done and has no PR")
         } else {
             Stand::Waits

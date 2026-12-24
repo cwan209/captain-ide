@@ -10,7 +10,7 @@ use captain_core::{Task, TaskIntent, TaskTreeParams};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::ShipTrees;
-use crate::domains::git::land::{git_in, has_no_origin};
+use crate::domains::git::land::{NOTHING_NOTE, git_in, has_no_origin};
 use crate::domains::git::worktrees::{NO_DEFAULT, OnBranch, describe_left_out};
 use crate::domains::workspace_config::PullRequestMode;
 
@@ -150,7 +150,7 @@ impl ShipTrees {
             self.note(
                 &task.id,
                 format!(
-                    "Nothing to open a PR for: {branch} has no commits beyond {}.",
+                    "{NOTHING_NOTE}{branch} has no commits beyond {}.",
                     base.branch
                 ),
             )?;

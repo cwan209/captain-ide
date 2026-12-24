@@ -393,6 +393,15 @@ pub(super) async fn published(
 /// Starts the history entry of a landing: `published`, as a task's log shows it.
 pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
 
+/// Starts the history entry of a finished task whose branch adds nothing to the default one.
+pub(super) const NOTHING_NOTE: &str = "Nothing to open a PR for: ";
+
+/// Whether a history entry says that a finished task needs no PR: landed without one, or empty.
+pub(crate) fn needs_no_pr(note: &str) -> bool {
+    note.starts_with(LANDED_NOTE)
+        || (note.strip_prefix("note: ")).is_some_and(|n| n.starts_with(NOTHING_NOTE))
+}
+
 /// The default branch before and after the landing a history entry tells of; the second shortened.
 pub(super) fn landing_of(note: &str) -> Option<(&str, &str)> {
     let (_, after) = note.strip_prefix(LANDED_NOTE)?.split_once(" → ")?;
