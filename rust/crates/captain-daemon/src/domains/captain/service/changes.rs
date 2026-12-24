@@ -4,7 +4,7 @@ use captain_core::{Origin, RunPurpose, RunRole};
 use serde_json::Value;
 
 use super::Captain;
-use crate::domains::captain::news::{quiet_tree, routine_end, task_news};
+use crate::domains::captain::news::{needs_no_answer, quiet_tree, routine_end, task_news};
 use crate::domains::runs::ended_for_restart;
 use crate::domains::scheduler::after_merge;
 use crate::events::PublishedEvent;
@@ -94,7 +94,11 @@ impl Captain {
         if let Some(t) = text
             && !(done && self.hold_done(&e.entity_id, &t))
         {
-            self.notify(Origin::Agent, &t).await;
+            if needs_no_answer(&t) {
+                self.mention(Origin::Agent, &t);
+            } else {
+                self.notify(Origin::Agent, &t).await;
+            }
         }
     }
 
@@ -117,7 +121,7 @@ impl Captain {
             .map(|g| g.task);
         if let Some(t) = &task
             && routine_end(&run, Some(t.task.intent))
-            && self.quiet_tree(&t.task.id)
+            && (self.opts.auto_verify || self.quiet_tree(&t.task.id))
         {
             return None;
         }
@@ -155,6 +159,12 @@ impl Captain {
 
     pub(super) fn task_news(&self, task_id: &str, intent: &str, actor: &str) -> Option<String> {
         let task = self.store.query(|c| c.task_get(task_id)).ok()?.task;
+        // The daemon starts the check itself, and its outcome is news of its own. Told of it, and of
+        // the verifier's and the worker's end, Captain answered "ok" three times for one small task
+        // and read the whole conversation again each time (a day with real Claude, 12/24).
+        if intent == "verify" && self.opts.auto_verify {
+            return None;
+        }
         // In a driven tree only the outcome of the whole is news: done or blocked at the top.
         if (task.task.parent_id.is_some() || intent == "verify") && self.quiet_tree(&task.task.id) {
             return None;

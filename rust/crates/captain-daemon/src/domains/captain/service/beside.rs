@@ -10,6 +10,7 @@ use captain_core::Origin;
 use super::Captain;
 use super::recall::same_message;
 use crate::domains::app_language::language_nudge;
+use crate::domains::captain::chat::wire_text;
 use crate::domains::captain::prompt_rev::{captain_prompt, read_note, write_seen};
 
 /// The person's newest words that got notes this way, and whether new instructions were among them.
@@ -54,6 +55,7 @@ impl Captain {
             }
         }
         let instructions = !notes.is_empty();
+        notes.extend(self.take_mentions());
         if let Some(digest) = self.digest_update(Some(&session)) {
             self.digest_given(Some(&digest), Some(&session));
             notes.push(digest.1);
@@ -68,6 +70,28 @@ impl Captain {
             instructions,
         });
         Some(notes.join("\n\n"))
+    }
+
+    /// `deliver` sent these words of the person's with their notes in them.
+    pub(super) fn sent_whole(&self, wire: &str) {
+        let mut st = self.lock();
+        // A prompt without a hook (taken back, a run that died) must not pile up here.
+        let old = st.delivered.len().saturating_sub(7);
+        st.delivered.drain(..old);
+        st.delivered.push(wire.to_owned());
+    }
+
+    /// News that needs no answer. It goes along with Captain's next message, from anybody; with
+    /// Captain off there is nobody to tell, as with `notify`.
+    pub(super) fn mention(&self, origin: Origin, text: &str) {
+        if self.live().is_some() {
+            self.lock().mentions.push(wire_text(origin, text));
+        }
+    }
+
+    pub(super) fn take_mentions(&self) -> Option<String> {
+        let waiting = std::mem::take(&mut self.lock().mentions);
+        (!waiting.is_empty()).then(|| waiting.join("\n\n"))
     }
 
     /// The person took `text` back before Captain read it: the notes beside it are due again.
