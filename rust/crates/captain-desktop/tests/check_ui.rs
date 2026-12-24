@@ -12,8 +12,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use captain_desktop::app::routes::Route;
 use captain_desktop::store::model::{Data, Run};
-use gpui_kit::TestAppContext;
+use captain_desktop::views::check::watch::Watch;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 
 fn run(id: &str, role: &str, ended: bool) -> Run {
@@ -251,4 +252,56 @@ fn the_check_commands_are_followed_before_the_verifier_starts(cx: &mut TestAppCo
     let once = looks(cx);
     support::wait(cx, 3000);
     assert_eq!(looks(cx), once);
+}
+
+/// The line under a task's title: how long its check has run, and on what.
+#[gpui_kit::test]
+fn the_status_says_how_long_the_check_has_run_and_what_it_is_at(cx: &mut TestAppContext) {
+    let mut d = data(&[]);
+    if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_a") {
+        n.intent = "verify".into();
+    }
+    let ago = |s| (jiff::Timestamp::now() - jiff::SignedDuration::from_secs(s)).to_string();
+    let mut verifier = run("r_new", "verifier", false);
+    verifier.created_at = Some(ago(400));
+    let mut line: Value = serde_json::from_str(&call("a", "make e2e", "[2] Run it all")).unwrap();
+    line["timestamp"] = json!(ago(130));
+    let log = format!("{line}\n");
+    let app = support::open(cx, d.clone());
+    let commands = json!({"commands": [
+        {"command": "make lint", "state": "passed", "output": "", "startedAt": ago(1300),
+         "endedAt": ago(1000)},
+        {"command": "make test", "state": "running", "output": "", "startedAt": ago(1000),
+         "endedAt": null}]});
+    let watch = cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                Ok(match method {
+                    "verdict.checks" => commands.clone(),
+                    "run.log" => piece(&log, params),
+                    _ => json!({}),
+                })
+            });
+        });
+        cx.new(|cx| Watch::new(app.store.clone(), cx))
+    });
+    let at = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let now = app.store.read(cx).data().checking.get("t_a").cloned();
+            now.map(|c| (c.minutes, c.at))
+        })
+    };
+    assert_eq!(at(cx), Some((21, Some(("make test".into(), 16)))));
+    d.runs.insert("r_new".into(), verifier);
+    app.set_data(cx, d.clone());
+    support::wait(cx, 6100);
+    assert_eq!(at(cx), Some((21, Some(("Run it all".into(), 2)))));
+    if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_a") {
+        n.intent = "done".into();
+    }
+    app.set_data(cx, d);
+    support::wait(cx, 3100);
+    assert_eq!(at(cx), None);
+    drop(watch);
 }

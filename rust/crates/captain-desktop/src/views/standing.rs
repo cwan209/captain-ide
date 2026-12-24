@@ -6,7 +6,7 @@ use super::asks::card::Kind;
 use super::asks::daemon_text;
 use super::status::Status;
 use super::task::rows::still_waits;
-use crate::store::model::{Data, Node};
+use crate::store::model::{CheckNow, Data, Node};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -35,11 +35,25 @@ pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
         Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
-        Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
+        Status::Verifying => checking(d.checking.get(&n.id)),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
         Status::Running | Status::Paused | Status::Failed => counted(),
         _ => label.to_owned(),
     })
+}
+
+/// `正在验收 · 21 分钟 · make test（6 分钟）`.
+fn checking(now: Option<&CheckNow>) -> String {
+    let mut words = vec![t!("正在验收", "Checking the result").to_owned()];
+    let minutes = |n: i64| tf!("{n} 分钟", "{n} min");
+    if let Some(now) = now {
+        words.extend((now.minutes > 0).then(|| minutes(now.minutes)));
+        words.extend(now.at.as_ref().map(|(what, n)| match n {
+            0 => what.clone(),
+            n => tf!("{what}（{}）", "{what} ({})", minutes(*n)),
+        }));
+    }
+    words.join(" · ")
 }
 
 /// The colour of a state's words. Those of a task that does not move are as quiet as its mark.

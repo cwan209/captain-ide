@@ -78,7 +78,14 @@ fn judges(r: &Run, task: &str) -> bool {
 /// Whether a verifier is at work on `task` now.
 #[must_use]
 pub fn going_on(d: &Data, task: &str) -> bool {
-    d.runs.values().any(|r| judges(r, task) && is_live(r))
+    verifier_of(d, task).is_some()
+}
+
+/// The verifier at work on `task`; the first of several.
+#[must_use]
+pub fn verifier_of<'a>(d: &'a Data, task: &str) -> Option<&'a Run> {
+    let live = d.runs.values().filter(|r| judges(r, task) && is_live(r));
+    live.min_by_key(|r| (&r.created_at, &r.id))
 }
 
 impl Entry {

@@ -28,12 +28,18 @@ pub struct Check {
 }
 
 impl Check {
+    /// When it started, in seconds since 1970.
+    #[must_use]
+    pub fn began(&self) -> Option<i64> {
+        self.started_at.as_deref().and_then(unix_seconds)
+    }
+
     /// `1 分 20 秒`, up to now for the one that runs; for the others what they ended with.
     #[must_use]
     pub fn at_the_right(&self, now_s: i64) -> String {
-        let at = |t: &Option<String>| t.as_deref().and_then(unix_seconds);
-        let end = at(&self.ended_at).or((self.state == State::Running).then_some(now_s));
-        let took = at(&self.started_at).zip(end).map(|(a, b)| lasted(b - a));
+        let ended = self.ended_at.as_deref().and_then(unix_seconds);
+        let end = ended.or((self.state == State::Running).then_some(now_s));
+        let took = self.began().zip(end).map(|(a, b)| lasted(b - a));
         let how = match self.state {
             State::Waiting => Some(t!("还没开始", "not started").to_owned()),
             State::Failed => Some(t!("没过", "failed").to_owned()),

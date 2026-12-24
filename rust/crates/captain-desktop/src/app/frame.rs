@@ -26,6 +26,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::asks::held;
 use crate::views::asks::tray::{self, Tray};
+use crate::views::check::watch::Watch;
 use crate::views::home::beside::{self, Beside};
 use crate::views::home::beside_width;
 use crate::views::problems::shelf;
@@ -69,6 +70,7 @@ pub struct Frame {
     safe_mode: Entity<SafeMode>,
     _subs: Vec<Subscription>,
     _minutes: Task<()>,
+    _checks: Option<Entity<Watch>>,
 }
 
 impl Frame {
@@ -110,6 +112,8 @@ impl Frame {
         ];
         let sidebar = pages::sidebar(window, cx);
         let safe_mode = cx.new(|_| SafeMode::new(store.clone()));
+        let live = store.read(cx).is_live();
+        let checks = live.then(|| cx.new(|cx| Watch::new(store.clone(), cx)));
         let mut this = Self {
             store,
             nav,
@@ -136,6 +140,7 @@ impl Frame {
                     }
                 }
             }),
+            _checks: checks,
         };
         this.show(window, cx);
         this

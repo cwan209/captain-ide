@@ -49,6 +49,17 @@ fn a_task_says_how_far_it_is_and_nothing_once_done() {
     assert_eq!(both(&d, "t_1"), (None, None));
     set(&mut d, "t_1", "verify");
     says(&d, "t_1", "正在验收", "Checking the result");
+    let mut now = |minutes, at: Option<(&str, i64)>| {
+        let at = at.map(|(what, n)| (what.to_owned(), n));
+        d.checking.insert("t_1".into(), CheckNow { minutes, at });
+        both(&d, "t_1").0.unwrap()
+    };
+    assert_eq!(now(0, None), "正在验收");
+    assert_eq!(now(0, Some(("make", 0))), "正在验收 · make");
+    assert_eq!(
+        now(21, Some(("make test", 6))),
+        "正在验收 · 21 分钟 · make test（6 分钟）"
+    );
 }
 
 #[test]
