@@ -9,6 +9,7 @@ pub mod lessons;
 pub mod meta;
 pub mod plans;
 mod restart;
+pub mod run_activity;
 pub mod runs;
 pub mod scope;
 pub mod sources;
