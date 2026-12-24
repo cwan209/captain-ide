@@ -91,6 +91,8 @@ pub struct Ask {
     pub created_at: Option<String>,
     /// Answers the asker suggests (1.29.0): one button each.
     pub options: Vec<String>,
+    /// The one it goes on with meanwhile (1.71.0): nothing waits for the answer.
+    pub goes_on_with: Option<String>,
 }
 
 /// What the daemon writes when a worker stopped twice without handing its task over (#623).

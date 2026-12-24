@@ -491,6 +491,24 @@ fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
 }
 
 #[test]
+fn a_question_that_holds_nothing_up_says_so_and_what_is_done_meanwhile() {
+    let mut a = ask("a_o", Some("t_2"), "question", "一个 PR 还是两个？");
+    a.options = vec!["一个".into(), "两个".into()];
+    a.goes_on_with = Some("一个".into());
+    let d = data(vec![a]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(c.label, "问你，不耽误干活");
+    assert_eq!(labels(&c), "一个（先按这个做了） · 两个 · 自己写… · 不处理");
+    let Act::Call(call) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0])
+    };
+    assert_eq!(
+        call.call,
+        Call::new("ask.answer", json!({"id": "a_o", "text": "一个"}))
+    );
+}
+
+#[test]
 fn a_task_that_could_not_start_is_tried_again_or_told_to_captain() {
     let body = "Quoll could not start the leader of \"主任务\": no such model. Fix it and change the task (or start it by hand); Quoll tries again only then, or after a daemon restart.";
     let mut a = ask("a_1", Some("t_1"), "stuck", body);

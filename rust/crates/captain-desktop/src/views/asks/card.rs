@@ -249,6 +249,9 @@ fn asker(d: &Data, a: &Ask, kind: Kind) -> Option<&'static str> {
     if kind != Kind::Question || a.kind != "question" {
         return None;
     }
+    if a.goes_on_with.is_some() {
+        return Some(t!("问你，不耽误干活", "Asks you, work goes on"));
+    }
     if a.author == "captain" {
         return Some(t!("Quoll 问你", "Quoll asks you"));
     }

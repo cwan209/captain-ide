@@ -385,6 +385,10 @@ fn option_buttons(a: &Ask, asked: Option<&Asked>) -> Vec<Button> {
         .take(4)
         .map(|o| match written.iter().find(|(sign, _)| bare(o, *sign)) {
             Some((sign, text)) => answer_with(a, format!("{sign}. {text}"), o),
+            None if a.goes_on_with.as_ref() == Some(o) => {
+                let label = tf!("{}（先按这个做了）", "{} (going on with this)", o);
+                answer_with(a, label, o)
+            }
             None => answer_with(a, o.clone(), o),
         })
         .collect()
