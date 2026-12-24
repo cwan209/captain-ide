@@ -148,9 +148,10 @@ async fn a_server_that_never_answers_or_never_ends_does_not_hold_the_sign_in() {
         (StatusCode::FORBIDDEN, Body::from_stream(body)).into_response()
     });
     let mut said = Vec::new();
-    for router in [silent, endless] {
+    // The second one is given up long before its time is over.
+    for (router, patience) in [(silent, 1), (endless, 60)] {
         let url = format!("http://127.0.0.1:{}/mcp", serve(router).await);
-        let first = t.svc.handshake(&url, "at", Duration::from_secs(1));
+        let first = t.svc.handshake(&url, "at", Duration::from_secs(patience));
         let answer = tokio::time::timeout(Duration::from_secs(20), first).await;
         said.push(answer.unwrap().unwrap());
     }
