@@ -43,6 +43,49 @@ impl ShipTrees {
         Ok(Box::pin(git(repo, &inside, &opts)).await.code == 1)
     }
 
+    /// The open PR of the branch that `pr`, the last one of `branch`, was merged into, when it brings
+    /// all of `branch` along. With three stacked PRs merged in a row the second gets another PR, and
+    /// that one has the third's work too; the third got one as well (real Claude, 12/24).
+    pub(super) async fn carried_by(
+        &self,
+        repo: &Path,
+        branch: &str,
+        pr: &Pr,
+    ) -> Result<Option<String>, CaptainError> {
+        let base = &pr.base_ref_name;
+        let Some(made) = pr.merge_commit.as_ref().filter(|_| is_task_branch(base)) else {
+            return Ok(None);
+        };
+        let Some(open) = self
+            .last_pr(repo, base)
+            .await?
+            .filter(|p| p.state == "OPEN")
+        else {
+            return Ok(None);
+        };
+        let Ok(head) = self.worktrees.fetch_branch(repo, base).await else {
+            return Ok(None);
+        };
+        self.fetch_head(repo, pr).await;
+        let opts = self.worktrees.git_options(repo);
+        let inside = ["merge-base", "--is-ancestor", &made.oid, &head];
+        if Box::pin(git(repo, &inside, &opts)).await.code != 0 {
+            return Ok(None);
+        }
+        // Work from after it was merged is in no PR. The default branch may have been merged in.
+        let default = self.worktrees.default_branch(repo).await;
+        let since = [
+            "rev-list".to_owned(),
+            "--no-merges".to_owned(),
+            format!("refs/heads/{branch}"),
+            format!("^{}", pr.head_ref_oid),
+            format!("^{}", self.worktrees.branch_ref(repo, &default).await),
+        ];
+        let since: Vec<&str> = since.iter().map(String::as_str).collect();
+        let since = Box::pin(git(repo, &since, &opts)).await;
+        Ok((since.code == 0 && since.stdout.trim().is_empty()).then_some(open.url))
+    }
+
     /// `pr` was merged into a branch whose own PR the person had closed. GitHub says "merged", and the
     /// work goes nowhere (random test, 12/24). Another PR would bring what they closed along, so they
     /// say what becomes of it.
@@ -84,6 +127,20 @@ impl ShipTrees {
         if now.intent != TaskIntent::Done || now.archived_at.is_some() {
             return Ok(()); // It ships again when it is done.
         }
+        // The one below goes first: when it gets another PR too, that may bring this work along.
+        for below in self.worktrees.stacked_on(repo, &now).await? {
+            Box::pin(self.catch_up(&below, repo)).await?;
+            self.settled(&below.id).await;
+        }
+        if let Some(url) = self.carried_by(repo, &branch, &pr).await? {
+            return self.note(
+                &now.id,
+                format!(
+                    "{} was merged into {}: its work is in {url} now and needs no PR of its own.",
+                    pr.url, pr.base_ref_name
+                ),
+            );
+        }
         let default = self.worktrees.default_branch(repo).await;
         let said = format!(
             "{} was merged into {}, whose own PR was merged before, so its work is not on {default}",
@@ -94,6 +151,14 @@ impl ShipTrees {
             return self.ask_offering(&now, &format!("{said}. It needs another PR."), &[]);
         }
         self.settled(&now.id).await;
+        // The task above may have asked for the same meanwhile.
+        if self
+            .last_pr(repo, &branch)
+            .await?
+            .is_some_and(|p| p.state == "OPEN")
+        {
+            return Ok(());
+        }
         let fresh = self
             .in_flight
             .lock()
