@@ -135,4 +135,33 @@ fn an_approved_decision_stands_in_every_brief_below_it() {
         assert!(brief.contains("## Decided with the person"), "{brief}");
         assert!(brief.contains(&lines.join("\n")), "{brief}");
     }
+    // What its leader makes of the plan afterwards is not what the person approved.
+    let write = |core: &mut Core, actor: &str, version: i64, choice: &str| {
+        let p: SetPartsParams = serde_json::from_value(json!({
+            "id": root, "expectVersion": version,
+            "parts": {"goal": "g", "decisions": [
+                {"question": "In which order?", "choice": choice, "why": "w"},
+                {"choice": "One table", "why": "w"}
+            ]}
+        }))
+        .unwrap();
+        let ctx = Ctx {
+            actor: actor.into(),
+            ..ctx()
+        };
+        core.plan_set_parts(&ctx, &p).unwrap();
+    };
+    write(&mut core, "leader:r_1", 1, "Newest first");
+    let told = core.plan_decided(&leaf).unwrap();
+    assert_eq!(told[..2], lines);
+    assert!(told[2].contains("counts only where the person agreed"));
+    assert!(
+        told[2].ends_with("In which order? → Newest first"),
+        "{}",
+        told[2]
+    );
+    // The person's own word, also through Quoll, is.
+    write(&mut core, "captain", 2, "Oldest first");
+    let told = core.plan_decided(&leaf).unwrap();
+    assert_eq!(told, ["- In which order? → Oldest first", "- One table"]);
 }
