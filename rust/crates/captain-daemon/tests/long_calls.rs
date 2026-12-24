@@ -16,7 +16,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
-/// Both calls below last until the test opens the gate.
+/// These calls last until the test opens the gate.
 #[derive(Default)]
 struct Slow(Arc<Notify>);
 
@@ -25,7 +25,7 @@ impl Domain for Slow {
         "slow"
     }
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
-        for method in ["task.verify", "run.send"] {
+        for method in ["task.verify", "run.start", "run.send"] {
             let gate = Arc::clone(&self.0);
             reg.method(method, move |_: Value, _: Call| {
                 let gate = Arc::clone(&gate);
@@ -103,11 +103,17 @@ async fn a_long_call_holds_up_no_other_and_words_keep_their_order() {
     .await;
     assert_eq!(c.next().await, Some(0), "no welcome");
     let brief = json!({"id": "t_abcd"});
-    c.ask(1, "task.verify", &json!({"id": "t_abcd"})).await;
-    c.ask(2, "task.brief", &brief).await;
-    assert_eq!(c.next().await, Some(2));
-    gate.notify_one();
-    assert_eq!(c.next().await, Some(1));
+    // A model picks lessons for a run that starts (TQ97).
+    for (method, params) in [
+        ("task.verify", json!({"id": "t_abcd"})),
+        ("run.start", json!({"taskId": "t_abcd"})),
+    ] {
+        c.ask(1, method, &params).await;
+        c.ask(2, "task.brief", &brief).await;
+        assert_eq!(c.next().await, Some(2), "{method}");
+        gate.notify_one();
+        assert_eq!(c.next().await, Some(1), "{method}");
+    }
 
     c.ask(3, "run.send", &json!({"id": "r_abcd", "text": "hi"}))
         .await;
