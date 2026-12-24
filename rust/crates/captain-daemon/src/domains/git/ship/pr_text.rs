@@ -242,7 +242,10 @@ impl ShipTrees {
     }
 
     /// `^<branch>` for the work of trees that are older than that of `task` and not on the default
-    /// branch. A younger one may have started from this one's work, which stays this one's.
+    /// branch, and of older parts of its own tree when each has a PR of its own: one that started
+    /// from their work, though nobody said that it waits for them, had the title of the first
+    /// (real Claude, 12/24). A younger one may have started from this one's work, which stays this
+    /// one's.
     async fn earlier_trees(&self, task: &Task, repo_p: &Path) -> Result<Vec<String>, CaptainError> {
         let default = self.worktrees.default_ref(repo_p).await;
         let opts = self.worktrees.git_options(repo_p);
@@ -258,6 +261,7 @@ impl ShipTrees {
         if open.code != 0 {
             return Ok(Vec::new());
         }
+        let part = self.worktrees.is_pr_unit(task)? && task.parent_id.is_some();
         self.store.query(|c| {
             let nodes = c.task_nodes()?;
             let top = |id: &str| {
@@ -268,10 +272,19 @@ impl ShipTrees {
                 return Ok(Vec::new());
             };
             let older = |full: &&str| {
-                full.strip_prefix("refs/heads/")
-                    .and_then(|b| task_of_branch(c, b).ok().flatten())
-                    .and_then(|id| top(&id))
-                    .is_some_and(|t| (&t.created_at, &t.id) < (&mine.created_at, &mine.id))
+                let of = full
+                    .strip_prefix("refs/heads/")
+                    .and_then(|b| task_of_branch(c, b).ok().flatten());
+                let Some((t, id)) = of.and_then(|id| Some((top(&id)?, id))) else {
+                    return false;
+                };
+                if t.id != mine.id {
+                    return (&t.created_at, &t.id) < (&mine.created_at, &mine.id);
+                }
+                part && nodes.get(&id).is_some_and(|n| {
+                    n.task.parent_id == task.parent_id
+                        && (&n.task.created_at, &n.task.id) < (&task.created_at, &task.id)
+                })
             };
             let open = open.stdout.lines().filter(older);
             Ok(open.map(|full| format!("^{full}")).collect())

@@ -147,6 +147,30 @@ async fn a_subtasks_pr_leaves_out_the_one_it_builds_on() {
     assert!(!text.body.contains("queue"), "{}", text.body);
 }
 
+/// Real Claude, 12/24: a part added later, from the work of the others, had the title of the first.
+#[tokio::test]
+async fn a_part_that_holds_another_without_waiting_for_it_has_its_own_title() {
+    let s = Setup::new();
+    let root = create(&s.st, json!({"title": "root", "prPerSubtask": true}));
+    let sub = |title: &str| create(&s.st, json!({"title": title, "parentId": root.id}));
+    let (a, b) = (sub("a"), sub("b"));
+    let wa = s.wt.ensure(&a.id).await.unwrap();
+    commit_file(Path::new(&wa.path), "a.txt", "x\n");
+    let wb = s.wt.ensure(&b.id).await.unwrap();
+    let dir = Path::new(&wb.path);
+    sh_git(dir, &["merge", "-q", &s.wt.branch_of(&a.id)]);
+    commit_file(dir, "b.txt", "x\n");
+    let base = Base {
+        branch: "main".into(),
+        ..Base::default()
+    };
+    for (t, own) in [(&b, "b.txt"), (&a, "a.txt")] {
+        let branch = s.wt.branch_of(&t.id);
+        let text = s.ship.pr_text(t, &s.ws, &branch, &base).await.unwrap();
+        assert!(text.title.contains(own), "{}", text.title);
+    }
+}
+
 /// Real Claude, 12/25: #10 on top of #9 had main merged in, and for a while the title of #4.
 #[tokio::test]
 async fn a_stacked_pr_leaves_out_what_others_brought_to_main() {

@@ -86,6 +86,34 @@ async fn the_pr_of_a_moved_subtask_names_the_work_it_was_built_on() {
     );
 }
 
+/// Its PR shows the other part's work too, and is not to be merged before that one's.
+#[tokio::test]
+async fn a_part_that_holds_another_without_waiting_for_it_names_it() {
+    let s = Setup::new();
+    let root = create(&s.st, json!({"title": "root", "prPerSubtask": true}));
+    let sub = |title: &str| create(&s.st, json!({"title": title, "parentId": root.id}));
+    let (a, b) = (sub("a"), sub("b"));
+    let wa = s.wt.ensure(&a.id).await.unwrap();
+    commit_file(Path::new(&wa.path), "a.txt", "x\n");
+    let wb = s.wt.ensure(&b.id).await.unwrap();
+    let dir = Path::new(&wb.path);
+    sh_git(dir, &["merge", "-q", &s.wt.branch_of(&a.id)]);
+    commit_file(dir, "b.txt", "x\n");
+    let held = async |t: &Task, base: &str| {
+        let branch = s.wt.branch_of(&t.id);
+        let found = s.ship.of_trees(t, &s.ws, &branch, base, true).await;
+        let found = found.unwrap();
+        found.into_iter().map(|(t, _)| t.id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        held(&b, "refs/heads/main").await,
+        std::slice::from_ref(&a.id)
+    );
+    assert!(held(&a, "refs/heads/main").await.is_empty());
+    let on_a = format!("refs/heads/{}", s.wt.branch_of(&a.id));
+    assert!(held(&b, &on_a).await.is_empty());
+}
+
 /// The other task went on after "second" was cut from its branch.
 #[tokio::test]
 async fn work_begun_in_a_branch_that_went_on_is_still_that_of_its_tree() {

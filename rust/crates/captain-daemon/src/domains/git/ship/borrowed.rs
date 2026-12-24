@@ -129,7 +129,9 @@ impl ShipTrees {
     }
 
     /// The work in `branch` and not in `base_ref` that belongs to trees other than that of `task`,
-    /// each with its tree: to the unfinished ones, or to the finished.
+    /// each with its tree: to the unfinished ones, or to the finished. With the finished ones also
+    /// parts of its own tree that have their own PRs, when `task` is such a part: its base says
+    /// nothing of those it does not wait for.
     async fn of_trees(
         &self,
         task: &Task,
@@ -154,6 +156,7 @@ impl ShipTrees {
             .copied()
             .filter(|(sha, _)| new.contains(sha))
             .collect();
+        let part = finished && task.parent_id.is_some() && self.worktrees.is_pr_unit(task)?;
         let found = self.store.query(|c| {
             let nodes = c.task_nodes()?;
             let mine = nodes.get(&task.id).and_then(|n| top_of(&nodes, n));
@@ -169,6 +172,11 @@ impl ShipTrees {
                 let Some(top) = top_of(&nodes, n).and_then(|id| nodes.get(&id)) else {
                     continue;
                 };
+                let beside = n.task.parent_id == task.parent_id && n.task.id != task.id;
+                if part && whole && beside {
+                    theirs.push((whole, w, (n.task.clone(), top.task.clone())));
+                    continue;
+                }
                 // A finished tree's work was checked as a whole, and is on its way out itself.
                 let done = top.task.intent == TaskIntent::Done;
                 if Some(&top.task.id) == mine.as_ref() || done != finished {
