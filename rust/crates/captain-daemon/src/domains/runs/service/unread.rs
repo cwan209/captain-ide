@@ -15,7 +15,7 @@ use captain_core::Run;
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
-use super::{Queued, Runs, State, lock};
+use super::{Queued, Runs, State, lock, uuid_v4};
 use crate::runtime::private_dir;
 
 const FILE: &str = "unread.json";
@@ -39,6 +39,8 @@ pub(super) struct Sent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Stage {
+    /// Part of the prompt its process starts with.
+    Opening,
     Sending,
     Delivered,
     /// Claude 2.1.353 fires the hook of what is typed mid-turn as it queues it, not as it reads it.
@@ -132,6 +134,24 @@ impl Runs {
             .entry(run_id.to_owned())
             .or_default()
             .extend(messages);
+        self.save_unread(&st, run_id);
+    }
+
+    /// `run_id` starts with this message in its first prompt. A daemon that dies before the agent
+    /// has that prompt leaves the words to the next one, which resumes the session without them
+    /// (exploratory LD94, 12/24).
+    pub(super) fn opens_with(&self, run_id: &str, text: &str, origin: Origin) {
+        let mut st = lock(&self.st);
+        st.unread.entry(run_id.to_owned()).or_default().push(Sent {
+            message: Queued {
+                text: text.to_owned(),
+                msg_id: uuid_v4(),
+                origin,
+            },
+            at: self.rt.clock.now_iso(),
+            busy: false,
+            stage: Stage::Opening,
+        });
         self.save_unread(&st, run_id);
     }
 

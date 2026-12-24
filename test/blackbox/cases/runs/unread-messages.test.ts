@@ -117,6 +117,30 @@ describe.skipIf(!realDaemonAvailable())(
       },
     );
 
+    // Exploratory LD94 (12/24): the words were in the first prompt of the new process only.
+    test('one that woke an ended agent is not lost while that agent starts', async () => {
+      const w = await world({ agents: { worker: 'slow-start' } });
+      const run = await worker(w);
+      await inState(w, run.id, 'idle');
+      await w.capJson`run stop ${run.id} --yes`;
+      await inState(w, run.id, 'killed');
+      await w.capJson`run send ${run.id} --text ${'and use tabs'}`;
+      const woken = await carriedOn(w, run.id);
+      expect(got(w, woken, 'use tabs')).toBe(0);
+      await w.daemon.kill9();
+      await w.daemon.start();
+      const next = await carriedOn(w, woken);
+      await until('the message', () => Promise.resolve(got(w, next, 'use tabs') === 1));
+      await inState(w, next, 'idle');
+      await quiet();
+      await w.daemon.kill9();
+      await w.daemon.start();
+      const last = await carriedOn(w, next);
+      await inState(w, last, 'idle');
+      await quiet();
+      expect(got(w, last, 'use tabs')).toBe(0);
+    });
+
     test('its session is gone: the new conversation gets them', async () => {
       const w = await world({ agents: { worker: 'busy-queues-input' } });
       const run = await worker(w);
