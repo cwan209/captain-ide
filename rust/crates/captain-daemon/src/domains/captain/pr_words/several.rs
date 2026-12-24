@@ -18,10 +18,13 @@ pub(super) enum HowMany {
     Rest(Option<usize>),
 }
 
-/// "those three", "那三个 PR": the number stands in the first or the second group.
+/// "those three", "2 PRs", "那三个 PR". A digit alone is the number of a PR: "merge #2" was an order
+/// for both of two PRs, and none at all for #2 when it was the only one.
 static COUNTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b(?:all |both )?(?:of )?(?:the |these |those )?(two|three|four|five|six|[2-9])(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"(?i)\b(?:all |both )?(?:of )?(?:the |these |those )?(two|three|four|five|six)(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"\b(?:(?:all|both) (?:of )?(?:(?:the|these|those) )?|(?:the|these|those) )([2-9])(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"\b([2-9])(?: of them| prs| pull requests)\b(?:\s*都)?|",
         r"[那这]?\s*([两俩二三四五六2-9])\s*个\s*(?:prs?|pull requests?)?",
     ))
 });
@@ -33,9 +36,13 @@ static ALL: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?i)\b(?:all of them|them all|all (?:the |these |those )?(?:prs|pull requests)|them|all)\b|全部|全都|都",
     )
 });
+/// "The other PR" is one, so it counts only when one is left.
 static REST: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others?)\b(?: (two|three|four|five|six|[2-9])\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
+        r"(?i)\b(?:the )?(remaining|other) (?:pr|pull request|one)\b|",
+        r"\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others)\b(?: (two|three|four|five|six|[2-9])\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
+        r"\b(?:all )?(?:of )?(?:the )?other (?:(two|three|four|five|six|[2-9])\b(?: ones| prs| pull requests)?|(?:ones|prs|pull requests))\b|",
+        r"\b(?:the )?(other)\b|",
         r"(?:剩下|其余|余下|其他)的?\s*(?:([两俩二三四五六2-9])\s*个|几个)?\s*(?:prs?\b|pull requests?\b)?",
     ))
 });
@@ -56,8 +63,9 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
         return None;
     }
     let count = |c: &regex::Captures<'_>| {
-        let word = c.get(1).or_else(|| c.get(2))?.as_str().to_lowercase();
+        let word = c.iter().skip(1).flatten().next()?.as_str().to_lowercase();
         Some(match word.as_str() {
+            "remaining" | "other" => 1,
             "two" | "两" | "俩" | "二" => 2,
             "three" | "三" => 3,
             "four" | "四" => 4,
@@ -235,6 +243,42 @@ mod tests {
     }
 
     #[test]
+    fn a_digit_is_a_pr_unless_it_counts() {
+        let given = |words: &str, chat: &[u32]| {
+            let urls: Vec<String> = chat.iter().map(|n| site(*n)).collect();
+            let before = urls.join(" and ");
+            let said = Said {
+                words,
+                before: vec![&before],
+                ..Said::default()
+            };
+            let yes = |n: &&u32| refusal(&said, Action::Merge, &site(**n), None).is_none();
+            chat.iter().filter(yes).copied().collect::<Vec<_>>()
+        };
+        for words in [
+            "merge #2",
+            "merge 2",
+            "merge PR 2",
+            "合并 #2",
+            "把 2 合并了",
+        ] {
+            for chat in [&[2][..], &[2, 5], &[2, 5, 7]] {
+                assert_eq!(given(words, chat), [2], "{words} {chat:?}");
+            }
+            assert!(given(words, &[5, 7]).is_empty(), "{words}");
+        }
+        for words in [
+            "merge 2 PRs",
+            "merge the 2",
+            "merge those 2 PRs",
+            "把 2 个都合并",
+        ] {
+            assert_eq!(given(words, &[2, 5]), [2, 5], "{words}");
+            assert!(given(words, &[2, 5, 7]).is_empty(), "{words}");
+        }
+    }
+
+    #[test]
     fn what_is_open_in_the_repository_may_settle_it() {
         let yes = |words: &str, before: &[&str], open: &[u32]| {
             let said = Said {
@@ -285,6 +329,9 @@ mod tests {
             "merge the rest",
             "please merge the remaining two PRs in order",
             "merge all the others",
+            "merge the other PRs",
+            "merge the other 2",
+            "merge the other two PRs",
         ] {
             assert!(yes(words, &chat, &[41, 42], &own), "{words}");
             // Where GitHub was not asked, nothing says what is open.
@@ -297,6 +344,10 @@ mod tests {
             assert!(!yes(words, &[&done, &b], &[41, 42], &own), "{words}");
         }
         for words in [
+            "merge the other PR",
+            "merge the other one",
+            "merge the other",
+            "merge the remaining PR",
             "剩下的三个都合了吧",
             "剩下的都合了吗",
             "剩下的都合并了",
@@ -309,6 +360,9 @@ mod tests {
             "merge the rest?",
         ] {
             assert!(!yes(words, &chat, &[41, 42], &own), "{words}");
+        }
+        for words in ["merge the other PR", "merge the other one"] {
+            assert!(yes(words, &chat, &[41], &own), "{words}");
         }
     }
 
