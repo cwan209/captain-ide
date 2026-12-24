@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::error::validation;
 
+use super::opening::PlanOpening;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanSnippet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,6 +49,9 @@ pub struct PlanAlternative {
 pub struct PlanDecision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<String>,
+    /// The part or subtask that it is about (protocol 1.61).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     pub choice: String,
@@ -76,6 +81,8 @@ pub struct PlanParts {
     pub goal: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<PlanOpening>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -94,12 +101,19 @@ pub struct SetPartsParams {
     pub expect_version: i64,
 }
 
-fn one_line(s: &str) -> String {
+pub(super) fn one_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn opt_line(s: Option<&String>) -> Option<String> {
+pub(super) fn opt_line(s: Option<&String>) -> Option<String> {
     s.map(|s| one_line(s)).filter(|s| !s.is_empty())
+}
+
+/// A code block whose fence is longer than any run of backticks inside.
+pub(super) fn write_fenced(out: &mut String, lang: &str, code: &str) {
+    let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    let _ = write!(out, "\n{fence}{lang}\n{code}\n{fence}\n");
 }
 
 impl PlanSnippet {
@@ -116,20 +130,12 @@ impl PlanSnippet {
         snippet.map(Self::tidied).filter(|s| !s.code.is_empty())
     }
 
-    /// The path on a line of its own, then a fence longer than any run of backticks inside.
+    /// The path on a line of its own, then the code.
     fn write(&self, out: &mut String) {
         if let Some(path) = &self.path {
             let _ = write!(out, "\n`{path}`\n");
         }
-        let longest = self
-            .code
-            .split(|c| c != '`')
-            .map(str::len)
-            .max()
-            .unwrap_or(0);
-        let fence = "`".repeat((longest + 1).max(3));
-        let lang = self.lang.as_deref().unwrap_or("");
-        let _ = write!(out, "\n{fence}{lang}\n{}\n{fence}\n", self.code);
+        write_fenced(out, self.lang.as_deref().unwrap_or(""), &self.code);
     }
 }
 
@@ -165,6 +171,7 @@ impl PlanDecision {
     fn tidied(&self) -> Self {
         Self {
             question: opt_line(self.question.as_ref()),
+            task: self.task.clone(),
             background: opt_line(self.background.as_ref()),
             choice: one_line(&self.choice),
             why: one_line(&self.why),
@@ -252,6 +259,7 @@ impl PlanParts {
         Self {
             goal: one_line(&self.goal),
             background: opt_line(self.background.as_ref()),
+            opening: self.opening.as_ref().map(PlanOpening::tidied),
             facts: self
                 .facts
                 .iter()
@@ -281,6 +289,8 @@ impl PlanParts {
     pub(crate) fn check(&self) -> Result<()> {
         let blank = if self.goal.is_empty() {
             Some("goal")
+        } else if self.opening.as_ref().is_some_and(PlanOpening::has_blank) {
+            Some("the opening's problem or a text in it")
         } else if self
             .decisions
             .iter()
@@ -311,6 +321,9 @@ impl PlanParts {
         }
         if !self.facts.is_empty() {
             let _ = write!(o, "\n{}\n", self.facts.join(" · "));
+        }
+        if let Some(opening) = &self.opening {
+            opening.write(&mut o);
         }
         if !self.decisions.is_empty() {
             o.push_str("\n### Decisions\n");
@@ -344,9 +357,11 @@ mod tests {
         let p = PlanParts {
             goal: "Retry calls\nthat are safe to repeat.".into(),
             background: Some("The net drops\noften.".into()),
+            opening: None,
             facts: vec!["no PR".into()],
             decisions: vec![PlanDecision {
                 question: None,
+                task: None,
                 background: None,
                 choice: "Prototype in Python".into(),
                 why: "Quick to write.".into(),
@@ -389,9 +404,11 @@ mod tests {
         let mut p = PlanParts {
             goal: "Retry".into(),
             background: None,
+            opening: None,
             facts: vec!["  ".into(), "no PR".into()],
             decisions: vec![PlanDecision {
                 question: None,
+                task: None,
                 background: None,
                 choice: "Python".into(),
                 why: "Quick".into(),
@@ -420,6 +437,7 @@ mod tests {
             "goal": "Retry",
             "decisions": [{
                 "question": "Where do retries go?",
+                "task": "t_1a2b",
                 "background": "Calls fail when the net drops.",
                 "choice": "In the client",
                 "why": "One place.",
@@ -452,6 +470,7 @@ mod tests {
             back["decisions"][0]["alternatives"][1]["cons"],
             "Still fails"
         );
+        assert_eq!(back["decisions"][0]["task"], "t_1a2b");
         assert_eq!(serde_json::from_value::<PlanParts>(back).unwrap(), p);
     }
 

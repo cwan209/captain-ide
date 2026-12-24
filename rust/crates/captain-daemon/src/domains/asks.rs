@@ -24,6 +24,15 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+/// A failure as a sentence for a card, with what fixes it: the hint is all that says how.
+pub(crate) fn with_fix(e: &CaptainError) -> String {
+    let hint = e.body.hint.as_deref();
+    let hint = hint.map_or_else(String::new, |h| {
+        format!(" Fix: {}.", h.trim_end_matches('.'))
+    });
+    format!("{}.{hint}", e.body.message.trim_end_matches('.'))
+}
+
 mod route;
 
 #[derive(Debug)]
@@ -240,7 +249,7 @@ impl Asks {
                 self.tell_run(
                     target,
                     format!(
-                        "[Captain] Answer to your question {} from {}:\n{}",
+                        "[Quoll] Answer to your question {} from {}:\n{}",
                         short_id(&ask.id),
                         call.caller.actor,
                         p.text
@@ -369,7 +378,7 @@ impl Asks {
         self.tell_run(
             target,
             [
-                format!("[Captain] {what} {id} for you from {from}{task}:"),
+                format!("[Quoll] {what} {id} for you from {from}{task}:"),
                 ask.body.clone(),
                 String::new(),
                 format!("{how}: capi ask answer {id} --text \"...\""),

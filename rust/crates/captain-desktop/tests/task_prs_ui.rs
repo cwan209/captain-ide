@@ -90,7 +90,7 @@ fn a_task_without_prs_has_no_strip_until_one_comes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_failed_push_goes_to_its_task_and_a_pr_to_the_browser(cx: &mut TestAppContext) {
-    let failed = json!([{"taskId": "t_root", "askId": "a_1", "step": "push",
+    let failed = json!([{"taskId": "t_root", "askId": "a_gone", "step": "push",
         "branch": "captain/t_root", "reason": "remote: denied"}]);
     let app = open(
         cx,

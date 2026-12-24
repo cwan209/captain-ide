@@ -7,14 +7,16 @@
 //!
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
+pub mod after_merge;
 pub mod finished;
-mod go_on;
+pub(super) mod go_on;
 pub mod handover_told;
 pub mod leader_guide;
 pub mod leader_questions;
 pub mod leaderless;
 mod leaders;
 mod next_step;
+mod not_joined;
 mod queue;
 pub mod shadow;
 mod split;
@@ -43,6 +45,7 @@ pub use worker_handover::WorkerHandover;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::lessons::giving;
 use crate::domains::runs::service::overtaken;
 use crate::events::Committed;
 use crate::run_control::StartRunRequest;
@@ -155,6 +158,12 @@ impl Scheduler {
             tokio::time::sleep(me.config.settle).await;
             if me.pokes.load(Ordering::Relaxed) == n {
                 me.pass().await;
+                // No event says that a merge which brought no card is through.
+                let joining = me.leaders.lock().joining.take();
+                if let Some(id) = joining {
+                    me.rt.joining.over(&id).await;
+                    me.poke();
+                }
                 // No event says that a pause is over.
                 if let Some(at) = me.rt.run_control().next_start() {
                     tokio::time::sleep_until(at.into()).await;
@@ -172,6 +181,9 @@ impl Scheduler {
             tracing::error!(error = %err, "leader pass failed");
         }
         self.settle_splits().await;
+        if let Err(err) = self.settle_merges().await {
+            tracing::error!(error = %err, "could not look for merges tasks wait for");
+        }
         let picked = match self.pick() {
             Ok(p) => p,
             Err(err) => {
@@ -215,9 +227,12 @@ impl Scheduler {
 
     async fn dispatch(&self, task: &TaskNode) {
         let started = async {
-            let brief = self.store.query(|c| c.task_brief(&task.task.id))?.brief;
-            let (model, effort) =
-                crate::domains::tasks::inherit::model_and_effort(&self.store, &task.task)?;
+            let brief = giving::brief(&self.rt, &self.store, &task.task.id)?.brief;
+            let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
+                &self.store,
+                &task.task,
+                RunRole::Worker,
+            )?;
             let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
             let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
             req.effort = effort;
@@ -269,6 +284,8 @@ fn relevant(e: &crate::events::PublishedEvent) -> bool {
     // A closed card may be what held a start.
     e.entity == "task"
         || e.entity == "ask"
+        // A merge may be what a task waits for.
+        || e.entity == "source"
         || e.json
             .get("type")
             .and_then(Value::as_str)

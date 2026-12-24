@@ -7,7 +7,6 @@ use gpui_kit::{
 };
 
 use super::page::PlanPage;
-use super::page_tests::calls;
 use crate::app::nav;
 use crate::demo::plan;
 use crate::store::Store;
@@ -52,62 +51,18 @@ fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) 
         assert!(order.windows(2).all(|w| top(w[0]) < top(w[1])), "in order");
         let texts = gpui_kit::base::test_support::texts(window);
         let shows = |t: &str| texts.iter().any(|x| x.text().contains(t));
-        assert!(shows("retry(policy_for(method)"), "the code of decision 1");
+        assert!(
+            shows("SAFE.contains"),
+            "the code of decision 2, all it says"
+        );
+        // Decision 1 is told in words; its code waits for a click.
+        assert!(shows("重试写在哪一层？") && !shows("policy_for(method), ||"));
         assert!(
             !shows("###") && !shows("**") && !shows("Alternative"),
             "{texts:?}"
         );
     })
     .unwrap();
-}
-
-#[gpui_kit::test]
-fn picking_the_other_choice_shows_its_code_and_goes_to_the_writer(cx: &mut TestAppContext) {
-    let (handle, page, store) = open_demo(1200., 2400., cx);
-    let shows = |cx: &mut TestAppContext, words: &str| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .any(|x| x.text().contains(words))
-        })
-        .unwrap()
-    };
-    assert!(shows(cx, "SAFE.contains") && !shows(cx, "rsplit"));
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
-    click(cx, "plan-swap-1");
-    assert!(shows(cx, "rsplit") && !shows(cx, "SAFE.contains"));
-    // Back and forth sends nothing.
-    click(cx, "plan-swap-1");
-    assert!(shows(cx, "SAFE.contains"));
-    click(cx, "plan-swap-1");
-    assert!(calls(cx, &store, "ask.answer").is_empty());
-    // ⌘↵ is the main button's key: it must not approve over a pick.
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("plan-approve").is_none());
-        let focus = page.read(cx).focus_handle();
-        window.focus(&focus, cx);
-        window.render_frame(cx);
-        let mac = cfg!(target_os = "macos");
-        window.press(if mac { "cmd-enter" } else { "ctrl-enter" }, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert!(calls(cx, &store, "plan.approve").is_empty());
-    let sent = calls(cx, &store, "ask.answer");
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(
-        sent[0].params["text"],
-        "这几个决定换一下：\n- 把「能重试的调用写成一张表」换成「按名字猜（get、list 开头的都重试）」"
-    );
 }
 
 /// P18 (12/22): at 700 by 600 the bar with a long note left nothing of the plan on screen.
@@ -118,7 +73,7 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
         page.update(cx, |p, cx| {
             let mut d = p.data.clone();
             let note = "请看看这里的拆分。".repeat(60);
-            d.reviews[0].body = format!("请审核\nSend it back to Captain\n---\n{note}");
+            d.reviews[0].body = format!("请审核\nSend it back to Quoll\n---\n{note}");
             p.show(d, cx);
         });
     });
@@ -216,28 +171,64 @@ fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
     let ask = cx.update(|cx| page.read(cx).data.reviews[0].clone());
     cx.update(|cx| {
         page.update(cx, |p, cx| {
-            let choice = p.parts().unwrap().decisions[1].choice.clone();
-            p.swap(&choice, cx);
+            let choice = p.parts().unwrap().decisions[1].clone();
+            p.pick(&choice, 1, cx);
             p.hand_over(cx);
             assert_eq!(p.swapped(), 1);
         });
     });
     cx.run_until_parked();
-    let show = |id: &str, cx: &mut TestAppContext| {
+    let again = handle.update(cx, |_, window, cx| {
+        let view = cx.new(|cx| PlanPage::new(plan::ROOT, window, cx));
+        view.read(cx).swaps == page.read(cx).swaps
+    });
+    assert!(again.unwrap(), "a page built again has the pick");
+    let show = |id: &str, follows: bool, cx: &mut TestAppContext| {
         let mut ask = ask.clone();
         ask.id = id.into();
         cx.update(|cx| {
             page.update(cx, |p, cx| {
                 let mut d = p.data.clone();
                 d.reviews = vec![ask];
+                if follows {
+                    let parts = d
+                        .doc
+                        .as_mut()
+                        .unwrap()
+                        .plan
+                        .as_mut()
+                        .unwrap()
+                        .parts
+                        .as_mut();
+                    parts.unwrap().decisions[1].choice = "按名字猜".into();
+                }
                 p.show(d, cx);
-                p.swapped()
+                let second = p
+                    .data
+                    .doc
+                    .as_ref()
+                    .unwrap()
+                    .plan
+                    .as_ref()
+                    .unwrap()
+                    .parts
+                    .as_ref();
+                let second = second.unwrap().decisions[1].clone();
+                (p.swapped(), p.unmet(&second))
             })
         })
     };
-    assert_eq!(show(&ask.id, cx), 1, "a late read of the old review");
-    assert_eq!(show("ask_next", cx), 0, "submitted again");
-    let _ = handle;
+    let late = show(&ask.id, false, cx);
+    assert_eq!(late, (1, false), "a late read of the old review");
+    // Without the pick in it, the main button must not turn into 批准.
+    assert_eq!(show("ask_next", false, cx), (1, true), "not followed");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plan-approve").is_none());
+        assert!(window.try_find("plan-picked-1").is_some());
+    })
+    .unwrap();
+    assert_eq!(show("ask_last", true, cx), (0, false), "followed");
 }
 
 /// Mac mini 12/23: an open comment in the brief opened it, its button said it was closed, and a
@@ -311,4 +302,57 @@ fn a_long_plan_has_a_bar_that_scrolls_it(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert!(at(cx) < px(-100.), "{:?}", at(cx));
+}
+
+#[gpui_kit::test]
+fn a_line_under_the_goal_goes_to_the_decisions(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_demo(1200., 500., cx);
+    let top = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            let card = w.try_find("plan-decision-0")?.bounds().top();
+            Some(card - w.find("plan-doc").bounds().top())
+        })
+        .unwrap()
+    };
+    assert!(top(cx).is_none_or(|y| y > px(300.)));
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        w.click("plan-to-decisions", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(top(cx).is_some_and(|y| y >= px(0.) && y < px(120.)));
+}
+
+/// With a real leader (12/24) such a plan was an empty table, and the work stood folded at the end.
+#[gpui_kit::test]
+fn a_plan_without_subtasks_shows_its_brief_where_the_tasks_would_be(cx: &mut TestAppContext) {
+    use super::document::Row;
+    let (_, page, _) = open_demo(1200., 2400., cx);
+    let mut d = cx.update(|cx| page.read(cx).data.clone());
+    let root = d.root_id.clone();
+    d.nodes.retain(|n| n.id == root);
+    let doc = d.doc.as_mut().unwrap();
+    doc.markdown = doc.markdown.replacen('\n', "\n\n网断了要能重试\n", 1);
+    for s in doc.sections.iter_mut().filter(|s| s.line > 0) {
+        s.line += 2;
+    }
+    doc.sections.push(super::data::Section {
+        task_id: root.clone(),
+        field: super::data::Field::Brief,
+        line: 2,
+        col: 0,
+    });
+    d.nodes[0].brief = "网断了要能重试".into();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let p = page.read(cx);
+        assert_eq!(
+            p.doc.rows[..4],
+            [Row::Goal, Row::TasksHead, Row::Tasks, Row::Brief]
+        );
+        assert!(matches!(p.doc.rows[4], Row::Piece(_)));
+    });
 }

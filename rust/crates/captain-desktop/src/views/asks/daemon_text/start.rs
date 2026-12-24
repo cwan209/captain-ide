@@ -7,7 +7,7 @@ use crate::{t, tf};
 
 /// Before the hint.
 const FIX: &str = " Fix: ";
-const MOVED: &str = "Captain's folder was moved from ";
+const MOVED: &str = "Quoll's folder was moved from ";
 const MOVED_END: &str = ": this task's work is there";
 const LINK: &str = "make a link at the old place, then restart the daemon: ";
 const APART: &str = "waits for several subtasks whose branches conflict: ";
@@ -16,10 +16,10 @@ const NAME_TAKEN: &str = "the repository has a branch named ";
 const RENAME: &str = "Rename it: ";
 const SLOW: &str = "git took too long to put the files into ";
 const SLOW_END: &str = " and was stopped";
-const BUSY: &str = "a git command Captain started earlier ";
+const BUSY: &str = "a git command Quoll started earlier ";
 
 /// Why, and what to do about it where that is not on the task page.
-pub(super) fn cause(text: &str) -> (String, Option<String>) {
+pub(in crate::views::asks) fn cause(text: &str) -> (String, Option<String>) {
     known(text).map_or_else(
         || (reason(text.split_once(FIX).map_or(text, |(w, _)| w)), None),
         |(why, how)| (why, Some(how)),
@@ -31,8 +31,8 @@ fn known(text: &str) -> Option<(String, String)> {
         let link = text.split_once(LINK)?.1.trim().trim_end_matches('.');
         return Some((
             tf!(
-                "Captain 的文件夹从 {was} 移到了 {is}，git 还记着旧位置；什么都没丢",
-                "Captain's folder was moved from {was} to {is}, and git still knows the old place; nothing is lost"
+                "Quoll 的文件夹从 {was} 移到了 {is}，git 还记着旧位置；什么都没丢",
+                "Quoll's folder was moved from {was} to {is}, and git still knows the old place; nothing is lost"
             ),
             tf!(
                 "在旧位置放一个链接，再重启后台。在终端里运行：\n{link} && capi daemon restart",
@@ -59,8 +59,8 @@ fn known(text: &str) -> Option<(String, String)> {
         let rename = between(text, RENAME, FIX)?.trim_end_matches('.');
         return Some((
             tf!(
-                "仓库里有一个叫 {name} 的分支，git 就建不了 Captain 自己的分支（{name}/…）",
-                "the repository has a branch named {name}, so git cannot make Captain's own branches ({name}/…)"
+                "仓库里有一个叫 {name} 的分支，git 就建不了 Quoll 自己的分支（{name}/…）",
+                "the repository has a branch named {name}, so git cannot make Quoll's own branches ({name}/…)"
             ),
             tf!("给它改个名：\n{rename}", "Rename it:\n{rename}"),
         ));
@@ -94,7 +94,7 @@ mod tests {
 
     fn card(why: &str) -> String {
         let body = format!(
-            "Captain could not start \"Shop\": {why} Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart."
+            "Quoll could not start \"Shop\": {why} Fix it and change the task (or start it by hand); Quoll tries again only then, or after a daemon restart."
         );
         work(&body).unwrap().text
     }
@@ -103,9 +103,9 @@ mod tests {
     fn the_way_out_is_on_the_card() {
         assert_eq!(
             card(
-                "Captain's folder was moved from /a/old to /a/new: this task's work is there, but git knows it at the old place. Nothing is lost. Fix: make a link at the old place, then restart the daemon: ln -s '/a/new' '/a/old'."
+                "Quoll's folder was moved from /a/old to /a/new: this task's work is there, but git knows it at the old place. Nothing is lost. Fix: make a link at the old place, then restart the daemon: ln -s '/a/new' '/a/old'."
             ),
-            "原因：Captain 的文件夹从 /a/old 移到了 /a/new，git 还记着旧位置；什么都没丢。\n在旧位置放一个链接，再重启后台。在终端里运行：\nln -s '/a/new' '/a/old' && capi daemon restart\n然后点「重试」。"
+            "原因：Quoll 的文件夹从 /a/old 移到了 /a/new，git 还记着旧位置；什么都没丢。\n在旧位置放一个链接，再重启后台。在终端里运行：\nln -s '/a/new' '/a/old' && capi daemon restart\n然后点「重试」。"
         );
         assert_eq!(
             card(
@@ -114,7 +114,7 @@ mod tests {
             "原因：它等的几个子任务改了同样的地方，合不到一起（captain/t_2：a.rs, b.rs）。\n在计划页给这几个子任务排好先后，再重新打开后一个，让它的 agent 合并前一个的分支。\n然后点「重试」。"
         );
         let taken = card(
-            "the repository has a branch named quoll, and next to it git cannot make Captain's own branches (quoll/<task>). Rename it: git -C /w/app branch -m quoll <new name>.",
+            "the repository has a branch named quoll, and next to it git cannot make Quoll's own branches (quoll/<task>). Rename it: git -C /w/app branch -m quoll <new name>.",
         );
         assert!(
             taken.contains("\ngit -C /w/app branch -m quoll <new name>\n"),
@@ -135,7 +135,7 @@ mod tests {
     fn the_daemon_still_writes_every_marker() {
         daemon_writes(&[
             ("scheduler/stuck.rs", &[FIX]),
-            ("scheduler/go_on.rs", &[FIX]),
+            ("asks.rs", &[FIX]),
             ("git/worktrees/moved.rs", &[MOVED, MOVED_END, LINK]),
             ("git/worktrees/pr_units.rs", &[APART, NOT_MERGED]),
             (

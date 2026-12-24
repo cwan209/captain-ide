@@ -8,7 +8,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{Core, Origin, TaskIntent};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
@@ -17,8 +16,8 @@ use super::Captain;
 use crate::domains::git::Worktrees;
 use crate::domains::git::repo_guard::repo_dir;
 use crate::domains::git::ship::auto_pr;
-use crate::domains::sources::pr_status::pr_status_of;
-use crate::domains::subscriptions::pr_links::prs_in;
+use crate::domains::git::ship::recheck::pending;
+use crate::domains::sources::pr_checks::{has_checks, newest_pr};
 use crate::domains::workspace_config::PullRequestMode;
 
 const TICK: Duration = Duration::from_secs(5);
@@ -35,6 +34,10 @@ struct Held {
     since_ms: i64,
     /// Captain knows that the task is done, not that the checks passed.
     told: bool,
+    /// No CI looks at its PR: the news waits only while Captain checks again what it merged in
+    /// (`git/ship/recheck.rs`).
+    #[serde(default)]
+    no_ci: bool,
 }
 
 /// How the task's PR stands.
@@ -56,6 +59,18 @@ enum Next {
     Say(String),
     /// And once more when the checks have passed.
     SayAndFollow(String),
+}
+
+/// The same where no CI runs: `open` while something merged in is not checked yet.
+fn next_unchecked(held: &Held, age_ms: i64, wait_ms: i64, open: bool) -> Next {
+    let plain = &held.text;
+    match open {
+        false => Next::Say(plain.clone()),
+        true if age_ms < wait_ms => Next::Wait,
+        true => Next::Say(format!(
+            "{plain} Other work was merged into its PR after its check, and the two together are not checked yet: do not call it checked."
+        )),
+    }
 }
 
 /// What to do about `held` now that its PR stands like `pr`.
@@ -88,31 +103,13 @@ fn next(held: &Held, age_ms: i64, wait_ms: i64, pr: &Pr) -> Next {
 /// How the newest PR Captain opened for the task stands, as the sources last saw it, and the commit
 /// it was at then.
 fn pr_of(c: &Core, task_id: &str) -> Result<(Pr, String), CaptainError> {
-    let prs = c.artifact_list(&ArtifactListParams {
-        task_id: Some(task_id.to_owned()),
-        root_id: None,
-        kind: Some("pr".into()),
-    })?;
-    let Some((key, url)) = prs
-        .iter()
-        .filter(|a| a.created_by == "system")
-        .find_map(|a| prs_in(&a.ref_).into_iter().next())
-    else {
+    let Some((url, newest)) = newest_pr(c, task_id)? else {
         return Ok((Pr::None, String::new()));
     };
-    let mut newest = None;
-    for source in c.source_list()? {
-        if let Some(it) = c.source_items(&source.id)?.remove(&key)
-            && let Some(status) = pr_status_of(&it.snapshot)
-            && newest.as_ref().is_none_or(|(at, _)| *at < it.polled_at)
-        {
-            newest = Some((it.polled_at, status));
-        }
-    }
-    let head = newest.as_ref().map(|(_, s)| s.head_sha.clone());
+    let head = newest.as_ref().map(|s| s.head_sha.clone());
     let pr = match newest {
-        Some((_, s)) if s.state != "OPEN" => Pr::Over,
-        Some((_, s)) => match s.checks.as_deref() {
+        Some(s) if s.state != "OPEN" => Pr::Over,
+        Some(s) => match s.checks.as_deref() {
             Some("SUCCESS") => Pr::Passed(url),
             Some("FAILURE" | "ERROR") => Pr::Failed(url),
             _ => Pr::Running(url),
@@ -129,18 +126,6 @@ fn outdated(pr: Pr) -> Pr {
         Pr::Passed(url) | Pr::Failed(url) | Pr::Running(url) => Pr::Running(url),
         Pr::Over | Pr::None => Pr::None,
     }
-}
-
-/// Whether PRs of the repository in `dir` get checks: GitHub says nothing about a new PR's checks
-/// until the first one has begun, and without any there is nothing to wait for.
-fn has_checks(dir: &Path) -> bool {
-    std::fs::read_dir(dir.join(".github/workflows")).is_ok_and(|files| {
-        files.flatten().any(|f| {
-            f.path()
-                .extension()
-                .is_some_and(|e| e == "yml" || e == "yaml")
-        })
-    })
 }
 
 /// News that waits, by task.
@@ -173,7 +158,7 @@ impl Captain {
         if *map != before {
             let text = serde_json::to_string(map).unwrap_or_default();
             if let Err(e) = std::fs::write(&file, text) {
-                tracing::warn!(error = %e, "could not keep Captain's waiting news");
+                tracing::warn!(error = %e, "could not keep Quoll's waiting news");
             }
         }
         out
@@ -198,13 +183,15 @@ impl Captain {
         };
         // The person's own checkout can be days behind origin; the task's began at the newest.
         let theirs = repo_dir(Path::new(&self.opts.workspace), &repo);
-        if !has_checks(&theirs) && !at.is_some_and(|p| has_checks(Path::new(&p))) {
+        let no_ci = !has_checks(&theirs) && !at.is_some_and(|p| has_checks(Path::new(&p)));
+        if no_ci && !self.store.query(|c| pending(c, &id)).unwrap_or(false) {
             return false;
         }
         let held = Held {
             text: text.to_owned(),
             since_ms: self.rt.clock.now_ms(),
             told: false,
+            no_ci,
         };
         self.with_waiting(|w| w.insert(id, held));
         true
@@ -242,13 +229,16 @@ impl Captain {
                 // Taken up again, it will be done again.
                 let repo = c.worktree_for_task(&id)?.map(|w| w.repo);
                 Ok(if done {
-                    Some((pr_of(c, &id)?, repo))
+                    Some((pr_of(c, &id)?, repo, h.no_ci && pending(c, &id)?))
                 } else {
                     None
                 })
             });
             let step = match look {
-                Ok(Some(((pr, seen_at), repo))) => {
+                Ok(Some((_, _, open))) if h.no_ci => {
+                    next_unchecked(&h, now - h.since_ms, self.opts.done_wait_ms, open)
+                }
+                Ok(Some(((pr, seen_at), repo, _))) => {
                     let old = match (self.done_news.worktrees.get(), repo) {
                         (Some(w), Some(repo)) if !seen_at.is_empty() => {
                             w.ahead_of_pr(Path::new(&repo), &id, &seen_at).await
@@ -295,7 +285,19 @@ mod tests {
             text: "Task t_1 \"Cart\" is now done (by run r_1).".into(),
             since_ms: 0,
             told,
+            no_ci: false,
         }
+    }
+
+    #[test]
+    fn without_ci_the_news_waits_for_the_check_of_what_was_merged_in() {
+        let at = |age: i64, open: bool| next_unchecked(&held(false), age, WAIT, open);
+        assert_eq!(at(1000, true), Next::Wait);
+        assert_eq!(at(1000, false), Next::Say(held(false).text));
+        let Next::Say(late) = at(WAIT, true) else {
+            panic!("the time is up");
+        };
+        assert!(late.contains("do not call it checked"));
     }
 
     #[test]

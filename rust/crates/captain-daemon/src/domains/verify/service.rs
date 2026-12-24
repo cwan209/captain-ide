@@ -30,6 +30,8 @@ mod handed_early;
 pub(crate) mod judge;
 mod leader;
 mod left_out;
+mod light;
+mod merged;
 mod not_checked;
 mod off_branch;
 mod panel;
@@ -38,6 +40,7 @@ mod record;
 mod recovery;
 mod reworded;
 mod rework;
+mod settings_fixed;
 mod settle;
 pub(crate) mod told;
 mod turn_over;
@@ -53,9 +56,9 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
 use crate::domains::git::ship::late::CheckAgain;
+use crate::domains::git::ship::recheck::MergedIn;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::tasks::input::check_models;
-use crate::domains::workspace_config;
 use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
@@ -382,11 +385,10 @@ impl Verify {
             ),
             TaskPlace::Plain { .. } => (None, None),
         };
-        // A tree without a repository has no build or tests to run (§15.2): the verifier judges alone.
-        let commands = match &repo {
-            Some(r) => workspace_config::checks_of(&self.rt.config, Path::new(r))?,
-            None => Vec::new(),
-        };
+        // A tree without a repository has no build or tests to run (§15.2): the verifier judges
+        // alone. So it does where a light task changed no file.
+        let untouched = self.light_and_untouched(task, own.as_ref(), &place).await?;
+        let commands = self.checks_for(repo.as_deref().filter(|_| !untouched))?;
         let mut results: Vec<CommandResult> = Vec::new();
         let jail = if commands.is_empty() {
             Jail::default()
@@ -441,7 +443,12 @@ impl Verify {
         let worded = self.log_head();
         let task = &self.store.query(|c| c.task_get(&task.id))?.task.task;
         let brief = self
-            .brief_at(task, own.as_ref(), place.path(), &commands)
+            .brief_at(
+                task,
+                own.as_ref(),
+                place.path(),
+                (!untouched).then_some(commands.as_slice()),
+            )
             .await?;
         let judge = self.leaf_judge(task)?;
         let runs = self
@@ -718,7 +725,15 @@ impl Domain for Verify {
             // A failure is a card.
             tokio::spawn(async move { me.verify_or_tell(&task, "late commits").await.map(|_| ()) });
         });
-        self.lock().subs.extend([on_commit, on_run, on_late]);
+        let me = Arc::clone(&self);
+        let on_merge = self
+            .rt
+            .bus
+            .on(move |MergedIn(task): &MergedIn| me.drop_merged(task));
+        self.lock()
+            .subs
+            .extend([on_commit, on_run, on_late, on_merge]);
+        Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);
         if !pending.is_empty() || !missed.is_empty() {

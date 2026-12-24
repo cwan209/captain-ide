@@ -15,20 +15,24 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
 const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, and a Chrome you start fails in your sandbox, so do not try. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
 
+/// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
+/// the criterion came back as a third card (real Claude, 12/24, round 8).
+const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you: where your sandbox stops such a command, do not ask for it again. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
 fn pull_request(prs: &[String], opens_later: bool) -> String {
-    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Captain has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
+    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Quoll has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
     if !prs.is_empty() {
         return format!(
-            "- Captain opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
+            "- Quoll opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
             prs.join(", ")
         );
     }
     if opens_later {
         return format!(
-            "- Captain has opened no pull request from this branch yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, so a criterion that a PR is open does not fail for that. {NO_GH}"
+            "- Quoll has opened no pull request from this branch yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, so a criterion that a PR is open does not fail for that. {NO_GH}"
         );
     }
     String::new()
@@ -37,7 +41,7 @@ fn pull_request(prs: &[String], opens_later: bool) -> String {
 /// Only Captain can push the branch, and it does so after the pass. A check failed finished work
 /// because GitHub had been out of reach for Captain, and nobody in the tree could mend that (Luke
 /// 12/24).
-const CAPTAIN_PUSHES: &str = "- Pushing this branch is Captain's job, not the worker's: it does that after the check (a subtask goes out with its tree) and tries again by itself when the network was away. So a criterion that this work is pushed, on origin or in its pull request holds when it is committed on this branch. A push of this branch that is missing or failed, also when the task's log or a card says so, never lowers the result and is no step that did not run; leave it out of the summary.";
+const CAPTAIN_PUSHES: &str = "- Pushing this branch is Quoll's job, not the worker's: it does that after the check (a subtask goes out with its tree) and tries again by itself when the network was away. So a criterion that this work is pushed, on origin or in its pull request holds when it is committed on this branch. A push of this branch that is missing or failed, also when the task's log or a card says so, never lowers the result and is no step that did not run; leave it out of the summary.";
 
 /// A reopened task whose branch got other tasks' work since: the diff above shows the rest.
 fn landed_before(own: &OwnWork) -> String {
@@ -62,7 +66,7 @@ impl Verify {
         task: &Task,
         own: Option<&OwnWork>,
         path: &str,
-        commands: &[String],
+        commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let brief = self.brief(task, own, commands)?;
         let Some(own) = own else {
@@ -76,11 +80,13 @@ impl Verify {
         })
     }
 
+    /// `commands`: the person's checks that passed, or `None` where the task changed no file they
+    /// could be about.
     pub(super) fn brief(
         &self,
         task: &Task,
         own: Option<&OwnWork>,
-        commands: &[String],
+        commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let (
             person::Notes {
@@ -106,14 +112,16 @@ impl Verify {
             own.map_or_else(String::new, landed_before),
             if base_sha.is_none() {
                 "- There is no repository, so no build or test commands.".to_owned()
-            } else if commands.is_empty() {
+            } else if let Some([]) = commands {
                 // Dogfood #305: nobody ran the repository's own linters and the PR would fail them.
                 "- No verify commands are configured for this repository. If the worker's evidence names none of the repository's own checks (the linters, formatters and tests its config sets), run the ones that only read (e.g. a linter without --fix) and say in the summary what they report.".to_owned()
-            } else {
+            } else if let Some(commands) = commands {
                 format!(
                     "- These already passed here: {}.",
                     commands.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
                 )
+            } else {
+                super::light::NO_FILE_CHANGED.to_owned()
             },
             if evidence.is_empty() && !below.is_empty() {
                 String::new()
@@ -136,7 +144,7 @@ impl Verify {
             if allowed.is_empty() {
                 String::new()
             } else {
-                format!("- The person allowed these commands to run outside the sandbox, so running them there is approved, not a way around it:\n{}", allowed.join("\n"))
+                format!("{ALLOWED}\n{}", allowed.join("\n"))
             },
             pull_request(&prs, delivers && task.parent_id.is_none()),
             if delivers { CAPTAIN_PUSHES.to_owned() } else { String::new() },
@@ -165,7 +173,7 @@ impl Verify {
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
             "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it under Details as a note if it matters.",
-            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
+            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Quoll compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -176,7 +184,7 @@ impl Verify {
             if base_sha.is_none() {
                 "Another agent did this task in this directory: a plain folder (no git) that the task tree shares, so earlier tasks’ files may be here too. Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
             } else {
-                "Another agent did this task in this directory (its git worktree, on the task's own branch). Judge whether the work meets every acceptance criterion. Do not change any file. Captain merges this branch (into its parent task's branch, or the default branch for a top-level task) only after you pass it, so the work is not there yet: a criterion that the work is committed, or lands on the default branch, holds when it is committed on this branch. The default branch, or work this task builds on, may have been merged into it since the task was written, to keep its PR free of conflicts. That is not this task's change: where a criterion compares with a commit or an earlier state, judge what this task itself changed, and what such a merge brought in fails nothing.".to_owned()
+                "Another agent did this task in this directory (its git worktree, on the task's own branch). Judge whether the work meets every acceptance criterion. Do not change any file. Quoll merges this branch (into its parent task's branch, or the default branch for a top-level task) only after you pass it, so the work is not there yet: a criterion that the work is committed, or lands on the default branch, holds when it is committed on this branch. The default branch, or work this task builds on, may have been merged into it since the task was written, to keep its PR free of conflicts. That is not this task's change: where a criterion compares with a commit or an earlier state, judge what this task itself changed, and what such a merge brought in fails nothing.".to_owned()
             },
             format!("## The task as the worker got it\n\n{task_brief}"),
             // Dogfood #302: the person told the worker in its terminal to drop an example; the

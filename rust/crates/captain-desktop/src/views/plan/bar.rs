@@ -52,8 +52,8 @@ impl PlanPage {
         Some(
             if crate::views::captain::chat::reports_working(d) {
                 t!(
-                    "Captain 正在工作，会处理你的评论",
-                    "Captain is at work and will take up your comments"
+                    "Quoll 正在工作，会处理你的评论",
+                    "Quoll is at work and will take up your comments"
                 )
             } else {
                 // The daemon gathers them while the plan is under review (`plans/comments.rs`).
@@ -190,7 +190,7 @@ impl PlanPage {
     /// 批准并开始; with decisions to change, handing those over comes first. Approving would start
     /// the plan as it is written and drop the picks without a word.
     fn main_button(&self, approve: Action, wait: bool, cx: &mut Context<Self>) -> AnyElement {
-        let n = self.swapped();
+        let n = self.changes();
         if n > 0 {
             let label = tf!(
                 "交给负责人改 {n} 处",
@@ -202,8 +202,8 @@ impl PlanPage {
                     .disabled(wait)
                     .on_click(cx.listener(|p, _, _, cx| p.hand_over(cx))),
                 t!(
-                    "负责人改好后会再交上来；想直接批准，先点「不改了」",
-                    "The leader changes the plan and submits it again; to approve as it is, press “Keep it” first"
+                    "负责人改好后会再交上来；想直接批准，先选回推荐的",
+                    "The leader changes the plan and submits it again; to approve as it is, pick the recommended options again"
                 ),
                 parts::key(APPROVE_KEY),
             )

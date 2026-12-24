@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Runs, lock};
 use crate::files::write_private_json;
+use crate::run_control::StoppedBy;
 
 /// How the card starts: how the daemon finds it again, and what the desktop app reads.
 const LEAD: &str = "The usage limit is reached";
@@ -29,6 +30,7 @@ const LONGEST_MS: i64 = 60 * 60_000;
 /// After the reset time: clocks differ.
 const MARGIN_MS: i64 = 30_000;
 const MAX_SAID: usize = 300;
+const STARTING_POLL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -143,9 +145,8 @@ impl Runs {
     }
 
     pub(super) fn on_limit(&self, run: &Run, said: &str) {
-        // Captain's own message is the person's to send again.
         let goes_on =
-            run.role != RunRole::Captain && run.task_id.is_some() && !self.is_follow_up(&run.id);
+            run.role == RunRole::Captain || (run.task_id.is_some() && !self.is_follow_up(&run.id));
         let news = lock(&self.limit).hit(
             goes_on.then_some(run.id.as_str()),
             self.first_pause(),
@@ -164,7 +165,7 @@ impl Runs {
             let said: String = said.trim().chars().take(MAX_SAID).collect();
             let p = CreateAskParams {
                 body: format!(
-                    "{LEAD}. Captain starts no new agent. It tries again by itself, and once that works every agent goes on from where it stopped. Close this card to try right now.\nThe agent says: {said}"
+                    "{LEAD}. Quoll starts no new agent. It tries again by itself, and once that works every agent goes on from where it stopped. Close this card to try right now.\nThe agent says: {said}"
                 ),
                 kind: Some(AskKind::Stuck),
                 reason: Some(AskReason::UsageLimit),
@@ -195,8 +196,9 @@ impl Runs {
     }
 
     /// A run got something done: over, if it was one the limit had stopped. Captain's own turn
-    /// only says that it is worth a try now: there are limits of a single model, and each word to a
-    /// Captain on another one woke every agent into the same limit, with a new card (12/23).
+    /// only says that it is worth a try now, unless it had stopped there itself: there are limits of
+    /// a single model, and each word to a Captain on another one woke every agent into the same
+    /// limit, with a new card (12/23).
     pub(super) fn limit_is_over_for(&self, run: &Run, turn_ended: bool) {
         let mut st = lock(&self.limit);
         let Some(l) = st.limit.as_mut() else { return };
@@ -231,20 +233,40 @@ impl Runs {
         tokio::spawn(async move {
             for id in l.waiting {
                 if went_on.as_ref() != Some(&id) {
-                    me.tell_to_go_on(&id, GO_ON).await;
+                    while me.is_starting(&id) && !me.rt.shutdown.is_cancelled() {
+                        tokio::time::sleep(STARTING_POLL).await;
+                    }
+                    me.tell_to_go_on(&id, StoppedBy::Limit).await;
                 }
             }
         });
     }
 
+    /// Resumed after a restart, and its session is not up yet: it cannot be told anything.
+    fn is_starting(&self, id: &str) -> bool {
+        self.get(id)
+            .is_ok_and(|r| matches!(r.state, RunState::Queued | RunState::Starting))
+    }
+
     /// False when the run is over, or carried on already.
-    pub(super) async fn tell_to_go_on(&self, id: &str, text: &str) -> bool {
-        let waits = self
+    pub(super) async fn tell_to_go_on(&self, id: &str, by: StoppedBy) -> bool {
+        let Some(run) = self
             .get(id)
-            .is_ok_and(|r| matches!(r.state, RunState::Errored | RunState::Idle));
-        if !waits {
+            .ok()
+            .filter(|r| matches!(r.state, RunState::Errored | RunState::Idle))
+        else {
             return false;
+        };
+        if run.role == RunRole::Captain {
+            return match self.captain.get() {
+                Some(c) => c.go_on(id, by).await,
+                None => false,
+            };
         }
+        let text = match by {
+            StoppedBy::Limit => GO_ON,
+            StoppedBy::Outage => super::outage::GO_ON,
+        };
         match self.send_to_run(id, text, Origin::System).await {
             Ok(_) => true,
             Err(e) => {
@@ -267,7 +289,7 @@ impl Runs {
         open
     }
 
-    fn wait_for_limit(&self) {
+    pub(super) fn wait_for_limit(&self) {
         let Some(me) = self.me() else { return };
         // The clock, not one long sleep: that stands still while the computer sleeps.
         let every = Duration::from_millis(
@@ -299,9 +321,11 @@ impl Runs {
                 Due::NotYet => return,
                 // Nobody to try it with: the next agent that starts will tell.
                 Due::Nobody => return self.lift_limit(None),
+                // Forgotten, it sat at its prompt for good, without a card (exploratory I102, 12/24).
+                Due::Try(id) if self.is_starting(&id) => return self.try_soon(),
                 Due::Try(id) => {
                     self.save_limit();
-                    if self.tell_to_go_on(&id, GO_ON).await {
+                    if self.tell_to_go_on(&id, StoppedBy::Limit).await {
                         return;
                     }
                     self.forget_waiting(&id);
@@ -317,6 +341,14 @@ impl Runs {
             .is_some_and(|l| l.waiting.iter().any(|w| w == run_id))
     }
 
+    /// At the next look, starting with the next of those who wait.
+    fn try_soon(&self) {
+        if let Some(l) = lock(&self.limit).limit.as_mut() {
+            l.tried = None;
+            l.until = 0;
+        }
+    }
+
     fn forget_waiting(&self, id: &str) {
         if let Some(l) = lock(&self.limit).limit.as_mut() {
             l.waiting.retain(|w| w != id);
@@ -325,16 +357,17 @@ impl Runs {
         }
     }
 
-    /// What the last daemon knew of it. Before its runs are resumed.
-    pub(super) fn load_limit(&self) {
+    /// What the last daemon knew of it, if anything. Before its runs are resumed; after that,
+    /// [`Runs::wait_for_limit`]: until then those who wait are the last daemon's runs, all over.
+    pub(super) fn load_limit(&self) -> bool {
         let Some(l) = std::fs::read(self.limit_file())
             .ok()
             .and_then(|b| serde_json::from_slice::<Limit>(&b).ok())
         else {
-            return;
+            return false;
         };
         lock(&self.limit).limit = Some(Limit { tried: None, ..l });
-        self.wait_for_limit();
+        true
     }
 
     /// `next` carries on for `run`, which waits for the limit or, unless it was `idle`, would run

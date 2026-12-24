@@ -135,7 +135,7 @@ impl Runs {
                 .query(|c| c.ask_open_stuck_of_run(&run.id))
                 .unwrap_or_default();
             for a in &stuck {
-                self.dismiss(&a.id, "its run was interrupted by a Captain restart");
+                self.dismiss(&a.id, "its run was interrupted by a Quoll restart");
             }
             if self.set_variant_aside(&item) {
                 continue;
@@ -187,7 +187,7 @@ impl Runs {
                 .is_some_and(|a| a.capabilities().resume);
             if run.session_ref.is_none() || !resumable {
                 ask(format!(
-                    "Run {} was {was} when the Captain daemon stopped and cannot be resumed. Start it again.",
+                    "Run {} was {was} when the Quoll daemon stopped and cannot be resumed. Start it again.",
                     run.id
                 ));
                 report.asked.push(run.id.clone());
@@ -307,10 +307,14 @@ impl Runs {
                     tracing::info!(from = run.id, to = next.id, %was, quiet, "run resumed after daemon restart");
                 }
                 Err(e) => {
-                    ask(format!(
-                        "Run {} was {was} when the Captain daemon stopped; resuming it failed. Start it again.",
+                    let what = format!(
+                        "Run {} was {was} when the Quoll daemon stopped; resuming it failed",
                         run.id
-                    ));
+                    );
+                    self.could_not_start(&run, was, killed_children.contains(&run.id), &what, &e);
+                    if run.role == RunRole::Leader {
+                        self.reroute_from_leader(&run.id);
+                    }
                     report.asked.push(run.id.clone());
                     tracing::error!(run_id = run.id, error = %e, "resume failed");
                 }
@@ -324,7 +328,7 @@ impl Runs {
     /// The process that asked is gone, so nobody can act on an answer to its permission requests
     /// (Mac mini 12/16) or to what blocked it in its terminal (#678).
     pub(super) fn close_dead_dialogs(&self, run_id: &str) {
-        self.close_stale_permissions(run_id, "its run was interrupted by a Captain restart", None);
+        self.close_stale_permissions(run_id, "its run was interrupted by a Quoll restart", None);
         self.close_blocked_asks(run_id);
     }
 
@@ -337,7 +341,7 @@ impl Runs {
             id,
             kind: "note".into(),
             text: format!(
-                "Run {} was {was} when the Captain daemon stopped. Its session went on as {next}, told to check the step it was in.",
+                "Run {} was {was} when the Quoll daemon stopped. Its session went on as {next}, told to check the step it was in.",
                 run.id
             ),
         };
@@ -419,13 +423,11 @@ impl Runs {
             Ok(_) if knows => {}
             Ok(fresh) => self.tell_started_over(&run, &fresh),
             Err(e) => {
-                self.ask(
-                    &run.id,
-                    run.task_id.clone(),
-                    AskKind::Interrupted,
-                    format!("Run {} could not resume its session, and a fresh start failed too. Start it again.", run.id),
-                    None,
+                let what = format!(
+                    "Run {} could not resume its session, and a fresh start failed too",
+                    run.id
                 );
+                self.could_not_start(&run, RunState::Working, false, &what, &e);
                 tracing::error!(error = %e, "fresh start after failed resume failed");
             }
         }
@@ -617,7 +619,7 @@ impl Runs {
         if !self.opts.safe_mode {
             self.close_early_exits();
         }
-        self.load_limit();
+        let limited = self.load_limit();
         self.load_unanswered();
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
@@ -637,12 +639,15 @@ impl Runs {
         let recovery = if self.opts.safe_mode {
             self.leave_for_later(interrupted, &killed_children)
         } else {
-            let mut items = self.left_in_safe_mode(&mut killed_children);
+            let (mut items, left) = self.left_over(&mut killed_children);
             items.extend(interrupted);
             let report = self.recover(items, &killed_children).await;
-            self.forget_left_in_safe_mode();
+            self.forget_left(left);
             report
         };
+        if limited {
+            self.wait_for_limit();
+        }
         let out = serde_json::json!({
             "spooledSignals": replayed,
             "orphanedProcs": orphans,

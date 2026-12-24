@@ -12,6 +12,7 @@ use captain_protocol::{AskReason, CaptainError};
 use serde_json::Value;
 
 use super::landing::STOP_WAIT;
+use super::recheck::UNCHECKED;
 use super::{ShipTrees, auto_pr};
 use crate::config::DaemonConfig;
 use crate::domains::git::cmd::git_ok;
@@ -255,7 +256,7 @@ impl ShipTrees {
                         return self.note(
                             &task.id,
                             format!(
-                                "{MERGED_NOTE}{base}: merged {base} in and pushed. The two together were not verified again."
+                                "{MERGED_NOTE}{base}: merged {base} in and pushed. {UNCHECKED}"
                             ),
                         );
                     }
@@ -432,7 +433,7 @@ pub(super) fn agent_note(
         )
     };
     format!(
-        "[captain] Task {} \"{}\" was done and verified, but its PR is not ready to merge: {what}. {} The task is open again; resolving this is your job. {job} Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+        "[capi] Task {} \"{}\" was done and verified, but its PR is not ready to merge: {what}. {} The task is open again; resolving this is your job. {job} Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
         short_id(id),
         task.title,
         o.url()

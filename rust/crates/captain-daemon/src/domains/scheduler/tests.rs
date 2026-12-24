@@ -136,7 +136,7 @@ async fn start_failures_are_told_once_and_block_until_the_task_changes() {
     assert_eq!(asks.len(), 1);
     assert_eq!(
         asks[0].body,
-        "Captain could not start \"a\": no repository. Fix: capi task set --repo. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart."
+        "Quoll could not start \"a\": no repository. Fix: capi task set --repo. Fix it and change the task (or start it by hand); Quoll tries again only then, or after a daemon restart."
     );
     assert!(
         scheduler(&h, 3)
@@ -145,6 +145,20 @@ async fn start_failures_are_told_once_and_block_until_the_task_changes() {
             .iter()
             .all(|n| n.task.id != a)
     );
+    // The ask says that a restart tries again.
+    let blocked = |started: &str| {
+        h.store
+            .query(|c| super::stuck::start_blocked(c, &a, &task.updated_at, started))
+            .unwrap()
+    };
+    assert!(blocked(&asks[0].created_at));
+    assert!(!blocked("2999-01-01T00:00:00.000Z"));
+    // Something else is in the way now: the one ask says so.
+    let other = CaptainError::new(captain_protocol::ErrorCode::Validation, "no such model");
+    raise_start_failure(&h.store, &a, &task.title, &task.updated_at, "", &other).unwrap();
+    let asks = open_asks(&h, &a);
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].body.contains("no such model"));
     clear_start_failure(&h.store, &a).unwrap();
     assert!(open_asks(&h, &a).is_empty());
 }
@@ -181,6 +195,9 @@ async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
         .map(|e| e.json)
         .collect();
     s.leaders.observe(&events).unwrap();
+    for id in [&a, &b] {
+        h.rt.joining.over(id).await;
+    }
     s.pass().await;
     let to_leader: Vec<String> = sent(&h)
         .into_iter()
@@ -190,7 +207,7 @@ async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
     assert_eq!(to_leader.len(), 1, "{to_leader:?}");
     let news = &to_leader[0];
     assert!(
-        news.starts_with("[captain] News in your tree \"root\":"),
+        news.starts_with("[capi] News in your tree \"root\":"),
         "{news}"
     );
     assert!(news.contains("\"a\" is now done."));
@@ -226,7 +243,7 @@ async fn the_leader_leaves_a_subtask_captain_paused() {
     s.pass().await;
     let heard = sent(&h)
         .into_iter()
-        .any(|(_, t)| t.contains("\"a\" is now blocked. Captain paused it: leave it"));
+        .any(|(_, t)| t.contains("\"a\" is now blocked. Quoll paused it: leave it"));
     assert!(heard);
 }
 

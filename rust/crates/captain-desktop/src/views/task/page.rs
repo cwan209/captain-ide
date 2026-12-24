@@ -53,6 +53,7 @@ use crate::views::trial::page::TrialPage;
 
 mod links;
 mod notice;
+mod pr_card;
 mod tab_bar;
 mod terminal;
 mod work;
@@ -190,6 +191,7 @@ impl TaskPage {
         let subs = vec![
             cx.subscribe(&store, |this, _, _: &Changed, cx| this.data_changed(cx)),
             cx.subscribe(&links, Self::link_event),
+            cx.subscribe_in(&prs, window, Self::show_card),
             cx.subscribe_in(
                 &nav::navigator(cx),
                 window,
@@ -398,7 +400,11 @@ impl TaskPage {
                 } else {
                     terminal::attach(&r, self.store.read(cx))
                 };
-                let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
+                let first = cx.new(|cx| {
+                    TermPane::new(r.clone(), connect, cx)
+                        .in_dir(&dir)
+                        .taking_files()
+                });
                 let pane = Pane {
                     run: r,
                     ended,

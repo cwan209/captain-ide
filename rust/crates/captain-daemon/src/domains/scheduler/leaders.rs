@@ -23,9 +23,11 @@ use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
 use super::unsplit::left_before_split;
 use crate::domains::git::integration::CONFLICT_NOTE;
 use crate::domains::git::send_back::logged;
+use crate::domains::lessons::giving;
 use crate::domains::runs::ended_for_restart;
 use crate::domains::runs::service::early_exit::never_worked;
 use crate::domains::runs::service::overtaken;
+use crate::domains::tasks::inherit::model_and_effort;
 use crate::domains::verify::Verify;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 use crate::runtime::Runtime;
@@ -64,6 +66,8 @@ pub(super) struct State {
     failed: HashMap<String, i64>,
     /// Leaders of finished trees that may still end their turn, and since when.
     ending: HashMap<String, Instant>,
+    /// A subtask still being merged, which kept its tree from its check in this pass.
+    pub(super) joining: Option<String>,
 }
 
 #[derive(Debug)]
@@ -100,18 +104,27 @@ impl Leaders {
     }
 
     /// Someone set a task back to todo. Finished before: that its subtasks are done is no news, so
-    /// it is not verified again before anything changed in it. Paused, also in the middle of its
-    /// check: it is handed over again.
-    fn taken_up(&self, task_id: &str, was: Option<&str>, is_root: bool) {
-        match was {
-            Some("done" | "cancelled") if is_root => {
-                self.lock().told_done.insert(task_id.to_owned());
-            }
-            Some("blocked") => {
-                self.lock().told_done.remove(task_id);
-            }
-            _ => {}
+    /// it is not verified again before anything changed in it. Paused or cancelled, also in the
+    /// middle of its check: it is handed over again.
+    fn taken_up(
+        &self,
+        task_id: &str,
+        was: Option<&str>,
+        is_root: bool,
+    ) -> Result<(), CaptainError> {
+        let again = match was {
+            Some("blocked") => true,
+            // Done before it was cancelled, it is as finished as one reopened from done.
+            Some("cancelled") => self.store.query(|c| c.news_since_last_status(task_id))?,
+            Some("done") => false,
+            _ => return Ok(()),
+        };
+        if again {
+            self.lock().told_done.remove(task_id);
+        } else if is_root {
+            self.lock().told_done.insert(task_id.to_owned());
         }
+        Ok(())
     }
 
     /// A draft that a worker finished reopened what was done above it (core: `finished_draft`) with
@@ -171,7 +184,7 @@ impl Leaders {
                 };
                 let is_root = task.task.id == root.task.id;
                 if intent == "todo" && actor != "system" {
-                    self.taken_up(entity_id, intent_of(e, "before").as_deref(), is_root);
+                    self.taken_up(entity_id, intent_of(e, "before").as_deref(), is_root)?;
                 }
                 if is_root {
                     continue;
@@ -344,7 +357,7 @@ impl Leaders {
                 self.start(
                     root,
                     Some(format!(
-                        "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Captain checks the task again once they are done. {tail}",
+                        "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Quoll checks the task again once they are done. {tail}",
                         fc.body
                     )),
                 )
@@ -405,7 +418,7 @@ impl Leaders {
                     self.lock().told_done.remove(&mid.task.id);
                     continue;
                 }
-                if self.worker_hands_over(&mid.task.id)? {
+                if self.worker_hands_over(&mid.task.id)? || self.not_joined(own)? {
                     continue;
                 }
                 if !self.lock().told_done.insert(mid.task.id.clone()) {
@@ -428,6 +441,7 @@ impl Leaders {
             // it would only fail again.
             if open.is_empty()
                 && failed_check.is_none()
+                && !self.not_joined(&below)?
                 && self.lock().told_done.insert(root.task.id.clone())
             {
                 if root.task.intent == TaskIntent::Verify {
@@ -460,7 +474,7 @@ impl Leaders {
             return Ok(true);
         }
         self.store
-            .query(|c| start_blocked(c, &root.task.id, &root.task.updated_at))
+            .query(|c| start_blocked(c, &root.task.id, &root.task.updated_at, &self.rt.started_at))
     }
 
     pub(super) fn runs_of(&self, task_id: &str) -> Result<Vec<Run>, CaptainError> {
@@ -584,7 +598,7 @@ impl Leaders {
         match res {
             Ok(()) => self.note(
                 root_id,
-                format!("Every subtask of {which} is done or cancelled. Captain set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
+                format!("Every subtask of {which} is done or cancelled. Quoll set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
             ),
             Err(err) => {
                 tracing::warn!(task = task.task.id, error = %err, "could not hand a finished tree to verification");
@@ -638,19 +652,16 @@ impl Leaders {
         root: &TaskNode,
         extra: Option<String>,
     ) -> Result<(), CaptainError> {
-        let brief = self.store.query(|c| c.task_brief(&root.task.id))?.brief;
+        let brief = giving::brief(&self.rt, &self.store, &root.task.id)?.brief;
         let mut brief = leader_brief(&brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");
             brief.push_str(&e);
         }
-        let model = root
-            .task
-            .model
-            .clone()
-            .unwrap_or_else(|| self.rt.config.default_model.clone());
+        let (model, effort) = model_and_effort(&self.store, &root.task, RunRole::Leader)?;
+        let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(&root.task.id, RunRole::Leader, brief, model);
-        req.effort.clone_from(&root.task.effort);
+        req.effort = effort;
         let run = self.rt.run_control().start_run(req, "system").await?;
         self.set_leader(&root.task.id, &run.id)?;
         self.lock().notes.remove(&root.task.id);

@@ -2,7 +2,7 @@
 //! the review bar, the comment column and the task table. This file holds the state; `flow.rs`,
 //! `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use captain_client::CallOptions;
@@ -21,7 +21,7 @@ use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::popover::Pop;
-use super::table::{TableEvent, TaskTable};
+use super::table::TaskTable;
 use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
 use crate::store::Store;
@@ -81,10 +81,14 @@ pub struct PlanPage {
     pub(super) folded: Option<Range<usize>>,
     /// The text is shown without its empty plan: the task ran straight away.
     pub(super) bare: bool,
-    /// Decisions whose code shows in full, `true` for the other choice's.
-    pub(super) all_code: HashSet<(usize, bool)>,
-    /// Decisions the person wants the other way, by their words (`swaps.rs`).
-    pub(super) swaps: Vec<String>,
+    /// Decisions whose code the person opened (`true`) or closed.
+    pub(super) code_open: HashMap<usize, bool>,
+    /// How many options of a decision fit next to each other (`compare.rs`).
+    pub(super) abreast: usize,
+    /// Decisions the person wants another way, each with the option picked (`swaps.rs`).
+    pub(super) swaps: Vec<super::swaps::Pick>,
+    /// Tasks the person wants broken down further (`breakdown.rs`).
+    pub(super) down: Vec<String>,
     /// The review the picks went out with: they stay on the page until the writer submits again.
     pub(super) handed: Option<String>,
     /// What someone else changed since the person read the plan (`unread.rs`).
@@ -163,27 +167,9 @@ impl PlanPage {
             kept::keep(format!("plan {task} comment"), &pop_input, window, cx),
         ];
         let table = cx.new(|cx| TaskTable::new(&task, window, cx));
-        let on_table = cx.subscribe_in(
-            &table,
-            window,
-            |p, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::Edit(e) => {
-                    // The last edit's notice must not stand for this one while it runs.
-                    p.notice = None;
-                    p.run_edit(e.clone(), None, window, cx);
-                }
-                TableEvent::Typed(e, typed) => {
-                    p.notice = None;
-                    p.run_edit(e.clone(), Some(typed.clone()), window, cx);
-                }
-                TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
-                TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
-                TableEvent::Talk(id, at) => p.open_talk(id, *at, window, cx),
-                TableEvent::Form(id) => p.open_form(id, window, cx),
-                TableEvent::Link(url) => p.follow_link(url, cx),
-                TableEvent::Left => window.focus(&p.focus, cx),
-            },
-        );
+        let on_table = cx.subscribe_in(&table, window, |p, _, ev, window, cx| {
+            p.on_table(ev, window, cx);
+        });
         let mut page = Self {
             asks: cx.new(|cx| Cards::of_plan(task.clone(), cx)),
             task,
@@ -213,8 +199,10 @@ impl PlanPage {
             shut: false,
             folded: None,
             bare: false,
-            all_code: HashSet::new(),
+            code_open: HashMap::new(),
+            abreast: 1,
             swaps: Vec::new(),
+            down: Vec::new(),
             handed: None,
             unread: Unread::default(),
             reading: 0,
@@ -229,6 +217,8 @@ impl PlanPage {
             _table: on_table,
             _kept: kept,
         };
+        page.pick_up(cx);
+        cx.observe_self(|p, cx| p.keep_picks(cx)).detach();
         page.sync(cx);
         page
     }
@@ -321,12 +311,24 @@ impl PlanPage {
             && *old != now.id
         {
             self.handed = None;
-            self.swaps.clear();
+            self.came_back();
+            self.down.clear();
+            self.show_down(cx);
         }
         self.compare(self.reading == 0, cx);
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
-        self.talk = cards(&self.data);
+        self.show_talk(cx);
+        self.highlights_stale = true;
+        self.follow_thread(cx);
+        cx.notify();
+    }
+
+    /// The comments as the data has them now.
+    pub(super) fn show_talk(&mut self, cx: &mut Context<Self>) {
+        let mut talk = cards(&self.data);
+        self.mark_new(&mut talk, cx);
+        self.talk = talk;
         self.lay_out(cx);
         if self.comments_inline() {
             // A comment more or less changes the height of its row, also off screen. The list's own
@@ -334,9 +336,6 @@ impl PlanPage {
             // under it slid the table along (12/23).
             self.doc.list.remeasure_items(0..self.doc.rows.len());
         }
-        self.highlights_stale = true;
-        self.follow_thread();
-        cx.notify();
     }
 
     /// Shows a notice. One that says something worked fades after a few seconds, so it never
@@ -422,8 +421,8 @@ impl PlanPage {
     fn not_read(&self, cx: &App) -> impl IntoElement + use<> {
         let words = if !self.store.read(cx).data().connected {
             t!(
-                "还没读到计划：没连上 Captain 后台，连上后会显示。",
-                "The plan has not been read: not connected to the Captain daemon. It shows once connected."
+                "还没读到计划：没连上 Quoll 后台，连上后会显示。",
+                "The plan has not been read: not connected to the Quoll daemon. It shows once connected."
             )
             .to_owned()
         } else if let Some(why) = self.data.error.as_ref().filter(|_| self.reading == 0) {
@@ -446,13 +445,18 @@ impl Render for PlanPage {
         self.paint_highlights(cx);
         let room = self.room(window);
         cx.on_next_frame(window, move |p, window, cx| {
-            if (p.room(window) < BESIDE) != (room < BESIDE) {
+            if (p.room(window) < BESIDE) != (room < BESIDE) || p.fits(window) != p.abreast {
                 cx.notify();
             }
         });
         let narrow = room < BESIDE;
         if std::mem::replace(&mut self.narrow, narrow) != narrow {
             self.lay_out(cx);
+        }
+        let abreast = self.fits(window);
+        if std::mem::replace(&mut self.abreast, abreast) != abreast {
+            // Another height for every decision, also off screen.
+            self.doc.list.remeasure_items(0..self.doc.rows.len());
         }
         let inline = self.comments_inline();
         if self.table.update(cx, |t, cx| t.pushed_add(window, cx)) {

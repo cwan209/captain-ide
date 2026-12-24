@@ -13,6 +13,7 @@ struct Dir {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRow {
     pub depth: usize,
+    /// Of a folder with nothing but one folder in it: both, as `a/b`.
     pub name: String,
     /// The full path: what `code.read` and the open/closed set use.
     pub path: String,
@@ -52,6 +53,12 @@ impl FileTree {
     /// The visible rows when the folders in `open` are expanded.
     #[must_use]
     pub fn rows(&self, open: &HashSet<String>) -> Vec<TreeRow> {
+        self.rows_where(&|dir| open.contains(dir))
+    }
+
+    /// The visible rows when `open` says which folders are expanded.
+    #[must_use]
+    pub fn rows_where(&self, open: &dyn Fn(&str) -> bool) -> Vec<TreeRow> {
         let mut out = Vec::new();
         walk(&self.root, "", 0, open, &mut out);
         out
@@ -73,7 +80,7 @@ fn sort(d: &mut Dir) {
     }
 }
 
-fn walk(d: &Dir, prefix: &str, depth: usize, open: &HashSet<String>, out: &mut Vec<TreeRow>) {
+fn walk(d: &Dir, prefix: &str, depth: usize, open: &dyn Fn(&str) -> bool, out: &mut Vec<TreeRow>) {
     let join = |name: &str| {
         if prefix.is_empty() {
             name.to_owned()
@@ -83,12 +90,22 @@ fn walk(d: &Dir, prefix: &str, depth: usize, open: &HashSet<String>, out: &mut V
     };
     let mut dirs: Vec<(&String, &Dir)> = d.dirs.iter().collect();
     dirs.sort_by_key(|(n, _)| key(n));
-    for (name, child) in dirs {
-        let path = join(name);
-        let is_open = open.contains(&path);
+    for (name, mut child) in dirs {
+        let mut name = name.clone();
+        // One row for `src/main/java/com/…`: a level each leaves no room for the files' names.
+        while let (true, 1, Some((only, next))) = (
+            child.files.is_empty(),
+            child.dirs.len(),
+            child.dirs.iter().next(),
+        ) {
+            name = format!("{name}/{only}");
+            child = next;
+        }
+        let path = join(&name);
+        let is_open = open(&path);
         out.push(TreeRow {
             depth,
-            name: name.clone(),
+            name,
             path: path.clone(),
             is_dir: true,
             open: is_open,

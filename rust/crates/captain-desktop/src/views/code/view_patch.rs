@@ -1,18 +1,21 @@
 //! The code tab's patches: kept ones shown at once, fetched ahead one at a time, built diffs
 //! reused when going back. Part of [`super::CodeView`]; split off to keep `view.rs` small.
 
+use std::sync::Arc;
+
 use gpui_kit::component::diff::{
-    DiffFile, DiffLinePosition, DiffParseOptions, DiffSide, DiffState,
+    Diff, DiffFile, DiffLinePosition, DiffParseOptions, DiffSide, DiffState,
 };
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, Entity, TestSupportExt as _, div};
 
 use super::super::editor_line::{first_line, same_place};
 use super::super::flipped;
 use super::super::grammars::with_languages;
 use super::super::model::{Body, DiffResult, DiffView, diff_call, parse};
 use super::super::patches::{Patch, Sig, has_lines, sig_in};
+use super::inner::AsPatch;
 use super::{BUILT_MAX, CodeView, STICKY_ROWS, Shown};
 use crate::ui::tone::Tone;
 use crate::views::task::editor::first_changed_line;
@@ -110,19 +113,28 @@ impl CodeView {
         if self.built.len() > BUILT_MAX {
             self.built.remove(0);
         }
+        let was = match &mut self.shown {
+            Shown::Patch { path: p, inner, .. } if p == path => std::mem::take(inner),
+            _ => AsPatch::No,
+        };
         self.shown = Shown::Patch {
             path: path.to_owned(),
             first: first_changed_line(&text),
             text,
             cut,
             state,
+            inner: AsPatch::No,
         };
+        self.read_inner(was, cx);
     }
 
     /// Lines or words of the open diff are selected: a new diff would drop them.
     pub(in crate::views::code) fn has_selection(&self, cx: &App) -> bool {
         if let Some(repo) = self.repo_on_screen() {
             return repo.read(cx).has_selection(cx);
+        }
+        if let Some(inner) = self.inner() {
+            return inner.has_selection(cx);
         }
         matches!(&self.shown, Shown::Patch { state, .. } if {
             let s = state.read(cx);
@@ -138,10 +150,12 @@ impl CodeView {
             .p_3()
             .gap_3()
             .overflow_y_scroll()
-            .child(div().text_color(Tone::Muted.hsla(cx)).child(t!(
-                "这个文件现在没有改动",
-                "This file has no changes any more"
-            )))
+            // By name: beside the terminal the list above shows only other files.
+            .child(
+                div()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(tf!("{path} 现在没有改动", "{path} has no changes any more")),
+            )
             .children(self.notes.update(cx, |n, cx| n.cards_of(path, cx)))
             .into_any_element()
     }
@@ -262,6 +276,32 @@ impl CodeView {
                 Err(_) => {}
             }
         });
+    }
+
+    /// The diff of the open file, with its comments.
+    pub(super) fn patch_body(&self, state: &Entity<DiffState>, text: &Arc<str>) -> AnyElement {
+        let (cards, notes, text) = (self.notes.clone(), self.notes.clone(), text.clone());
+        // Wrapped, not clipped: split columns otherwise cut long lines at their edge
+        // and only a shared sideways scroll shows the rest (desktop dogfood #604).
+        let diff = Diff::new(state)
+            .line_number(true)
+            .sticky_header(true)
+            .soft_wrap(true)
+            .annotations(self.marks.2.iter().cloned())
+            .render_annotation(move |a, _, cx| {
+                let (id, placed) = (a.id().to_string(), a.position().is_some());
+                cards.update(cx, |n, cx| n.card(&id, placed, cx))
+            })
+            .on_add_annotation(move |range, window, cx| {
+                notes.update(cx, |n, cx| n.comment_on(range, &text, window, cx));
+            });
+        div()
+            .id("code-diff")
+            .test_support()
+            .aria_label("diff")
+            .size_full()
+            .child(diff)
+            .into_any_element()
     }
 
     /// Fetch the next queued patch ahead, one at a time so the daemon stays free for clicks.

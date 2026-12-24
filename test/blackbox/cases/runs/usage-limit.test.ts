@@ -22,8 +22,11 @@ const openAsks = async (w: World) =>
 const runs = async (w: World, role = 'worker') =>
   (await w.capJson<{ items: Run[] }>`run list --limit 200`).items.filter((r) => r.role === role);
 
-/** An agent program whose workers run into the limit until `over` is called. */
-async function limited(firstPauseMs: number) {
+/**
+ * An agent program whose workers run into the limit until `over` is called. A resumed one takes
+ * `resumeMs` to come up, as Claude does.
+ */
+async function limited(firstPauseMs: number, resumeMs = 0) {
   const dir = mkdtempSync(join(tmpdir(), 'limit-'));
   const at = join(dir, 'at-limit');
   const entry = join(dir, 'main.ts');
@@ -35,6 +38,7 @@ const i = process.argv.indexOf('commit-task');
 if (i > 0 && existsSync(${JSON.stringify(at)})) {
   process.argv[i] = process.argv.includes('--resume') ? 'at-limit-resumed' : 'at-limit';
 }
+if (process.argv.includes('--resume')) await new Promise((r) => setTimeout(r, ${resumeMs}));
 await import(${JSON.stringify(FAKE_AGENT)});
 `,
   );
@@ -108,9 +112,28 @@ describe.skipIf(!realDaemonAvailable())('the usage limit', { timeout: 120_000 },
     expect(await openAsks(w)).toEqual([]);
   });
 
+  // 12/24: the first try found the agents still starting, took them for gone and closed the card.
+  // They sat at their prompts for good.
+  test('over while Quoll was away: agents that take a while to start go on too', async () => {
+    const { w, over } = await limited(4000, 3000);
+    const { root } = await approvedTree(w, KIDS);
+    await approve(w, root);
+    await until('a card', async () => (await openAsks(w)).length > 0);
+    await until('all of them stopped', async () =>
+      (await runs(w)).every((r) => r.state === 'errored'),
+    );
+    await w.daemon.stop();
+    over();
+    await sleep(4000);
+    await w.daemon.start();
+    await until('done', async () => (await node(w, root.id)).intent === 'done', 80_000);
+    expect(await openAsks(w)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   // 12/23: there are limits of a single model. Each word to a Captain on another one closed the
   // card and sent every agent into the limit again, for a new card.
-  test('a turn of Captain has one agent try, and the card stays', async () => {
+  test('a turn of Quoll has one agent try, and the card stays', async () => {
     const w = await world({
       agents: { worker: 'at-limit-always', leader: 'idle', captain: 'captain' },
       env: { CAPTAIN_TEST_LIMIT_MS: '600000', CAPTAIN_SCHEDULER: '1' },

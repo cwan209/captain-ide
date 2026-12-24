@@ -34,6 +34,7 @@ use params::{
 
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::lessons::giving;
 use crate::domains::limits::Limiter;
 use crate::domains::run_tmp;
 use crate::domains::scheduler::SchedulerConfig;
@@ -217,6 +218,7 @@ impl RunsDomain {
 
     /// Where `relay_to_captain` and `notify_captain` go from now on.
     pub fn plug_captain(&self, inbox: Arc<dyn crate::run_control::CaptainInbox>) {
+        let _ = self.runs.captain.set(Arc::clone(&inbox));
         let _ = self.captain.set(inbox);
     }
 
@@ -299,7 +301,7 @@ impl RunsDomain {
         }
         let brief = match p.brief {
             Some(b) => b,
-            None => self.store.query(|c| c.task_brief(&task.id))?.brief,
+            None => giving::brief_for(self.runs.rt(), &self.store, &task.id, role)?,
         };
         // A leader started by hand gets the job a scheduled one gets; on a draft top-level task
         // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).
@@ -310,7 +312,7 @@ impl RunsDomain {
             brief
         };
         let (tree_model, tree_effort) =
-            crate::domains::tasks::inherit::model_and_effort(&self.store, &task)?;
+            crate::domains::tasks::inherit::model_and_effort(&self.store, &task, role)?;
         let effort = p.effort.or(tree_effort);
         let model = p
             .model
@@ -347,6 +349,9 @@ impl RunsDomain {
         let events = self
             .runs
             .ingest_hook(&run.id, &p.event, p.payload, Some(p.at));
+        if let Some(reply) = self.runs.not_the_persons(&run.id, &events) {
+            return Ok(json!({ "reply": reply }));
+        }
         // A permission request waits here for the person's decision; its hook prints the reply.
         let Some(request_id) = events.iter().find_map(|e| match e {
             AgentEvent::NeedsApproval { request_id, .. } => Some(request_id.clone()),

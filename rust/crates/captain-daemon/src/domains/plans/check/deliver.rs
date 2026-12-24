@@ -61,7 +61,7 @@ impl PlanCheck {
         if let Some(leader) = &ended.leader {
             let id = leader.id.clone();
             if ended.open > 0 || draft || requester == format!("run:{id}") {
-                let message = format!("[captain] {head}\n{}", steps(true));
+                let message = format!("[capi] {head}\n{}", steps(true));
                 if self.send(&id, &message).await {
                     self.expect_handled(&id, ended.open);
                     told = Some(id);
@@ -98,7 +98,7 @@ impl PlanCheck {
             && told.as_deref() != Some(asker)
         {
             let hint = findings_hint(&check.task_id);
-            let message = format!("[captain] {head}\n{hint} Nothing in the tree was changed.");
+            let message = format!("[capi] {head}\n{hint} Nothing in the tree was changed.");
             self.send(asker, &message).await;
         }
         Ok(())
@@ -127,7 +127,7 @@ impl PlanCheck {
                 let now = self.store.query(|c| how_it_ended(c, id));
                 if let Ok(Some(leader)) = now.map(|e| e.leader)
                     && self
-                        .send(&leader.id, &format!("[captain] {head}\n{steps}"))
+                        .send(&leader.id, &format!("[capi] {head}\n{steps}"))
                         .await
                 {
                     self.expect_handled(&leader.id, 1);
@@ -157,7 +157,7 @@ impl PlanCheck {
             "{}\n\n## Start here: the split is there already\n\nThe person split this task by hand and had it checked. Keep their split: change only what a finding needs, and do not start over or add options.{submit}\n\n{head}\n{steps}",
             leader_brief(&brief, id, draft)
         );
-        let (model, effort) = model_and_effort(&self.store, &root.task)?;
+        let (model, effort) = model_and_effort(&self.store, &root.task, RunRole::Leader)?;
         let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(id, RunRole::Leader, brief, model);
         req.effort = effort;
@@ -215,7 +215,7 @@ impl PlanCheck {
         let (me, run) = (Arc::clone(self), run.id.clone());
         tokio::spawn(async move {
             let message = format!(
-                "[captain] {open} plan check finding(s) are still open under {root}. The person does not see them, so an open one is lost. {} Resolve each one: fixed, or with your reason why not; what only the person can decide goes to them as a card (`capi ask create … --route-to user`). If you are waiting for something before you can, reply \"ok\".",
+                "[capi] {open} plan check finding(s) are still open under {root}. The person does not see them, so an open one is lost. {} Resolve each one: fixed, or with your reason why not; what only the person can decide goes to them as a card (`capi ask create … --route-to user`). If you are waiting for something before you can, reply \"ok\".",
                 findings_hint(&root)
             );
             me.send(&run, &message).await;

@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::actions::{Action, approve, can_send_back};
 use super::anchor::{spans, thread_range};
 use super::data::{PlanData, Thread};
+use super::table::rows::children;
 use crate::{t, tf};
 
 /// The bar across the top while the tree waits for the person (TUI review card, #138).
@@ -35,7 +36,14 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     let root = d.root()?;
     let s = d.summary();
     // Captain speaks of subtasks; counting the root too made the TUI card disagree with it.
-    let kids = s.drafts.saturating_sub(usize::from(root.phase == "draft"));
+    // Groups are not work of their own (12/24).
+    let groups = d
+        .live()
+        .filter(|n| n.phase == "draft" && n.id != root.id && !children(d, &n.id).is_empty())
+        .count();
+    let kids = s
+        .drafts
+        .saturating_sub(groups + usize::from(root.phase == "draft"));
     let mut lines = vec![if kids > 0 {
         tf!(
             "计划等你批准 · {kids} 个子任务",
@@ -132,6 +140,7 @@ pub fn can_comment(d: &PlanData) -> bool {
 }
 
 /// One thread in the comment column.
+#[allow(clippy::struct_excessive_bools)] // independent facts about the thread
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub id: String,
@@ -140,6 +149,8 @@ pub struct Card {
     /// `(author, body)` in order, authors in words (你, Captain, 计划检查…).
     pub comments: Vec<(String, String)>,
     pub resolved: bool,
+    /// It ends with an answer the person has not read (`answers.rs`).
+    pub new_answer: bool,
     /// Its text is gone from the plan: listed last, not highlighted.
     pub orphaned: bool,
     /// Not to sit under any words: they are gone, or it is settled and was never the person's (what
@@ -149,6 +160,14 @@ pub struct Card {
     pub loose: bool,
     /// Where it sits in PLAN.md now, to highlight and to scroll to.
     pub range: Option<Range<usize>>,
+}
+
+impl Card {
+    /// Nothing in it is left for the person: short and grey.
+    #[must_use]
+    pub const fn settled(&self) -> bool {
+        self.resolved && !self.new_answer
+    }
 }
 
 /// Every thread, open ones first: settled ones above them hid what is left to do (12/22). Then in
@@ -204,6 +223,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                     .map(|c| (d.author(&c.author), c.body.clone()))
                     .collect(),
                 resolved: t.resolved(),
+                new_answer: false,
                 orphaned: range.is_none() && row.is_none() && !t.resolved(),
                 loose: range.is_none() && row.is_none()
                     || t.resolved() && !t.comments.iter().any(|c| c.author == "user"),

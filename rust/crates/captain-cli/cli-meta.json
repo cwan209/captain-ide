@@ -1,5 +1,5 @@
 {
-  "protocol": "1.57.0",
+  "protocol": "1.61.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -76,7 +76,7 @@
       "hidden": false
     },
     "browser.allow": {
-      "summary": "Let agents of the tree act on another host (or stop letting them). Captain's own ports stay blocked.",
+      "summary": "Let agents of the tree act on another host (or stop letting them). Quoll's own ports stay blocked.",
       "examples": [
         "capi browser allow t_9c1d staging.example.com",
         "capi browser allow t_9c1d staging.example.com --remove"
@@ -243,49 +243,49 @@
       "hidden": false
     },
     "captain.prime": {
-      "summary": "The brief a fresh Captain session starts from: the latest checkpoint, or nothing.",
+      "summary": "The brief a fresh Quoll session starts from: the latest checkpoint, or nothing.",
       "examples": [
         "capi captain prime --json"
       ],
       "hidden": false
     },
     "captain.raw": {
-      "summary": "Captain's raw stream events from its run logs, newest last (the dock's escape hatch).",
+      "summary": "Quoll's raw stream events from its run logs, newest last (the dock's escape hatch).",
       "examples": [
         "capi captain raw --limit 200 --json"
       ],
       "hidden": false
     },
     "captain.recall": {
-      "summary": "Take back the person's newest message Captain has not answered. Its text comes back to edit and resend.",
+      "summary": "Take back the person's newest message Quoll has not answered. Its text comes back to edit and resend.",
       "examples": [
         "capi captain recall --json"
       ],
       "hidden": false
     },
     "captain.say": {
-      "summary": "Captain only: show the person a message in the dock. The way Captain decides to interrupt them; everything else it does stays folded.",
+      "summary": "Quoll only: show the person a message in the dock. The way Quoll decides to interrupt them; everything else it does stays folded.",
       "examples": [
         "capi captain say \"PR #12 is green and waiting for your review\""
       ],
       "hidden": false
     },
     "captain.send": {
-      "summary": "Talk to Captain from the dock. Starts Captain (or resumes its session) if it isn't running.",
+      "summary": "Talk to Quoll from the dock. Starts Quoll (or resumes its session) if it isn't running.",
       "examples": [
         "capi captain send \"what is blocked right now?\""
       ],
       "hidden": false
     },
     "captain.status": {
-      "summary": "The Captain run, if any, and whether it is in the dock or a terminal.",
+      "summary": "The Quoll run, if any, and whether it is in the dock or a terminal.",
       "examples": [
         "capi captain status --json"
       ],
       "hidden": false
     },
     "captain.terminal": {
-      "summary": "Open Captain in an interactive terminal (`on`), or return it to the dock. Same session either way.",
+      "summary": "Open Quoll in an interactive terminal (`on`), or return it to the dock. Same session either way.",
       "examples": [
         "capi captain terminal --on",
         "capi captain terminal --no-on"
@@ -547,7 +547,7 @@
       "hidden": false
     },
     "run.cost": {
-      "summary": "Where the money went: run costs summed by role. With a task, its subtree only; without, everything, Captain's own runs apart from the tasks'.",
+      "summary": "Where the money went: run costs summed by role. With a task, its subtree only; without, everything, Quoll's own runs apart from the tasks'.",
       "examples": [
         "capi run cost --json",
         "capi run cost t_7f3a --json"
@@ -738,7 +738,8 @@
     "task.addDep": {
       "summary": "Record that one task blocks another. Rejects cycles.",
       "examples": [
-        "capi task block t_1111 t_2222   # t_1111 blocks t_2222"
+        "capi task block t_1111 t_2222   # t_1111 blocks t_2222",
+        "capi task block t_1111 t_2222 --until-merged   # t_2222 starts once the PR of t_1111 is merged"
       ],
       "hidden": false
     },
@@ -824,7 +825,7 @@
       "hidden": false
     },
     "task.prs": {
-      "summary": "The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.",
+      "summary": "The PRs of a task and those under it, newest first: state as of the last poll, and what Quoll is doing about each. Titles are untrusted text from GitHub.",
       "examples": [
         "capi task prs t_9c1d --json"
       ],
@@ -845,7 +846,7 @@
       "hidden": false
     },
     "task.report": {
-      "summary": "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Captain's own steps, totals per task, and hints on what to make faster or cheaper.",
+      "summary": "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Quoll's own steps, totals per task, and hints on what to make faster or cheaper.",
       "examples": [
         "capi task report t_9c1d",
         "capi task report t_9c1d --json"

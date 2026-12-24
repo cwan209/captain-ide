@@ -16,7 +16,7 @@ use super::anchor::spans;
 use super::data::{Field, PlanData};
 use super::labels::{Shown, plan_heading, shown_plain};
 use super::page::PlanPage;
-use super::parts::{What, diff_lines, pieces};
+use super::parts::{Cell, What, diff_lines, pieces};
 use crate::ui::tone::Tone;
 
 /// Laid out beyond the window's edges, so a scroll step finds the next lines ready.
@@ -47,6 +47,8 @@ pub(super) enum Row {
     Notes,
     /// PLAN.md as it is in the file.
     Source,
+    /// The heading of the tasks and the picture of what waits for what.
+    TasksHead,
     Tasks,
     /// Comments with no words on the page to sit under.
     Talk,
@@ -176,10 +178,14 @@ impl Document {
         self.row_of(self.holding(at)?)
     }
 
+    /// What the file's offset is a part of.
+    pub(super) fn what_at(&self, at: usize) -> Option<What> {
+        Some(self.pieces.get(self.holding(at)?)?.what)
+    }
+
     /// Whether the file's offset is in the person's own brief.
     pub(super) fn in_brief(&self, at: usize) -> bool {
-        let piece = self.holding(at).and_then(|i| self.pieces.get(i));
-        piece.is_some_and(|p| p.what == What::Brief)
+        self.what_at(at) == Some(What::Brief)
     }
 
     /// The row that shows piece `i`.
@@ -187,12 +193,10 @@ impl Document {
         let what = self.pieces.get(i)?.what;
         let holds = |r: &Row| match what {
             What::Text | What::Notes | What::Brief => *r == Row::Piece(i),
-            What::Title | What::Goal | What::Facts => *r == Row::Goal,
-            What::Choice(n)
-            | What::Why(n)
-            | What::Code(n)
-            | What::Alternative(n)
-            | What::OtherCode(n) => *r == Row::Decision(n),
+            What::Title | What::Goal | What::Background | What::Facts => *r == Row::Goal,
+            What::Question(n) | What::About(n) | What::Why(n) | What::Side(n, ..) => {
+                *r == Row::Decision(n)
+            }
             What::Risk(n) | What::Consequence(n) | What::Guard(n) => *r == Row::Risk(n),
         };
         self.rows.iter().position(holds)
@@ -298,20 +302,32 @@ impl Document {
         });
     }
 
-    /// Scrolls to the task table, unless some of it shows.
+    /// Scrolls to the tasks, unless some of them show.
     pub(super) fn reveal_tasks(&self) {
-        let Some(row) = self.rows.iter().position(|r| *r == Row::Tasks) else {
-            return;
-        };
         let window = self.list.viewport_bounds();
-        let seen = self
-            .list
-            .bounds_for_item(row)
-            .is_some_and(|b| b.top() < window.bottom() && b.bottom() > window.top());
-        if !seen {
+        let seen = |what: &Row| {
+            self.rows
+                .iter()
+                .position(|r| r == what)
+                .and_then(|row| self.list.bounds_for_item(row))
+                .is_some_and(|b| b.top() < window.bottom() && b.bottom() > window.top())
+        };
+        if !seen(&Row::TasksHead) && !seen(&Row::Tasks) {
+            self.go_to(&Row::TasksHead, px(0.));
+        }
+    }
+
+    /// Scrolls to near `down` from the top of the task table.
+    pub(super) fn go_to_task(&self, down: Pixels) {
+        // Some of what stands above stays in view, to show that the page moved.
+        self.go_to(&Row::Tasks, (down - px(48.)).max(px(0.)));
+    }
+
+    pub(super) fn go_to(&self, what: &Row, offset_in_item: Pixels) {
+        if let Some(item_ix) = self.rows.iter().position(|r| r == what) {
             self.list.scroll_to(ListOffset {
-                item_ix: row,
-                offset_in_item: px(0.),
+                item_ix,
+                offset_in_item,
             });
         }
     }
@@ -329,7 +345,7 @@ impl Document {
                     (p.shown.range_to_shown(&r), *c)
                 })
                 .collect();
-            if matches!(p.what, What::Code(_) | What::OtherCode(_)) {
+            if matches!(p.what, What::Side(_, _, Cell::Code)) {
                 let diff = diff_lines(&p.shown.text).into_iter().map(|(r, added)| {
                     let tone = if added {
                         Tone::DiffAdd

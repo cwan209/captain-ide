@@ -12,24 +12,34 @@ use captain_adapters::claude_code::recall::same_message;
 use captain_core::{
     AgentStatus, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run,
 };
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, renamed};
 
 use super::recall::RECALLED;
 use super::{Captain, wire_text};
 
-const CUT_OFF: &str = "Captain's daemon restarted";
-pub(super) const CRASHED: &str = "Captain's process ended unexpectedly";
+const CUT_OFF: &str = "Quoll's daemon restarted";
+pub(super) const CRASHED: &str = "Quoll's process ended unexpectedly";
+pub(super) const OUTAGE: &str = "Claude's servers could not be reached";
+pub(super) const LIMIT: &str = "The usage limit was reached";
+
+/// How the chat records a turn that an error ended (`chat.rs`).
+const ERROR: &str = "error (";
 
 /// The daemon's own upkeep: nothing is lost with it (the next checkpoint is asked for again).
-const UPKEEP: [&str; 4] = [
+const UPKEEP: [&str; 6] = [
     CUT_OFF,
     CRASHED,
+    OUTAGE,
+    LIMIT,
     "Checkpoint time",
     "Continue from the checkpoint above",
 ];
 
 fn is_told(body: &str) -> bool {
-    [CUT_OFF, CRASHED].iter().any(|t| body.starts_with(t))
+    let body = renamed(body);
+    [CUT_OFF, CRASHED, OUTAGE, LIMIT]
+        .iter()
+        .any(|t| body.starts_with(t))
 }
 
 /// The messages, oldest first, that may have no answer. `busy`: Captain was in a turn at the end.
@@ -44,7 +54,7 @@ fn unanswered<'a>(
     // Stopped on purpose, or with nothing left to answer: nothing before it comes back.
     let stopped = items
         .iter()
-        .rposition(|m| m.kind == Event && m.body.starts_with("Captain stopped ("));
+        .rposition(|m| m.kind == Event && renamed(&m.body).starts_with("Quoll stopped ("));
     let items = &items[stopped.map_or(0, |i| i + 1)..];
     let told: HashSet<&str> = items
         .iter()
@@ -63,6 +73,10 @@ fn unanswered<'a>(
                         && items[i + 1..]
                             .iter()
                             .any(|n| n.turn_id == m.turn_id && n.kind == ToolCall))
+                    // Claude's own words about the error, or what it wrote before it.
+                    && !items[i + 1..].iter().any(|n| {
+                        n.turn_id == m.turn_id && n.kind == Event && n.body.starts_with(ERROR)
+                    })
             }
             Event => m.body == "interrupted",
             _ => false,
@@ -90,7 +104,7 @@ fn unanswered<'a>(
         .filter_map(|m| m.body.strip_prefix(RECALLED)?.split(' ').next())
         .collect();
     let upkeep = |m: &CaptainMessage| {
-        m.origin == Origin::System && UPKEEP.iter().any(|u| m.body.starts_with(u))
+        m.origin == Origin::System && UPKEEP.iter().any(|u| renamed(&m.body).starts_with(u))
     };
     let unread: HashSet<usize> = unread
         .iter()
@@ -125,7 +139,8 @@ pub(super) fn list(cut: &[CaptainMessage]) -> String {
         .join("\n\n")
 }
 
-/// What Captain is told about them, starting with `why` ([`CUT_OFF`] or [`CRASHED`]).
+/// What Captain is told about them, starting with `why` ([`CUT_OFF`], [`CRASHED`],
+/// [`OUTAGE`] or [`LIMIT`]).
 pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
     let answer = if cut.iter().any(|m| m.origin == Origin::User) {
         " The person reads your reply to this message in the chat: answer them in it, as if they had just written, and do not mention this note."
@@ -142,6 +157,23 @@ impl Captain {
     /// The message for a Captain resumed by a new daemon, or `None` when it had answered everything.
     pub(super) fn cut_off_by_restart(&self, last: &Run) -> Result<Option<String>, CaptainError> {
         Ok(self.unanswered(last)?.map(|cut| told(CUT_OFF, &cut)))
+    }
+
+    /// The message for a Captain that sits at its prompt once `why` is over, `None` for nothing left.
+    pub(super) fn cut_off_by(
+        &self,
+        why: &str,
+        run_id: &str,
+    ) -> Result<Option<String>, CaptainError> {
+        let page = self.history(&CaptainHistoryParams {
+            cursor: None,
+            limit: Some(500),
+        })?;
+        let cut: Vec<_> = unanswered(&page.items, false, &self.runs.maybe_unread(run_id))
+            .into_iter()
+            .cloned()
+            .collect();
+        Ok((!cut.is_empty()).then(|| told(why, &cut)))
     }
 
     /// What the ended Captain run `last` may not have answered, `None` for nothing.
@@ -255,8 +287,8 @@ mod tests {
     #[test]
     fn what_was_taken_back_stopped_or_upkeep_stays_away() {
         let rows = [
-            ("0", ME, UserText, "before Captain stopped"),
-            ("n", SYS, Event, "Captain stopped (killed)"),
+            ("0", ME, UserText, "before Quoll stopped"),
+            ("n", SYS, Event, "Quoll stopped (killed)"),
             ("1", ME, UserText, "taken back"),
             ("1", ME, Event, "recalled m_2 withdrawn"),
             ("2", ME, UserText, "escaped"),
@@ -266,9 +298,30 @@ mod tests {
         assert!(left(&rows, true).is_empty());
     }
 
+    /// Real Claude Code 12/24: in the dock its words about the error look like an answer.
+    #[test]
+    fn a_turn_that_an_error_ended_answered_nothing() {
+        let failed = "error (api): API Error: Repeated 529 Overloaded errors";
+        let rows = [
+            ("0", ME, UserText, "zero"),
+            ("0", ME, AssistantText, "answered"),
+            ("1", ME, UserText, "one"),
+            (
+                "1",
+                ME,
+                AssistantText,
+                "API Error: Repeated 529 Overloaded errors",
+            ),
+            ("1", ME, Event, failed),
+            ("2", ME, UserText, "two"),
+            ("2", ME, Event, failed),
+        ];
+        assert_eq!(left(&rows, false), ["one", "two"]);
+    }
+
     #[test]
     fn told_once_it_is_told_again_only_if_that_was_cut_off_too() {
-        for why in [CUT_OFF, CRASHED] {
+        for why in [CUT_OFF, CRASHED, OUTAGE, LIMIT] {
             let note = told(why, &history(&[("1", ME, UserText, "one")]));
             let mut rows = vec![("1", ME, UserText, "one"), ("t", SYS, UserText, &note)];
             assert_eq!(left(&rows, true), ["one"]);

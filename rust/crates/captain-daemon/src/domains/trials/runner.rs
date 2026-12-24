@@ -28,6 +28,7 @@ use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
+mod again;
 pub(super) mod asking;
 mod brief;
 pub(super) mod cancelled;
@@ -407,6 +408,8 @@ impl Trials {
                     let mut st = self.lock();
                     st.by_run.insert(v.id.clone(), (trial_id.clone(), k));
                     if let Some(live) = st.variants.get_mut(&(trial_id.clone(), k)) {
+                        // What the worker got over is no reason for a verifier without a verdict.
+                        live.error = None;
                         live.phase = Phase::Judging {
                             run: worker_run.to_owned(),
                             verifier: v.id.clone(),
@@ -553,7 +556,7 @@ impl Trials {
     }
 
     async fn record_judged(
-        &self,
+        self: &Arc<Self>,
         trial_id: &str,
         k: i64,
         commands: TrialCommands,
@@ -587,6 +590,9 @@ impl Trials {
             return self
                 .end_variant(trial_id, k, finished, commands, verdict)
                 .await;
+        }
+        if error.is_none() && self.verify_again(&full, row, commands).await? {
+            return Ok(());
         }
         let why = error.map_or_else(
             || "the verifier ended without a verdict".to_owned(),

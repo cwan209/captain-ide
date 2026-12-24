@@ -52,6 +52,8 @@ pub struct Runtime {
     pub started_at: String,
     pub disk: DiskState,
     pub archiving: Archiving,
+    /// Finished subtasks whose merge into their tree, or the card about it, is still under way.
+    pub joining: Archiving,
     pub apps: Apps,
     phase: watch::Sender<Phase>,
     epoch: AtomicU64,
@@ -130,6 +132,7 @@ impl Runtime {
             started_at,
             disk: DiskState::default(),
             archiving: Archiving::default(),
+            joining: Archiving::default(),
             apps: Apps::default(),
             phase,
             epoch: AtomicU64::new(0),

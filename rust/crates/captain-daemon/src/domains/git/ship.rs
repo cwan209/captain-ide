@@ -64,6 +64,7 @@ mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
+pub mod recheck;
 mod restored;
 mod retry;
 mod reverted;
@@ -106,6 +107,8 @@ pub struct ShipTrees {
     in_flight: Mutex<HashSet<String>>,
     /// PRs that conflicted while their task was open (`outgrown.rs`).
     conflicts: InFlightFile<Observed>,
+    /// Finished tasks to check once more (`recheck.rs`).
+    rechecks: InFlightFile<recheck::Due>,
     /// One landing at a time per repository (`landing.rs`).
     landing: Locks,
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
@@ -116,6 +119,7 @@ pub struct ShipTrees {
     news: InFlightFile<serde_json::Value>,
     waits: offline::Waits,
     sub: Mutex<Option<Subscription>>,
+    broke_sub: Mutex<Option<Subscription>>,
 }
 
 impl std::fmt::Debug for ShipTrees {
@@ -144,18 +148,21 @@ impl ShipTrees {
         let heard = Heard::named(&rt.config.home, "done-heard.json");
         let news = InFlightFile::named(&rt.config.home, "pr-news.json");
         let conflicts = InFlightFile::named(&rt.config.home, "pr-conflicts.json");
+        let rechecks = InFlightFile::named(&rt.config.home, "rechecks.json");
         Arc::new(Self {
             rt,
             store,
             worktrees,
             in_flight: Mutex::default(),
             conflicts,
+            rechecks,
             landing: Mutex::default(),
             saved,
             heard,
             news,
             waits: offline::Waits::default(),
             sub: Mutex::new(None),
+            broke_sub: Mutex::new(None),
         })
     }
 
@@ -437,7 +444,7 @@ impl ShipTrees {
         self.note(
             &task.id,
             format!(
-                "PR attached (opened by Captain{draft}): {url}{}",
+                "PR attached (opened by Quoll{draft}): {url}{}",
                 hook.in_history()
             ),
         )?;
@@ -497,7 +504,7 @@ impl ShipTrees {
             ..AskListParams::default()
         };
         let open = self.store.query(|c| c.ask_all(&open))?;
-        if open.iter().any(|a| a.body == p.body) {
+        if open.iter().any(|a| a.text() == p.body) {
             return Ok(());
         }
         self.store
@@ -506,6 +513,7 @@ impl ShipTrees {
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        self.hear_merges(batch);
         let done = finished(batch);
         let answers = retry::answered(batch);
         let news = news::news_in(&batch.0);
@@ -602,6 +610,8 @@ impl Domain for ShipTrees {
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
         self.watch_waiting();
+        self.watch_rechecks();
+        self.hear_broken();
         let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
         let mut news = self.news.load();
         match self.unheard() {

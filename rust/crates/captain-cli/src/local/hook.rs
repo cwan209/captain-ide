@@ -25,6 +25,8 @@ use crate::args::GlobalOpts;
 use super::hook_mcp::Rest;
 
 const BUDGET: Duration = Duration::from_secs(1);
+/// The command waits for this one, so a daemon that hangs may cost it no more.
+const NOTE_BUDGET: Duration = Duration::from_millis(200);
 /// `PermissionRequest` waits for the person's decision in Captain (§8.2). The daemon gives up first
 /// (24 h less a minute); this only bounds a daemon that hangs. Below the 24 h hook timeout in the
 /// per-run settings, so Claude never sees our hook as failed.
@@ -92,10 +94,6 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     if let Some(dir) = &env.record_dir {
         let _ = append_line(&dir.join(format!("{event}.jsonl")), &payload.to_string());
     }
-    if event == "PreToolUse" {
-        pre_tool_use(args, &payload, ctx);
-        return Ok(0);
-    }
     // Claude tells every hook which process runs it. A Claude it started itself has this run's id too.
     if let Some(pid) = ctx
         .env
@@ -104,6 +102,15 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         && let Some(o) = payload.as_object_mut()
     {
         o.insert(HOOK_CLAUDE_PID.to_owned(), json!(pid));
+    }
+    if event == "PreToolUse" {
+        pre_tool_use(args, &payload, ctx);
+        // The hook every command passes also says that it starts: tests may take minutes, and the
+        // daemon hears of a call only once it is over. Lost, it is not worth a replay.
+        if args.get(1).is_none_or(|a| a == "--sandbox-locked") {
+            deliver_signal(&env, run_id, token, &event, &payload, &at, NOTE_BUDGET);
+        }
+        return Ok(0);
     }
     let waits = event == "PermissionRequest";
     let budget = if waits { APPROVAL_BUDGET } else { BUDGET };

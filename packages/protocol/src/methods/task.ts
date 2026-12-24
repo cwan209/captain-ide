@@ -142,7 +142,7 @@ export const taskMethods = defineMethods('task', {
 
   prs: method({
     summary:
-      'The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.',
+      'The PRs of a task and those under it, newest first: state as of the last poll, and what Quoll is doing about each. Titles are untrusted text from GitHub.',
     params: z.object({ id: IdRefSchema }),
     result: z.object({ items: z.array(TaskPrSchema), failed: z.array(FailedPrSchema) }),
     mutates: false,
@@ -226,14 +226,26 @@ export const taskMethods = defineMethods('task', {
 
   addDep: method({
     summary: 'Record that one task blocks another. Rejects cycles.',
-    params: z.object({ blockerId: IdRefSchema, blockedId: IdRefSchema }),
+    params: z.object({
+      blockerId: IdRefSchema,
+      blockedId: IdRefSchema,
+      untilMerged: z
+        .boolean()
+        .optional()
+        .describe(
+          'Wait until the PR of the first task is merged, not only until it is done; the approved task then starts by itself',
+        ),
+    }),
     result: z.object({ dep: TaskDepSchema }),
     mutates: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
     cli: {
       path: ['task', 'block'],
       positional: ['blockerId', 'blockedId'],
-      examples: ['capi task block t_1111 t_2222   # t_1111 blocks t_2222'],
+      examples: [
+        'capi task block t_1111 t_2222   # t_1111 blocks t_2222',
+        'capi task block t_1111 t_2222 --until-merged   # t_2222 starts once the PR of t_1111 is merged',
+      ],
     },
   }),
 
@@ -347,7 +359,7 @@ export const taskMethods = defineMethods('task', {
 
   report: method({
     summary:
-      "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Captain's own steps, totals per task, and hints on what to make faster or cheaper.",
+      "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Quoll's own steps, totals per task, and hints on what to make faster or cheaper.",
     params: z.object({
       id: IdRefSchema,
       /** Past this many segments a run's shortest neighbours of one kind are merged. */

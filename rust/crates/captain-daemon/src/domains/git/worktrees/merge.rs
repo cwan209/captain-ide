@@ -74,6 +74,40 @@ impl Worktrees {
         ))
     }
 
+    /// The branch of a main task moves to the newest default branch while no commit is on it: its
+    /// leader planned it days ago, and what it waited for landed since. Whether it moved.
+    pub async fn start_from_newest(&self, task_id: &str) -> Result<bool, CaptainError> {
+        let rec = self.store().query(|c| c.worktree_for_task(task_id))?;
+        let Some(rec) = rec.filter(|r| r.removed_at.is_none() && Path::new(&r.path).is_dir())
+        else {
+            return Ok(false);
+        };
+        if self.task(task_id)?.parent_id.is_some() {
+            return Ok(false);
+        }
+        let (repo, cwd) = (Path::new(&rec.repo), Path::new(&rec.path));
+        let newest = self.fresh_default_sha(repo).await?;
+        let lock = lock_for(&self.merging, task_id);
+        let _held = lock.lock().await;
+        let head = self.g(cwd, &["rev-parse", "HEAD"]).await?;
+        if head.trim() == newest || !self.is_ancestor(repo, head.trim(), &newest).await {
+            return Ok(false);
+        }
+        let aside = self.copy_aside(task_id, cwd, &newest).await?;
+        let ff = ["merge", "--ff-only", "--quiet", &newest];
+        let done = self.merge_whole(cwd, &newest, &ff).await?;
+        if done.code != 0 {
+            tracing::warn!(
+                task_id,
+                why = done.stderr.trim(),
+                "a branch could not move to the newest default branch"
+            );
+            return Ok(false);
+        }
+        self.keep_aside(task_id, &self.default_branch(repo).await, aside)?;
+        Ok(true)
+    }
+
     /// Merge every finished (done) child of `parent_id` that is not on the parent's branch yet, in
     /// its worktree, one merge commit each (§19.3). A conflict is aborted and reported, never
     /// resolved here.
@@ -224,7 +258,7 @@ impl Worktrees {
         }
         [
             "-c",
-            "user.name=Captain",
+            "user.name=Quoll",
             "-c",
             "user.email=captain@localhost",
         ]

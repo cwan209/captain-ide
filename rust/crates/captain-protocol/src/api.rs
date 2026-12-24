@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.57.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.61.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -91,12 +91,28 @@ type Compiled<T> = OnceLock<Result<T, String>>;
 pub struct Api {
     snapshot: Snapshot,
     validators: HashMap<String, Compiled<(Validator, Validator)>>,
+    /// The results as a client reads them (see [`Api::check_answer`]).
+    answers: HashMap<String, Compiled<Validator>>,
     client_frame: Compiled<Validator>,
     server_frame: Compiled<Validator>,
 }
 
 fn compile(what: &str, schema: &Value) -> Result<Validator, String> {
     jsonschema::validator_for(schema).map_err(|e| format!("schema of {what}: {e}"))
+}
+
+/// `schema` without its bans on fields it does not name.
+fn open(schema: &Value) -> Value {
+    match schema {
+        Value::Object(o) => o
+            .iter()
+            .filter(|(k, v)| *k != "additionalProperties" || **v != Value::Bool(false))
+            .map(|(k, v)| (k.clone(), open(v)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Value::Array(a) => a.iter().map(open).collect(),
+        other => other.clone(),
+    }
 }
 
 fn compiled<T>(
@@ -128,14 +144,13 @@ impl Api {
                 snapshot.version
             ));
         }
-        let validators = snapshot
-            .methods
-            .keys()
-            .map(|name| (name.clone(), OnceLock::new()))
-            .collect();
+        let names = || snapshot.methods.keys().cloned();
+        let validators = names().map(|name| (name, OnceLock::new())).collect();
+        let answers = names().map(|name| (name, OnceLock::new())).collect();
         Ok(Self {
             snapshot,
             validators,
+            answers,
             client_frame: OnceLock::new(),
             server_frame: OnceLock::new(),
         })
@@ -159,7 +174,7 @@ impl Api {
 
     fn server_frame(&self) -> Result<&Validator, CaptainError> {
         compiled(&self.server_frame, || {
-            compile("server frame", &self.snapshot.frames.server)
+            compile("server frame", &open(&self.snapshot.frames.server))
         })
     }
 
@@ -223,10 +238,27 @@ impl Api {
         })
     }
 
+    /// Check a result a client got. The daemon may be newer than the client: an app that was open
+    /// while Captain was updated. A minor version only adds, so a field unknown here is let through;
+    /// refusing it, one new field of one task left the whole window "not connected".
+    pub fn check_answer(&self, method: &str, result: &Value) -> Result<(), CaptainError> {
+        let spec = self.method(method)?;
+        let cell = self.answers.get(method).ok_or_else(|| {
+            CaptainError::new(ErrorCode::NotFound, format!("unknown method {method}"))
+        })?;
+        let what = format!("{method} result");
+        let v = compiled(cell, || compile(&what, &open(&spec.result)))?;
+        check(v, result, &what).map_err(|e| {
+            CaptainError::new(ErrorCode::Internal, e.body.message)
+                .with_data(e.body.data.unwrap_or_default())
+        })
+    }
+
     pub fn check_client_frame(&self, frame: &Value) -> Result<(), CaptainError> {
         check(self.client_frame()?, frame, "client frame")
     }
 
+    /// Read by clients, so open to fields a newer daemon adds, as [`Api::check_answer`] is.
     pub fn check_server_frame(&self, frame: &Value) -> Result<(), CaptainError> {
         check(self.server_frame()?, frame, "server frame")
     }

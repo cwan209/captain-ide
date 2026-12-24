@@ -9,7 +9,8 @@ use gpui_kit::base::text::TextView;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Hsla, MouseButton, SharedString, TestSupportExt as _, div, list, px,
+    AnyElement, App, Context, Hsla, MouseButton, SharedString, TestSupportExt as _, Window, div,
+    list, px,
 };
 
 use super::anchor::highlights;
@@ -98,7 +99,7 @@ impl PlanPage {
         }
         // Adding a row there would not plan a task that already ran.
         if !no_plan {
-            rows.push(Row::Tasks);
+            rows.extend([Row::TasksHead, Row::Tasks]);
         }
         rows
     }
@@ -129,7 +130,7 @@ impl PlanPage {
         self.highlights_stale = !self.doc.highlight(&marks, cx);
     }
 
-    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.doc.rows.get(at) else {
             return div().into_any_element();
         };
@@ -142,7 +143,7 @@ impl PlanPage {
             Row::Brief => self.fold_button(cx),
             Row::Piece(i) => self.piece(*i, cx),
             Row::Goal => self.goal(cx),
-            Row::Decisions => super::parts_view::heading(t!("决定", "Decisions")),
+            Row::Decisions => self.decisions(cx),
             Row::Decision(i) => self.decision(*i, cx),
             Row::Risks => super::parts_view::heading(t!("风险", "Risks")),
             Row::Risk(i) => self.risk(*i, cx),
@@ -153,9 +154,9 @@ impl PlanPage {
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element(),
             Row::Talk => super::parts_view::heading(t!("其他评论", "Other comments")),
+            Row::TasksHead => self.tasks_head(window, cx),
             Row::Tasks => div()
                 .track_focus(&self.doc.in_table)
-                .pt_2()
                 .child(self.table.clone())
                 .into_any_element(),
         };
@@ -163,11 +164,38 @@ impl PlanPage {
             .w_full()
             .px_5()
             .when(at == 0, Styled::pt_5)
-            .pb_4()
+            // The heading belongs to the table under it.
+            .pb(px(if *row == Row::TasksHead { 4. } else { 16. }))
             .when(at + 1 == self.doc.rows.len(), Styled::pb_5)
             .child(body)
             .children(self.comments_under(at, row, cx))
             .into_any_element()
+    }
+
+    /// Scrolls to a task's row; `false` when the table was not drawn yet and only its top is known:
+    /// then it is there to ask again on the next frame.
+    pub(super) fn go_to_task(&self, id: &str, cx: &mut Context<Self>) -> bool {
+        let down = self.table.update(cx, |t, cx| t.point_at(id, cx));
+        self.doc.go_to_task(down.unwrap_or_default());
+        cx.notify();
+        down.is_some()
+    }
+
+    fn tasks_head(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let go = Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |p, cx| {
+                if !p.go_to_task(id, cx) {
+                    let id = id.to_owned();
+                    cx.on_next_frame(window, move |p, _, cx| {
+                        p.go_to_task(&id, cx);
+                    });
+                }
+            });
+        });
+        let table = self.table.clone();
+        let head = table.update(cx, |t, cx| t.head(go, window, cx));
+        div().pt_2().child(head).into_any_element()
     }
 
     /// The open comments on what a row shows, in the same place as the words.
@@ -287,7 +315,7 @@ impl PlanPage {
             .child(scroll::with_bar(
                 list(
                     self.doc.list.clone(),
-                    cx.processor(|p, at, _, cx| p.row(at, cx)),
+                    cx.processor(|p, at, window, cx| p.row(at, window, cx)),
                 )
                 .size_full(),
                 &self.doc.list,
