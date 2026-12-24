@@ -142,6 +142,12 @@ fn commands_that_only_look() {
         ps aux | cut -d: -f1,3- -s
         docker logs -f --tail 20 web
         docker top web
+        docker info --format '{{.ServerVersion}}'
+        docker info 2>&1 | head -5
+        docker inspect -f '{{.State.Health.Status}}' web
+        docker context ls && docker compose ps
+        docker image inspect alpine:3 --format '{{.Id}}'
+        podman info
         gh pr list --json number --jq '.[] | "\(.number)"'
     "#;
     assert_eq!(wrong(list, true), Vec::<&str>::new());
@@ -224,13 +230,18 @@ fn what_writes_or_cannot_be_told_still_asks() {
 #[test]
 fn network_commands_that_send_or_cannot_be_told_still_ask() {
     let list = r"
-        docker inspect web
+        docker compose up
+        docker compose -f /x/compose.yaml ps
+        docker context use other
+        docker --context other ps
+        docker run --rm alpine ls
+        docker buildx build .
         docker rm web
         docker system prune
         docker exec web ls
         docker -H tcp://evil ps
         docker stats
-        docker info
+        docker info --config /x
         docker top web e
         docker top web -o pid,environ
         docker ps --config x

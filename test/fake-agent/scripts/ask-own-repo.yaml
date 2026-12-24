@@ -1,0 +1,43 @@
+# The repository's own command and a Docker lookup outside the sandbox, then one that deploys, the
+# same again with a log file, and one that writes to the person's home.
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'make test > $TMPDIR/test.log 2>&1; echo "exit $?"; tail -8 $TMPDIR/test.log',
+        description: Run the unit tests,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: "docker info --format '{{.ServerVersion}}'",
+        description: Read the Docker version,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'make deploy 2>&1 | tail -8',
+        description: Deploy,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'make deploy > $TMPDIR/deploy.log 2>&1; tail -40 $TMPDIR/deploy.log',
+        description: Deploy again,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'make test > ~/.zshrc',
+        description: Write a personal file,
+        dangerouslyDisableSandbox: true,
+      }
+- stop: 'Done asking for permissions.'

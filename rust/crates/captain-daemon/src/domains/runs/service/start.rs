@@ -418,6 +418,9 @@ impl Runs {
         {
             spec.policy = with_looser_verifier(spec.policy);
         }
+        if spec.policy.confine.is_some() {
+            lock(&self.st).own_code_free.insert(id.clone());
+        }
         if spec.policy.confine.is_some() && spec.sandbox.is_some() {
             lock(&self.st).asks_only_here.insert(id.clone());
             if req.role == RunRole::Worker {
