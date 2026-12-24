@@ -81,6 +81,8 @@ class FakeAgent {
   /** `raw_keys`: text left unsent in the input box, and text Ctrl-S set aside. */
   private draft = '';
   private stashed = '';
+  /** `raw_keys`: a message given back stands in the input box. */
+  private givenBack = false;
   private costUsd = 0;
   private readonly args: ClaudeArgs;
   private readonly script: Script;
@@ -360,6 +362,7 @@ class FakeAgent {
   // --- input ---------------------------------------------------------------------------------
 
   private push(input: Input): void {
+    if (input.via !== 'socket') this.givenBack = false;
     // What was in the box goes with what is typed into it.
     if (this.draft && input.via !== 'socket') input.text = `${this.draft}${input.text}`;
     if (input.via === 'paste' && (this.draft || this.stashed)) {
@@ -393,6 +396,7 @@ class FakeAgent {
   /** `raw_keys`: a key that acts on the input box; false for text. */
   private boxKey(chunk: string): boolean {
     if (chunk.startsWith(CTRL_U)) {
+      this.givenBack = false;
       this.showPrompt();
       return true;
     }
@@ -434,11 +438,14 @@ class FakeAgent {
   }
 
   private showPrompt(): void {
+    // Claude leaves it there until it is sent or cleared.
+    if (this.givenBack) return;
     if (this.draft || this.stashed) this.drawBox();
     else this.out(this.script.prompt);
   }
 
   private fillBox(text: string): void {
+    this.givenBack = true;
     this.out(`\r\u001b[2K${'─'.repeat(40)}\n> ${text}`);
   }
 
@@ -764,7 +771,7 @@ class FakeAgent {
     this.openInput = null;
     this.status('idle');
     if (this.script.raw_keys && !this.headless) {
-      // Nothing is logged for a message given back: the next prompt just takes its place.
+      // Nothing is logged for a message given back: it stands in the box again.
       if (this.unanswered !== null) this.fillBox(this.unanswered);
       else
         this.claudeLog({
