@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { FakePr } from '../../../fake-gh/state.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -49,7 +49,7 @@ async function delivered(worker = 'commit-more') {
   await until('the PR', async () =>
     (await notes(w, task.id)).some((t) => t.includes('opened by Capi, draft')),
   );
-  const branch = `captain/${task.id}`;
+  const branch = branchOf(task);
   const pr: FakePr = { repo: 'acme/app', number: 1, headRef: branch, checks: 'SUCCESS' };
   gh.set([pr]);
   await w.capJson`source poll gh-mine`;
@@ -119,7 +119,7 @@ describe.skipIf(!realDaemonAvailable())(
         task: Task;
       }>`task new Farewell --phase approved --brief hi --acceptance ok`;
       await w.capJson`run start ${second.task.id}`;
-      const upper = `captain/${second.task.id}`;
+      const upper = branchOf(second.task);
       await until('the second PR', async () =>
         (await notes(w, second.task.id)).some((t) => t.includes('opened by Capi, draft')),
       );

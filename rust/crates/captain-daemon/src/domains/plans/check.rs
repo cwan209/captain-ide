@@ -1,8 +1,7 @@
 //! plan.check (#109): when Luke splits a task by hand, a headless reviewer reads the split and
-//! leaves its findings as comments on the nodes they concern. It never changes the tree: what to do
-//! about a finding is the person's call on their own split, Captain's on a draft Captain made (it
-//! fixes what it agrees with before the person reviews; whoever ran the check, Captain hears the
-//! result).
+//! leaves its findings as comments on the nodes they concern. It never changes the tree, and the
+//! person never sees a finding (Luke 12/24): the tree's leader deals with them, whoever ran the check
+//! and whoever split the tree (`deliver.rs`).
 //!
 //! The checker calls `capi plan finding` once per problem and `capi plan checked` at the end. A
 //! turn that ends without `checked` is run once more, fresh, as a verifier's is; findings it
@@ -11,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use captain_adapters::{Origin, PermissionMode, RunPolicy};
+use captain_adapters::{PermissionMode, RunPolicy};
 use captain_core::domains::tasks::{LogParams, TaskTreeParams};
 use captain_core::{
     AddCommentParams, CommentField, Run, RunPurpose, RunRole, RunState, TaskDep, TaskNode,
@@ -19,13 +18,14 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
+mod deliver;
 mod restart;
 
 pub use super::check_text::checker_brief;
-use super::check_text::{checked_quote, count, findings_hint, open_findings, retry_note};
+use super::check_text::{checked_quote, count, open_findings, retry_note};
+use super::is_live_node;
 use super::reshape::{RESHAPE_LABEL, ReshapeInput, what};
 use super::reviews::{PlanReviews, SubmitParams};
-use super::{is_live_node, planner};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
@@ -107,7 +107,7 @@ struct Check {
     /// The checked task and every live node below it: the only nodes findings may point at.
     nodes: HashSet<String>,
     findings: u32,
-    /// Who asked: a Captain or leader run hears the result; a person reads it on the nodes.
+    /// Who asked: an agent hears the result, also when another one deals with the findings.
     requester: String,
     model: String,
     brief: String,
@@ -133,6 +133,8 @@ struct State {
     checked_on_submit: HashMap<String, u32>,
     /// Checks being started: a second check of the same tree is refused while the first starts.
     starting: HashSet<String>,
+    /// Leaders that were given findings, and whether they have worked since (`deliver.rs`).
+    handling: HashMap<String, bool>,
     sub: Option<Subscription>,
 }
 
@@ -254,7 +256,7 @@ impl PlanCheck {
                         short_id(&t)
                     ),
                 )
-                .with_hint("wait for it: its findings appear as comments on the nodes"));
+                .with_hint("wait for it: its findings go to the leader of the tree"));
             }
             st.starting.insert(task.task.id.clone());
         }
@@ -335,8 +337,8 @@ impl PlanCheck {
         Ok((run, check))
     }
 
-    /// After Captain submits a plan for review: check it once, so the person sees the findings
-    /// next to the plan, and Captain hears them and can fix the plan before the person gets to it
+    /// After a planner submits a plan for review: check it once, so that it hears the findings and
+    /// can fix the plan before the person gets to it
     /// (Mac mini 12/17: Haiku Captain wrote "first the backend, then the page" and added no
     /// dependency). A check already running on that tree is enough, and so is one earlier submit
     /// check of it; a failure to start is logged, never the submit's problem.
@@ -531,80 +533,6 @@ impl PlanCheck {
         Ok(())
     }
 
-    /// Record the outcome on the checked task, tell an agent that asked.
-    fn finish(self: &Arc<Self>, check: &Check, text: &str) {
-        self.note(&check.task_id, text);
-        if check.reshape {
-            return;
-        }
-        self.saved.forget(&check.task_id);
-        let requester = self.requester_now(&check.requester);
-        // The dock drops ids from system lines: the title is what a person reads there.
-        let title = self
-            .store
-            .query(|c| c.task_get(&check.task_id))
-            .map(|t| t.task.task.title)
-            .unwrap_or_default();
-        let head = format!("Plan check of \"{title}\" ({}): {text}", check.task_id);
-        let from_run = requester.strip_prefix("run:");
-        // The draft's leader writes its plan (Luke 12/21): it acts on the findings as Captain
-        // does on its own drafts.
-        let planner = self
-            .store
-            .query(|c| planner(c, &check.task_id))
-            .unwrap_or_default();
-        let by_planner = from_run.is_some() && from_run == planner.as_deref();
-        let own = (from_run.is_none() || by_planner) && self.captain_draft(&check.task_id);
-        let hint = findings_hint(&check.task_id);
-        let rc = Arc::clone(&self.rt);
-        if requester == "captain" || own {
-            let message = if own {
-                let who = if requester == "captain" || by_planner {
-                    ""
-                } else {
-                    "The person ran this check on your draft. "
-                };
-                format!("{head}\n{}", own_draft_steps(check, who))
-            } else {
-                format!("{head}\n{hint} Nothing in the tree was changed.")
-            };
-            tokio::spawn(async move {
-                let sent = match &planner {
-                    Some(run) => rc
-                        .run_control()
-                        .send_to_run(run, &format!("[capi] {message}"), Origin::System)
-                        .await
-                        .map(|_| ()),
-                    None => rc.run_control().notify_captain(&message).await,
-                };
-                if let Err(err) = sent {
-                    tracing::warn!(error = %err, "could not tell the planner a plan check ended");
-                }
-            });
-            return;
-        }
-        let Some(to) = requester.strip_prefix("run:").map(str::to_owned) else {
-            return;
-        };
-        let message = format!("[capi] {head}\n{hint} Nothing in the tree was changed.");
-        tokio::spawn(async move {
-            if let Err(err) = rc
-                .run_control()
-                .send_to_run(&to, &message, Origin::System)
-                .await
-            {
-                tracing::warn!(run = to, error = %err, "could not tell the run that asked for a plan check");
-            }
-        });
-    }
-
-    fn captain_draft(&self, task_id: &str) -> bool {
-        self.reviews.captain_draft(task_id).unwrap_or_else(|err| {
-            tracing::warn!(task = task_id, error = %err, "could not tell who drafted a checked plan");
-            false
-        })
-    }
-
     fn note(&self, task_id: &str, text: &str) {
         let p = LogParams {
             id: task_id.to_owned(),
@@ -650,36 +578,6 @@ fn not_a_checker() -> CaptainError {
 
 fn check_of<'a>(st: &'a State, run_id: &str) -> Result<&'a Check, CaptainError> {
     st.by_run.get(run_id).ok_or_else(not_a_checker)
-}
-
-/// What Captain does with findings on its own draft. Told only to read them, Haiku Captain listed
-/// six to the person, asked "shall I?" and changed nothing; the plan was approved with five open
-/// and an empty top-level acceptance (M4 acceptance, 12/17). The person reviews after this, so
-/// fixing what it agrees with is Captain's job, not a question; what it rejects stays open with
-/// its reason. That is only the default: when the person already said how to treat these findings
-/// ("only report them, don't touch the tree"), an order to fix them "without asking" pushed Captain
-/// against the person's words (#256), so their words come first.
-fn own_draft_steps(check: &Check, who: &str) -> String {
-    let root = &check.task_id;
-    if check.findings == 0 && !check.done {
-        return format!(
-            "{who}The check did not finish, so having no findings does not mean the plan is fine. Tell the person that."
-        );
-    }
-    if check.findings == 0 {
-        return format!("{who}No findings: nothing to change, and no need to reply.");
-    }
-    [
-        format!("{who}This is your own draft and the person has not reviewed it yet. If the person already told you how to handle check findings on this plan (for example: only report them, do not change the tree or submit again), do what they said instead of the steps below. Otherwise act on the findings now, without asking them first:"),
-        format!("1. Read them: `capi comment list --root-id {root} --state open` (author = the checker run, label = kind; reply to the thread id)."),
-        "2. Each finding you agree with: fix the tree now (`capi task set <id> --expect-version <v> --acceptance/--brief …`, <v> from `capi task get <id> --json`; `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body \"<what you changed>\"` and `capi comment resolve <thread>`.".to_owned(),
-        "3. Each one you disagree with, or that only the person can decide: `capi comment reply <thread> --body \"<your reason, or the question for them>\"` and leave it open.".to_owned(),
-        // Told never to submit again, a leader split a task in three and the card still described
-        // the plan before that (real Claude, 12/23). Its own fixes start no second check.
-        format!("4. The person reads the note you submitted above the plan. If your fixes made it wrong or incomplete (tasks added, split, dropped or reordered, a decision changed), submit once more with a note that describes the plan as it is now, not only the fixes: `capi plan submit {root} --note \"…\"`; that starts no new check. If the note still holds, do not submit again: the plan stays in their Needs you."),
-        "5. Then tell the person in two or three lines what you fixed and what is left for them.".to_owned(),
-    ]
-    .join("\n")
 }
 
 impl Domain for PlanCheck {
@@ -739,10 +637,10 @@ impl Domain for PlanCheck {
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         let me = Arc::clone(&self);
-        let sub = self
-            .rt
-            .bus
-            .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
+        let sub = self.rt.bus.on(move |RunChanged(run): &RunChanged| {
+            me.on_run_changed(run);
+            me.on_leader_turn(run);
+        });
         self.lock().sub = Some(sub);
         let pending = self.saved.load();
         if !pending.is_empty() {

@@ -32,6 +32,9 @@ const NAMED_NOTE: &str = "Not delivered when an earlier Capi stopped:";
 /// What `ShipTrees::ask` writes into every card about a verified task.
 pub(super) const CARD_MARK: &str = " passed verification. ";
 
+/// How `ShipTrees::failed` starts, for a delivery that broke off outside the push and the PR.
+pub(super) const BROKE_OFF: &str = "Capi could not deliver it: ";
+
 /// Finished work that went nowhere, and how the person delivers it.
 pub(super) struct Left {
     pub repo: PathBuf,
@@ -54,9 +57,7 @@ impl ShipTrees {
         let branch = self.worktrees.branch_of(&task.id);
         self.not_sent(
             task,
-            &format!(
-                "Capi could not deliver it: {why}. Nothing is lost: the work is on the branch {branch}."
-            ),
+            &format!("{BROKE_OFF}{why}. Nothing is lost: the work is on the branch {branch}."),
         )
     }
 

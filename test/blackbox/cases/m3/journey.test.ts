@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import type { Ask, CodeDiff, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -69,7 +69,7 @@ describe.skipIf(!realDaemonAvailable())('M3 journey', { timeout: 240_000 }, () =
     expect(runs.filter((r) => r.role === 'leader' && r.taskId === root.id)).toHaveLength(1);
 
     // One draft PR for the whole tree, from the root's integration branch.
-    const branch = `captain/${root.id}`;
+    const branch = branchOf(root);
     await until('the PR to be noted', async () =>
       (await notes(w, root.id)).some((t) => t.includes('opened by Capi, draft')),
     );
