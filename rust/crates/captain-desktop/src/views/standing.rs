@@ -79,9 +79,11 @@ fn question() -> &'static str {
 fn waits_for(d: &Data, n: &Node) -> Option<String> {
     let mut on = (d.deps.iter())
         .filter(|x| x.blocked_id == n.id && still_waits(d, x))
-        .filter_map(|x| d.node(&x.blocker_id));
-    let first = &on.next()?.title;
+        .filter_map(|x| Some((d.node(&x.blocker_id)?, x.until_merged == Some(true))));
+    let (first, merge) = on.next()?;
+    let first = &first.title;
     Some(match on.count() {
+        0 if merge => tf!("等「{first}」合并", "Waits until “{first}” is merged"),
         0 => tf!("等「{first}」", "Waits for “{first}”"),
         more => tf!(
             "等「{first}」和另外 {more} 个",

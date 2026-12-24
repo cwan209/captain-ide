@@ -134,4 +134,15 @@ fn a_task_names_what_it_waits_for() {
         n.intent = "done".into();
     }
     says(&d, "t_3", "等「任务t_4」", "Waits for “任务t_4”");
+    // "Once I have merged that": done is not enough.
+    d.deps[1].until_merged = Some(true);
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_4") {
+        n.intent = "done".into();
+    }
+    says(
+        &d,
+        "t_3",
+        "等「任务t_4」合并",
+        "Waits until “任务t_4” is merged",
+    );
 }

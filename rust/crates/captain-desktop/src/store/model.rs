@@ -38,6 +38,8 @@ pub struct Verdict {
 pub struct Dep {
     pub blocker_id: String,
     pub blocked_id: String,
+    /// Done is not enough: true until the PR of the first is merged.
+    pub until_merged: Option<bool>,
 }
 
 #[allow(clippy::struct_excessive_bools)]

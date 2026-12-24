@@ -205,6 +205,7 @@ fn rows_say_how_they_stand_and_what_they_cost_under_the_pointer(cx: &mut TestApp
     data.deps.push(captain_desktop::store::model::Dep {
         blocker_id: "t_a".into(),
         blocked_id: "t_b".into(),
+        ..Default::default()
     });
     let app = support::open(cx, data);
     app.window(cx, |w, _| {
