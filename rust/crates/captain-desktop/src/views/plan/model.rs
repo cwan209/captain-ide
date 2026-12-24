@@ -13,8 +13,12 @@ use crate::{t, tf};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bar {
     pub ask_id: String,
-    /// What is being approved, then what approve would refuse, open comments, the submitter's note.
+    /// What is being approved, then what approve would refuse, and open comments.
     pub lines: Vec<String>,
+    /// What the submitter wrote with it.
+    pub note: Option<String>,
+    /// The plan has moved since that was written.
+    pub moved: Option<String>,
     pub approve: Action,
     /// "要求修改" goes to Captain only for a plan Captain submitted.
     pub can_send_back: bool,
@@ -26,6 +30,16 @@ fn note_author(d: &PlanData, author: &str) -> String {
         d.author(author)
     } else {
         t!("备注", "Note").to_owned()
+    }
+}
+
+/// How many comments are open.
+#[must_use]
+pub fn open_line(d: &PlanData) -> Option<String> {
+    match d.open_threads() {
+        0 => None,
+        1 => Some(t!("1 条评论没解决", "1 open comment").to_owned()),
+        open => Some(tf!("{open} 条评论没解决", "{open} open comments")),
     }
 }
 
@@ -70,19 +84,11 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
             s.missing.join(t!("、", ", "))
         ));
     }
-    let open = d.open_threads();
-    if open > 0 {
-        lines.push(if open == 1 {
-            t!("1 条评论没解决", "1 open comment").to_owned()
-        } else {
-            tf!("{open} 条评论没解决", "{open} open comments")
-        });
-    }
+    lines.extend(open_line(d));
     // plan.submit's note follows a "---" line in the ask body.
     let note = ask.body.split("\n---\n").nth(1).map_or("", str::trim);
-    if !note.is_empty() {
-        lines.push(tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
-    }
+    let note =
+        (!note.is_empty()).then(|| tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     // Captain often answers the comments by editing the tree without submitting again: the note
     // above then describes a plan that has since moved (dogfood #604). What changed before the
     // person wrote anything is the leader acting on the automatic check, which is part of the plan
@@ -93,15 +99,17 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
             .filter(|n| n.id != d.root_id && n.updated_at.as_str() > at)
             .count()
     });
-    if changed > 0 {
-        lines.push(tf!(
+    let moved = (changed > 0).then(|| {
+        tf!(
             "计划交上来以后又改过（{changed} 个任务），上面的说明可能对不上了",
             "The plan changed after it was submitted (tasks changed: {changed}), so the note above may be out of date"
-        ));
-    }
+        )
+    });
     Some(Bar {
         ask_id: ask.id.clone(),
         lines,
+        note,
+        moved,
         approve: approve(d, root),
         can_send_back: can_send_back(ask),
     })
@@ -239,13 +247,6 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         )
     });
     out
-}
-
-/// Whether a comment of the person's is still to be answered. Nobody answers one on a task that was
-/// deleted since: the note about it never went away (12/22).
-#[must_use]
-pub fn waits_for_reply(d: &PlanData) -> bool {
-    d.unanswered() > 0
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).

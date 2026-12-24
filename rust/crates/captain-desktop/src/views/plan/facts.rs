@@ -1,0 +1,95 @@
+//! What changed in a plan, in a few plain lines for the bar. It listed every line that went and came,
+//! in red and green, and four PRs becoming one was a word inside a sentence (Luke 12/24).
+
+use super::changed::{Change, Kind, Read};
+use super::data::{PlanData, PlanNode};
+use crate::{t, tf};
+
+/// Decisions named; more are counted.
+const NAMED: usize = 2;
+
+/// How many PRs the plan opens: one, or one for each task right below the top.
+fn prs(root: &str, nodes: &[PlanNode]) -> usize {
+    let each = nodes
+        .iter()
+        .any(|n| n.id == root && n.pr_per_subtask == Some(true));
+    let parts = nodes
+        .iter()
+        .filter(|n| n.parent_id.as_deref() == Some(root) && n.live() && !n.is_option);
+    if each { parts.count().max(1) } else { 1 }
+}
+
+/// At most four lines, what matters most first.
+#[must_use]
+pub fn facts(read: &Read, now: &PlanData, changes: &[Change]) -> Vec<String> {
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let root = &now.root_id;
+    let (was, is) = (prs(root, &read.nodes), prs(root, &now.nodes));
+    let count = |kind| changes.iter().filter(|c| c.kind == kind).count();
+    let tasks = [
+        (Kind::Added, t!("加了 {} 个", "{} added")),
+        (Kind::Removed, t!("去掉 {} 个", "{} removed")),
+        (Kind::Moved, t!("换了位置 {} 个", "{} moved")),
+        (Kind::Edited, t!("改了 {} 个", "{} changed")),
+    ];
+    let tasks: Vec<String> = tasks
+        .into_iter()
+        .map(|(kind, words)| (count(kind), words))
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, words)| words.replace("{}", &n.to_string()))
+        .collect();
+    let text = count(Kind::Text) > 0;
+    let decided = if text { decisions(read, now) } else { None };
+    let only_text = text && tasks.is_empty() && decided.is_none() && was == is;
+    [
+        (was != is).then(|| tf!("PR：{was} 个 → {is} 个", "PRs: {was} → {is}")),
+        (!tasks.is_empty()).then(|| tf!("任务：{}", "Tasks: {}", tasks.join(t!("，", ", ")))),
+        decided,
+        (count(Kind::Order) > 0).then(|| {
+            t!(
+                "先后顺序：有任务改了要等谁做完",
+                "Order: some tasks wait for others than before"
+            )
+            .to_owned()
+        }),
+        only_text.then(|| {
+            t!(
+                "只改了计划正文的文字，任务没变",
+                "Only the plan's text changed, no task did"
+            )
+            .to_owned()
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn decisions(read: &Read, now: &PlanData) -> Option<String> {
+    let (old, new) = (&read.decisions, now.decisions());
+    // One without a question has only its choice to be known by.
+    let was = |q: &Option<String>| old.iter().find(|o| q.is_some() && o.question == *q);
+    let turned: Vec<String> = new
+        .iter()
+        .filter(|d| was(&d.question).is_some_and(|o| o.choice != d.choice))
+        .map(|d| {
+            let q = d.question.as_deref().unwrap_or_default();
+            tf!("{q} 现在是「{}」", "{q} now “{}”", d.choice)
+        })
+        .collect();
+    let new_ones = new
+        .iter()
+        .filter(|d| d.question.is_some() && was(&d.question).is_none())
+        .count();
+    let more = turned.len().saturating_sub(NAMED);
+    let mut said: Vec<String> = turned.into_iter().take(NAMED).collect();
+    said.extend((more > 0).then(|| tf!("还改了 {more} 个", "{more} more changed")));
+    said.extend((new_ones > 0).then(|| tf!("新加了 {new_ones} 个", "{new_ones} new")));
+    (!said.is_empty()).then(|| tf!("决定：{}", "Decisions: {}", said.join(t!("；", "; "))))
+}
+
+#[cfg(test)]
+#[path = "facts_tests.rs"]
+mod tests;

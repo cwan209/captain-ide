@@ -41,6 +41,9 @@ pub enum Tone {
     /// Categories in a chart or timeline (LLM / tool / sub-agent / waiting / Captain / idle):
     /// six hues, none red or green, `Series(n % 6)`.
     Series(u8),
+    /// One part of a plan, wherever it is named (Luke picked it 12/24): none of these is a status
+    /// colour. `Part(n % 4)`.
+    Part(u8),
 }
 
 impl Tone {
@@ -93,6 +96,17 @@ mod paint {
                     4 => t.blue_light,
                     _ => t.muted_foreground,
                 },
+                Self::Part(n) => rgb(match (n % 4, t.is_dark()) {
+                    (0, true) => 0x00b7_a1ff,
+                    (1, true) => 0x004f_d1c0,
+                    (2, true) => 0x00f2_91cf,
+                    (_, true) => 0x00d8_b08c,
+                    (0, false) => 0x006a_45dc,
+                    (1, false) => 0x000a_756b,
+                    (2, false) => 0x00ab_2b7a,
+                    (_, false) => 0x007d_4e1e,
+                })
+                .into(),
             }
         }
     }

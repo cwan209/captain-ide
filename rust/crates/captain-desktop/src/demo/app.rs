@@ -5,7 +5,7 @@ use gpui_kit::{
     WindowOptions,
     assets::Assets,
     component::{
-        ActiveTheme as _,
+        ActiveTheme as _, Theme, ThemeMode,
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
@@ -52,7 +52,20 @@ impl DemoApp {
         // The plan page reads the app's store: a fake one with a fixed plan, unless a test or the
         // app already installed one.
         if !cx.has_global::<nav::Shell>() {
-            nav::install(|_| plan::store(), cx);
+            nav::install(
+                |_| {
+                    if shop() {
+                        super::shop::store()
+                    } else {
+                        plan::store()
+                    }
+                },
+                cx,
+            );
+        }
+        // `CAPTAIN_DEMO_DARK=1` shows the dark colours.
+        if std::env::var_os("CAPTAIN_DEMO_DARK").is_some() {
+            Theme::change(ThemeMode::Dark, Some(window), cx);
         }
         Self {
             page: Page::Plan,
@@ -138,4 +151,9 @@ pub fn run() {
         crate::ui::launch::install(cx);
         open(cx).detach();
     });
+}
+
+/// `CAPTAIN_DEMO_PLAN=shop` shows the plan of three layers.
+fn shop() -> bool {
+    std::env::var("CAPTAIN_DEMO_PLAN").is_ok_and(|p| p == "shop")
 }

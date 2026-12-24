@@ -1,8 +1,7 @@
 // Luke 12/21: "Once a task is marked done, no way to send message to it". A message to an ended run
 // resumes its session. The task's state decides what it may do: finished → it only answers, and the
 // task stays finished; back in todo → it works again.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -117,7 +116,7 @@ describe.skipIf(!realDaemonAvailable())(
       const w = await world({ agents: { worker: 'writes-back' } });
       const { task, run } = await doneTask(w);
       // Where the fake agent keeps what Claude keeps in ~/.claude/projects.
-      rmSync(join(tmpdir(), 'fake-agent-transcripts', `${run.sessionRef}.jsonl`));
+      w.forgetSession(run.sessionRef ?? '');
 
       await w.capJson`run send ${run.id} --text ${'清了多少？'}`;
       await until('the answer', () => heard(w, task.id, 2));
