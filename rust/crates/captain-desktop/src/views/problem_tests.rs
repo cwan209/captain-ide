@@ -118,7 +118,8 @@ fn the_exact_reason_wins_over_the_general_one() {
     let not_found = |m: &str| reason(&CaptainError::new(ErrorCode::NotFound, m));
     assert_eq!(not_found("no task t_1"), "找不到了，可能已经被删除");
     assert_eq!(not_found("no such file: a.rs"), "文件已经不在了");
-    assert!(not_found("path leaves the worktree: a").starts_with("这是一个链接"));
+    let link = CaptainError::new(ErrorCode::Forbidden, "path leaves the worktree: a.rs");
+    assert!(reason(&link).starts_with("这是个链接"));
     assert!(not_found("libs/sub is not a file").starts_with("这是一个文件夹"));
     let conflict = |m: &str| reason(&CaptainError::new(ErrorCode::Conflict, m));
     assert_eq!(

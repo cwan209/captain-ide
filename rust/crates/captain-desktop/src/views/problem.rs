@@ -444,9 +444,10 @@ fn pages(m: &str) -> Option<&'static str> {
         } else if has("no such file: ") {
             t!("文件已经不在了", "the file is gone")
         } else if m.starts_with("path leaves the worktree: ") {
+            // The daemon does not say which: whether a file outside exists is not for an agent.
             t!(
-                "这是一个链接，指向任务文件夹外面，或者指向的文件不在了",
-                "this is a link to a place outside the task's folder, or to a file that is gone"
+                "这是个链接，指到了仓库外面，或者指的文件已经没了，所以不显示",
+                "this is a link that leads out of the repository, or to a file that is gone, so it is not shown"
             )
         } else if m.ends_with(" is not a file") {
             t!("这是一个文件夹，不是文件", "this is a folder, not a file")

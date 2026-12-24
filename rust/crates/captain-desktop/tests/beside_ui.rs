@@ -324,6 +324,12 @@ fn a_diagram_opens_beside_the_chat_to_zoom_and_drag(cx: &mut TestAppContext) {
         // Let go: the pointer moves alone.
         w.pointer_move(from, None, cx);
     });
+    // The drag left the keys with the message.
+    app.window(cx, |w, cx| w.input("dragged", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    let calls = app.calls(cx);
+    assert!(calls.iter().any(|c| c.params["text"] == "dragged"));
     let dragged = sheet(cx);
     let by = dragged.origin - larger.origin;
     assert!((by.x - px(30.)).abs() < px(1.) && (by.y - px(20.)).abs() < px(1.));
@@ -356,4 +362,51 @@ fn a_link_that_shows_nothing_here_leaves_the_keys_with_the_message(cx: &mut Test
         typed(&app, cx);
         assert!(sends(&app, cx), "{name}");
     }
+}
+
+#[gpui_kit::test]
+fn the_width_it_was_dragged_to_comes_back_past_the_cards(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "text\n").unwrap();
+    let app = open(cx, &file, 1440.);
+    cx.update(|cx| beside::beside(cx).update(cx, |b, cx| b.set_width(650., cx)));
+    let wide = |cx: &mut TestAppContext| {
+        settle(&app, cx);
+        let width = app.window(cx, |w, _| w.find("beside").bounds().size.width);
+        assert!((width - px(650.)).abs() < px(2.), "{width:?}");
+    };
+    // The cards stand open as it opens, and leave only then.
+    assert!(has(&app, "tray", cx));
+    click_words(&app, "the report", cx);
+    wide(cx);
+    // Too narrow for both, and wide again.
+    resize(&app, 860., cx);
+    resize(&app, 1440., cx);
+    wide(cx);
+}
+
+#[gpui_kit::test]
+fn the_button_to_the_latest_message_opens_no_diagram_under_it(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1440.);
+    let boxes: Vec<String> = (0..60).map(|n| format!("  A{n} --> A{}", n + 1)).collect();
+    say(
+        &app,
+        &format!("```mermaid\ngraph TD\n{}\n```", boxes.join("\n")),
+        cx,
+    );
+    settle(&app, cx);
+    app.window(cx, |w, cx| {
+        let up = ScrollDelta::Pixels(point(px(0.), px(900.)));
+        w.scroll("captain-chat", up, cx);
+    });
+    settle(&app, cx);
+    app.window(cx, |w, cx| {
+        let list = gpui_kit::ElementId::from("captain-list");
+        let button = w.find((list.clone(), "jump-to-latest")).bounds();
+        assert!(w.find("diagram-0").bounds().contains(&button.center()));
+        w.click((list, "jump-to-latest"), cx);
+    });
+    settle(&app, cx);
+    assert!(!has(&app, "beside", cx));
 }

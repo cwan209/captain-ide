@@ -9,16 +9,38 @@ use super::page::PlanPage;
 use super::parts::{Decision, Parts};
 use crate::{t, tf};
 
+/// A decision by its words. The question too: "add it or not" has the same options each time.
+pub(super) type Of = (Option<String>, String);
+
+/// The option picked for a decision.
+#[derive(Clone)]
+pub(super) struct Pick {
+    pub of: Of,
+    pub to: String,
+    /// It was handed over, and the plan came back without it.
+    pub unmet: bool,
+}
+
+impl Pick {
+    fn is_for(&self, d: &Decision) -> bool {
+        d.question == self.of.0 && d.choice == self.of.1
+    }
+}
+
 /// The picks as the plan's writer reads them; `None` when nothing was picked.
 #[must_use]
-pub(super) fn note(parts: &Parts, picked: &[(String, String)]) -> Option<String> {
+pub(super) fn note(parts: &Parts, picked: &[Pick]) -> Option<String> {
     let lines: Vec<String> = chosen(parts, picked)
         .map(|(d, to)| {
-            tf!(
-                "- 把「{}」换成「{to}」",
-                "- Instead of “{}”, go with “{to}”",
+            let swap = tf!(
+                "把「{}」换成「{to}」",
+                "Instead of “{}”, go with “{to}”",
                 d.choice
-            )
+            );
+            match &d.question {
+                Some(q) => format!("- {q} {swap}"),
+                None => format!("- {swap}"),
+            }
         })
         .collect();
     (!lines.is_empty()).then(|| {
@@ -31,17 +53,17 @@ pub(super) fn note(parts: &Parts, picked: &[(String, String)]) -> Option<String>
 }
 
 /// The option of `d` that is on: the plan's own, 0, unless another was picked that it still has.
-fn on(d: &Decision, picked: &[(String, String)]) -> usize {
+fn on(d: &Decision, picked: &[Pick]) -> usize {
     picked
         .iter()
-        .find(|(of, _)| *of == d.choice)
-        .and_then(|(_, to)| d.sides().iter().position(|s| s.name == to))
+        .find(|p| p.is_for(d))
+        .and_then(|p| d.sides().iter().position(|s| s.name == p.to))
         .unwrap_or(0)
 }
 
 fn chosen<'a>(
     parts: &'a Parts,
-    picked: &'a [(String, String)],
+    picked: &'a [Pick],
 ) -> impl Iterator<Item = (&'a Decision, &'a str)> {
     parts.decisions.iter().filter_map(|d| {
         let k = on(d, picked);
@@ -61,6 +83,24 @@ impl PlanPage {
         on(d, &self.swaps)
     }
 
+    /// The plan came back. A pick it does not follow stays, and says so: dropped, the main button
+    /// would approve the option the person had turned down.
+    pub(super) fn came_back(&mut self) {
+        let mut swaps = std::mem::take(&mut self.swaps);
+        let parts = self.parts();
+        swaps.retain_mut(|p| {
+            p.unmet = true;
+            let one = std::slice::from_ref(p);
+            parts.is_some_and(|parts| chosen(parts, one).next().is_some())
+        });
+        self.swaps = swaps;
+    }
+
+    /// Whether the plan came back without the option picked for `d`.
+    pub(super) fn unmet(&self, d: &Decision) -> bool {
+        self.swaps.iter().any(|p| p.unmet && p.is_for(d))
+    }
+
     /// Whether picks can be handed over now: a plan that waits for the person, its writer still.
     pub(super) fn can_swap(&self, cx: &Context<Self>) -> bool {
         bar(&self.data).is_some_and(|b| b.can_send_back)
@@ -70,9 +110,13 @@ impl PlanPage {
 
     /// Option `k` of `d`; the plan's own is no change.
     pub(super) fn pick(&mut self, d: &Decision, k: usize, cx: &mut Context<Self>) {
-        self.swaps.retain(|(of, _)| *of != d.choice);
+        self.swaps.retain(|p| !p.is_for(d));
         if let Some(side) = d.sides().get(k).filter(|_| k > 0) {
-            self.swaps.push((d.choice.clone(), side.name.to_owned()));
+            self.swaps.push(Pick {
+                of: (d.question.clone(), d.choice.clone()),
+                to: side.name.to_owned(),
+                unmet: false,
+            });
         }
         cx.notify();
     }
@@ -114,8 +158,13 @@ mod tests {
             decisions: vec![d("Python", Some("Rust")), d("先设计", None)],
             ..Parts::default()
         };
-        let pick = |s: &[(&str, &str)]| -> Vec<(String, String)> {
-            s.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
+        let pick = |s: &[(&str, &str)]| -> Vec<Pick> {
+            let one = |(a, b): &(&str, &str)| Pick {
+                of: (None, (*a).into()),
+                to: (*b).into(),
+                unmet: false,
+            };
+            s.iter().map(one).collect()
         };
         let all = [("Python", "Rust"), ("先设计", "先写"), ("旧的", "Rust")];
         assert_eq!(
@@ -125,5 +174,29 @@ mod tests {
         // An option that the plan no longer has.
         assert_eq!(note(&p, &pick(&[("Python", "Go")])), None);
         assert_eq!(note(&p, &pick(&[("旧的", "Rust")])), None);
+    }
+
+    #[test]
+    fn a_pick_is_for_the_decision_it_was_made_in() {
+        let d = |question: &str| Decision {
+            question: Some(question.into()),
+            choice: "不加".into(),
+            alternative: Some("加".into()),
+            ..Decision::default()
+        };
+        let p = Parts {
+            decisions: vec![d("要不要加重试？"), d("要不要加缓存？")],
+            ..Parts::default()
+        };
+        let picked = [Pick {
+            of: (Some("要不要加缓存？".into()), "不加".into()),
+            to: "加".into(),
+            unmet: false,
+        }];
+        assert_eq!(on(&p.decisions[0], &picked), 0);
+        assert_eq!(
+            note(&p, &picked).as_deref(),
+            Some("这几个决定换一下：\n- 要不要加缓存？ 把「不加」换成「加」")
+        );
     }
 }

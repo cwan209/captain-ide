@@ -89,7 +89,8 @@ pub struct RepoView {
     /// Searches asked for: only the last one's answer counts.
     looks: usize,
     trail: Trail,
-    goal: Option<Goal>,
+    /// For that file only: one that can't be shown must not move the next one.
+    goal: Option<(String, Goal)>,
     link: Option<Link>,
 }
 
@@ -310,7 +311,8 @@ impl RepoView {
             let files = DiffFile::parse(&hunk).ok()?;
             Some((hunk, files))
         });
-        let goal = self.goal.take();
+        let goal = self.goal.take().filter(|(p, _)| *p == path);
+        let goal = goal.map(|(_, goal)| goal);
         let note = match &marked {
             Some(_) if cut => Some(t!(
                 "这个文件的改动太长，只标出了前面一部分",
