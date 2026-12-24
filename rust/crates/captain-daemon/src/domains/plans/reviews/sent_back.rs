@@ -1,12 +1,13 @@
 //! A plan the person sent back: who gets the note, and with which comments.
 
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use captain_adapters::Origin;
 use captain_core::{AskKind, CommentListParams, CommentThreadState, Core};
 use captain_protocol::CaptainError;
 
 use super::{PLAN_REVIEW_SEND_BACK, PlanReviews, draft_roots, planner, reviews_of, was_sent_back};
+use crate::domains::heard::agents_are_back;
 use crate::domains::plans::ended_planner;
 use crate::domains::text::utf16_prefix;
 use crate::run_control::short_id;
@@ -75,6 +76,39 @@ impl PlanReviews {
             .get(root_id)
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Bus listener, before anything is done about these answers.
+    pub(super) fn keep_untold(&self, asks: &[String]) {
+        self.untold
+            .update(|m| m.extend(asks.iter().map(|id| (id.clone(), ()))));
+    }
+
+    pub(super) async fn forward_all(&self, asks: &[String]) {
+        for id in asks {
+            if let Err(err) = self.forward_sent_back(id).await {
+                tracing::warn!(error = %err, "could not forward a sent-back plan");
+            }
+            // A stopping daemon may have been refused: the next one tells it.
+            if !self.rt.shutdown.is_cancelled() {
+                self.untold.forget(id);
+            }
+        }
+    }
+
+    /// Plans sent back whose planner the last daemon did not get to tell: the card was gone, and
+    /// the person's note with it (exploratory test, 12/24).
+    pub(super) fn forward_untold(self: &Arc<Self>) {
+        let left: Vec<String> = self.untold.all().into_keys().collect();
+        if left.is_empty() {
+            return;
+        }
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            if agents_are_back(&me.rt, &me.store).await {
+                me.forward_all(&left).await;
+            }
+        });
     }
 
     /// An answered review whose tree is still a draft was sent back: Captain gets the note.
