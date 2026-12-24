@@ -13,7 +13,17 @@ pub fn still_waits(d: &Data, x: &Dep) -> bool {
         d.node(id)
             .is_some_and(|n| matches!(n.intent.as_str(), "done" | "cancelled"))
     };
-    (x.until_merged == Some(true) || !over(&x.blocker_id)) && !over(&x.blocked_id)
+    let first_over = || over(&x.blocker_id) || in_cancelled_part(d, &x.blocker_id);
+    (x.until_merged == Some(true) || !first_over()) && !over(&x.blocked_id)
+}
+
+/// What is left undone in a cancelled part holds nothing back: nothing in it starts any more.
+fn in_cancelled_part(d: &Data, id: &str) -> bool {
+    let above = |id: &str| d.node(id)?.parent_id.clone();
+    // Counted, so that a loop in what the daemon sent does not hang the window.
+    std::iter::successors(above(id), |up| above(up))
+        .take(64)
+        .any(|up| d.node(&up).is_some_and(|n| n.intent == "cancelled"))
 }
 
 /// The terminal's title bar: `任务名 · sonnet · 在跑 · 上下文 42%`. The run is the one the

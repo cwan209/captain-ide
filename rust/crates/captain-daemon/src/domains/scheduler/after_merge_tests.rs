@@ -135,3 +135,17 @@ async fn a_subtask_with_a_pr_of_its_own_waits_for_that_one() {
     assert_eq!(how(&store, &dep, 0), Stand::Waits);
     assert!(matches!(how(&store, &dep, i64::MAX), Stand::Never(_)));
 }
+
+#[tokio::test]
+async fn what_a_cancelled_part_left_undone_never_merges() {
+    let (store, _, dep) = waiting();
+    let part = testkit::create(&store, json!({"title": "Part", "phase": "approved"}));
+    let inside = json!({"title": "Inside", "phase": "approved", "parentId": part.id});
+    let dep = TaskDep {
+        blocker_id: testkit::create(&store, inside).id,
+        ..dep
+    };
+    assert_eq!(how(&store, &dep, 0), Stand::Waits);
+    testkit::set_intent(&store, &part.id, TaskIntent::Cancelled);
+    assert!(matches!(how(&store, &dep, 0), Stand::Never(_)));
+}

@@ -84,12 +84,28 @@ fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
     Ok(false)
 }
 
+/// Left undone there, it is not done any more: nothing under a cancelled task starts.
+fn in_cancelled_part(c: &Core, task: &Task) -> Result<bool, CaptainError> {
+    let mut at = task.parent_id.clone();
+    while let Some(id) = at {
+        let above = c.task_row(&id)?;
+        if above.intent == TaskIntent::Cancelled {
+            return Ok(true);
+        }
+        at = above.parent_id;
+    }
+    Ok(false)
+}
+
 fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let first = c.task_row(&dep.blocker_id)?;
     match first.intent {
         TaskIntent::Cancelled => return Ok(Stand::Never("it was cancelled")),
         TaskIntent::Done => {}
         _ if first.archived_at.is_some() => return Ok(Stand::Never("it was archived unfinished")),
+        _ if in_cancelled_part(c, &first)? => {
+            return Ok(Stand::Never("the part it is in was cancelled"));
+        }
         _ => return Ok(Stand::Waits),
     }
     let prs = prs_of(c, &first.id)?;
