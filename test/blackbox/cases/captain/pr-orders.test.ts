@@ -1,6 +1,6 @@
 // Luke 12/24: "Surely you don't need opus to just approve a pr". One thing the person asks for on a
 // PR is done by Captain through the daemon, which checks the person's own words itself.
-import type { CaptainMessage } from '@captain/protocol';
+import type { CaptainMessage, Task } from '@captain/protocol';
 import { writeFileSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -48,12 +48,13 @@ async function asCaptain(w: World, command: string): Promise<string> {
 
 const order = (w: World, args: string) => asCaptain(w, `capi captain pr ${args}`);
 
-async function start(): Promise<World> {
-  const w = await world({ github: { viewer: 'luke' }, agents: { captain: 'captain-exec' } });
-  w.github?.set([
-    { repo: 'acme/app', number: 41, title: 'Spacing', text: 'Wider rows', diff: '+gap: 8px' },
-    { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' },
-  ]);
+/** A world with a Captain that carries out what `asCaptain` gives it. */
+async function captainIn(agents: Record<string, string> = {}): Promise<World> {
+  const w = await world({
+    github: { viewer: 'luke' },
+    agents: { captain: 'captain-exec', ...agents },
+    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+  });
   const [loop, script] = [join(w.home, 'loop.sh'), join(w.home, 'order.sh')];
   // It ends with the world, whose home goes away.
   writeFileSync(
@@ -61,6 +62,15 @@ async function start(): Promise<World> {
     `while [ -e ${loop} ]; do\n  if [ -e ${script} ]; then mv ${script} ${script}.now; sh ${script}.now; fi\n  sleep 0.1\ndone\n`,
   );
   await say(w, `RUN nohup sh ${loop} >/dev/null 2>&1 &`);
+  return w;
+}
+
+async function start(): Promise<World> {
+  const w = await captainIn();
+  w.github?.set([
+    { repo: 'acme/app', number: 41, title: 'Spacing', text: 'Wider rows', diff: '+gap: 8px' },
+    { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' },
+  ]);
   return w;
 }
 
@@ -148,5 +158,40 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     await say(w, `comment on ${STACKED}: Colours are too dark`);
     await order(w, `comment ${STACKED} --words 'comment on' --text 'Colours are too dark'`);
     expect(writes(w).at(-1)).toEqual(['pr', 'comment', STACKED, '--body=Colours are too dark']);
+  });
+
+  test("a draft that Quoll opened is made ready by the order to merge it, another's is not", async () => {
+    const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new Greeting --phase approved --brief hi --acceptance ok`;
+    await w.capJson`run start ${task.id}`;
+    const pr = async () =>
+      (
+        await w.capJson<{
+          items: { kind: string; ref: string }[];
+        }>`artifact list --task-id ${task.id}`
+      ).items.find((a) => a.kind === 'pr')?.ref;
+    await until('the draft PR', async () => (await pr()) !== undefined);
+    const url = (await pr()) ?? '';
+    const repo = url.split('/').at(-3) ?? '';
+    await until(
+      'the task to pass',
+      async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
+    );
+
+    await say(w, `${url} is open`);
+    await say(w, `把 ${repo} 那个 PR 合了`);
+    expect(await order(w, `merge ${url} --words '合了'`)).toContain('已合并');
+    const last = writes(w).slice(-2);
+    expect(last.map((a) => a.slice(0, 3))).toEqual([
+      ['pr', 'ready', url],
+      ['pr', 'merge', url],
+    ]);
+
+    w.github?.set([{ repo: 'acme/app', number: 41, title: 'Spacing', draft: true }]);
+    await say(w, `merge ${PR}`);
+    expect(await order(w, `merge ${PR} --words merge`)).toContain('did not open');
+    expect(writes(w).slice(-2)).toEqual(last);
   });
 });

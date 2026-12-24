@@ -4,6 +4,7 @@
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
 use captain_adapters::ReplyLanguage;
+use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{
     Ask, AskListParams, AskState, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin,
     Run, RunRole,
@@ -46,6 +47,7 @@ pub struct PrOrder {
 struct Seen {
     state: String,
     title: String,
+    is_draft: bool,
     head_ref_oid: String,
     base_ref_name: String,
     #[serde(default)]
@@ -270,14 +272,15 @@ async fn pushed(host: &str, seen: &Seen) -> Option<i64> {
 
 async fn look(url: &str) -> Result<Seen, CaptainError> {
     let fields =
-        "state,title,headRefOid,baseRefName,headRefName,headRepository,headRepositoryOwner";
+        "state,title,isDraft,headRefOid,baseRefName,headRefName,headRepository,headRepositoryOwner";
     let out = gh(&["pr", "view", url, "--json", fields]).await?;
     serde_json::from_str(&out.stdout)
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))
 }
 
 /// Merges `url` the way its repository does; whether it is merged now (a merge queue takes longer).
-async fn merge(url: &str, seen: &Seen) -> Result<bool, CaptainError> {
+/// Quoll opens its own PRs as drafts (`own`), so the order to merge one makes it ready too.
+async fn merge(url: &str, seen: &Seen, own: bool) -> Result<bool, CaptainError> {
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     let fields = "viewerDefaultMergeMethod,defaultBranchRef";
     let about = gh(&["repo", "view", repo, "--json", fields]).await?.stdout;
@@ -293,6 +296,15 @@ async fn merge(url: &str, seen: &Seen) -> Result<bool, CaptainError> {
             "this PR would be merged into {}, not into {}: tell the person and leave it to them",
             seen.base_ref_name, r.default_branch_ref.name
         )));
+    }
+    if seen.is_draft {
+        if !own {
+            return Err(conflict(
+                "this PR is a draft that Quoll did not open: tell the person and leave it to them"
+                    .to_owned(),
+            ));
+        }
+        gh(&["pr", "ready", url]).await?;
     }
     let sha = seen.head_ref_oid.as_str();
     let done = gh(&["pr", "merge", url, how.flag(), "--match-head-commit", sha]).await;
@@ -332,7 +344,7 @@ impl Captain {
         }
         let mut merged = false;
         match p.action {
-            Action::Merge => merged = merge(url, &seen).await?,
+            Action::Merge => merged = merge(url, &seen, self.opened(url)?).await?,
             Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
             Action::Close => drop(gh(&["pr", "close", url]).await?),
             Action::Comment => {
@@ -349,6 +361,19 @@ impl Captain {
         let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
+    }
+
+    /// Whether the PR at `url` is one the daemon opened for a task.
+    fn opened(&self, url: &str) -> Result<bool, CaptainError> {
+        let prs = self.store.query(|c| {
+            c.artifact_list(&ArtifactListParams {
+                kind: Some("pr".into()),
+                ..ArtifactListParams::default()
+            })
+        })?;
+        Ok(prs
+            .iter()
+            .any(|a| a.created_by == "system" && a.ref_ == url))
     }
 
     /// The chat agent's own run, when it is the caller.
