@@ -410,3 +410,62 @@ fn the_button_to_the_latest_message_opens_no_diagram_under_it(cx: &mut TestAppCo
     settle(&app, cx);
     assert!(!has(&app, "beside", cx));
 }
+
+#[gpui_kit::test]
+fn a_picture_opens_beside_the_chat_however_it_stands_there(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("shot.png");
+    let grey = image::GrayImage::from_pixel(1200, 900, image::Luma([90]));
+    grey.save(&file).unwrap();
+    let path = file.display();
+    let app = support::open_wide(cx, support::sample(), 1440.);
+    let sheet = |cx: &mut TestAppContext| {
+        settle(&app, cx);
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            assert_eq!(w.find("beside-name").label(), Some("shot.png"));
+            let (all, part) = (w.find("diagram-window"), w.find("diagram-sheet"));
+            (all.bounds(), part.bounds())
+        })
+    };
+    let close = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.click("beside-close", cx));
+        settle(&app, cx);
+        assert!(!has(&app, "beside", cx));
+    };
+
+    // At the end of a message.
+    say(&app, &format!("look\n![shot]({path})"), cx);
+    settle(&app, cx);
+    app.window(cx, |w, cx| w.click("captain-pic-0-0", cx));
+    let (window, fitted) = sheet(cx);
+    let ratio = fitted.size.width / fitted.size.height;
+    assert!((ratio - 4. / 3.).abs() < 0.01, "{fitted:?}");
+    assert!(fitted.left() >= window.left() && fitted.right() <= window.right());
+    typed(&app, cx);
+    assert!(sends(&app, cx));
+    app.window(cx, |w, cx| w.click("diagram-larger", cx));
+    let (_, larger) = sheet(cx);
+    assert!((larger.size.width / fitted.size.width - 1.25).abs() < 0.02);
+    close(cx);
+
+    // As a link.
+    say(&app, &format!("[the picture](<{path}>)"), cx);
+    click_words(&app, "the picture", cx);
+    sheet(cx);
+    close(cx);
+
+    // Between words.
+    say(&app, &format!("look\n\n![shot]({path})\n\nmore"), cx);
+    settle(&app, cx);
+    cx.run_until_parked();
+    settle(&app, cx);
+    app.window(cx, |w, cx| {
+        let at = w.find("captain-words-0").bounds().origin + point(px(40.), px(90.));
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+    sheet(cx);
+}

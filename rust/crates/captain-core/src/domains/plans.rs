@@ -1,7 +1,9 @@
 //! Plan prose and the generated PLAN.md (§5.2, design/DECISIONS.md §3).
 
+mod opening;
 mod parts;
 
+pub use opening::{PlanOpening, PlanPicture};
 pub use parts::{
     PlanAlternative, PlanDecision, PlanDetails, PlanParts, PlanRisk, PlanSnippet, SetPartsParams,
 };
@@ -187,12 +189,13 @@ pub fn plan_markdown(
     }
     // Before the tasks: the desktop's plan page shows those as a table and drops what follows here.
     if root.task.pr_per_subtask == Some(true) {
-        o.push(&[
-            "",
-            "## Pull requests",
-            "",
-            "_One draft PR per task below, each based on the task it comes after, or on the default branch. The plan as a whole opens no PR._",
-        ]);
+        let parts = top.iter().any(|n| n.task.pr_per_subtask == Some(true));
+        let line = if parts {
+            "_One draft PR per task below; in a part marked “a PR per task”, one for each task inside it instead. Each is based on the task it comes after, or on the default branch. The plan as a whole opens no PR._"
+        } else {
+            "_One draft PR per task below, each based on the task it comes after, or on the default branch. The plan as a whole opens no PR._"
+        };
+        o.push(&["", "## Pull requests", "", line]);
     }
     o.push(&["", "## Tasks"]);
 
@@ -217,6 +220,7 @@ pub fn plan_markdown(
             n.on_critical_path.then(|| "critical path".to_owned()),
             n.task.is_option.then(|| "option".to_owned()),
             (n.task.phase == TaskPhase::Draft).then(|| "draft".to_owned()),
+            (n.task.pr_per_subtask == Some(true)).then(|| "a PR per task".to_owned()),
         ]
         .into_iter()
         .flatten()

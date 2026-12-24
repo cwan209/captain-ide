@@ -76,14 +76,14 @@ impl Tasks {
         for (run, theirs) in runs {
             let text = if t.done {
                 format!(
-                    "[captain] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
+                    "[capi] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
                     self.place_of(&tree, &theirs)
                         .await
                         .where_it_is(&t.task, &self.worktrees.branch_of(&t.task))
                 )
             } else {
                 format!(
-                    "[captain] Task {id} \"{title}\", which your task builds on, was opened again: its result may change. See what is asked of it now (`capi task brief {id}`), and go on with what does not depend on that. You hear when it is done again."
+                    "[capi] Task {id} \"{title}\", which your task builds on, was opened again: its result may change. See what is asked of it now (`capi task brief {id}`), and go on with what does not depend on that. You hear when it is done again."
                 )
             };
             self.rt

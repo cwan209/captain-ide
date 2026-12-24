@@ -13,10 +13,12 @@
 1.56.0（12/24）：加 `lesson.list`、`lesson.keep`、`lesson.drop`（做完的任务里得出的经验，只有人能留下或丢掉，留下的才给同仓库后来的任务），实体 `lesson` 和它的三个事件；`task.delete` 加可选 `dropLessons`，结果加可选 `lessons`（留下的经验有几条）。
 1.54.0（12/24）：`plan.setParts` 的 `parts` 加可选 `background`（现在怎样、为什么要改）；decision 加可选 `question`（要决定什么）、`background`（没看过别的内容的人要知道什么才能选）、`details` 和 `alternatives`（最多 3 个别的选项）。每个选项回答同样的几件事：`does`、`pros`、`cons`、`effort`、`changes`，页面才能并排比较。`alternatives` 和旧的 `alternative` 二选一。
 1.53.0（12/23）：`browser.click` 加可选 `dialog`（`accept`：这一次点击弹出的确认框答「确定」，不写就是「取消」），结果加可选 `dialog`（弹了什么、怎么答的）。加 `browser.upload`（给网页选文件）。agent 只能在本机网页上用这两样，只能传自己任务文件夹里的文件。权限同 `browser.click`。
+1.61.0（12/24）：`plan.setParts` 的 `parts` 加可选 `opening`（任务之前的介绍）：`problem`（出了什么问题、为什么要紧）、`today` 和 `after`（现在怎样、改完怎样，各有 `text` 和可选的 Mermaid `drawing`）、`approach`（分几部分、什么顺序）、`leftOut`（故意不做的）。decision 加可选 `task`（这个决定属于哪个部分或小任务）。
+1.59.0（12/24）：run 加可选 `activity`（agent 现在在做什么，从它用的工具看出来：`coding` 写代码、`testing` 跑测试、`debugging` 测试没过、还没改、`reading` 看代码；看不出来就没有），变了发事件 `run.activity_changed`。只在内存里，daemon 重启后等下一次工具调用才有。
 1.58.0（12/24）：`task.addDep` 加可选 `untilMerged`（等前一个任务的 PR 被合并，不只是做完；之后已批准的后一个任务自己开工）。依赖加可选 `untilMerged`：`true` 还在等，`false` 已合并，没有这个字段就是做完即可。
 1.57.0（12/24）：加 `task.mergePr`（合并任务的 PR，用 GitHub 上那个仓库默认的合并方式，可带 `headSha`：人看到的提交，变了就不合并）和 `task.readyPr`（把草稿 PR 标成 ready for review）。只有人能调用，agent 不行；`task.mergePr` 不能撤销，要 `confirmed`。
 1.50.0（12/23）：ask 加可选 `reason`（daemon 出这张卡的原因，固定代码，例如 `merge_conflict`；程序认卡片看它，不再匹配正文的英文）。没有代码的旧卡和 agent 自己提的问题没有这个字段；不认识的代码当作没有。
-1.49.0（12/23）：加 `task.prs`（一个任务和它下面所有任务的 PR：标题、状态，以及 Captain 正在为它做什么；没推上去的也在里面，§12）。
+1.49.0（12/23）：加 `task.prs`（一个任务和它下面所有任务的 PR：标题、状态，以及 Quoll 正在为它做什么；没推上去的也在里面，§12）。
 1.48.0（12/23）：加 `task.result`（任务的 agent 收尾时写的话，加每个直接子任务的一小段，给桌面版「结果」页用）。
 1.47.0（12/23）：`comment.review` 的每条评论加可选 `prefix`、`suffix`（那几行的上下文，用来分清重复的代码，§5.5）。
 1.42.0（12/22）：加 `comment.review`（在任务的 diff 上写评论），评论线程的 `field` 加 `code`，线程加可选 `code`（文件、新旧侧、行号，§5.5）。
@@ -66,7 +68,8 @@ daemon 接受**同一 major** 的客户端（`isCompatibleProtocol`，`src/versi
 - 旧客户端连新 daemon：它调用的方法都还在，参数照旧有效。
 - 新客户端连旧 daemon：调到旧 daemon 没有的方法时得到 `usage`（unknown method），其余照常。
 - 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版和浏览器版遇到解析不了的帧
-  和事件直接忽略；`capi` 不订阅事件。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
+  和事件直接忽略；`capi` 不订阅事件。方法结果里多出不认识的字段，桌面版也忽略
+  （`Api::check_answer`）。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
   这种情况由 buildHash 不同触发的“重启 daemon / 刷新页面”解决（§7.7 原有机制，没变）。
 
 buildHash 仍然照旧上报，不拒绝。

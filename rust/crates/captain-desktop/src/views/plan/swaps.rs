@@ -2,6 +2,7 @@
 //! plan's writer in one go. Nothing is sent before that, and nothing is approved over it.
 
 use gpui_kit::Context;
+use serde::{Deserialize, Serialize};
 
 use super::actions::{Action, send_back};
 use super::model::bar;
@@ -13,7 +14,7 @@ use crate::{t, tf};
 pub(super) type Of = (Option<String>, String);
 
 /// The option picked for a decision.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pick {
     pub of: Of,
     pub to: String,
@@ -136,7 +137,7 @@ impl PlanPage {
         let action: Option<Action> = self
             .data
             .review()
-            .and_then(|ask| send_back(ask, &self.with_swaps("")));
+            .and_then(|ask| send_back(ask, &self.with_picks("")));
         if let Some(a) = action {
             self.run(a, cx);
         }

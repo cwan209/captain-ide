@@ -135,7 +135,7 @@ impl Runs {
                 .query(|c| c.ask_open_stuck_of_run(&run.id))
                 .unwrap_or_default();
             for a in &stuck {
-                self.dismiss(&a.id, "its run was interrupted by a Captain restart");
+                self.dismiss(&a.id, "its run was interrupted by a Quoll restart");
             }
             if self.set_variant_aside(&item) {
                 continue;
@@ -187,7 +187,7 @@ impl Runs {
                 .is_some_and(|a| a.capabilities().resume);
             if run.session_ref.is_none() || !resumable {
                 ask(format!(
-                    "Run {} was {was} when the Captain daemon stopped and cannot be resumed. Start it again.",
+                    "Run {} was {was} when the Quoll daemon stopped and cannot be resumed. Start it again.",
                     run.id
                 ));
                 report.asked.push(run.id.clone());
@@ -308,7 +308,7 @@ impl Runs {
                 }
                 Err(e) => {
                     let what = format!(
-                        "Run {} was {was} when the Captain daemon stopped; resuming it failed",
+                        "Run {} was {was} when the Quoll daemon stopped; resuming it failed",
                         run.id
                     );
                     self.could_not_start(&run, was, killed_children.contains(&run.id), &what, &e);
@@ -328,7 +328,7 @@ impl Runs {
     /// The process that asked is gone, so nobody can act on an answer to its permission requests
     /// (Mac mini 12/16) or to what blocked it in its terminal (#678).
     pub(super) fn close_dead_dialogs(&self, run_id: &str) {
-        self.close_stale_permissions(run_id, "its run was interrupted by a Captain restart", None);
+        self.close_stale_permissions(run_id, "its run was interrupted by a Quoll restart", None);
         self.close_blocked_asks(run_id);
     }
 
@@ -341,7 +341,7 @@ impl Runs {
             id,
             kind: "note".into(),
             text: format!(
-                "Run {} was {was} when the Captain daemon stopped. Its session went on as {next}, told to check the step it was in.",
+                "Run {} was {was} when the Quoll daemon stopped. Its session went on as {next}, told to check the step it was in.",
                 run.id
             ),
         };

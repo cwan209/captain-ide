@@ -16,25 +16,27 @@ pub fn reason(e: &CaptainError) -> String {
 /// language, because the language may change while one is shown.
 #[must_use]
 pub fn was_offline(notice: &str) -> bool {
-    notice.contains("没连上 Captain 后台，连上后再试") // lang: as-is
-        || notice.contains("onnected to the Captain daemon; try again once connected")
+    notice.contains("没连上 Quoll 后台，连上后再试") // lang: as-is
+        || notice.contains("onnected to the Quoll daemon; try again once connected")
 }
 
 /// The reason, when it is one this app has words for.
 #[must_use]
 pub fn known(e: &CaptainError) -> Option<String> {
-    let m = e.body.message.as_str();
+    // The daemon can be an older one than the app.
+    let message = captain_protocol::renamed(&e.body.message);
+    let m = &*message;
     // Refused at once by a daemon that answers, so "not connected" would be wrong.
     if m.contains("safe mode") {
         return Some(own(t!(
-            "Captain 后台连续崩溃，进了安全模式，不启动新的运行；点窗口顶部的“重启”",
-            "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new; click “restart” at the top of the window"
+            "Quoll 后台连续崩溃，进了安全模式，不启动新的运行；点窗口顶部的“重启”",
+            "the Quoll daemon crashed repeatedly and is in safe mode, so it starts nothing new; click “restart” at the top of the window"
         )));
     }
     if m.contains("need the daemon web port") {
         return Some(own(t!(
-            "Captain 后台的网页端口没开（可能被别的程序占用），登录后回不来；空出端口后重启后台",
-            "the Captain daemon's web port is not open (another program may use it), so a sign-in cannot come back; free the port, then restart the daemon"
+            "Quoll 后台的网页端口没开（可能被别的程序占用），登录后回不来；空出端口后重启后台",
+            "the Quoll daemon's web port is not open (another program may use it), so a sign-in cannot come back; free the port, then restart the daemon"
         )));
     }
     if let Some((program, _)) = m.split_once(" is not installed, or not on the daemon's PATH") {
@@ -48,14 +50,21 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "{program} was not found: install {what}; if it is installed, run `capi daemon install` in a terminal where {program} works"
         ));
     }
+    let first = e.body.data.as_ref().and_then(|d| d["mergeFirst"].as_str());
+    if let Some((_, n)) = first.and_then(|url| url.rsplit_once('/')) {
+        return Some(tf!(
+            "它叠在 #{n} 上，现在合并只会进 #{n}，不会进主分支；先合并 #{n}",
+            "it is stacked on #{n}, so it would go into #{n} and not into the default branch; merge #{n} first"
+        ));
+    }
     if let Some(why) = no_room(m).map(own).or_else(|| settings(m)) {
         return Some(why);
     }
     match e.code() {
         ErrorCode::DaemonUnavailable => {
             return Some(own(t!(
-                "没连上 Captain 后台，连上后再试",
-                "not connected to the Captain daemon; try again once connected"
+                "没连上 Quoll 后台，连上后再试",
+                "not connected to the Quoll daemon; try again once connected"
             )));
         }
         ErrorCode::Internal => {
@@ -68,8 +77,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
             }
             if m.contains("database is locked") {
                 return Some(own(t!(
-                    "别的程序正占着 Captain 的数据库；关掉它再试",
-                    "another program is holding Captain's database; close it and try again"
+                    "别的程序正占着 Quoll 的数据库；关掉它再试",
+                    "another program is holding Quoll's database; close it and try again"
                 )));
             }
             if let Some(why) = with_place(m) {
@@ -79,8 +88,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
                 return Some(tf!("git 出错：{why}", "git failed: {why}"));
             }
             return Some(tf!(
-                "Captain 内部出错：{m}",
-                "Captain hit an internal error: {m}"
+                "Quoll 内部出错：{m}",
+                "Quoll hit an internal error: {m}"
             ));
         }
         _ => {}
@@ -124,7 +133,7 @@ pub fn disk_fails(m: &str) -> bool {
     m.contains("disk I/O error") || m.contains("Input/output error")
 }
 
-/// config.json has a mistake in it, and Captain does not guess past it. Which one stays in the
+/// config.json has a mistake in it, and Quoll does not guess past it. Which one stays in the
 /// JSON reader's words, with its line: that is what the person looks for in the file.
 fn settings(m: &str) -> Option<String> {
     let (_, what) = m.split_once("your settings can't be used: ")?;
@@ -135,8 +144,8 @@ fn settings(m: &str) -> Option<String> {
         .strip_prefix("config.json")
         .map_or(what, |w| w.trim_start_matches([':', ' ']));
     Some(tf!(
-        "Captain 文件夹里的 config.json 写错了，改好再试（{what}）",
-        "config.json in Captain's folder has a mistake; correct it, then try again ({what})"
+        "Quoll 文件夹里的 config.json 写错了，改好再试（{what}）",
+        "config.json in Quoll's folder has a mistake; correct it, then try again ({what})"
     ))
 }
 
@@ -176,7 +185,7 @@ pub fn in_text(m: &str) -> Option<String> {
             )));
         }
         m.contains("the daemon is stopping")
-            .then(|| own(t!("Captain 当时正在关闭", "Captain was closing then")))
+            .then(|| own(t!("Quoll 当时正在关闭", "Quoll was closing then")))
     };
     no_room(m)
         .map(own)
@@ -192,8 +201,8 @@ fn folder_gone(p: &str) -> String {
     // A task's own folder: Captain makes it again from the task's branch.
     if p.contains("/worktrees/t_") {
         return tf!(
-            "任务的工作目录 {p} 被删掉了，重试时 Captain 会重新建一个",
-            "the task's folder {p} was deleted; Captain makes it again when you retry"
+            "任务的工作目录 {p} 被删掉了，重试时 Quoll 会重新建一个",
+            "the task's folder {p} was deleted; Quoll makes it again when you retry"
         );
     }
     tf!(
@@ -216,20 +225,20 @@ fn with_place(m: &str) -> Option<String> {
             return Some(folder_gone(p));
         }
     }
-    if let Some((_, p)) = m.split_once("Captain may not read ") {
+    if let Some((_, p)) = m.split_once("Quoll may not read ") {
         return Some(tf!(
-            "系统不让 Captain 读 {p}，请在系统设置 > 隐私与安全性 > 文件与文件夹里允许，然后重启后台",
-            "Captain may not read {p}: allow it in System Settings > Privacy & Security > Files and Folders, then restart the daemon"
+            "系统不让 Quoll 读 {p}，请在系统设置 > 隐私与安全性 > 文件与文件夹里允许，然后重启后台",
+            "Quoll may not read {p}: allow it in System Settings > Privacy & Security > Files and Folders, then restart the daemon"
         ));
     }
     if let Some(p) = before(" is not a git repository") {
         let p = p.strip_prefix("workspace ").unwrap_or(p);
         return Some(tf!("{p} 不是 git 仓库", "{p} is not a git repository"));
     }
-    if let Some(p) = before(" is in Captain's home, not a repository") {
+    if let Some(p) = before(" is in Quoll's home, not a repository") {
         return Some(tf!(
-            "{p} 是 Captain 自己的文件夹，不能当仓库用",
-            "{p} is Captain's own folder, not a repository to work in"
+            "{p} 是 Quoll 自己的文件夹，不能当仓库用",
+            "{p} is Quoll's own folder, not a repository to work in"
         ));
     }
     if let Some(p) = before(" has no commit on its default branch") {
@@ -241,8 +250,8 @@ fn with_place(m: &str) -> Option<String> {
     // The reason first: the path is long, and a notice may show only its first line.
     before(" exists but is not a worktree of this repository").map(|p| {
         tf!(
-            "放代码的文件夹里有 Captain 不认识的文件，它不会覆盖；把这个文件夹挪走再试：{p}",
-            "its code folder holds files Captain does not know and will not overwrite; move this folder away and try again: {p}"
+            "放代码的文件夹里有 Quoll 不认识的文件，它不会覆盖；把这个文件夹挪走再试：{p}",
+            "its code folder holds files Quoll does not know and will not overwrite; move this folder away and try again: {p}"
         )
     })
 }
@@ -347,30 +356,30 @@ fn runs(m: &str) -> Option<&'static str> {
 
 fn captain(m: &str) -> Option<&'static str> {
     let has = |s: &str| m.contains(s);
-    Some(if has("Captain is open in a terminal") {
+    Some(if has("Quoll is open in a terminal") {
         t!(
-            "Captain 正在终端里开着，请在那里跟它说",
-            "Captain is open in a terminal; talk to it there"
+            "Quoll 正在终端里开着，请在那里跟它说",
+            "Quoll is open in a terminal; talk to it there"
         )
     } else if has("Claude has not been trusted in") || has("waits for you to trust its folder") {
         t!(
-            "Captain 还没启动：要先信任它的文件夹",
-            "Captain has not started: trust its folder first"
+            "Quoll 还没启动：要先信任它的文件夹",
+            "Quoll has not started: trust its folder first"
         )
     } else if has("there is a newer message") {
         t!(
             "后面还有更新的消息，先撤回那一条",
             "there is a newer message; take that one back first"
         )
-    } else if has("has not reached Captain yet") {
+    } else if has("has not reached Quoll yet") {
         t!(
-            "消息还没送到 Captain，过一会儿再试",
-            "the message has not reached Captain yet; try again in a moment"
+            "消息还没送到 Quoll，过一会儿再试",
+            "the message has not reached Quoll yet; try again in a moment"
         )
     } else if has("already answered this message") || has("turn ended before it could be stopped") {
         t!(
-            "Captain 已经回复完了，撤不回来",
-            "Captain has already answered it"
+            "Quoll 已经回复完了，撤不回来",
+            "Quoll has already answered it"
         )
     } else if has("there is no message to take back")
         || has("is not working on this message now")
@@ -382,8 +391,8 @@ fn captain(m: &str) -> Option<&'static str> {
         )
     } else if has("terminal has a question open or text typed in it") {
         t!(
-            "Captain 的终端里有没答的问题或没发的字，先处理掉",
-            "Captain's terminal has an open question or unsent text; deal with that first"
+            "Quoll 的终端里有没答的问题或没发的字，先处理掉",
+            "Quoll's terminal has an open question or unsent text; deal with that first"
         )
     } else {
         return None;

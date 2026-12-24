@@ -53,6 +53,12 @@ impl FileTree {
     /// The visible rows when the folders in `open` are expanded.
     #[must_use]
     pub fn rows(&self, open: &HashSet<String>) -> Vec<TreeRow> {
+        self.rows_where(&|dir| open.contains(dir))
+    }
+
+    /// The visible rows when `open` says which folders are expanded.
+    #[must_use]
+    pub fn rows_where(&self, open: &dyn Fn(&str) -> bool) -> Vec<TreeRow> {
         let mut out = Vec::new();
         walk(&self.root, "", 0, open, &mut out);
         out
@@ -74,7 +80,7 @@ fn sort(d: &mut Dir) {
     }
 }
 
-fn walk(d: &Dir, prefix: &str, depth: usize, open: &HashSet<String>, out: &mut Vec<TreeRow>) {
+fn walk(d: &Dir, prefix: &str, depth: usize, open: &dyn Fn(&str) -> bool, out: &mut Vec<TreeRow>) {
     let join = |name: &str| {
         if prefix.is_empty() {
             name.to_owned()
@@ -96,7 +102,7 @@ fn walk(d: &Dir, prefix: &str, depth: usize, open: &HashSet<String>, out: &mut V
             child = next;
         }
         let path = join(&name);
-        let is_open = open.contains(&path);
+        let is_open = open(&path);
         out.push(TreeRow {
             depth,
             name,

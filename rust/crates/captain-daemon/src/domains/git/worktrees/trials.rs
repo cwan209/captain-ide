@@ -205,7 +205,7 @@ impl Worktrees {
         let work = if self.dirty_files(dir).await?.is_empty() {
             self.g(dir, &["rev-parse", "HEAD"]).await?
         } else {
-            let message = "Uncommitted work of the eval run (committed by Captain)";
+            let message = "Uncommitted work of the eval run (committed by Quoll)";
             match self.snapshot(dir, message).await? {
                 Snapshot::Commit(sha) => sha,
                 Snapshot::Unsaveable => return Ok(false),
@@ -502,16 +502,6 @@ impl Worktrees {
         if r.code == 0 {
             return Ok(());
         }
-        // "No task worktree is recorded there", says git's guard then, twice with a long path.
-        let pointer = std::fs::read_to_string(dir.join(".git")).unwrap_or_default();
-        if let Some(admin) = pointer.trim().strip_prefix("gitdir: ")
-            && let Some((repo, _)) = admin.split_once("/.git/worktrees/")
-            && !Path::new(repo).join(".git").exists()
-        {
-            return Err(validation(format!(
-                "the repository {repo} was moved away or deleted"
-            )));
-        }
         let why = r.stderr.trim();
         Err(validation(format!(
             "git could not read {}: {why}",
@@ -579,7 +569,7 @@ impl Worktrees {
         if tree.trim() == head_tree.trim() {
             return Ok(false);
         }
-        let msg = "Uncommitted work at the end of the eval run (committed by Captain)";
+        let msg = "Uncommitted work at the end of the eval run (committed by Quoll)";
         let args = ["commit-tree", tree.trim(), "-p", "HEAD", "-m", msg];
         let sha = if let Ok(s) = self.g(dir, &args).await {
             s
@@ -587,7 +577,7 @@ impl Worktrees {
             // No identity configured for the person: the commit still needs one.
             let mut named = vec![
                 "-c",
-                "user.name=Captain",
+                "user.name=Quoll",
                 "-c",
                 "user.email=captain@localhost",
             ];

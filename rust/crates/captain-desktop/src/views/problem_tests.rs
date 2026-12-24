@@ -19,17 +19,17 @@ daemon:domains/runs/service/start.rs | has no session to resume | run r_01a2 has
 daemon:domains/verify/service.rs | is already being verified | task t_1 is already being verified
 core:domains/asks.rs | is already | ask a_1 is already answered
 daemon:domains/asks.rs | no longer waiting for a decision on | the agent is no longer waiting for a decision on a_1
-daemon:domains/captain/service.rs | Captain is open in a terminal | Captain is open in a terminal
+daemon:domains/captain/service.rs | Quoll is open in a terminal | Quoll is open in a terminal
 daemon:domains/captain/service/launch.rs | Claude has not been trusted in | Claude has not been trusted in /x
-daemon:domains/captain/service/recall.rs | waits for you to trust its folder | Captain has not started: it waits for you to trust its folder
-daemon:domains/captain/service/recall.rs | has not reached Captain yet | this message has not reached Captain yet: try again
-daemon:domains/captain/service/recall.rs | already answered this message | Captain has already answered this message
+daemon:domains/captain/service/recall.rs | waits for you to trust its folder | Quoll has not started: it waits for you to trust its folder
+daemon:domains/captain/service/recall.rs | has not reached Quoll yet | this message has not reached Quoll yet: try again
+daemon:domains/captain/service/recall.rs | already answered this message | Quoll has already answered this message
 daemon:domains/captain/service/recall.rs | there is no message to take back | there is no message to take back
-daemon:domains/captain/service/recall.rs | is not working on this message now | Captain is not working on this message now
-daemon:domains/captain/service/recall.rs | there is nothing to take back | Captain is not running: there is nothing to take back
+daemon:domains/captain/service/recall.rs | is not working on this message now | Quoll is not working on this message now
+daemon:domains/captain/service/recall.rs | there is nothing to take back | Quoll is not running: there is nothing to take back
 daemon:domains/runs/service/recall.rs | there is a newer message | there is a newer message: take that one back first
-daemon:domains/runs/service/recall.rs | turn ended before it could be stopped | Captain's turn ended before it could be stopped
-daemon:domains/runs/service/recall.rs | terminal has a question open or text typed in it | Captain's terminal has a question open or text typed in it
+daemon:domains/runs/service/recall.rs | turn ended before it could be stopped | Quoll's turn ended before it could be stopped
+daemon:domains/runs/service/recall.rs | terminal has a question open or text typed in it | Quoll's terminal has a question open or text typed in it
 core:domains/tasks/commands.rs | this dependency would create a cycle | this dependency would create a cycle
 core:domains/tasks/commands/checks.rs | would deadlock with the task tree | this move would deadlock with the task tree: t_1 could never start
 core:domains/tasks/commands.rs | a task cannot block itself | a task cannot block itself
@@ -76,8 +76,8 @@ daemon:domains/git/worktrees/repos.rs | has no repository to run in | "x" (t_1) 
 daemon:domains/git/worktrees/repos.rs | does not exist | "x" (t_1) has no repository to run in: /x does not exist
 daemon:domains/git/worktrees/repos.rs | the workspace | the workspace /x does not exist
 daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x is not a git repository
-daemon:domains/git/worktrees/closed.rs | Captain may not read | Captain may not read /x
-daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
+daemon:domains/git/worktrees/closed.rs | Quoll may not read | Quoll may not read /x
+daemon:domains/git/worktrees/repos.rs | is in Quoll's home, not a repository | /x is in Quoll's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from
 daemon:domains/git/worktrees.rs | exists but is not a worktree of this repository | /x exists but is not a worktree of this repository
 daemon:domains/git/cmd.rs | is not there | git worktree prune failed (127): the folder /x is not there
@@ -89,7 +89,7 @@ daemon:domains/tasks/input.rs | too long to start an agent with | the brief and 
 daemon:dispatch.rs | safe mode | daemon is in safe mode after repeated crashes: it starts no runs
 daemon:domains/connectors/sign_in.rs | paste the whole address | paste the whole address, ending in /oauth/callback?…
 daemon:domains/connectors/sign_in.rs | No code in the reply | No code in the reply.
-daemon:domains/connectors/sign_in.rs | This sign-in link | This sign-in link for jira expired. Start again in Captain.
+daemon:domains/connectors/sign_in.rs | This sign-in link | This sign-in link for jira expired. Start again in Quoll.
 daemon:domains/connectors/sign_in.rs | daemon web port | connectors need the daemon web port for the sign-in redirect
 "#;
 
@@ -134,12 +134,12 @@ fn a_reason_inside_a_card_has_words_too() {
     }
     assert_eq!(
         says(
-            "your settings can't be used: config.json: \"verify\" is wrong, unknown field `comands` (correct the file in Captain's folder, then try again)"
+            "your settings can't be used: config.json: \"verify\" is wrong, unknown field `comands` (correct the file in Quoll's folder, then try again)"
         ),
-        "Captain 文件夹里的 config.json 写错了，改好再试（\"verify\" is wrong, unknown field `comands`）"
+        "Quoll 文件夹里的 config.json 写错了，改好再试（\"verify\" is wrong, unknown field `comands`）"
     );
     assert_eq!(says("disk I/O error"), "磁盘读写出错");
-    assert_eq!(says("the daemon is stopping"), "Captain 当时正在关闭");
+    assert_eq!(says("the daemon is stopping"), "Quoll 当时正在关闭");
     assert_eq!(
         says("run r_1 was stopped before it started"),
         "它还没启动就被停掉了"
@@ -167,7 +167,7 @@ fn an_unknown_reason_stays_as_the_daemon_wrote_it() {
     assert_eq!(known(&e), None);
     assert_eq!(reason(&e), "something new");
     let e = CaptainError::new(ErrorCode::Internal, "disk full");
-    assert_eq!(reason(&e), "Captain 内部出错：disk full");
+    assert_eq!(reason(&e), "Quoll 内部出错：disk full");
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn a_database_that_cannot_be_written_is_said_in_plain_words() {
     );
     assert_eq!(
         of("database is locked"),
-        "别的程序正占着 Captain 的数据库；关掉它再试"
+        "别的程序正占着 Quoll 的数据库；关掉它再试"
     );
     for m in [
         "spawn node: Resource temporarily unavailable (os error 35)",
@@ -200,7 +200,7 @@ fn a_git_failure_says_what_git_said_not_its_command() {
     );
     assert_eq!(of("git merge x failed (1): odd"), "git 出错：odd");
     let none = "git merge x failed (1): ";
-    assert_eq!(of(none), format!("Captain 内部出错：{none}"));
+    assert_eq!(of(none), format!("Quoll 内部出错：{none}"));
 }
 
 #[test]
@@ -240,4 +240,11 @@ fn a_deleted_task_folder_comes_back_on_a_retry() {
     assert!(said.contains("重新建一个"), "{said}");
     let said = in_text("/w/app does not exist").unwrap();
     assert!(said.contains("放回原处"), "{said}");
+}
+
+#[test]
+fn a_stacked_pr_names_the_one_to_merge_first() {
+    let e = CaptainError::new(ErrorCode::Conflict, "a builds on b")
+        .with_data(serde_json::json!({"mergeFirst": "https://github.com/acme/app/pull/7"}));
+    assert!(known(&e).unwrap().ends_with("先合并 #7"));
 }

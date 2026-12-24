@@ -41,7 +41,7 @@ async function finished() {
       (i) => i.text,
     );
   const count = async (what: string) => (await notes()).filter((t) => t.includes(what)).length;
-  await until('the PR', async () => (await count('opened by Captain, draft')) > 0);
+  await until('the PR', async () => (await count('opened by Quoll, draft')) > 0);
   const hub = join(w.home, '..', 'hub');
   execFileSync('git', ['clone', '-q', w.remote, hub]);
   const git = (...args: string[]) =>
@@ -96,7 +96,7 @@ async function finished() {
 }
 
 describe.skipIf(!realDaemonAvailable())(
-  'a finished PR into which Captain merged main',
+  'a finished PR into which Quoll merged main',
   { timeout: 120_000 },
   () => {
     test('two merges are one more check, and a check that passes is no news', async () => {
@@ -120,7 +120,7 @@ describe.skipIf(!realDaemonAvailable())(
       await land('broken');
       await w.clock.advance('61s');
       await until('the agent to get it', async () => (await count('no longer passes with')) === 1);
-      await until('Captain to hear it', async () => (await heard('not to merge this PR')) === 1);
+      await until('Quoll to hear it', async () => (await heard('not to merge this PR')) === 1);
       await until('it to be mended', async () => (await verifiers()) === 3);
       await until('it to be done', async () => (await intent()) === 'done');
       await until('it to be pushed', () => {
@@ -145,10 +145,10 @@ describe.skipIf(!realDaemonAvailable())(
       await mergePr();
       await w.clock.advance('61s');
       await until('the agent to get it', async () => (await count('is merged already')) === 1);
-      await until('Captain to hear it', async () => (await heard('comes as a new PR')) === 1);
+      await until('Quoll to hear it', async () => (await heard('comes as a new PR')) === 1);
       expect(await heard('not to merge this PR')).toBe(0);
       await until('it to be done', async () => (await intent()) === 'done');
-      await until('the new PR', async () => (await count('opened by Captain, draft')) === 2);
+      await until('the new PR', async () => (await count('opened by Quoll, draft')) === 2);
       expect(await cards()).toEqual([]);
     });
 
