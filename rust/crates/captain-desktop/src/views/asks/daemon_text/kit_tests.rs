@@ -57,7 +57,6 @@ pub fn daemon_writes(files: &[(&str, &[&str])]) {
                 text += &std::fs::read_to_string(child.path()).unwrap_or_default();
             }
         }
-        let text = text.replace("Captain", "Capi");
         for m in *markers {
             assert!(text.contains(m), "{file} no longer writes {m:?}");
         }

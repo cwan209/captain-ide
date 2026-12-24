@@ -94,9 +94,7 @@ fn a_known_reason_reads_in_the_apps_language_without_ids() {
         let src = std::fs::read_to_string(crates.join(path)).unwrap_or_default();
         // Reworded there, its raw English would be back on the page.
         assert!(
-            src.replace("\\\"", "\"")
-                .replace("Captain", "Capi")
-                .contains(words),
+            src.replace("\\\"", "\"").contains(words),
             "{file} no longer writes {words:?}"
         );
         assert!(message.contains(words), "{message}");
