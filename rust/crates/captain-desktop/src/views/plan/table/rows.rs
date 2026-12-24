@@ -2,6 +2,7 @@
 //! PLAN.md numbers it (`1`, `1.2`), with plan-time facts only (#162).
 
 use super::super::data::{Inherited, PlanData, PlanDoc, PlanNode};
+use super::says::{says, starts_at_once};
 use crate::{t, tf};
 
 /// One done-when line: `prefix` is the list marker it was written with (`- `, `1. `), kept when
@@ -35,17 +36,18 @@ pub struct TaskRow {
     /// 0 for the root's children.
     pub depth: usize,
     pub title: String,
+    /// What the task does, from its brief.
+    pub says: String,
     pub size: Option<String>,
     pub model: Cell,
     pub effort: Cell,
     pub after: Vec<After>,
     pub lines: Vec<Line>,
     pub open_comments: usize,
-    pub draft: bool,
     pub option: bool,
     pub leaf: bool,
-    /// "批次 2 · 关键" when the daemon has placed it.
-    pub batch: Option<String>,
+    /// Nothing has to finish first, and it has not started.
+    pub ready: bool,
 }
 
 /// The rows under the root, depth-first in the order `task.tree` returns (sibling `ord`).
@@ -110,22 +112,16 @@ fn row(d: &PlanData, n: &PlanNode, parent: &str, number: &str, depth: usize) -> 
         number: number.to_owned(),
         depth,
         title: n.title.clone(),
+        says: says(&n.brief),
         size: n.size.clone(),
         model,
         effort,
         after: Vec::new(),
         lines: lines(&n.acceptance),
         open_comments: d.open_on(&n.id),
-        draft: n.phase == "draft",
         option: n.is_option,
         leaf: children(d, &n.id).is_empty(),
-        batch: n.wave.map(|w| {
-            if n.on_critical_path {
-                tf!("批次 {} · 关键", "batch {} · critical", w + 1)
-            } else {
-                tf!("批次 {}", "batch {}", w + 1)
-            }
-        }),
+        ready: n.phase == "draft" && !n.is_option && starts_at_once(d, &n.id),
     }
 }
 
@@ -164,30 +160,6 @@ fn cells(n: &PlanNode, from: &Inherited, default_model: Option<&str>) -> (Cell, 
         },
     };
     (model, effort)
-}
-
-/// The code a brief carries, fences and all: the few lines that show what the task changes.
-#[must_use]
-pub fn code_in(brief: &str) -> String {
-    let mut out = String::new();
-    let mut block: Option<String> = None;
-    for line in brief.lines() {
-        let fence = line.trim_start().starts_with("```");
-        match block.as_mut() {
-            Some(b) => {
-                b.push_str(line);
-                b.push('\n');
-                if fence {
-                    // Only here: a fence that is never closed is no block.
-                    out.push_str(&block.take().unwrap_or_default());
-                    out.push('\n');
-                }
-            }
-            None if fence => block = Some(format!("{line}\n")),
-            None => {}
-        }
-    }
-    out
 }
 
 /// Cut PLAN.md before `## Tasks` (the last `## ` heading before the first subtask): the table shows the subtasks, so the page keeps the root's

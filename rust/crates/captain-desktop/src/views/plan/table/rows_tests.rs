@@ -34,6 +34,7 @@ fn rows_are_numbered_like_plan_md_with_waits_and_lines() {
     );
     assert_eq!(r[1].model.text, "haiku（默认）");
     assert_eq!(r[1].effort.text, "high（继承）");
+    assert!(!r[2].ready);
     assert_eq!(r[2].after.len(), 1);
     assert_eq!(
         (r[2].after[0].number.as_str(), r[2].after[0].title.as_str()),
@@ -106,14 +107,6 @@ fn the_page_keeps_plan_md_up_to_the_tasks() {
     };
     prose_only(&mut alone, "t_r");
     assert_eq!(alone.markdown, "# 根\n");
-}
-
-#[test]
-fn a_briefs_code_is_told_from_its_words() {
-    let brief = "Wrap it.\n\n```rs\nretry()\n```\nThen test.\n";
-    assert_eq!(code_in(brief), "```rs\nretry()\n```\n\n");
-    assert_eq!(code_in("no code"), "");
-    assert_eq!(code_in("left open\n```\nand the rest"), "");
 }
 
 #[test]

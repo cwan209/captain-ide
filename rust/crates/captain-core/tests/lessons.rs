@@ -28,6 +28,7 @@ fn proposed(core: &mut Core, titles: &[&str]) -> (String, Vec<Lesson>) {
     let p = ProposeParams {
         task_id: task_id.clone(),
         repo: "osteria".into(),
+        read_at: "2026-12-24T02:00:00.000Z".into(),
         lessons: titles.iter().map(new).collect(),
     };
     let made = core.lesson_propose(&by("system"), &p).unwrap().result.items;

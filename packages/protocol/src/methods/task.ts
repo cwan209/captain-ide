@@ -7,7 +7,7 @@ import { FailedPrSchema, TaskPrSchema } from '../entities/source.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
 import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
-import { READ_ANY } from '../permissions.ts';
+import { READ_ANY, USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 import { VerifyStartedSchema } from './verdict.ts';
 
@@ -148,6 +148,46 @@ export const taskMethods = defineMethods('task', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi task prs t_9c1d --json'] },
+  }),
+
+  /** Since 1.57.0. */
+  mergePr: method({
+    summary:
+      "Merge an open PR of the task, or of one under it, on GitHub with the person's gh login. The person only: no agent may merge. Uses the way of merging gh would offer first in that repository.",
+    params: z.object({
+      id: IdRefSchema,
+      url: z.string().min(1),
+      /** The commit the person saw. A PR that has moved on since is not merged. */
+      headSha: z.string().min(1).optional(),
+    }),
+    result: z.object({
+      /** false: GitHub merges it later, by its merge queue. */
+      merged: z.boolean(),
+      how: z.enum(['merge', 'squash', 'rebase']),
+    }),
+    mutates: true,
+    destructive: true,
+    perm: USER_ONLY,
+    cli: {
+      path: ['task', 'merge-pr'],
+      positional: ['id', 'url'],
+      examples: ['capi task merge-pr t_9c1d https://github.com/acme/app/pull/12 --yes'],
+    },
+  }),
+
+  /** Since 1.57.0. */
+  readyPr: method({
+    summary:
+      "Mark a draft PR of the task, or of one under it, as ready for review, with the person's gh login. GitHub then asks its reviewers.",
+    params: z.object({ id: IdRefSchema, url: z.string().min(1) }),
+    result: z.object({ url: z.string() }),
+    mutates: true,
+    perm: USER_ONLY,
+    cli: {
+      path: ['task', 'ready-pr'],
+      positional: ['id', 'url'],
+      examples: ['capi task ready-pr t_9c1d https://github.com/acme/app/pull/12'],
+    },
   }),
 
   update: method({

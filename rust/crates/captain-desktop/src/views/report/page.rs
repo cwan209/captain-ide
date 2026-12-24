@@ -26,7 +26,7 @@ use super::summary::{Go, hints};
 use super::tips::{how_to_read, tip};
 use crate::store::Store;
 use crate::ui::tone::Tone;
-use crate::ui::{motion, parts};
+use crate::ui::{motion, parts, scroll};
 use crate::views::status::Status;
 use crate::views::status_mark::StatusMark;
 use crate::views::trial::page::moves;
@@ -498,31 +498,34 @@ impl Render for ReportTab {
         }
         let list = self.list(&shown, window, cx);
         let tab = cx.entity();
-        div()
-            .id("report")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(PAGE_W))
-                    .mx_auto()
-                    .px_6()
-                    .pt_6()
-                    .pb_12()
-                    .gap_6()
-                    .children(super::summary_view::head(r, cx))
-                    .child(super::summary_view::tiles(r, cx))
-                    .children(super::summary_view::hints(
-                        &hints(r),
-                        self.open.is_open("hints"),
-                        &tab,
-                        cx,
-                    ))
-                    .child(list),
-            )
-            .into_any_element()
+        scroll::with_bar(
+            div()
+                .id("report")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_w(px(PAGE_W))
+                        .mx_auto()
+                        .px_6()
+                        .pt_6()
+                        .pb_12()
+                        .gap_6()
+                        .children(super::summary_view::head(r, cx))
+                        .child(super::summary_view::tiles(r, cx))
+                        .children(super::summary_view::hints(
+                            &hints(r),
+                            self.open.is_open("hints"),
+                            &tab,
+                            cx,
+                        ))
+                        .child(list),
+                ),
+            &self.scroll,
+        )
+        .into_any_element()
     }
 }
 

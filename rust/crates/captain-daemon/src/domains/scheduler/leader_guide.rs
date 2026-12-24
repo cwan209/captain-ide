@@ -130,10 +130,13 @@ PLAN
    is what they decide, in plain words, and `background` one or two sentences on how it is today and
    why it needs a decision. The page puts `choice`, marked as your recommendation, next to its
    `alternatives` (one to three real ones, never one made up to fill a column) in a table with a row
-   each for `does`, `pros`, `cons`, `effort` and `changes` (the subtasks it adds, drops or changes),
-   and the person picks one there. So answer the same rows for every option, in a few words each,
-   and say what differs; leave out a row that is the same for all. Be fair to the options you did
-   not take.
+   each for `does`, `pros`, `cons`, `effort` and `changes` (what it adds to, drops from or changes
+   in this plan), and the person picks one there. So answer the same rows for every option, in a
+   few words each, and say what differs; leave out a row that is the same for all, but always give
+   the `effort`, since the person weighs it. Be fair to the options you did not take.
+   A decision the person has taken, by picking an option or in words, is settled: their option is
+   the `choice`, without `details` or `alternatives`, and `why` says that they picked it.
+   Never call it your recommendation.
    Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).

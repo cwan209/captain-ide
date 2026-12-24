@@ -44,9 +44,9 @@ fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) 
         let top = |id: &'static str| window.find(id).bounds().top();
         let order = [
             "plan-goal",
+            "plan-table",
             "plan-decision-0",
             "plan-decision-1",
-            "plan-table",
             "plan-risk-0",
         ];
         assert!(order.windows(2).all(|w| top(w[0]) < top(w[1])), "in order");
@@ -147,7 +147,9 @@ fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
         let card = "plan-card-ct_00000000000000000000000000000001";
         let card = window.find(card).bounds();
         let goal = window.find("plan-goal").bounds();
-        let next = window.find("plan-decision-0").bounds();
+        let next = window.find("plan-table").bounds();
+        // What there is to do comes before what to choose (Luke 12/24).
+        assert!(next.top() < window.find("plan-decision-0").bounds().top());
         assert!(card.top() >= goal.bottom() && card.bottom() <= next.top());
         assert!(window.find("plan-strip").bounds().bottom() <= goal.top());
     })
@@ -289,4 +291,24 @@ fn a_brief_with_a_comment_can_be_closed(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(brief(cx), (false, 0));
+}
+
+/// Luke 12/24: a plan longer than the window showed no bar, so nothing said that it went on.
+#[gpui_kit::test]
+fn a_long_plan_has_a_bar_that_scrolls_it(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(1200., 600., cx);
+    let at = |cx: &mut TestAppContext| {
+        page.read_with(cx, |p, _| p.doc.list.scroll_px_offset_for_scrollbar().y)
+    };
+    assert_eq!(at(cx), px(0.));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let doc = window.find("plan-doc").bounds();
+        let track = gpui_kit::point(doc.right() - px(4.), doc.bottom() - px(20.));
+        window.drag(track, track, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(at(cx) < px(-100.), "{:?}", at(cx));
 }
