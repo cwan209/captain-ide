@@ -1,4 +1,4 @@
-//! `captain.pr` (1.60): one thing the person asked for in so many words on one PR, done by the
+//! `captain.pr` (1.63): one thing the person asked for in so many words on one PR, done by the
 //! daemon with their `gh` login. No task, no worker, no verifier (Luke 12/24: "Surely you don't
 //! need opus to just approve a pr"). It rests on their own message or on their answer to a card
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
@@ -234,7 +234,7 @@ impl Captain {
     pub async fn pr(&self, caller: Option<&str>, p: &PrOrder) -> Result<Value, CaptainError> {
         let run = caller.map(|id| self.runs.get(id)).transpose()?;
         let run = run.filter(|r| r.role == RunRole::Captain).ok_or_else(|| {
-            CaptainError::new(ErrorCode::Forbidden, "only Captain may pass on an order")
+            CaptainError::new(ErrorCode::Forbidden, "only Quoll may pass on an order")
         })?;
         if !is_pr(&p.url) {
             return Err(invalid("give the PR's full URL, https://…/pull/<number>"));

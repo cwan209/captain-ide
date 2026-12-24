@@ -10,7 +10,7 @@ const DOCK_READERS = { user: 'any', captain: 'any' } as const;
 
 export const captainMethods = defineMethods('captain', {
   status: method({
-    summary: 'The Captain run, if any, and whether it is in the dock or a terminal.',
+    summary: 'The Quoll run, if any, and whether it is in the dock or a terminal.',
     params: z.object({}),
     result: z.object({
       run: RunSchema.nullable(),
@@ -26,7 +26,7 @@ export const captainMethods = defineMethods('captain', {
 
   send: method({
     summary:
-      "Talk to Captain from the dock. Starts Captain (or resumes its session) if it isn't running.",
+      "Talk to Quoll from the dock. Starts Quoll (or resumes its session) if it isn't running.",
     params: z.object({ text: z.string().min(1).max(100_000) }),
     result: z.object({
       turnId: z.string(),
@@ -46,7 +46,7 @@ export const captainMethods = defineMethods('captain', {
   /** 1.37. */
   recall: method({
     summary:
-      "Take back the person's newest message Captain has not answered. Its text comes back to edit and resend.",
+      "Take back the person's newest message Quoll has not answered. Its text comes back to edit and resend.",
     params: z.object({
       /** The message meant: refused when a newer one took its place. */
       text: z.string().min(1).max(100_000).optional(),
@@ -68,7 +68,7 @@ export const captainMethods = defineMethods('captain', {
 
   say: method({
     summary:
-      'Captain only: show the person a message in the dock. The way Captain decides to interrupt them; everything else it does stays folded.',
+      'Quoll only: show the person a message in the dock. The way Quoll decides to interrupt them; everything else it does stays folded.',
     params: z.object({ text: z.string().min(1).max(20_000) }),
     result: z.object({ message: CaptainMessageSchema }),
     mutates: true,
@@ -80,10 +80,10 @@ export const captainMethods = defineMethods('captain', {
     },
   }),
 
-  /** 1.60. */
+  /** 1.63. */
   pr: method({
     summary:
-      'Captain only: do the one thing the person asked for on a PR (approve, merge, close, comment, label), without a task. Refused unless their own recent message, or their answer to a card naming the PR, plainly says so. The chat shows a line about it.',
+      'Quoll only: do the one thing the person asked for on a PR (approve, merge, close, comment, label), without a task. Refused unless their own recent message, or their answer to a card naming the PR, plainly says so. The chat shows a line about it.',
     params: z.object({
       action: z.enum(['approve', 'merge', 'close', 'comment', 'label']),
       url: z.url({ protocol: /^https$/ }).max(500),
@@ -120,8 +120,7 @@ export const captainMethods = defineMethods('captain', {
   }),
 
   raw: method({
-    summary:
-      "Captain's raw stream events from its run logs, newest last (the dock's escape hatch).",
+    summary: "Quoll's raw stream events from its run logs, newest last (the dock's escape hatch).",
     params: z.object({
       runId: RunSchema.shape.id.optional(),
       limit: z.int().min(1).max(2000).optional(),
@@ -139,7 +138,7 @@ export const captainMethods = defineMethods('captain', {
 
   terminal: method({
     summary:
-      'Open Captain in an interactive terminal (`on`), or return it to the dock. Same session either way.',
+      'Open Quoll in an interactive terminal (`on`), or return it to the dock. Same session either way.',
     params: z.object({ on: z.boolean() }),
     result: z.object({ run: RunSchema, mode: CaptainModeSchema }),
     mutates: true,
@@ -172,7 +171,7 @@ export const captainMethods = defineMethods('captain', {
   }),
 
   prime: method({
-    summary: 'The brief a fresh Captain session starts from: the latest checkpoint, or nothing.',
+    summary: 'The brief a fresh Quoll session starts from: the latest checkpoint, or nothing.',
     params: z.object({}),
     result: z.object({ text: z.string(), checkpointId: CheckpointSchema.shape.id.nullable() }),
     mutates: false,

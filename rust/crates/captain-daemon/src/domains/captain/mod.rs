@@ -119,7 +119,7 @@ impl Domain for CaptainDomain {
             let Some(run) = &call.caller.run else {
                 return Err(CaptainError::new(
                     ErrorCode::Forbidden,
-                    "only Captain may say",
+                    "only Quoll may say",
                 ));
             };
             c.say(&run.id, &p.text)

@@ -10,6 +10,7 @@ use super::ShipTrees;
 use super::offline::is_offline;
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::proc::Output;
+use crate::domains::sources::pr_status::PrStatus;
 use crate::domains::subscriptions::task_prs::task_prs;
 
 #[derive(Debug, Deserialize)]
@@ -114,6 +115,37 @@ impl ShipTrees {
         Ok(Box::pin(run_gh(args, &gh)).await)
     }
 
+    /// The open PR of the tree that `url` is stacked on: its branch is where a merge would go.
+    async fn stacked_on(
+        &self,
+        id: &str,
+        task: &str,
+        url: &str,
+    ) -> Result<Option<String>, CaptainError> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Seen {
+            base_ref_name: String,
+        }
+        let args = ["pr", "view", url, "--json", "baseRefName"];
+        let seen = self.gh_on(task, &args).await?;
+        // Unread, the merge itself says what is wrong.
+        let Ok(Seen {
+            base_ref_name: base,
+        }) = serde_json::from_str(&seen.stdout)
+        else {
+            return Ok(None);
+        };
+        let prs = self.store.query(|c| task_prs(c, id, &|_| None))?;
+        let open = |s: &PrStatus| s.state == "OPEN";
+        let below = prs.items.into_iter().find(|p| {
+            p.url != url
+                && p.status.as_ref().is_none_or(open)
+                && self.worktrees.branch_of(&p.task_id) == base
+        });
+        Ok(below.map(|p| p.url))
+    }
+
     pub(super) async fn merge_for_person(&self, p: &Merge) -> Result<Merged, CaptainError> {
         let task = self.holder(&p.id, &p.url)?;
         let repo = repo_of(&p.url).ok_or_else(|| {
@@ -122,6 +154,12 @@ impl ShipTrees {
                 format!("{} is not a GitHub PR", p.url),
             )
         })?;
+        // It would go into that PR's branch and nowhere else, and still read as merged.
+        if let Some(first) = self.stacked_on(&p.id, &task, &p.url).await? {
+            let why = format!("{} builds on {first}: merge that one first", p.url);
+            return Err(CaptainError::new(ErrorCode::Conflict, why)
+                .with_data(serde_json::json!({ "mergeFirst": first })));
+        }
         let args = ["repo", "view", repo, "--json", "viewerDefaultMergeMethod"];
         let asked = self.gh_on(&task, &args).await?;
         if asked.code != 0 {
@@ -148,7 +186,7 @@ impl ShipTrees {
         }
         tracing::info!(task, url = p.url, merged, "PR merged for the person");
         let said = if merged {
-            format!("Merged by the person in Captain: {}", p.url)
+            format!("Merged by the person in Quoll: {}", p.url)
         } else {
             format!("The person asked GitHub to merge {}", p.url)
         };
