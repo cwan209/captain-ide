@@ -245,7 +245,7 @@ impl Asks {
                         call.caller.actor,
                         p.text
                     ),
-                    Origin::System,
+                    Origin::Agent,
                 );
             }
         }
