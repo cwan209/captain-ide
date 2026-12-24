@@ -29,7 +29,7 @@ pub mod worker_handover;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_core::{RunRole, RunState, TaskNode};
@@ -49,6 +49,7 @@ use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::lessons::giving;
 use crate::domains::runs::service::overtaken;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -148,8 +149,8 @@ impl Scheduler {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Schedule a pass after the settle delay; events inside it push it back.

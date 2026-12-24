@@ -5,7 +5,7 @@
 //! the next daemon tells what this one did not get to (C17).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_adapters::Origin;
@@ -17,6 +17,7 @@ use serde_json::Value;
 use super::Tasks;
 use crate::domains::heard::{agents_are_back, since};
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::short_id;
 
 /// Lines of a table are changed one after another: one message for all of them.
@@ -40,8 +41,8 @@ pub(super) struct Change {
 pub(super) struct Untold(Mutex<HashMap<String, (Change, u64)>>);
 
 impl Untold {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, (Change, u64)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, HashMap<String, (Change, u64)>> {
+        own_lock::lock(&self.0)
     }
 
     fn add(&self, c: Change) -> u64 {

@@ -126,9 +126,8 @@ impl Verify {
 
     fn stop_those_that_stand_still(self: &Arc<Self>, limit: Duration) {
         let now = Instant::now();
-        let found = {
+        let waiting: Vec<(String, String)> = {
             let mut st = self.lock();
-            let st = &mut *st;
             let waiting: Vec<(String, String)> = st
                 .in_flight
                 .iter()
@@ -145,20 +144,38 @@ impl Verify {
                 })
                 .collect();
             st.doing.retain(|r, _| waiting.iter().any(|(_, w)| w == r));
+            waiting
+        };
+        // Read before the lock is taken again (`store.rs` says why).
+        let waiting: Vec<_> = waiting
+            .into_iter()
+            .map(|(task, run)| {
+                let (ended, works) = (self.has_ended(&run), self.works(&run));
+                (task, run, ended, works)
+            })
+            .collect();
+        let found = {
+            let mut st = self.lock();
+            let st = &mut *st;
             let mut found = Vec::new();
-            for (task, run) in waiting {
+            for (task, run, ended, works) in waiting {
+                // Its verdict came meanwhile.
+                let open = matches!(st.in_flight.get(&task), Some(Flight::Panel(p))
+                    if p.runs.contains(&run) && !p.verdicts.contains_key(&run));
+                if !open {
+                    continue;
+                }
                 let doing = st
                     .doing
                     .entry(run.clone())
                     .or_insert_with(|| Doing::new(now));
                 // Queued, or held up by a usage limit or an outage: it starts to count afterwards.
-                let ended = self.has_ended(&run);
                 if ended && doing.gone {
                     found.push((task, run, None));
                     continue;
                 }
                 doing.gone = ended;
-                if !self.works(&run) {
+                if !works {
                     doing.news = now;
                     continue;
                 }

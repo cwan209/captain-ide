@@ -2,7 +2,7 @@
 //! never blocks, never asks the person. Also in safe mode: the person can still talk to Captain.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use captain_adapters::{AgentEvent, Origin};
 use captain_core::domains::tasks::LogParams;
@@ -14,6 +14,7 @@ use super::reply_style::{self, REMINDER_MARK, ReplyStyleSettings, Violation};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::workspace_config;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::AgentEventMsg;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -85,8 +86,8 @@ impl ReplyStylePolicy {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     async fn on_event(&self, run_id: &str, seen: Seen) {
