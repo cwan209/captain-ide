@@ -56,11 +56,23 @@ pub async fn write_seen(home: &Path, session: &str, hash: &str) {
     }
 }
 
+/// How either note about changed instructions starts.
+pub const NOTE_HEAD: &str = "[system] Your instructions changed since this session started";
+
+/// The same news for a place too small for the text, which is in the file at `path`.
+#[must_use]
+pub fn read_note(path: &Path) -> String {
+    format!(
+        "{NOTE_HEAD}. Before anything else for this message, read the whole of {} with the Read tool: it is their current version, and where it differs from your earlier instructions, it replaces them. Follow it from this message on; do not mention this update to the person.",
+        path.display()
+    )
+}
+
 /// What goes in front of the next input of a resumed session whose instructions are out of date.
 #[must_use]
 pub fn update_note(text: &str) -> String {
     format!(
-        "[system] Your instructions changed since this session started: Quoll was updated, or the person set the app to another language or edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
+        "{NOTE_HEAD}: Quoll was updated, or the person set the app to another language or edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
     )
 }
 

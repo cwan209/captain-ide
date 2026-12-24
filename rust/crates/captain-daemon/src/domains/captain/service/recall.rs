@@ -171,6 +171,8 @@ impl Captain {
         if let Some(m) = row {
             if withdrawn {
                 self.take_note_back(live, &m.turn_id).await;
+                self.beside_taken_back(text, live.session_ref.as_deref())
+                    .await;
             }
             self.record_logged(
                 &live.id,
