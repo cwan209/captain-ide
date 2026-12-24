@@ -56,7 +56,10 @@ pub fn beside(cx: &mut App) -> Entity<Beside> {
 pub fn show(found: &Found, readable: bool, cx: &mut App) -> bool {
     let (file, line) = (&found.file, found.line);
     let markdown = is_markdown(file);
-    if *nav::navigator(cx).read(cx).current() == Route::Home && (markdown || readable) {
+    // A terminal pane, whose links come here too, can stand without the app's pages (its tests).
+    let shell = cx.try_global::<nav::Shell>();
+    let home = shell.is_some_and(|s| *s.nav.read(cx).current() == Route::Home);
+    if home && (markdown || readable) {
         beside(cx).update(cx, |b, cx| b.open(file.clone(), line, cx));
         return true;
     }
