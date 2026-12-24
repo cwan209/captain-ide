@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 /// Files that may start a program, with what they start. Anything that comes up in front of the
 /// person (browser, Finder, editor) belongs in `ui/launch.rs`, or in GPUI's `cx.open_url`.
-const MAY_START: [&str; 6] = [
+const MAY_START: [&str; 7] = [
     "problems/airdrop.rs",     // the AirDrop window; only `ui/launch.rs` calls it
     "problems/facts.rs",       // date
     "problems/send.rs",        // curl
-    "store/start.rs",          // capi, the login shell
+    "store/shell_env.rs",      // the login shell
+    "store/start.rs",          // capi
     "ui/launch.rs",            // the real launcher
     "views/captain/attach.rs", // sips
 ];
