@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use given::is_given_to;
-use several::{HowMany, is_among, is_held, is_list, is_of_the_rest, several};
+use several::{HowMany, answered, is_among, is_held, is_list, is_of_the_rest, several};
 
 mod given;
 mod several;
@@ -345,6 +345,8 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     which(said, &words, (repo_named, how_many), action, url)
 }
 
+const UNCLEAR: &str = "their answer to the card does not plainly say so";
+
 /// Why the person's `answer` to the card `question` is no order to do `action` on the PR at `url`.
 #[must_use]
 pub fn card_refusal(
@@ -365,12 +367,13 @@ pub fn card_refusal(
     if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
     }
+    let Some(answer) = answered(question, answer) else {
+        return Some(UNCLEAR.to_owned());
+    };
     let number = url.rsplit('/').next().unwrap_or_default();
-    let other = all(&BARE).is_none_or(|r| r.find_iter(answer).any(|m| m.as_str() != number));
-    let answer = spaced(answer);
+    let other = all(&BARE).is_none_or(|r| r.find_iter(&answer).any(|m| m.as_str() != number));
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
-    (other || !plain || !is_given_to(&answer, action, url))
-        .then(|| "their answer to the card does not plainly say so".to_owned())
+    (other || !plain || !is_given_to(&answer, action, url)).then(|| UNCLEAR.to_owned())
 }
 
 /// Whether the card `question` is about the PR at `url` and no other.

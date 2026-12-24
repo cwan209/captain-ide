@@ -251,6 +251,28 @@ async fn a_leader_takes_its_own_question_back_and_nobody_elses() {
     assert!(sent(&h).is_empty());
 }
 
+/// It found the conflict six seconds after it had asked whether to merge (real Claude, 12/25).
+#[tokio::test]
+async fn quoll_takes_its_own_question_back() {
+    let h = Harness::new(true).await;
+    let (leader, _) = planning(&h).await;
+    let quoll = h.agent(RunRole::Captain, None);
+    let ask = json!({"body": "Merge it?", "routeTo": "user"});
+    let own = h.call_as(&quoll, "ask.create", ask.clone(), CallOptions::default());
+    let own = own.await.unwrap()["ask"]["id"].clone();
+    let persons = h.ok("ask.create", ask).await["ask"]["id"].clone();
+    // Its next session is the same Quoll.
+    for (by, id, may) in [
+        (&quoll, &persons, false),
+        (&leader, &own, false),
+        (&h.agent(RunRole::Captain, None), &own, true),
+    ] {
+        let p = json!({"id": id});
+        let done = h.call_as(by, "ask.dismiss", p, CallOptions::default());
+        assert_eq!(done.await.is_ok(), may, "{id}");
+    }
+}
+
 /// The leader as a daemon restart leaves it: its old run is over and a new one goes on for it.
 fn after_restart(h: &Harness, old: &crate::caller::Caller) -> crate::caller::Caller {
     use captain_core::domains::runs::{CreateRunParams, TransitionParams};
