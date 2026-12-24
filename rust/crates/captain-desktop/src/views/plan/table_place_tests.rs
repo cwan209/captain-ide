@@ -3,10 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{
-    AppContext as _, Entity, Pixels, ScrollDelta, TestAppContext, WindowHandle, base::Root, point,
-    px,
-};
+use gpui_kit::{AppContext as _, Entity, Pixels, TestAppContext, WindowHandle, base::Root, px};
 
 use super::data::fixtures::node;
 use super::data::{Comment, Field, Thread};
@@ -26,12 +23,6 @@ fn top(cx: &mut TestAppContext, h: WindowHandle<Root>, id: &'static str) -> Pixe
         w.find(id).bounds().top()
     })
     .unwrap()
-}
-
-fn scroll(cx: &mut TestAppContext, h: WindowHandle<Root>, by: f32) {
-    act(cx, h, |w, cx| {
-        w.scroll("plan-doc", ScrollDelta::Pixels(point(px(0.), px(by))), cx);
-    });
 }
 
 /// `n` more tasks under the root, as the next read brings them.
@@ -89,10 +80,10 @@ fn a_scrolled_table_stays_put_when_tasks_come(cx: &mut TestAppContext) {
     let (h, page, _) = open_demo(1200., 500., cx);
     grow(cx, &page, 8);
     act(cx, h, |w, cx| w.click("plan-page", cx));
-    cx.update(|cx| page.update(cx, |p, _| p.doc.reveal_tasks()));
+    // Past the picture above the tasks, which grows with them.
+    cx.update(|cx| page.update(cx, |p, _| p.doc.go_to_task(px(150.))));
     cx.run_until_parked();
     act(cx, h, |_, _| ());
-    scroll(cx, h, -150.);
     let before = top(cx, h, LAST_ROW);
     grow(cx, &page, 3);
     assert_eq!(top(cx, h, LAST_ROW), before);
@@ -101,9 +92,8 @@ fn a_scrolled_table_stays_put_when_tasks_come(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_box_that_adds_tasks_stays_in_the_window(cx: &mut TestAppContext) {
     let (h, page, _) = open_demo(1200., 500., cx);
-    cx.update(|cx| page.update(cx, |p, _| p.doc.reveal_tasks()));
+    cx.update(|cx| page.update(cx, |p, _| p.doc.go_to_task(px(0.))));
     act(cx, h, |_, _| ());
-    scroll(cx, h, -200.);
     act(cx, h, |w, cx| w.click("table-add", cx));
     grow(cx, &page, 6);
     act(cx, h, |w, _| {

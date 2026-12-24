@@ -21,7 +21,7 @@ use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::popover::Pop;
-use super::table::{TableEvent, TaskTable};
+use super::table::TaskTable;
 use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
 use crate::store::Store;
@@ -87,6 +87,8 @@ pub struct PlanPage {
     pub(super) abreast: usize,
     /// Decisions the person wants another way, each with the option picked (`swaps.rs`).
     pub(super) swaps: Vec<super::swaps::Pick>,
+    /// Tasks the person wants broken down further (`breakdown.rs`).
+    pub(super) down: Vec<String>,
     /// The review the picks went out with: they stay on the page until the writer submits again.
     pub(super) handed: Option<String>,
     /// What someone else changed since the person read the plan (`unread.rs`).
@@ -165,27 +167,9 @@ impl PlanPage {
             kept::keep(format!("plan {task} comment"), &pop_input, window, cx),
         ];
         let table = cx.new(|cx| TaskTable::new(&task, window, cx));
-        let on_table = cx.subscribe_in(
-            &table,
-            window,
-            |p, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::Edit(e) => {
-                    // The last edit's notice must not stand for this one while it runs.
-                    p.notice = None;
-                    p.run_edit(e.clone(), None, window, cx);
-                }
-                TableEvent::Typed(e, typed) => {
-                    p.notice = None;
-                    p.run_edit(e.clone(), Some(typed.clone()), window, cx);
-                }
-                TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
-                TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
-                TableEvent::Talk(id, at) => p.open_talk(id, *at, window, cx),
-                TableEvent::Form(id) => p.open_form(id, window, cx),
-                TableEvent::Link(url) => p.follow_link(url, cx),
-                TableEvent::Left => window.focus(&p.focus, cx),
-            },
-        );
+        let on_table = cx.subscribe_in(&table, window, |p, _, ev, window, cx| {
+            p.on_table(ev, window, cx);
+        });
         let mut page = Self {
             asks: cx.new(|cx| Cards::of_plan(task.clone(), cx)),
             task,
@@ -218,6 +202,7 @@ impl PlanPage {
             code_open: HashMap::new(),
             abreast: 1,
             swaps: Vec::new(),
+            down: Vec::new(),
             handed: None,
             unread: Unread::default(),
             reading: 0,
@@ -325,6 +310,8 @@ impl PlanPage {
         {
             self.handed = None;
             self.came_back();
+            self.down.clear();
+            self.show_down(cx);
         }
         self.compare(self.reading == 0, cx);
         let data = self.data.clone();

@@ -447,7 +447,11 @@ impl Core {
                 },
                 no_repo: parent.is_none() && from_repo == TreeRepo::NoRepo,
                 // Under another task, that tree's own choice holds.
-                pr_per_subtask: before.pr_per_subtask.map(|v| v && parent.is_none()),
+                pr_per_subtask: before.pr_per_subtask.map(|v| {
+                    v && parent
+                        .as_ref()
+                        .is_none_or(|p| p.pr_per_subtask == Some(true))
+                }),
                 ord: ord_for(
                     conn,
                     parent_id.as_deref(),

@@ -2,14 +2,18 @@
 //! its arrow. Every cell that can change is clickable; its id is
 //! `table-<cell>-<task id>` so tests and driver scripts find it.
 
+use std::rc::Rc;
+
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, MouseButton, SharedString, TestSupportExt as _, div, px,
+    AnyElement, ClickEvent, Context, MouseButton, SharedString, TestSupportExt as _, canvas, div,
+    px,
 };
 
+use super::super::breakdown::can_break_down;
 use super::super::edits::{Setting, set};
 use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
@@ -76,7 +80,7 @@ impl TaskTable {
                             .gap_1()
                             .child(self.title(r, cx))
                             .children(self.what(r, cx))
-                            .children(Self::waits(r, cx)),
+                            .children(self.waits(r, cx)),
                     )
                     .child(Self::wait_handle(r, cx))
                     .child(self.fold(r, cx))
@@ -90,8 +94,17 @@ impl TaskTable {
             }));
         let line = Self::dragging(line, r, cx);
         let line = self.with_menu(line, r, cx);
+        let (starts, tid) = (Rc::clone(&self.starts), r.id.clone());
+        let start = canvas(
+            move |b, _, _| {
+                starts.borrow_mut().insert(tid.clone(), b.top());
+            },
+            |_, (), _, _| (),
+        );
         v_flex()
             .w_full()
+            .relative()
+            .child(start.absolute().size_full())
             .child(line)
             .children(self.new_row(r).map(|depth| {
                 h_flex()
@@ -118,8 +131,8 @@ impl TaskTable {
         }
         let (tid, title) = (r.id.clone(), r.title.clone());
         h_flex()
-            .gap_1()
-            .items_start()
+            .gap_2()
+            .items_baseline()
             // One of several ways to split the work: the person picks one.
             .children(r.option.then_some("◇"))
             .child(
@@ -138,6 +151,7 @@ impl TaskTable {
                         t.start(Target::Title(tid.clone()), &title, window, cx);
                     })),
             )
+            .children(self.group_fold(r, cx))
             .into_any_element()
     }
 
@@ -211,20 +225,31 @@ impl TaskTable {
             .flex_wrap()
             .gap_1()
             .text_xs()
-            .child(label(t!("大小", "Size")))
-            .child(size)
-            .child(label(t!("· 模型", "· Model")))
+            // No agent works on a group: what is set there is for the tasks in it.
+            .when(r.leaf, |d| {
+                d.child(label(t!("大小", "Size")))
+                    .child(size)
+                    .child(label(t!("· 模型", "· Model")))
+            })
+            .when(!r.leaf, |d| {
+                d.child(label(t!(
+                    "组里的任务默认用：模型",
+                    "Default for its tasks: model"
+                )))
+            })
             .child(cell("model", &r.model, Setting::Model, &MODELS))
             .child(label(t!("· 思考力度", "· Effort")))
             .child(cell("effort", &r.effort, Setting::Effort, &EFFORTS))
     }
 
     /// The tasks that have to finish first, by name.
-    fn waits(r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn waits(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let muted = Tone::Muted.hsla(cx);
         let waits = !r.after.is_empty();
         let ready = r.leaf && r.ready;
-        if !waits && !ready {
+        let down = self.down.contains(&r.id);
+        let with = Self::waits_with(r, cx);
+        if !waits && !ready && !down && with.is_none() {
             return None;
         }
         let line = h_flex()
@@ -267,6 +292,12 @@ impl TaskTable {
                     )
             }))
             .children(waits.then(|| t!("做完", "")).filter(|w| !w.is_empty()))
+            .children(with)
+            .children(down.then(|| {
+                div()
+                    .text_color(Tone::Caution.hsla(cx))
+                    .child(t!("会继续拆分", "Will be broken down"))
+            }))
             .children(ready.then(|| {
                 div()
                     .text_color(Tone::Success.hsla(cx))
@@ -296,7 +327,15 @@ impl TaskTable {
             }))
             .child(head(t!("怎样算做完", "Done when")))
             .child(self.lines(r, cx))
-            .child(div().pt_1().child(Self::settings(r, cx)))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .pt_1()
+                    .gap_3()
+                    .justify_between()
+                    .child(Self::settings(r, cx))
+                    .children(self.down_button(r, cx)),
+            )
     }
 
     fn lines(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -377,6 +416,30 @@ impl TaskTable {
                     })),
             )
         }
+    }
+
+    /// 继续拆分, and back.
+    fn down_button(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let n = self.data.node(&r.id)?;
+        let label = if self.down.contains(&r.id) {
+            t!("不拆了", "Leave it whole")
+        } else {
+            t!("继续拆分", "Break down")
+        };
+        let tid = r.id.clone();
+        can_break_down(&self.data, n).then(|| {
+            parts::secondary(id("down", &r.id), label, cx)
+                .xsmall()
+                .flex_none()
+                .tooltip(t!(
+                    "让负责人把它拆成几个子任务",
+                    "Have the leader split it into a few subtasks"
+                ))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(TableEvent::BreakDown(tid.clone()));
+                }))
+                .into_any_element()
+        })
     }
 
     /// Opens and closes the rest of the task.

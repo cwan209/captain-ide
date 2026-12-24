@@ -95,6 +95,9 @@ impl Adapter for FakeAgent {
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent> {
         self.inner.translate(raw, ctx)
     }
+    fn tool_step(&self, raw: &RawSignal) -> Option<captain_adapters::ToolStep> {
+        self.inner.tool_step(raw)
+    }
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         self.inner.is_at_input_prompt(screen)
     }
@@ -140,6 +143,9 @@ impl Adapter for FakeAgent {
     }
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)
+    }
+    fn stray_prompt_reply(&self, prompt: &str) -> Option<String> {
+        self.inner.stray_prompt_reply(prompt)
     }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)

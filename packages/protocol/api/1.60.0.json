@@ -3047,6 +3047,7 @@
                     "run.updated",
                     "run.usage",
                     "run.ended",
+                    "run.activity_changed",
                     "ask.created",
                     "ask.answered",
                     "ask.dismissed",
@@ -8799,6 +8800,15 @@
           "run": {
             "additionalProperties": false,
             "properties": {
+              "activity": {
+                "enum": [
+                  "coding",
+                  "testing",
+                  "debugging",
+                  "reading"
+                ],
+                "type": "string"
+              },
               "adapter": {
                 "type": "string"
               },
@@ -9189,6 +9199,15 @@
           "run": {
             "additionalProperties": false,
             "properties": {
+              "activity": {
+                "enum": [
+                  "coding",
+                  "testing",
+                  "debugging",
+                  "reading"
+                ],
+                "type": "string"
+              },
               "adapter": {
                 "type": "string"
               },
@@ -9523,6 +9542,15 @@
           "run": {
             "additionalProperties": false,
             "properties": {
+              "activity": {
+                "enum": [
+                  "coding",
+                  "testing",
+                  "debugging",
+                  "reading"
+                ],
+                "type": "string"
+              },
               "adapter": {
                 "type": "string"
               },
@@ -9858,6 +9886,15 @@
           "run": {
             "additionalProperties": false,
             "properties": {
+              "activity": {
+                "enum": [
+                  "coding",
+                  "testing",
+                  "debugging",
+                  "reading"
+                ],
+                "type": "string"
+              },
               "adapter": {
                 "type": "string"
               },
@@ -10218,6 +10255,15 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "activity": {
+                  "enum": [
+                    "coding",
+                    "testing",
+                    "debugging",
+                    "reading"
+                  ],
+                  "type": "string"
+                },
                 "adapter": {
                   "type": "string"
                 },
@@ -13124,6 +13170,15 @@
               {
                 "additionalProperties": false,
                 "properties": {
+                  "activity": {
+                    "enum": [
+                      "coding",
+                      "testing",
+                      "debugging",
+                      "reading"
+                    ],
+                    "type": "string"
+                  },
                   "adapter": {
                     "type": "string"
                   },
@@ -13928,6 +13983,15 @@
           "run": {
             "additionalProperties": false,
             "properties": {
+              "activity": {
+                "enum": [
+                  "coding",
+                  "testing",
+                  "debugging",
+                  "reading"
+                ],
+                "type": "string"
+              },
               "adapter": {
                 "type": "string"
               },
@@ -14538,6 +14602,7 @@
                     "run.updated",
                     "run.usage",
                     "run.ended",
+                    "run.activity_changed",
                     "ask.created",
                     "ask.answered",
                     "ask.dismissed",
@@ -23704,6 +23769,7 @@
       "run.updated",
       "run.usage",
       "run.ended",
+      "run.activity_changed",
       "ask.created",
       "ask.answered",
       "ask.dismissed",
@@ -23843,6 +23909,7 @@
             "run.updated",
             "run.usage",
             "run.ended",
+            "run.activity_changed",
             "ask.created",
             "ask.answered",
             "ask.dismissed",
@@ -24424,6 +24491,7 @@
                     "run.updated",
                     "run.usage",
                     "run.ended",
+                    "run.activity_changed",
                     "ask.created",
                     "ask.answered",
                     "ask.dismissed",

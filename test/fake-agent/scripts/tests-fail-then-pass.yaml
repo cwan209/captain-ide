@@ -1,0 +1,14 @@
+# Changes a file, runs its tests, which fail, looks at the file, repairs it and runs them again. The
+# hooks tell what it is at; each step holds until the test (the marker file) lets it go on.
+- sh: |
+    step() {
+      printf '{"tool_name":"%s","tool_input":%s,"session_id":"x"}' "$2" "$3" | capi hook "$1"
+      echo "$4" > at.txt
+      while [ ! -f "go-$4" ]; do sleep 0.1; done
+    }
+    step PostToolUse Edit '{"file_path":"/a.rs"}' coding
+    step PreToolUse Bash '{"command":"cargo test"}' testing
+    step PostToolUseFailure Bash '{"command":"cargo test"}' debugging
+    step PostToolUse Read '{"file_path":"/a.rs"}' still-debugging
+    step PostToolUse Write '{"file_path":"/a.rs"}' mended
+- stop: 'Done.'

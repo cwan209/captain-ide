@@ -32,7 +32,8 @@ impl RepoView {
             _ => "",
         };
         let (path, is_dir) = (r.path.clone(), r.is_dir);
-        let name: SharedString = r.name.clone().into();
+        // A name may hold a line break, and a row is one line.
+        let name: SharedString = r.name.replace(char::is_control, " ").into();
         let mark = match status {
             Some(s) => SharedString::from(s.letter().to_string()),
             None if holds => "•".into(),

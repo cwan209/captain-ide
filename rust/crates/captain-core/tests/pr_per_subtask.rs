@@ -77,16 +77,14 @@ fn off_the_wire_until_chosen_then_both_ways_and_in_the_plan() {
 }
 
 #[test]
-fn only_a_top_level_task_in_a_repository_chooses_and_only_before_subtasks_have_branches() {
+fn only_a_tree_in_a_repository_chooses_and_only_before_subtasks_have_branches() {
     let mut core = Core::open_in_memory().unwrap();
     let root = new_task(&mut core, "root", None, Some(true));
     assert_eq!(root.pr_per_subtask, Some(true));
     let sub = new_task(&mut core, "a", Some(&root), None);
-    let e = set(&mut core, &sub.id, true).unwrap_err();
-    assert!(e.to_string().contains("top-level"), "{e}");
     branch(&mut core, &sub.id);
     let e = set(&mut core, &root.id, false).unwrap_err();
-    assert!(e.to_string().contains("already have branches"), "{e}");
+    assert!(e.to_string().contains("already has a branch"), "{e}");
 
     let p = TaskCreateParams {
         title: "research".into(),
@@ -96,4 +94,46 @@ fn only_a_top_level_task_in_a_repository_chooses_and_only_before_subtasks_have_b
     };
     let e = core.task_create(&ctx(), &p).unwrap_err();
     assert!(e.to_string().contains("has no PRs"), "{e}");
+}
+
+#[test]
+fn a_part_groups_subtasks_that_have_their_own_prs() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = new_task(&mut core, "root", None, None);
+    let part = new_task(&mut core, "part", Some(&root), None);
+    let e = set(&mut core, &part.id, true).unwrap_err();
+    assert!(e.to_string().contains("the task above"), "{e}");
+    set(&mut core, &root.id, true).unwrap();
+    let part = set(&mut core, &part.id, true).unwrap();
+    // It does the work itself until something is under it.
+    assert!(core.is_pr_unit(&part).unwrap());
+    let one = new_task(&mut core, "one", Some(&part), None);
+    let step = new_task(&mut core, "step", Some(&one), None);
+    let whole = new_task(&mut core, "whole", Some(&root), None);
+    let inner = new_task(&mut core, "inner", Some(&whole), None);
+    let has = |t: &Task| core.is_pr_unit(t).unwrap();
+    assert_eq!(
+        [&root, &part, &one, &step, &whole, &inner].map(has),
+        [false, false, true, false, true, false]
+    );
+    let of = |t: &Task| -> Vec<String> {
+        let units = core.pr_units_of(&t.id).unwrap();
+        units.into_iter().map(|t| t.title).collect()
+    };
+    let mut all = of(&root);
+    all.sort();
+    assert_eq!(all, ["one", "whole"]);
+    assert_eq!(of(&part), ["one"]);
+    assert_eq!(of(&step), ["one"]);
+    let md = core.plan_get(&root.id).unwrap().markdown;
+    assert!(md.contains("in a part marked “a PR per task”"), "{md}");
+    assert_eq!(md.matches("· a PR per task").count(), 1, "{md}");
+    let brief = |t: &Task| core.task_brief(&t.id).unwrap().brief;
+    assert!(brief(&one).contains("its own draft PR"));
+    assert!(!brief(&part).contains("its own draft PR"));
+
+    // The whole tree's choice taken back: nothing under it has a PR any more.
+    branch(&mut core, &part.id);
+    let e = set(&mut core, &part.id, false).unwrap_err();
+    assert!(e.to_string().contains("already has a branch"), "{e}");
 }

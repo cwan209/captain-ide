@@ -51,9 +51,15 @@ pub struct Judged {
     pub summary: String,
 }
 
-/// Why a variant nobody looked at has no verdict. A "fail" would be the word on its model (HS117).
-fn unread(why: &str) -> String {
-    format!("Nothing was checked: {why}")
+impl Judged {
+    fn unchecked(why: &str) -> Self {
+        Self {
+            result: VerdictResult::Fail,
+            passed: None,
+            total: None,
+            summary: format!("Nothing was checked: {why}"),
+        }
+    }
 }
 
 /// A variant's spend this close to its cap counts as stopped by it: Claude checks the cap between
@@ -298,15 +304,9 @@ impl Trials {
             // Judging it would judge what a pick does not give, and leftovers would be committed
             // to whatever branch is checked out there.
             Ok(Some(why)) => {
+                let judged = Judged::unchecked(&why);
                 return self
-                    .end_variant_with(
-                        trial_id,
-                        k,
-                        outcome,
-                        TrialCommands::None,
-                        None,
-                        Some(unread(&why)),
-                    )
+                    .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
                     .await;
             }
             Err(e) => {
@@ -334,9 +334,9 @@ impl Trials {
         let commands = match workspace_config::checks_of(&self.rt.config, Path::new(&repo)) {
             Ok(commands) => commands,
             Err(e) => {
-                let why = Some(unread(&e.body.message));
+                let judged = Judged::unchecked(&e.body.message);
                 return self
-                    .end_variant_with(trial_id, k, outcome, TrialCommands::None, None, why)
+                    .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
                     .await;
             }
         };
@@ -691,9 +691,9 @@ impl Trials {
         commands: TrialCommands,
         err: &CaptainError,
     ) {
-        let why = Some(unread(&err.body.message));
+        let judged = Judged::unchecked(&err.body.message);
         let ended = self
-            .end_variant_with(trial_id, *k, outcome, commands, None, why)
+            .end_variant(trial_id, *k, outcome, commands, Some(judged))
             .await;
         if let Err(e) = ended {
             tracing::error!(trial = trial_id, variant = k, error = %e, "could not end a trial variant");

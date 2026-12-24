@@ -6,7 +6,7 @@
 //! person need not wait for them: twelve that were at work kept the app shut for 14 s (exploratory
 //! 12/23). So do those of the runs a stop kept from starting (`never_started.rs`).
 
-use captain_core::{AskKind, Run, RunRole, RunState, Task, TaskIntent};
+use captain_core::{Run, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::resume_again::Again;
@@ -144,16 +144,12 @@ impl Runs {
                         continue;
                     }
                     tracing::error!(run_id = run.id, error = %e, "start after a daemon restart failed");
-                    me.ask(
-                        &run.id,
-                        run.task_id.clone(),
-                        AskKind::Interrupted,
-                        format!(
-                            "Run {} was {was} when the Captain daemon stopped; starting it failed. Start it again.",
-                            run.id
-                        ),
-                        None,
+                    let what = format!(
+                        "Run {} was {was} when the Captain daemon stopped; starting it failed",
+                        run.id
                     );
+                    // Its process never ran, as when the daemon stops before it starts one.
+                    me.could_not_start(&run, RunState::Queued, false, &what, &e);
                     me.reroute_from_leader(&run.id);
                     me.hand_back(&run.id, me.take_queued(&run.id));
                 }
