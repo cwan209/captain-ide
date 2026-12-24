@@ -96,11 +96,14 @@ impl Subscriptions {
     /// A task taken up again hears of its PR's conflict itself: the card from when nobody was on it
     /// asked the person for what the agent was already doing (real Claude, 12/23).
     fn has_agent(&self, head: Option<&str>) -> Result<bool, CaptainError> {
-        let Some(id) = head.and_then(task_of_branch) else {
+        let Some(head) = head else {
+            return Ok(false);
+        };
+        let Some(id) = self.store.query(|c| task_of_branch(c, head))? else {
             return Ok(false);
         };
         let live = captain_core::RunListParams {
-            task_id: Some(id.to_owned()),
+            task_id: Some(id),
             live: Some(true),
             ..captain_core::RunListParams::default()
         };

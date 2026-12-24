@@ -22,6 +22,13 @@ fn score_of(v: &Verdict) -> Option<String> {
     (v.result == VerdictResult::Pass || p < t).then(|| format!("{p}/{t}"))
 }
 
+/// How the card of a failed check starts: the desktop app reads it.
+#[must_use]
+pub(crate) fn headline(title: &str, v: &Verdict) -> String {
+    let score = score_of(v).map_or_else(String::new, |s| format!(" ({s})"));
+    format!("Verification of \"{title}\" {}{score}", v.result.as_str())
+}
+
 impl Verify {
     pub(super) fn stuck(&self, task_id: &str, body: String) -> Result<(), CaptainError> {
         self.stuck_for(task_id, None, body)
@@ -173,21 +180,25 @@ impl Verify {
         verdict: &Verdict,
         worker: Option<&Run>,
     ) -> Result<(), CaptainError> {
-        let score = score_of(verdict).map_or_else(String::new, |s| format!(" ({s})"));
-        let head = format!(
-            "Verification of \"{}\" {}{score}",
-            task.title,
-            verdict.result.as_str()
-        );
+        let head = headline(&task.title, verdict);
         // A tree whose fixes don't converge (each check finds something new, the leader adds a
         // draft, round after round: Mac mini 12/17) goes to the person after a few rounds.
-        let rounds = self
-            .store
-            .query(|c| c.verdict_list(&task.id))?
+        let past = self.store.query(|c| c.verdict_list(&task.id))?;
+        let rounds = past
             .iter()
             .filter(|v| v.stage == VerdictStage::Verifier && v.result != VerdictResult::Pass)
             .count();
         let too_many = rounds >= MAX_FAILED_CHECKS;
+        // Nothing for the worker to fix when criteria only could not be checked: whoever has the ask
+        // decides, and a worker told to "fix this" would hand the same work over again. Nor once the
+        // failures went to the person: the next handover took their card away before they could
+        // answer it, six times in three minutes (Mac mini 12/22). Their answer reaches the worker.
+        let fixer = worker.filter(|w| w.state.is_live() && !too_many && !nothing_failed(verdict));
+        let route_to = if too_many {
+            "user".into()
+        } else {
+            self.asks.route_for(&task.id)?
+        };
         let p = CreateAskParams {
             body: if too_many {
                 format!(
@@ -200,16 +211,26 @@ impl Verify {
             task_id: Some(task.id.clone()),
             run_id: worker.map(|w| w.id.clone()),
             kind: Some(AskKind::VerifyFail),
-            route_to: Some(if too_many {
-                "user".into()
-            } else {
-                self.asks.route_for(&task.id)?
-            }),
+            route_to: Some(route_to),
             options: vec![ACCEPT.into()],
             ..CreateAskParams::default()
         };
-        self.store
-            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        // Its worker mends it, and the person need not hear: a red card for the 10 seconds until the
+        // next handover asked for nothing (real Claude, 12/23, three in a day). The task's page has
+        // the result. Should the worker stop without handing over, `scheduler/worker_handover.rs`
+        // files the card; without that, or when the check has failed often, it comes now.
+        let failures = past.iter().filter(|v| v.result != VerdictResult::Pass);
+        let quiet = fixer.is_some()
+            && p.route_to.as_deref() == Some("user")
+            && failures.count() < MAX_FAILED_CHECKS
+            && self.rt.config.flag("CAPTAIN_WORKER_HANDOVER");
+        let file = || {
+            self.store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+        };
+        if !quiet {
+            file()?;
+        }
         // Back to work: the worker fixes it and hands it over again, which verifies again. A done
         // task that a person checks again (TUI `t`) and that no longer holds reopens too: left
         // done, the failed check reached nobody who would act on it (Mac mini 12/17).
@@ -220,13 +241,7 @@ impl Verify {
         ) {
             self.set_intent(&now, TaskIntent::Todo)?;
         }
-        // Nothing for the worker to fix when criteria only could not be checked: whoever has the ask
-        // decides, and a worker told to "fix this" would hand the same work over again. Nor once the
-        // failures went to the person: the next handover took their card away before they could
-        // answer it, six times in three minutes (Mac mini 12/22). Their answer reaches the worker.
-        if let Some(w) =
-            worker.filter(|w| w.state.is_live() && !too_many && !nothing_failed(verdict))
-        {
+        if let Some(w) = fixer {
             let text = format!(
                 "[captain] {head}:\n{}\n\nFix this, then set the task to verify again.",
                 verdict.summary
@@ -238,6 +253,9 @@ impl Verify {
                 .await
             {
                 tracing::warn!(run = w.id, error = %err, "could not tell the worker");
+                if quiet {
+                    file()?;
+                }
             }
         }
         Ok(())

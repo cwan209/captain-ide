@@ -308,6 +308,9 @@ impl<'a> Look<'a> {
                 .variants
                 .iter()
                 .any(|v| v.verdict == Some(VerdictResult::Pass));
+            if let Some(run) = self.waiting_variant(n, &full) {
+                return Ok(Next::stuck_slow(Why::Quiet(run)));
+            }
             let trial = full.trial.id;
             return Ok(Next::stuck(Why::NotPicked { trial, passed }).or_wait(held, Wait::Trial));
         }
@@ -426,15 +429,19 @@ impl<'a> Look<'a> {
         let by_agent = self
             .last_set(&t.id)?
             .is_some_and(|(who, _)| who.starts_with("run:"));
-        // Stopped by someone since: on purpose.
-        let last = last_worker(self.c, &t.id)?.filter(|r| by_agent && r.state != RunState::Killed);
+        let Some(last) = last_worker(self.c, &t.id)?.filter(|_| by_agent) else {
+            return Ok(Next::Wait(Wait::Person));
+        };
+        // Stopped by someone since: on purpose, unless it was stopped to archive the tree, which is
+        // back now (exploratory P62b, 12/23).
+        if last.state == RunState::Killed && !self.c.reopened_since_run(&t.id, &last.id)? {
+            return Ok(Next::Wait(Wait::Person));
+        }
         // Words for an agent that ended reach nobody; that card lets it go on.
-        Ok(last.map_or(Next::Wait(Wait::Person), |r| {
-            Next::stuck_slow(if r.state.is_live() {
-                Why::Blocked(r.id)
-            } else {
-                Why::Ended(r.id)
-            })
+        Ok(Next::stuck_slow(if last.state.is_live() {
+            Why::Blocked(last.id)
+        } else {
+            Why::Ended(last.id)
         }))
     }
 
@@ -452,6 +459,26 @@ impl<'a> Look<'a> {
         let since =
             last_worker(self.c, task)?.is_some_and(|r| r.created_at > full.trial.created_at);
         Ok((full.trial.state == TrialState::Running || !since).then(|| full.clone()))
+    }
+
+    /// The agent of a running trial that sits at its prompt while everyone in the tree is quiet: it
+    /// asked its leader, which did nothing with it (exploratory test 12/23).
+    fn waiting_variant(&self, n: &TaskNode, full: &TrialFull) -> Option<String> {
+        if full.trial.state != TrialState::Running || !self.tree_is_quiet(n) {
+            return None;
+        }
+        self.runs_of(&n.task.id)
+            .iter()
+            .find(|r| {
+                r.role == RunRole::Worker
+                    && full
+                        .variants
+                        .iter()
+                        .any(|v| v.run_id.as_ref() == Some(&r.id))
+                    && r.state == RunState::Idle
+                    && !(self.out.background)(&r.id)
+            })
+            .map(|r| r.id.clone())
     }
 
     /// A task without subtasks that is still to be done.
@@ -479,9 +506,7 @@ impl<'a> Look<'a> {
                 task_id: Some(t.id.clone()),
                 ..TrialListParams::default()
             })?;
-            let picked = trials
-                .first()
-                .is_some_and(|x| x.trial.state == TrialState::Picked);
+            let picked = trials.iter().any(|x| x.trial.state == TrialState::Picked);
             if picked {
                 let ours = !self.reopened(&t.id)?;
                 return Ok(Next::stuck(Why::NotAdopted).or_wait(ours, Wait::Person));
@@ -594,6 +619,10 @@ impl<'a> Look<'a> {
             see(Some(&r.created_at));
             see(r.ended_at.as_ref());
             see(r.last_signal_at.as_ref());
+        }
+        // One the person asked for from the card may fail again, and changes nothing else.
+        for v in &self.c.verdict_list(&n.task.id)? {
+            see(Some(&v.created_at));
         }
         let trials = self.c.trials_of_task(&n.task.id)?;
         for t in &trials {

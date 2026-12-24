@@ -132,6 +132,8 @@ mod tree_page;
 mod trial_ui;
 #[path = "wiki_view.rs"]
 mod wiki_view;
+#[path = "work_code_ui.rs"]
+mod work_code_ui;
 
 /// Cargo no longer finds test files by itself (`autotests = false`): one left out would never run.
 #[test]

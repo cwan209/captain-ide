@@ -10,13 +10,12 @@ use captain_protocol::{AskReason, CaptainError};
 use super::ShipTrees;
 use super::retry::RETRY;
 use crate::domains::git::land::git_in;
-use crate::domains::git::worktrees::{UnpushedLink, branch_of};
+use crate::domains::git::worktrees::UnpushedLink;
 
 /// Marks the card for the desktop app; also one from before cards had a reason.
 const UNPUSHED: &str = "commits in a submodule that are not pushed";
 
-fn card(task: &Task, links: &[UnpushedLink]) -> String {
-    let branch = branch_of(&task.id);
+fn card(branch: &str, links: &[UnpushedLink]) -> String {
     let push: Vec<String> = links
         .iter()
         .map(|l| {
@@ -46,7 +45,7 @@ impl ShipTrees {
         }
         self.card(
             task,
-            &card(task, &links),
+            &card(&self.worktrees.branch_of(&task.id), &links),
             &[RETRY],
             AskReason::SubmoduleNotPushed,
         )?;

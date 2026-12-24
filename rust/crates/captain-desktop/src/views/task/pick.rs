@@ -131,7 +131,8 @@ pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
     }
 }
 
-/// A move of open work into a finished task opens that again.
+/// A move of open work into a finished task opens that again; under a paused or cancelled one it
+/// waits, and nothing said so (exploratory P62d, 12/23).
 fn moved(n: &Node, to: &Node) -> String {
     let (what, title) = (&n.title, &to.title);
     let open = n.phase != "draft" && !matches!(n.intent.as_str(), "done" | "cancelled");
@@ -139,6 +140,14 @@ fn moved(n: &Node, to: &Node) -> String {
         "done" if open => tf!(
             "已把「{what}」移到「{title}」下面，「{title}」因此重新打开，做完会再验收",
             "Moved “{what}” under “{title}”, which is open again and is verified once more when it's done"
+        ),
+        "blocked" if open => tf!(
+            "已把「{what}」移到「{title}」下面，「{title}」继续后才会接着做",
+            "Moved “{what}” under “{title}”; it goes on once “{title}” is resumed"
+        ),
+        "cancelled" if open => tf!(
+            "已把「{what}」移到「{title}」下面，重新打开「{title}」后才会接着做",
+            "Moved “{what}” under “{title}”; it goes on once “{title}” is reopened"
         ),
         _ => tf!(
             "已把「{what}」移到「{title}」下面",

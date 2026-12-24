@@ -18,7 +18,7 @@ use regex::Regex;
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
 use super::land::{has_no_origin, which_remote};
-use super::worktrees::{Locks, Remote, Worktrees, branch_of};
+use super::worktrees::{Locks, Remote, Worktrees};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -67,6 +67,7 @@ mod reverted;
 mod rewritten;
 mod sent_by_hand;
 mod skipped_hook;
+mod squashed;
 mod stack;
 mod submodules;
 mod theirs;
@@ -236,7 +237,7 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         let repo_p = Path::new(repo);
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let base = &self.worktrees.default_branch(repo_p).await;
         if !self.has_commits(repo_p, &branch, base).await? {
             if self.finish_landed(task, repo_p, &branch, base).await? {
@@ -548,6 +549,9 @@ impl ShipTrees {
                 if let Err(e) = me.kept_conflict(&id).await {
                     tracing::error!(task = id, error = %e, "nobody mends a finished task's PR");
                 }
+                if let Err(e) = me.lands_right(&id).await {
+                    tracing::error!(task = id, error = %e, "could not tell how a finished task's PR lands");
+                }
             }
         });
     }
@@ -657,7 +661,10 @@ mod tests {
         assert_eq!(ship.ship(&root.id).await.unwrap(), None);
         let pushed = sh_git(
             &origin,
-            &["rev-parse", &format!("refs/heads/captain/{}", root.id)],
+            &[
+                "rev-parse",
+                &format!("refs/heads/{}", wt.branch_of(&root.id)),
+            ],
         );
         assert_eq!(pushed.len(), 40);
         // #347: with no PR host the default branch moves too, so the next tree starts from it.

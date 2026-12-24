@@ -7,14 +7,13 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use captain_core::{Core, ReadEventsParams, Task, TaskIntent};
+use captain_core::{Core, ReadEventsParams, Task, TaskIntent, WorktreeRecord};
 use captain_protocol::CaptainError;
 use serde_json::{Map, Value};
 
 use super::ShipTrees;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{by_hand, kept, no_host};
-use crate::domains::git::worktrees::branch_of;
 use crate::domains::plans::top_of;
 
 /// Work named on the card.
@@ -99,7 +98,10 @@ impl ShipTrees {
         let mut prs = Vec::new();
         for (t, _) in self.of_trees(task, repo, branch, base_ref, true).await? {
             // Without one it was merged as a squash, or is part of what another of these brings.
-            if let Some(url) = self.pr_of(repo, &branch_of(&t.id), "open").await? {
+            if let Some(url) = self
+                .pr_of(repo, &self.worktrees.branch_of(&t.id), "open")
+                .await?
+            {
                 prs.push(format!("{url} (\"{}\")", t.title));
             }
         }
@@ -132,19 +134,22 @@ impl ShipTrees {
             "refs/heads/",
         ];
         let heads = Box::pin(git_ok(repo, &heads, &opts)).await?;
+        let heads: Vec<(&str, &str)> = heads.lines().filter_map(|l| l.split_once(' ')).collect();
         let inside: HashSet<(&str, &str)> = heads
-            .lines()
-            .filter_map(|l| l.split_once(' '))
+            .iter()
+            .copied()
             .filter(|(sha, _)| new.contains(sha))
             .collect();
-        self.store.query(|c| {
+        let found = self.store.query(|c| {
             let nodes = c.task_nodes()?;
             let mine = nodes.get(&task.id).and_then(|n| top_of(&nodes, n));
             let mut theirs = Vec::new();
             for w in c.worktrees_all()? {
                 // Cut there with nothing of its own yet: a branch at its start is no work.
                 let own = |(sha, name): &(&str, &str)| *name == w.branch && *sha != w.base_sha;
-                let Some(n) = nodes.get(&w.task_id).filter(|_| inside.iter().any(own)) else {
+                let whole = inside.iter().any(own);
+                let here = whole || !finished && heads.iter().any(|(_, name)| *name == w.branch);
+                let Some(n) = nodes.get(&w.task_id).filter(|_| here) else {
                     continue;
                 };
                 let Some(top) = top_of(&nodes, n).and_then(|id| nodes.get(&id)) else {
@@ -161,11 +166,33 @@ impl ShipTrees {
                     .filter_map(|p| nodes.get(p))
                     .any(|p| top_of(&nodes, p).as_ref() == Some(&task.id));
                 if !left_here {
-                    theirs.push((n.task.clone(), top.task.clone()));
+                    theirs.push((whole, w, (n.task.clone(), top.task.clone())));
                 }
             }
             Ok(theirs)
-        })
+        })?;
+        let mut theirs = Vec::new();
+        for (whole, w, work) in found {
+            if whole || self.begun_in(repo, &w, &new).await {
+                theirs.push(work);
+            }
+        }
+        Ok(theirs)
+    }
+
+    /// Whether work of `w` is among the commits `new`, though its branch went on since: the card
+    /// said that the default branch had been rewritten (exploratory P63b, 12/23). Only what was
+    /// made on that branch, not what was merged into it: that may be this tree's own.
+    async fn begun_in(&self, repo: &Path, w: &WorktreeRecord, new: &HashSet<&str>) -> bool {
+        let (tip, without) = (
+            format!("refs/heads/{}", w.branch),
+            format!("^{}", w.base_sha),
+        );
+        let args = ["rev-list", "--first-parent", &tip, &without];
+        let opts = self.worktrees.git_options(repo);
+        Box::pin(git_ok(repo, &args, &opts))
+            .await
+            .is_ok_and(|own| own.lines().any(|sha| new.contains(sha)))
     }
 }
 

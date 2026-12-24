@@ -9,7 +9,7 @@ pub mod grammars;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod half;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod live;
+pub mod live;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod note;

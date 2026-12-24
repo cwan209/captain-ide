@@ -136,6 +136,8 @@ pub struct GitOptions {
     pub network: bool,
     /// An index file other than the worktree's own, to stage into without changing it.
     pub index: Option<PathBuf>,
+    /// Parents that commits count as having, for this call only (git's `info/grafts` format).
+    pub grafts: Option<PathBuf>,
     /// Gets git's pid (see [`Spec::pid_file`]).
     pub pid_file: Option<PathBuf>,
     /// The repository's config may be an agent's: no remote is contacted, whatever it says.
@@ -200,6 +202,12 @@ fn git_env(opts: &GitOptions) -> BTreeMap<String, String> {
         env.insert(
             "GIT_INDEX_FILE".into(),
             index.to_string_lossy().into_owned(),
+        );
+    }
+    if let Some(grafts) = &opts.grafts {
+        env.insert(
+            "GIT_GRAFT_FILE".into(),
+            grafts.to_string_lossy().into_owned(),
         );
     }
     env

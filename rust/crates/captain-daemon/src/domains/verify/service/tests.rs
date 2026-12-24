@@ -324,6 +324,47 @@ async fn once_the_person_decides_the_worker_is_not_sent_round_again() {
     }
 }
 
+/// Real Claude 12/23: a red card for the seconds its worker needed to mend it.
+#[tokio::test]
+async fn the_person_hears_of_a_failed_check_only_when_nobody_mends_it() {
+    let flag = [("CAPTAIN_WORKER_HANDOVER", "1")];
+    let failed = |h: &Harness, id: &str| {
+        asks(h, id)
+            .iter()
+            .filter(|a| a.kind == AskKind::VerifyFail && a.state == AskState::Open)
+            .count()
+    };
+    let h = Harness::with_vars(&flag).await;
+    let id = task(&h).await;
+    h.agent(RunRole::Worker, Some(&id));
+    for round in 1..MAX_FAILED_CHECKS {
+        let out = h.ok("task.verify", json!({"id": id})).await;
+        let run = out["verifierRunId"].as_str().unwrap().to_owned();
+        let v = json!({"result": "partial", "passed": 0, "total": 1, "summary": "lint fails"});
+        record(&h, &run, &id, v).await;
+        let fixes = || {
+            let calls = h.runs.calls();
+            let sent = |c: &&RunCall| matches!(c, RunCall::Send(_, t) if t.contains("Fix this"));
+            calls.iter().filter(sent).count()
+        };
+        until(|| fixes() == round).await;
+        assert_eq!(failed(&h, &id), 0, "round {round}");
+    }
+    let last = partial(&h, &id, "lint fails").await;
+    assert!(last.body.contains("this comes to you"), "{}", last.body);
+
+    // Nobody works on it.
+    let h = Harness::with_vars(&flag).await;
+    let id = task(&h).await;
+    partial(&h, &id, "lint fails").await;
+
+    // Nothing to mend.
+    let h = Harness::with_vars(&flag).await;
+    let id = task(&h).await;
+    h.agent(RunRole::Worker, Some(&id));
+    partial(&h, &id, "No page.\n- [unchecked] it works: no network").await;
+}
+
 /// #578: nothing but editing the criteria could finish a task whose check keeps failing for a
 /// reason outside it.
 #[tokio::test]
