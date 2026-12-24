@@ -66,6 +66,10 @@ string_enum!(
     /// OSC 7501 program status as the agent reports it (`clear` is not kept).
     AgentStatus { Idle = "idle", Working = "working", Blocked = "blocked", Done = "done", Error = "error" }
 );
+string_enum!(
+    /// What an agent works on right now, as its tools show it (1.59).
+    RunActivity { Coding = "coding", Testing = "testing", Debugging = "debugging", Reading = "reading" }
+);
 string_enum!(AgentStatusKind { Permission = "permission", Question = "question", Auth = "auth" });
 string_enum!(AskKind {
     Question = "question", VerifyFail = "verify_fail", Stuck = "stuck", PlanReview = "plan_review",
@@ -300,6 +304,9 @@ pub struct Run {
     /// Only means something while `agent_status` is blocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_status_kind: Option<AgentStatusKind>,
+    /// What it works on right now (1.59). The daemon fills it in for clients; it is in no column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<RunActivity>,
 }
 
 /// A run as the daemon sees it: the wire [`Run`] plus process details and the run token, which
