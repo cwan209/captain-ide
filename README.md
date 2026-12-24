@@ -69,10 +69,10 @@ Agents start like your own Claude Code: your settings, skills, plugins and MCP s
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
 `agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. Quoll works
 through hooks, so your own hooks run in agents too, even with `disableAllHooks` set. A worker may
-use any file and any host its task calls for, with auto mode checking each command; only your own
-settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud sign-ins) stay closed until you
-allow it on a card. `"agents": { "workerLimits": "sandbox" }` brings the strict sandbox back, and
-`"auto"` removes the rest.
+use any file, host and sign-in of yours, with only Claude's auto mode checking each command: there is
+no sandbox around it, and auto mode is a model's judgement, not a wall. `"agents": { "workerLimits":
+"personal" }` closes your own settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud
+sign-ins) until you allow it on a card, and `"sandbox"` is the strict sandbox.
 
 ## How a task goes
 

@@ -2,6 +2,7 @@
 //! PLAN.md numbers it (`1`, `1.2`), with plan-time facts only (#162).
 
 use super::super::data::{Inherited, PlanData, PlanDoc, PlanNode};
+use super::super::sections::part_of;
 use super::says::{says, starts_at_once};
 use crate::{t, tf};
 
@@ -26,6 +27,8 @@ pub struct After {
     pub id: String,
     pub number: String,
     pub title: String,
+    /// As [`TaskRow::part`].
+    pub part: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub struct TaskRow {
     pub leaf: bool,
     /// Nothing has to finish first, and it has not started.
     pub ready: bool,
+    /// The part of the plan it is or belongs to, which has a colour (`sections.rs`).
+    pub part: Option<u8>,
 }
 
 /// The rows under the root, depth-first in the order `task.tree` returns (sibling `ord`).
@@ -70,6 +75,7 @@ pub fn rows(d: &PlanData) -> Vec<TaskRow> {
                     id: x.blocker_id.clone(),
                     number: number.clone(),
                     title: d.node(&x.blocker_id).map(|n| n.title.clone())?,
+                    part: part_of(d, &x.blocker_id),
                 })
             })
             .collect();
@@ -95,6 +101,7 @@ fn waiting_group(rows: &[TaskRow], r: &TaskRow) -> Option<After> {
                 id: at.id.clone(),
                 number: at.number.clone(),
                 title: at.title.clone(),
+                part: at.part,
             });
         }
     }
@@ -149,6 +156,7 @@ fn row(d: &PlanData, n: &PlanNode, parent: &str, number: &str, depth: usize) -> 
         option: n.is_option,
         leaf: children(d, &n.id).is_empty(),
         ready: n.phase == "draft" && !n.is_option && starts_at_once(d, &n.id),
+        part: part_of(d, &n.id),
     }
 }
 

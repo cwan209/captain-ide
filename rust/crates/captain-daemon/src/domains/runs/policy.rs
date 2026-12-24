@@ -214,12 +214,12 @@ pub fn without_worker_limits(policy: RunPolicy, confine: Confine) -> RunPolicy {
 /// whose tests it could not run (Luke 12/24). The daemon refuses it the rest (`allow_unasked`),
 /// so it never asks the person.
 #[must_use]
-pub fn with_looser_verifier(policy: RunPolicy) -> RunPolicy {
+pub fn with_looser_verifier(policy: RunPolicy, confine: Confine) -> RunPolicy {
     let mut p = policy;
     if let Some(allow) = p.allow_rules.as_mut() {
         allow.retain(|r| r != "Bash");
     }
-    p.confine = Some(Confine::Personal);
+    p.confine = Some(confine);
     p.sandbox_escape = Some(true);
     p
 }
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn a_looser_verifier_still_changes_nothing_and_never_asks() {
         let before = with_role_rules(RunRole::Verifier, None);
-        let p = with_looser_verifier(before.clone());
+        let p = with_looser_verifier(before.clone(), Confine::Personal);
         assert_eq!(p.confine, Some(Confine::Personal));
         assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(p.deny_rules, before.deny_rules);

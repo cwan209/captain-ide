@@ -5,7 +5,6 @@ use captain_client::CallOptions;
 use gpui_kit::{App, ClickEvent, Context, Global, KeyDownEvent, Window};
 
 use super::actions::{Action, refusal};
-use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
 use crate::app::strip;
@@ -55,6 +54,7 @@ impl PlanPage {
         let root = self.data.root_id.clone();
         forget_refusal(&root, cx);
         cx.set_global(Approving(Some(root.clone())));
+        self.looked(cx);
         let opts = CallOptions::default();
         let reply = self
             .store
@@ -97,19 +97,7 @@ impl PlanPage {
         {
             return;
         }
-        if self.changes() > 0 {
-            self.hand_over_by_key(cx);
-        } else {
-            self.approve_by_key(b.approve, cx);
-        }
-    }
-
-    /// ⌘↵ presses the main button, and with decisions to change that is 交给负责人改.
-    fn hand_over_by_key(&mut self, cx: &mut Context<Self>) {
-        match self.unsent(cx) {
-            Some(why) => self.say((why.to_owned(), true), cx),
-            None => self.hand_over(cx),
-        }
+        self.approve_by_key(b.approve, cx);
     }
 
     /// The approve button. A mouse click is deliberate, so a comment without a reply does not stop
@@ -121,19 +109,25 @@ impl PlanPage {
         }
         if ev.is_keyboard() {
             self.approve_by_key(a, cx);
-        } else if let Some(why) = self.unsent(cx).or_else(|| self.unread()) {
-            self.say((why.to_owned(), true), cx);
+        } else if let Some(why) = self.stopped_by(cx) {
+            self.say((why, true), cx);
         } else {
             self.approve(a, cx);
         }
     }
 
     fn approve_by_key(&mut self, a: Action, cx: &mut Context<Self>) {
-        let why = self.unsent(cx).or_else(|| self.unread());
-        match why.or_else(|| self.unanswered()) {
-            Some(why) => self.say((why.to_owned(), true), cx),
+        let why = self.stopped_by(cx);
+        match why.or_else(|| self.unanswered().map(ToOwned::to_owned)) {
+            Some(why) => self.say((why, true), cx),
             None => self.approve(a, cx),
         }
+    }
+
+    /// Why nothing approves now, no mouse either.
+    fn stopped_by(&self, cx: &Context<Self>) -> Option<String> {
+        let why = self.unsent(cx).or_else(|| self.unread());
+        why.map(ToOwned::to_owned).or_else(|| self.held())
     }
 
     /// Why no key approves now: a comment of the person's that nobody took up. The ⌘↵ that sent it,
@@ -154,30 +148,6 @@ impl PlanPage {
             return Some(t!(
                 "没有批准：评论框里还有没发出的话，先发出去或删掉",
                 "Not approved: the comment box holds unsent text; send or delete it first"
-            ));
-        }
-        if written(&self.draft.read(cx).value()) {
-            return Some(match self.drafting {
-                Draft::SendBack(_) | Draft::Node(_) => t!(
-                    "没有批准：框里还有没发出的话，先发出去或删掉",
-                    "Not approved: the box holds unsent text; send or delete it first"
-                ),
-                // Opening a comment put the box away with its words.
-                Draft::Comment | Draft::Reply(_) => t!(
-                    "没有批准：有一段话写了没发出，点「要求修改」能看到，先发出去或删掉",
-                    "Not approved: you wrote something and did not send it; “Request changes” shows it. Send or delete it first"
-                ),
-            });
-        }
-        let waiting = |d: &Draft| match d {
-            Draft::Node(id) => self.data.node(id).is_some(),
-            Draft::SendBack(id) => self.data.reviews.iter().any(|a| a.id == *id),
-            Draft::Comment | Draft::Reply(_) => false,
-        };
-        if self.put_by.iter().any(|(d, _)| waiting(d)) {
-            return Some(t!(
-                "没有批准：给另一个任务写的评论还没发出，点那个任务的 💬 能看到，先发出去或删掉",
-                "Not approved: a comment written for another task is not sent; that task's 💬 shows it. Send or delete it first"
             ));
         }
         if self.asks.read(cx).unsent(cx) {

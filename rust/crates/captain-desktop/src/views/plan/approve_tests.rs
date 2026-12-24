@@ -100,20 +100,6 @@ fn commit(input: &Entity<TextareaState>, text: &str, window: &mut Window, cx: &m
 }
 
 #[gpui_kit::test]
-fn cmd_enter_sends_the_request_for_changes(cx: &mut TestAppContext) {
-    let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
-    p.window(cx, |w, cx| w.input("先别做，换成 pytest", cx));
-    p.press(cx, SEND);
-    let answer = calls(cx, &p.store, "ask.answer");
-    assert_eq!(answer.len(), 1);
-    assert_eq!(answer[0].params["text"], "先别做，换成 pytest");
-    // Pressed twice: the plan just sent back is not approved by the second.
-    p.press(cx, SEND);
-    assert_eq!(p.approved(cx), 0);
-}
-
-#[gpui_kit::test]
 fn cmd_enter_sends_the_comment(cx: &mut TestAppContext) {
     let p = Page::new(cx);
     p.open_comment(cx);
@@ -169,26 +155,14 @@ fn thread(comments: &[(&str, &str)], state: &str) -> Thread {
 #[gpui_kit::test]
 fn cmd_enter_in_an_empty_box_approves_nothing(cx: &mut TestAppContext) {
     let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.open_comment(cx);
     p.press(cx, SEND);
     assert_eq!(p.approved(cx), 0);
-    assert!(p.notice(cx).contains("要写一句为什么"));
+    assert!(p.notice(cx).contains("评论是空的"), "{}", p.notice(cx));
 }
 
 #[gpui_kit::test]
 fn cmd_enter_while_composing_neither_sends_nor_approves(cx: &mut TestAppContext) {
-    let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
-    let draft = cx.update(|cx| p.view.read(cx).draft.clone());
-    p.window(cx, |w, cx| compose(&draft, "xianbie", w, cx));
-    p.press(cx, SEND);
-    assert!(calls(cx, &p.store, "ask.answer").is_empty());
-    p.window(cx, |w, cx| commit(&draft, "先别做", w, cx));
-    p.press(cx, SEND);
-    let answer = calls(cx, &p.store, "ask.answer");
-    assert_eq!(answer.len(), 1);
-    assert_eq!(answer[0].params["text"], "先别做");
-
     let p = Page::new(cx);
     p.open_comment(cx);
     let input = cx.update(|cx| p.view.read(cx).pop_input.clone());
@@ -199,26 +173,27 @@ fn cmd_enter_while_composing_neither_sends_nor_approves(cx: &mut TestAppContext)
     p.leave_box(cx);
     p.press(cx, SEND);
     assert_eq!(p.approved(cx), 0);
+    p.window(cx, |w, cx| w.focus(&input.focus_handle(cx), cx));
+    p.window(cx, |w, cx| commit(&input, "先别做", w, cx));
+    p.press(cx, SEND);
+    let add = calls(cx, &p.store, "comment.add");
+    assert_eq!(add.len(), 1);
+    assert_eq!(add[0].params["body"], "先别做");
 }
 
 #[gpui_kit::test]
 fn unsent_text_holds_back_every_key_and_says_why(cx: &mut TestAppContext) {
     let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.open_comment(cx);
     p.window(cx, |w, cx| w.input("先别做", cx));
     p.leave_box(cx);
     p.press(cx, SEND);
     assert_eq!(p.approved(cx), 0);
     assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
-    // Opening a comment hides the box; its words still count.
-    p.open_comment(cx);
+    // Dropping the words lets the key approve again.
+    let input = cx.update(|cx| p.view.read(cx).pop_input.clone());
+    p.window(cx, |w, cx| input.update(cx, |s, cx| s.set_value("", w, cx)));
     p.leave_box(cx);
-    p.press(cx, SEND);
-    assert_eq!(p.approved(cx), 0);
-    assert!(p.notice(cx).contains("要求修改"), "{}", p.notice(cx));
-    // Cancel drops the words, and the key approves again.
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
-    p.window(cx, |w, cx| w.click("plan-cancel", cx));
     p.press(cx, SEND);
     assert_eq!(p.approved(cx), 1);
 }
@@ -226,7 +201,7 @@ fn unsent_text_holds_back_every_key_and_says_why(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn enter_on_the_approve_button_waits_for_unsent_text(cx: &mut TestAppContext) {
     let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.open_comment(cx);
     p.window(cx, |w, cx| w.input("先别做", cx));
     let mut reached = false;
     for _ in 0..40 {
@@ -305,33 +280,6 @@ fn a_double_click_approves_once(cx: &mut TestAppContext) {
     assert_eq!(p.approved(cx), 1);
 }
 
-/// The plan was approved elsewhere while the box for 要求修改 was open.
-#[gpui_kit::test]
-fn an_answered_plan_closes_the_empty_box_and_says_why_words_stay(cx: &mut TestAppContext) {
-    let p = Page::new(cx);
-    let answered = |p: &Page, cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            p.view.update(cx, |v, cx| {
-                let mut d = v.data.clone();
-                d.reviews.clear();
-                v.show(d, cx);
-            });
-        });
-        cx.run_until_parked();
-    };
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
-    answered(&p, cx);
-    p.window(cx, |w, _| assert!(w.try_find("plan-draft").is_none()));
-
-    let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
-    p.window(cx, |w, cx| w.input("先补测试", cx));
-    answered(&p, cx);
-    p.window(cx, |w, cx| w.click("plan-submit", cx));
-    assert!(p.notice(cx).starts_with("没发出"), "{}", p.notice(cx));
-    assert!(calls(cx, &p.store, "ask.answer").is_empty());
-}
-
 /// With the daemon gone, the words were lost (12/22): they leave a box once they went through.
 #[gpui_kit::test]
 fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {
@@ -364,17 +312,6 @@ fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {
     assert_eq!(calls(cx, &p.store, "comment.add").len(), 2);
     assert_eq!(boxed(cx), "");
     assert!(cx.update(|cx| p.view.read(cx).pop.is_none()));
-
-    let p = Page::new(cx);
-    answer(&p, cx, false);
-    p.window(cx, |w, cx| w.click("plan-send-back", cx));
-    p.window(cx, |w, cx| w.input("先别做", cx));
-    p.press(cx, SEND);
-    let left = cx.update(|cx| p.view.read(cx).draft.read(cx).value().to_string());
-    assert_eq!(left, "先别做");
-    p.press(cx, SEND);
-    assert_eq!(calls(cx, &p.store, "ask.answer").len(), 2, "sent again");
-    assert_eq!(p.approved(cx), 0);
 }
 
 /// The page built again (a language switch) gives the words back, and they still hold approval.

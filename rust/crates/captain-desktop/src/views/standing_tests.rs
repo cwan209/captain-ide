@@ -157,3 +157,13 @@ fn a_task_names_what_it_waits_for() {
         "Waits until “任务t_4” is merged",
     );
 }
+
+#[test]
+fn a_plan_changed_after_it_was_handed_in_says_so() {
+    let mut d = tree();
+    let status = Status::Planning;
+    let words = |d: &Data| standing(d, get(d, "t_3"), status, None);
+    assert_eq!(words(&d).as_deref(), Some("正在写计划"));
+    d.loose_asks = vec![ask("t_3", "plan_review")];
+    assert_eq!(words(&d).as_deref(), Some("正在改计划"));
+}
