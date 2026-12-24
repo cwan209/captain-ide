@@ -244,7 +244,7 @@ impl Captain {
             self.note(
                 &live.id,
                 &format!(
-                    "Quoll was interrupted to switch views; {} unanswered message{} carried over",
+                    "Quoll was interrupted to change its session; {} unanswered message{} carried over",
                     cut.len(),
                     if cut.len() == 1 { "" } else { "s" }
                 ),

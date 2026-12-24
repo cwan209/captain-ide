@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 use super::Captain;
 use crate::clock::ms_from_iso;
-use crate::domains::captain::chat::Pending;
 use crate::domains::captain::checkpoint::{build_digest, write_checkpoint_files};
 use crate::run_control::short_id;
 
@@ -84,46 +83,6 @@ impl Captain {
         }
         self.lock().rotate_after = Some(live.id);
         Ok(result("pending"))
-    }
-
-    /// End the session that checkpointed and start a fresh one from the checkpoint.
-    pub(super) async fn rotate(&self, expected: Option<String>) {
-        let _g = self.serial.lock().await;
-        let target = {
-            let mut st = self.lock();
-            let t = expected.or_else(|| st.rotate_after.clone());
-            st.rotate_after = None;
-            t
-        };
-        let Some(live) = self.live() else { return };
-        if target.as_deref() != Some(live.id.as_str()) || !self.daemon_driven() {
-            return;
-        }
-        self.lock().afresh = Some((None, None));
-        self.stop_for_switch(Some(&live)).await;
-        // Through deliver, so the first input is a dock row: it is what makes the new session one
-        // that can be resumed later (resumableRun).
-        match self
-            .deliver(Pending {
-                origin: Origin::System,
-                // The desktop chat knows this by its first words (`HOUSEKEEPING` in its `quiet.rs`).
-                text: "Continue from the checkpoint above. Nothing new has arrived yet: unless another message came with this, answer with only \"ok\".".to_owned(),
-            })
-            .await
-        {
-            Ok((_, run_id, _)) => {
-                self.lock().afresh = Some((Some(run_id.clone()), None));
-                let was = short_id(&live.id);
-                self.note(
-                    &run_id,
-                    &format!("Fresh session from the checkpoint (was {was})"),
-                );
-            }
-            Err(e) => {
-                self.lock().afresh = None;
-                tracing::error!(error = %e, "captain rotation failed");
-            }
-        }
     }
 
     /// Remind Captain to checkpoint after a while or when its context fills up, and close

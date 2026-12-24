@@ -40,6 +40,7 @@ mod pr_read;
 mod raw;
 mod recall;
 mod recheck_news;
+mod rotation;
 mod structure;
 mod style_note;
 mod trust_ask;
@@ -713,7 +714,8 @@ impl Captain {
             && self.lock().rotate_after.as_deref() == Some(m.run_id.as_str())
             && let Some(me) = self.me.upgrade()
         {
-            tokio::spawn(async move { me.rotate(None).await });
+            let run = m.run_id.clone();
+            tokio::spawn(async move { me.turn_after_checkpoint(&run).await });
         }
     }
 }

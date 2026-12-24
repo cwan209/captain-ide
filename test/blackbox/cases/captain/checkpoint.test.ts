@@ -28,6 +28,12 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000)
   }
 }
 
+const idle = (w: World) =>
+  until(async () => {
+    const s = await w.capJson<Status>`captain status`;
+    return s.run?.state === 'idle' ? s : false;
+  }, 'idle Quoll');
+
 describe.skipIf(!realDaemonAvailable())('captain checkpoint', { timeout: 90_000 }, () => {
   test('checkpoint → session ends after the turn → fresh session primed from it', async () => {
     const w = await world({ agents: { captain: 'captain-checkpoint' } });
@@ -69,6 +75,43 @@ describe.skipIf(!realDaemonAvailable())('captain checkpoint', { timeout: 90_000 
         expect.stringMatching(/^system\/event: Fresh session from the checkpoint/),
       ]),
     );
+  });
+
+  test('what the person sends while Quoll checkpoints is answered, once, and the fresh session knows', async () => {
+    const w = await world({ agents: { captain: 'captain-slow-checkpoint' } });
+    await w.capJson`captain send ${'need a decision'}`;
+    const asked = await until(async () => {
+      const open = await w.capJson<{ items: Ask[] }>`ask list --state open`;
+      return open.items[0] ?? false;
+    }, 'the question');
+    const last = await w.capJson<{ runId: string }>`captain send ${'please checkpoint'}`;
+    await until(
+      async () => (await w.capJson<Status>`captain status`).lastCheckpointAt !== null,
+      'the checkpoint',
+    );
+    // Its turn goes on: both wait behind it, in a session that is about to end.
+    await w.capJson`ask answer ${asked.id} --text ${'Tailscale'}`;
+    await w.capJson`captain send ${'a second thought'}`;
+    await until(
+      async () => (await rows(w)).includes('user/assistant_text: Thought about it.'),
+      'the answer to the message',
+    );
+    await until(
+      async () => (await rows(w)).some((r) => r.endsWith('assistant_text: Tailscale it is.')),
+      'the answer about the decision',
+    );
+    const brief = await until(
+      async () =>
+        (await rows(w)).find((r) => r.includes('Continue from the checkpoint above')) ?? false,
+      'the fresh session',
+    );
+    expect(brief).toContain('The person: a second thought');
+    expect(brief).toContain('Tailscale');
+    const now = await idle(w);
+    expect(now.run?.id).not.toBe(last.runId);
+    const all = await rows(w);
+    expect(all.filter((r) => r === 'user/user_text: a second thought')).toHaveLength(1);
+    expect(all.filter((r) => r.endsWith(': Thought about it.'))).toHaveLength(1);
   });
 
   // The TS daemon (frozen) never wrote these.
