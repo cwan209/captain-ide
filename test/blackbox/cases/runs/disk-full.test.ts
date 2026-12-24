@@ -1,6 +1,6 @@
 // Exploratory D8 (12/22): the disk with Captain's data was full for seconds, and nothing went on
 // afterwards, with no card. The free space is told to the daemon through a file here. Rust only.
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ask, Run } from '@captain/protocol';
@@ -15,14 +15,14 @@ const cards = async (w: World) =>
   (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.map((a) => a.body);
 const runs = async (w: World) => (await w.capJson<{ items: Run[] }>`run list --limit 200`).items;
 
-async function worldOnDisk(freeMb: number) {
+async function worldOnDisk(freeMb: number, worker = 'gated-commit') {
   const file = join(mkdtempSync(join(tmpdir(), 'disk-')), 'free');
   const free = (mb: number) => {
     writeFileSync(file, String(mb));
   };
   free(freeMb);
   const w = await world({
-    agents: { worker: 'gated-commit', leader: 'idle', verifier: 'verify-pass' },
+    agents: { worker, leader: 'idle', verifier: 'verify-pass' },
     env: {
       CAPTAIN_SCHEDULER: '1',
       CAPTAIN_AUTO_VERIFY: '1',
@@ -103,5 +103,37 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
     await until('done', async () => (await node(w, root.id)).intent === 'done', 60_000);
     expect(await cards(w)).toEqual([expect.stringMatching(/^The disk with Quoll's data ran full/)]);
     expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  // Exploratory round 120 (12/24): the message was sent, but not on disk for the next daemon.
+  test('what a busy agent was told while the disk was full reaches it after the restart', async () => {
+    const { w, free } = await worldOnDisk(9000, 'busy-queues-input');
+    const { task } = await w.capJson<{ task: { id: string } }>`task new ${'Tidy notes'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const got = (id: string) => {
+      const pids = w.agentLog().filter((e) => e.t === 'start' && e['runId'] === id);
+      return w
+        .agentLog()
+        .filter((e) => e.t === 'input' && pids.some((p) => p.pid === e.pid))
+        .filter((e) => String(e['text']).includes('use tabs')).length;
+    };
+    await until('its worker', () => working(w, task.id));
+    // A directory in its place refuses the write, as a full disk would.
+    const file = join(w.home, 'runs', run.id, 'unread.json');
+    mkdirSync(file);
+    free(0);
+    await until('a card', async () => (await cards(w)).length > 0);
+    await w.capJson`run send ${run.id} --text ${'and use tabs'}`;
+    await until('it in the queue', () => Promise.resolve(got(run.id) === 1));
+    // Its hook has come: nothing about the message changes any more.
+    await sleep(1500);
+    rmdirSync(file);
+    free(9000);
+    let next = '';
+    await until('the run that carries on', async () => {
+      next = (await runs(w).catch(() => [])).find((r) => r.resumedFrom === run.id)?.id ?? '';
+      return next !== '';
+    });
+    await until('the message', () => Promise.resolve(got(next) === 1));
   });
 });

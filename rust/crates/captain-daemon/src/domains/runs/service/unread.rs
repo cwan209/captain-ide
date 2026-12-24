@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
 use super::{Queued, Runs, State, lock, uuid_v4};
+use crate::files::{keep, keep_json};
 use crate::runtime::private_dir;
 
 const FILE: &str = "unread.json";
@@ -112,17 +113,13 @@ impl Runs {
         };
         let file = self.unread_file(run_id);
         if kept.sent.is_empty() && kept.queued.is_empty() {
-            let _ = std::fs::remove_file(&file);
+            let _ = keep(&file, None, false);
             return;
         }
-        let tmp = file.with_extension("json.tmp");
-        let written = private_dir(&self.sup.run_dir(run_id))
-            .map_err(|e| e.to_string())
-            .and_then(|()| serde_json::to_vec(&kept).map_err(|e| e.to_string()))
-            .and_then(|b| std::fs::write(&tmp, b).map_err(|e| e.to_string()))
-            .and_then(|()| std::fs::rename(&tmp, &file).map_err(|e| e.to_string()));
-        if let Err(error) = written {
-            tracing::warn!(run_id, error, "unread messages not kept for a restart");
+        // Without the directory `keep` fails too, and makes up for both later.
+        let _ = private_dir(&self.sup.run_dir(run_id));
+        if let Err(e) = keep_json(&file, &kept, false) {
+            tracing::warn!(run_id, error = %e, "unread messages not kept for a restart");
         }
     }
 

@@ -19,7 +19,7 @@ use captain_core::{
 use serde::{Deserialize, Serialize};
 
 use super::{Runs, lock};
-use crate::files::write_private_json;
+use crate::files::{keep, keep_json};
 use crate::run_control::StoppedBy;
 
 /// How the card starts: how the daemon finds it again, and what the desktop app reads.
@@ -133,13 +133,10 @@ impl Runs {
         let limit = lock(&self.limit).limit.clone();
         let path = self.limit_file();
         let done = match limit {
-            Some(l) => write_private_json(&path, &l),
-            None => std::fs::remove_file(&path),
+            Some(l) => keep_json(&path, &l, true),
+            None => keep(&path, None, true),
         };
-        if let Err(e) = done.or_else(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => Ok(()),
-            _ => Err(e),
-        }) {
+        if let Err(e) = done {
             tracing::warn!(error = %e, "could not save the usage limit");
         }
     }

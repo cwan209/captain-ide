@@ -8,6 +8,7 @@ use captain_core::{Ask, AskListParams, AskState, Core, Run};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
+use crate::files::keep_json;
 use crate::runtime::private_dir;
 
 const FILE: &str = "handover.json";
@@ -32,12 +33,9 @@ pub fn read(run_dir: &Path) -> Told {
 
 /// Not kept, it is only said once more after a restart.
 pub fn write(run_dir: &Path, told: Told) {
-    let written = private_dir(run_dir)
-        .map_err(|e| e.to_string())
-        .and_then(|()| serde_json::to_vec(&told).map_err(|e| e.to_string()))
-        .and_then(|b| std::fs::write(run_dir.join(FILE), b).map_err(|e| e.to_string()));
-    if let Err(error) = written {
-        tracing::warn!(dir = %run_dir.display(), error, "what a worker was told is not kept for a restart");
+    let _ = private_dir(run_dir);
+    if let Err(e) = keep_json(&run_dir.join(FILE), &told, false) {
+        tracing::warn!(dir = %run_dir.display(), error = %e, "what a worker was told is not kept for a restart");
     }
 }
 
