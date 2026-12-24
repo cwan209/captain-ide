@@ -1,0 +1,108 @@
+//! Headless tests of the library's 经验 shelf.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use std::sync::{Arc, Mutex};
+
+use captain_desktop::app::routes::Route;
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+use serde_json::{Value, json};
+
+type Book = Arc<Mutex<Vec<Value>>>;
+
+fn lesson(id: &str, title: &str, state: &str) -> Value {
+    json!({"id": id, "repo": "/w/osteria", "kind": "rule", "title": title, "body": "菜单也一样",
+        "evidence": "价格都带 A$", "state": state, "taskId": "t_a", "taskTitle": "加重试",
+        "createdAt": "2026-12-24T00:00:00Z", "updatedAt": "2026-12-24T00:00:00Z"})
+}
+
+/// The page over a daemon that keeps and drops as the real one does.
+fn open(cx: &mut TestAppContext, items: Vec<Value>) -> (support::TestApp, Book) {
+    let app = support::open(cx, support::sample());
+    let book: Book = Arc::new(Mutex::new(items));
+    let there = book.clone();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, p| {
+                let mut all = there.lock().unwrap();
+                match method {
+                    "lesson.keep" => {
+                        let l = all.iter_mut().find(|l| l["id"] == p["id"]).unwrap();
+                        l["state"] = json!("kept");
+                        for k in ["title", "body"] {
+                            if let Some(v) = p.get(k) {
+                                l[k] = v.clone();
+                            }
+                        }
+                    }
+                    "lesson.drop" => all.retain(|l| l["id"] != p["id"]),
+                    _ => {}
+                }
+                Ok(json!({ "items": *all }))
+            });
+        });
+    });
+    app.go(cx, Route::Lessons);
+    cx.run_until_parked();
+    (app, book)
+}
+
+fn click(app: &support::TestApp, id: &'static str, cx: &mut TestAppContext) {
+    app.window(cx, |w, cx| w.click(id, cx));
+    cx.run_until_parked();
+}
+
+fn title(app: &support::TestApp, cx: &mut TestAppContext) -> String {
+    app.window(cx, |w, _| {
+        let head = w.find("article-title");
+        head.label().unwrap_or_default().to_owned()
+    })
+}
+
+#[gpui_kit::test]
+fn one_decision_leads_to_the_next(cx: &mut TestAppContext) {
+    let items = vec![
+        lesson("l_1", "价格带 A$", "proposed"),
+        lesson("l_2", "只用英文提交", "proposed"),
+        lesson("l_3", "旧的", "kept"),
+    ];
+    let (app, book) = open(cx, items);
+    assert_eq!(title(&app, cx), "价格带 A$");
+    click(&app, "lesson-keep", cx);
+    assert_eq!(title(&app, cx), "只用英文提交");
+    // One nobody kept goes at once.
+    click(&app, "lesson-drop", cx);
+    let left: Vec<Value> = book
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].clone())
+        .collect();
+    assert_eq!(left, ["l_1", "l_3"]);
+    // One that was kept asks once more.
+    click(&app, "lesson-drop", cx);
+    assert_eq!(book.lock().unwrap().len(), 2);
+    app.window(cx, |w, _| assert!(w.try_find("lesson-keep").is_none()));
+    click(&app, "lesson-drop", cx);
+    assert_eq!(book.lock().unwrap().len(), 1);
+    app.window(cx, |w, cx| w.click("lesson-task", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
+}
+
+#[gpui_kit::test]
+fn it_is_kept_in_the_persons_words(cx: &mut TestAppContext) {
+    let (app, book) = open(cx, vec![lesson("l_1", "价格带 A$", "proposed")]);
+    click(&app, "lesson-edit", cx);
+    app.window(cx, |w, cx| w.input("只有员工页。", cx));
+    click(&app, "lesson-save", cx);
+    let now = book.lock().unwrap()[0].clone();
+    assert_eq!(now["state"], "kept");
+    assert!(now["body"].as_str().unwrap().contains("只有员工页。"));
+    app.window(cx, |w, _| {
+        let body = w.find("lesson-body").label().map(str::to_owned);
+        assert!(body.is_some_and(|b| b.contains("只有员工页。")));
+    });
+}

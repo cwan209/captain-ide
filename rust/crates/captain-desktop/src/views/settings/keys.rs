@@ -12,6 +12,7 @@ pub fn rows() -> Vec<Row> {
     out.extend(code());
     out.extend(browser());
     out.extend(evals());
+    out.extend(lessons());
     out.extend(notifications());
     out
 }
@@ -236,6 +237,22 @@ fn browser() -> Vec<Row> {
             r#""browser": { "idleMinutes": 10 }"#,
         ),
     ]
+}
+
+fn lessons() -> Vec<Row> {
+    vec![row(
+        t!("经验", "Lessons"),
+        "lessons.enabled",
+        [
+            t!("从做完的任务里记经验", "Learn from finished tasks"),
+            t!(
+                "每个任务最多提三条，你在资料里留下的才给同仓库以后的任务；每次读记录花几美分",
+                "At most three a task; later tasks in the same repo get those you keep in the Library. Each reading costs a few cents"
+            ),
+        ],
+        t!("否", "No"),
+        r#""lessons": { "enabled": true }"#,
+    )]
 }
 
 fn notifications() -> Vec<Row> {

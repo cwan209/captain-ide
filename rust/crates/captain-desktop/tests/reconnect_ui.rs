@@ -138,6 +138,7 @@ fn every_page_opened_offline_reads_again(cx: &mut TestAppContext) {
         (tab(TaskTab::Code), &["code.diff"]),
         (wiki, &["wiki.list", "wiki.show"]),
         (Route::Artifacts, &["artifact.list"]),
+        (Route::Lessons, &["lesson.list"]),
         (Route::Connectors, &["connector.list"]),
         (Route::Archive, &["task.tree"]),
     ] {

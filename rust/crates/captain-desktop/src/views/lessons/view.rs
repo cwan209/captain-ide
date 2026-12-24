@@ -1,0 +1,425 @@
+//! The library's 经验 shelf (route `Lessons`): what finished tasks taught, those waiting for the
+//! person first, and the open one on the right with what it was made from.
+
+use captain_client::CallOptions;
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, Entity, ScrollHandle, SharedString, Subscription,
+    TestSupportExt as _, Window, div, px,
+};
+use serde_json::json;
+
+use super::model::{Lesson, parse_list};
+use crate::app::nav;
+use crate::app::routes::Route;
+use crate::t;
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::views::library::view::{self as library, Line};
+use crate::views::library::{self as shelves, Shelf};
+use crate::views::{Call, failed};
+
+pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| LessonsView::new(window, cx)).into()
+}
+
+/// The open lesson being reworded.
+struct Editing {
+    title: Entity<InputState>,
+    body: Entity<TextareaState>,
+}
+
+#[allow(missing_debug_implementations)] // holds entities
+pub struct LessonsView {
+    search: Entity<InputState>,
+    scroll: ScrollHandle,
+    items: Vec<Lesson>,
+    listed: bool,
+    /// The one on the right, by id.
+    open: Option<String>,
+    editing: Option<Editing>,
+    /// 丢掉 was pressed on a kept one, which cannot be brought back: it asks once more.
+    dropping: bool,
+    busy: bool,
+    error: Option<SharedString>,
+    seen: u64,
+    _subs: Vec<Subscription>,
+}
+
+impl LessonsView {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("搜经验、仓库和任务", "Search lessons"))
+        });
+        let store = nav::store(cx);
+        let subs = vec![
+            cx.observe(&store, |this, store, cx| {
+                // Lessons have no topic of their own; the daemon notes on the task that it read it.
+                let n = store.read(cx).data().news("task.logged");
+                if n != this.seen {
+                    this.seen = n;
+                    Self::load(cx);
+                }
+            }),
+            cx.observe(&search, |_, _, cx| cx.notify()),
+            // Decided in a terminal meanwhile: read again on the way in.
+            cx.subscribe(&nav::navigator(cx), |_, nav, _: &nav::Moved, cx| {
+                if *nav.read(cx).current() == Route::Lessons {
+                    Self::load(cx);
+                }
+            }),
+        ];
+        Self::load(cx);
+        Self {
+            search,
+            scroll: ScrollHandle::new(),
+            items: Vec::new(),
+            listed: false,
+            open: None,
+            editing: None,
+            dropping: false,
+            busy: false,
+            error: None,
+            seen: store.read(cx).data().news("task.logged"),
+            _subs: subs,
+        }
+    }
+
+    fn load(cx: &mut Context<Self>) {
+        let store = nav::store(cx);
+        let task = store
+            .read(cx)
+            .call("lesson.list", &json!({}), &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let reply = task.await.and_then(parse_list);
+            let _ = this.update(cx, |this, cx| match reply {
+                // Read after every line a task logs: mostly nothing is new.
+                Ok(items) if this.listed && items == this.items && this.error.is_none() => {}
+                Ok(items) => {
+                    this.items = items;
+                    this.listed = true;
+                    this.error = None;
+                    if this.shown().is_none() {
+                        this.select(this.items.first().map(|l| l.id.clone()), cx);
+                    }
+                    cx.notify();
+                }
+                Err(e) => {
+                    this.error = Some(crate::views::problem::reason(&e).into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn shown(&self) -> Option<&Lesson> {
+        let open = self.open.as_deref()?;
+        self.items.iter().find(|l| l.id == open)
+    }
+
+    fn select(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.open != id {
+            self.open = id;
+            self.editing = None;
+            self.dropping = false;
+            self.error = None;
+        }
+        cx.notify();
+    }
+
+    fn edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.shown().cloned() else {
+            return;
+        };
+        let title = cx.new(|cx| InputState::new(window, cx).default_value(l.title));
+        let body = cx.new(|cx| TextareaState::new(window, cx).default_value(l.body));
+        body.update(cx, |s, cx| s.focus(window, cx));
+        self.editing = Some(Editing { title, body });
+        self.dropping = false;
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let (Some(l), Some(e)) = (self.shown(), &self.editing) else {
+            return;
+        };
+        let call = l.reword(&e.title.read(cx).value(), &e.body.read(cx).value());
+        if let Some(call) = call {
+            self.decide(&call, t!("保存", "Saving"), cx);
+        } else {
+            self.error = Some(t!("标题和内容都要写", "Write both a title and the text").into());
+            cx.notify();
+        }
+    }
+
+    fn press_drop(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.shown() else {
+            return;
+        };
+        if l.waits() || self.dropping {
+            let call = l.drop_it();
+            self.decide(&call, t!("丢掉", "Dropping"), cx);
+        } else {
+            self.dropping = true;
+            cx.notify();
+        }
+    }
+
+    /// Makes the call for the open lesson, then opens the next one that waits.
+    fn decide(&mut self, call: &Call, label: &'static str, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let waited = self.shown().is_some_and(Lesson::waits);
+        let id = self.open.clone();
+        let store = nav::store(cx);
+        let task = store
+            .read(cx)
+            .call(call.method, &call.params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let reply = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match reply {
+                    Ok(_) => {
+                        this.editing = None;
+                        this.dropping = false;
+                        // The person may have opened another one meanwhile.
+                        if waited && this.open == id {
+                            let next = this
+                                .items
+                                .iter()
+                                .find(|l| l.waits() && Some(&l.id) != id.as_ref());
+                            if let Some(next) = next.map(|l| l.id.clone()) {
+                                this.select(Some(next), cx);
+                            }
+                        }
+                        Self::load(cx);
+                    }
+                    Err(e) => this.error = Some(failed(label, &e).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn list(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let words = self.search.read(cx).value();
+        let rows: Vec<_> = self
+            .items
+            .iter()
+            .filter(|l| l.matches(&words))
+            .enumerate()
+            .map(|(i, l)| {
+                let line = Line {
+                    kind: l.kind_label().into(),
+                    when: shelves::when(&l.updated_at),
+                    title: l.title.clone().into(),
+                    sub: Some(l.sub()),
+                    old: false,
+                    open: self.open.as_ref() == Some(&l.id),
+                };
+                let id = l.id.clone();
+                library::row(("lesson-row", i), &line, cx)
+                    .test_support()
+                    .aria_label(line.title.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| this.select(Some(id.clone()), cx)))
+                    .into_any_element()
+            })
+            .collect();
+        if !rows.is_empty() || !self.listed {
+            return rows;
+        }
+        let none = if self.items.is_empty() {
+            t!("还没有经验", "No lessons yet")
+        } else {
+            t!("没找到", "Not found")
+        };
+        vec![library::note(none, cx)]
+    }
+
+    fn article(&self, cx: &Context<Self>) -> AnyElement {
+        let error = self.error.clone().map(|e| {
+            div()
+                .id("lesson-error")
+                .test_support()
+                .aria_label(e.clone())
+                .text_color(Tone::NeedsYou.hsla(cx))
+                .child(e)
+                .into_any_element()
+        });
+        let Some(l) = self.shown() else {
+            let how = t!(
+                "每个做完的任务可以记下最多三条经验，由你决定留下哪些；留下的会给同一个仓库以后的任务看。默认不开，设置页写着怎么打开。",
+                "A finished task can leave up to three lessons. You decide which to keep; later tasks in the same repository get those. It is off by default; Settings says how to turn it on."
+            );
+            let how = self.listed.then(|| library::note(how, cx));
+            return error.or(how).unwrap_or_else(|| library::note("", cx));
+        };
+        let meta = [
+            l.kind_label().to_owned(),
+            l.repo_name().to_owned(),
+            shelves::when(&l.updated_at),
+        ]
+        .join(" · ");
+        let store = nav::store(cx);
+        let known = store.read(cx).data().node(&l.task_id).is_some();
+        let role = t!("来自这个任务", "From this task");
+        let from = if known {
+            library::task_link(
+                "lesson-task".into(),
+                &l.task_id,
+                l.task_title.clone(),
+                role,
+                cx,
+            )
+        } else {
+            library::link(
+                "lesson-task".into(),
+                l.task_title.clone(),
+                role,
+                None,
+                None,
+                cx,
+            )
+        };
+        let content = if let Some(e) = &self.editing {
+            vec![Self::editor(e), self.save_buttons(cx)]
+        } else {
+            let quote = (!l.evidence.is_empty()).then(|| evidence(&l.evidence, cx));
+            let body = div().id("lesson-body").test_support();
+            let body = body.aria_label(l.body.clone()).child(l.body.clone());
+            [
+                Some(library::head(&l.title, meta, None, cx)),
+                Some(body.into_any_element()),
+                quote,
+                Some(self.buttons(l, cx)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        };
+        let related = library::related(vec![from], cx);
+        library::article(&l.id, content.into_iter().chain(error).chain(related))
+    }
+
+    fn editor(e: &Editing) -> AnyElement {
+        v_flex()
+            .gap_3()
+            .child(Input::new(&e.title).id("lesson-title"))
+            .child(
+                div()
+                    .id("lesson-text")
+                    .test_support()
+                    .aria_label(t!("经验的内容", "The lesson's text"))
+                    .child(Textarea::new(&e.body).h(px(140.))),
+            )
+            .into_any_element()
+    }
+
+    fn save_buttons(&self, cx: &Context<Self>) -> AnyElement {
+        let waits = self.shown().is_some_and(Lesson::waits);
+        let save = if waits {
+            t!("就这样留下", "Keep this")
+        } else {
+            t!("保存", "Save")
+        };
+        h_flex()
+            .gap_2()
+            .child(
+                parts::primary("lesson-save", save)
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            )
+            .child(
+                parts::secondary("lesson-cancel", t!("取消", "Cancel"), cx).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.editing = None;
+                        this.error = None;
+                        cx.notify();
+                    },
+                )),
+            )
+            .into_any_element()
+    }
+
+    fn buttons(&self, l: &Lesson, cx: &Context<Self>) -> AnyElement {
+        let drop_label = if self.dropping {
+            t!("真的丢掉，不能恢复", "Drop it for good")
+        } else {
+            t!("丢掉", "Drop")
+        };
+        let (edit_label, says) = if l.waits() {
+            (
+                t!("改一下再留下", "Reword and keep"),
+                t!(
+                    "留下后，这个仓库以后的任务会看到它。",
+                    "Once kept, later tasks in this repository get it."
+                ),
+            )
+        } else {
+            (
+                t!("修改", "Edit"),
+                t!(
+                    "已留下：这个仓库以后的任务会看到它。",
+                    "Kept: later tasks in this repository get it."
+                ),
+            )
+        };
+        let keep = l.keep();
+        v_flex()
+            .gap_3()
+            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(says))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .when(l.waits(), |d| {
+                        d.child(parts::primary("lesson-keep", t!("留下", "Keep")).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.decide(&keep, t!("留下", "Keeping"), cx);
+                            }),
+                        ))
+                    })
+                    .child(
+                        parts::secondary("lesson-edit", edit_label, cx)
+                            .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
+                    )
+                    .child(
+                        parts::lesser("lesson-drop", drop_label, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.press_drop(cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// The words of the record it was made from: how the person judges it.
+fn evidence(quote: &str, cx: &App) -> AnyElement {
+    v_flex()
+        .gap_1()
+        .pl_3()
+        .border_l_2()
+        .border_color(Tone::Border.hsla(cx))
+        .text_sm()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(t!(
+            "依据（任务记录里的原话）",
+            "Taken from the task's record"
+        ))
+        .child(quote.to_owned())
+        .into_any_element()
+}
+
+impl Render for LessonsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (list, article) = (self.list(cx), self.article(cx));
+        let (search, scroll) = (&self.search, &self.scroll);
+        library::shelf(Shelf::Lessons, search, scroll, list, article, window, cx).id("lessons")
+    }
+}

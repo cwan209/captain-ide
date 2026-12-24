@@ -1,7 +1,7 @@
-//! 资料 (Library): one sidebar entry for what work leaves behind, with two shelves. 知识 are the
+//! 资料 (Library): one sidebar entry for what work leaves behind, with three shelves. 知识 are the
 //! wiki pages (what agents and people know, read again later); 成品 are what tasks made (PRs,
-//! plans and reports, evidence). Luke 12/21: Wiki and 产出 side by side read as the same thing
-//! twice. The data stays two (`wiki.*`, `artifact.*`); only the way in is one.
+//! plans and reports, evidence); 经验 are what finished tasks taught. Luke 12/21: Wiki and 产出 side by side read as the same thing
+//! twice. The data stays apart (`wiki.*`, `artifact.*`, `lesson.*`); only the way in is one.
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod article;
@@ -17,10 +17,11 @@ use crate::views::captain::chat::stamp;
 pub enum Shelf {
     Knowledge,
     Outputs,
+    Lessons,
 }
 
 impl Shelf {
-    pub const ALL: [Self; 2] = [Self::Knowledge, Self::Outputs];
+    pub const ALL: [Self; 3] = [Self::Knowledge, Self::Outputs, Self::Lessons];
 
     /// The shelf a route is on, or `None` outside the library.
     #[must_use]
@@ -28,6 +29,7 @@ impl Shelf {
         match route {
             Route::Wiki { .. } => Some(Self::Knowledge),
             Route::Artifacts => Some(Self::Outputs),
+            Route::Lessons => Some(Self::Lessons),
             _ => None,
         }
     }
@@ -37,6 +39,7 @@ impl Shelf {
         match self {
             Self::Knowledge => t!("知识", "Knowledge"),
             Self::Outputs => t!("成品", "Outputs"),
+            Self::Lessons => t!("经验", "Lessons"),
         }
     }
 
@@ -45,6 +48,7 @@ impl Shelf {
         match self {
             Self::Knowledge => Route::Wiki { slug: None },
             Self::Outputs => Route::Artifacts,
+            Self::Lessons => Route::Lessons,
         }
     }
 
@@ -54,6 +58,7 @@ impl Shelf {
         match self {
             Self::Knowledge => "library-knowledge",
             Self::Outputs => "library-outputs",
+            Self::Lessons => "library-lessons",
         }
     }
 }
