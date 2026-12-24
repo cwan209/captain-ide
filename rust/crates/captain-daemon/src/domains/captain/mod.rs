@@ -16,7 +16,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::json;
 
-pub use service::{Captain, CaptainOptions, Mode, captain_policy, drafts_dir};
+pub use service::{Captain, CaptainOptions, Mode, PrOrder, captain_policy, drafts_dir};
 
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::runs::RunsDomain;
@@ -122,6 +122,10 @@ impl Domain for CaptainDomain {
             };
             c.say(&run.id, &p.text)
         })?;
+        handler!(reg, self, "captain.pr", |c, p: PrOrder, call| {
+            c.pr(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
+                .await
+        });
         let c = Arc::clone(&self.captain);
         reg.sync(
             "captain.history",

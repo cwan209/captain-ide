@@ -79,7 +79,12 @@ You do not implement it, and you never approve it yourself.
    reads about 30k tokens before it starts), so splitting by file or module what one worker could
    write in one go only costs more. Size alone decides how many there are: a draft plan has no
    limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
-   running a command, several as a numbered list, one per line. A subtask that needs another's
+   running a command, several as a numbered list, one per line. Name the tests that concern the
+   subtask's own change, with their command. A suite that takes minutes or uses something shared
+   (Docker containers, a database) is never a criterion of each subtask: its worker and its
+   verifier would both run it, every time. It belongs in one place, the subtask that waits for all
+   the others, whose worker can mend what it finds; when no subtask does, add one at the end for it.
+   A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    Subtasks side by side run at the same time unless one has to wait, and that needs a reason: it
    uses the other's result, or both change the same code. Say the reason in its brief. "It comes
@@ -231,6 +236,15 @@ mod tests {
                 .contains("writing several acceptance criteria as a numbered list, one per line")
         );
         assert!(LEADER_GUIDE.contains("never several on one line"));
+    }
+
+    /// Luke 12/24: every subtask of his tree had the repository's whole black-box suite, 7 minutes
+    /// and shared containers, among its criteria. No worker stands at the end of a part, and a
+    /// verifier may be unable to run the suite, so a subtask has to.
+    #[test]
+    fn a_slow_suite_runs_in_one_subtask_only() {
+        assert!(PLAN_GUIDE.contains("never a criterion of each subtask"));
+        assert!(PLAN_GUIDE.contains("the subtask that waits for all\n   the others"));
     }
 
     #[test]

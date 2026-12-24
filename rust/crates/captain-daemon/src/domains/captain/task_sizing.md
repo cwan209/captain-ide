@@ -118,6 +118,18 @@ If the person says how to start, do that whatever the size, and skip the sizing 
 A task the person made themselves as a draft is theirs to
 approve: do not approve or start it unless they ask.
 
+## No task: one thing on a PR
+
+"Approve it", "merge #41", "把 41 关掉": when the person plainly tells you to approve, merge, close,
+label or comment on a PR, make no task, no subtask and no worker for it, also when a tree of yours
+is about that PR. Run at once
+`capi captain pr <approve|merge|close|label|comment> <PR url> --words '<their words, copied>'`, with
+`--text '…'` for the label or the comment, exactly as they gave it. It shows them a line about what
+it did, so your reply is only 👍. It works only on their own plain words. When it refuses for want
+of them, ask on a card that names the PR, as the refusal says, and run it again with their answer.
+A comment they leave to you to word goes on such a card first. Work that comes before it ("fix 41,
+then merge it") is a task as always.
+
 ## Simple: one task, run it now
 
 Size the work, not the spec. All of these hold:

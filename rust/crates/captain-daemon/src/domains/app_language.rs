@@ -26,22 +26,38 @@ pub fn app_language(home: &Path) -> Option<ReplyLanguage> {
     }
 }
 
+/// The language to answer `text` in: the app's, else the text's own.
+#[must_use]
+pub fn answer_in(text: &str, reply: Option<ReplyLanguage>) -> ReplyLanguage {
+    let chinese = || text.chars().filter(|c| is_han(*c)).take(2).count() == 2;
+    reply.unwrap_or_else(|| {
+        if chinese() {
+            ReplyLanguage::Zh
+        } else {
+            ReplyLanguage::En
+        }
+    })
+}
+
 /// Haiku Captain wrote 5 of 7 notes between commands in English to a person writing Chinese, with
-/// the rule in its system prompt (Mac mini 12/17, #201). The person's own message carries it again:
-/// where they chose no language, a Chinese message; else one that could draw the reply away from it.
+/// the rule in its system prompt (Mac mini 12/17, #201). The person's own message carries it again.
+/// With a language chosen in the app every message does: Haiku also went by a CLAUDE.md that asks
+/// for Chinese (12/24). A command of Claude Code's own would take it as an argument.
 #[must_use]
 pub fn language_nudge(text: &str, reply: Option<ReplyLanguage>) -> Option<&'static str> {
-    let chinese = text.chars().filter(|c| is_han(*c)).take(2).count() == 2;
-    match reply {
-        None => chinese.then_some(
+    if reply.is_some() && text.trim_start().starts_with('/') {
+        return None;
+    }
+    match (reply, answer_in(text, reply)) {
+        (None, ReplyLanguage::En) => None,
+        (None, ReplyLanguage::Zh) => Some(
             "(Quoll: write every line of this turn in Chinese, the short notes between commands too. 这一轮所有文字都用中文。)",
         ),
-        Some(ReplyLanguage::En) => chinese.then_some(
-            "(Quoll: the person reads you in English: write every line of this turn in English, the short notes between commands too, unless they asked you to write to them in another language.)",
+        (Some(_), ReplyLanguage::En) => Some(
+            "(Quoll: the person reads you in English: write every line of this turn in English, the short notes between commands too, unless they asked you in this chat to write to them in another language.)",
         ),
-        // Not under a command of Claude Code's own, which would take it as an argument.
-        Some(ReplyLanguage::Zh) => (chinese || !text.trim_start().starts_with('/')).then_some(
-            "(Quoll: the person reads you in Chinese: write every line of this turn in Chinese, the short notes between commands too, unless they asked you to write to them in another language. 用中文写。)",
+        (Some(_), ReplyLanguage::Zh) => Some(
+            "(Quoll: the person reads you in Chinese: write every line of this turn in Chinese, the short notes between commands too, unless they asked you in this chat to write to them in another language. 用中文写。)",
         ),
     }
 }
@@ -89,9 +105,10 @@ mod tests {
         assert!(language_nudge("hello", None).is_none());
         assert!(language_nudge("a 中 b", None).is_none());
         assert!(language_nudge("你好", None).unwrap().contains("in Chinese"));
-        assert!(language_nudge("hello", en).is_none());
-        assert!(language_nudge("你好", en).unwrap().contains("in English"));
-        assert!(language_nudge("hello", zh).unwrap().contains("in Chinese"));
+        for text in ["hello", "你好"] {
+            assert!(language_nudge(text, en).unwrap().contains("in English"));
+            assert!(language_nudge(text, zh).unwrap().contains("in Chinese"));
+        }
         assert!(language_nudge("/compact", zh).is_none());
     }
 }

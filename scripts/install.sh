@@ -190,6 +190,8 @@ captain_install() {
     apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
     app="$apps/Quoll.app"
     mkdir -p "$apps"
+    # Left empty by an install that was stopped while it filled the folder (below).
+    rmdir "$app" 2>/dev/null || true
     # Replace only our own app (same bundle id): a Quoll.app from somewhere else stays, and so does
     # the real one when this is a test build (build-rust.ts --test-app).
     bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true; }
@@ -200,8 +202,8 @@ captain_install() {
     fi
     codesign --verify --strict "$1" 2>/dev/null || die "the signature of Quoll.app does not check out"
     # Until 12/24 the app was Captain.app. Its place becomes a link to the new one, so no second app is
-    # left, and a Dock icon, an alias and the old app's own "click to reopen" still find one. Hidden:
-    # in Finder it would look like another app.
+    # left, and the old app's own "click to reopen" still finds one. Hidden: in Finder it would look like
+    # another app.
     old="$apps/Captain.app"
     if [ -d "$old" ] && [ ! -L "$old" ] && [ "$(bundle_id "$old")" = "$(bundle_id "$1")" ]; then
       if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; fi
@@ -212,11 +214,15 @@ captain_install() {
     rm -rf "$apps/.Quoll.app.new" "$apps/.Quoll.app.old"
     mv "$1" "$apps/.Quoll.app.new"
     xattr -dr com.apple.quarantine "$apps/.Quoll.app.new" 2>/dev/null || true
-    # Two renames: the app is missing only between them, never half-written. A running app keeps
+    # A Dock icon or an alias of Captain.app remembers the folder itself and does not take the link for
+    # it (Mac mini, 12/24). So our folder stays, at every update, and only what is in it is replaced: two
+    # renames, never a half-written file. If that fails, the whole app is replaced. A running app keeps
     # its old files until it quits.
-    if [ -e "$app" ]; then mv "$app" "$apps/.Quoll.app.old"; fi
-    mv "$apps/.Quoll.app.new" "$app"
-    rm -rf "$apps/.Quoll.app.old"
+    if [ ! -d "$app/Contents" ] || ! { mv "$app/Contents" "$apps/.Quoll.app.old" && mv "$apps/.Quoll.app.new/Contents" "$app/Contents"; }; then
+      if [ -e "$app" ]; then rm -rf "$apps/.Quoll.app.old"; mv "$app" "$apps/.Quoll.app.old"; fi
+      mv "$apps/.Quoll.app.new" "$app"
+    fi
+    rm -rf "$apps/.Quoll.app.old" "$apps/.Quoll.app.new"
     # So Spotlight and `open -a Quoll` find it before Finder has looked at the folder.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
       -f "$app" >/dev/null 2>&1 || true
