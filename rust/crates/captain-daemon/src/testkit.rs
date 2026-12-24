@@ -185,6 +185,8 @@ pub struct FakeRuns {
     pub calls: std::sync::Mutex<Vec<RunCall>>,
     /// Each run has ended by itself before its start is answered.
     pub die_at_once: std::sync::atomic::AtomicBool,
+    /// The run the person stopped themselves.
+    pub stopped_by_person: std::sync::Mutex<Option<String>>,
 }
 
 impl FakeRuns {
@@ -193,6 +195,7 @@ impl FakeRuns {
             store: Arc::clone(store),
             calls: std::sync::Mutex::default(),
             die_at_once: false.into(),
+            stopped_by_person: std::sync::Mutex::default(),
         })
     }
     pub fn calls(&self) -> Vec<RunCall> {
@@ -214,6 +217,9 @@ impl crate::run_control::RunControl for FakeRuns {
         self.start_run(req, "system")
     }
 
+    fn stopped_by_person(&self, run_id: &str) -> bool {
+        self.stopped_by_person.lock().unwrap().as_deref() == Some(run_id)
+    }
     fn start_run<'a>(
         &'a self,
         req: crate::run_control::StartRunRequest,

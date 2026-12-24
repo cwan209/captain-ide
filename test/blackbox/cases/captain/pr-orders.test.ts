@@ -248,6 +248,35 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(await order(w, `merge ${PR} --words merge`)).toContain('did not open');
     expect(writes(w).at(-1)?.[2]).toBe('https://github.com/acme/app/pull/53');
   });
+
+  test('a stacked PR is merged once it goes against main', async () => {
+    const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new Greeting --phase approved --brief hi --acceptance ok`;
+    await w.capJson`run start ${task.id}`;
+    const now = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    await until('the task to pass', async () => (await now()).intent === 'done');
+    const [url, lower] = ['https://github.com/acme/app/pull/1', 'quoll/lower-0123abcd'];
+    const upper = { repo: 'acme/app', number: 1, headRef: branchOf(task), title: 'Greeting' };
+    const below = { repo: 'acme/app', number: 2, headRef: lower, title: 'Lower' };
+    w.github?.set([{ ...upper, baseRef: lower }, below]);
+    await say(w, `merge ${url}`);
+    expect(await order(w, `merge ${url} --words merge`)).toContain('merge that one first');
+
+    const done = { ...below, state: 'MERGED' } as const;
+    w.github?.set([{ ...upper, baseRef: lower }, done]);
+    const merged = order(w, `merge ${url} --words merge`);
+    await until(
+      'the look at the lower PR',
+      () =>
+        (w.github?.calls() ?? []).filter((a) => a[1] === 'list' && a.includes(lower)).length > 1,
+    );
+    expect(writes(w).some((a) => a[1] === 'merge')).toBe(false);
+    w.github?.set([{ ...upper, baseRef: 'main' }, done]);
+    expect(await merged).toContain('Merged');
+  });
+
   test('an order holds when Quoll brought main in after it, not when work was added', async () => {
     const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
     await w.capJson`source add gh-mine --kind github-pr`;

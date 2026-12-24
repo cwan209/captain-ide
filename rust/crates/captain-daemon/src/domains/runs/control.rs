@@ -72,6 +72,10 @@ impl RunControl for RunsDomain {
         self.runs.is_stopping(run_id)
     }
 
+    fn stopped_by_person(&self, run_id: &str) -> bool {
+        self.runs.stopped_by_person(run_id)
+    }
+
     fn keep_for_go_on(&self, run_id: &str, text: &str) -> bool {
         self.runs.keep_for_go_on(run_id, text, Origin::User)
     }

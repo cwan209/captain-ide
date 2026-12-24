@@ -445,7 +445,7 @@ fn which(
     let none = BTreeSet::new();
     // What is open there says which PR is meant only when they named the repository.
     let open = if repo_named { &said.open } else { &none };
-    if how_many.is_some_and(|how| is_held(how, &said.mine, url)) {
+    if how_many.is_some_and(|how| is_held(how, said, url)) {
         return Some("the person held this PR up before".to_owned());
     }
     if let Some(HowMany::Rest(count)) = how_many {
