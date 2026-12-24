@@ -22,7 +22,7 @@ pub enum Stage {
     /// Handed over a moment ago: the writer has not begun.
     Handing,
     Working,
-    /// Its turn is over, or it ended, with some of it left undone.
+    /// Its turn is over with some of it left undone, or it ended before it handed the plan in.
     Stopped,
 }
 
@@ -47,6 +47,8 @@ pub struct Writer {
     pub captain: bool,
     /// When it last gave a sign of itself.
     pub signal_at: Option<i64>,
+    /// When it ended, with nobody in its place.
+    pub ended_at: Option<i64>,
 }
 
 impl Writer {
@@ -64,6 +66,9 @@ impl Writer {
             captain: leader.is_none(),
             signal_at: live
                 .and_then(|r| r.last_signal_at.as_deref())
+                .and_then(unix_seconds),
+            ended_at: run
+                .and_then(|r| r.ended_at.as_deref())
                 .and_then(unix_seconds),
         }
     }
@@ -123,6 +128,10 @@ pub fn round(d: &PlanData, writer: Writer, now: i64) -> Option<Round> {
         }
     } else if writer.at_work && answered > 0 && finishing {
         Stage::Working
+    } else if d.review().is_none() && writer.ended_at.is_some_and(|at| now - at >= REST) {
+        // Stopped by the person while it wrote the plan: nothing in the app set it going again
+        // (exploratory HS157, 12/24).
+        Stage::Stopped
     } else {
         return None;
     };
@@ -182,6 +191,9 @@ impl Round {
             (Stage::Handing, true, _) => {
                 t!("正在把你的要求交过去", "Handing over what you asked for").to_owned()
             }
+            (Stage::Handing, false, _) if left == 0 => {
+                t!("正在让负责人接着写计划", "Telling the leader to go on").to_owned()
+            }
             (Stage::Handing, false, _) => tf!(
                 "正在把你的 {n} 条评论交给{to}",
                 "Handing over your comments ({n})"
@@ -189,6 +201,10 @@ impl Round {
             (Stage::Stopped, true, _) => tf!(
                 "{who}停下来了，改好的计划还没交上来",
                 "{who} stopped and has not handed in the changed plan"
+            ),
+            (Stage::Stopped, false, _) if left == 0 => tf!(
+                "{who}停下来了，计划还没交上来",
+                "{who} stopped and has not handed in the plan"
             ),
             (Stage::Stopped, false, _) => tf!(
                 "{who}停下来了，你还有 {left} 条评论没回答",
@@ -202,7 +218,7 @@ impl Round {
             ),
             Stage::Handing => return vec![head],
             // It may have stopped half-way through a change.
-            Stage::Stopped if !self.sent_back => t!(
+            Stage::Stopped if !self.sent_back && left > 0 => t!(
                 "点「让它继续」接着改；现在批准，就按计划现在写的开始",
                 "“Let it go on” has it carry on; approve now and it starts as the plan is written"
             )
@@ -257,6 +273,15 @@ pub fn go_on(d: &PlanData, leader: Option<&str>) -> Action {
             "When the plan is ready, run `capi plan submit {} --note \"<what you changed>\"`. Do not approve it yourself.",
             d.root_id
         ));
+    } else if d.review().is_none() {
+        // In the person's words: the task's page lists it among what they asked for.
+        text.push(
+            t!(
+                "接着写这份计划，写好了交上来等我批准。",
+                "Go on with this plan, and hand it in for my approval when it is ready."
+            )
+            .to_owned(),
+        );
     }
     let text = text.join("\n\n");
     match leader {

@@ -62,11 +62,13 @@ const WORKS: Writer = Writer {
     at_work: true,
     captain: false,
     signal_at: Some(NOW),
+    ended_at: None,
 };
 const RESTS: Writer = Writer {
     at_work: false,
     captain: false,
     signal_at: Some(NOW - 60),
+    ended_at: None,
 };
 
 fn head(d: &PlanData, w: Writer) -> Option<String> {
@@ -199,4 +201,31 @@ fn going_on_names_what_was_left() {
         text.contains("先做后端") && text.contains("capi plan submit t "),
         "{text}"
     );
+}
+
+#[test]
+fn a_leader_that_ended_before_it_handed_the_plan_in_can_go_on() {
+    let ended = |ago| Writer {
+        ended_at: Some(NOW - ago),
+        ..RESTS
+    };
+    let mut d = plan(vec![]);
+    assert_eq!(round(&d, ended(60), NOW), None, "its plan waits");
+    d.reviews.clear();
+    assert_eq!(round(&d, RESTS, NOW), None);
+    assert_eq!(round(&d, ended(2), NOW), None, "the next one may start");
+    let r = round(&d, ended(60), NOW).unwrap();
+    let want = [
+        "负责人停下来了，计划还没交上来",
+        "点「让它继续」，它会接着原来的对话做",
+    ];
+    assert_eq!(r.lines(&RESTS, NOW), want);
+    let handing = Round {
+        stage: Stage::Handing,
+        ..r
+    };
+    assert_eq!(handing.lines(&RESTS, NOW), ["正在让负责人接着写计划"]);
+    let a = go_on(&d, Some("r_1"));
+    let text = a.call.params["text"].as_str();
+    assert_eq!(text, Some("接着写这份计划，写好了交上来等我批准。"));
 }
