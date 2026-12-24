@@ -28,11 +28,11 @@ describe.skipIf(!realDaemonAvailable())(
       const show = async () =>
         w.capJson<{
           state: string;
-          variants: { outcome: string; verify: { verdict: string; summary: string } }[];
+          variants: { outcome: string; verify: { verdict: string | null; summary: string } }[];
         }>`trial show ${trial?.id ?? ''}`;
       await until('the trial', async () => (await show()).state === 'done', 30_000);
       const [variant] = (await show()).variants;
-      expect(variant?.verify.verdict).toBe('fail');
+      expect(variant?.verify.verdict).toBeNull();
       expect(variant?.verify.summary).toMatch(/^Nothing was checked: git could not read /);
     });
   },

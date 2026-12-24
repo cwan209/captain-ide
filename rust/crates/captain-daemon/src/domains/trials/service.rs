@@ -107,16 +107,20 @@ pub(super) fn place_of(full: &TrialFull) -> TrialPlace {
 }
 
 /// A finished variant counts as passing when the verifier said pass; anything that did not
-/// finish counts as a failure of that model at that effort.
-fn sample_of(r: &captain_core::domains::trials::TrialResultRow) -> Sample {
-    Sample {
+/// finish counts as a failure of that model at that effort. One that finished and was judged by
+/// nobody says nothing about its model.
+fn sample_of(r: &captain_core::domains::trials::TrialResultRow) -> Option<Sample> {
+    if r.outcome == TrialOutcome::Finished && r.verdict.is_none() {
+        return None;
+    }
+    Some(Sample {
         model: r.model.clone(),
         effort: r.effort.clone(),
         size: r.size.map(|s| s.as_str().to_owned()),
         passed: r.outcome == TrialOutcome::Finished && r.verdict == Some(VerdictResult::Pass),
         cost_usd: r.cost_usd,
         duration_sec: r.duration_sec,
-    }
+    })
 }
 
 pub struct TrialPicks {
@@ -335,7 +339,7 @@ impl TrialPicks {
             })
         })?;
         Ok(stats::aggregate(
-            &rows.iter().map(sample_of).collect::<Vec<_>>(),
+            &rows.iter().filter_map(sample_of).collect::<Vec<_>>(),
         ))
     }
 
