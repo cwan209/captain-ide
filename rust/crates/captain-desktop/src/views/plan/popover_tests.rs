@@ -450,6 +450,9 @@ fn words_of_what_an_agent_is_told_can_be_commented(cx: &mut TestAppContext) {
         col: 0,
     });
     doc.markdown = format!("{}\n\n{TOLD}\n", doc.markdown);
+    // As `fetch.rs` does. Without it this test passed while no comment ever had its words.
+    super::table::rows::prose_only(doc, "t_0001");
+    assert!(!doc.markdown.contains(TOLD));
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
     let mut act = |f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {

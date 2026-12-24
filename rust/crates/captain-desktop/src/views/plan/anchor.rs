@@ -115,21 +115,27 @@ pub fn quote_at(d: &PlanData, doc: &PlanDoc, sel: Range<usize>) -> Option<Quote>
     };
     let most = all.iter().map(shared).max().filter(|n| *n > 0)?;
     let span = all.iter().find(|s| shared(s) == most)?;
-    let from = sel.start.max(span.range.start);
-    let to = sel.end.min(span.range.end);
-    let raw = doc.markdown.get(from..to)?;
+    let text = doc.markdown.get(span.range.clone())?;
+    let from = sel.start.max(span.range.start) - span.range.start;
+    let to = sel.end.min(span.range.end) - span.range.start;
+    quote_in(&span.task_id, span.field, text, from..to)
+}
+
+/// The quote for the bytes `sel` of `text`, all of the field of that task. `None` when they are blank.
+#[must_use]
+pub fn quote_in(task: &str, field: Field, text: &str, sel: Range<usize>) -> Option<Quote> {
+    let raw = text.get(sel.clone())?;
     let quote = raw.trim();
     if quote.is_empty() {
         return None;
     }
-    let text = doc.markdown.get(span.range.clone())?;
-    let start = from + (raw.len() - raw.trim_start().len()) - span.range.start;
+    let start = sel.start + (raw.len() - raw.trim_start().len());
     let end = start + quote.len();
     let before: Vec<u16> = text[..start].encode_utf16().collect();
     let after: Vec<u16> = text[end..].encode_utf16().collect();
     Some(Quote {
-        task_id: span.task_id.clone(),
-        field: span.field,
+        task_id: task.to_owned(),
+        field,
         quote: quote.to_owned(),
         prefix: String::from_utf16_lossy(&before[before.len().saturating_sub(CONTEXT_UNITS)..]),
         suffix: String::from_utf16_lossy(&after[..CONTEXT_UNITS.min(after.len())]),

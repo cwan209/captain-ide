@@ -151,7 +151,8 @@ pub fn prs(listed: &Value, d: &Data) -> Vec<Target> {
             let (repo, number) = key.split_once('#')?;
             let of = d.node(&p.task_id).map(|n| n.title.clone());
             let of = of.unwrap_or_default();
-            let title = p.title.filter(|t| !t.trim().is_empty());
+            // What the daemon records is only "o/r#4", and a card said that for a title (12/25).
+            let title = p.title.filter(|t| !t.trim().is_empty() && *t != key);
             let target = Target {
                 label: format!("#{number} {}", title.unwrap_or_else(|| of.clone()))
                     .trim_end()
@@ -254,7 +255,8 @@ mod tests {
             json!({"taskId": "t_0000aaaa11112222", "kind": "pr", "title": title,
                 "ref": format!("https://github.com/o/r/pull/{n}"), "createdAt": "2026-12-02"})
         };
-        let v = json!({"items": [pr(12, Some("feat: login")), pr(12, None), pr(120, None)]});
+        let v =
+            json!({"items": [pr(12, Some("feat: login")), pr(12, None), pr(120, Some("o/r#120"))]});
         prs(&v, d)
     }
 
