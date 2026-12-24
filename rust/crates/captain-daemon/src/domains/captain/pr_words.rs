@@ -169,11 +169,15 @@ pub fn is_pr(url: &str) -> bool {
         .is_some_and(|m| m.as_str() == url)
 }
 
-fn without(re: &LazyLock<Option<Regex>>, text: &str) -> String {
+fn replaced(re: &LazyLock<Option<Regex>>, text: &str, with: &str) -> String {
     all(re).map_or_else(
         || text.to_owned(),
-        |r| r.replace_all(text, " ").into_owned(),
+        |r| r.replace_all(text, with).into_owned(),
     )
+}
+
+fn without(re: &LazyLock<Option<Regex>>, text: &str) -> String {
+    replaced(re, text, " ")
 }
 
 /// `text` with a space wherever English and Chinese touch.
@@ -188,12 +192,14 @@ fn spaced(text: &str) -> String {
     once(&once(text))
 }
 
-/// "了" makes "合并了" a report ("it is merged") unless the sentence plainly asks: "把它合并了吧".
+/// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
+/// bare "合了", which names nothing it could report on. `clause` has `#` where it names a PR.
 fn reports(clause: &str) -> bool {
-    let asks = ["把", "帮", "请", "麻烦"]
-        .iter()
-        .any(|w| clause.contains(w));
-    clause.contains('了') && (!asks || (clause.contains('你') && !clause.contains('吧')))
+    let has = |words: &[&str]| words.iter().any(|w| clause.contains(w));
+    if !has(&["了", "啦"]) || clause.contains('吧') {
+        return false;
+    }
+    has(&["你"]) || (has(&["#", "它", "这个", "那个"]) && !has(&["把", "帮", "请", "麻烦", "直接"]))
 }
 
 const ACTIONS: [Action; 5] = [
@@ -206,7 +212,10 @@ const ACTIONS: [Action; 5] = [
 
 /// Whether `words` hold nothing but orders and what goes with them. `action` is the one looked for.
 fn is_plain(words: &str, action: Action) -> bool {
-    let words = without(&BARE, &without(&NUMBER, &without(&URL, &spaced(words))));
+    let mut words = spaced(words);
+    for pr in [&URL, &NUMBER, &BARE] {
+        words = replaced(pr, &words, " # ");
+    }
     let final_act = matches!(action, Action::Merge | Action::Close);
     if words.contains("..") || (final_act && words.contains(['?', '？'])) {
         return false;
@@ -234,7 +243,7 @@ fn is_plain(words: &str, action: Action) -> bool {
                 return false;
             }
             if order {
-                left = left.replace('了', " ");
+                left = left.replace(['了', '啦'], " ");
             } else {
                 left = without(&PRAISE, &left);
             }
@@ -246,7 +255,7 @@ fn is_plain(words: &str, action: Action) -> bool {
             }
             let left = without(&FILLER, &left);
             left.chars()
-                .all(|c| c.is_whitespace() || "-、&".contains(c))
+                .all(|c| c.is_whitespace() || "#-、&".contains(c))
         })
 }
 
@@ -437,6 +446,16 @@ mod tests {
             ),
             ("合并PR41吧", Action::Merge),
             ("麻烦把 41 关了", Action::Close),
+            ("合了吧", Action::Merge),
+            ("41 合了吧", Action::Merge),
+            ("合了", Action::Merge),
+            ("合并啦", Action::Merge),
+            ("合一下", Action::Merge),
+            ("直接合了", Action::Merge),
+            ("41 直接合了", Action::Merge),
+            ("没问题，合了吧", Action::Merge),
+            ("关了吧", Action::Close),
+            ("批了吧", Action::Approve),
         ] {
             assert!(ok(words, &chat, action, None), "{words}");
         }
@@ -507,6 +526,12 @@ mod tests {
             ("合并 41 会怎样", Action::Merge),
             ("41 合并失败", Action::Merge),
             ("41 合并了", Action::Merge),
+            ("它合并了", Action::Merge),
+            ("合了吗", Action::Merge),
+            ("合了吧？", Action::Merge),
+            ("合了吧?", Action::Merge),
+            ("已经合了吧", Action::Merge),
+            ("先别合了", Action::Merge),
             ("你把 41 合并了", Action::Merge),
             ("41 好了就合并吧", Action::Merge),
             ("明天合并 41", Action::Merge),
@@ -556,6 +581,16 @@ mod tests {
         assert!(!ok("merge 41", &[], Action::Merge, None));
         let other = "https://github.com/acme/api/pull/41 is green";
         assert!(!ok("approve 41", &[other, &one], Action::Approve, None));
+    }
+
+    #[test]
+    fn a_short_order_needs_one_pr_in_question() {
+        let one = format!("{PR} is ready");
+        let two = format!("{PR} and https://github.com/acme/site/pull/42 are ready");
+        assert!(ok("合了吧", &[&one], Action::Merge, None));
+        assert!(!ok("合了吧", &[&two], Action::Merge, None));
+        assert!(ok("41 合了吧", &[&two], Action::Merge, None));
+        assert!(!ok("合了吧", &[], Action::Merge, None));
     }
 
     #[test]
