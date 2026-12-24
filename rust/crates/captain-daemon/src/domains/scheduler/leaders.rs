@@ -471,10 +471,12 @@ impl Leaders {
     }
 
     fn blocked(&self, root: &TaskNode) -> Result<bool, CaptainError> {
-        if self.lock().failed.get(&root.task.id) == Some(&root.task.version)
-            || self.rt.run_control().start_waits(Some(&root.task.id))
-        {
+        if self.rt.run_control().start_waits(Some(&root.task.id)) {
             return Ok(true);
+        }
+        // A change that came during the start is older than the card and yet unheard of.
+        if let Some(version) = self.lock().failed.get(&root.task.id) {
+            return Ok(*version == root.task.version);
         }
         self.store
             .query(|c| start_blocked(c, &root.task.id, &root.task.updated_at, &self.rt.started_at))

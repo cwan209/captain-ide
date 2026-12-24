@@ -163,6 +163,30 @@ async fn start_failures_are_told_once_and_block_until_the_task_changes() {
     assert!(open_asks(&h, &a).is_empty());
 }
 
+/// The card said to set the main task's repository right; done, the subtask waited for a restart.
+#[tokio::test]
+async fn a_subtask_that_failed_to_start_is_tried_again_once_its_main_task_changes() {
+    let h = Harness::new(true).await;
+    let (root, a, _) = plan(&h).await;
+    let task = h.store.query(|c| c.task_get(&a)).unwrap().task.task;
+    let err = CaptainError::new(captain_protocol::ErrorCode::Validation, "no repository");
+    raise_start_failure(&h.store, &a, &task.title, &task.updated_at, "", &err).unwrap();
+    let s = scheduler(&h, 3);
+    let picked = || s.pick().unwrap().iter().any(|n| n.task.id == a);
+    assert!(!picked());
+    let version = h
+        .store
+        .query(|c| c.task_get(&root))
+        .unwrap()
+        .task
+        .task
+        .version;
+    let set = json!({"id": root, "patch": {"title": "Root!"}, "expectVersion": version});
+    h.rt.clock.advance(1);
+    h.ok("task.update", set).await;
+    assert!(picked());
+}
+
 #[tokio::test]
 async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
     let h = Harness::new(true).await;

@@ -192,7 +192,12 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
         .output()
         .split('\n')
         .filter((l) => /could not start a leader|scheduler could not start a task/.test(l)).length;
-    await waitFor('both start-failure asks', async () => (await stuck()).length >= 2);
+    // Both failed before the change too when the machine was slow; the subtask's repository is the
+    // main task's, so that change is a new attempt for it as well.
+    await waitFor('both start-failure asks after the change', async () => {
+      const now = await stuck();
+      return now.length === 2 && now.every((a) => a.body.includes('In beta!'));
+    });
     await new Promise((r) => setTimeout(r, 1000));
     const [before, first] = [attempts(), await stuck()];
     for (let i = 0; i < 2; i++) {
@@ -219,5 +224,35 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     const after = await stuck();
     expect(after).toHaveLength(2);
     expect(after.map((a) => a.id)).not.toEqual(asks.map((a) => a.id));
+  });
+
+  test('a tree whose repository was set right starts, its subtasks too', async () => {
+    const ws = workspace();
+    const w = await world({
+      agents: { worker: 'idle', leader: 'idle' },
+      env: { CAPTAIN_WORKSPACE: ws, CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '200' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'In beta'} --repo beta --phase draft`;
+    const { task: part } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Part'} --parent ${root.id} --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`plan approve ${root.id} --expect-version ${root.version}`;
+    rmSync(join(ws, 'beta'), { recursive: true, force: true });
+    const cards = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --state open --limit 100`).items.filter((a) =>
+        a.body.startsWith('Quoll could not start'),
+      );
+    await waitFor('both cards', async () => (await cards()).length === 2);
+    // What both cards say to do.
+    const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+    await w.capJson`task set ${root.id} --repo alpha --expect-version ${now.version}`;
+    await waitFor('the subtask to start', async () =>
+      (await w.capJson<{ items: Run[] }>`run list --task-id ${part.id}`).items.some(
+        (r) => r.state === 'working',
+      ),
+    );
+    expect(await cards()).toEqual([]);
   });
 });

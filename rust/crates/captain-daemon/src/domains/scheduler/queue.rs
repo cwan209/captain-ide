@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use captain_core::{Core, RunRecord, RunRole, TaskNode};
 use captain_protocol::CaptainError;
 
-use super::stuck::start_blocked;
+use super::stuck::{changed_at, start_blocked};
 use super::{Scheduler, busy, unsplit};
 
 impl Scheduler {
@@ -36,7 +36,6 @@ impl Scheduler {
         c: &Core,
         active: &[RunRecord],
     ) -> Result<Vec<TaskNode>, CaptainError> {
-        let failed = self.lock().failed.clone();
         // One worker per task: a reopened task's last session may still be ending, or be the
         // one the person's message resumed.
         let taken: HashSet<&str> = active
@@ -55,8 +54,7 @@ impl Scheduler {
  || c.waited_for_merge(&n.task.id)?
  || unsplit::failed_start(c, n)?.is_some())))
                 && unsplit::not_taken(c, n)?
-                && failed.get(&n.task.id) != Some(&n.task.version)
-                && !start_blocked(c, &n.task.id, &n.task.updated_at, &self.rt.started_at)?
+                && !self.failed_as_it_is(c, &n.task.id)?
                 // Its variants compete for it until one is picked (§21.2).
                 && !c.trial_active_for_task(&n.task.id)?;
             if eligible {
@@ -64,6 +62,16 @@ impl Scheduler {
             }
         }
         Ok(out)
+    }
+
+    /// It could not start, and nothing it starts with has changed since.
+    fn failed_as_it_is(&self, c: &Core, task_id: &str) -> Result<bool, CaptainError> {
+        let changed = changed_at(c, task_id)?;
+        // A change that came during the start is older than the card and yet unheard of.
+        if let Some(at) = self.lock().failed.get(task_id) {
+            return Ok(*at == changed);
+        }
+        start_blocked(c, task_id, &changed, &self.rt.started_at)
     }
 
     /// Whether a picked task may still start, now that its turn has come.

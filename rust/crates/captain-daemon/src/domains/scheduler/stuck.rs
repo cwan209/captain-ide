@@ -79,8 +79,21 @@ pub fn raise_start_failure(
     Ok(())
 }
 
-/// The task failed to start and nobody changed it since: its open start-failure ask is newer than
-/// its last change. Not one from before this daemon, `started_at`: the ask says that a restart
+/// When the task or one it is part of last changed. A subtask works in the repository of the whole
+/// tree and with a model from above it: the card says to set the main task right, and the subtask,
+/// itself unchanged, then waited for a restart (12/24).
+pub fn changed_at(c: &Core, task_id: &str) -> Result<String, CaptainError> {
+    let mut task = c.task_get(task_id)?.task.task;
+    let mut newest = task.updated_at;
+    while let Some(id) = task.parent_id {
+        task = c.task_get(&id)?.task.task;
+        newest = newest.max(task.updated_at);
+    }
+    Ok(newest)
+}
+
+/// The task failed to start and nobody changed it since, `updated_at`: its open start-failure ask
+/// is newer. Not one from before this daemon, `started_at`: the ask says that a restart
 /// tries again, and what was in the way often lies outside the task (LD73, 12/24). One that fails
 /// the same way leaves the ask as it is.
 pub fn start_blocked(
