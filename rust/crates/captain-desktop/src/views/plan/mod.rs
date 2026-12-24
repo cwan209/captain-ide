@@ -63,6 +63,8 @@ mod parts_view;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod parts_view_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod picks;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
