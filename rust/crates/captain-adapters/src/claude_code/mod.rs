@@ -311,10 +311,14 @@ impl Adapter for ClaudeCode {
         if prompt.trim_start().starts_with("<task-notification>") {
             return None;
         }
+        self.prompt_note_reply(STRAY_PROMPT)
+    }
+
+    fn prompt_note_reply(&self, note: &str) -> Option<String> {
         Some(
             json!({ "hookSpecificOutput": {
                 "hookEventName": "UserPromptSubmit",
-                "additionalContext": STRAY_PROMPT,
+                "additionalContext": note,
             } })
             .to_string(),
         )

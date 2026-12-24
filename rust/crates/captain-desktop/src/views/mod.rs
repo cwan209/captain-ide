@@ -6,6 +6,7 @@ pub mod artifacts;
 pub mod asks;
 pub mod call;
 pub mod captain;
+pub mod check;
 pub mod code;
 pub mod connectors;
 pub mod home;
