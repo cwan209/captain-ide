@@ -10,6 +10,7 @@ use std::time::Duration;
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
+use super::super::plain::plain;
 use super::super::shell::{CommandResult, Jail, OUTPUT_TAIL, heard_command};
 use super::Verify;
 use crate::clock::Clock;
@@ -72,7 +73,7 @@ impl Shown {
     fn read(&self) -> Vec<Check> {
         let mut checks = lock(&self.checks).clone();
         if let Some(c) = checks.iter_mut().find(|c| c.state == State::Running) {
-            said(&lock(&self.now), OUTPUT_TAIL)
+            plain(&said(&lock(&self.now), OUTPUT_TAIL))
                 .trim()
                 .clone_into(&mut c.output);
         }

@@ -15,6 +15,7 @@ use captain_adapters::claude_code::launch::ENV_ALLOWLIST;
 use captain_adapters::claude_code::sandbox::seatbelt_profile;
 use captain_protocol::network_env::network_env;
 
+use super::plain::plain;
 use crate::domains::proc::{self, Said, Spec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,7 +224,7 @@ pub async fn heard_command(
     CommandResult {
         command: command.to_owned(),
         ok: out.code == 0 && !out.timed_out,
-        output: format!("{}{why}", out.stdout).trim().to_owned(),
+        output: format!("{}{why}", plain(&out.stdout)).trim().to_owned(),
     }
 }
 
