@@ -27,7 +27,7 @@ mod changed;
 mod died;
 pub(crate) mod findings;
 mod handed_early;
-mod judge;
+pub(crate) mod judge;
 mod leader;
 mod left_out;
 mod not_checked;
@@ -40,6 +40,7 @@ mod reworded;
 mod rework;
 mod settle;
 pub(crate) mod told;
+mod turn_over;
 mod withdraw;
 
 pub(crate) use reworded::reworded_since;
@@ -200,8 +201,6 @@ enum Flight {
 #[derive(Debug, Default)]
 struct State {
     in_flight: HashMap<String, Flight>,
-    /// Leaders told of a person's answer: the tasks to check again when their turn ends.
-    after_turn_of: HashMap<String, Vec<String>>,
     /// When the person last spoke to each task's worker (#392).
     spoke: HashMap<String, Instant>,
     subs: Vec<Subscription>,
@@ -240,6 +239,8 @@ pub struct Verify {
     state: Mutex<State>,
     trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
+    /// Leaders told of a person's answer: the tasks to check again when their turn ends.
+    after_turn_of: InFlightFile<Vec<String>>,
     /// Held while a verdict is acted on; stopping waits for it.
     acting: tokio::sync::RwLock<()>,
 }
@@ -259,6 +260,8 @@ impl Verify {
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
         let saved = InFlightFile::new(&rt.config.home);
+        let after_turn_of = InFlightFile::named(&rt.config.home, "verify-after-turn.json");
+        after_turn_of.load();
         Arc::new(Self {
             rt,
             store,
@@ -272,6 +275,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
+            after_turn_of,
             acting: tokio::sync::RwLock::default(),
         })
     }
@@ -564,12 +568,12 @@ impl Verify {
     fn on_run_changed(self: &Arc<Self>, run: &Run) {
         let ended = run.state == RunState::Idle || run.state.is_terminal();
         let waiting = if ended {
-            self.lock().after_turn_of.remove(&run.id)
+            self.waiting_for(run)
         } else {
-            None
+            Vec::new()
         };
-        if let Some(tasks) = waiting {
-            for t in tasks {
+        if !waiting.is_empty() {
+            for t in waiting {
                 if let Err(err) = self.recheck_if_idle(&t, "the person's answer") {
                     tracing::warn!(task = t, error = %err, "could not check a task again");
                 }
@@ -712,7 +716,7 @@ impl Domain for Verify {
         let on_late = self.rt.bus.on(move |CheckAgain(task): &CheckAgain| {
             let (me, task) = (Arc::clone(&me), task.clone());
             // A failure is a card.
-            tokio::spawn(async move { me.verify_or_tell(&task).await.map(|_| ()) });
+            tokio::spawn(async move { me.verify_or_tell(&task, "late commits").await.map(|_| ()) });
         });
         self.lock().subs.extend([on_commit, on_run, on_late]);
         let pending = self.saved.load();

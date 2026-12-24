@@ -1,0 +1,11 @@
+# Claude's servers are down for two turns, as Claude Code 2.1.357 reports it; then the agent works.
+- emit:
+    hook: StopFailure
+    payload: { error: server_error, last_assistant_message: 'API Error: 529 Overloaded.' }
+- wait_input: { contains: 'Continue with your task', timeout: 30s }
+- emit:
+    hook: StopFailure
+    payload: { error: server_error, last_assistant_message: 'API Error: 529 Overloaded.' }
+- wait_input: { contains: 'Continue with your task', timeout: 30s }
+- sh: 'echo built'
+- stop: 'Built it.'

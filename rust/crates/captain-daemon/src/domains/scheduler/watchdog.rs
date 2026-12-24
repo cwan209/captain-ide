@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
+use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
@@ -80,6 +80,7 @@ impl Why {
             }
             Self::NotStarted => "it is ready to start, but no agent has started on it.",
             Self::Ended(_) => "its agent ended without handing it over.",
+            Self::NotPlanned(_) => "its leader ended before its plan was ready.",
             Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
             Self::Blocked(_) => {
                 "its agent could not finish it and set it blocked, and nobody took it up."
@@ -110,6 +111,10 @@ impl Why {
                 "Let it go on where it stopped (`capi run send {} --text \"…\"`), or verify it if the work is there (`capi task verify {task}`).",
                 short_id(run)
             ),
+            Self::NotPlanned(run) => format!(
+                "Let it go on where it stopped (`capi run send {} --text \"…\"`), or submit the plan as it is (`capi plan submit {task}`).",
+                short_id(run)
+            ),
             Self::Quiet(run) | Self::Blocked(run) => format!(
                 "Tell the agent how to go on (`capi run send {} --text \"…\"`), or verify the task if the work is there (`capi task verify {task}`).",
                 short_id(run)
@@ -137,7 +142,7 @@ impl Why {
     /// What the daemon does itself when the card is answered with it (`go_on.rs`).
     fn options(&self) -> Vec<String> {
         match self {
-            Self::Ended(_) => vec![GO_ON.into()],
+            Self::Ended(_) | Self::NotPlanned(_) => vec![GO_ON.into()],
             _ => Vec::new(),
         }
     }
@@ -160,7 +165,7 @@ pub(super) struct State {
     /// Why an ended agent, by its run, could not go on when the person asked for it.
     pub(super) not_resumed: HashMap<String, String>,
     timer: Option<tokio::task::JoinHandle<()>>,
-    sub: Option<Subscription>,
+    subs: Vec<Subscription>,
 }
 
 #[derive(Debug)]
@@ -194,8 +199,17 @@ impl Watchdog {
     }
 
     fn look(&self) -> Result<Vec<Still>, CaptainError> {
+        let waits = self.rt.run_control().start_waits(None) || self.scheduler.is_starting();
+        self.outside(waits, still)
+    }
+
+    /// Reads with what the rule needs besides the database. `waits`: no agent may start now.
+    pub(super) fn outside<T>(
+        &self,
+        waits: bool,
+        read: impl FnOnce(&Core, &Outside<'_>) -> Result<T, CaptainError>,
+    ) -> Result<T, CaptainError> {
         let rc = self.rt.run_control();
-        let waits = rc.start_waits(None) || self.scheduler.is_starting();
         self.store.query(|c| {
             let active = c.runs_active()?;
             let startable = self.scheduler.startable(c, &active)?;
@@ -207,7 +221,7 @@ impl Watchdog {
                 background: &|id| rc.has_background_work(id),
                 auto_verify: self.verify.auto(),
             };
-            still(c, &outside)
+            read(c, &outside)
         })
     }
 
@@ -269,8 +283,7 @@ impl Watchdog {
     fn answered(&self, due: &[Still]) -> Result<Vec<Ask>, CaptainError> {
         let mut cards = self.cards(AskState::Answered)?;
         let mut st = self.lock();
-        let failed =
-            |s: &Still| matches!(&s.why, Why::Ended(run) if st.not_resumed.contains_key(run));
+        let failed = |s: &Still| matches!(&s.why, Why::Ended(run) | Why::NotPlanned(run) if st.not_resumed.contains_key(run));
         cards.retain(|a| {
             due.iter().any(|s| {
                 a.task_id.as_ref() == Some(&s.task)
@@ -298,6 +311,9 @@ impl Watchdog {
                 _ => 1,
             };
             st.seen.insert(s.task.clone(), (s.moved.clone(), n));
+            if n == 2 {
+                self.not_taken(s);
+            }
             if n >= if s.slow { SLOW_PASSES } else { PASSES } {
                 due.push(s.clone());
             }
@@ -370,6 +386,8 @@ impl Domain for Watchdog {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let compared = self.listen();
+        self.lock().subs.extend(compared);
         let cfg = &self.rt.config;
         if cfg.flag("CAPTAIN_STALL_WATCH") && self.scheduler.enabled() {
             let every = Duration::from_secs_f64(
@@ -398,14 +416,14 @@ impl Domain for Watchdog {
             });
             let mut st = self.lock();
             st.timer = Some(timer);
-            st.sub = Some(sub);
+            st.subs.push(sub);
         }
         Box::pin(async { Ok(()) })
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         let mut st = self.lock();
-        st.sub = None;
+        st.subs.clear();
         if let Some(t) = st.timer.take() {
             t.abort();
         }

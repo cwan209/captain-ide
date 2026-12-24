@@ -103,9 +103,12 @@ impl Captain {
             trial: None,
             follow_up: false,
         };
+        // Read first: one signed in during the start is then new to the next message.
+        let tools = self.tools_now();
         let run = self.runs.start_run(req, "system").await?;
         {
             let mut st = self.lock();
+            st.tools = tools;
             st.run_id = Some(run.id.clone());
             st.mode = if interactive {
                 Mode::Terminal

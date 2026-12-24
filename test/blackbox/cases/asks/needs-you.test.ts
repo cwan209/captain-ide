@@ -175,6 +175,28 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  // Luke 12/23: every commit has its own message, so a yes to the exact command never counted again.
+  test('allowing a commit for the task covers its next commits, and nothing chained on', async () => {
+    const w = await world({ agents: { worker: 'ask-commits' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Write the page'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    expect(first.body).toContain('docs: one');
+    await w.capJson`ask decide ${first.id} --decision allow --scope task`;
+    const second = await openAsk(w, '--route-to user');
+    expect(second.body).toContain('docs: three');
+    await w.capJson`ask decide ${second.id} --decision deny`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    expect(
+      w
+        .agentLog()
+        .filter((e) => e.t === 'permission')
+        .map((e) => e['approved']),
+    ).toEqual([true, true, false]);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   // Real Claude 12/23: a tree stood still for 40 minutes on "kill" of its own demo server.
   test('an agent ends what it started without a card, and nothing else', async () => {
     const w = await world({ agents: { worker: 'kill-own-server' } });

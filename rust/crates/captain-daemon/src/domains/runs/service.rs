@@ -36,11 +36,14 @@ mod lifecycle;
 mod limit;
 mod network;
 mod never_started;
+mod new_tools;
+mod outage;
 mod own_process;
 mod own_tmp;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
+pub use new_tools::{Tools, lacks};
 pub use records::overtaken;
 mod program;
 mod program_status;
@@ -52,6 +55,7 @@ mod resume_again;
 mod safe_mode;
 mod session_home;
 mod signals;
+mod signing;
 mod start;
 mod start_again;
 mod started_over;
@@ -262,8 +266,8 @@ struct State {
     probing: HashSet<String>,
     /// Permission asks whose hook is still open, waiting for the person's decision.
     awaiting: HashSet<String>,
-    /// Exact commands the person allowed outside the sandbox for the rest of a task, by task. Kept
-    /// in memory only: after a restart the person is asked again.
+    /// What the person allowed outside the sandbox for the rest of a task, by task
+    /// (`Adapter::exact_call`). Kept in memory only: after a restart the person is asked again.
     allowed_calls: HashSet<(String, String)>,
     /// Runs taken over while a terminal-only permission ask was open: handed back once it closes.
     for_dialog: HashSet<String>,
@@ -285,6 +289,8 @@ struct State {
     early_exits: HashMap<String, ExitInfo>,
     /// Agent programs that were started since the daemon runs.
     programs: HashSet<String>,
+    /// The connectors each run was started with, by run (`new_tools.rs`).
+    tools: HashMap<String, Tools>,
     trust_retries: HashMap<String, Request>,
     requests: HashMap<String, Request>,
     /// The start gate's release for each run still starting; `true` = after the settle pause.
@@ -324,6 +330,7 @@ pub struct Runs {
     started_over: Mutex<started_over::StartedOver>,
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
+    outages: Mutex<outage::Outages>,
     /// How far each run's session log was read for refused calls (`unchecked.rs`).
     checked_logs: Mutex<HashMap<String, u64>>,
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
@@ -486,6 +493,7 @@ impl Runs {
                 st: Mutex::new(State::default()),
                 gate: Arc::new(Semaphore::new(1)),
                 limit: Mutex::default(),
+                outages: Mutex::default(),
                 checked_logs: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),

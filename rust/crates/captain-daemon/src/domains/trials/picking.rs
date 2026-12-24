@@ -167,7 +167,7 @@ impl TrialPicks {
         };
         let task_id = task_id.to_owned();
         tokio::spawn(async move {
-            if let Err(e) = verify.verify_or_tell(&task_id).await {
+            if let Err(e) = verify.verify_or_tell(&task_id, "trial pick").await {
                 tracing::warn!(task_id, error = %e, "the picked work could not be verified again");
             }
         });

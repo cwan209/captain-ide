@@ -10,6 +10,7 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
 use super::{Verify, VerifyOut};
+use crate::domains::scheduler::shadow::{Step, acting};
 use crate::run_control::{cut_off, short_id};
 
 /// How these cards start and go on: what the desktop app reads, and how the daemon finds one from
@@ -32,16 +33,24 @@ fn is_ours(a: &Ask) -> bool {
 }
 
 impl Verify {
-    /// [`Verify::verify`] for a caller no person waits on: a failure is a card too.
+    /// [`Verify::verify`] for a caller no person waits on: a failure is a card too. `by`: what
+    /// asks for the check, for the log.
     pub async fn verify_or_tell(
         self: &Arc<Self>,
         task_id: &str,
+        by: &'static str,
     ) -> Result<VerifyOut, CaptainError> {
+        self.about_to_check(task_id, by);
         let out = self.verify(task_id, None, None).await;
         if let Err(err) = &out {
             self.not_checked(task_id, Failed::ToStart, err);
         }
         out
+    }
+
+    /// Says so to the comparison with the next-step rule.
+    pub(super) fn about_to_check(&self, task_id: &str, by: &'static str) {
+        acting(&self.rt.bus, task_id, Step::Check, by);
     }
 
     /// Files the card, unless the task is being checked after all or no longer needs it. False

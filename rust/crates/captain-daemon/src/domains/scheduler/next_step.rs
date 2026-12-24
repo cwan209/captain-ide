@@ -26,6 +26,18 @@ pub(super) const NEVER_STARTED: &str = "reconciler:never_started";
 
 /// The newest agent that did the task's work itself, in no eval.
 pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    last_run(c, task, RunRole::Worker)
+}
+
+/// The newest leader of a task that is still a draft: it was to write the plan.
+pub(super) fn last_planner(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    if c.task_get(task)?.task.task.phase != TaskPhase::Draft {
+        return Ok(None);
+    }
+    last_run(c, task, RunRole::Leader)
+}
+
+fn last_run(c: &Core, task: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
     let runs = c
         .run_list(&RunListParams {
             task_id: Some(task.to_owned()),
@@ -35,7 +47,7 @@ pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainEr
         .items;
     Ok(runs
         .into_iter()
-        .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
+        .filter(|r| r.role == role && r.trial_id.is_none())
         .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
 }
 
@@ -61,7 +73,7 @@ pub(super) enum Wait {
     Answer,
     /// A task above it that is paused, not approved, archived or finished.
     Above,
-    /// An agent that is being started on it or above it.
+    /// An agent that is being started on it, or is to be started again later.
     Start,
     /// An agent at work on it or leading it, or one to talk to at its prompt.
     Agent,
@@ -212,13 +224,23 @@ impl<'a> Look<'a> {
         self.runs_of(id).iter().any(at_work) || (self.out.checking)(id)
     }
 
+    /// Whether an agent is at work on the task, or leads it or is about to.
+    pub(super) fn busy(&self, n: &TaskNode) -> bool {
+        let leads = |p: &&TaskNode| {
+            let mut runs = self.runs_of(&p.task.id).iter();
+            (self.out.preparing)(&p.task.id)
+                || runs.any(|r| r.role == RunRole::Leader && at_work(r))
+        };
+        self.at_work_on(&n.task.id) || self.above(n).iter().any(leads)
+    }
+
     /// A card about the task or its subtree, or a question an agent above asked: the person has
     /// been told something, and answering comes first.
-    fn has_card(&self, n: &TaskNode, above: &[&TaskNode]) -> bool {
+    pub(super) fn has_card(&self, n: &TaskNode) -> bool {
         self.tree(&n.task.id)
             .iter()
             .any(|t| self.cards.contains_key(&t.task.id))
-            || above.iter().any(|p| {
+            || self.above(n).iter().any(|p| {
                 self.cards
                     .get(&p.task.id)
                     .is_some_and(|cs| cs.iter().any(|a| a.run_id.is_some()))
@@ -230,8 +252,9 @@ impl<'a> Look<'a> {
         if t.archived_at.is_some() || t.is_option || finished(n) {
             return Ok(Next::Settled);
         }
-        if t.phase != TaskPhase::Approved {
-            return Ok(Next::Wait(Wait::Person));
+        // A draft somebody worked on all the same is checked like any other task.
+        if t.phase != TaskPhase::Approved && t.intent != TaskIntent::Verify {
+            return self.not_planned(n);
         }
         let above = self.above(n);
         let on_hold = |p: &&TaskNode| {
@@ -240,24 +263,38 @@ impl<'a> Look<'a> {
                 || p.task.intent == TaskIntent::Blocked
                 || finished(p)
         };
-        let leader_at_work = |p: &TaskNode| {
-            self.runs_of(&p.task.id)
-                .iter()
-                .any(|r| r.role == RunRole::Leader && at_work(r))
-        };
-        let preparing = |n: &TaskNode| (self.out.preparing)(&n.task.id);
         if above.iter().any(on_hold) {
             return Ok(Next::Wait(Wait::Above));
         }
-        if preparing(n) || above.iter().any(|p| preparing(p)) {
+        if (self.out.preparing)(&t.id) {
             return Ok(Next::Wait(Wait::Start));
         }
-        if self.at_work_on(&t.id) || above.iter().any(|p| leader_at_work(p)) {
+        // A worker often still ends its turn when its task is handed over, and a leader hears that
+        // its tree was: neither holds the check up.
+        let counts = |r: &&Run| match t.intent {
+            TaskIntent::Verify => r.role == RunRole::Verifier,
+            _ => r.role != RunRole::Leader,
+        };
+        let own = self.runs_of(&t.id).iter().filter(counts).any(at_work);
+        if own || (self.out.checking)(&t.id) {
             return Ok(Next::Wait(Wait::Agent));
         }
-        if self.has_card(n, &above) {
-            return Ok(Next::Wait(Wait::Answer));
+        let step = self.step(n)?;
+        if matches!(step, Next::Stuck { .. }) {
+            // Somebody may be about to get it going.
+            if self.busy(n) {
+                return Ok(Next::Wait(Wait::Agent));
+            }
+            if self.has_card(n) {
+                return Ok(Next::Wait(Wait::Answer));
+            }
         }
+        Ok(step)
+    }
+
+    /// The step as the task's own state gives it.
+    fn step(&self, n: &TaskNode) -> Result<Next, CaptainError> {
+        let t = &n.task;
         if t.intent == TaskIntent::Blocked {
             return self.blocked(n);
         }
@@ -271,6 +308,9 @@ impl<'a> Look<'a> {
                 .variants
                 .iter()
                 .any(|v| v.verdict == Some(VerdictResult::Pass));
+            if let Some(run) = self.waiting_variant(n, &full) {
+                return Ok(Next::stuck_slow(Why::Quiet(run)));
+            }
             let trial = full.trial.id;
             return Ok(Next::stuck(Why::NotPicked { trial, passed }).or_wait(held, Wait::Trial));
         }
@@ -297,9 +337,11 @@ impl<'a> Look<'a> {
             return Ok(Next::Check { by_person }.or_wait(self.out.auto_verify, Wait::Person));
         }
         if !kids.is_empty() {
-            // The person reopened it: they are about to say what is missing.
+            // The person reopened it: they are about to say what is missing. Once new work under it is
+            // finished, they have.
             let by_person = self.last_set(&t.id)?.is_some_and(|(who, _)| who == "user")
-                && self.reopened(&t.id)?;
+                && self.reopened(&t.id)?
+                && !self.c.news_since_last_status(&t.id)?;
             // Without automatic checks, verifying is theirs too.
             let ours = self.out.auto_verify && !by_person;
             if !ours {
@@ -310,6 +352,48 @@ impl<'a> Look<'a> {
                 .map_or(Next::HandOver, Next::stuck));
         }
         self.leaf(n)
+    }
+
+    /// A draft is the person's, unless its leader ended by itself while it wrote the plan. A review
+    /// the person closed since is an answer; one they sent back went to Captain, which may be
+    /// working on it.
+    fn not_planned(&self, n: &TaskNode) -> Result<Next, CaptainError> {
+        let t = &n.task;
+        let theirs = Next::Wait(Wait::Person);
+        if t.parent_id.is_some() || t.intent == TaskIntent::Blocked {
+            return Ok(theirs);
+        }
+        if (self.out.preparing)(&t.id) {
+            return Ok(Next::Wait(Wait::Start));
+        }
+        if !self.tree_is_quiet(n) {
+            return Ok(theirs);
+        }
+        let Some(run) = last_planner(self.c, &t.id)?
+            .filter(|r| !r.state.is_live() && r.state != RunState::Killed)
+        else {
+            return Ok(theirs);
+        };
+        let ended = run.ended_at.as_ref().unwrap_or(&run.created_at);
+        let since = self
+            .last_review(&t.id)?
+            .filter(|a| a.answered_at.as_ref().unwrap_or(&a.created_at) > ended);
+        Ok(match since {
+            Some(a) if a.state == AskState::Dismissed => theirs,
+            Some(_) => Next::stuck_slow(Why::NotPlanned(run.id)),
+            None => Next::stuck(Why::NotPlanned(run.id)),
+        })
+    }
+
+    fn last_review(&self, task: &str) -> Result<Option<Ask>, CaptainError> {
+        let asks = self.c.ask_all(&AskListParams {
+            task_id: Some(task.to_owned()),
+            ..AskListParams::default()
+        })?;
+        Ok(asks
+            .into_iter()
+            .filter(|a| a.kind == AskKind::PlanReview)
+            .max_by(|a, b| a.created_at.cmp(&b.created_at)))
     }
 
     /// The check of a task that failed after its last subtask was finished.
@@ -373,6 +457,26 @@ impl<'a> Look<'a> {
         Ok((full.trial.state == TrialState::Running || !since).then(|| full.clone()))
     }
 
+    /// The agent of a running trial that sits at its prompt while everyone in the tree is quiet: it
+    /// asked its leader, which did nothing with it (exploratory test 12/23).
+    fn waiting_variant(&self, n: &TaskNode, full: &TrialFull) -> Option<String> {
+        if full.trial.state != TrialState::Running || !self.tree_is_quiet(n) {
+            return None;
+        }
+        self.runs_of(&n.task.id)
+            .iter()
+            .find(|r| {
+                r.role == RunRole::Worker
+                    && full
+                        .variants
+                        .iter()
+                        .any(|v| v.run_id.as_ref() == Some(&r.id))
+                    && r.state == RunState::Idle
+                    && !(self.out.background)(&r.id)
+            })
+            .map(|r| r.id.clone())
+    }
+
     /// A task without subtasks that is still to be done.
     fn leaf(&self, n: &TaskNode) -> Result<Next, CaptainError> {
         let t = &n.task;
@@ -398,9 +502,7 @@ impl<'a> Look<'a> {
                 task_id: Some(t.id.clone()),
                 ..TrialListParams::default()
             })?;
-            let picked = trials
-                .first()
-                .is_some_and(|x| x.trial.state == TrialState::Picked);
+            let picked = trials.iter().any(|x| x.trial.state == TrialState::Picked);
             if picked {
                 let ours = !self.reopened(&t.id)?;
                 return Ok(Next::stuck(Why::NotAdopted).or_wait(ours, Wait::Person));
@@ -411,7 +513,8 @@ impl<'a> Look<'a> {
                 return Ok(Next::Wait(Wait::Tasks));
             }
             let starts_itself = subtask || self.c.approved_from_draft(&t.id)?;
-            return Ok(Next::StartWorker.or_wait(starts_itself, Wait::Person));
+            // The scheduler would not start it by itself (`startable`).
+            return Ok(Next::stuck(Why::NotStarted).or_wait(starts_itself, Wait::Person));
         };
         if !n.ready && self.runs_of(&t.id).is_empty() {
             return Ok(Next::Wait(Wait::Tasks));
@@ -502,7 +605,13 @@ impl<'a> Look<'a> {
             }
         };
         let last = last_worker(self.c, &n.task.id)?;
-        for r in self.runs_of(&n.task.id).iter().chain(last.iter()) {
+        let planner = last_planner(self.c, &n.task.id)?;
+        if planner.is_some() {
+            let review = self.last_review(&n.task.id)?;
+            see(review.and_then(|a| a.answered_at).as_ref());
+        }
+        let runs = self.runs_of(&n.task.id).iter();
+        for r in runs.chain(&last).chain(&planner) {
             see(Some(&r.created_at));
             see(r.ended_at.as_ref());
             see(r.last_signal_at.as_ref());

@@ -178,8 +178,9 @@ describe.skipIf(!realDaemonAvailable())(
       await until('a1 to work', () => working(w, a1.id));
       await sleep(1500);
       expect(await working(w, a)).toBe(true);
-      await finish(w, a);
+      // The subtask first: marking a done would end what is still open under it.
       await finish(w, a1.id);
+      await finish(w, a);
       expect(await workers(w, a)).toHaveLength(1);
       expect((await checkInvariants(w)).violations).toEqual([]);
     });

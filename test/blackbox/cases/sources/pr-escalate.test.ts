@@ -142,6 +142,29 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
     });
   });
 
+  test('told before a daemon restart and silent after it: the person is asked', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      env: { ...FAST, CAPTAIN_ESCALATE_S: '6' },
+      agents: { worker: 'answers-each' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
+    await failCi(w, task.id, 15);
+    await until('the worker to hear CI failed', async () =>
+      Promise.resolve(inputs(w, run.id).some((t) => t.includes('CI failed'))),
+    );
+    await w.daemon.stop();
+    await w.daemon.start();
+    const escalated = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.filter((a) =>
+        a.body.includes('no leader can take it over'),
+      );
+    expect(await escalated()).toEqual([]);
+    await until('the person to be asked', async () => (await escalated()).length === 1);
+  });
+
   test('a deleted task does not keep the others from being escalated', async () => {
     const w = await world({
       github: { viewer: 'luke' },

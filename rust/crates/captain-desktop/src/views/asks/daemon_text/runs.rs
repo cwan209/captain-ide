@@ -16,9 +16,13 @@ const BY_ITSELF: &str = "the message goes by itself once that is closed";
 const SOURCE: &str = " keeps failing to poll: ";
 const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 const SAYS: &str = " It says: \"";
+const ANSWER_ONCE: &str =
+    "Claude keeps the answer for this repository: later agents do not ask again.";
+const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
 
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
+const TRIES_AGAIN: &str = "Captain has it go on by itself once Claude answers again";
 const NO_START_ON: &str = "The task could not start again on the model \"";
 const CLAUDE_SAYS: &str = "\nClaude says: ";
 
@@ -48,6 +52,16 @@ fn failed_turn(b: &str) -> Option<Said> {
     }
     if b.starts_with(FAILED_TURN) {
         let said = b.split_once(CLAUDE_SAYS)?.1.trim();
+        if b.contains(TRIES_AGAIN) {
+            return some(
+                failed,
+                tf!(
+                    "Claude 的服务器连不上或太忙，它停下了。Captain 会隔一会儿让它再试，恢复后自己接着做。想现在就试，给它留句话。\n{said}",
+                    "Claude's servers cannot be reached or are too busy, so it stopped. Captain has it try again every now and then, and it goes on by itself once they answer. To try right now, leave it a note.\n{said}"
+                ),
+                Next::OpenTask,
+            );
+        }
         return some(
             failed,
             tf!(
@@ -144,6 +158,19 @@ pub(super) fn waits_in_terminal(b: &str) -> Option<Said> {
         .and_then(|(_, s)| s.rsplit_once('"'))
         .map(|(s, _)| format!("\n{s}"))
         .unwrap_or_default();
+    let then = if rest.ends_with(ANSWER_ONCE) {
+        t!(
+            "\n只用回答一次：Claude 会为这个仓库记住，以后的 agent 不再问。",
+            "\nOnce is enough: Claude keeps the answer for this repository, and later agents do not ask."
+        )
+    } else if rest.ends_with(FIX_FILE) {
+        t!(
+            "\n这个文件修好之前，每个 agent 都会停在这里。",
+            "\nEvery agent stops here until that file is fixed."
+        )
+    } else {
+        ""
+    };
     let what = if rest.starts_with(", to sign in again") {
         t!(
             "Claude 要你重新登录，在它的终端里等着。",
@@ -162,7 +189,7 @@ pub(super) fn waits_in_terminal(b: &str) -> Option<Said> {
     };
     some(
         t!("去终端回答", "Waits in its terminal"),
-        format!("{what}{said}"),
+        format!("{what}{said}{then}"),
         Next::Terminal,
     )
 }

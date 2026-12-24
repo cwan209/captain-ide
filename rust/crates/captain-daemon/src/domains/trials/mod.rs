@@ -98,8 +98,6 @@ pub(crate) struct State {
     pub variants: HashMap<(String, i64), Live>,
     /// Worker or verifier run → its variant.
     pub by_run: HashMap<String, (String, i64)>,
-    /// A leader's trial over its budget cap, waiting for the person's yes (ask id → the start).
-    pub pending: HashMap<String, start::Pending>,
     /// Trials being stopped, or stopped: nothing of theirs starts any more.
     pub closing: HashSet<String>,
     pub subs: Vec<Subscription>,
@@ -115,6 +113,9 @@ pub struct Trials {
     pub(crate) command_timeout: Duration,
     pub(crate) state: Mutex<State>,
     pub(crate) saved: InFlightFile<runner::restart::SavedVariant>,
+    /// A leader's trial over its budget cap, waiting for the person's yes (ask id → the start). On
+    /// disk: the card outlives the daemon.
+    pub(crate) pending: InFlightFile<start::Pending>,
     pub(crate) report: OnceLock<Arc<Report>>,
     /// Held while one variant's `asked` is worked out and written.
     pub(crate) asking: Mutex<()>,
@@ -128,8 +129,10 @@ impl Trials {
         let command_timeout =
             Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let saved = InFlightFile::named(&rt.config.home, "trials-in-flight.json");
+        let pending = InFlightFile::named(&rt.config.home, "trials-asked.json");
         Arc::new(Self {
             saved,
+            pending,
             rt,
             store,
             worktrees,
@@ -191,15 +194,11 @@ impl Trials {
 
     /// Bus listener, under the store lock: only reads the batch.
     fn answered_pending(&self, batch: &Committed) -> Vec<(String, String)> {
-        let st = self.lock();
-        if st.pending.is_empty() {
-            return Vec::new();
-        }
         batch
             .0
             .iter()
             .filter(|e| e.json.get("type").and_then(Value::as_str) == Some("ask.answered"))
-            .filter(|e| st.pending.contains_key(&e.entity_id))
+            .filter(|e| self.pending.get(&e.entity_id).is_some())
             .filter_map(|e| {
                 let actor = e.json.get("actor").and_then(Value::as_str)?;
                 let answer = e
@@ -261,6 +260,7 @@ impl Domain for Trials {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        self.pending.load();
         let me = Arc::clone(&self);
         let on_run = self
             .rt

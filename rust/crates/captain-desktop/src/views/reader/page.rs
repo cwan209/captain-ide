@@ -50,6 +50,8 @@ enum Shown {
 #[allow(missing_debug_implementations)] // holds entities
 pub struct ReaderPage {
     path: PathBuf,
+    /// Beside Captain's chat, which names the file above it, not a page of its own.
+    beside: bool,
     /// The file as it was read last.
     stamp: Option<Stamp>,
     shown: Shown,
@@ -63,6 +65,14 @@ pub struct ReaderPage {
 }
 
 impl ReaderPage {
+    /// The same file beside Captain's chat (`views::home::beside`).
+    pub fn beside(path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) -> Self {
+        Self {
+            beside: true,
+            ..Self::new(path, line, cx)
+        }
+    }
+
     pub fn new(path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) -> Self {
         let watch = cx.spawn(async move |this, cx| {
             loop {
@@ -81,14 +91,12 @@ impl ReaderPage {
             } = to
                 && Path::new(path) == this.path
             {
-                this.source = false;
-                this.line = Some(*line);
-                this.go_to_line(cx);
-                cx.notify();
+                this.go(*line, cx);
             }
         });
         Self {
             path,
+            beside: false,
             stamp: None,
             shown: Shown::Reading,
             source: false,
@@ -99,10 +107,26 @@ impl ReaderPage {
         }
     }
 
+    /// Turns to a line of the text.
+    pub fn go(&mut self, line: u32, cx: &mut Context<Self>) {
+        self.source = false;
+        self.line = Some(line);
+        self.go_to_line(cx);
+        cx.notify();
+    }
+
+    fn on_screen(&self, cx: &App) -> bool {
+        match nav::navigator(cx).read(cx).current() {
+            Route::Home => self.beside,
+            Route::Reader { path, .. } => !self.beside && Path::new(path) == self.path,
+            _ => false,
+        }
+    }
+
     /// Reads the file if it changed since it was read last. Kept pages live on out of sight: only
     /// the one on screen looks.
     fn look(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let here = matches!(nav::navigator(cx).read(cx).current(), Route::Reader { path, .. } if Path::new(path) == self.path);
+        let here = self.on_screen(cx);
         let first = matches!(self.shown, Shown::Reading);
         if !here {
             // Said about the last look at the file; coming back is a new one.
@@ -207,19 +231,15 @@ impl ReaderPage {
         .detach();
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Which file it is.
+    fn name(&self, cx: &App) -> impl IntoElement + use<> {
         let name = self.path.file_name().unwrap_or_default();
         let name = SharedString::from(name.to_string_lossy().into_owned());
         let folder = self.path.parent().map(shown_folder).unwrap_or_default();
-        let text = matches!(self.shown, Shown::Text { .. });
         h_flex()
-            .w_full()
-            .flex_none()
-            .px_4()
-            .py_2()
+            .flex_1()
+            .min_w_0()
             .gap_2()
-            .border_b_1()
-            .border_color(Tone::Border.hsla(cx))
             .child(
                 div()
                     .id("reader-name")
@@ -242,6 +262,19 @@ impl ReaderPage {
                     .tooltip(parts::whole(folder.clone()))
                     .child(folder),
             )
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = matches!(self.shown, Shown::Text { .. });
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .when(!self.beside, |d| d.child(self.name(cx)))
             .when(text, |d| {
                 let view = cx.entity().downgrade();
                 d.child(parts::segmented(

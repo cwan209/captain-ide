@@ -279,6 +279,7 @@ fn the_daemon_still_writes_every_marker() {
                 NONE_PASSED,
                 NOT_STARTED,
                 ENDED,
+                NOT_PLANNED,
                 QUIET,
                 BLOCKED,
                 WAITING,
@@ -347,5 +348,16 @@ fn a_merge_left_unfinished_in_the_tasks_folder_is_told_in_the_persons_language()
     assert_eq!(
         said.text,
         "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：/w/t_1\n有冲突的文件：\n- a.rs\n- b.rs\n先把它做完，不要把冲突标记提交进去。不想要了就运行 `git -C /w/t_1 merge --abort`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Captain 会先合并再验收。"
+    );
+}
+
+#[test]
+fn a_leader_that_ended_before_its_plan_was_ready_can_go_on() {
+    let body = "Nothing is moving \"主任务\" (t_1): its leader ended before its plan was ready. Let it go on where it stopped (`capi run send r_1 --text \"…\"`), or submit the plan as it is (`capi plan submit t_1`).";
+    let said = standing(body).unwrap();
+    assert_eq!(said.next, Next::Resume);
+    assert_eq!(
+        said.text,
+        "负责人还没写完计划就退出了。点「接着做」，让它把计划写完。"
     );
 }

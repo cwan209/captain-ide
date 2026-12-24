@@ -27,6 +27,51 @@ fn after_home(rest: &str) -> Option<&str> {
 /// do anything besides running them: expand, substitute, redirect to a file, or put a command in
 /// the background.
 pub(super) fn commands(line: &str) -> Option<Vec<Simple>> {
+    split(line, false)
+}
+
+/// [`commands`], also of several lines and with the ways agents write a long text as an argument:
+/// escapes in double quotes, and `"$(cat <<'EOF' … EOF)"`. Not for a line that is allowed without
+/// the person's yes: macOS's old bash can read such a text differently.
+pub(super) fn commands_with_text(line: &str) -> Option<Vec<Simple>> {
+    split(line, true)
+}
+
+/// The text of a double-quoted word that `rest` is the inside of, and what follows the word.
+fn quoted_text(rest: &str) -> Option<(String, &str)> {
+    if let Some(doc) = rest.strip_prefix("$(cat <<'") {
+        let (end, body) = doc.split_once("'\n")?;
+        if end.is_empty() || !end.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        let mut at = 0;
+        for line in body.split_inclusive('\n') {
+            if line.trim_end_matches('\n') == end {
+                let after = body[at + line.len()..].trim_start().strip_prefix(")\"")?;
+                return Some((body[..at].trim_end_matches('\n').to_owned(), after));
+            }
+            at += line.len();
+        }
+        return None;
+    }
+    let mut text = String::new();
+    let mut chars = rest.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return Some((text, &rest[i + 1..])),
+            '$' | '`' => return None,
+            '\\' => match chars.next()?.1 {
+                e @ ('"' | '\\' | '$' | '`') => text.push(e),
+                '\n' => {}
+                e => text.extend(['\\', e]),
+            },
+            c => text.push(c),
+        }
+    }
+    None
+}
+
+fn split(line: &str, texts: bool) -> Option<Vec<Simple>> {
     let mut out = vec![Simple::default()];
     let mut word: Option<String> = None;
     let mut rest = line.trim();
@@ -43,12 +88,15 @@ pub(super) fn commands(line: &str) -> Option<Vec<Simple>> {
             rest = r;
             continue;
         }
-        let joint = ["&&", "||", "|", ";"]
+        let joint = ["&&", "||", "|", ";", "\n"]
             .into_iter()
-            .find(|j| rest.starts_with(j));
+            .find(|j| rest.starts_with(j) && (texts || *j != "\n"));
         if let Some(j) = joint {
             out.last_mut()?.words.extend(word.take());
             rest = rest[j.len()..].trim_start_matches([' ', '\t']);
+            if texts {
+                rest = rest.trim_start();
+            }
             // `;;`, `|&` and a line that starts with one leave an empty command behind.
             if out.last()?.words.is_empty() {
                 return None;
@@ -78,6 +126,11 @@ pub(super) fn commands(line: &str) -> Option<Vec<Simple>> {
             '\'' => {
                 let (text, after) = rest.split_once('\'')?;
                 word.get_or_insert_default().push_str(text);
+                rest = after;
+            }
+            '"' if texts => {
+                let (text, after) = quoted_text(rest)?;
+                word.get_or_insert_default().push_str(&text);
                 rest = after;
             }
             '"' => {

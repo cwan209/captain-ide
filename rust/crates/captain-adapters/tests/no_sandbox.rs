@@ -109,7 +109,7 @@ fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
         assert!(has(&sb["filesystem"]["denyRead"], f), "{f}");
     }
     let deny = s["permissions"]["deny"].as_array().unwrap();
-    assert!(deny.contains(&json!(format!("Read(/{user}/.ssh/id_*)"))));
+    assert!(deny.contains(&json!(format!("Read(/{user}/.ssh/id_ed25519)"))));
     // The sandbox does not hold the file tools. Not a rule: no yes could lift it for Bash.
     assert!(!deny.contains(&json!(format!("Edit(/{user}/.zshrc)"))));
     let hooks = s["hooks"]["PreToolUse"].as_array().unwrap();

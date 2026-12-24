@@ -28,6 +28,8 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3",
     "486bdb64faaa3f1a2a214ae4b1d8534b5813c25024163e2373991116014f156c",
     "3570c5d0941b64e32dafea831d43c83b53d1aaeb49623463a08c135970eb8f28",
+    "3125a473bb1ba18b91a5ec08c5b1e06a58444b14d52294c2cce4cebe0db55caa",
+    "339cab20b43f7be4cff035d4a70d711bd9d894e2786a3ab134a079ad2457ea2f",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -172,18 +174,45 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default as shipped until 12/23 evening: up to five questions at once, and a plan "in
+    /// Needs you" while it was still being checked (real Claude, round 6).
+    fn old_with_five_questions() -> String {
+        let questions = "2. the questions whose answers change the work and that only the person can answer (who gets it,
+   what must not change, which of two things they meant): mostly one or two, never more than three;
+3. what you propose: the scope, the rough approach, simple (one task run now) or a plan first, and
+   the repository. What you have a good answer to yourself is no question: decide it here in a few
+   words (\"cancelled dates stay out, unless you say otherwise\") and they correct it if it is wrong.
+
+Keep the whole message short enough to read at a glance on one screen: a short line for each point.
+
+";
+        let submits = "plan's prose and submits it. That starts a plan check, and the plan is in the person's Needs you
+only when the check is over, some minutes later: until then say that it is being checked, not that
+it waits for them. The
+";
+        for now in [questions, submits] {
+            assert!(TASK_SIZING_SKILL.contains(now));
+        }
+        TASK_SIZING_SKILL
+            .replace(questions, "2. the questions whose answers change the work (scope, what is left out, which repository,
+   constraints, how the result is checked): only those, at most about five;
+3. what you propose: the scope, the rough approach, simple (one task run now) or a plan first, and
+   the repository.
+
+")
+            .replace(submits, "plan's prose and submits it: that puts it in the person's Needs you and starts a plan check. The
+")
+    }
+
     /// The default as shipped until 12/23, when it did not say that a follow-up goes into the tree
     /// it belongs to (Luke 12/23).
     fn old_without_trees() -> String {
-        let start = TASK_SIZING_SKILL
+        let now = old_with_five_questions();
+        let start = now
             .find("## First: does it belong to a tree you already have?")
             .unwrap();
-        let end = TASK_SIZING_SKILL.find("## Talk it through first").unwrap();
-        format!(
-            "{}{}",
-            &TASK_SIZING_SKILL[..start],
-            &TASK_SIZING_SKILL[end..]
-        )
+        let end = now.find("## Talk it through first").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
     }
 
     /// The default as shipped until 12/22, when the terminal UI was removed.
@@ -260,6 +289,16 @@ mod tests {
         )
     }
 
+    /// Forgotten once (#1603): homes with the default of the day before would have kept it for good.
+    #[test]
+    fn a_changed_default_lists_the_one_before() {
+        assert_eq!(
+            sha256_hex(TASK_SIZING_SKILL.as_bytes()),
+            "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849",
+            "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
+        );
+    }
+
     #[tokio::test]
     async fn an_untouched_earlier_default_is_brought_up_to_date() {
         assert!(
@@ -269,6 +308,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        assert_eq!(
+            sha256_hex(old_with_five_questions().as_bytes()),
+            "339cab20b43f7be4cff035d4a70d711bd9d894e2786a3ab134a079ad2457ea2f"
+        );
         assert_eq!(
             sha256_hex(old_without_trees().as_bytes()),
             "3570c5d0941b64e32dafea831d43c83b53d1aaeb49623463a08c135970eb8f28"

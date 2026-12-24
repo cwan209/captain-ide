@@ -84,7 +84,11 @@ impl Captain {
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
         };
-        if let Some(t) = text {
+        let done = kind == "task.updated"
+            && j.pointer("/payload/after/intent").and_then(Value::as_str) == Some("done");
+        if let Some(t) = text
+            && !(done && self.hold_done(&e.entity_id, &t))
+        {
             self.notify(Origin::Agent, &t).await;
         }
     }

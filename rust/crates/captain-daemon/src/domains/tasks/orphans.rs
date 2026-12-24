@@ -45,10 +45,11 @@ impl Tasks {
         Ok(json!({ "removed": removed, "skipped": skipped }))
     }
 
-    /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3), then the
-    /// orphan scan (step 4), which lists and asks but never deletes.
+    /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3) and the
+    /// archives it cut off, then the orphan scan (step 4), which lists and asks but never deletes.
     pub async fn run_pending_cleanups(&self) -> Result<(), CaptainError> {
         cleanup::run_cleanups(&self.store, &self.worktrees, &self.rt.config.runs_dir, None).await?;
+        self.finish_archives().await?;
         self.tell_orphans(true)
     }
 

@@ -125,6 +125,15 @@ fn a_turn_that_failed_reads_well() {
             ask(
                 "stuck",
                 run,
+                "Claude stopped with an error on \"Say hi\" and waits. Captain has it go on by itself once Claude answers again. Send it a message to try right now.\nClaude says: API Error: 529 Overloaded",
+            ),
+            "529 Overloaded",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                run,
                 "Claude stopped with an error on \"Say hi\" and waits. Once the cause is gone, send it a message and it goes on.\nClaude says: API Error: Rate limit reached",
             ),
             "API Error: Rate limit reached",
@@ -140,6 +149,21 @@ fn a_turn_that_failed_reads_well() {
             Next::Start { leader: false },
         ),
     ]);
+}
+
+#[test]
+fn a_question_of_claudes_before_it_starts_says_that_once_is_enough() {
+    let body = format!(
+        "{IN_TERMINAL}, to answer it. It says: \"New MCP server found in this project: db\" Answer it in the run's terminal. {ANSWER_ONCE}"
+    );
+    let s = said(&ask("stuck", Some("r_1"), &body)).unwrap();
+    assert_eq!(s.next, Next::Terminal);
+    assert!(
+        s.text
+            .contains("\nNew MCP server found in this project: db\n"),
+        "{}",
+        s.text
+    );
 }
 
 #[test]
@@ -187,6 +211,7 @@ fn the_daemon_still_writes_every_marker() {
             &[
                 "Claude cannot use the model \\\"",
                 "Claude stopped with an error on \\\"",
+                TRIES_AGAIN,
                 "The task could not start again on the model \\\"",
                 "Claude says: ",
                 "to verify ",
@@ -198,7 +223,13 @@ fn the_daemon_still_writes_every_marker() {
         ("runs/service/drafts.rs", &[BY_ITSELF]),
         (
             "runs/service/program_status.rs",
-            &[IN_TERMINAL, "to sign in again", "to allow something"],
+            &[
+                IN_TERMINAL,
+                "to sign in again",
+                "to allow something",
+                ANSWER_ONCE,
+                FIX_FILE,
+            ],
         ),
         ("sources/defaults.rs", &[SOURCE]),
     ]);

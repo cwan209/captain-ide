@@ -1,5 +1,7 @@
 #![allow(clippy::many_single_char_names)]
 
+mod archive_cut_off;
+
 use std::path::Path;
 
 use captain_core::RunRole;

@@ -20,6 +20,7 @@ use captain_core::{
 use captain_protocol::{AskReason, CaptainError};
 
 use super::handover_told::{self, Told, has_open_question};
+use super::still_failing;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::policies::typed_input::{BY_MESSAGE, TYPED_MARK};
@@ -161,8 +162,13 @@ impl WorkerHandover {
         if task.intent == TaskIntent::Blocked && task.archived_at.is_none() {
             return self.on_blocked(&run, &task, last).await;
         }
+        // A leader heard of a failed check when it failed.
+        let failing = match self.leader_of(&task)? {
+            None => self.store.query(|c| still_failing::untold(c, &task.id))?,
+            Some(_) => None,
+        };
         let mut told = self.told(&run.id);
-        if told == Told::Reported {
+        if told == Told::Reported && failing.is_none() {
             if !self.card_answered(&run, &task)? {
                 return Ok(());
             }
@@ -180,6 +186,7 @@ impl WorkerHandover {
         // are normal there. One nobody spoke to just stopped (desktop dogfood #594: a 直接跑 task
         // sat idle for good), and so did one the person denied something (#251).
         if task.parent_id.is_none()
+            && failing.is_none()
             && self.in_talk(&task.id, &run.id, told)?
             && !self.was_denied(&task.id, &run.id)?
         {
@@ -210,6 +217,12 @@ impl WorkerHandover {
             return Ok(());
         }
         self.set_told(&run.id, Told::Reported);
+        if let Some(v) = failing {
+            let p = still_failing::card(&task, &run, &v, last);
+            self.store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+            return Ok(());
+        }
         let denied = self.denied_note(task_id, &run)?;
         let body = format!(
             "Worker {} on \"{}\" ({}){QUIET}{denied} Its last words:\n{}\nDecide: verify the task if the work is there (`{}`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",

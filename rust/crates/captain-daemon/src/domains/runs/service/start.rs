@@ -20,8 +20,8 @@ use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
 
 use super::{
-    BLOCKED_AT_TRUST, NeedsUser, Request, Restart, Runs, agent_role, conflict, lock, run_token,
-    uuid_v4, validation,
+    BLOCKED_AT_TRUST, NeedsUser, Request, Restart, Runs, Tools, agent_role, conflict, lock,
+    run_token, uuid_v4, validation,
 };
 
 /// A run whose row and launch plan are made and whose process is not started yet: `queued`, so
@@ -171,6 +171,32 @@ impl Runs {
         let _ = self.mcp_proxy.set(source);
     }
 
+    /// The person has words in `run`'s own terminal that they have not sent.
+    #[must_use]
+    pub fn has_unsent_words(&self, run: &Run) -> bool {
+        let Ok(adapter) = self.adapter(&run.adapter) else {
+            return false;
+        };
+        self.sup
+            .probe(&run.id)
+            .is_some_and(|s| adapter.box_has_text(&s))
+    }
+
+    /// The connectors a run of `role` started now would get, each with the tools it may use
+    /// beyond reading.
+    #[must_use]
+    pub fn connector_tools(&self, role: RunRole) -> Tools {
+        let Some(source) = self.mcp_proxy.get() else {
+            return BTreeMap::new();
+        };
+        let names: Vec<String> = source.servers_for(role, "").keys().cloned().collect();
+        let mut tools = source.auto_approve_for(&names);
+        for name in names {
+            tools.entry(name).or_default();
+        }
+        tools
+    }
+
     pub async fn start_run(&self, req: StartRunRequest, actor: &str) -> Result<Run, CaptainError> {
         self.start_run_as(req, actor, None).await
     }
@@ -302,6 +328,9 @@ impl Runs {
             self.queue(&id, r.carry.clone());
         }
 
+        // Before its config is written: one signed in meanwhile is then new to the next message.
+        let tools = self.connector_tools(req.role);
+        lock(&self.st).tools.insert(id.clone(), tools);
         let plain_place = match (&req.task_id, &self.worktrees) {
             (Some(t), Some(w)) => w.is_plain(t).unwrap_or(false),
             _ => false,
@@ -391,6 +420,9 @@ impl Runs {
         }
         if spec.policy.confine.is_some() && spec.sandbox.is_some() {
             lock(&self.st).asks_only_here.insert(id.clone());
+            if req.role == RunRole::Worker {
+                self.start_gpg_agent().await;
+            }
         }
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
         if req.role == RunRole::Worker

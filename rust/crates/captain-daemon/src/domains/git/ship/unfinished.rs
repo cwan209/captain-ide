@@ -152,6 +152,7 @@ impl ShipTrees {
                 Err(e) => tracing::error!(task = id, error = %e, "shipping a finished tree failed"),
             }
         }
+        self.finish_conflicts().await;
         let mut left = Vec::new();
         for t in done {
             match self.left_behind(&t).await {

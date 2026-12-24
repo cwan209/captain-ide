@@ -18,6 +18,8 @@ mod artifacts_view;
 mod asks_many_ui;
 #[path = "asks_ui.rs"]
 mod asks_ui;
+#[path = "beside_ui.rs"]
+mod beside_ui;
 #[path = "captain_avatar_ui.rs"]
 mod captain_avatar_ui;
 #[path = "captain_focus_ui.rs"]
@@ -130,6 +132,8 @@ mod tree_page;
 mod trial_ui;
 #[path = "wiki_view.rs"]
 mod wiki_view;
+#[path = "work_code_ui.rs"]
+mod work_code_ui;
 
 /// Cargo no longer finds test files by itself (`autotests = false`): one left out would never run.
 #[test]

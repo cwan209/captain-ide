@@ -321,7 +321,7 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     }>`ask create ${'Keep the old cache?'} --task-id ${kid.id}`;
 
     const v = (await w.capJson<{ task: Task }>`task get ${root.id}`).task.version;
-    await w.capJson`task set ${root.id} --intent done --expect-version ${v}`;
+    await w.capJson`task set ${root.id} --intent done --expect-version ${v} --yes`;
     await until("the agents' questions to close", async () =>
       (await asks()).filter((a) => a.author.startsWith('run:')).every((a) => a.state !== 'open'),
     );

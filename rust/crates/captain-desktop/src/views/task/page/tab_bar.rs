@@ -72,8 +72,8 @@ impl TaskPage {
                             cx,
                         )
                         .tooltip(t!(
-                            "用你的编辑器打开这个任务的代码；代码页里开着文件时，停在那个文件你点过或看到的那一行",
-                            "Open this task's code in your editor; with a file open in the Code tab, at the line you clicked or are looking at"
+                            "用你的编辑器打开这个任务的代码；旁边或代码页里开着文件时，停在那个文件你点过或看到的那一行",
+                            "Open this task's code in your editor; with a file open here or in the Code tab, at the line you clicked or are looking at"
                         ))
                         .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
                     )

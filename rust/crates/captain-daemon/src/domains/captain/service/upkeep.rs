@@ -121,6 +121,7 @@ impl Captain {
     /// Remind Captain to checkpoint after a while or when its context fills up, and close
     /// questions nobody answered (§11).
     pub fn start_timers(self: &Arc<Self>) {
+        self.start_done_news();
         let me = Arc::downgrade(self);
         let tick = self.opts.tick;
         let shutdown = self.rt.shutdown.clone();

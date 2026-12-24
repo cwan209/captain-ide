@@ -174,3 +174,26 @@ fn a_plan_opens_at_its_start(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!((top(cx).item_ix, top(cx).offset_in_item), (0, px(0.)));
 }
+
+/// The text is the same before and after; an app that stayed open kept saying the plan was missing
+/// where one opened later did not (exploratory test 12/23).
+#[gpui_kit::test]
+fn a_draft_that_is_started_drops_its_empty_plan(cx: &mut TestAppContext) {
+    let (_, page, _) = open(cx);
+    let mut d = plan();
+    d.nodes.truncate(1);
+    d.nodes[0].phase = "draft".into();
+    let doc = d.doc.as_mut().unwrap();
+    doc.markdown = "# 导出\n\n改一个按钮\n\n## Plan\n\n_No plan prose yet._\n".into();
+    doc.sections.clear();
+    doc.plan.as_mut().unwrap().prose = String::new();
+    let shown = |d: &PlanData, cx: &mut TestAppContext| {
+        cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
+        cx.update(|cx| page.read(cx).doc.texts().join("\n"))
+    };
+    assert!(shown(&d, cx).contains("还没有计划说明"));
+    d.nodes[0].phase = "approved".into();
+    let after = shown(&d, cx);
+    assert!(after.contains("改一个按钮"), "{after}");
+    assert!(!after.contains("还没有计划说明"), "{after}");
+}

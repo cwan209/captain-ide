@@ -1,0 +1,24 @@
+# A repository whose own Stop hook runs the tests: Captain's hook for the same Stop comes at once,
+# while the agent says that it still works (OSC 7501, Claude Code 2.1.357). The tests are red, so the
+# agent is sent on in the same turn: it fixes them, and hands over again when asked to.
+- print: "\e]7501;state=working:app=claude-code\a"
+- sh: |
+    set -e
+    echo work > work.txt; git add -A; git -c user.name=fake -c user.email=fake@example.com commit -qm work
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Done.'
+- sleep: 8s
+- sh: 'echo fixed > fixed.txt; git add -A; git -c user.name=fake -c user.email=fake@example.com commit -qm fix'
+- stop: 'The tests are green.'
+- print: "\e]7501;state=done:app=claude-code\a"
+- wait_input: { contains: 'changed while this task was being verified', timeout: 60s }
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Handed over again.'

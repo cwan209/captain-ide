@@ -300,15 +300,10 @@ async fn drafts_and_cards_for_the_leader() {
     assert_eq!(c.found(), vec![(kid, Why::Ended(run))]);
 }
 
-#[tokio::test]
-async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
-    use captain_core::domains::trials::{
-        CreateTrialParams, NewTrialVariant, PickParams, VariantEndParams, VariantRunParams,
-    };
-    let c = Case::new().await;
-    let t = c.task(None, "approved").await;
+fn trial_of(c: &Case, task: &str) -> String {
+    use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
     let p = CreateTrialParams {
-        task_id: t.clone(),
+        task_id: task.to_owned(),
         brief_snapshot: "b".into(),
         brief_hash: "h".into(),
         base_sha: "0".repeat(40),
@@ -325,9 +320,45 @@ async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
             .collect(),
         id: None,
     };
+    let created =
+        c.h.store
+            .command_as("user", |c, ctx| c.trial_create(ctx, &p));
+    created.unwrap().trial.trial.id
+}
+
+/// It had asked its leader, which did nothing with it: the eval ran for good.
+#[tokio::test]
+async fn an_agent_of_an_eval_that_nobody_answers_is_a_stall() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let trial_id = trial_of(&c, &t);
+    let runs = [1, 2].map(|variant| {
+        let run_id = c.run(&t, RunRole::Worker, &["working"]);
+        let p = captain_core::domains::trials::VariantRunParams {
+            trial_id: trial_id.clone(),
+            variant,
+            run_id: run_id.clone(),
+        };
+        c.h.store
+            .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
+            .unwrap();
+        run_id
+    });
+    c.moved(&runs[0], "idle", None);
+    assert_eq!(c.found(), vec![], "the other one works");
+    c.moved(&runs[1], "exited", None);
+    assert_eq!(c.found(), vec![(t.clone(), Why::Quiet(runs[0].clone()))]);
+    c.card(&t, "user");
+    assert_eq!(c.found(), vec![], "the person is asked");
+}
+
+#[tokio::test]
+async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
+    use captain_core::domains::trials::{PickParams, VariantEndParams, VariantRunParams};
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let trial_id = trial_of(&c, &t);
     let store = &c.h.store;
-    let created = store.command_as("user", |c, ctx| c.trial_create(ctx, &p));
-    let trial_id = created.unwrap().trial.trial.id;
     let elsewhere = c.task(None, "approved").await;
     for variant in [1, 2] {
         let p = VariantRunParams {
@@ -382,6 +413,35 @@ async fn drafts_left_alone_under_an_approved_task_hold_it_open() {
     assert_eq!(c.found(), vec![], "a subtask still has its turn to come");
 }
 
+/// Its leader was to write the plan and ended: no review, no card (exploratory test 12/23).
+#[tokio::test]
+async fn a_draft_whose_leader_ended_before_the_plan_stands_still() {
+    let c = Case::new().await;
+    let t = c.task(None, "draft").await;
+    assert_eq!(c.found(), vec![], "a draft nobody plans is the person's");
+    let run = c.run(&t, RunRole::Leader, &["working"]);
+    assert_eq!(c.found(), vec![]);
+    c.moved(&run, "exited", None);
+    assert_eq!(c.found(), vec![(t.clone(), Why::NotPlanned(run))]);
+    c.h.rt.clock.advance(1000);
+    c.h.ok("plan.submit", json!({"id": t})).await;
+    assert_eq!(c.found(), vec![], "the person is asked");
+    let asks =
+        c.h.ok("ask.list", json!({"taskId": t, "state": "open"}))
+            .await;
+    c.h.ok("ask.dismiss", json!({"id": asks["items"][0]["id"]}))
+        .await;
+    assert_eq!(c.found(), vec![], "the person closed it");
+}
+
+#[tokio::test]
+async fn a_draft_whose_leader_was_stopped_is_left_alone() {
+    let c = Case::new().await;
+    let t = c.task(None, "draft").await;
+    c.run(&t, RunRole::Leader, &["working", "killed"]);
+    assert_eq!(c.found(), vec![]);
+}
+
 #[tokio::test]
 async fn every_task_has_a_next_step_or_says_what_it_waits_for() {
     let mut c = Case::new().await;
@@ -431,7 +491,7 @@ async fn every_task_has_a_next_step_or_says_what_it_waits_for() {
     is(
         &c,
         [
-            (&root, wait(Wait::Answer)),
+            (&root, wait(Wait::Subtasks)),
             (&first, Next::Settled),
             (&second, wait(Wait::Answer)),
         ],
@@ -450,4 +510,48 @@ async fn finished_subtasks_lead_to_the_check() {
     assert_eq!(c.next()[&root], Next::Check { by_person });
     c.intent(&root, TaskIntent::Done);
     assert_eq!(c.next()[&root], Next::Settled);
+}
+
+#[tokio::test]
+async fn an_agent_at_work_above_or_ending_its_turn_holds_up_no_step() {
+    let mut c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let kid = c.task(Some(&root), "approved").await;
+    c.startable = vec![kid.clone()];
+    c.run(&root, RunRole::Leader, &["working"]);
+    assert_eq!(c.next()[&kid], Next::StartWorker);
+    c.startable.clear();
+    let worker = c.run(&kid, RunRole::Worker, &["working"]);
+    c.intent(&kid, TaskIntent::Verify);
+    let by_person = true;
+    assert_eq!(c.next()[&kid], Next::Check { by_person });
+    assert_eq!(c.found(), vec![], "but no card while somebody works");
+    c.moved(&worker, "exited", None);
+    c.run(&kid, RunRole::Verifier, &["working"]);
+    assert_eq!(c.next()[&kid], Next::Wait(Wait::Agent));
+}
+
+#[tokio::test]
+async fn new_work_under_a_reopened_tree_leads_to_its_check() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let first = c.task(Some(&root), "approved").await;
+    c.intent(&first, TaskIntent::Done);
+    c.intent(&root, TaskIntent::Done);
+    c.intent(&root, TaskIntent::Todo);
+    assert_eq!(c.found(), vec![], "the person says next what is missing");
+    let second = c.task(Some(&root), "approved").await;
+    c.intent(&second, TaskIntent::Done);
+    assert_eq!(c.next()[&root], Next::HandOver);
+    assert_eq!(c.found(), vec![(root, Why::NotHandedOver)]);
+}
+
+#[tokio::test]
+async fn a_draft_that_was_worked_on_is_checked() {
+    let c = Case::new().await;
+    let draft = c.task(None, "draft").await;
+    assert_eq!(c.next()[&draft], Next::Wait(Wait::Person));
+    c.intent(&draft, TaskIntent::Verify);
+    let by_person = true;
+    assert_eq!(c.next()[&draft], Next::Check { by_person });
 }

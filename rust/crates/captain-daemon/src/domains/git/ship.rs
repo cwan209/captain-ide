@@ -6,7 +6,7 @@
 //! With no PR host (no origin, or one on this disk), the tree lands on the default branch instead
 //! (`land.rs`, #347).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
@@ -16,7 +16,7 @@ use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
-use super::integration::{MergedLate, finished};
+use super::integration::finished;
 use super::land::{has_no_origin, which_remote};
 use super::worktrees::{Locks, Remote, Worktrees, branch_of};
 use crate::bus::Subscription;
@@ -45,6 +45,7 @@ mod heard;
 mod kept_back;
 mod landing;
 pub mod late;
+mod left_open;
 mod lfs;
 mod missed;
 mod moved_out;
@@ -100,7 +101,7 @@ pub struct ShipTrees {
     worktrees: Arc<Worktrees>,
     in_flight: Mutex<HashSet<String>>,
     /// PRs that conflicted while their task was open (`outgrown.rs`).
-    conflicts: Mutex<HashMap<String, Observed>>,
+    conflicts: InFlightFile<Observed>,
     /// One landing at a time per repository (`landing.rs`).
     landing: Locks,
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
@@ -110,7 +111,7 @@ pub struct ShipTrees {
     /// News of PRs nobody has dealt with yet (`news.rs`).
     news: InFlightFile<serde_json::Value>,
     waits: offline::Waits,
-    subs: Mutex<Vec<Subscription>>,
+    sub: Mutex<Option<Subscription>>,
 }
 
 impl std::fmt::Debug for ShipTrees {
@@ -138,18 +139,19 @@ impl ShipTrees {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
         let heard = Heard::named(&rt.config.home, "done-heard.json");
         let news = InFlightFile::named(&rt.config.home, "pr-news.json");
+        let conflicts = InFlightFile::named(&rt.config.home, "pr-conflicts.json");
         Arc::new(Self {
             rt,
             store,
             worktrees,
             in_flight: Mutex::default(),
-            conflicts: Mutex::default(),
+            conflicts,
             landing: Mutex::default(),
             saved,
             heard,
             news,
             waits: offline::Waits::default(),
-            subs: Mutex::default(),
+            sub: Mutex::new(None),
         })
     }
 
@@ -566,18 +568,11 @@ impl Domain for ShipTrees {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        // Before anything can add to them.
+        self.conflicts.load();
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
-        let me = Arc::clone(&self);
-        let late = self.rt.bus.on(move |c: &MergedLate| {
-            let (me, id) = (Arc::clone(&me), c.0.clone());
-            tokio::spawn(async move {
-                if let Err(e) = me.ship(&id).await {
-                    tracing::error!(task = id, error = %e, "could not look at work that came after its tree was done");
-                }
-            });
-        });
-        *self.subs.lock().unwrap_or_else(PoisonError::into_inner) = vec![sub, late];
+        *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
         let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
         let mut news = self.news.load();
@@ -596,10 +591,10 @@ impl Domain for ShipTrees {
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
-        self.subs
+        self.sub
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+            .take();
         Box::pin(async {})
     }
 }

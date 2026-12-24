@@ -118,6 +118,7 @@ impl Verify {
         }
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            me.about_to_check(&task, "handed over");
             if let Err(err) = me.verify_since(&task, None, None, seq).await {
                 tracing::error!(task, error = %err, "automatic verification failed to start");
                 me.not_checked(&task, Failed::ToStart, &err);

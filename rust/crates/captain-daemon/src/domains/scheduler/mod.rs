@@ -16,8 +16,10 @@ pub mod leaderless;
 mod leaders;
 mod next_step;
 mod queue;
+pub mod shadow;
 mod split;
 mod stalled;
+mod still_failing;
 pub mod stuck;
 mod unsplit;
 pub mod watchdog;
@@ -46,6 +48,7 @@ use crate::events::Committed;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use shadow::{Step, acting};
 use stuck::{clear_start_failure, raise_start_failure};
 
 #[derive(Debug, Clone, Copy)]
@@ -223,6 +226,7 @@ impl Scheduler {
                 req.model = run.model;
                 req.effort = run.effort;
             }
+            acting(&self.rt.bus, &task.task.id, Step::StartWorker, "scheduler");
             self.rt.run_control().start_run(req, "system").await
         }
         .await;

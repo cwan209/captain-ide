@@ -1,0 +1,6 @@
+# An error that does not pass by itself, as Claude Code 2.1.357 reports it.
+- emit:
+    hook: StopFailure
+    payload: { error: billing_error, last_assistant_message: 'Credit balance is too low' }
+- wait_input: { contains: 'Continue with your task', timeout: 30s }
+- stop: 'Told to go on.'

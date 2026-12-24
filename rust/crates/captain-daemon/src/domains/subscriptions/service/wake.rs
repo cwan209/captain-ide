@@ -89,8 +89,8 @@ impl Subscriptions {
             );
             if let Some(task_id) = &sub.task_id {
                 let key = format!("{task_id}|{}|{}", o.item_key, o.change.observation_key);
-                self.handling().insert(
-                    key.clone(),
+                self.handling.set(
+                    &key,
                     Handling {
                         run_id: run.id.clone(),
                         task_id: task_id.clone(),
@@ -107,12 +107,13 @@ impl Subscriptions {
                     let weak = self.me.clone();
                     tokio::spawn(async move {
                         let sha = fut.await;
-                        if let Some(me) = weak.upgrade()
-                            && let Some(h) = me.handling().get_mut(&key)
-                        {
-                            h.head_read = true;
-                            h.head = sha;
-                        }
+                        let Some(me) = weak.upgrade() else { return };
+                        me.handling.update(|m| {
+                            if let Some(h) = m.get_mut(&key) {
+                                h.head_read = true;
+                                h.head = sha;
+                            }
+                        });
                     });
                 }
             }
@@ -191,11 +192,13 @@ impl Subscriptions {
         // The handler's clock starts when it hears, not when the source saw it: the coalescing
         // window ate 60 of a 90 s escalation limit on the Mac mini (12/17).
         let heard = self.now();
-        for h in self.handling().values_mut() {
-            if h.run_id == target && h.since < heard {
-                h.since.clone_from(&heard);
+        self.handling.update(|m| {
+            for h in m.values_mut().filter(|h| h.run_id == target) {
+                if h.since < heard {
+                    h.since.clone_from(&heard);
+                }
             }
-        }
+        });
         let text = if let [one] = lines.as_slice() {
             format!("[Captain] {one}")
         } else {

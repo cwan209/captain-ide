@@ -161,11 +161,12 @@ fn sends_match() {
             "{name} user"
         );
         let relay = cc.send(&ctx, "[agent] run ended", "m_2", MessageSource::Relay);
-        assert_eq!(
-            serde_json::to_value(relay.unwrap()).unwrap(),
-            want["relay"],
-            "{name} relay"
-        );
+        // Only Rust numbers what it relays, so that no two messages are the same.
+        let mut relay = serde_json::to_value(relay.unwrap()).unwrap();
+        if let Some(Value::String(c)) = relay.pointer_mut("/0/frame/message/content") {
+            *c = c.strip_suffix(" #m_2").unwrap().to_owned();
+        }
+        assert_eq!(relay, want["relay"], "{name} relay");
         assert_eq!(
             serde_json::to_value(cc.interrupt(&ctx)).unwrap(),
             want["interrupt"],

@@ -89,7 +89,7 @@ flowchart LR
 **不变量**：一个已批准、没做完的任务，要么有 agent 在做，要么在排队，要么在等依赖，要么在检查，要么有一张卡。规则写在
 `scheduler/stalled.rs`；`watchdog.rs` 发现违反时只出卡，不替别人补动作，真正的 bug 在该负责下一步的那段代码里。
 
-"这个任务下一步是什么"写在 `scheduler/next_step.rs`，每个任务任何时候都有答案。现在的弱点：只有上面这个检查用它，各个 domain 还是按自己的判断动手。加新情况时，先在 `next_step.rs` 里想清楚它属于哪一类。
+"这个任务下一步是什么"写在 `scheduler/next_step.rs`，每个任务任何时候都有答案。现在的弱点：只有上面这个检查用它，各个 domain 还是按自己的判断动手。`shadow.rs` 把每次动手和规则比一遍，记在 daemon 日志里（`grep '"next step'`），用来决定要不要让它们改听规则的。加新情况时，先在 `next_step.rs` 里想清楚它属于哪一类。
 
 另外几个独立的 domain：`captain`（常驻的协调 agent）、`trials`（同一任务用不同模型各做一遍）、`sources` 和 `subscriptions`（轮询 GitHub 等，按规则唤醒 agent）、
 `connectors`（替 agent 登录 MCP 服务，令牌不给 agent）、`browser`（agent 和人共看的 Chrome）、`report`（时间和 token 花在哪）、`wiki`。

@@ -110,6 +110,24 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
+                "Task t_1 \"Add login\" was marked done without passing verification. Its commits are only on the branch captain/t_1, not in main. Unfinished subtasks keep their commits on their own branches: \"Form\" (captain/t_2)",
+            ),
+            "\n\"Form\" (captain/t_2)",
+            Next::Offer,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" was marked done without passing verification. Unfinished subtasks keep their commits on their own branches: \"Form\" (captain/t_2)",
+            ),
+            "\n\"Form\" (captain/t_2)\n",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
                 "Task t_1 \"Add login\" was marked done without passing verification. Pushed captain/t_1, but gh could not open a PR: not signed in",
             ),
             "not signed in",

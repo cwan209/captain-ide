@@ -12,7 +12,7 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::unverified::is_offer;
-use super::{ShipTrees, sent_by_hand, submodules};
+use super::{ShipTrees, left_open, sent_by_hand, submodules};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{NO_HOST, RETRIED};
 use crate::domains::git::worktrees::{branch_of, lock_for};
@@ -119,6 +119,10 @@ impl ShipTrees {
             return Ok(None);
         };
         let repo = Path::new(&rec.repo);
+        if left_open::is_card(ask) {
+            let left = self.left_open(&task, repo).await?;
+            return Ok(left.is_none().then_some("nothing is left behind any more"));
+        }
         if !is_offer(ask) && !ask.body.contains(NO_HOST) {
             return self.sent_by_hand(ask, &task, repo).await;
         }

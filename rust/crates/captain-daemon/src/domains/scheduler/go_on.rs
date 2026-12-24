@@ -9,7 +9,7 @@ use captain_core::Ask;
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::next_step::last_worker;
+use super::next_step::{last_planner, last_worker};
 use super::stalled::Why;
 use super::watchdog::{Watchdog, is_ours};
 use crate::events::Committed;
@@ -20,6 +20,8 @@ pub(super) const GO_ON: &str = "Go on";
 
 /// What the agent reads.
 const NOTE: &str = "Your process ended in the middle of this task: nobody stopped you on purpose. The last tool call may not have completed. See what is already done in this directory (`git status`, `git log`), then finish the task as its brief says.";
+
+const PLAN_NOTE: &str = "Your process ended while you were writing this plan: nobody stopped you on purpose. The last tool call may not have completed. Finish the plan and submit it.";
 
 /// The desktop card finds the reason by these words.
 const COULD_NOT: &str = " It could not go on: ";
@@ -57,7 +59,11 @@ impl Watchdog {
         let Some(task) = &ask.task_id else {
             return Ok(());
         };
-        let Some(run) = self.store.query(|c| last_worker(c, task))? else {
+        let (planner, worker) = self
+            .store
+            .query(|c| Ok((last_planner(c, task)?, last_worker(c, task)?)))?;
+        let note = if planner.is_some() { PLAN_NOTE } else { NOTE };
+        let Some(run) = planner.or(worker) else {
             return Ok(());
         };
         // Someone was quicker, with a message or a new agent.
@@ -66,7 +72,7 @@ impl Watchdog {
         }
         let rc = self.rt.run_control();
         let sent = rc
-            .write_to_agent(&run.id, NOTE, "", Origin::System)
+            .write_to_agent(&run.id, note, "", Origin::System)
             .await
             .map(drop);
         match &sent {
@@ -79,7 +85,7 @@ impl Watchdog {
     /// For the card that comes after such an answer: the same words again, with nothing about the
     /// answer, read as a button that does nothing (exploratory test 12/23).
     pub(super) fn not_resumed(&self, why: &Why) -> String {
-        let Why::Ended(run) = why else {
+        let (Why::Ended(run) | Why::NotPlanned(run)) = why else {
             return String::new();
         };
         let st = self.lock();

@@ -109,6 +109,35 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  // Real Claude 12/23: a red card for the seconds until the worker had mended it, three in a day.
+  test('no card while its worker mends it, and one when that worker stops instead', async () => {
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_WORKER_HANDOVER: '1' },
+    });
+    const { task, run } = await startWorker(w, 'Document the API');
+    const told = (what: string) => w.agentLog().some((e) => String(e['text']).includes(what));
+
+    await until('the worker to hear of it', () => Promise.resolve(told('Fix this, then set')));
+    expect(await asksOf(w, task.id)).toEqual([]);
+    expect((await getTask(w, task.id)).intent).toBe('todo');
+
+    await until('the card', async () => (await asksOf(w, task.id)).length > 0);
+    expect(told('is still todo')).toBe(true);
+    const asks = await asksOf(w, task.id);
+    expect(asks).toEqual([
+      expect.objectContaining({ kind: 'verify_fail', routeTo: 'user', state: 'open' }),
+    ]);
+    expect(asks[0]?.runId).toBe(run.id);
+    expect(asks[0]?.body).toMatch(/partial \(1\/2\):\n[^]*README not updated/);
+    expect(asks[0]?.body).toContain('stopped without handing it over again');
+
+    // Told once: not again when it ends one more turn.
+    await w.capJson`run send ${run.id} --text ${'anything new?'}`;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await asksOf(w, task.id)).toHaveLength(1);
+  });
+
   test('a partial verdict carries its score to Needs you and keeps the worker', async () => {
     const w = await world({
       agents: { worker: 'complete-task', verifier: 'verify-partial' },
@@ -294,6 +323,40 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       .filter((e) => e.t === 'input' && pids.has(e.pid))
       .map((e) => String(e['text']));
     expect(heard.some((t) => t.includes('README 不用改') && t.includes('Rank results'))).toBe(true);
+  });
+
+  test('it is checked again too when Captain restarts in the middle of that leader’s turn', async () => {
+    const w = await world({
+      agents: { leader: 'slow-on-failed-check', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship search'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rank results'} --parent ${root.id} --brief ${'rank'} --acceptance ${'ranked\nfast'}`;
+    const { run: leader } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    await w.capJson`wait --any ${leader.id}:idle --timeout 30s`;
+    await w.capJson`task verify ${task.id}`;
+    const failed = async () =>
+      (await asksOf(w, task.id)).find((a) => a.kind === 'verify_fail' && a.state === 'open');
+    await until('a failed check', async () => (await failed()) !== undefined);
+    const ask = await failed();
+    await w.capJson`ask route ${ask?.id ?? ''} --route-to user`;
+    await w.capJson`ask answer ${ask?.id ?? ''} --text ${'Check it once more'}`;
+    await until('the leader to hear', () =>
+      Promise.resolve(
+        w.agentLog().some((e) => e.t === 'input' && String(e['text']).includes('once more')),
+      ),
+    );
+    await w.daemon.stop();
+    await w.daemon.start();
+    await until(
+      'a second check',
+      async () =>
+        (await w.capJson<{ items: Run[] }>`run list`).items.filter(
+          (r) => r.role === 'verifier' && r.taskId === task.id,
+        ).length === 2,
+    );
   });
 
   test('a change a verifier leaves behind is undone and the task checked again', async () => {

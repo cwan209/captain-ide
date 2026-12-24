@@ -76,8 +76,12 @@ impl ShipTrees {
         let host = !has_no_origin(&self.worktrees, repo).await?
             && self.worktrees.local_origin_dir(repo).await.is_none();
         // Without a PR host a subtask lands with its whole tree.
-        if (task.parent_id.is_some() && !host) || self.units_have_prs(task, repo).await? {
+        if task.parent_id.is_some() && !host {
             return Ok(());
+        }
+        self.until_stopped(task).await?;
+        if self.units_have_prs(task, repo).await? {
+            return self.name_left_open(task, repo).await;
         }
         let since = self.done_since(task)?;
         let offered = self
@@ -100,7 +104,7 @@ impl ShipTrees {
             || self.is_in(repo, &branch, &base).await
             || (host && self.in_a_pr(task, repo, &branch).await?)
         {
-            return Ok(());
+            return self.name_left_open(task, repo).await;
         }
         self.has_default(repo).await?;
         let answer = if host { OPEN_PR } else { MERGE };
@@ -118,7 +122,9 @@ impl ShipTrees {
     ) -> Result<(), CaptainError> {
         self.worktrees.pin_checked(repo, &task.id).await?;
         let branch = branch_of(&task.id);
-        let text = format!("{OFFER}{branch}, not in {base}.{more}");
+        let left = self.left_open(task, repo).await?.unwrap_or_default();
+        self.close_left_open(task)?;
+        let text = format!("{OFFER}{branch}, not in {base}.{more}{left}");
         self.card(task, &text, &[answer], AskReason::WorkOffered)
     }
 
@@ -160,7 +166,7 @@ impl ShipTrees {
         Box::pin(git(repo, &inside, &opts)).await.code == 0
     }
 
-    fn asks_of(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {
+    pub(super) fn asks_of(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {
         let p = AskListParams {
             task_id: Some(task.id.clone()),
             ..AskListParams::default()
@@ -168,7 +174,7 @@ impl ShipTrees {
         self.store.query(|c| c.ask_all(&p))
     }
 
-    fn done_since(&self, task: &Task) -> Result<String, CaptainError> {
+    pub(super) fn done_since(&self, task: &Task) -> Result<String, CaptainError> {
         let mut since = String::new();
         self.each_past(task, |i| {
             if sets_intent(&i) {

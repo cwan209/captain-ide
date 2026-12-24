@@ -1,0 +1,11 @@
+# A leader whose turn takes a while when the person answers a failed check.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'The person answered the failed check'
+                steps:
+                  - sleep: 8s
+                  - stop: 'Nothing to change.'
+            default: [{ stop: 'Noted.' }]

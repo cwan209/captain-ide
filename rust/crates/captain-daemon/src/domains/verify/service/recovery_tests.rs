@@ -87,6 +87,23 @@ async fn one_that_was_judged_or_asked_about_is_left_alone() {
     assert!(missed.is_empty(), "{missed:?}");
 }
 
+#[tokio::test]
+async fn a_check_that_failed_for_the_disk_is_taken_up_again() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    Arc::clone(&h.domains.verify).stop().await;
+    let mine = task(&h).await;
+    handed_over(&h, &mine, None).await;
+    let e = CaptainError::new(captain_protocol::ErrorCode::Internal, "disk I/O error");
+    let verify = &h.domains.verify;
+    verify.not_checked(&mine, super::super::not_checked::Failed::ToStart, &e);
+    assert!(verify.missed_handovers(&HashMap::new()).is_empty());
+
+    let disk = crate::domains::disk::Disk::new(Arc::clone(&h.rt), Arc::clone(&h.store));
+    disk.close_owed_cards().unwrap();
+    let missed = verify.missed_handovers(&HashMap::new());
+    assert!(matches!(&missed[..], [Seen::HandedOver(t, _)] if *t == mine));
+}
+
 /// The verifier the harness started for `id`, and what a restart would find saved about it.
 async fn under_check(h: &Harness, id: &str) -> (String, Saved) {
     let worker = h.agent(RunRole::Worker, Some(id));

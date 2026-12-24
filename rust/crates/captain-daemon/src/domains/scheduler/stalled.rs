@@ -36,6 +36,8 @@ pub(super) enum Why {
     NotStarted,
     /// Its agent, this run, ended and left it unfinished.
     Ended(String),
+    /// A draft whose leader, this run, ended before the person was asked about its plan.
+    NotPlanned(String),
     /// Its agent sits at its prompt, and so does everyone else in the tree.
     Quiet(String),
     /// Its agent, this run, could not finish it and set it blocked, and everyone in the tree is quiet.
@@ -75,7 +77,11 @@ pub(super) fn still(c: &Core, out: &Outside<'_>) -> Result<Vec<Still>, CaptainEr
     let look = Look::new(c, out)?;
     let mut found = Vec::new();
     for n in look.nodes.values() {
-        if let Some((why, slow)) = due(look.next(n)?) {
+        let Some((why, slow)) = due(look.next(n)?) else {
+            continue;
+        };
+        // A step may be late while somebody works or the person has a card to answer.
+        if !look.busy(n) && !look.has_card(n) {
             found.push(Still {
                 task: n.task.id.clone(),
                 root: look.root(n).task.id.clone(),

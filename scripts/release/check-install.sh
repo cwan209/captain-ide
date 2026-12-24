@@ -8,7 +8,9 @@ set -eu
 
 tarball=${1:?check-install.sh <tarball> [web port]}
 port=${2:-4990}
-work=$(mktemp -d)
+# /tmp, not $TMPDIR: that is so long on macOS that the agents' sockets would not fit in the home, and
+# the daemon refuses to be installed there (checks.rs).
+work=$(mktemp -d /tmp/ci.XXXXXX)
 lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 daemon=""
 desktop=""
