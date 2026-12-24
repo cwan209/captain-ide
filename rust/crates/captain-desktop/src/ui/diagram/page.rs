@@ -161,7 +161,9 @@ impl Render for DiagramPage {
                 })
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        // The panel would take the keyboard, and has nothing to type in.
+                        window.prevent_default();
                         this.held = Some(ev.position);
                         cx.notify();
                     }),
