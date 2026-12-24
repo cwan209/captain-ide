@@ -1892,6 +1892,8 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   验收中人对 worker 说话（在终端里打字或发消息，Luke 12/24）：验收照常进行，状态不变；结论等 worker 答完这一轮才生效。prompt hook 会告诉 worker：
   是提问就只回答；要加活就先自己把任务设回 todo（验收随之作废），做完再交。worker 没说就改了代码的，结论不算，退回 worker 重新交。
   verify 命令运行期间有新提交，就在新提交上重跑命令。
+  brief 要求 verifier 用最小的命令判断、每条只跑一次；不在旧提交的副本上跑整套测试；环境里缺东西（凭据、Docker、网络、被别的 run 占用的容器）造成的失败
+  记 `[unchecked]`，不算任务失败；不停、不删不是自己启动的容器和进程（Luke 12/24）。
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
