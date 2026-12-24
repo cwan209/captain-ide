@@ -319,8 +319,7 @@ impl PlanPage {
         )
     }
 
-    /// Something to act on in the comment column. An empty or a settled one took half of a narrow
-    /// window from the plan (Mac mini 12/22, 900 px).
+    /// Something to act on in the comments.
     fn has_talk(&self) -> bool {
         self.talk.iter().any(|c| !c.resolved) || matches!(self.drafting, Draft::SendBack(_))
     }
@@ -346,15 +345,20 @@ impl PlanPage {
                     .flex_1()
                     .text_sm()
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
+                    .child(if open > 0 {
+                        tf!("评论 · {open} 条没解决", "Comments · {open} open")
+                    } else {
+                        t!("评论", "Comments").to_owned()
+                    }),
             )
+            .children(self.whole_button(cx))
             .children((open > 0).then(|| Self::steps(cx)))
     }
 
     /// Over the text while the comments sit under their words: a plan in parts, or a window with
     /// no room for the column (P9, 12/22: at 900 px it cut the table's columns off).
     pub(super) fn strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.has_talk().then(|| {
+        (self.has_talk() || super::model::can_comment(&self.data)).then(|| {
             let (boxed, _) = self.loose_parts();
             v_flex()
                 .id("plan-strip")
@@ -443,8 +447,8 @@ impl PlanPage {
                     .child(self.count(cx))
                     .children((all.is_empty() && !boxed).then(|| {
                         div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
-                            "在计划里选中文字就能评论；写计划的 agent 的回复会接在你的评论下面",
-                            "Select words in the plan to comment; replies from the agent that wrote it go under yours"
+                            "在计划里选中文字就能评论，也可以评论整份计划；写计划的 agent 的回复会接在你的评论下面",
+                            "Select words in the plan to comment, or comment on the whole plan; replies from the agent that wrote it go under yours"
                         ))
                     }))
                     .children(boxed.then(|| self.composer(cx)))
