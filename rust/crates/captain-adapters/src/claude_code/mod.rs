@@ -6,6 +6,7 @@ pub mod context_log;
 mod draft;
 mod gh_read;
 mod home_files;
+mod home_keys;
 mod input;
 mod jq_read;
 pub mod launch;

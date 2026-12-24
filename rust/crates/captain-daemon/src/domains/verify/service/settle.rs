@@ -48,6 +48,7 @@ impl Verify {
             self.drop_archived(&[task_id.to_owned()]);
             return Ok(());
         }
+        self.turn_over(task_id, panel).await?;
         let _acting = self.acting.read().await;
         // Those who deliver a task that becomes done are about to stop too.
         if self.stopping() {

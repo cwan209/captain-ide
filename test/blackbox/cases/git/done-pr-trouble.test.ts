@@ -109,6 +109,55 @@ describe.skipIf(!realDaemonAvailable())(
       expect(creates(w)).toHaveLength(1);
     });
 
+    // Round 7: a conflict where there was none, and a line of the README that landed twice.
+    test.each([
+      ['conflicts with its own past', 'changed again\n', 'CONFLICTING'],
+      ['would land a line twice', null, 'MERGEABLE'],
+    ])('no PR on top of a squashed one %s', async (_, changed, mergeable) => {
+      const { w, task, branch, git } = await delivered();
+      const second = await w.capJson<{
+        task: Task;
+      }>`task new Farewell --phase approved --brief hi --acceptance ok`;
+      await w.capJson`run start ${second.task.id}`;
+      const upper = `captain/${second.task.id}`;
+      await until('the second PR', async () =>
+        (await notes(w, second.task.id)).some((t) => t.includes('opened by Captain, draft')),
+      );
+      const last = changed ?? 'top\n\nonce\n\nmore\n';
+      const as = ['-c', 'user.name=w', '-c', 'user.email=w@example.com'];
+      const at = (id: string, ...args: string[]) =>
+        execFileSync('git', ['-C', join(w.home, 'worktrees', id), ...as, ...args]);
+      const commit = (id: string, text: string) => {
+        writeFileSync(join(w.home, 'worktrees', id, `${task.id}.txt`), text);
+        at(id, 'commit', '-qam', 'Say it');
+        at(id, 'push', '-q', 'origin', 'HEAD');
+      };
+      commit(task.id, 'top\n\nonce\n');
+      at(second.task.id, 'merge', '-q', '--no-edit', branch);
+      commit(second.task.id, last);
+      git('fetch', '-q');
+      git('merge', '-q', '--squash', `origin/${branch}`);
+      git('commit', '-q', '-m', 'Greeting (#1)');
+      git('push', '-q', 'origin', 'HEAD:main');
+      const before = told(w).length;
+      const pr = { repo: 'acme/app', checks: 'SUCCESS' } as const;
+      const headSha = git('rev-parse', `origin/${branch}`);
+      const mergeSha = git('rev-parse', 'HEAD');
+      w.github?.set([
+        { ...pr, number: 1, headRef: branch, state: 'MERGED', headSha, mergeSha },
+        { ...pr, number: 2, headRef: upper, mergeable },
+      ]);
+      await w.capJson`source poll gh-mine`;
+      await until('the merge to be noted', async () =>
+        (await notes(w, second.task.id)).some((t) => t.includes('merged main in and pushed')),
+      );
+      git('fetch', '-q');
+      git('merge-base', '--is-ancestor', 'origin/main', `origin/${upper}`);
+      expect(git('show', `origin/${upper}:${task.id}.txt`)).toBe(last.trim());
+      expect(told(w)).toHaveLength(before);
+      expect(await openAsks(w)).toEqual([]);
+    });
+
     test('commits somebody pushed to the PR come along, in the merge and to the agent', async () => {
       const { w, task, branch, git, merge, trouble } = await delivered();
       git('checkout', '-q', branch);

@@ -220,6 +220,10 @@ impl Runs {
                         tokio::spawn(async move { me.on_network_refused(&r, hint).await });
                     }
                 }
+                AgentEvent::Blocked {
+                    kind: BlockedKind::StartDialog,
+                    detail,
+                } => self.ask_start_dialog(&run, detail.as_deref().unwrap_or_default()),
                 AgentEvent::Error {
                     kind,
                     message,

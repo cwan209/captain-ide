@@ -5,6 +5,9 @@
 //! Almost full: one card, and no new agent starts until there is room. Ran full: once there is
 //! room again the daemon restarts itself, since a restart is what looks at everything anew
 //! (runs, checks, landing), and leaves one card that says so.
+//!
+//! A disk that fails for a moment without being full (`SQLITE_IOERR`) loses the same things, so it
+//! is handled the same way, only not more often than every ten minutes: such a disk may be dying.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +15,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
-use captain_protocol::{AskReason, CaptainError};
+use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, TaskIntent};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::runtime::Runtime;
@@ -22,6 +25,19 @@ use crate::store::Store;
 /// How the cards start: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LOW: &str = "The disk with Captain's data is almost full ";
 const WAS_FULL: &str = "The disk with Captain's data ran full";
+
+const FAILED: &str = "The disk with Captain's data failed for a moment";
+/// How the system and `SQLite` say that a disk is full or broken. Cards about a start or a check
+/// that failed for it are out of date once the disk works again.
+const TROUBLE: [&str; 4] = [
+    "database or disk is full",
+    "No space left on device",
+    "disk I/O error",
+    "Input/output error",
+];
+
+/// Why those cards close, which says that nobody answered them.
+pub(crate) const WORKS_AGAIN: &str = "the disk works again";
 
 const MB: u64 = 1024 * 1024;
 /// Below this, git and the agents' own files are about to fail.
@@ -33,6 +49,8 @@ const EVERY: Duration = Duration::from_secs(5);
 const LASTING: u32 = 2;
 /// At most one restart in this time.
 const MIN_UPTIME: Duration = Duration::from_secs(30);
+/// The same for a disk that fails without being full.
+const MIN_UPTIME_FAILED: Duration = Duration::from_secs(600);
 
 /// What the rest of the daemon needs to know about the disk.
 #[derive(Debug, Default)]
@@ -40,6 +58,8 @@ pub struct DiskState {
     low: AtomicBool,
     /// Something could not be written: the daemon may have lost track.
     ran_full: AtomicBool,
+    /// The same, but the disk is not full.
+    failed: AtomicBool,
     restart: AtomicBool,
 }
 
@@ -55,12 +75,18 @@ impl DiskState {
         self.restart.load(Ordering::Relaxed)
     }
 
-    /// Takes note of `SQLite`'s own word for it (`SQLITE_FULL`).
+    /// Takes note of `SQLite`'s own word for it (`SQLITE_FULL`, `SQLITE_IOERR`).
     pub fn note_error(&self, e: &CaptainError) {
-        if e.body.message.contains("database or disk is full")
-            && !self.ran_full.swap(true, Ordering::Relaxed)
-        {
-            tracing::error!("the disk with Captain's data is full");
+        if e.body.code != ErrorCode::Internal {
+            return;
+        }
+        let says = |w: &str| e.body.message.contains(w);
+        if says("database or disk is full") {
+            if !self.ran_full.swap(true, Ordering::Relaxed) {
+                tracing::error!("the disk with Captain's data is full");
+            }
+        } else if says("disk I/O error") && !self.failed.swap(true, Ordering::Relaxed) {
+            tracing::error!("the disk with Captain's data fails");
         }
     }
 }
@@ -94,12 +120,18 @@ impl Looks {
         if self.roomy < LASTING {
             return Next::Nothing;
         }
+        let wait = if s.ran_full.load(Ordering::Relaxed) {
+            Some(MIN_UPTIME)
+        } else {
+            s.failed
+                .load(Ordering::Relaxed)
+                .then_some(MIN_UPTIME_FAILED)
+        };
+        if wait.is_some_and(|w| uptime >= w) {
+            return Next::Restart;
+        }
         if s.ran_full.load(Ordering::Relaxed) {
-            return if uptime < MIN_UPTIME {
-                Next::Nothing
-            } else {
-                Next::Restart
-            };
+            return Next::Nothing;
         }
         if s.low.swap(false, Ordering::Relaxed) || self.roomy == LASTING {
             Next::Recovered
@@ -137,6 +169,13 @@ fn is_ours(a: &Ask) -> bool {
     is_low(a) || a.is_card(AskReason::DiskWasFull, WAS_FULL)
 }
 
+/// A start or a check that failed only because of the disk. The next daemon tries it again, but
+/// not while its card is open: that waits for the person.
+fn is_owed_to_disk(a: &Ask) -> bool {
+    (a.is_for(AskReason::StartFailed) || a.is_for(AskReason::NotChecked))
+        && TROUBLE.iter().any(|w| a.body.contains(w))
+}
+
 impl Disk {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
@@ -157,16 +196,16 @@ impl Disk {
         free_bytes(&cfg.home)
     }
 
-    /// See `MIN_UPTIME`.
+    /// See `MIN_UPTIME`; tests do not wait for it.
     fn uptime(&self, started: Instant) -> Duration {
         if self.rt.config.test {
-            MIN_UPTIME
+            Duration::MAX
         } else {
             started.elapsed()
         }
     }
 
-    fn cards(&self) -> Result<Vec<Ask>, CaptainError> {
+    fn cards(&self, which: fn(&Ask) -> bool) -> Result<Vec<Ask>, CaptainError> {
         let mut open = self.store.query(|c| {
             c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
@@ -174,7 +213,7 @@ impl Disk {
                 ..AskListParams::default()
             })
         })?;
-        open.retain(is_ours);
+        open.retain(which);
         Ok(open)
     }
 
@@ -185,6 +224,23 @@ impl Disk {
         };
         self.store
             .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+        Ok(())
+    }
+
+    /// What they are about is tried again by a new daemon.
+    pub(crate) fn close_owed_cards(&self) -> Result<(), CaptainError> {
+        for a in self.cards(is_owed_to_disk)? {
+            // A check is taken up again only for a task that waits for one.
+            let waits = |t: &str| {
+                let got = self.store.query(|c| c.task_get(t))?;
+                Ok::<_, CaptainError>(got.task.task.intent == TaskIntent::Verify)
+            };
+            let again = a.is_for(AskReason::StartFailed)
+                || a.task_id.as_deref().map_or(Ok(false), waits)?;
+            if again {
+                self.dismiss(&a, WORKS_AGAIN)?;
+            }
+        }
         Ok(())
     }
 
@@ -202,7 +258,7 @@ impl Disk {
     }
 
     fn act(&self, next: &Next, free: u64, low: u64) -> Result<(), CaptainError> {
-        let open = self.cards()?;
+        let open = self.cards(is_ours)?;
         match next {
             Next::Nothing => {}
             Next::TellLow => {
@@ -220,14 +276,21 @@ impl Disk {
                 }
             }
             Next::Restart => {
-                self.file(AskReason::DiskWasFull, format!(
-                    "{WAS_FULL}, and Captain could not record what happened in that time. There is room again ({} MB free): Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now, but it happens again if the disk fills up. Close this card when you have read it.",
-                    free / MB
-                ))?;
+                let body = if self.rt.disk.ran_full.load(Ordering::Relaxed) {
+                    format!(
+                        "{WAS_FULL}, and Captain could not record what happened in that time. There is room again ({} MB free): Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now, but it happens again if the disk fills up. Close this card when you have read it.",
+                        free / MB
+                    )
+                } else {
+                    format!(
+                        "{FAILED} (it is not full), and Captain could not record what happened in that time. Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now. If this card comes again, check the disk. Close this card when you have read it."
+                    )
+                };
+                self.file(AskReason::DiskWasFull, body)?;
                 for a in &open {
                     self.dismiss(a, "there is room again")?;
                 }
-                tracing::warn!("the disk ran full and has room again: restarting");
+                tracing::warn!("the disk works again: restarting");
                 self.rt.disk.restart.store(true, Ordering::Relaxed);
                 self.rt.shutdown.cancel();
             }
@@ -248,6 +311,11 @@ impl Domain for Disk {
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         let cfg = &self.rt.config;
         if cfg.flag("CAPTAIN_DISK_WATCH") {
+            // Here, before scheduler and checks start, and not when the last daemon stopped: what it
+            // was starting then may have filed one more.
+            if let Err(e) = self.close_owed_cards() {
+                tracing::warn!(error = %e, "could not close cards about the disk");
+            }
             let mb = cfg.seconds("CAPTAIN_DISK_LOW_MB", LOW_MB);
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let low = (mb as u64).saturating_mul(MB);
@@ -324,11 +392,31 @@ mod tests {
     fn a_failed_write_between_two_looks_counts() {
         let (mut l, s) = (Looks::default(), DiskState::default());
         assert_eq!(l.look(200 * MB, 100 * MB, &s, LONG), Next::Nothing);
-        let e = |m: &str| CaptainError::new(captain_protocol::ErrorCode::Internal, m);
+        let e = |m: &str| CaptainError::new(ErrorCode::Internal, m);
         s.note_error(&e("no such table"));
         assert_eq!(l.look(200 * MB, 100 * MB, &s, LONG), Next::Recovered);
         s.note_error(&e("database or disk is full"));
         assert_eq!(l.look(200 * MB, 100 * MB, &s, LONG), Next::Restart);
+    }
+
+    #[test]
+    fn a_disk_that_fails_restarts_seldom() {
+        let (mut l, s) = (Looks::default(), DiskState::default());
+        s.note_error(&CaptainError::new(ErrorCode::Internal, "disk I/O error"));
+        assert_eq!(l.look(200 * MB, 100 * MB, &s, LONG), Next::Nothing);
+        let soon = Duration::from_secs(60);
+        assert_ne!(l.look(200 * MB, 100 * MB, &s, soon), Next::Restart);
+        assert_eq!(l.look(200 * MB, 100 * MB, &s, LONG), Next::Restart);
+    }
+
+    #[test]
+    fn words_of_a_person_are_no_disk_trouble() {
+        let s = DiskState::default();
+        s.note_error(&CaptainError::new(
+            ErrorCode::Validation,
+            "no task \"disk I/O error\"",
+        ));
+        assert!(!s.failed.load(Ordering::Relaxed));
     }
 
     #[test]

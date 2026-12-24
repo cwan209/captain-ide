@@ -5,10 +5,13 @@
 # it, not only the linker's one on the binary. No Developer ID: install.sh downloads with curl, which
 # sets no quarantine flag, so Gatekeeper does not ask (DESKTOP-PLAN §G3).
 #
-#   sh package.sh --bin <captain-desktop> --out <dir> --hash <build hash> [--version vX.Y.Z] [--test-app]
+#   sh package.sh --bin <captain-desktop> --out <dir> --hash <build hash> [--version vX.Y.Z] [--capi <file>] [--test-app]
 #
 # Writes <dir>/Captain.app. The build hash goes into Info.plist (CaptainBuildHash), so `capi doctor`
 # can tell whether the app matches the installed daemon.
+#
+# --capi: puts that capi beside the app's binary, where the app looks first (store/start.rs). For a
+# build from a checkout, which has no installed capi of its own.
 #
 # --test-app: a build that is started for a test on a Mac where someone uses Captain. macOS keeps
 # privacy permissions, login items and settings per bundle identifier, so with the real one a "yes" or
@@ -21,6 +24,7 @@ bin=""
 out=""
 hash=""
 version=""
+capi=""
 bundle_id=dev.captain.desktop
 name=Captain
 while [ $# -gt 0 ]; do
@@ -29,11 +33,13 @@ while [ $# -gt 0 ]; do
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --hash) hash="${2:?--hash needs a value}"; shift 2 ;;
     --version) version="${2:?--version needs a tag}"; shift 2 ;;
+    --capi) capi="${2:?--capi needs a file}"; shift 2 ;;
     --test-app) bundle_id=dev.captain.desktop.test; name="Captain Test"; shift ;;
     *) echo "package.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
 [ -f "$bin" ] || { echo "package.sh: --bin $bin not found" >&2; exit 2; }
+[ -z "$capi" ] || [ -f "$capi" ] || { echo "package.sh: --capi $capi not found" >&2; exit 2; }
 [ -n "$out" ] || { echo "package.sh: --out is required" >&2; exit 2; }
 case "$hash" in *[!A-Za-z0-9-]* | '') echo "package.sh: bad --hash '$hash'" >&2; exit 2 ;; esac
 
@@ -47,6 +53,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/captain-desktop"
 chmod 755 "$app/Contents/MacOS/captain-desktop"
+if [ -n "$capi" ]; then
+  cp "$capi" "$app/Contents/MacOS/capi"
+  chmod 755 "$app/Contents/MacOS/capi"
+  # Before the bundle: its signature takes no unsigned program inside.
+  codesign --force --sign - --timestamp=none "$app/Contents/MacOS/capi"
+fi
 sed -e "s/@VERSION@/$short/g" -e "s/@BUILD_HASH@/$hash/g" -e "s/@BUNDLE_ID@/$bundle_id/g" \
   -e "s/@NAME@/$name/g" "$here/Info.plist.in" >"$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"

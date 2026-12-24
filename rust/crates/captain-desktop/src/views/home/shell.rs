@@ -165,7 +165,9 @@ impl Dock {
         }
     }
 
-    fn has_keys(&self, window: &Window, cx: &App) -> bool {
+    /// The person is typing in one of the shells.
+    #[must_use]
+    pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
         self.panes(cx)
             .iter()
             .any(|p| p.read(cx).focus_handle().contains_focused(window, cx))

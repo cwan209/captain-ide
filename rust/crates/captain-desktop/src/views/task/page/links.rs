@@ -5,7 +5,7 @@ use gpui_kit::{Context, Entity};
 
 use super::{TaskPage, shipped};
 use crate::app::nav;
-use crate::app::routes::{Route, TaskTab};
+use crate::app::routes::Route;
 use crate::ui::open_path;
 use crate::ui::tone::Tone;
 use crate::views::task::links::{Artifact, WikiPage, fetches, groups, parse};
@@ -87,7 +87,8 @@ impl TaskPage {
     /// The task's code in the person's editor (`task::editor`), at the file the code tab shows:
     /// the editor gets the folder too, so one button does both. The notice says which editor.
     pub(super) fn open_in_editor(&mut self, cx: &mut Context<Self>) {
-        let shown = (self.tab == TaskTab::Code)
+        let shown = self
+            .code_on_screen()
             .then(|| self.tabs.code.as_ref()?.read(cx).editor_target(cx))
             .flatten();
         let (file, line) = shown.map_or((None, None), |(f, l)| (Some(f), l));

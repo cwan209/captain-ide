@@ -27,7 +27,7 @@ mod changed;
 mod died;
 pub(crate) mod findings;
 mod handed_early;
-mod judge;
+pub(crate) mod judge;
 mod leader;
 mod left_out;
 mod not_checked;
@@ -40,6 +40,7 @@ mod reworded;
 mod rework;
 mod settle;
 pub(crate) mod told;
+mod turn_over;
 mod withdraw;
 
 pub(crate) use reworded::reworded_since;

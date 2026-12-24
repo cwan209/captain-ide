@@ -3,23 +3,10 @@
 //! (exploratory test 12/23). So the person's next message starts Captain's session again when it
 //! lacks a connector, or a tool allowed since.
 
-use std::collections::BTreeMap;
-
 use captain_core::{Run, RunRole, RunState};
 
 use super::Captain;
-
-/// A connector's name, and the tools Captain may use beyond reading.
-pub(super) type Tools = BTreeMap<String, Vec<String>>;
-
-/// Something in `now` that a session started with `had` does not have. Less than before is no
-/// reason: the proxy refuses what was taken away.
-fn lacks(had: &Tools, now: &Tools) -> bool {
-    now.iter().any(|(name, tools)| {
-        had.get(name)
-            .is_none_or(|h| tools.iter().any(|t| !h.contains(t)))
-    })
-}
+pub(super) use crate::domains::runs::service::{Tools, lacks};
 
 impl Captain {
     pub(super) fn tools_now(&self) -> Tools {
@@ -41,33 +28,5 @@ impl Captain {
                     .query(|c| c.captain_session_resumes(s))
                     .unwrap_or_default()
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tools(of: &[(&str, &[&str])]) -> Tools {
-        let owned = |t: &&str| (*t).to_owned();
-        of.iter()
-            .map(|(n, t)| ((*n).to_owned(), t.iter().map(owned).collect()))
-            .collect()
-    }
-
-    #[test]
-    fn only_something_new_is_a_reason_to_start_again() {
-        let had = tools(&[("jira", &["createIssue"])]);
-        assert!(!lacks(&had, &had));
-        assert!(!lacks(&had, &tools(&[])));
-        assert!(!lacks(&had, &tools(&[("jira", &[])])));
-        assert!(lacks(
-            &had,
-            &tools(&[("jira", &["createIssue", "editIssue"])])
-        ));
-        assert!(lacks(
-            &had,
-            &tools(&[("jira", &["createIssue"]), ("slack", &[])])
-        ));
     }
 }

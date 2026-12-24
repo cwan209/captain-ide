@@ -352,7 +352,7 @@ fn a_deleted_tasks_trials_still_count_against_the_day() {
 }
 
 #[test]
-fn an_earlier_trial_lets_go_of_the_task_once_a_later_one_is_picked() {
+fn trials_let_go_of_the_task_once_any_of_them_is_picked() {
     let mut core = Core::open_in_memory().unwrap();
     let t = task(&mut core, None);
     let mut trials = Vec::new();
@@ -364,6 +364,7 @@ fn an_earlier_trial_lets_go_of_the_task_once_a_later_one_is_picked() {
         end(&mut core, &tr, 1, 0.1);
         trials.push(tr);
     }
+    assert!(core.trial_active_for_task(&t).unwrap());
     let pick = |core: &mut Core, tr: &str| {
         let p = PickParams {
             trial_id: tr.into(),
@@ -373,6 +374,6 @@ fn an_earlier_trial_lets_go_of_the_task_once_a_later_one_is_picked() {
         core.trial_pick(&ctx(), &p).unwrap();
         core.trial_active_for_task(&t).unwrap()
     };
-    assert!(pick(&mut core, &trials[0]), "the later one still waits");
+    assert!(!pick(&mut core, &trials[0]), "the later one only compares");
     assert!(!pick(&mut core, &trials[1]));
 }

@@ -1,12 +1,13 @@
 //! The page of one Markdown file (route `Reader { path }`): its text as a document, its source when
-//! asked, and the ways out of the app. The file is read again while the page is on screen, so a
+//! asked, and the ways out of the app. Beside Captain's chat it takes other text files too, which
+//! have only a source. The file is read again while the page is on screen, so a
 //! report an agent is still writing grows as you read.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::h_flex;
-use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::input::{Editor, EditorState, Position};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -15,15 +16,19 @@ use gpui_kit::{
 };
 
 use super::doc::{Doc, NOTICE_FOR};
-use super::file::{Read, Stamp, read, stamp};
+use super::file::{Read, Stamp, is_markdown, read, stamp};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::t;
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
+use crate::views::code::grammars;
+use crate::views::code::tree::language;
 
 /// How often the file is looked at while its page is on screen.
 const EVERY: Duration = Duration::from_secs(2);
+/// Kept in sight above the line a link names.
+const LINES_ABOVE: u32 = 4;
 
 /// Builds the page for a `Reader` route.
 pub fn page(route: &Route, _: &mut Window, cx: &mut App) -> AnyView {
@@ -38,7 +43,8 @@ enum Shown {
     Reading,
     Text {
         source: String,
-        doc: Entity<Doc>,
+        /// None for a file that is not Markdown.
+        doc: Option<Entity<Doc>>,
         /// Made at the first look at the source, which has the window an editor needs.
         editor: Option<Entity<EditorState>>,
         /// The editor holds an older text.
@@ -50,12 +56,16 @@ enum Shown {
 #[allow(missing_debug_implementations)] // holds entities
 pub struct ReaderPage {
     path: PathBuf,
+    /// Beside Captain's chat, which names the file above it, not a page of its own.
+    beside: bool,
     /// The file as it was read last.
     stamp: Option<Stamp>,
     shown: Shown,
     source: bool,
     /// The line to go to once the file has been read.
     line: Option<u32>,
+    /// The line last asked for: the editor opens there too.
+    at: Option<u32>,
     notice: Option<(SharedString, Tone)>,
     _moved: Subscription,
     /// Reads the file, then looks for changes; dropped with the page.
@@ -63,6 +73,14 @@ pub struct ReaderPage {
 }
 
 impl ReaderPage {
+    /// The same file beside Captain's chat (`views::home::beside`).
+    pub fn beside(path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) -> Self {
+        Self {
+            beside: true,
+            ..Self::new(path, line, cx)
+        }
+    }
+
     pub fn new(path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) -> Self {
         let watch = cx.spawn(async move |this, cx| {
             loop {
@@ -81,33 +99,61 @@ impl ReaderPage {
             } = to
                 && Path::new(path) == this.path
             {
-                this.source = false;
-                this.line = Some(*line);
-                this.go_to_line(cx);
-                cx.notify();
+                this.go(*line, cx);
             }
         });
         Self {
             path,
+            beside: false,
             stamp: None,
             shown: Shown::Reading,
             source: false,
             line,
+            at: line,
             notice: None,
             _moved: moved,
             _watch: watch,
         }
     }
 
+    /// Turns to a line of the text.
+    pub fn go(&mut self, line: u32, cx: &mut Context<Self>) {
+        self.source = false;
+        self.line = Some(line);
+        self.at = self.line;
+        self.go_to_line(cx);
+        cx.notify();
+    }
+
+    /// The lines of the source in sight, from 0; none while the source is not shown.
+    #[must_use]
+    pub fn lines_in_sight(&self, cx: &App) -> Option<std::ops::Range<usize>> {
+        match &self.shown {
+            Shown::Text {
+                editor: Some(editor),
+                ..
+            } => editor.read(cx).visible_row_range(),
+            _ => None,
+        }
+    }
+
+    fn on_screen(&self, cx: &App) -> bool {
+        match nav::navigator(cx).read(cx).current() {
+            Route::Home => self.beside,
+            Route::Reader { path, .. } => !self.beside && Path::new(path) == self.path,
+            _ => false,
+        }
+    }
+
     /// Reads the file if it changed since it was read last. Kept pages live on out of sight: only
     /// the one on screen looks.
     fn look(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let here = matches!(nav::navigator(cx).read(cx).current(), Route::Reader { path, .. } if Path::new(path) == self.path);
+        let here = self.on_screen(cx);
         let first = matches!(self.shown, Shown::Reading);
         if !here {
             // Said about the last look at the file; coming back is a new one.
             self.notice = None;
-            if let Shown::Text { doc, .. } = &self.shown {
+            if let Shown::Text { doc: Some(doc), .. } = &self.shown {
                 doc.update(cx, |doc, cx| doc.rest(cx));
             }
         }
@@ -145,7 +191,9 @@ impl ReaderPage {
                 } = &mut self.shown
                 {
                     if *source != text {
-                        doc.update(cx, |d, cx| d.set(text.clone(), cx));
+                        if let Some(doc) = doc {
+                            doc.update(cx, |d, cx| d.set(text.clone(), cx));
+                        }
                         *source = text;
                         *stale = true;
                     }
@@ -153,15 +201,20 @@ impl ReaderPage {
                 }
                 let base = self.path.parent().map(Path::to_owned);
                 Shown::Text {
-                    doc: cx.new(|cx| Doc::new(text.clone(), base, cx)),
+                    doc: is_markdown(&self.path)
+                        .then(|| cx.new(|cx| Doc::new(text.clone(), base, cx))),
                     source: text,
                     editor: None,
                     stale: false,
                 }
             }
-            Read::TooLong => Shown::Note(t!(
+            Read::TooLong if is_markdown(&self.path) => Shown::Note(t!(
                 "文件超过 256 KB，请在编辑器里打开。",
                 "The file is over 256 KB; open it in the editor."
+            )),
+            Read::TooLong => Shown::Note(t!(
+                "文件超过 1 MB，请在编辑器里打开。",
+                "The file is over 1 MB; open it in the editor."
             )),
             Read::NotText => Shown::Note(t!("这不是文本文件。", "This is not a text file.")),
             Read::Missing => Shown::Note(t!("文件已经不在了。", "The file is no longer there.")),
@@ -169,7 +222,7 @@ impl ReaderPage {
     }
 
     fn go_to_line(&mut self, cx: &mut Context<Self>) {
-        if let Shown::Text { doc, .. } = &self.shown
+        if let Shown::Text { doc: Some(doc), .. } = &self.shown
             && let Some(line) = self.line.take()
         {
             doc.update(cx, |d, cx| d.show_line(line, cx));
@@ -188,7 +241,7 @@ impl ReaderPage {
     }
 
     fn edit(&mut self, cx: &mut Context<Self>) {
-        let opened = open_path::edit(self.path.clone(), cx);
+        let opened = open_path::edit(self.path.clone(), self.at, cx);
         cx.spawn(async move |this, cx| {
             let notice = opened.await;
             let _ = this.update(cx, |this, cx| {
@@ -207,19 +260,15 @@ impl ReaderPage {
         .detach();
     }
 
-    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Which file it is.
+    fn name(&self, cx: &App) -> impl IntoElement + use<> {
         let name = self.path.file_name().unwrap_or_default();
         let name = SharedString::from(name.to_string_lossy().into_owned());
         let folder = self.path.parent().map(shown_folder).unwrap_or_default();
-        let text = matches!(self.shown, Shown::Text { .. });
         h_flex()
-            .w_full()
-            .flex_none()
-            .px_4()
-            .py_2()
+            .flex_1()
+            .min_w_0()
             .gap_2()
-            .border_b_1()
-            .border_color(Tone::Border.hsla(cx))
             .child(
                 div()
                     .id("reader-name")
@@ -242,6 +291,19 @@ impl ReaderPage {
                     .tooltip(parts::whole(folder.clone()))
                     .child(folder),
             )
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = matches!(self.shown, Shown::Text { doc: Some(_), .. });
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .when(!self.beside, |d| d.child(self.name(cx)))
             .when(text, |d| {
                 let view = cx.entity().downgrade();
                 d.child(parts::segmented(
@@ -274,12 +336,12 @@ impl ReaderPage {
         match &mut self.shown {
             Shown::Reading => note(t!("读取中…", "Loading…"), cx),
             Shown::Note(text) => note(text, cx),
-            Shown::Text { doc, .. } if !self.source => doc.clone().into_any_element(),
+            Shown::Text { doc: Some(doc), .. } if !self.source => doc.clone().into_any_element(),
             Shown::Text {
                 source,
+                doc,
                 editor,
                 stale,
-                ..
             } => {
                 // In place: a report that is still being written is read at the same time.
                 if let Some(editor) = editor.as_ref().filter(|_| *stale) {
@@ -291,14 +353,23 @@ impl ReaderPage {
                 }
                 *stale = false;
                 let editor = editor.get_or_insert_with(|| {
+                    grammars::register();
+                    let lang = language(&self.path.to_string_lossy()).unwrap_or("text");
                     cx.new(|cx| {
                         EditorState::new(window, cx)
-                            .language("markdown")
+                            .language(lang)
                             .line_number(true)
-                            .soft_wrap(true)
+                            .soft_wrap(doc.is_some())
                             .default_value(source.clone())
                     })
                 });
+                if let Some(line) = self.line.filter(|_| doc.is_none()) {
+                    if point_at(editor, line, window, cx) {
+                        self.line = None;
+                    } else {
+                        cx.defer_in(window, |_, _, cx| cx.notify());
+                    }
+                }
                 div()
                     .id("reader-source")
                     .test_support()
@@ -334,6 +405,30 @@ fn shown_folder(folder: &Path) -> SharedString {
     let short = home.and_then(|h| Some(PathBuf::from("~").join(folder.strip_prefix(h).ok()?)));
     let folder = short.unwrap_or_else(|| folder.to_owned());
     folder.to_string_lossy().into_owned().into()
+}
+
+/// Puts the line near the top, with its cursor. False before the first layout, which it needs.
+fn point_at(
+    editor: &Entity<EditorState>,
+    line: u32,
+    window: &mut Window,
+    cx: &mut Context<ReaderPage>,
+) -> bool {
+    let Some(row) = editor.read(cx).line_height() else {
+        return false;
+    };
+    // The cursor takes the keyboard, which is the chat's.
+    let typing = window.focused(cx);
+    let line = line.saturating_sub(1);
+    editor.update(cx, |e, cx| {
+        e.set_cursor_position(Position::new(line, 0), window, cx);
+        let above = f64::from(line.saturating_sub(LINES_ABOVE));
+        e.set_scroll_y_f64(-above * f64::from(f32::from(row)), cx);
+    });
+    if let Some(typing) = typing {
+        window.focus(&typing, cx);
+    }
+    true
 }
 
 impl Render for ReaderPage {

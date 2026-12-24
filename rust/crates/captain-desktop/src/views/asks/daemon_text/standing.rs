@@ -173,16 +173,16 @@ fn and_more(list: &str) -> String {
     }
 }
 
-/// The main task's check failed, and its leader let it lie.
+/// The main task's check failed, and its leader let it lie or is gone.
 fn not_passed(why: &str) -> Option<Said> {
     let said = between(why, CHECK_SAID, HAVE_IT)?;
     some(
         t!("验收没过", "Check not passed"),
         tf!(
-            "子任务都完成了，但这个任务的验收没过，之后没人管。验收者说：\n{said}\n告诉负责人怎么改，或者打开任务看看。",
-            "Every subtask is done, but the check of this task did not pass, and nothing has happened since. The checker said:\n{said}\nTell its leader what to change, or open the task."
+            "子任务都完成了，但这个任务的验收没过，之后没人管。验收者说：\n{said}\n还缺什么就留句话；已经改好了，或者觉得验错了，就点「重新验收」。",
+            "Every subtask is done, but the check of this task did not pass, and nothing has happened since. The checker said:\n{said}\nIf something is missing, say so; if it is fixed by now, or the checker is wrong, click “Verify again”."
         ),
-        Next::OpenTask,
+        Next::Verify,
     )
 }
 

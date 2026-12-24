@@ -2,7 +2,7 @@
 //! yet the task goes nowhere until then, so the app makes the ask itself: every place that shows or
 //! counts what waits on the person then has it (walk-through 12/23: only a grey ring said so).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -22,9 +22,15 @@ pub struct Row {
 }
 
 /// The newest eval of each task, where it is over with nothing picked. An older one was replaced by
-/// running the task's next.
+/// running the task's next, unless the person picked from it: then the newer one only compares, and
+/// the daemon refuses a pick.
 #[must_use]
 pub fn over(rows: Vec<Row>) -> Vec<Row> {
+    let picked: HashSet<String> = rows
+        .iter()
+        .filter(|r| r.state == "picked")
+        .map(|r| r.task_id.clone())
+        .collect();
     let mut newest: HashMap<String, Row> = HashMap::new();
     for row in rows {
         match newest.get(&row.task_id) {
@@ -35,7 +41,10 @@ pub fn over(rows: Vec<Row>) -> Vec<Row> {
             }
         }
     }
-    let mut out: Vec<Row> = newest.into_values().filter(|r| r.state == "done").collect();
+    let mut out: Vec<Row> = newest
+        .into_values()
+        .filter(|r| r.state == "done" && !picked.contains(&r.task_id))
+        .collect();
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }
@@ -93,6 +102,8 @@ mod tests {
     #[test]
     fn the_newest_eval_of_a_task_waits_once_it_is_over() {
         let rows = vec![
+            row("tr_7", "t_d", "done"),
+            row("tr_6", "t_d", "picked"),
             row("tr_5", "t_c", "stopped"),
             row("tr_4", "t_b", "picked"),
             row("tr_3", "t_b", "done"),

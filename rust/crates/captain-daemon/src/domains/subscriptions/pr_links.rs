@@ -6,7 +6,8 @@ use captain_core::domains::asks::DismissParams;
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
 use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
 use captain_core::{
-    AddWatchParams, AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent, Watch,
+    AddWatchParams, AskKind, AskListParams, AskState, Core, CreateAskParams, Task, TaskIntent,
+    Watch,
 };
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
@@ -80,9 +81,14 @@ pub fn record_pr(store: &Store, task_id: &str, url: &str) {
     }
 }
 
-/// `captain/t_<32 hex>` → the task id.
-#[must_use]
-pub fn task_of_branch(head: &str) -> Option<&str> {
+/// The task whose branch `head` is, by its worktree record, or by the name when it has none.
+pub fn task_of_branch(core: &Core, head: &str) -> Result<Option<String>, CaptainError> {
+    let known = core.task_of_branch(head)?;
+    Ok(known.or_else(|| id_in_branch(head).map(str::to_owned)))
+}
+
+/// `captain/t_<32 hex>`, what branches were called before they had readable names → the task id.
+fn id_in_branch(head: &str) -> Option<&str> {
     let id = head.strip_prefix("captain/")?;
     let hex = id.strip_prefix("t_")?;
     (hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
@@ -148,10 +154,10 @@ impl PrLinks {
             .get("headRef")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        if let Some(own) = task_of_branch(head)
-            && self.task(own).is_ok()
+        if let Some(own) = self.store.query(|c| task_of_branch(c, head))?
+            && self.task(&own).is_ok()
         {
-            self.attach(own, &o.item_key, url, &format!("its branch {head}"))?;
+            self.attach(&own, &o.item_key, url, &format!("its branch {head}"))?;
         }
         if matches!(o.change.kind.as_str(), "pr.merged" | "pr.closed") {
             for task_id in self.tasks_of(&o.item_key)? {
@@ -372,8 +378,8 @@ mod tests {
     #[test]
     fn task_branches() {
         let id = format!("t_{}", "a".repeat(32));
-        assert_eq!(task_of_branch(&format!("captain/{id}")), Some(id.as_str()));
-        assert_eq!(task_of_branch("captain/t_123"), None);
-        assert_eq!(task_of_branch("feature/x"), None);
+        assert_eq!(id_in_branch(&format!("captain/{id}")), Some(id.as_str()));
+        assert_eq!(id_in_branch("captain/t_123"), None);
+        assert_eq!(id_in_branch("feature/x"), None);
     }
 }

@@ -34,7 +34,7 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
                 " The check said: No test for the tax\nHave what is missing done, then verify it again (`capi task verify t_1`).",
             ),
             "No test for the tax",
-            Next::OpenTask,
+            Next::Verify,
         ),
         (
             card(NOT_ADOPTED, " Verify it (`capi task verify t_1`)."),

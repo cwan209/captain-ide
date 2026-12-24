@@ -10,7 +10,7 @@ use std::time::Duration;
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
-use super::{Worktrees, branch_of};
+use super::Worktrees;
 use crate::domains::git::cmd::{GitOptions, git};
 use crate::domains::proc::Output;
 
@@ -57,7 +57,7 @@ impl Worktrees {
         unit: &Task,
         lower: &Task,
     ) -> Result<Restacked, CaptainError> {
-        let left = format!("refs/heads/{}", branch_of(&lower.id));
+        let left = format!("refs/heads/{}", self.branch_of(&lower.id));
         self.follow(repo, unit, &left).await
     }
 
@@ -70,7 +70,7 @@ impl Worktrees {
         left: &str,
     ) -> Result<Restacked, CaptainError> {
         let (default, onto) = self.fetch_default(repo).await?;
-        let branch = branch_of(&unit.id);
+        let branch = self.branch_of(&unit.id);
         let full = format!("refs/heads/{branch}");
         if self.is_ancestor(repo, &onto, &full).await {
             return Ok(Restacked::Done);
@@ -103,7 +103,7 @@ impl Worktrees {
         start: &str,
     ) -> Result<Restacked, CaptainError> {
         let (default, onto) = self.fetch_default(repo).await?;
-        let full = format!("refs/heads/{}", branch_of(&unit.id));
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
         let old = self.g(repo, &["rev-parse", &full]).await?;
         let message = format!("Merge {default}");
         match self
@@ -172,7 +172,7 @@ impl Worktrees {
 
     /// Brings in the commits somebody pushed to `unit`'s own branch on origin.
     pub async fn take_theirs(&self, repo: &Path, unit: &Task) -> Result<Theirs, CaptainError> {
-        let branch = branch_of(&unit.id);
+        let branch = self.branch_of(&unit.id);
         let full = format!("refs/heads/{branch}");
         let theirs = self.remote_ref(repo, &branch).await;
         // Before the fetch: every commit this repository has seen that branch at so far.
@@ -335,7 +335,7 @@ mod tests {
             "notes.txt",
             "ONE!\ntwo\nthree\nfour\nfive\nsix\nseven\n",
         );
-        let from = branch_of(&lower.id);
+        let from = worktrees.branch_of(&lower.id);
         sh_git(&repo, &["push", "-q", "origin", &from]);
         Stack {
             _dir: dir,
@@ -351,7 +351,7 @@ mod tests {
     impl Stack {
         /// GitHub's "squash and merge" of the lower PR, then `more` as someone else's commit.
         fn squash(&self, more: Option<&str>) {
-            let from = format!("origin/{}", branch_of(&self.lower.id));
+            let from = format!("origin/{}", self.worktrees.branch_of(&self.lower.id));
             sh_git(&self.hub, &["fetch", "-q"]);
             sh_git(&self.hub, &["merge", "-q", "--squash", &from]);
             sh_git(&self.hub, &["commit", "-q", "-m", "lower (#1)"]);
@@ -408,7 +408,7 @@ mod tests {
         // The lower one changes, and the upper one takes it in.
         let low = s.worktrees.ensure(&s.lower.id).await.unwrap();
         commit_file(Path::new(&low.path), "below.txt", "x\n");
-        let from = branch_of(&s.lower.id);
+        let from = s.worktrees.branch_of(&s.lower.id);
         sh_git(&s.upper_dir, &["merge", "-q", "--no-edit", &from]);
         assert_eq!(own().await, "notes.txt");
         // It lands, beside somebody else's work.

@@ -32,6 +32,8 @@ fn archived_roots_carry_their_subtree_depth_first() {
     let kids: Vec<_> = e[0].kids.iter().map(|(d, k)| (*d, k.id.as_str())).collect();
     assert_eq!(kids, [(1, "a"), (2, "a1"), (1, "b")]);
     assert!(e[1].kids.is_empty());
+    assert_eq!(e[0].part_of, None);
+    assert!(e[1].meta(0).ends_with("1 个任务 · 属于「keep 任务」"));
 }
 
 #[test]

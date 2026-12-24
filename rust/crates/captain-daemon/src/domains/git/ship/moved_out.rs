@@ -10,7 +10,6 @@ use captain_protocol::CaptainError;
 
 use super::ShipTrees;
 use super::borrowed::parents_before;
-use crate::domains::git::worktrees::branch_of;
 use crate::events::Committed;
 
 /// Tasks that got another parent.
@@ -49,7 +48,7 @@ impl ShipTrees {
         task: &Task,
         repo: &Path,
     ) -> Result<bool, CaptainError> {
-        let tip = format!("refs/heads/{}", branch_of(&task.id));
+        let tip = format!("refs/heads/{}", self.worktrees.branch_of(&task.id));
         for from in self.store.query(|c| parents_before(c, &task.id))? {
             // The one it was under, or one further up that has that one's work.
             let mut at = Some(from);
@@ -58,7 +57,7 @@ impl ShipTrees {
                 let Ok(old) = self.store.query(|c| c.task_row(&id)) else {
                     break;
                 };
-                let into = format!("refs/heads/{}", branch_of(&id));
+                let into = format!("refs/heads/{}", self.worktrees.branch_of(&id));
                 if old.pr_per_subtask != Some(true)
                     && self.finished_tree(&id)?.is_some()
                     && self.worktrees.is_ancestor(repo, &tip, &into).await
@@ -102,7 +101,7 @@ mod tests {
         commit_file(Path::new(&dir), "kid.txt", "k\n");
         let dir = s.wt.ensure(&old.id).await.unwrap().path;
         if merged {
-            let kid = super::branch_of(&kid.id);
+            let kid = s.wt.branch_of(&kid.id);
             let merge = ["merge", "-q", "--no-ff", "--no-edit", &kid];
             sh_git(Path::new(&dir), &merge);
         }
@@ -152,7 +151,7 @@ mod tests {
         let (mid, kid) = out_of(&s, TaskIntent::Done, true).await;
         let top = create(&s.st, json!({"title": "top"}));
         let dir = s.wt.ensure(&top.id).await.unwrap().path;
-        let branch = super::branch_of(&mid.id);
+        let branch = s.wt.branch_of(&mid.id);
         let merge = ["merge", "-q", "--no-ff", "--no-edit", &branch];
         sh_git(Path::new(&dir), &merge);
         let version = s.st.query(|c| c.task_row(&mid.id)).unwrap().version;

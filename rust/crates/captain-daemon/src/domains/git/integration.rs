@@ -607,10 +607,7 @@ mod tests {
         match integ.above(&p).await.unwrap() {
             Above::Conflicts(q) => {
                 assert_eq!(q.task_id, stack[2].id);
-                assert_eq!(
-                    q.into,
-                    crate::domains::git::worktrees::branch_of(&stack[1].id)
-                );
+                assert_eq!(q.into, wt.branch_of(&stack[1].id));
             }
             _ => panic!("c has not taken it in yet"),
         }

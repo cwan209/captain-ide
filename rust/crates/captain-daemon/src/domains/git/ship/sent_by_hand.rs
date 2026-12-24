@@ -8,7 +8,6 @@ use captain_core::{Ask, AskKind, Task};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::ShipTrees;
-use crate::domains::git::worktrees::branch_of;
 
 /// Every card about work that is not where it should be: a task that is open again delivers it when
 /// it is done.
@@ -42,7 +41,7 @@ impl ShipTrees {
         if prs.iter().any(|p| p.created_at > ask.created_at) {
             return Ok(Some("its work has a pull request"));
         }
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let default = self.worktrees.default_branch(repo).await;
         if self.is_in(repo, &branch, &default).await {
             return Ok(Some("its work is on the default branch"));
@@ -61,7 +60,6 @@ mod tests {
 
     use super::super::landing::tests::Setup;
     use super::super::record_pr;
-    use super::branch_of;
     use crate::testkit::{set_intent, sh_git};
 
     #[tokio::test]
@@ -87,7 +85,7 @@ mod tests {
         record_pr(&s.st, &tasks[0].id, "https://github.com/a/b/pull/1");
         sh_git(
             &s.ws,
-            &["merge", "-q", "--no-edit", &branch_of(&tasks[1].id)],
+            &["merge", "-q", "--no-edit", &s.wt.branch_of(&tasks[1].id)],
         );
         set_intent(&s.st, &tasks[2].id, TaskIntent::Todo);
         s.ship.close_settled_cards().await.unwrap();

@@ -13,7 +13,6 @@ use super::ShipTrees;
 use super::outgrown::{AT_BASE, BACK_NOTE, FROM, NEEDS_YOU};
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::send_back::logged;
-use crate::domains::git::worktrees::branch_of;
 use crate::domains::sources::pr_status::{PrStatus, pr_key_of, pr_status_of};
 
 /// A card is read at a glance; the whole of it is in the task's report.
@@ -100,7 +99,10 @@ impl ShipTrees {
             return Ok(());
         };
         let repo = Path::new(repo);
-        let (branch, from) = (branch_of(&task.id), format!("^{}", back.from));
+        let (branch, from) = (
+            self.worktrees.branch_of(&task.id),
+            format!("^{}", back.from),
+        );
         let Some(pr) = self.last_pr(repo, &branch).await? else {
             return Ok(());
         };
