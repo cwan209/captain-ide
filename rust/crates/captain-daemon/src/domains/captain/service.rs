@@ -38,6 +38,7 @@ mod pr;
 mod pr_begun;
 mod pr_list;
 mod pr_read;
+mod pr_stacked;
 mod raw;
 mod recall;
 mod recheck_news;

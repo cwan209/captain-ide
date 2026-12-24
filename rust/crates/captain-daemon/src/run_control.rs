@@ -185,6 +185,11 @@ pub trait RunControl: Send + Sync {
         false
     }
 
+    /// Whether the person stopped this run themselves. Default: never.
+    fn stopped_by_person(&self, _run_id: &str) -> bool {
+        false
+    }
+
     /// Keeps the person's `text` for a leader they stopped as it wrote the plan, until they let it
     /// go on. False: it is no such leader, so the text is still to be sent. Default: never.
     fn keep_for_go_on(&self, _run_id: &str, _text: &str) -> bool {
