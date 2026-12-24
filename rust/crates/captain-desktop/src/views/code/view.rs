@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
+use super::inner_draw::Inner;
 use super::live::Watch;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::notes::Notes;
@@ -31,6 +32,8 @@ use crate::views::Call;
 use crate::views::reader::file::is_markdown;
 use captain_client::CallOptions;
 
+#[path = "view_inner.rs"]
+mod inner;
 #[path = "view_list.rs"]
 mod list;
 #[path = "view_mode.rs"]
@@ -56,6 +59,8 @@ enum Shown {
         state: Entity<DiffState>,
         /// Where "open in editor" goes when nothing is selected or scrolled to.
         first: Option<u32>,
+        /// The file as the diff it holds, if it is a patch itself.
+        inner: inner::AsPatch,
     },
     Text {
         path: String,
@@ -90,6 +95,8 @@ pub struct CodeView {
     selected: Option<String>,
     /// Diffs built lately, newest last, so going back to a file is instant.
     built: Vec<Built>,
+    /// And patch files drawn lately, by (node, path).
+    inners: Vec<((String, String), Inner)>,
     /// A patch is being fetched ahead.
     prefetching: bool,
     /// The list will be asked for again shortly.
@@ -145,10 +152,12 @@ impl CodeView {
             pages: page::AsPage {
                 diffs: false,
                 files: true,
+                patches: true,
             },
             seen: task_events(store.read(cx)),
             selected: None,
             built: Vec::new(),
+            inners: Vec::new(),
             prefetching: false,
             later: false,
             asking: 0,
@@ -312,6 +321,9 @@ impl CodeView {
         if let Some(repo) = self.repo_on_screen() {
             return repo.read(cx).editor_target(cx);
         }
+        if let (Some(inner), Some(path)) = (self.inner(), &self.selected) {
+            return Some((path.clone(), inner.line(cx)));
+        }
         match &self.shown {
             Shown::Patch {
                 path,
@@ -345,8 +357,11 @@ impl CodeView {
 
     pub(super) fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.mode = mode;
-        if let Shown::Patch { state, .. } = &self.shown {
+        if let Shown::Patch { state, inner, .. } = &self.shown {
             state.update(cx, |s, cx| s.set_mode(mode, cx));
+            if let inner::AsPatch::Yes(inner) = inner {
+                inner.set_mode(mode, cx);
+            }
         }
         cx.notify();
     }
@@ -393,7 +408,7 @@ impl CodeView {
 
     /// The comments on the shown diff, placed again only when they or the diff changed.
     fn place_notes(&mut self, cx: &mut Context<Self>) {
-        let Shown::Patch { path, text, .. } = &self.shown else {
+        let Some((path, text)) = self.text_for_notes() else {
             return;
         };
         let notes = self.notes.read(cx);
@@ -460,12 +475,17 @@ impl CodeView {
             if is_markdown(Path::new(path)));
         let body = match &self.shown {
             _ if self.as_page() => self.page_body(cx),
+            _ if let Some(inner) = self.inner() => self.inner_body(inner, cx),
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(self.nothing_open())
                 .into_any_element(),
-            Shown::Loading => div()
+            Shown::Loading
+            | Shown::Patch {
+                inner: inner::AsPatch::Reading,
+                ..
+            } => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("正在读取 diff…", "Loading the diff…"))

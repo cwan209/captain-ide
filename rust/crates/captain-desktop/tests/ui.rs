@@ -46,6 +46,8 @@ mod captain_table_ui;
 mod captain_thumb_ui;
 #[path = "code_comments.rs"]
 mod code_comments;
+#[path = "code_inner.rs"]
+mod code_inner;
 #[path = "code_view.rs"]
 mod code_view;
 #[path = "connectors_ui.rs"]
