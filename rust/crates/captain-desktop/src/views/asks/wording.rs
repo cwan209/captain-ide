@@ -131,16 +131,20 @@ pub fn person_text(a: &Ask) -> Option<String> {
             t!("写计划的 agent", "The agent that wrote it")
         };
         let note = a.body.split_once(NOTE_MARK).map_or("", |(_, n)| n.trim());
-        // The daemon's own words under the agent's.
-        let (note, gaps) = match note.strip_suffix(PLAN_GAPS) {
-            Some(said) => (said.trim_end(), true),
-            None => (note, false),
-        };
+        // The daemon's own words under the agent's, the last ones first.
+        let (note, wide) = without_end(note, PLAN_WIDE);
+        let (note, gaps) = without_end(note, PLAN_GAPS);
         let mut out = next.to_owned();
         if gaps {
             out.push_str(t!(
                 "\n这份计划不完整：帮你读懂它的介绍或图没写全。",
                 "\nThe plan is not complete: the introduction or drawings that help you read it are missing."
+            ));
+        }
+        if wide {
+            out.push_str(t!(
+                "\n这份计划有一层超过四个任务：写计划的 agent 被要求分组，但没有分。",
+                "\nMore than four tasks stand side by side in this plan: its agent was asked to group them and did not."
             ));
         }
         if !note.is_empty() {
@@ -160,6 +164,15 @@ pub fn person_text(a: &Ask) -> Option<String> {
 
 /// How the daemon ends the note of a plan that lacks its introduction (`plans/reviews/gaps.rs`).
 const PLAN_GAPS: &str = "This plan is not complete: its leader left out what helps you to read it.";
+
+/// The same for a plan with too many tasks on one level.
+const PLAN_WIDE: &str = "This plan has more than four tasks side by side: its leader was asked to group them and did not.";
+
+/// `note` without `end`, and whether it ended so.
+fn without_end<'a>(note: &'a str, end: &str) -> (&'a str, bool) {
+    note.strip_suffix(end)
+        .map_or((note, false), |said| (said.trim_end(), true))
+}
 
 /// The same from an older Captain, whose cards stay open over an update: the reason was in brackets
 /// or left out.
@@ -272,7 +285,11 @@ mod tests {
         {
             let plan = person_text(&ask(&format!("{bare}{note}{PLAN_GAPS}")));
             assert_eq!(plan, Some(format!("{short}{more}")));
+            let plan = person_text(&ask(&format!("{bare}{note}{PLAN_GAPS}\n\n{PLAN_WIDE}")));
+            let wide = "\n这份计划有一层超过四个任务：写计划的 agent 被要求分组，但没有分。";
+            assert_eq!(plan, Some(format!("{short}{wide}{more}")));
         }
+        daemon_text::testkit::daemon_writes(&[("plans/reviews/gaps.rs", &[PLAN_GAPS, PLAN_WIDE])]);
         assert_eq!(person_text(&ask("用哪个域名？")), None);
         let trust = person_text(&ask(
             "Claude has not been trusted in the workspace /w/x, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
