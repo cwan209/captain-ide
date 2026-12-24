@@ -543,13 +543,15 @@ impl Captain {
             }
             live = None;
         }
+        // The same conversation goes on in the new process: what it was told already counts.
+        let talk = live.clone();
         if p.origin == Origin::User
             && let Some(l) = live.take_if(|l| self.wants_new_tools(l))
         {
             self.stop_for_switch(Some(&l)).await;
         }
         let digest = if p.origin == Origin::User {
-            self.digest_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
+            self.digest_update(talk.as_ref().and_then(|r| r.session_ref.as_deref()))
         } else {
             None
         };
@@ -567,7 +569,7 @@ impl Captain {
             .prompt_pending
             .clone()
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
-        let style = self.take_style_note(p.origin, live.as_ref().map(|r| r.id.as_str()));
+        let style = self.take_style_note(p.origin, talk.as_ref().map(|r| r.id.as_str()));
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
             digest.as_ref().map(|(_, note)| note.as_str()),
