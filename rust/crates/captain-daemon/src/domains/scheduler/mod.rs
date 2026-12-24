@@ -15,7 +15,7 @@ pub mod leader_guide;
 pub mod leader_questions;
 pub mod leaderless;
 mod leaders;
-mod next_step;
+pub(super) mod next_step;
 mod not_joined;
 mod queue;
 pub mod shadow;
@@ -270,7 +270,10 @@ impl Scheduler {
             req.effort = effort;
             // The person may have chosen them for the start that failed.
             let (failed, before) = self.store.query(|c| {
-                Ok::<_, CaptainError>((unsplit::failed_start(c, task)?, before_reopen(c, task)?))
+                Ok::<_, CaptainError>((
+                    unsplit::failed_start(c, task)?,
+                    before_reopen(c, &task.task.id)?,
+                ))
             })?;
             if let Some(run) = failed {
                 req.model = run.model;

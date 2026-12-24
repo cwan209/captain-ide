@@ -32,12 +32,12 @@ pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainEr
 
 /// The agent that worked on the task before a person opened it again, or resumed it: it goes on in
 /// its own conversation.
-pub(super) fn before_reopen(c: &Core, n: &TaskNode) -> Result<Option<Run>, CaptainError> {
+pub(in crate::domains) fn before_reopen(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
     let worked = |r: &Run| r.role == RunRole::Worker && !never_worked(r);
-    let Some(run) = last_run(c, &n.task.id, worked)? else {
+    let Some(run) = last_run(c, task, worked)? else {
         return Ok(None);
     };
-    Ok(c.reopened_since_run(&n.task.id, &run.id)?.then_some(run))
+    Ok(c.reopened_since_run(task, &run.id)?.then_some(run))
 }
 
 /// The newest leader of a task that is still a draft: it was to write the plan.

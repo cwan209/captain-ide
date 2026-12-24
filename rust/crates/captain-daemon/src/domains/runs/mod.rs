@@ -39,6 +39,7 @@ use crate::domains::limits::Limiter;
 use crate::domains::run_tmp;
 use crate::domains::scheduler::SchedulerConfig;
 use crate::domains::scheduler::leader_guide::leader_brief;
+use crate::domains::scheduler::next_step::before_reopen;
 use crate::domains::tasks::decided::halted_after;
 use crate::domains::tasks::input::{check_effort, check_model};
 use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
@@ -297,6 +298,10 @@ impl RunsDomain {
         // A leader or verifier may join a worker.
         self.store
             .query(|c| c.check_role_free(&task.id, role, true))?;
+        // Paused or finished, then opened again: "Resume" and "Start" of the app gave it to a new
+        // agent, which knew nothing of the work so far. The scheduler had not (exploratory round
+        // 123, 12/24). A start with a model or a brief of its own asks for a new one.
+        let as_it_is = p.brief.is_none() && p.model.is_none() && p.effort.is_none();
         if let Some(l) = &self.limits {
             l.spawn(&call.caller)?;
         }
@@ -333,7 +338,15 @@ impl RunsDomain {
             .unwrap_or_else(|| self.runs.opts.default_model.clone());
         let mut req = StartRunRequest::new(&task.id, role, brief, model);
         req.effort = effort;
-        let run = self.runs.start_run(req, &call.caller.actor).await?;
+        let before = if as_it_is && role == RunRole::Worker {
+            self.store.query(|c| before_reopen(c, &task.id))?
+        } else {
+            None
+        };
+        let run = match before {
+            Some(prev) => self.runs.take_up_again(&prev.id, req).await?,
+            None => self.runs.start_run(req, &call.caller.actor).await?,
+        };
         if top {
             // Recorded now, so the task page shows its terminal while it plans.
             let p = SetLeaderParams {

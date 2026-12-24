@@ -182,6 +182,33 @@ describe.skipIf(!realDaemonAvailable())(
       },
     );
 
+    test.each(['done', 'blocked'] as const)(
+      '%s, then reopened and started by hand: its agent goes on; with a model, a new one starts',
+      async (held) => {
+        const w = await world({ agents: { worker: 'writes-back' } });
+        const { task } = await w.capJson<{ task: Task }>`task new Alone --acceptance ok`;
+        const stopped = async (turns: number) => {
+          await until('its turn', () => heard(w, task.id, turns));
+          await until('idle', async () => (await newest(w, task.id)).state === 'idle');
+          const run = await newest(w, task.id);
+          await setIntent(w, task.id, held);
+          await until('its end', async () => !live(await newest(w, task.id)));
+          await setIntent(w, task.id, 'todo');
+          return run;
+        };
+        await w.capJson`run start ${task.id}`;
+        const first = await stopped(1);
+        await w.capJson`run start ${task.id}`;
+        const second = await stopped(2);
+        expect(second.resumedFrom).toBe(first.id);
+        expect(second.sessionRef).toBe(first.sessionRef);
+        expect(told(w, task.id)[1]).toContain('This task is open again');
+        await w.capJson`run start ${task.id} --model opus`;
+        await until('the new agent', () => heard(w, task.id, 3));
+        expect((await newest(w, task.id)).sessionRef).not.toBe(first.sessionRef);
+      },
+    );
+
     test('reopened, its session gone: a new agent works on it, and the task says so', async () => {
       const { w, a, first } = await stoppedKid('done');
       w.forgetSession(first.sessionRef ?? '');
