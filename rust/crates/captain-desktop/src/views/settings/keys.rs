@@ -57,12 +57,12 @@ fn agents() -> Vec<Row> {
             [
                 t!("worker 的限制", "Worker limits"),
                 t!(
-                    "personal：只保护你的个人配置和密钥；auto：全由 auto mode 判断；sandbox：只能写任务目录，其他先问你",
-                    "personal: only your own settings and keys are closed; auto: auto mode judges everything; sandbox: outside the task's folder it asks you"
+                    "auto：没有沙箱，全由 Claude 的 auto mode 判断；personal：另外关上你的个人配置和密钥；sandbox：只能写任务目录，其他先问你",
+                    "auto: no sandbox, Claude's auto mode judges everything; personal: your own settings and keys are closed too; sandbox: outside the task's folder it asks you"
                 ),
             ],
-            "personal",
-            r#""agents": { "workerLimits": "personal" }"#,
+            "auto",
+            r#""agents": { "workerLimits": "auto" }"#,
         ),
         row(
             g,
