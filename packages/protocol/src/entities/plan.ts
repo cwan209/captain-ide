@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ActorSchema, TimestampSchema } from '../common.ts';
-import { TaskIdSchema } from '../ids.ts';
+import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 
 /** One line of plain text; line breaks in it become spaces. */
 const line = (max: number) => z.string().trim().min(1).max(max);
@@ -48,6 +48,8 @@ export type PlanAlternative = z.infer<typeof PlanAlternativeSchema>;
 export const PlanDecisionSchema = z.object({
   /** What is being decided, e.g. "Where do retries go?" (1.54.0). */
   question: line(120).optional(),
+  /** The part or subtask that it is about, so that a UI can show it there (1.61.0). */
+  task: IdRefSchema.optional(),
   /** What the person must know to choose, for someone who has read nothing else (1.54.0). */
   background: line(400).optional(),
   choice: line(120),
@@ -72,6 +74,32 @@ export const PlanRiskSchema = z.object({
 });
 export type PlanRisk = z.infer<typeof PlanRiskSchema>;
 
+/** How something works, in words and, where it helps, as a drawing (1.61.0). */
+export const PlanPictureSchema = z.object({
+  text: line(600),
+  /** Mermaid, `flowchart` or `sequenceDiagram`, without the code fence. */
+  drawing: z.string().trim().min(1).max(3000).optional(),
+});
+export type PlanPicture = z.infer<typeof PlanPictureSchema>;
+
+/**
+ * What a person reads before the tasks, when they know nothing of the work yet (1.61.0). It takes
+ * the place of `background` in a plan with several tasks.
+ */
+export const PlanOpeningSchema = z.object({
+  /** What is wrong and why it matters, with numbers where there are any. */
+  problem: line(800),
+  /** How it works today. */
+  today: PlanPictureSchema.optional(),
+  /** How it works once the plan is done. */
+  after: PlanPictureSchema.optional(),
+  /** The parts of the work, in which order, and why so. */
+  approach: line(800).optional(),
+  /** What the plan leaves out on purpose. */
+  leftOut: z.array(line(200)).max(6).optional(),
+});
+export type PlanOpening = z.infer<typeof PlanOpeningSchema>;
+
 /**
  * A plan written in parts instead of one text (1.44.0), so a UI can show what matters first.
  * Questions for the person are asks, and the tasks are the tree: neither belongs here.
@@ -81,6 +109,8 @@ export const PlanPartsSchema = z.object({
   goal: line(300),
   /** How things are today and why that needs changing (1.54.0). */
   background: line(600).optional(),
+  /** The introduction (1.61.0). */
+  opening: PlanOpeningSchema.optional(),
   /** Short facts on scope, e.g. "docs only", "no PR". */
   facts: z.array(line(60)).max(5).optional(),
   decisions: z.array(PlanDecisionSchema).max(10).optional(),

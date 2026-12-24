@@ -1,7 +1,9 @@
 //! Plan prose and the generated PLAN.md (§5.2, design/DECISIONS.md §3).
 
+mod opening;
 mod parts;
 
+pub use opening::{PlanOpening, PlanPicture};
 pub use parts::{
     PlanAlternative, PlanDecision, PlanDetails, PlanParts, PlanRisk, PlanSnippet, SetPartsParams,
 };

@@ -124,7 +124,15 @@ You do not implement it, and you never approve it yourself.
 capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
 {"goal": "One or two sentences: what will be true, and how.",
  "facts": ["docs only", "no PR"],
- "decisions": [{"question": "What is the prototype written in?",
+ "opening": {
+  "problem": "Two or three sentences: what goes wrong today, for whom, how often. One call in 20 fails when the network drops, and the person starts the command again by hand.",
+  "today": {"text": "How it works now: a command calls the service once and stops at the first error.",
+   "drawing": "flowchart LR\n  cmd[Command] --> call[One call]\n  call -->|network drops| stop[Command fails]"},
+  "after": {"text": "How it works then: the command waits and calls again, three times at most.",
+   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait] --> call\n  call -->|third time| stop[Command fails]"},
+  "approach": "The parts of the work, in which order, and why in that order.",
+  "leftOut": ["Uploads: they are not safe to repeat"]},
+ "decisions": [{"question": "What is the prototype written in?", "task": "t_1a2b",
    "background": "Retries are new here, and we want to see them work before the crate changes.",
    "choice": "Python", "why": "One sentence: why this one.",
    "details": {"does": "A script beside the crate", "pros": "Ready today",
@@ -135,14 +143,25 @@ capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
      "snippet": {"lang": "rust", "path": "src/retry.rs", "code": "pub fn call() {}"}}]}],
  "risks": [{"what": "The same task made twice", "consequence": "One sentence.",
    "guard": "What the plan does about it."}],
- "notes": "Optional Markdown, such as a Mermaid flowchart."}
+ "notes": "Optional Markdown for what fits nowhere above."}
 PLAN
 ```
    The Plan page shows each part in its own shape, so the person sees at once what they may want to
-   change. Decisions: only the choices they may want to change, the most important first, about five
+   change. `opening` is what they read first, before any task. They do not know the code, may have
+   forgotten why they asked, and must understand the whole plan from it alone: plain words, each
+   name of the code explained where it first stands, numbers you found (how often, how long, how
+   many), nothing about how you worked. Write `problem`, `today`, `after` and `approach` whenever
+   the plan has three subtasks or more; without them, or without a drawing, the submit is refused.
+   A plan of one or two small subtasks needs no opening. Draw what changes, in `today` and `after`
+   alike, with the same names for the same boxes, so that the two are read side by side: about 3
+   to 8 boxes, short labels in the language of the plan, Mermaid `flowchart` or `sequenceDiagram`
+   only, no colours. Never draw the subtasks: the page does that. Something new has no `today`
+   drawing; its `today` text says how people get by without it. `approach` names the parts the way
+   the tree does. Decisions: only the choices they may want to change, the most important first, about five
    at most. The person has not read the code and may not have read the rest of the plan: `question`
    is what they decide, in plain words, and `background` one or two sentences on how it is today and
-   why it needs a decision. The page puts `choice`, marked as your recommendation, next to its
+   why it needs a decision. `task` is the id of the part or subtask it is about, and the page shows
+   it there; leave it out when it concerns the whole plan. The page puts `choice`, marked as your recommendation, next to its
    `alternatives` (one to three real ones, never one made up to fill a column) in a table with a row
    each for `does`, `pros`, `cons`, `effort` and `changes` (what it adds to, drops from or changes
    in this plan), and the person picks one there. So answer the same rows for every option, in a
