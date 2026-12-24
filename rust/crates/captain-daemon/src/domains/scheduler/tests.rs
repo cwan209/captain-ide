@@ -599,3 +599,6 @@ async fn a_leader_ending_on_a_question_files_it_for_the_person() {
 
 #[path = "lessons_tests.rs"]
 mod lessons;
+
+#[path = "reopened_tests.rs"]
+mod reopened;

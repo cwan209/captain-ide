@@ -169,6 +169,8 @@ fn rand_suffix() -> u64 {
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunCall {
     Start(crate::run_control::StartRunRequest),
+    /// Before the start that goes on from this run.
+    Again(String),
     Stop(String),
     Send(String, String),
     Relay(String),
@@ -202,6 +204,16 @@ impl FakeRuns {
 }
 
 impl crate::run_control::RunControl for FakeRuns {
+    fn take_up_again<'a>(
+        &'a self,
+        prev: &'a str,
+        req: crate::run_control::StartRunRequest,
+    ) -> crate::domain::BoxFuture<'a, Result<captain_core::Run, captain_protocol::CaptainError>>
+    {
+        self.push(RunCall::Again(prev.to_owned()));
+        self.start_run(req, "system")
+    }
+
     fn start_run<'a>(
         &'a self,
         req: crate::run_control::StartRunRequest,

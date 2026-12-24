@@ -54,6 +54,7 @@ use crate::own_lock::{self, OwnGuard};
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use next_step::before_reopen;
 use shadow::{Step, acting};
 use stuck::{changed_at, clear_start_failure, raise_start_failure};
 
@@ -268,12 +269,19 @@ impl Scheduler {
             let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
             req.effort = effort;
             // The person may have chosen them for the start that failed.
-            if let Some(run) = self.store.query(|c| unsplit::failed_start(c, task))? {
+            let (failed, before) = self.store.query(|c| {
+                Ok::<_, CaptainError>((unsplit::failed_start(c, task)?, before_reopen(c, task)?))
+            })?;
+            if let Some(run) = failed {
                 req.model = run.model;
                 req.effort = run.effort;
             }
             acting(&self.rt.bus, &task.task.id, Step::StartWorker, "scheduler");
-            self.rt.run_control().start_run(req, "system").await
+            let rc = self.rt.run_control();
+            match before {
+                Some(prev) => rc.take_up_again(&prev.id, req).await,
+                None => rc.start_run(req, "system").await,
+            }
         }
         .await;
         match started {

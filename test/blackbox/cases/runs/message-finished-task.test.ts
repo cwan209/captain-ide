@@ -141,6 +141,59 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await newest(w, task.id)).sessionRef).toBe(next.sessionRef);
     });
 
+    /** A subtask whose worker did a turn, was stopped by `held`, and is stopped now. */
+    async function stoppedKid(held: 'done' | 'cancelled' | 'blocked') {
+      const w = await world({ agents: { worker: 'writes-back' }, env: { CAPTAIN_SCHEDULER: '1' } });
+      const { root, kids } = await approvedTree(w, ['a', 'b']);
+      await approve(w, root);
+      const a = kids['a']?.id ?? '';
+      await until('a to idle', async () => (await workers(w, a))[0]?.state === 'idle');
+      const first = await newest(w, a);
+      await setIntent(w, a, held);
+      await until('a to stop', async () => !live(await newest(w, a)));
+      return { w, a, first };
+    }
+    const past = async (w: World, id: string) =>
+      (await w.capJson<{ items: { text: string }[] }>`task history ${id}`).items.map((i) => i.text);
+
+    test.each(['done', 'cancelled', 'blocked'] as const)(
+      '%s, then reopened without a word: its agent goes on in its own conversation',
+      async (held) => {
+        const { w, a, first } = await stoppedKid(held);
+        await w.capJson`task set ${a} --brief ${'count the tabs too'} --expect-version ${(await node(w, a)).version}`;
+        await setIntent(w, a, 'todo');
+        await until('the work', () => heard(w, a, 2));
+        const said = told(w, a)[1] ?? '';
+        expect(said).toMatch(/^write allowed/);
+        expect(said).toContain('This task is open again');
+        expect(said).toContain('count the tabs too');
+        expect(said).toContain('--intent verify');
+        const next = await newest(w, a);
+        expect(next.resumedFrom).toBe(first.id);
+        expect(next.sessionRef).toBe(first.sessionRef);
+        await sleep(2000);
+        expect(await workers(w, a)).toHaveLength(2);
+        expect((await past(w, a)).filter((t) => t.includes('a new agent'))).toEqual([]);
+        expect((await checkInvariants(w)).violations).toEqual([]);
+      },
+    );
+
+    test('reopened, its session gone: a new agent works on it, and the task says so', async () => {
+      const { w, a, first } = await stoppedKid('done');
+      w.forgetSession(first.sessionRef ?? '');
+      await setIntent(w, a, 'todo');
+      await until('the work', () => heard(w, a, 2));
+      const said = told(w, a)[1] ?? '';
+      expect(said).toMatch(/^write allowed/);
+      expect(said).toContain('could not be resumed');
+      expect(said).toContain('This task is open again');
+      expect((await newest(w, a)).sessionRef).not.toBe(first.sessionRef);
+      await until('the note', async () =>
+        (await past(w, a)).some((t) => t.includes('a new agent')),
+      );
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    });
+
     test('reopened long before the message: it reaches the worker the scheduler started', async () => {
       const w = await world({ agents: { worker: 'writes-back' }, env: { CAPTAIN_SCHEDULER: '1' } });
       const { root, kids } = await approvedTree(w, ['a', 'b']);

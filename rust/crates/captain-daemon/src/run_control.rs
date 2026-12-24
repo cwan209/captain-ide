@@ -140,6 +140,17 @@ pub trait RunControl: Send + Sync {
         self.send_to_run(run_id, text, origin)
     }
 
+    /// Starts an agent on a task a person opened again: `prev`, its last one, goes on in its own
+    /// conversation (`runs/service/reopened.rs`). Where that is impossible a new one starts with
+    /// `req`. Default: a new one.
+    fn take_up_again<'a>(
+        &'a self,
+        _prev: &'a str,
+        req: StartRunRequest,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        self.start_run(req, "system")
+    }
+
     /// Interrupt a headless run's turn, so it reports what it spent (a trial stop, §21.4). True
     /// when delivered. Default: nothing to interrupt.
     fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {

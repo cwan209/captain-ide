@@ -66,7 +66,7 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
 }
 
 /// What the agent is told about its branch, brought up to date before it works again.
-fn caught_up(up: &CatchUp, role: RunRole) -> String {
+pub(super) fn caught_up(up: &CatchUp, role: RunRole) -> String {
     match up {
         CatchUp::Merged(base) => format!(
             "[capi] Other work landed on {base} since this task was done: Quoll merged it into this branch."
@@ -90,9 +90,7 @@ fn caught_up(up: &CatchUp, role: RunRole) -> String {
 }
 
 /// The first message of a new session, when the old one cannot be resumed.
-fn fresh_brief(task: &Task, note: &str) -> String {
-    let brief = task_brief(&task.title, &task.brief, &task.acceptance);
-    let id = &task.id;
+pub(super) fn fresh_brief(brief: &str, id: &str, note: &str) -> String {
     format!(
         "{brief}\n\n## Read this first\n\nThe session that worked on this task could not be resumed, so you are a new one and its conversation is not in your context. Say so in one line when you answer. The brief above is what it was given; do not simply start on it. See what was done first: `capi task history {id}`, and the git log and files in this directory.\n\n{note}"
     )
@@ -212,7 +210,7 @@ impl Runs {
     }
 
     /// Best effort: the message goes out either way.
-    async fn catch_up(&self, task: &str) -> Option<CatchUp> {
+    pub(super) async fn catch_up(&self, task: &str) -> Option<CatchUp> {
         let w = self.worktrees.as_ref()?;
         w.catch_up(task).await.unwrap_or_else(|err| {
             tracing::warn!(task, error = %err, "could not bring a reopened branch up to date");
@@ -258,11 +256,28 @@ impl Runs {
         origin: Origin,
     ) -> Result<(), CaptainError> {
         let note = self.note_with_held(&prev.id, &note);
-        let brief = fresh_brief(task, &note);
-        let resumable = self.resumable(prev);
-        let mut req = StartRunRequest::new(&task.id, prev.role, brief.clone(), prev.model.clone());
+        let brief = task_brief(&task.title, &task.brief, &task.acceptance);
+        let brief = fresh_brief(&brief, &task.id, &note);
+        let mut req = StartRunRequest::new(&task.id, prev.role, brief, prev.model.clone());
         req.effort.clone_from(&prev.effort);
         req.follow_up = finished(task.intent);
+        let resumable = self.resumable(prev);
+        self.go_on_with(prev, req, note, origin, resumable)
+            .await
+            .map(drop)
+    }
+
+    /// Starts `req` in `prev`'s conversation, which hears `note`; when it is not `resumable`, or
+    /// does not open, in a new one with the request's brief.
+    pub(super) async fn go_on_with(
+        self: &Arc<Self>,
+        prev: &Run,
+        mut req: StartRunRequest,
+        note: String,
+        origin: Origin,
+        resumable: bool,
+    ) -> Result<Run, CaptainError> {
+        let brief = req.brief.clone();
         req.resume = resumable.then(|| Resume {
             from: prev.id.clone(),
             note: Some(note.clone()),
@@ -281,15 +296,17 @@ impl Runs {
         if resumable {
             lock(&self.st).written_to.insert(next.id.clone());
             if next.state == RunState::Exited {
-                self.resume_failed(next, brief, Vec::new()).await;
+                self.resume_failed(next.clone(), brief, Vec::new()).await;
             } else {
                 let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
                 lock(&self.st)
                     .resuming
                     .insert(next.id.clone(), (deadline, Again::new(brief, note)));
             }
+        } else {
+            self.note_new_agent(&next);
         }
-        Ok(())
+        Ok(next)
     }
 
     /// Records a leader's new run on its task at once, so the task page shows its terminal.

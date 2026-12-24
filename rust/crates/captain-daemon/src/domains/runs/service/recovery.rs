@@ -402,8 +402,8 @@ impl Runs {
             trial: run_trial(run.trial_id.as_ref(), run.variant),
             follow_up: self.is_follow_up(&run.id),
         };
-        // The person just wrote to it and is looking at its terminal, where the new session says
-        // it is new: no card in Needs you.
+        // The person just wrote to it or opened its task again, and the new session says that it
+        // is new, as the task's history does: no card in Needs you.
         let written_to = lock(&self.st).written_to.remove(&run.id);
         let started = Box::pin(self.start_run(req, "system")).await;
         match &started {
@@ -418,7 +418,10 @@ impl Runs {
             Err(_) => self.hand_back(&run.id, waiting),
         }
         match started {
-            Ok(fresh) if written_to => self.lead(&fresh),
+            Ok(fresh) if written_to => {
+                self.lead(&fresh);
+                self.note_new_agent(&fresh);
+            }
             // It reads the earlier conversation itself.
             Ok(_) if knows => {}
             Ok(fresh) => self.tell_started_over(&run, &fresh),
