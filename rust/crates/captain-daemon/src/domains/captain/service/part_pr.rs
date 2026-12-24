@@ -8,6 +8,7 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Captain;
+use crate::domains::asks::goes_on::still_asked;
 
 /// The task and the top-level one, when it is a subtask with its own PR.
 fn part(c: &Core, id: &str) -> Result<Option<(Task, Task)>, CaptainError> {
@@ -60,8 +61,10 @@ fn part_pr(c: &Core, event: &Value) -> Result<Option<String>, CaptainError> {
         return Ok(None);
     };
     Ok(Some(format!(
-        "\"{}\", one part of \"{}\", is done and checked, and its own PR is open: {url}\nThe person asked for a PR per part, so add it to your list of PRs now (`capi captain say --pr-list`): the link, what they can do with this part, and which PR to merge before it if its text names one (`capi source pr {url} --json`). No other step.",
-        task.title, top.title
+        "\"{}\", one part of \"{}\", is done and checked, and its own PR is open: {url}\nThe person asked for a PR per part, so add it to your list of PRs now (`capi captain say --pr-list`): the link, what they can do with this part, and which PR to merge before it if its text names one (`capi source pr {url} --json`). No other step.{}",
+        task.title,
+        top.title,
+        still_asked(c, &task.id)?
     )))
 }
 

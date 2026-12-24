@@ -94,6 +94,11 @@ impl Captain {
         if let Some(t) = text
             && !(done && self.hold_done(&e.entity_id, &t))
         {
+            let t = if done && !needs_no_answer(&t) {
+                t + &self.still_asked(&e.entity_id)
+            } else {
+                t
+            };
             if needs_no_answer(&t) {
                 self.mention(Origin::Agent, &t);
             } else {
