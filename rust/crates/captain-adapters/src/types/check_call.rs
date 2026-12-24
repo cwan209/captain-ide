@@ -1,0 +1,20 @@
+/// A command that checks the code (tests, a linter, a build) as an agent starts or ends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckCall {
+    /// Tells the calls of one run apart.
+    pub key: String,
+    pub command: String,
+    /// The directory it runs in.
+    pub cwd: String,
+    /// `None`: it starts.
+    pub end: Option<CheckEnd>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckEnd {
+    pub ok: bool,
+    /// Whether `ok` is about the check itself: a pipe or a `;` hides its exit code.
+    pub sure: bool,
+    /// What it printed.
+    pub output: String,
+}

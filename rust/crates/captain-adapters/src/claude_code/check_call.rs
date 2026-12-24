@@ -1,0 +1,165 @@
+//! Commands that check the code, as the hooks around them show them. What the daemon saw pass, a
+//! verifier need not run again.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::Value;
+
+use super::activity::is_test_command;
+use crate::types::{CheckCall, CheckEnd, RawSignal};
+
+/// Checks that are not tests, run as a command: a target named for one, a linter, a compiler.
+static CHECKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?m)(?:^|[;&|(])\s*(?:\w+=[^\s(]*[ \t]+)*(?:(?:g?timeout\s+\S+|time|nice|npx|bunx|uv\s+run|poetry\s+run)\s+)*",
+        r"(?:(?:make|just|task|(?:npm|pnpm|yarn|bun)(?:\s+run)?)[ \t]+(?:[^\s;&|]+[ \t]+)*?",
+        r"[\w:./-]*(?:test|check|lint|style|verify|fmt|format|build|typecheck)[\w:./-]*",
+        r"|cargo\s+(?:\+\S+\s+)?(?:clippy|fmt|check|build)|go\s+(?:vet|build)",
+        r"|golangci-lint|eslint|ruff|mypy|pyright|tsc|prettier|flake8|rubocop)(?:\s|[;&|)]|$)"
+    ))
+    .ok()
+});
+
+/// Whether the shell's exit code is that of every command in it.
+fn tells_its_result(command: &str) -> bool {
+    let plain = command
+        .replace("&&", " ")
+        .replace(">&", " ")
+        .replace("&>", " ");
+    !plain.trim().contains(['|', ';', '&', '\n', '`']) && !plain.contains("$(")
+}
+
+#[must_use]
+pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
+    let RawSignal::Hook { name, data } = raw else {
+        return None;
+    };
+    let text = |v: Option<&Value>, key: &str| {
+        v.and_then(|v| v.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let input = data.get("tool_input");
+    let command = text(input, "command");
+    let in_background = |v: &Value| v.get("run_in_background") == Some(&Value::Bool(true));
+    if data.get("tool_name").and_then(Value::as_str) != Some("Bash")
+        || input.is_some_and(in_background)
+        || !(is_test_command(&command) || CHECKS.as_ref().is_some_and(|re| re.is_match(&command)))
+    {
+        return None;
+    }
+    let sure = tells_its_result(&command);
+    let end = match name.as_str() {
+        "PreToolUse" => None,
+        "PostToolUse" => {
+            let response = data.get("tool_response");
+            let flag = |key: &str| response.and_then(|r| r.get(key));
+            // It goes on in the background, or was stopped: how it ends is not known.
+            if flag("backgroundTaskId").is_some_and(|v| !v.is_null())
+                || flag("interrupted") == Some(&Value::Bool(true))
+            {
+                return None;
+            }
+            let output = [text(response, "stdout"), text(response, "stderr")]
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(CheckEnd {
+                ok: true,
+                sure,
+                output,
+            })
+        }
+        "PostToolUseFailure" => Some(CheckEnd {
+            ok: false,
+            sure,
+            output: text(Some(data), "error"),
+        }),
+        _ => return None,
+    };
+    let id = text(Some(data), "tool_use_id");
+    Some(CheckCall {
+        key: if id.is_empty() { command.clone() } else { id },
+        cwd: text(Some(data), "cwd"),
+        command,
+        end,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn hook(name: &str, command: &str, response: &Value) -> Option<CheckCall> {
+        check_call(&RawSignal::Hook {
+            name: name.into(),
+            data: json!({
+                "tool_name": "Bash", "tool_use_id": "u1", "cwd": "/w",
+                "tool_input": { "command": command }, "tool_response": response,
+            }),
+        })
+    }
+
+    #[test]
+    fn a_check_is_told_from_other_commands() {
+        for command in [
+            "make test",
+            "make -j4 lint",
+            "make test-e2e",
+            "cd app && npm run lint",
+            "cargo clippy --all-targets",
+            "npx tsc --noEmit",
+            "go test ./...",
+            "golangci-lint run",
+        ] {
+            assert!(
+                hook("PreToolUse", command, &json!(null)).is_some(),
+                "{command}"
+            );
+        }
+        for command in [
+            "git status",
+            "cat Makefile",
+            "echo make test",
+            "grep -rn eslint .",
+            "V=$(capi task get t --json)\ncapi task set t --intent verify",
+        ] {
+            assert_eq!(hook("PreToolUse", command, &json!(null)), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_pipe_hides_how_a_check_ended() {
+        let out = json!({ "stdout": "ok\n", "stderr": "", "interrupted": false });
+        let sure = |command: &str| hook("PostToolUse", command, &out)?.end.map(|e| e.sure);
+        assert_eq!(sure("make test"), Some(true));
+        assert_eq!(sure("cd a && make test > /tmp/x 2>&1"), Some(true));
+        for command in [
+            "make test 2>&1 | tail -20",
+            "make test; echo done",
+            "make test || true",
+            "make test &",
+            "make test\necho done",
+            "(make test && echo $(date))",
+        ] {
+            assert_eq!(sure(command), Some(false), "{command}");
+        }
+    }
+
+    #[test]
+    fn one_that_goes_on_or_was_stopped_has_no_end() {
+        for response in [
+            json!({ "stdout": "", "backgroundTaskId": "b1" }),
+            json!({ "stdout": "..", "interrupted": true }),
+        ] {
+            assert_eq!(hook("PostToolUse", "make test", &response), None);
+        }
+        let failed = hook("PostToolUseFailure", "make test", &json!(null)).unwrap();
+        assert!(!failed.end.unwrap().ok);
+    }
+}
