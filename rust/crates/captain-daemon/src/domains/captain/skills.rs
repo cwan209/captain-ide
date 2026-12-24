@@ -356,7 +356,7 @@ it waits for them. The
         );
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),
-            "4ed09e84752897fa8ce837922a07cd137d41200df94b1b326c8a3ea28c9a958e"
+            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
         );
     }
 
