@@ -88,7 +88,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       agents: { worker: 'complete-task', verifier: 'verify-pass' },
       env: { CAPTAIN_AUTO_VERIFY: '1' },
     });
-    verifyCommands(w, ['echo lint broke >&2; exit 3']);
+    verifyCommands(w, ['echo formatted', 'echo lint broke >&2; exit 3', 'echo never']);
     const { task, run } = await startWorker(w, 'Fix the build');
 
     await until('a verify_fail ask', async () =>
@@ -98,9 +98,19 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(ask).toMatchObject({ kind: 'verify_fail', routeTo: 'user', state: 'open' });
     expect(ask?.body).toMatch(/lint broke/);
     expect(ask?.body).toMatch(/exit code 3/);
-    expect(await verdicts(w, task.id)).toEqual([
+    const got = await verdicts(w, task.id);
+    expect(got).toEqual([
       expect.objectContaining({ stage: 'commands', result: 'fail', verifierRunId: null }),
     ]);
+    // All commands of the round stay with its worker's run; the app finds them by the failure's text.
+    const { commands } = await w.capJson<
+      ResultOf<'verdict.checks'>
+    >`verdict checks ${task.id} --run-id ${run.id}`;
+    expect(commands.map((c) => c.state)).toEqual(['passed', 'failed', 'waiting']);
+    expect(got[0]).toMatchObject({
+      runId: run.id,
+      summary: `\`${commands[1]?.command ?? ''}\` failed:\n${commands[1]?.output ?? ''}`,
+    });
     expect((await getTask(w, task.id)).intent).toBe('todo');
     const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`;
     expect(runs.items.map((r) => r.role)).toEqual(['worker']);

@@ -28,6 +28,39 @@ pub struct Check {
 }
 
 impl Check {
+    /// What a failed command's verdict tells: "`make test` failed:", then what it printed.
+    #[must_use]
+    pub fn of_verdict(summary: &str) -> Option<Self> {
+        let (command, output) = summary.strip_prefix('`')?.split_once("` failed:")?;
+        Some(Self {
+            command: command.to_owned(),
+            state: State::Failed,
+            output: output.trim().to_owned(),
+            ..Self::default()
+        })
+    }
+
+    /// Whether `self` is the failure that `other` tells of, not one of another round.
+    #[must_use]
+    pub fn same_failure(&self, other: &Self) -> bool {
+        self.state == State::Failed
+            && self.command == other.command
+            && self.output.trim() == other.output
+    }
+
+    /// What it printed, and how it ended where the daemon wrote that under it.
+    #[must_use]
+    pub fn said(&self) -> (&str, Option<String>) {
+        let (before, last) = self.output.rsplit_once('\n').unwrap_or(("", &self.output));
+        let ended = (self.state == State::Failed)
+            .then(|| ending(last))
+            .flatten();
+        match ended {
+            Some(words) => (before.trim_end(), Some(words)),
+            None => (&self.output, None),
+        }
+    }
+
     /// When it started, in seconds since 1970.
     #[must_use]
     pub fn began(&self) -> Option<i64> {
@@ -42,12 +75,30 @@ impl Check {
         let took = self.began().zip(end).map(|(a, b)| lasted(b - a));
         let how = match self.state {
             State::Waiting => Some(t!("还没开始", "not started").to_owned()),
-            State::Failed => Some(t!("没过", "failed").to_owned()),
+            State::Failed => {
+                let failed = t!("没过", "failed").to_owned();
+                Some(match self.said().1 {
+                    Some(ended) => format!("{failed} · {ended}"),
+                    None => failed,
+                })
+            }
             State::Running | State::Passed => None,
         };
         let words: Vec<String> = how.into_iter().chain(took).collect();
         words.join(" · ")
     }
+}
+
+/// The daemon's own last line of a failed command (`verify/shell.rs`), in the app's words.
+fn ending(line: &str) -> Option<String> {
+    let said = line.strip_prefix('(')?.strip_suffix(')')?;
+    if let Some(code) = said.strip_prefix("exit code ") {
+        let code: i32 = code.parse().ok()?;
+        return Some(tf!("退出码 {code}", "exit code {code}"));
+    }
+    let after = said.strip_prefix("timed out after ")?.strip_suffix(" s")?;
+    let after = lasted(after.parse().ok()?);
+    Some(tf!("超过 {after}，被停下", "stopped after {after}"))
 }
 
 /// `verdict.checks`'s answer. An older daemon has no such method: nothing to show.
@@ -89,5 +140,31 @@ mod tests {
         let words: Vec<String> = all.iter().map(|c| c.at_the_right(now)).collect();
         assert_eq!(words, ["45 秒", "1 分 20 秒", "还没开始"]);
         assert_eq!(lasted(2 * 3600 + 300), "2 小时 5 分");
+    }
+
+    #[test]
+    fn a_failure_tells_how_it_ended_apart_from_what_it_printed() {
+        let c =
+            Check::of_verdict("`make test` failed:\nFAILED (errors=1)\n\n(exit code 2)").unwrap();
+        assert_eq!(c.command, "make test");
+        assert_eq!(c.said(), ("FAILED (errors=1)", Some("退出码 2".to_owned())));
+        assert_eq!(c.at_the_right(0), "没过 · 退出码 2");
+        let silent = Check::of_verdict("`test -f x` failed:\n(timed out after 90 s)").unwrap();
+        assert_eq!(silent.said().0, "");
+        assert_eq!(silent.at_the_right(0), "没过 · 超过 1 分 30 秒，被停下");
+        // Printed by the command itself, and it passed.
+        let mut passed = silent.clone();
+        passed.state = State::Passed;
+        assert_eq!(passed.said(), ("(timed out after 90 s)", None));
+        assert_eq!(Check::of_verdict("not on its branch"), None);
+    }
+
+    #[test]
+    fn another_rounds_failure_is_not_this_one() {
+        let told = Check::of_verdict("`make` failed:\nb\n(exit code 2)").unwrap();
+        let mut kept = told.clone();
+        assert!(kept.same_failure(&told));
+        kept.output = "a\n(exit code 2)".into();
+        assert!(!kept.same_failure(&told));
     }
 }

@@ -23,7 +23,7 @@ const RUNNING: &str = "- Check with the narrowest commands that show it, and run
 
 /// The person follows a check on the task's page (Luke 12/24: "verifier session is not visible?").
 /// In the command's own field, not as text: a reply without a command ends the turn.
-const SAY_WHICH: &str = "- The person follows your check live. Start the `description` of each Bash call with the number of the criterion it is for, in square brackets: `[2] Run the unit tests`. Leave the number out when it is for no single criterion.";
+const SAY_WHICH: &str = "- The person follows your check live. Start the `description` of each Bash call with the number of the criterion it is for, in square brackets: `[2] Run the unit tests`. Leave the number out when it is for no single criterion. Write the description in the language of your verdict's summary.";
 
 /// Verifiers wrote `timeout 590 …` by habit.
 const NO_TIMEOUT: &str = "- This is macOS: there is no `timeout` command, and `sed`, `date` and `stat` take BSD options.";
