@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, BARE, URL, all, matches, regex, without};
+use super::{Action, BARE, Said, URL, all, is_plain, matches, regex, spaced, urls, without};
 
 /// How many PRs an order is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,6 +14,8 @@ pub(super) enum HowMany {
     Count(usize),
     /// "all of them".
     All,
+    /// "the rest", "the other two": of the PRs the chat named, those still open.
+    Rest(Option<usize>),
 }
 
 /// "those three", "那三个 PR": the number stands in the first or the second group.
@@ -31,10 +33,16 @@ static ALL: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?i)\b(?:all of them|them all|all (?:the |these |those )?(?:prs|pull requests)|them|all)\b|全部|全都|都",
     )
 });
+static REST: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others?)\b(?: (two|three|four|five|six|[2-9])\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
+        r"(?:剩下|其余|余下|其他)的?\s*(?:([两俩二三四五六2-9])\s*个|几个)?\s*(?:prs?\b|pull requests?\b)?",
+    ))
+});
 /// How the several are to be done; nothing about whether or when.
 static ORDERLY: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:in (?:that |this )?order|one by one|one after (?:the other|another))\b|按照?顺序|依次|挨个|逐个|一个个|一起|都",
+        r"(?i)\b(?:in (?:that |this )?order|one by one|one after (?:the other|another))\b|按照?\s*(?:这个|该有的|正确的|上面的)?\s*顺序|依次|挨个|逐个|一个个|一起|都",
     )
 });
 /// One PR beside the several.
@@ -61,6 +69,7 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
     let mut found = None;
     let mut left = words.to_owned();
     for (re, how) in [
+        (&REST, Some(HowMany::Rest(None))),
         (&COUNTED, None),
         (&BOTH, Some(HowMany::Count(2))),
         (&ALL, Some(HowMany::All)),
@@ -72,6 +81,7 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
             return None;
         }
         found = Some(match how {
+            Some(HowMany::Rest(_)) => HowMany::Rest(count(&hit)),
             Some(how) => how,
             None => HowMany::Count(count(&hit)?),
         });
@@ -81,11 +91,44 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
     let left = without(&ORDERLY, &left);
     let both = Action::Merge.asked_for(&left) && Action::Close.asked_for(&left);
     // A number that is left names a PR; a second "both" or "all" may be about others.
-    let more = [&BARE, &ONE, &COUNTED, &BOTH, &ALL];
+    let more = [&BARE, &ONE, &REST, &COUNTED, &BOTH, &ALL];
     if both || more.iter().any(|re| matches(re, &left)) {
         return None;
     }
     found.map(|how| (left, how))
+}
+
+/// Whether `url` is one of "the rest". `named`: every PR the chat named. Nobody says which these are,
+/// so only Quoll's own count, and all that are open and named must be its own: a colleague's PR that
+/// was once spoken of is not merged along.
+pub(super) fn is_of_the_rest(
+    count: Option<usize>,
+    named: &BTreeSet<String>,
+    said: &Said<'_>,
+    url: &str,
+) -> bool {
+    let rest: BTreeSet<&String> = named.intersection(&said.open).collect();
+    // Those of another repository may be open too.
+    let repo = url.rsplit_once('/').map_or(url, |(repo, _)| repo);
+    let here = |u: &String| u.rsplit_once('/').is_some_and(|(r, _)| r == repo);
+    rest.iter().any(|u| *u == url)
+        && named.iter().all(here)
+        && rest.iter().all(|u| said.own.contains(*u))
+        && count.is_none_or(|n| n == rest.len())
+}
+
+/// Whether `question` asks for `action` on several PRs, says on how many, and lists as many: the
+/// list may be cut short where the card is shown, the number is not.
+pub(super) fn is_list(question: &str, action: Action) -> bool {
+    let prs = urls(question);
+    let asked = without(&URL, question);
+    let asked =
+        asked.trim_end_matches(|c: char| c.is_whitespace() || "-*、,，.。;；:：?？吗".contains(c));
+    let Some((words, HowMany::Count(n))) = several(&spaced(asked)) else {
+        return false;
+    };
+    let asked = words.replace(['?', '？'], " ").replace('吗', " ");
+    n == prs.len() && action.asked_for(&asked) && is_plain(&asked, action)
 }
 
 /// Whether `url` is one of the PRs meant. `chat`: the PRs each message named, the newest first;
@@ -101,7 +144,7 @@ pub(super) fn is_among(
         met.extend(prs);
         let enough = match how {
             HowMany::Count(n) => met.len() >= n,
-            HowMany::All => true,
+            HowMany::All | HowMany::Rest(_) => true,
         };
         if enough {
             break;
@@ -112,6 +155,7 @@ pub(super) fn is_among(
             && match how {
                 HowMany::Count(n) => prs.len() == n,
                 HowMany::All => true,
+                HowMany::Rest(_) => false,
             }
     };
     these(&met) || these(open)
@@ -197,6 +241,7 @@ mod tests {
                 words,
                 before: before.to_vec(),
                 open: open.iter().map(|n| site(*n)).collect(),
+                own: BTreeSet::new(),
             };
             refusal(&said, Action::Merge, PR, None).is_none()
         };
@@ -213,6 +258,87 @@ mod tests {
         for words in ["合了吧", "merge 41", "那三个都合了吧", "都合了吧"] {
             assert!(!yes(words, &[], &[41]), "{words}");
             assert!(!yes(words, &[], &[41, 42, 43]), "{words}");
+        }
+    }
+
+    /// Real Claude, 12/25: one sentence and seven clicks merged four of five PRs.
+    #[test]
+    fn the_rest_are_those_named_and_still_open() {
+        let yes = |words: &str, before: &[&str], open: &[u32], own: &[u32]| {
+            let all = |n: &[u32]| n.iter().map(|n| site(*n)).collect();
+            let said = Said {
+                words,
+                before: before.to_vec(),
+                open: all(open),
+                own: all(own),
+            };
+            refusal(&said, Action::Merge, PR, None).is_none()
+        };
+        let (a, b, done) = (format!("{PR} is ready"), site(42), site(40));
+        let chat = [done.as_str(), &a, &b, "ok"];
+        let own = [40, 41, 42];
+        for words in [
+            "剩下的 PR 按该有的顺序都合并了吧",
+            "剩下的都合了吧",
+            "其余的按顺序合并吧",
+            "把剩下的两个都合了",
+            "merge the rest",
+            "please merge the remaining two PRs in order",
+            "merge all the others",
+        ] {
+            assert!(yes(words, &chat, &[41, 42], &own), "{words}");
+            // Where GitHub was not asked, nothing says what is open.
+            assert!(!yes(words, &chat, &[], &own), "{words}");
+            // One of them is somebody else's.
+            assert!(!yes(words, &chat, &[41, 42], &[40, 41]), "{words}");
+            assert!(!yes(words, &[&a, API, &b], &[41, 42], &own), "{words}");
+            // Already merged, or never spoken of.
+            assert!(!yes(words, &chat, &[42], &own), "{words}");
+            assert!(!yes(words, &[&done, &b], &[41, 42], &own), "{words}");
+        }
+        for words in [
+            "剩下的三个都合了吧",
+            "剩下的都合了吗",
+            "剩下的都合并了",
+            "剩下的先别合",
+            "剩下的明天合并",
+            "剩下的里面绿的都合了吧",
+            "剩下的合并，41 关掉",
+            "剩下的冲突处理一下再合并",
+            "merge the rest tomorrow",
+            "merge the rest?",
+        ] {
+            assert!(!yes(words, &chat, &[41, 42], &own), "{words}");
+        }
+    }
+
+    #[test]
+    fn a_card_may_list_the_prs_it_counts() {
+        use super::super::card_refusal;
+        let yes = |question: &str, answer: &str| {
+            card_refusal(question, answer, Action::Merge, PR, None).is_none()
+        };
+        let (b, c) = (site(42), site(43));
+        for question in [
+            format!("按这个顺序合并这 3 个 PR 吗？{PR} 、{b} 、{c}"),
+            format!("Merge these 3 PRs in this order?\n- {PR}\n- {b}\n- {c}"),
+            format!("合并这三个 PR？\n{b}\n{PR}\n{c}"),
+        ] {
+            assert!(
+                yes(&question, "合并") && yes(&question, "Merge"),
+                "{question}"
+            );
+            assert!(!yes(&question, "先不合") && !yes(&question, "Merge #42"));
+        }
+        for question in [
+            format!("合并这 2 个 PR 吗？{PR} {b} {c}"),
+            format!("合并这些 PR 吗？{PR} {b}"),
+            format!("Merge {b}? It builds on {PR}"),
+            format!("关闭这两个 PR 吗？{PR} {b}"),
+            format!("合并这两个 PR 吗？{b} {c}"),
+            format!("这两个 PR 先别合并？{PR} {b}"),
+        ] {
+            assert!(!yes(&question, "合并"), "{question}");
         }
     }
 }

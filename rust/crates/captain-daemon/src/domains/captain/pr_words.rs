@@ -11,7 +11,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use given::is_given_to;
-use several::{HowMany, is_among, several};
+use several::{HowMany, is_among, is_list, is_of_the_rest, several};
 
 mod given;
 mod several;
@@ -33,6 +33,8 @@ pub struct Said<'a> {
     pub before: Vec<&'a str>,
     /// The open PRs of the repository of the PR in question, where GitHub was asked.
     pub open: BTreeSet<String>,
+    /// The PRs Quoll opened.
+    pub own: BTreeSet<String>,
 }
 
 /// The patterns are constants, checked by the tests; one that did not compile would match nothing.
@@ -350,8 +352,13 @@ pub fn card_refusal(
     url: &str,
     text: Option<&str>,
 ) -> Option<String> {
-    if !is_card_of(question, url) {
-        return Some("the card they answered does not name this PR alone".to_owned());
+    let of_it = is_card_of(question, url)
+        || (text.is_none() && is_named(question, url) && is_list(question, action));
+    if !of_it {
+        return Some(
+            "the card they answered names other PRs, and does not say how many it is for"
+                .to_owned(),
+        );
     }
     if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
@@ -368,6 +375,12 @@ pub fn card_refusal(
 #[must_use]
 pub fn is_card_of(question: &str, url: &str) -> bool {
     urls(question) == BTreeSet::from([url.to_owned()])
+}
+
+/// Whether the card `question` names the PR at `url`, alone or among others.
+#[must_use]
+pub fn is_named(question: &str, url: &str) -> bool {
+    urls(question).contains(url)
 }
 
 /// How `own` names PRs without a URL: `#41`, `PR 41`, `acme/site#41`, or a bare `41` when that is
@@ -430,6 +443,13 @@ fn which(
     let none = BTreeSet::new();
     // What is open there says which PR is meant only when they named the repository.
     let open = if repo_named { &said.open } else { &none };
+    if let Some(HowMany::Rest(count)) = how_many {
+        let named = said.before.iter().flat_map(|t| in_question(t)).collect();
+        let these = quoted(said.words).is_none() && is_of_the_rest(count, &named, said, url);
+        return (!these).then(|| {
+            "it is not clear which PRs are left: not every open one named in the chat is Quoll's own, or this is not one of them, or their number differs".to_owned()
+        });
+    }
     if let Some(how) = how_many {
         let quoted = quoted(said.words);
         let chat: Vec<&str> = quoted
