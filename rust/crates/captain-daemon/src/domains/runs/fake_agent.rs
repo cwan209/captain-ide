@@ -95,6 +95,9 @@ impl Adapter for FakeAgent {
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent> {
         self.inner.translate(raw, ctx)
     }
+    fn tool_step(&self, raw: &RawSignal) -> Option<captain_adapters::ToolStep> {
+        self.inner.tool_step(raw)
+    }
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         self.inner.is_at_input_prompt(screen)
     }

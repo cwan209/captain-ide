@@ -456,6 +456,7 @@ impl Core {
                     variant: trial.as_ref().map(|t| t.variant),
                     agent_status: None,
                     agent_status_kind: None,
+                    activity: None,
                 },
                 pid: None,
                 pgid: None,
