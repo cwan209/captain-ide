@@ -146,8 +146,8 @@ impl CaptainPanel {
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .placeholder(t!(
-                    "发给 Captain，⇧回车换行",
-                    "Message Captain, ⇧Enter: new line"
+                    "发给 Quoll，⇧回车换行",
+                    "Message Quoll, ⇧Enter: new line"
                 ))
         });
         let mut subs = vec![
@@ -352,7 +352,7 @@ impl CaptainPanel {
         self.list.sync(&rows, thinking.is_some(), cx);
         if rows.is_empty() {
             let text = if self.pane.is_some() {
-                t!("还没有对话。在下面说一句话；Captain 的全部输出在「Captain 终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Captain's terminal”.").to_owned()
+                t!("还没有对话。在下面说一句话；Quoll 的全部输出在「Quoll 终端」里。", "No conversation yet. Say something below; all of Quoll's output is under “Quoll's terminal”.").to_owned()
             } else {
                 empty
             };
@@ -449,7 +449,7 @@ impl CaptainPanel {
         self.pane = run.map(|run| {
             let connect = attach(&run);
             let pane = cx.new(|cx| {
-                TermPane::new("Captain".into(), connect, cx).with_roots(open_path::captain_roots)
+                TermPane::new("Quoll".into(), connect, cx).with_roots(open_path::captain_roots)
             });
             (run, pane)
         });
@@ -518,16 +518,16 @@ impl CaptainPanel {
     }
 }
 
-/// `Captain ◐ 在忙`, only `Captain` while it has nothing to do; held at Claude's trust check it
+/// `Quoll ◐ 在忙`, only `Quoll` while it has nothing to do; held at Claude's trust check it
 /// says what it waits for instead.
 fn heading(state: State, held: bool) -> String {
     let state = match state {
         _ if held => t!("⚠ 等你信任工作区", "⚠ Needs workspace trust"),
         State::Busy => t!("◐ 在忙", "◐ Busy"),
-        State::Idle => return "Captain".to_owned(),
+        State::Idle => return "Quoll".to_owned(),
         State::Off => t!("· 未启动", "· Not started"),
     };
-    format!("Captain {state}")
+    format!("Quoll {state}")
 }
 
 impl Render for CaptainPanel {
@@ -573,7 +573,7 @@ impl Render for CaptainPanel {
             .size_full()
             .bg(Tone::Surface.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
-            .on_drag_move(super::tray::wake_mouse)
+            .on_drag_move(crate::ui::file_drop::wake_mouse)
             .on_drop(cx.listener(Self::drop_files))
             .child(
                 h_flex()

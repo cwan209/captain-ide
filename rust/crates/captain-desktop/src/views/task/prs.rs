@@ -224,8 +224,8 @@ fn unread_words(p: &Pr, look: &Look) -> (Words, Option<Words>) {
     let why = if p.key.is_none() {
         Some(
             t!(
-                "Captain 只能读 github.com 上的 PR。",
-                "Captain only reads PRs on github.com."
+                "Quoll 只能读 github.com 上的 PR。",
+                "Quoll only reads PRs on github.com."
             )
             .to_owned(),
         )
