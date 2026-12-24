@@ -50,7 +50,7 @@ fn plan_threads(mut v: Value) -> Value {
 }
 
 fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError> {
-    Api::get()?.check_result(method, &v)?;
+    Api::get()?.check_answer(method, &v)?;
     serde_json::from_value(v)
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
 }

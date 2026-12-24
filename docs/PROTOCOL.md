@@ -68,7 +68,8 @@ daemon 接受**同一 major** 的客户端（`isCompatibleProtocol`，`src/versi
 - 旧客户端连新 daemon：它调用的方法都还在，参数照旧有效。
 - 新客户端连旧 daemon：调到旧 daemon 没有的方法时得到 `usage`（unknown method），其余照常。
 - 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版和浏览器版遇到解析不了的帧
-  和事件直接忽略；`capi` 不订阅事件。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
+  和事件直接忽略；`capi` 不订阅事件。方法结果里多出不认识的字段，桌面版也忽略
+  （`Api::check_answer`）。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
   这种情况由 buildHash 不同触发的“重启 daemon / 刷新页面”解决（§7.7 原有机制，没变）。
 
 buildHash 仍然照旧上报，不拒绝。
