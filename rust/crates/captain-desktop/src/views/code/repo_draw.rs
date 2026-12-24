@@ -2,13 +2,19 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::diff::{Diff, DiffHunkSeparator};
+use gpui_kit::component::diff::{
+    Diff, DiffDecoration, DiffHunkSeparator, DiffLineRange, DiffSide, DiffSpanHighlight,
+};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, SharedString, TestSupportExt as _, div, px, relative, uniform_list};
+use gpui_kit::{
+    AnyElement, CursorStyle, SharedString, TestSupportExt as _, div, px, relative, uniform_list,
+};
 
+use super::super::jump::Place;
 use super::super::tree::TreeRow;
+use super::jump::Places;
 use super::{File, RepoView, Shown};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -95,9 +101,96 @@ impl RepoView {
         })
     }
 
-    pub(super) fn files(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let view = cx.entity();
-        let rows = self.rows.clone();
+    fn place(i: usize, p: &Place, cx: &mut Context<Self>) -> AnyElement {
+        let at: SharedString = format!("{}:{}", p.path, p.line).into();
+        let place = p.clone();
+        v_flex()
+            .id(("repo-place", i))
+            .test_support()
+            .aria_label(at.clone())
+            .w_full()
+            .h(px(44.))
+            .justify_center()
+            .px_3()
+            .cursor_pointer()
+            .hover(|d| d.bg(Tone::Selected.hsla(cx)))
+            .child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(at),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_sm()
+                    .font_family(crate::ui::mono(cx))
+                    .child(p.text.trim().to_owned()),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.go_to(&place, cx)))
+            .into_any_element()
+    }
+
+    fn note(text: SharedString, cx: &Context<Self>) -> AnyElement {
+        div()
+            .id("repo-note")
+            .test_support()
+            .px_3()
+            .pb_1()
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(text)
+            .into_any_element()
+    }
+
+    /// What a search found, in place of the tree.
+    fn places(&self, p: &Places, cx: &Context<Self>) -> Vec<AnyElement> {
+        let head = h_flex()
+            .flex_none()
+            .gap_2()
+            .pl_3()
+            .pr_2()
+            .pb_1()
+            .child(
+                div()
+                    .id("repo-places")
+                    .test_support()
+                    .aria_label(p.title.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .child(p.title.clone()),
+            )
+            .child(
+                parts::secondary("repo-places-close", t!("回到文件", "Back to files"), cx)
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_places(cx))),
+            );
+        let (view, items) = (cx.entity(), p.items.clone());
+        let list = uniform_list(
+            "repo-lines",
+            items.len(),
+            move |range: Range<usize>, _, cx| {
+                view.update(cx, |_, cx| {
+                    let seen = items.get(range.clone()).unwrap_or_default();
+                    let rows = range.zip(seen).map(|(i, p)| Self::place(i, p, cx));
+                    rows.collect::<Vec<_>>()
+                })
+            },
+        )
+        .track_scroll(&self.places_scroll)
+        .flex_1()
+        .min_h_0();
+        let mut out = vec![head.into_any_element()];
+        out.extend(p.note.clone().map(|n| Self::note(n, cx)));
+        out.push(list.into_any_element());
+        out
+    }
+
+    /// The tree, or the files with the typed name.
+    fn tree(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let (view, rows) = (cx.entity(), self.rows.clone());
         let list = uniform_list(
             "repo-files",
             rows.len(),
@@ -112,6 +205,30 @@ impl RepoView {
         .track_scroll(&self.scroll)
         .flex_1()
         .min_h_0();
+        let typed = self.typed.trim();
+        let search = (!typed.is_empty()).then(|| {
+            let label = tf!(
+                "在文件内容里搜“{typed}”",
+                "Search the files' text for “{typed}”"
+            );
+            div().flex_none().px_2().pb_1().child(
+                parts::secondary("repo-search-text", label, cx)
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.search_text(cx))),
+            )
+        });
+        let mut out = Vec::new();
+        out.extend(search.map(IntoElement::into_any_element));
+        out.extend(self.list_note().map(|n| Self::note(n, cx)));
+        out.push(list.into_any_element());
+        out
+    }
+
+    pub(super) fn files(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let body = match &self.places {
+            Some(p) => self.places(p, cx),
+            None => self.tree(cx),
+        };
         v_flex()
             .flex_none()
             .border_color(Tone::Border.hsla(cx))
@@ -124,25 +241,23 @@ impl RepoView {
             })
             .children(self.filter.as_ref().map(|(input, _)| {
                 div()
+                    .flex_none()
                     .p_2()
                     .child(Input::new(input).id("repo-filter").small().cleanable(true))
             }))
-            .children(self.list_note().map(|n| {
-                div()
-                    .id("repo-note")
-                    .test_support()
-                    .px_3()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(n)
-            }))
-            .child(list)
+            .children(body)
     }
 
-    /// Over a file with changes: to the next one and back, and what could not be marked.
-    fn header(f: &File, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let step = |id, label, next: bool| {
+    /// Over the open file: back and ahead, what could not be marked, and its changes one by one.
+    fn header(&self, f: &File, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let go = |id, label, tip: &'static str, back: bool, on: bool| {
+            parts::secondary(id, label, cx)
+                .small()
+                .tooltip(tip)
+                .disabled(!on)
+                .on_click(cx.listener(move |this, _, _, cx| this.step(back, cx)))
+        };
+        let change = |id, label, next: bool| {
             let state = f.state.clone();
             parts::secondary(id, label, cx)
                 .small()
@@ -156,41 +271,75 @@ impl RepoView {
                     });
                 })
         };
-        (f.first_change.is_some() || f.note.is_some()).then(|| {
-            h_flex()
-                .flex_none()
-                .p_1()
-                .pl_3()
-                .gap_2()
-                .child(
-                    div()
-                        .id("repo-file-note")
-                        .test_support()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(Tone::Muted.hsla(cx))
-                        .child(f.note.clone().unwrap_or_else(|| {
-                            t!(
-                                "绿色和红色是这个任务改的行",
-                                "Green and red are this task's changes"
-                            )
-                            .into()
-                        })),
-                )
-                .when(f.first_change.is_some(), |d| {
-                    d.child(step(
-                        "repo-prev",
-                        t!("上一处改动", "Previous change"),
-                        false,
-                    ))
-                    .child(step(
-                        "repo-next",
-                        t!("下一处改动", "Next change"),
-                        true,
-                    ))
-                })
-        })
+        let hint = t!(
+            "按住 ⌘ 点一个名字，去它定义的地方",
+            "⌘-click a name to go to its definition"
+        );
+        let note = f.note.clone().unwrap_or_else(|| hint.into());
+        let (back, ahead) = (!self.trail.back.is_empty(), !self.trail.ahead.is_empty());
+        h_flex()
+            .flex_none()
+            .p_1()
+            .gap_1()
+            .child(go("repo-back", "←", t!("后退", "Back"), true, back))
+            .child(go("repo-ahead", "→", t!("前进", "Forward"), false, ahead))
+            .child(
+                div()
+                    .id("repo-file-note")
+                    .test_support()
+                    .aria_label(note.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .px_1()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(note),
+            )
+            .when(f.first_change.is_some(), |d| {
+                d.child(change(
+                    "repo-prev",
+                    t!("上一处改动", "Previous change"),
+                    false,
+                ))
+                .child(change("repo-next", t!("下一处改动", "Next change"), true))
+            })
+    }
+
+    fn file(&self, f: &File, cx: &Context<Self>) -> AnyElement {
+        let (clicked, hovered) = (cx.entity(), cx.entity());
+        let went_to = f.went_to.map(|n| {
+            let n = n as usize;
+            let range = DiffLineRange::new(f.path.clone(), DiffSide::Modified, n, n);
+            DiffDecoration::new(range)
+        });
+        let link = self.link.as_ref().map(|(at, span)| {
+            DiffSpanHighlight::new(at.clone(), span.clone())
+                .with_background(gpui_kit::transparent_black())
+                .with_underline()
+        });
+        let diff = Diff::new(&f.state)
+            .line_number(true)
+            .sticky_header(true)
+            .hunk_separator(DiffHunkSeparator::Simple)
+            .soft_wrap(true)
+            .decorations(went_to)
+            .when(link.is_some(), |d| d.text_cursor(CursorStyle::PointingHand))
+            .span_highlights(link)
+            .on_text_hover(move |at, keys, _, cx| {
+                hovered.update(cx, |this, cx| this.hover(at, keys, cx));
+            })
+            .on_text_click(move |at, ev, _, cx| {
+                ev.modifiers().secondary(cx) && clicked.update(cx, |this, cx| this.jump(at, cx))
+            });
+        div()
+            .id("repo-file")
+            .test_support()
+            .aria_label(f.path.clone())
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(diff)
+            .into_any_element()
     }
 
     pub(super) fn detail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -205,24 +354,10 @@ impl RepoView {
             Shown::Nothing => say(t!("选一个文件来看", "Pick a file to read").into()),
             Shown::Loading => say(t!("读取中…", "Loading…").into()),
             Shown::Note(n) => say(n.clone()),
-            Shown::File(f) => div()
-                .id("repo-file")
-                .test_support()
-                .aria_label(f.path.clone())
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(
-                    Diff::new(&f.state)
-                        .line_number(true)
-                        .sticky_header(true)
-                        .hunk_separator(DiffHunkSeparator::Simple)
-                        .soft_wrap(true),
-                )
-                .into_any_element(),
+            Shown::File(f) => self.file(f, cx),
         };
         let header = match &self.shown {
-            Shown::File(f) => Self::header(f, cx),
+            Shown::File(f) => Some(self.header(f, cx)),
             _ => None,
         };
         v_flex()

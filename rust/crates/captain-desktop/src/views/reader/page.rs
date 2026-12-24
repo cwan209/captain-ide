@@ -61,6 +61,9 @@ pub struct ReaderPage {
     /// The file as it was read last.
     stamp: Option<Stamp>,
     shown: Shown,
+    /// The text while the file is away or empty, with the place read to: a change of branch takes a
+    /// file away for a moment (exploratory test 12/24).
+    kept: Option<Shown>,
     source: bool,
     /// The line to go to once the file has been read.
     line: Option<u32>,
@@ -107,6 +110,7 @@ impl ReaderPage {
             beside: false,
             stamp: None,
             shown: Shown::Reading,
+            kept: None,
             source: false,
             line,
             at: line,
@@ -181,6 +185,13 @@ impl ReaderPage {
     }
 
     fn show(&mut self, got: Read, cx: &mut Context<Self>) {
+        if matches!(&got, Read::Text(text) if !text.trim().is_empty()) {
+            if let Some(kept) = self.kept.take() {
+                self.shown = kept;
+            }
+        } else if matches!(self.shown, Shown::Text { .. }) {
+            self.kept = Some(std::mem::replace(&mut self.shown, Shown::Reading));
+        }
         self.shown = match got {
             Read::Text(text) if text.trim().is_empty() => {
                 Shown::Note(t!("文件是空的。", "The file is empty."))

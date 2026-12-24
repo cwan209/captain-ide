@@ -100,9 +100,13 @@ mod screens {
         );
         run.line(&mut cx, "scroll 300 400 0 -200");
         run.shot(&mut cx, "03d-plan-task-code");
-        // The other choice of a decision shows its own code.
-        run.line(&mut cx, "scroll 300 400 0 -1100");
-        run.line(&mut cx, "click id:plan-swap-1");
+        // Another option of a decision, picked in its own column.
+        // Twice: one scroll stops at the rows the list has laid out.
+        run.line(&mut cx, "scroll 300 400 0 -900");
+        run.line(&mut cx, "frame 2");
+        run.line(&mut cx, "scroll 300 400 0 -400");
+        run.line(&mut cx, "frame 2");
+        run.line(&mut cx, "click id:plan-pick-1-1");
         run.shot(&mut cx, "03e-plan-other-choice");
 
         run.line(&mut cx, "click id:tab-diff");

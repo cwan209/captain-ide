@@ -217,6 +217,7 @@ impl RunsDomain {
 
     /// Where `relay_to_captain` and `notify_captain` go from now on.
     pub fn plug_captain(&self, inbox: Arc<dyn crate::run_control::CaptainInbox>) {
+        let _ = self.runs.captain.set(Arc::clone(&inbox));
         let _ = self.captain.set(inbox);
     }
 
