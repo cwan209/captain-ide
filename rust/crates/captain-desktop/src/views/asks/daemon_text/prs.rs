@@ -253,8 +253,8 @@ fn broken(rest: &str) -> Option<Said> {
     some(
         t!("合到一起不通过", "Fails together"),
         tf!(
-            "任务单独验收时通过了，但 Captain 把别的改动合进它的 PR 之后，两边放在一起不通过。{so}\n重新打开任务，写清楚怎么办。\n验收说：{why}",
-            "The task passed on its own, but not together with what Captain has merged into its PR since. {so}\nReopen the task and say what to do.\nThe check said: {why}"
+            "任务单独验收时通过了，但 Quoll 把别的改动合进它的 PR 之后，两边放在一起不通过。{so}\n重新打开任务，写清楚怎么办。\n验收说：{why}",
+            "The task passed on its own, but not together with what Quoll has merged into its PR since. {so}\nReopen the task and say what to do.\nThe check said: {why}"
         ),
         Next::OpenTask,
     )

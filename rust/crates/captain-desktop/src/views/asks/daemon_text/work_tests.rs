@@ -64,7 +64,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "\"Add login\" (branch captain/t_1) has its own PR, and it conflicts with another finished subtask of this plan: conflicts in src/a.rs, src/b.rs. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> t_1`), reopen this one (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then captain/t_9, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                "\"Add login\" (branch captain/t_1) has its own PR, and it conflicts with another finished subtask of this plan: conflicts in src/a.rs, src/b.rs. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> t_1`), reopen this one (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then captain/t_9, where Quoll collects the whole plan's work for the last check, lacks this subtask.",
             ),
             "- src/a.rs\n- src/b.rs",
             Next::OpenTask,

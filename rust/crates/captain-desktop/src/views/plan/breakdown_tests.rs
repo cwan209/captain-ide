@@ -66,7 +66,7 @@ fn picks_survive_the_page_being_built_again(cx: &mut TestAppContext) {
     let mut d = plan();
     d.reviews = vec![ReviewAsk {
         id: "a_1".into(),
-        body: "看看\nSend it back to Captain".into(),
+        body: "看看\nSend it back to Quoll".into(),
         ..ReviewAsk::default()
     }];
     cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
