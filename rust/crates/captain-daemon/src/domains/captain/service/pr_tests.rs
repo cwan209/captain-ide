@@ -101,6 +101,11 @@ fn the_line_is_a_link_in_their_language() {
         "approve it",
     );
     assert_eq!(en, format!("Approved [#41 Fix x (http://e) now]({PR})"));
+    let comment = line(Action::Comment, false, "Spacing", PR, "One\nTwo", "comment");
+    assert_eq!(
+        comment,
+        format!("Commented on [#41 Spacing]({PR}):\n\n> One\n> Two")
+    );
     let zh = line(Action::Merge, true, "Spacing", PR, "", "把它合并了");
     assert_eq!(zh, format!("已合并 [#41 Spacing]({PR})"));
 }

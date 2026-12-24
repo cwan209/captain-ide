@@ -118,6 +118,20 @@ fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Where `text` stands in `words`. Captain may begin it with a capital and end it with a full stop,
+/// as a sentence on GitHub does (the first real run was refused for that).
+fn find_text<'a>(words: &'a str, text: &str) -> Option<&'a str> {
+    let text = squeezed(text);
+    let text = text.trim_end_matches(['.', '。']);
+    let first = text.chars().next()?;
+    let rest = text.get(first.len_utf8()..)?;
+    let found = |start: String| {
+        let at = words.find(&format!("{start}{rest}"))?;
+        words.get(at..at + start.len() + rest.len())
+    };
+    found(first.to_string()).or_else(|| found(first.to_lowercase().to_string()))
+}
+
 /// Every PR address in `text`.
 fn urls(text: &str) -> BTreeSet<String> {
     let found = all(&URL).into_iter().flat_map(|r| r.find_iter(text));
@@ -152,11 +166,11 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     let mut words = own_lines(said.words);
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.
-        let (all_words, given) = (squeezed(&words), squeezed(text));
-        if given.is_empty() || !all_words.contains(&given) {
-            return Some("the person did not write this text".to_owned());
-        }
-        words = all_words.replacen(&given, " ", 1);
+        let all_words = squeezed(&words);
+        let Some(given) = find_text(&all_words, text) else {
+            return Some("the person did not write this text, word for word".to_owned());
+        };
+        words = all_words.replacen(given, " ", 1);
     }
     let words = softened(&words);
     let asked = |c: &&str| action.asked_for(c);
@@ -207,7 +221,7 @@ pub fn card_refusal(
     if urls(question) != BTreeSet::from([url.to_owned()]) {
         return Some("the card they answered does not name this PR alone".to_owned());
     }
-    if text.is_some_and(|t| !squeezed(question).contains(&squeezed(t))) {
+    if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
     }
     let answer = softened(answer);
@@ -347,6 +361,17 @@ mod tests {
             Action::Comment,
             Some("don't merge before Friday")
         ));
+    }
+
+    #[test]
+    fn a_comment_may_become_a_sentence_and_nothing_else() {
+        let words = format!("comment on {PR} that the spacing looks off on mobile");
+        let given = |text: &str| ok(&words, &[], Action::Comment, Some(text));
+        assert!(given("the spacing looks off on mobile"));
+        assert!(given("The spacing looks off on mobile."));
+        assert!(!given("The spacing looks off on phones."));
+        assert!(!given("The spacing looks off on mobile. Please fix."));
+        assert!(!given(".") && !given(""));
     }
 
     #[test]
