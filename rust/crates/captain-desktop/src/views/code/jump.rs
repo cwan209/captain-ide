@@ -11,9 +11,15 @@ use crate::views::Call;
 /// Lines asked for: more is a search to narrow down, not a list to read.
 pub const LINES_MAX: usize = 200;
 
+/// The most `code.search` gives: these are not listed, the closest one is picked.
+const VARIABLES_MAX: usize = 2000;
+
 /// Words that come right before the name they define, in the languages people use here.
 const KEYWORDS: &str = "fn|func|fun|function|def|class|struct|enum|trait|interface|type|module|mod\
-|const|static|let|var|val|message|service|macro_rules!";
+|const|static|message|service|macro_rules!";
+
+/// The same for a variable, which only means something near it.
+const VARIABLES: &str = "let|var|val";
 
 /// A line of a file, as `code.search` found it.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -70,14 +76,28 @@ fn regex_call(task: &str, query: &str) -> Call {
     )
 }
 
-/// Lines that look like the definition of `name`. No `\b`: git's own regex does not have it on
-/// every system. The brackets are a Go method's receiver.
+/// No `\b`: git's own regex does not have it on every system. The brackets are a Go method's
+/// receiver.
+fn defines(keywords: &str, name: &str) -> String {
+    format!(
+        "(^|[^A-Za-z0-9_])({keywords})[[:space:]]+(\\([^)]*\\)[[:space:]]*)?(mut[[:space:]]+)?{name}([^A-Za-z0-9_]|$)"
+    )
+}
+
+/// Lines that look like the definition of `name`, variables left out: a common name has more of
+/// those than a search lists, and they would crowd out the one asked for.
 #[must_use]
 pub fn definition_call(task: &str, name: &str) -> Call {
-    let query = format!(
-        "(^|[^A-Za-z0-9_])({KEYWORDS})[[:space:]]+(\\([^)]*\\)[[:space:]]*)?(mut[[:space:]]+)?{name}([^A-Za-z0-9_]|$)"
-    );
-    regex_call(task, &query)
+    regex_call(task, &defines(KEYWORDS, name))
+}
+
+/// Variables called `name` in the file at `path`.
+#[must_use]
+pub fn variable_call(task: &str, name: &str, path: &str) -> Call {
+    let mut call = regex_call(task, &defines(VARIABLES, name));
+    call.params["prefix"] = path.into();
+    call.params["limit"] = VARIABLES_MAX.into();
+    call
 }
 
 /// Every line with `name` as a whole word.
@@ -86,34 +106,22 @@ pub fn uses_call(task: &str, name: &str) -> Call {
     regex_call(task, &format!("(^|[^A-Za-z0-9_]){name}([^A-Za-z0-9_]|$)"))
 }
 
-/// Whether the line gives a variable its name, which only means something near it.
-fn is_variable(text: &str, name: &str) -> bool {
-    text.match_indices(name).any(|(i, _)| {
-        let before = text[..i].trim_end();
-        let before = before.strip_suffix(" mut").unwrap_or(before);
-        matches!(
-            before.rsplit(|c: char| !c.is_alphanumeric()).next(),
-            Some("let" | "var" | "val")
-        )
-    })
-}
-
-/// The definitions worth going to from a click on `name` at `path`:`line`: the variable defined
-/// closest above in that file, else everything that is not a variable. The clicked line is none.
+/// The definitions worth going to from a click at `path`:`line`: not the clicked line itself.
 #[must_use]
-pub fn definitions(found: Vec<Place>, name: &str, path: &str, line: u32) -> Vec<Place> {
-    let (variables, others): (Vec<Place>, Vec<Place>) = found
+pub fn definitions(found: Vec<Place>, path: &str, line: u32) -> Vec<Place> {
+    found
         .into_iter()
         .filter(|p| p.path != path || p.line != line)
-        .partition(|p| is_variable(&p.text, name));
-    let near = variables
+        .collect()
+}
+
+/// Of the variables found in a file, the one defined closest above `line`.
+#[must_use]
+pub fn closest_above(found: Vec<Place>, line: u32) -> Option<Place> {
+    found
         .into_iter()
-        .filter(|p| p.path == path && p.line < line)
-        .max_by_key(|p| p.line);
-    match near {
-        Some(p) if others.is_empty() => vec![p],
-        _ => others,
-    }
+        .filter(|p| p.line < line)
+        .max_by_key(|p| p.line)
 }
 
 #[cfg(test)]
@@ -146,25 +154,33 @@ mod tests {
     }
 
     #[test]
-    fn functions_everywhere_but_variables_only_just_above() {
+    fn the_clicked_definition_is_nowhere_to_go() {
+        let only = [place("c.rs", 1, "pub fn send() {")];
+        assert_eq!(definitions(only.to_vec(), "a.rs", 1), only);
+        assert!(definitions(only.to_vec(), "c.rs", 1).is_empty());
+    }
+
+    #[test]
+    fn a_variable_is_the_one_just_above() {
         let found = || {
             vec![
                 place("a.rs", 3, "    let mut send = 1;"),
                 place("a.rs", 9, "    let send = 2;"),
                 place("a.rs", 30, "    let send = 3;"),
-                place("b.rs", 4, "    var send = 4"),
             ]
         };
-        assert_eq!(
-            definitions(found(), "send", "a.rs", 12),
-            [found().remove(1)]
-        );
-        assert!(definitions(found(), "send", "c.rs", 12).is_empty());
-        let mut all = found();
-        all.push(place("c.rs", 1, "pub fn send() {"));
-        let only = [place("c.rs", 1, "pub fn send() {")];
-        assert_eq!(definitions(all.clone(), "send", "a.rs", 12), only);
-        // Clicked on the definition itself: nowhere to go.
-        assert!(definitions(only.to_vec(), "send", "c.rs", 1).is_empty());
+        assert_eq!(closest_above(found(), 12), Some(found().remove(1)));
+        assert_eq!(closest_above(found(), 3), None);
+    }
+
+    /// A name like `data` is a variable in more places than one search lists.
+    #[test]
+    fn variables_are_asked_for_in_their_own_file_only() {
+        let everywhere = definition_call("t", "data").params;
+        assert!(everywhere.get("prefix").is_none());
+        assert!(!everywhere["query"].as_str().unwrap().contains("let"));
+        let here = variable_call("t", "data", "a.rs").params;
+        assert_eq!(here["prefix"], "a.rs");
+        assert!(here["query"].as_str().unwrap().contains("(let|var|val)"));
     }
 }
