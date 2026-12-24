@@ -6,6 +6,7 @@
 //! Only what is surely a list of answers becomes buttons: at least two in order from A or 1, right
 //! after a question. Anything else stays text.
 
+use super::pr_names::unseen;
 use super::verdict::clip;
 
 /// An answer: its letter or number, and its words.
@@ -31,7 +32,12 @@ impl Asked {
     /// The context and the notes, cut short; the flag says whether anything was.
     #[must_use]
     pub fn folded(&self) -> (String, String, bool) {
-        let ((context, a), (notes, b)) = (clip(&self.context, QUIET), clip(&self.notes, QUIET));
+        let cut = |text: &str| {
+            // Every PR of a list shows before the person says yes to them.
+            let (hidden, links) = unseen(text);
+            clip(text, hidden + if links > 1 { 2 * QUIET } else { QUIET })
+        };
+        let ((context, a), (notes, b)) = (cut(&self.context), cut(&self.notes));
         (context, notes, a || b)
     }
 }

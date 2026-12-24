@@ -346,7 +346,7 @@ impl TaskTable {
                     .gap_1()
                     .pb_1()
                     .child(head(t!("给 agent 的说明", "What its agent is told")))
-                    .child(b)
+                    .child(div().id(id("told", &r.id)).test_support().child(b))
             }))
             .child(head(t!("怎样算做完", "Done when")))
             .child(self.lines(r, cx))
@@ -496,8 +496,11 @@ impl TaskTable {
 
     /// The whole brief, with the code it shows.
     fn brief(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let brief = self.data.node(&r.id)?.brief.trim();
-        let this = cx.entity().downgrade();
+        let whole = &self.data.node(&r.id)?.brief;
+        let brief = whole.trim();
+        let left_out = whole.len() - whole.trim_start().len();
+        let (this, picked) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let task = r.id.clone();
         (!brief.is_empty()).then(|| {
             TextView::markdown(id("brief", &r.id), brief.to_owned())
                 // Task text is plain words, not HTML: `<name>` must show as written.
@@ -509,6 +512,17 @@ impl TaskTable {
                         let url = url.to_string();
                         let _ = this.update(cx, |_, cx| cx.emit(TableEvent::Link(url)));
                     }
+                })
+                // The page says selecting words is how to comment, and here nothing happened (12/25).
+                .on_selection_change(move |sel, _, cx| {
+                    let Some((words, at)) =
+                        sel.and_then(|s| Some((s.source_range.clone()?, s.position)))
+                    else {
+                        return;
+                    };
+                    let words = words.start + left_out..words.end + left_out;
+                    let words = TableEvent::Words(task.clone(), words, at);
+                    let _ = picked.update(cx, |_, cx| cx.emit(words));
                 })
                 .into_any_element()
         })

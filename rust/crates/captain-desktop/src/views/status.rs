@@ -44,6 +44,15 @@ impl Status {
     /// Where the work itself is, whatever waits on the person beside it.
     #[must_use]
     pub fn work(d: &Data, n: &Node) -> Self {
+        match Self::now(d, n) {
+            Self::Idle if d.between.contains(&n.id) => Self::Running,
+            status => status,
+        }
+    }
+
+    /// The same at this very moment, also between two steps (`views::between`).
+    #[must_use]
+    pub(super) fn now(d: &Data, n: &Node) -> Self {
         if n.is_option && n.archived_at.is_none() {
             return Self::Option;
         }
@@ -220,7 +229,7 @@ fn working_below(d: &Data, n: &Node) -> bool {
 }
 
 /// The protocol's terminal run states (transitions.ts): an interrupted run has ended too.
-fn live(r: &Run) -> bool {
+pub(super) fn live(r: &Run) -> bool {
     r.ended_at.is_none() && !matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
 }
 

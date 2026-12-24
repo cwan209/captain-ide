@@ -14,8 +14,9 @@ use gpui_kit::{
 };
 
 use super::actions::toggle_resolved;
-use super::anchor::{highlights, quote_at};
+use super::anchor::{highlights, quote_at, spans};
 use super::comments::Draft;
+use super::data::Field;
 use super::model::{Card, as_read};
 use super::page::PlanPage;
 use crate::ui::parts;
@@ -66,6 +67,27 @@ impl PlanPage {
         }
         if self.show_pop(Pop::New(range.clone()), Draft::Comment, at, window, cx) {
             self.pending = Some(range);
+        }
+    }
+
+    /// The comment box for `words`, bytes of the brief of the task `id` as its row shows it.
+    pub(super) fn open_words(
+        &mut self,
+        id: &str,
+        words: &Range<usize>,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let doc = self.data.doc.as_ref();
+        let from = doc.and_then(|doc| {
+            let mut all = spans(&self.data, doc).into_iter();
+            all.find(|s| s.task_id == id && s.field == Field::Brief)
+        });
+        match from.map(|s| s.range.start) {
+            Some(from) => self.open_new(from + words.start..from + words.end, at, window, cx),
+            // The text is being read anew: a comment on the task reaches the same agent.
+            None => self.open_task(id, window, cx),
         }
     }
 

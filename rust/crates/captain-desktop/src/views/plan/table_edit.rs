@@ -36,6 +36,7 @@ impl PlanPage {
             }
             TableEvent::Notice(text, bad) => self.say((text.clone(), *bad), cx),
             TableEvent::Comment(id) => self.start(Draft::Node(id.clone()), window, cx),
+            TableEvent::Words(id, r, at) => self.open_words(id, r, *at, window, cx),
             TableEvent::Talk(id, at) => self.open_talk(id, *at, window, cx),
             TableEvent::Form(id) => self.open_form(id, window, cx),
             TableEvent::BreakDown(id) => self.break_down(id, cx),

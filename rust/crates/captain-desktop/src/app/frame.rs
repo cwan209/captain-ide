@@ -27,6 +27,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::asks::held;
 use crate::views::asks::tray::{self, Tray};
+use crate::views::between::Between;
 use crate::views::check::watch::Watch;
 use crate::views::home::beside::{self, Beside};
 use crate::views::home::beside_width;
@@ -74,6 +75,7 @@ pub struct Frame {
     _subs: Vec<Subscription>,
     _minutes: Task<()>,
     _checks: Option<Entity<Watch>>,
+    _between: Entity<Between>,
 }
 
 impl Frame {
@@ -117,7 +119,9 @@ impl Frame {
         let safe_mode = cx.new(|_| SafeMode::new(store.clone()));
         let live = store.read(cx).is_live();
         let checks = live.then(|| cx.new(|cx| Watch::new(store.clone(), cx)));
+        let between = cx.new(|cx| Between::new(store.clone(), cx));
         let mut this = Self {
+            _between: between,
             store,
             nav,
             sidebar,

@@ -358,6 +358,7 @@ impl Cards {
 impl Render for Cards {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cards = self.cards(cx);
+        self.read_prs(&cards, cx);
         let open = self.open_at(&cards);
         if let Some((card, kind)) = self.settle_boxes(&cards, cx) {
             Self::box_later(card, kind, window, cx);

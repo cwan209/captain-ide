@@ -4,7 +4,7 @@
 //! the TUI reads the same here. No GPUI: Linux CI tests whatever reads it.
 
 pub use captain_protocol::agent_log::unix_seconds;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::picks;
 use crate::{t, tf};
@@ -356,6 +356,8 @@ pub struct Data {
     pub restart: Option<Restart>,
     /// The checks going on, by task (`views::check::watch`).
     pub checking: HashMap<String, CheckNow>,
+    /// Those nobody has been at for only a moment (`views::between`).
+    pub between: HashSet<String>,
 }
 
 /// How far a check is.

@@ -4,6 +4,8 @@
 pub mod archive;
 pub mod artifacts;
 pub mod asks;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod between;
 pub mod call;
 pub mod captain;
 pub mod check;

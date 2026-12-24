@@ -3,7 +3,7 @@
 //! in `render` and `cx.observe(&store, …)` to re-render; tests build a [`Store::fake`] instead.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -51,6 +51,7 @@ pub struct Store {
     texts_read: HashMap<String, u64>,
     texts: HashMap<String, Node>,
     checking: HashMap<String, CheckNow>,
+    between: HashSet<String>,
     backend: Backend,
     /// The daemon is there but answers nothing.
     silent: bool,
@@ -94,6 +95,7 @@ impl Store {
             texts_read: HashMap::new(),
             texts: HashMap::new(),
             checking: HashMap::new(),
+            between: HashSet::new(),
             backend: Backend::Live(live),
             silent: false,
             _pump: pump,
@@ -111,6 +113,7 @@ impl Store {
             texts_read: HashMap::new(),
             texts: HashMap::new(),
             checking: HashMap::new(),
+            between: HashSet::new(),
             backend: Backend::Fake(Rc::default()),
             silent: false,
             _pump: Task::ready(()),
@@ -228,10 +231,19 @@ impl Store {
         }
     }
 
+    /// The tasks between two steps: the daemon's state alone does not tell how long that lasts.
+    pub fn set_between(&mut self, between: HashSet<String>, cx: &mut Context<Self>) {
+        if between != self.between {
+            self.between = between;
+            self.set_data(self.data.clone(), cx);
+        }
+    }
+
     pub fn set_data(&mut self, mut data: Data, cx: &mut Context<Self>) {
         data.keep_runs(&self.data, &self.runs_read);
         data.fill_texts(&self.texts);
         data.checking.clone_from(&self.checking);
+        data.between.clone_from(&self.between);
         if data != self.data {
             self.data = data;
             cx.emit(Changed);
