@@ -172,7 +172,7 @@ impl TaskPage {
         let main = root == id;
         let links = cx.new(|_| LinksPanel::default());
         let prs = cx.new(|cx| PrStrip::new(store.clone(), id.to_owned(), cx));
-        let detail = cx.new(|_| DetailPanel::new(store.clone()));
+        let detail = cx.new(|cx| DetailPanel::new(store.clone(), cx));
         let page = cx.weak_entity();
         let say_to = page.clone();
         let say: Say = Rc::new(move |text, failed, cx| {

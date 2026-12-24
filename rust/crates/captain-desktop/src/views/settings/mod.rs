@@ -178,7 +178,7 @@ impl Settings {
     #[must_use]
     pub fn lessons_on(&self) -> bool {
         self.get("lessons.enabled")
-            .is_some_and(|r| !r.default && r.value == t!("是", "Yes"))
+            .is_none_or(|r| r.default || r.value == t!("是", "Yes"))
     }
 }
 

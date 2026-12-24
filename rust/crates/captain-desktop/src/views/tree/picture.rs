@@ -139,8 +139,8 @@ impl TreeView {
             }),
             cx.observe_global::<Wanted>(Self::show_wanted),
         ];
-        let detail = cx.new(|_| {
-            let mut d = DetailPanel::new(store.clone());
+        let detail = cx.new(|cx| {
+            let mut d = DetailPanel::new(store.clone(), cx);
             d.set_say(Rc::clone(&say));
             d
         });
