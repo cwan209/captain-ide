@@ -203,6 +203,9 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     let c = id(h
         .ok("task.create", json!({"title": "c", "parentId": top}))
         .await);
+    let under_c = id(h
+        .ok("task.create", json!({"title": "d", "parentId": c}))
+        .await);
     h.ok("task.addDep", json!({"blockerId": b, "blockedId": c}))
         .await;
     let tree = h
@@ -222,6 +225,15 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     assert!(brief.contains(&format!("#### {} a", short_id(&a))));
     assert!(brief.contains(&format!("##### {} b", short_id(&b))));
     assert!(brief.contains(&format!("depends on: {} b", short_id(&b))));
+    // It read as free to start at once (real Claude, 12/24: five wrong findings per plan).
+    let block = brief.split(&format!("{} d", short_id(&under_c))).nth(1);
+    assert!(
+        block.is_some_and(|x| x.trim_start().starts_with(&format!(
+            "size: not set · depends on: nothing · waits with its parent for: {} b",
+            short_id(&b)
+        ))),
+        "{brief}"
+    );
     assert!(brief.contains("Brief:\n(empty)"));
     assert!(brief.contains("This work has no repository"));
     assert!(!brief.contains("## The plan's prose"));
