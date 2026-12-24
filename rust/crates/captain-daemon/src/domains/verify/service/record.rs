@@ -82,6 +82,7 @@ impl Verify {
             .query(|c| Ok((c.task_get(&task_id)?.task.task, person::notes(c, &task_id)?)))?;
         findings::check_total(&task.acceptance, !notes.person.is_empty(), p.total)?;
         self.accounts_for_lessons(&task, p)?;
+        self.accounts_for_decisions(&task, p)?;
         self.record(&RecordVerdictParams {
             run_id: self.worker_of(&task_id)?.map(|w| w.id),
             task_id,

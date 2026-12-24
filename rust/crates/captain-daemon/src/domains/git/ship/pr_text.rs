@@ -126,20 +126,21 @@ pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     }
 }
 
-/// A verdict without its account of Quoll's lessons ("Lesson 1, …: does not apply"), which says
-/// nothing to who reads the PR (real Claude, 12/24).
+/// A verdict without its account of Quoll's lessons ("Lesson 1, …: does not apply") and of the
+/// plan's decisions ("Decision 1: kept"), which says nothing to who reads the PR (real Claude, 12/24).
 pub(super) fn for_reviewers(summary: &str) -> String {
     const DETAILS: &str = "Details:";
-    let lesson = |s: &str| {
-        s.trim_start_matches([' ', '-', '*'])
-            .strip_prefix("Lesson ")
+    let account = |s: &str| {
+        let s = s.trim_start_matches([' ', '-', '*']);
+        s.strip_prefix("Lesson ")
+            .or_else(|| s.strip_prefix("Decision "))
             .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
     };
     let mut lines: Vec<&str> = summary
         .lines()
-        .filter(|l| !lesson(l))
+        .filter(|l| !account(l))
         .map(|l| match l.strip_prefix(DETAILS) {
-            Some(rest) if lesson(rest) => DETAILS,
+            Some(rest) if account(rest) => DETAILS,
             _ => l,
         })
         .collect();

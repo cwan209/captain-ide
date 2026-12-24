@@ -65,7 +65,7 @@ fn one_commit_gives_its_body_and_several_a_list() {
 #[test]
 fn a_reviewer_does_not_read_about_lessons() {
     let mixed = "all 2 criteria hold\n\nDetails: Lesson 1, Ports: does not apply, no server\n\
-                 - Lesson 2, Dates: followed\nran `make test`\nLessons learned: none";
+                 - Lesson 2, Dates: followed\n**Decision 1**: kept, sorted\nDecision 2: not touched\nran `make test`\nLessons learned: none";
     assert_eq!(
         for_reviewers(mixed),
         "all 2 criteria hold\n\nDetails:\nran `make test`\nLessons learned: none"

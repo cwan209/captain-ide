@@ -30,7 +30,7 @@ async fn a_verifier_runs_little_and_blames_the_work_for_nothing_else() {
 /// Real Claude, 12/24: work passed 8 of 8 that broke a promise of the plan the person approved.
 #[tokio::test]
 async fn work_that_goes_against_the_approved_plan_does_not_pass() {
-    const RULE: &str = "- [fail] decided in the plan:";
+    const RULE: &str = "Decision 1: In which order? → As they happened";
     let h = Harness::new(true).await;
     let plain = task(&h).await;
     h.domains.worktrees.ensure(&plain).await.unwrap();

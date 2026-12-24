@@ -38,11 +38,10 @@ pub(super) fn section(given: &[Lesson]) -> String {
     )
 }
 
-/// Refuses a verdict that leaves a lesson out, or passes the task over one that was not followed.
-fn check(given: usize, p: &RecordParams) -> Result<(), CaptainError> {
-    let summary = p.summary.to_lowercase();
+/// Which of `word` 1 to `count` a summary in small letters does not name.
+pub(super) fn unnamed(summary: &str, word: &str, count: usize) -> Vec<usize> {
     let named = |n: &usize| {
-        let name = format!("lesson {n}");
+        let name = format!("{word} {n}");
         summary.match_indices(&name).any(|(at, _)| {
             let after = summary
                 .get(at + name.len()..)
@@ -50,9 +49,15 @@ fn check(given: usize, p: &RecordParams) -> Result<(), CaptainError> {
             !after.is_some_and(|c| c.is_ascii_digit())
         })
     };
-    let missing: Vec<String> = (1..=given)
-        .filter(|n| !named(n))
-        .map(|n| n.to_string())
+    (1..=count).filter(|n| !named(n)).collect()
+}
+
+/// Refuses a verdict that leaves a lesson out, or passes the task over one that was not followed.
+fn check(given: usize, p: &RecordParams) -> Result<(), CaptainError> {
+    let summary = p.summary.to_lowercase();
+    let missing: Vec<String> = unnamed(&summary, "lesson", given)
+        .iter()
+        .map(ToString::to_string)
         .collect();
     let refused = |why: String, hint: &str| {
         Err(CaptainError::new(ErrorCode::Validation, why)
