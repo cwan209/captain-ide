@@ -214,6 +214,7 @@ pub fn checker_brief(
         "- missing_work: something the top task needs that no subtask covers (tests, migrations, docs, wiring the pieces together, cleanup).",
         "- dependency: a subtask that needs another one’s output but could start before it; or a dependency that is not needed and only slows the plan.",
         "- granularity: a subtask far bigger than its siblings (should be split), or several small ones one worker could do together in one session (each subtask starts a new worker and verifier), or a split at all when one worker could do the whole task in one session.",
+        "- granularity, too: more than about six subtasks side by side under one task that fall into clear parts (stages, or areas of the product). Report it once, on the task above them: name the parts and which subtasks go under each. Work with no natural groups is fine flat, and a part with only one subtask is one layer too many.",
         "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
         "- parallel: subtasks chained by dependencies that could run at the same time.",
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",

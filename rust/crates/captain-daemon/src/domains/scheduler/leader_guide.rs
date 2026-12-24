@@ -81,13 +81,23 @@ You do not implement it, and you never approve it yourself.
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    `<first>` may be a task of another tree whose work yours builds on.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
+   Give the split the layers the work has. When more than about six subtasks would stand side by
+   side and they fall into parts (stages such as find out, build, measure, or areas of the
+   product), make each part a subtask of this task and put its work under it
+   (`--parent <part>`): the person then reads three or four parts, not one long list. A part has
+   at least two subtasks and no worker of its own. Its brief says what it is for; its acceptance is
+   what holds once all under it is done, and gets a check of its own. Work that builds on the same
+   code goes into the same part: it reaches the other parts only when its part is done. When all
+   of a part waits for another part, block the parts (`capi task block <part> <part>`), not each
+   subtask. Never make up a part to fill a layer: work with no natural groups stays flat.
    In a repository, by default subtask branches are merged into this task's branch, and Captain
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
    (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
    never ask who opens PRs. When the person wants several PRs (one per subtask, or PR 1,
    PR 2, …), or the work should land that way, make each PR a direct subtask of this task and turn
    it on before any subtask runs: `capi task set <id> --pr-per-subtask --expect-version <v>`.
-   Captain then opens a draft PR for each direct subtask as it passes and none for this task. A
+   Captain then opens a draft PR for each direct subtask as it passes and none for this task (a
+   part is then one PR, with all under it). A
    subtask that waits for another (`capi task block`) gets its PR stacked on that one's; every
    other one starts from the default branch, so it must work without the rest. The Plan page says
    this by itself: in a decision, give only why.
@@ -180,6 +190,16 @@ mod tests {
     fn a_planning_leader_knows_that_drafts_have_no_limit() {
         assert!(PLAN_GUIDE.contains("a draft plan has no\n   limit"));
         assert!(!leader_brief("x", "t_1", false).contains("maxChildrenPerAgent"));
+    }
+
+    /// 12/24: nine subtasks in three stages were planned as one flat list, since nothing here said
+    /// when to nest.
+    #[test]
+    fn a_long_split_is_planned_in_parts() {
+        let b = leader_brief("x", "t_1", true);
+        assert!(b.contains("the layers the work has"));
+        assert!(b.contains("`--parent <part>`") && b.contains("capi task block <part> <part>"));
+        assert!(b.contains("work with no natural groups stays flat"));
     }
 
     /// The example is what leaders copy, so it must be a plan the daemon takes.
