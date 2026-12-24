@@ -49,7 +49,7 @@ fn found(items: &[CaptainMessage], words: &str) -> Result<String, String> {
         words: words.into(),
         text: None,
     };
-    order(items, &[], &p, NOW)
+    order(items, &[], &p, NOW, &BTreeSet::new())
 }
 
 #[test]
@@ -109,13 +109,22 @@ fn a_wait_does_not_wear_off_after_a_card() {
     };
     let yes = card(30, "Merge");
     assert_eq!(
-        order(&[], std::slice::from_ref(&yes), &p, NOW),
+        order(&[], std::slice::from_ref(&yes), &p, NOW, &BTreeSet::new()),
         Ok("a_1".into())
     );
     let mut chat = vec![said("m_0", 20, "wait")];
     chat.extend((1..=6).map(|i| said(&format!("m_{i}"), 10 - i, "thanks")));
-    assert!(order(&chat[1..], std::slice::from_ref(&yes), &p, NOW).is_ok());
-    assert!(order(&chat, std::slice::from_ref(&yes), &p, NOW).is_err());
+    assert!(
+        order(
+            &chat[1..],
+            std::slice::from_ref(&yes),
+            &p,
+            NOW,
+            &BTreeSet::new()
+        )
+        .is_ok()
+    );
+    assert!(order(&chat, std::slice::from_ref(&yes), &p, NOW, &BTreeSet::new()).is_err());
     // The click itself, as the chat has it, does not hold up what it orders (real Claude, 12/24).
     let echo = |id: &str, answer: &str| {
         let text = format!("Answer to your question {id}:\n> Merge {PR}?\n{answer}");
@@ -123,11 +132,20 @@ fn a_wait_does_not_wear_off_after_a_card() {
     };
     let yes_alone = std::slice::from_ref(&yes);
     assert_eq!(
-        order(&echo("a_1", "Merge"), yes_alone, &p, NOW),
+        order(&echo("a_1", "Merge"), yes_alone, &p, NOW, &BTreeSet::new()),
         Ok("a_1".into())
     );
-    assert!(order(&echo("a_2", "Leave it"), yes_alone, &p, NOW).is_err());
-    assert!(order(&[], &[yes, card(5, "Leave it")], &p, NOW).is_err());
+    assert!(
+        order(
+            &echo("a_2", "Leave it"),
+            yes_alone,
+            &p,
+            NOW,
+            &BTreeSet::new()
+        )
+        .is_err()
+    );
+    assert!(order(&[], &[yes, card(5, "Leave it")], &p, NOW, &BTreeSet::new()).is_err());
 }
 
 #[test]

@@ -3,6 +3,8 @@
 //! need opus to just approve a pr"). It rests on their own message or on their answer to a card
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
+use std::collections::BTreeSet;
+
 use captain_adapters::ReplyLanguage;
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{
@@ -97,12 +99,14 @@ fn spoken(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     m.origin == Origin::User && m.kind == CaptainMessageKind::UserText && !is_recalled(items, &m.id)
 }
 
-/// The message or card that orders `p`, or why nothing does.
+/// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
+/// repository, empty where GitHub was not asked.
 fn order(
     items: &[CaptainMessage],
     cards: &[Ask],
     p: &PrOrder,
     now_ms: i64,
+    open: &BTreeSet<String>,
 ) -> Result<String, String> {
     let words = squeezed(&p.words);
     let fresh = |at: &str| ms_from_iso(at).is_some_and(|t| now_ms - t <= FRESH_MS);
@@ -161,6 +165,7 @@ fn order(
         let said = Said {
             words: &m.body,
             before: told.map(|m| m.body.as_str()).collect(),
+            open: with_done(items, open, &m.id),
         };
         match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
             None => return Ok(m.id.clone()),
@@ -184,6 +189,20 @@ fn order(
     Err(why)
 }
 
+/// `open` and the PRs already done for the message `id`: the second of "those three" is still one of
+/// three after the first was merged, and the next PR to open is not the one they meant.
+fn with_done(items: &[CaptainMessage], open: &BTreeSet<String>, id: &str) -> BTreeSet<String> {
+    if open.is_empty() {
+        return BTreeSet::new();
+    }
+    let done = items
+        .iter()
+        .filter(|m| m.kind == CaptainMessageKind::Event)
+        .filter_map(|m| m.body.strip_prefix(DONE)?.strip_suffix(id))
+        .filter_map(|row| Some(row.trim().split_once(' ')?.1.to_owned()));
+    done.chain(open.iter().cloned()).collect()
+}
+
 /// `text` as a Markdown quote.
 fn quote(text: &str) -> String {
     let lines = text.lines().map(|l| format!("> {l}"));
@@ -199,8 +218,14 @@ fn card_hint(p: &PrOrder) -> String {
         _ => (format!("{verb} {url}?"), false),
     };
     let text = if more { " and the same --text" } else { "" };
+    // Without this the chat agent blamed the draft and sent the person to GitHub (12/24).
+    let draft = if p.action == Action::Merge {
+        ". This is the only reason: that a PR Quoll opened is a draft is none, so never send them to GitHub to mark it ready. When they say it again, run this again"
+    } else {
+        ""
+    };
     format!(
-        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}"
+        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}"
     )
 }
 
@@ -278,6 +303,23 @@ async fn look(url: &str) -> Result<Seen, CaptainError> {
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))
 }
 
+/// The open PRs of the repository of the one at `url`; none when there are too many to be meant.
+async fn open_prs(url: &str) -> Result<BTreeSet<String>, CaptainError> {
+    #[derive(Deserialize)]
+    struct Open {
+        url: String,
+    }
+    const MANY: usize = 10;
+    let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
+    let limit = MANY.to_string();
+    let args = ["pr", "list", "--repo", repo, "--state", "open"];
+    let out = gh(&[&args[..], &["--json", "url", "--limit", &limit]].concat()).await?;
+    let prs: Vec<Open> = serde_json::from_str(&out.stdout)
+        .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))?;
+    let all = prs.len() < MANY;
+    Ok(prs.into_iter().filter(|_| all).map(|p| p.url).collect())
+}
+
 /// Merges `url` the way its repository does; whether it is merged now (a merge queue takes longer).
 /// Quoll opens its own PRs as drafts (`own`), so the order to merge one makes it ready too.
 async fn merge(url: &str, seen: &Seen, own: bool) -> Result<bool, CaptainError> {
@@ -330,7 +372,7 @@ impl Captain {
             ));
         }
         let _one = self.pr_orders.lock().await;
-        let (source, said_at) = self.ordered(p)?;
+        let (source, said_at) = self.ordered(p).await?;
         let seen = look(&p.url).await?;
         if seen.state != "OPEN" {
             let state = seen.state.to_lowercase();
@@ -363,17 +405,26 @@ impl Captain {
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
     }
 
-    /// Whether the PR at `url` is one the daemon opened for a task.
-    fn opened(&self, url: &str) -> Result<bool, CaptainError> {
+    /// The PRs the daemon opened for tasks.
+    fn own_prs(&self) -> Result<Vec<String>, CaptainError> {
         let prs = self.store.query(|c| {
             c.artifact_list(&ArtifactListParams {
                 kind: Some("pr".into()),
                 ..ArtifactListParams::default()
             })
         })?;
-        Ok(prs
-            .iter()
-            .any(|a| a.created_by == "system" && a.ref_ == url))
+        let own = prs.into_iter().filter(|a| a.created_by == "system");
+        Ok(own.map(|a| a.ref_).collect())
+    }
+
+    fn opened(&self, url: &str) -> Result<bool, CaptainError> {
+        Ok(self.own_prs()?.iter().any(|u| u == url))
+    }
+
+    /// Whether the daemon opened a PR in the repository of the one at `url`.
+    fn works_in(&self, url: &str) -> Result<bool, CaptainError> {
+        let own = self.own_prs()?;
+        Ok(repo_of(url).is_some_and(|r| own.iter().any(|u| repo_of(u) == Some(r))))
     }
 
     /// The chat agent's own run, when it is the caller.
@@ -384,7 +435,7 @@ impl Captain {
     }
 
     /// The person's message or card that asks for `p`, and when they wrote it.
-    fn ordered(&self, p: &PrOrder) -> Result<(String, i64), CaptainError> {
+    async fn ordered(&self, p: &PrOrder) -> Result<(String, i64), CaptainError> {
         let page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(200),
@@ -395,7 +446,14 @@ impl Captain {
             ..AskListParams::default()
         };
         let cards = self.store.query(|c| c.ask_all(&answered))?;
-        let id = order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
+        let now = self.rt.clock.now_ms();
+        let mut found = order(&page.items, &cards, p, now, &BTreeSet::new());
+        // Only of a repository Quoll works in: its name alone does not say whose it is.
+        if found.is_err() && self.works_in(&p.url)? {
+            let open = open_prs(&p.url).await.unwrap_or_default();
+            found = order(&page.items, &cards, p, now, &open);
+        }
+        let id = found.map_err(|why| {
             CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))
                 .with_hint(card_hint(p))
         })?;
