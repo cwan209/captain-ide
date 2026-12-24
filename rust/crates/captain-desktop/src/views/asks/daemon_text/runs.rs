@@ -235,14 +235,13 @@ fn run(b: &str) -> Option<Said> {
             .strip_prefix(": ")
             .and_then(|w| w.split_once(" Start it again"));
         let (why, how) = why.map_or_else(Default::default, |(w, _)| cause(w));
-        let zh = if why.is_empty() { "" } else { "：" };
-        let en = if why.is_empty() { "" } else { ": " };
+        let colon = if why.is_empty() { "" } else { t!("：", ": ") };
         let how = how.map_or_else(String::new, |h| format!("\n{h}"));
         return some(
             lost,
             tf!(
-                "agent 的会话接不上，重新开也失败了{zh}{why}。{how}",
-                "The agent's session could not be picked up, and a new one did not start either{en}{why}.{how}"
+                "agent 的会话接不上，重新开也失败了{colon}{why}。{how}",
+                "The agent's session could not be picked up, and a new one did not start either{colon}{why}.{how}"
             ),
             Next::Start { leader: false },
         );

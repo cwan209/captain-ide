@@ -4,14 +4,15 @@
 use std::collections::BTreeMap;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
 /// Exit code reported when the timeout killed the command (as `timeout(1)` does).
 pub const TIMED_OUT: i32 = 124;
@@ -27,6 +28,8 @@ pub struct Output {
     pub stdout: String,
     pub stderr: String,
     pub timed_out: bool,
+    /// It ended, and what it had left running was stopped ([`Spec::linger`]).
+    pub left_running: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -43,6 +46,9 @@ pub struct Spec<'a> {
     /// How long the group gets to clean up after itself (SIGTERM) before it is killed, for a
     /// program that leaves a mess when it dies at once. `None`: killed at once.
     pub grace: Option<Duration>,
+    /// How long after the program ended what it left running may keep its output open, before that
+    /// is stopped. `None`: until the timeout, for programs that hand their work to a child.
+    pub linger: Option<Duration>,
     /// Gets the child's pid once it runs, for a later daemon to find what this one left running.
     pub pid_file: Option<&'a Path>,
 }
@@ -128,6 +134,7 @@ pub async fn run(spec: Spec<'_>) -> Output {
                 stdout: String::new(),
                 stderr: not_found(spec.program, spec.cwd, &e).unwrap_or_else(|| e.to_string()),
                 timed_out: false,
+                left_running: false,
             };
         }
     };
@@ -149,23 +156,22 @@ pub async fn run(spec: Spec<'_>) -> Output {
             let _ = stdin.shutdown().await;
         });
     }
-    let mut out_pipe = child.stdout.take();
-    let mut err_pipe = child.stderr.take();
     let tail = spec.tail;
-    let read_out = async move { read_all(out_pipe.as_mut(), tail).await };
-    let read_err = async move { read_all(err_pipe.as_mut(), tail).await };
-    let mut ended = Box::pin(async {
-        let (o, e, status) = tokio::join!(read_out, read_err, child.wait());
-        (o, e, status)
-    });
+    let (out, err) = (Said::default(), Said::default());
+    let mut ended = Box::pin(until_ended(&mut child, &spec, &out, &err));
     let waited = tokio::time::timeout(spec.timeout, &mut ended).await;
-    if let Ok((stdout, stderr, status)) = waited {
+    if let Ok((status, left_running)) = waited {
         end.0 = None;
+        drop(ended);
+        if let Some(group) = group.filter(|_| left_running) {
+            let _ = killpg(group, Signal::SIGKILL);
+        }
         return Output {
             code: status.ok().map_or(1, exit_code),
-            stdout,
-            stderr,
+            stdout: said(&out, tail),
+            stderr: said(&err, tail),
             timed_out: false,
+            left_running,
         };
     }
     if let Some(group) = group {
@@ -183,38 +189,83 @@ pub async fn run(spec: Spec<'_>) -> Output {
     end.0 = None;
     Output {
         code: TIMED_OUT,
-        stdout: String::new(),
+        // What it said until then is all that shows where it hung.
+        stdout: said(&out, tail),
         stderr: format!("timed out after {} s", spec.timeout.as_secs()),
         timed_out: true,
+        left_running: false,
     }
 }
 
-fn exit_code(s: std::process::ExitStatus) -> i32 {
+/// The child's status, and whether what it left running still held its output at the end.
+async fn until_ended(
+    child: &mut Child,
+    spec: &Spec<'_>,
+    out: &Said,
+    err: &Said,
+) -> (std::io::Result<ExitStatus>, bool) {
+    let (mut out_pipe, mut err_pipe) = (child.stdout.take(), child.stderr.take());
+    let mut read = std::pin::pin!(async {
+        tokio::join!(
+            read_all(out_pipe.as_mut(), spec.tail, out),
+            read_all(err_pipe.as_mut(), spec.tail, err)
+        );
+    });
+    let mut closed = false;
+    let mut waited = std::pin::pin!(child.wait());
+    let status = loop {
+        tokio::select! {
+            s = &mut waited => break s,
+            () = &mut read, if !closed => closed = true,
+        }
+    };
+    let left = match spec.linger {
+        _ if closed => false,
+        None => {
+            read.await;
+            false
+        }
+        Some(linger) => tokio::time::timeout(linger, read).await.is_err(),
+    };
+    (status, left)
+}
+
+fn exit_code(s: ExitStatus) -> i32 {
     s.code()
         .unwrap_or_else(|| s.signal().map_or(1, |n| KILLED_BY + n))
 }
 
-async fn read_all<R: tokio::io::AsyncRead + Unpin>(pipe: Option<&mut R>, tail: usize) -> String {
-    let Some(pipe) = pipe else {
-        return String::new();
+/// What a stream said so far: kept outside the reader, which may be given up on.
+type Said = Mutex<Vec<u8>>;
+
+fn said(said: &Said, tail: usize) -> String {
+    let buf = said.lock().unwrap_or_else(PoisonError::into_inner);
+    let from = if tail == 0 {
+        0
+    } else {
+        buf.len().saturating_sub(tail)
     };
-    let mut buf = Vec::new();
+    String::from_utf8_lossy(&buf[from..]).into_owned()
+}
+
+async fn read_all<R: tokio::io::AsyncRead + Unpin>(pipe: Option<&mut R>, tail: usize, said: &Said) {
+    let Some(pipe) = pipe else {
+        return;
+    };
     let mut chunk = vec![0u8; 8192];
     loop {
         match pipe.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
+                let mut buf = said.lock().unwrap_or_else(PoisonError::into_inner);
                 buf.extend_from_slice(&chunk[..n]);
                 if tail > 0 && buf.len() > tail * 2 {
-                    buf.drain(..buf.len() - tail);
+                    let old = buf.len() - tail;
+                    buf.drain(..old);
                 }
             }
         }
     }
-    if tail > 0 && buf.len() > tail {
-        buf.drain(..buf.len() - tail);
-    }
-    String::from_utf8_lossy(&buf).into_owned()
 }
 
 #[cfg(test)]
@@ -242,6 +293,31 @@ mod tests {
     #[tokio::test]
     async fn a_killed_command_gave_no_answer() {
         assert_eq!(run(sh("kill -9 $$", 5000)).await.code, KILLED_BY + 9);
+    }
+
+    #[tokio::test]
+    async fn what_a_finished_command_left_running_is_not_waited_for() {
+        let d = tempfile::tempdir().unwrap();
+        let spec = Spec {
+            cwd: Some(d.path()),
+            linger: Some(Duration::from_millis(200)),
+            ..sh("(sleep 1; touch alive; sleep 30) & echo ready", 10_000)
+        };
+        let o = run(spec).await;
+        assert_eq!((o.code, o.timed_out, o.left_running), (0, false, true));
+        assert_eq!(o.stdout, "ready\n");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(!d.path().join("alive").exists(), "it still runs");
+        // Without it a program's children may still be at its work.
+        let o = run(sh("(sleep 0.3; echo late) & echo now", 10_000)).await;
+        assert_eq!(o.stdout, "now\nlate\n");
+    }
+
+    #[tokio::test]
+    async fn a_command_that_hangs_shows_what_it_said() {
+        let o = run(sh("echo connecting; sleep 30", 300)).await;
+        assert!(o.timed_out);
+        assert_eq!(o.stdout, "connecting\n");
     }
 
     #[tokio::test]

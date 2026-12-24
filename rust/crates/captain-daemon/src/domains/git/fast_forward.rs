@@ -364,6 +364,7 @@ fn stopped(why: &str) -> Output {
         stdout: String::new(),
         stderr: why.to_owned(),
         timed_out: false,
+        left_running: false,
     }
 }
 

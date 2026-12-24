@@ -225,6 +225,7 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
             stdout: String::new(),
             stderr: format!("refused to run git in {}: {why}", cwd.display()),
             timed_out: false,
+            left_running: false,
         };
     }
     let env = git_env(opts);
@@ -240,6 +241,7 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
             timeout,
             tail: 0,
             grace: Some(GRACE),
+            linger: None,
             pid_file: opts.pid_file.as_deref(),
         })
     };

@@ -111,6 +111,7 @@ mod tests {
             stdout: String::new(),
             stderr: stderr.into(),
             timed_out: false,
+            left_running: false,
         }
     }
 
