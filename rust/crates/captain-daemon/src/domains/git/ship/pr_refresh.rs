@@ -16,8 +16,8 @@ use crate::domains::captain::checkpoint::hex_prefix;
 use crate::domains::git::cmd::run_gh;
 
 const MARK: &str = "<!-- captain-pr-text ";
-/// Between a worker's words and what the check found.
-const CHECKED: &str = "<!-- captain-checked -->";
+/// Between a worker's words and what the check found, before a digest of the latter.
+const CHECKED: &str = "<!-- captain-checked ";
 const KEPT: &str = "What somebody changed of the PR's title and text on GitHub stays as it is, and so does a PR from before Quoll updated them.";
 
 /// Who worded a PR. A worker may replace Captain's words, Captain never a worker's.
@@ -123,24 +123,41 @@ fn rewritten(
     Some((Shown { title, body }, kept))
 }
 
+/// The words above [`CHECKED`], and whether what stands below is as the daemon wrote it.
+fn above_check(text: &str) -> (&str, bool) {
+    let Some((words, rest)) = text.split_once(CHECKED) else {
+        return (text, false);
+    };
+    let whole = rest
+        .split_once("-->")
+        .is_some_and(|(sum, found)| sum.trim() == digest(found));
+    (words, whole)
+}
+
 /// A worker that words its PR leaves out what the check found, which it can't know yet, and a
-/// reviewer missed it (real Claude, 12/23): it goes below the worker's words. `None`: the text is
-/// not a worker's, or a person changed it since.
+/// reviewer missed it (real Claude, 12/23): it goes below the worker's words. It is renewed there
+/// also when the words above were changed on GitHub: an agent had done that with `gh pr edit`, and
+/// the PR went on showing the check of the work before (real Claude, 12/24). `None`: the text is
+/// not a worker's, or somebody changed it since and there is no whole check to renew.
 fn with_check(now: &Shown, checked: &str) -> Option<Shown> {
     let (was, old) = worded(&now.body)?;
-    let theirs = was.by == By::Worker
-        && was.text == digest(old)
+    let as_given = was.text == digest(old);
+    let (words, whole) = above_check(old);
+    let ours = was.by == By::Worker
+        && (as_given || whole)
         && now.body.trim_end().ends_with("-->")
         && !checked.is_empty();
-    if !theirs {
+    if !ours {
         return None;
     }
-    let words = old.split(CHECKED).next().unwrap_or(old);
     let words = words.replace("\r\n", "\n");
-    let text = format!("{}\n\n{CHECKED}\n{}", words.trim_end(), checked.trim_end());
+    let (words, checked) = (words.trim_end(), checked.trim_end());
+    let text = format!("{words}\n\n{CHECKED}{} -->\n{checked}", digest(checked));
+    // The digest of words that are somebody else's goes on not fitting.
+    let sum = if as_given { digest(&text) } else { was.text };
     Some(Shown {
         title: now.title.clone(),
-        body: format!("{text}\n\n{}", mark(By::Worker, &was.title, &digest(&text))),
+        body: format!("{text}\n\n{}", mark(By::Worker, &was.title, &sum)),
     })
 }
 
@@ -284,6 +301,19 @@ mod tests {
             two.body.contains("Two.") && !two.body.contains("One."),
             "{two:?}"
         );
+        // Somebody changed the words, or what the check found as well.
+        let theirs = pr("fix: a", &two.body.replace("Mine", "Theirs"));
+        let three = with_check(&theirs, "Three.").unwrap();
+        assert!(
+            three.body.starts_with("Theirs.") && !three.body.contains("Two."),
+            "{three:?}"
+        );
+        let (_, kept) = rewritten(&three, By::Worker, None, Some("New.")).unwrap();
+        assert!(kept);
+        let four = with_check(&three, "Four.").unwrap();
+        assert!(four.body.contains("Four.") && !four.body.contains("Three."));
+        let both = pr("fix: a", &theirs.body.replace("Two", "Too"));
+        assert_eq!(with_check(&both, "Three."), None);
         // The worker words it anew: the old check was of the old work.
         let (new, _) = rewritten(&two, By::Worker, None, Some("New.")).unwrap();
         assert_eq!(new.body, signed(By::Worker, "fix: a", "New."));
