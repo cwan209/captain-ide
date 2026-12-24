@@ -203,3 +203,10 @@ fn a_deleted_task_folder_comes_back_on_a_retry() {
     let said = in_text("/w/app does not exist").unwrap();
     assert!(said.contains("放回原处"), "{said}");
 }
+
+#[test]
+fn a_stacked_pr_names_the_one_to_merge_first() {
+    let e = CaptainError::new(ErrorCode::Conflict, "a builds on b")
+        .with_data(serde_json::json!({"mergeFirst": "https://github.com/acme/app/pull/7"}));
+    assert!(known(&e).unwrap().ends_with("先合并 #7"));
+}

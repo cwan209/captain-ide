@@ -177,7 +177,7 @@ function pr(
       return 1;
     }
     const { title = '', text: body, state: at } = seen;
-    process.stdout.write(JSON.stringify({ title, body, state: at }));
+    process.stdout.write(JSON.stringify({ title, body, state: at, baseRefName: seen.baseRef }));
     return 0;
   }
   if (args[1] === 'merge' || args[1] === 'ready') return change(args, stateFile, url);
