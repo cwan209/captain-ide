@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::Result;
 use crate::domains::runs::runs_of_tasks;
 use crate::domains::tasks::derive::deadlocked;
-use crate::domains::tasks::rows::{all_deps, all_tasks, load_task, subtree_ids};
+use crate::domains::tasks::rows::{all_deps, all_tasks, find_task, load_task, subtree_ids};
 use crate::domains::worktrees::worktrees_of;
 use crate::error::{ErrorExt, conflict, forbidden, validation};
 use crate::model::{Task, TaskDep, TaskPhase};
@@ -61,25 +61,30 @@ pub(super) fn refuse_repo_change(conn: &Connection, task: &Task, what: &str) -> 
     .hint("make a new task in the other repository instead"))
 }
 
-/// One PR per subtask is a choice about a whole tree in a repository, made before its branches are
-/// cut: where a subtask's branch starts depends on it. The top-level task's own worktree does not
-/// count, since the leader that writes the plan already runs there.
+/// One PR per subtask is a choice made before branches are cut: where a subtask's branch starts
+/// depends on it. It is made for the whole tree, then for each part whose subtasks shall have
+/// their own PRs instead of the part. The top-level task's own worktree does not count, since the
+/// leader that writes the plan already runs there; a part's does, it was cut as one PR.
 pub(super) fn check_pr_per_subtask(
     conn: &Connection,
     before: Option<&Task>,
     after: &Task,
 ) -> Result<()> {
     if before.and_then(|b| b.pr_per_subtask) != after.pr_per_subtask {
-        if after.parent_id.is_some() {
+        if let Some(pid) = &after.parent_id
+            && after.pr_per_subtask == Some(true)
+            && find_task(conn, pid)?.is_none_or(|p| p.pr_per_subtask != Some(true))
+        {
             return Err(validation(
-                "PRs are chosen for the whole tree; set prPerSubtask on the top-level task",
+                "PRs are chosen from the top of the tree down; set prPerSubtask on the task above this one first",
             ));
         }
         if let Some(b) = before {
-            let below: Vec<String> = subtree_ids(conn, &b.id)?.into_iter().skip(1).collect();
+            let own = usize::from(b.parent_id.is_none());
+            let below: Vec<String> = subtree_ids(conn, &b.id)?.into_iter().skip(own).collect();
             if !worktrees_of(conn, &below)?.is_empty() {
                 return Err(conflict(format!(
-                    "prPerSubtask cannot change: subtasks of {} already have branches",
+                    "prPerSubtask cannot change: {} or a subtask of it already has a branch",
                     b.id
                 )));
             }

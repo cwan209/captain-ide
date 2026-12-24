@@ -482,9 +482,8 @@ fn task_prs(c: &captain_core::Core) -> Result<Vec<TaskPr>, CaptainError> {
         let Some(t) = tasks.get(task).map(|n| &n.task) else {
             return false;
         };
-        let parent = t.parent_id.as_deref().and_then(|p| tasks.get(p));
         !matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
-            && parent.is_none_or(|p| p.task.pr_per_subtask != Some(true))
+            && !c.is_pr_unit(t).unwrap_or(false)
     };
     Ok(prs
         .iter()
