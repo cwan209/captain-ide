@@ -72,16 +72,30 @@ impl ShipTrees {
         base: &str,
     ) -> Result<String, CaptainError> {
         let base_ref = self.worktrees.branch_ref(repo, base).await;
-        let first = self.first_to_merge(task, repo, branch, &base_ref).await?;
-        if task.parent_id.is_some() {
-            return Ok(first);
-        }
-        let theirs = self.of_trees(task, repo, branch, &base_ref, false).await?;
+        let mut before = self.of_trees(task, repo, branch, &base_ref, true).await?;
+        let mut theirs = self.of_trees(task, repo, branch, &base_ref, false).await?;
+        let moved = if task.parent_id.is_some() {
+            // A subtask with a PR of its own, moved here from a tree still at work: what it was
+            // built on there may have its own PR too (exploratory TQ83, 12/24).
+            let mut without_pr = Vec::new();
+            for work in theirs {
+                if self.open_pr_of(repo, &work.0).await?.is_some() {
+                    before.push(work);
+                } else {
+                    without_pr.push(work);
+                }
+            }
+            theirs = without_pr;
+            "It"
+        } else {
+            "A part of this task"
+        };
+        let first = self.first_to_merge(repo, before).await?;
         if theirs.is_empty() {
             return Ok(first);
         }
         Ok(format!(
-            "{first}> This PR also holds work of a task that was not finished when it was opened: {}. A part of this task was moved from there and built on it.\n\n",
+            "{first}> This PR also holds work of a task that was not finished when it was opened: {}. {moved} was moved from there and built on it.\n\n",
             named(&theirs)
         ))
     }
@@ -90,18 +104,13 @@ impl ShipTrees {
     /// work too, and nothing said so (real Claude, 12/23).
     async fn first_to_merge(
         &self,
-        task: &Task,
         repo: &Path,
-        branch: &str,
-        base_ref: &str,
+        before: Vec<(Task, Task)>,
     ) -> Result<String, CaptainError> {
         let mut prs = Vec::new();
-        for (t, _) in self.of_trees(task, repo, branch, base_ref, true).await? {
+        for (t, _) in before {
             // Without one it was merged as a squash, or is part of what another of these brings.
-            if let Some(url) = self
-                .pr_of(repo, &self.worktrees.branch_of(&t.id), "open")
-                .await?
-            {
+            if let Some(url) = self.open_pr_of(repo, &t).await? {
                 prs.push(format!("{url} (\"{}\")", t.title));
             }
         }
@@ -112,6 +121,11 @@ impl ShipTrees {
             "> This PR builds on work that is not merged yet, and shows it too. Merge first: {}.\n\n",
             prs.join(", ")
         ))
+    }
+
+    async fn open_pr_of(&self, repo: &Path, task: &Task) -> Result<Option<String>, CaptainError> {
+        self.pr_of(repo, &self.worktrees.branch_of(&task.id), "open")
+            .await
     }
 
     /// The work in `branch` and not in `base_ref` that belongs to trees other than that of `task`,

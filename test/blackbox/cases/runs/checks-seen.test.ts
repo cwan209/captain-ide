@@ -24,4 +24,24 @@ describe.skipIf(!realDaemonAvailable())('checks the daemon saw', () => {
     await until('the check', async () => (await history()).includes('saw these checks end'));
     expect(await history()).toMatch(/`make test`: passed \(exit code 0\), \d+ s/);
   });
+
+  test('tests that passed on other files prove nothing', { timeout: 90_000 }, async () => {
+    const w = await world({
+      agents: { worker: 'tests-a-copy', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Broken'} --phase approved --brief ${'b'} --acceptance ${'tests pass'}`;
+    await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const items = async () =>
+      (await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`).items;
+    const verdicts = async () =>
+      (await w.capJson<{ items: unknown[] }>`verdict list ${task.id}`).items.length;
+    await until('the verdict', async () => (await verdicts()) > 0, 60_000);
+    // The commands did run, and passed.
+    const ran = w.agentLog().filter((e) => JSON.stringify(e).includes('PostToolUse"'));
+    expect(ran.length).toBeGreaterThanOrEqual(2);
+    expect((await items()).filter((i) => i.text.includes('saw these checks end'))).toEqual([]);
+  });
 });

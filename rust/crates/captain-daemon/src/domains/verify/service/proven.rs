@@ -79,6 +79,25 @@ fn end_of(text: &str, lines: usize) -> String {
     end.chars().skip(skip).collect()
 }
 
+/// Whether `place` is part of the worktree `own`. A copy of the repository inside it is not.
+fn belongs(place: &Path, own: &Path) -> bool {
+    let Ok(real_own) = std::fs::canonicalize(own) else {
+        return false;
+    };
+    // Of a name that is no directory, such as a target or a file, only where it leads counts.
+    let Ok(real) = std::fs::canonicalize(place).map_err(drop) else {
+        return place.starts_with(own) || place.starts_with(&real_own);
+    };
+    if !real.is_dir() {
+        return place.starts_with(own) || place.starts_with(&real_own);
+    }
+    real.starts_with(&real_own)
+        && real
+            .ancestors()
+            .take_while(|dir| *dir != real_own)
+            .all(|dir| !dir.join(".git").exists())
+}
+
 impl Proven {
     pub(super) fn new(rt: Arc<Runtime>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let file = InFlightFile::named(&rt.config.home, "checks-seen.json");
@@ -101,12 +120,7 @@ impl Proven {
         let Some(task) = run.task_id.clone() else {
             return;
         };
-        let real = |p: &str| std::fs::canonicalize(p).ok();
-        // Somewhere else, it says nothing about this task's files.
-        if real(&call.cwd)
-            .zip(real(&run.cwd))
-            .is_none_or(|(at, own)| !at.starts_with(own))
-        {
+        if !call.places.iter().all(|p| belongs(p, Path::new(&run.cwd))) {
             return;
         }
         let now = self.rt.clock.now_ms();
