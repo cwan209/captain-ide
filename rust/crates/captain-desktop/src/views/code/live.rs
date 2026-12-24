@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 
-use super::model::Row;
+use super::changed::{Line, lines};
 use super::notes::Notes;
 use super::view::CodeView;
 use crate::app::nav;
@@ -80,9 +80,11 @@ impl CodeView {
         if !self.stacked || self.open_path().is_some() || self.is_plain() {
             return;
         }
-        let first = self.rows().into_iter().find_map(|r| match r {
-            Row::File { path, .. } => Some(path),
-            Row::Pending { .. } => None,
+        // The top one on screen, which is not the first the daemon names.
+        let lines = lines(self.rows(), &|_| true);
+        let first = lines.into_iter().find_map(|l| match l {
+            Line::File { path, .. } => Some(path),
+            Line::Dir { .. } | Line::Pending { .. } => None,
         });
         if let Some(path) = first {
             self.open_file(path, cx);

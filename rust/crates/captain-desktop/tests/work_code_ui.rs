@@ -88,6 +88,31 @@ fn the_first_change_is_open_beside_the_terminal(cx: &mut TestAppContext) {
     });
 }
 
+/// Luke 12/24: a list of full paths, "make this a tree".
+#[gpui_kit::test]
+fn the_changed_files_stand_under_their_folders(cx: &mut TestAppContext) {
+    let app = open(cx, 2, 1280.);
+    app.window(cx, |w, _| {
+        let dir = w.find(("code-dir", 0usize));
+        assert_eq!(dir.label(), Some("src"));
+        assert!(dir.bounds().bottom() <= w.find(("code-row", 0usize)).bounds().top());
+        assert_eq!(w.find(("code-row", 1usize)).label(), Some("M src/b.rs"));
+    });
+    // A shut folder stays shut when its open file is read again, and the diff stays.
+    app.window(cx, |w, cx| w.click(("code-dir", 0usize), cx));
+    app.go(cx, Route::Home);
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find(("code-dir", 0usize)).is_some());
+        assert!(w.try_find(("code-row", 0usize)).is_none());
+        assert!(w.try_find("code-diff").is_some());
+    });
+    app.window(cx, |w, cx| w.click(("code-dir", 0usize), cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("code-row", 0usize)).selected(), Some(true));
+    });
+}
+
 /// The 代码 tab is the same view with the room to put the list at the left.
 #[gpui_kit::test]
 fn the_code_tab_keeps_the_open_file_and_has_its_own_mode(cx: &mut TestAppContext) {

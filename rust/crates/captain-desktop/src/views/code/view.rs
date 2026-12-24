@@ -4,6 +4,7 @@
 //! the theme's light or dark palette). An unmerged subtask's row moves the page to that subtask.
 //! The task page (line P) embeds this with [`CodeView::new`] and [`CodeView::set_task`].
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -22,7 +23,7 @@ use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::notes::Notes;
 use super::patches::has_lines;
 use super::state::{CodeState, STALE};
-use super::tree::language;
+use super::tree::{FileTree, language};
 use crate::app::nav;
 use crate::store::Store;
 use crate::t;
@@ -88,6 +89,8 @@ pub struct CodeView {
     seen: u64,
     /// The file last clicked: a slower reply for an earlier click must not replace it.
     selected: Option<String>,
+    /// The list's folders the person shut; the others are open.
+    shut: HashSet<String>,
     /// Diffs built lately, newest last, so going back to a file is instant.
     built: Vec<Built>,
     /// A patch is being fetched ahead.
@@ -148,6 +151,7 @@ impl CodeView {
             },
             seen: task_events(store.read(cx)),
             selected: None,
+            shut: HashSet::new(),
             built: Vec::new(),
             prefetching: false,
             later: false,
@@ -181,6 +185,7 @@ impl CodeView {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
             self.selected = None;
+            self.shut.clear();
             self.page = None;
             self.repo = mode::Repo::default();
             self.notes.update(cx, |n, cx| n.set_task(task_id, cx));
@@ -261,6 +266,10 @@ impl CodeView {
     fn select(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.selected.as_deref() != Some(path) {
             self.selected = Some(path.to_owned());
+            // Opened from elsewhere, its row must still be there to see.
+            for dir in FileTree::parents(path) {
+                self.shut.remove(&dir);
+            }
             self.notes.update(cx, |n, cx| {
                 n.put_away(cx);
             });
@@ -380,6 +389,7 @@ impl CodeView {
                             task_id: self.task_id.clone(),
                             path: p.clone(),
                             label: p.clone(),
+                            old: None,
                             status: super::model::FileStatus::Other,
                             counts: String::new(),
                             overlap: false,
