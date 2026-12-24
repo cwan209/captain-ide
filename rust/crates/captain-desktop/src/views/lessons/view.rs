@@ -389,8 +389,8 @@ impl LessonsView {
             (
                 t!("修改", "Edit"),
                 t!(
-                    "已留下：这个仓库以后的任务会看到它。",
-                    "Kept: later tasks in this repository get it."
+                    "这个仓库以后的任务会看到它。",
+                    "Later tasks in this repository get it."
                 ),
             )
         };
@@ -430,13 +430,13 @@ fn is_on() -> bool {
 fn how(on: bool) -> &'static str {
     if on {
         t!(
-            "已经打开。任务做完几分钟后，有值得记的才会出现在这里，每个任务最多三条，由你决定留下哪些；留下的会给同一个仓库以后的任务看。",
-            "It is on. A few minutes after a task is finished, what is worth noting shows here, at most three a task. You decide which to keep; later tasks in the same repository get those."
+            "任务做完几分钟后，值得记的会出现在这里，每个任务最多三条，直接给同一个仓库以后的任务看。不要的在这里丢掉。",
+            "A few minutes after a task is finished, what is worth noting shows here, at most three a task. Later tasks in the same repository get it. Drop here what you do not want."
         )
     } else {
         t!(
-            "每个做完的任务可以记下最多三条经验，由你决定留下哪些；留下的会给同一个仓库以后的任务看。现在没有打开，设置页写着怎么打开。",
-            "A finished task can leave up to three lessons. You decide which to keep; later tasks in the same repository get those. It is off now; Settings says how to turn it on."
+            "现在关着：做完的任务不记经验，以后的任务也拿不到。设置页写着怎么打开。",
+            "Lessons are off: finished tasks leave none, and later tasks get none. Settings says how to turn them on."
         )
     }
 }

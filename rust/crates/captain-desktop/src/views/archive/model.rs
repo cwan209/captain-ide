@@ -215,8 +215,8 @@ pub fn summary(r: &Value) -> String {
     let kept = match n("lessons") {
         0 => String::new(),
         n => tf!(
-            "。你从它留下的 {n} 条经验还在，不想要就去资料里丢掉",
-            ". The lessons you kept from it stay ({n}); drop them in the Library if you want"
+            "。从它记下的 {n} 条经验还在，不想要就去资料里丢掉",
+            ". The lessons from it stay ({n}); drop them in the Library if you want"
         ),
     };
     tf!(

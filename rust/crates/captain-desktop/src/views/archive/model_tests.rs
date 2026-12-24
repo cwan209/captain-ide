@@ -103,7 +103,7 @@ fn a_no_repo_tree_says_which_directory_goes() {
 fn it_says_that_kept_lessons_stay() {
     let s = summary(&json!({"tasks": 1, "runs": 2, "lessons": 2}));
     assert!(
-        s.ends_with("你从它留下的 2 条经验还在，不想要就去资料里丢掉"),
+        s.ends_with("从它记下的 2 条经验还在，不想要就去资料里丢掉"),
         "{s}"
     );
     assert!(!summary(&json!({"tasks": 1, "lessons": 0})).contains("经验"));

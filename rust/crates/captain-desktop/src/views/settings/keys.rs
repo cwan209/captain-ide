@@ -246,12 +246,12 @@ fn lessons() -> Vec<Row> {
         [
             t!("从做完的任务里记经验", "Learn from finished tasks"),
             t!(
-                "每个任务最多提三条，你在资料里留下的才给同仓库以后的任务；每次读记录花几美分",
-                "At most three a task; later tasks in the same repo get those you keep in the Library. Each reading costs a few cents"
+                "每个任务最多记三条，直接给同仓库以后的任务；不要的在资料里丢掉。每次读记录花几美分",
+                "At most three a task, given to later tasks in the same repo; drop what you do not want in the Library. Each reading costs a few cents"
             ),
         ],
-        t!("否", "No"),
-        r#""lessons": { "enabled": true }"#,
+        t!("是", "Yes"),
+        r#""lessons": { "enabled": false }"#,
     )]
 }
 
