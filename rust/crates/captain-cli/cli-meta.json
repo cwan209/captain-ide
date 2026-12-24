@@ -1,5 +1,5 @@
 {
-  "protocol": "1.57.0",
+  "protocol": "1.58.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -738,7 +738,8 @@
     "task.addDep": {
       "summary": "Record that one task blocks another. Rejects cycles.",
       "examples": [
-        "capi task block t_1111 t_2222   # t_1111 blocks t_2222"
+        "capi task block t_1111 t_2222   # t_1111 blocks t_2222",
+        "capi task block t_1111 t_2222 --until-merged   # t_2222 starts once the PR of t_1111 is merged"
       ],
       "hidden": false
     },

@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::Captain;
 use crate::domains::captain::news::{quiet_tree, routine_end, task_news};
 use crate::domains::runs::ended_for_restart;
+use crate::domains::scheduler::after_merge;
 use crate::events::PublishedEvent;
 use crate::run_control::short_id;
 
@@ -83,6 +84,7 @@ impl Captain {
             "ask.dismissed" if actor == "system" => self.last_question(&e.entity_id),
             "task.logged" if actor == "system" => self.broken_news(&e.entity_id, j),
             "artifact.added" => self.part_pr_news(j),
+            "task.logged" => after_merge::news(j).map(str::to_owned),
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
         };

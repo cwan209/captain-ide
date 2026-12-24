@@ -7,6 +7,7 @@
 //!
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
+pub mod after_merge;
 pub mod finished;
 mod go_on;
 pub mod handover_told;
@@ -173,6 +174,9 @@ impl Scheduler {
             tracing::error!(error = %err, "leader pass failed");
         }
         self.settle_splits().await;
+        if let Err(err) = self.settle_merges() {
+            tracing::error!(error = %err, "could not look for merges tasks wait for");
+        }
         let picked = match self.pick() {
             Ok(p) => p,
             Err(err) => {
@@ -270,6 +274,8 @@ fn relevant(e: &crate::events::PublishedEvent) -> bool {
     // A closed card may be what held a start.
     e.entity == "task"
         || e.entity == "ask"
+        // A merge may be what a task waits for.
+        || e.entity == "source"
         || e.json
             .get("type")
             .and_then(Value::as_str)
