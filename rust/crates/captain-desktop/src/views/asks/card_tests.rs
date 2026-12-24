@@ -662,3 +662,28 @@ fn an_eval_that_is_over_asks_for_a_pick_on_its_page() {
     let n = d.node("t_2").unwrap();
     assert_eq!(Status::of(&d, n), Status::NeedsYou);
 }
+
+/// Luke 12/24: the card about a push that found no network left the next try to the person.
+#[test]
+fn a_card_about_the_network_says_that_captain_keeps_trying() {
+    let failed = "Task t_2 \"子任务\" passed verification. Could not push captain/t_2 to origin: fatal: unable to access 'https://a.b/c.git/': Could not resolve host: a.b";
+    let shown = |body: &str| {
+        let d = data(vec![ask("a_1", Some("t_2"), "event", body)]);
+        let c = card(&d, &d.loose_asks[0]);
+        (c.body.join("\n"), c.details)
+    };
+    let (text, details) = shown(&format!(
+        "{failed}\n{}",
+        super::super::daemon_text::KEEPS_TRYING
+    ));
+    assert_eq!(
+        text,
+        "任务做完了，但代码没能推到 GitHub：连不上网络。Captain 会继续自动重试，推上去后这张卡片会自己关掉。"
+    );
+    assert!(
+        details.starts_with("fatal: unable") && !details.contains("keeps trying"),
+        "{details}"
+    );
+    let (text, _) = shown(failed);
+    assert!(!text.contains("继续"), "a card of an older daemon: {text}");
+}
