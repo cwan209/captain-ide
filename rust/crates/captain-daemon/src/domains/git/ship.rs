@@ -569,9 +569,7 @@ impl ShipTrees {
                 if let Err(e) = me.kept_conflict(&id).await {
                     tracing::error!(task = id, error = %e, "nobody mends a finished task's PR");
                 }
-                if let Err(e) = me.lands_right(&id).await {
-                    tracing::error!(task = id, error = %e, "could not tell how a finished task's PR lands");
-                }
+                me.look_how_it_lands(&id).await;
             }
         });
     }

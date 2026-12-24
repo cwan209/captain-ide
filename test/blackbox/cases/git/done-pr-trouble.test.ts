@@ -109,11 +109,8 @@ describe.skipIf(!realDaemonAvailable())(
       expect(creates(w)).toHaveLength(1);
     });
 
-    // Round 7: a conflict where there was none, and a line of the README that landed twice.
-    test.each([
-      ['conflicts with its own past', 'changed again\n', 'CONFLICTING'],
-      ['would land a line twice', null, 'MERGEABLE'],
-    ])('no PR on top of a squashed one %s', async (_, changed, mergeable) => {
+    /** A second task on top of the first; `squash` merges the first one's PR on GitHub. */
+    async function onTop(last: string) {
       const { w, task, branch, git } = await delivered();
       const second = await w.capJson<{
         task: Task;
@@ -123,7 +120,6 @@ describe.skipIf(!realDaemonAvailable())(
       await until('the second PR', async () =>
         (await notes(w, second.task.id)).some((t) => t.includes('opened by Quoll, draft')),
       );
-      const last = changed ?? 'top\n\nonce\n\nmore\n';
       const as = ['-c', 'user.name=w', '-c', 'user.email=w@example.com'];
       const at = (id: string, ...args: string[]) =>
         execFileSync('git', ['-C', join(w.home, 'worktrees', id), ...as, ...args]);
@@ -135,27 +131,71 @@ describe.skipIf(!realDaemonAvailable())(
       commit(task.id, 'top\n\nonce\n');
       at(second.task.id, 'merge', '-q', '--no-edit', branch);
       commit(second.task.id, last);
-      git('fetch', '-q');
-      git('merge', '-q', '--squash', `origin/${branch}`);
-      git('commit', '-q', '-m', 'Greeting (#1)');
-      git('push', '-q', 'origin', 'HEAD:main');
+      const squash = async (mergeable: 'CONFLICTING' | 'MERGEABLE') => {
+        git('fetch', '-q');
+        git('merge', '-q', '--squash', `origin/${branch}`);
+        git('commit', '-q', '-m', 'Greeting (#1)');
+        git('push', '-q', 'origin', 'HEAD:main');
+        const pr = { repo: 'acme/app', checks: 'SUCCESS' } as const;
+        const headSha = git('rev-parse', `origin/${branch}`);
+        const mergeSha = git('rev-parse', 'HEAD');
+        w.github?.set([
+          { ...pr, number: 1, headRef: branch, state: 'MERGED', headSha, mergeSha },
+          { ...pr, number: 2, headRef: upper, mergeable },
+        ]);
+        await w.capJson`source poll gh-mine`;
+      };
+      const landsOnce = async () => {
+        await until('the merge to be noted', async () =>
+          (await notes(w, second.task.id)).some((t) => t.includes('merged main in and pushed')),
+        );
+        git('fetch', '-q');
+        git('merge-base', '--is-ancestor', 'origin/main', `origin/${upper}`);
+        expect(git('show', `origin/${upper}:${task.id}.txt`)).toBe(last.trim());
+        expect(await openAsks(w)).toEqual([]);
+      };
+      return { w, second: second.task, squash, landsOnce };
+    }
+
+    // Round 7: a conflict where there was none, and a line of the README that landed twice.
+    test.each([
+      ['conflicts with its own past', 'changed again\n', 'CONFLICTING'],
+      ['would land a line twice', 'top\n\nonce\n\nmore\n', 'MERGEABLE'],
+    ] as const)('no PR on top of a squashed one %s', async (_, last, mergeable) => {
+      const { w, squash, landsOnce } = await onTop(last);
       const before = told(w).length;
-      const pr = { repo: 'acme/app', checks: 'SUCCESS' } as const;
-      const headSha = git('rev-parse', `origin/${branch}`);
-      const mergeSha = git('rev-parse', 'HEAD');
-      w.github?.set([
-        { ...pr, number: 1, headRef: branch, state: 'MERGED', headSha, mergeSha },
-        { ...pr, number: 2, headRef: upper, mergeable },
-      ]);
-      await w.capJson`source poll gh-mine`;
-      await until('the merge to be noted', async () =>
-        (await notes(w, second.task.id)).some((t) => t.includes('merged main in and pushed')),
-      );
-      git('fetch', '-q');
-      git('merge-base', '--is-ancestor', 'origin/main', `origin/${upper}`);
-      expect(git('show', `origin/${upper}:${task.id}.txt`)).toBe(last.trim());
+      await squash(mergeable);
+      await landsOnce();
       expect(told(w)).toHaveLength(before);
-      expect(await openAsks(w)).toEqual([]);
+    });
+
+    // The look was taken only right after the task was done, when origin did not answer.
+    test.each([
+      ['once the network is back', false],
+      ['by the next daemon', true],
+    ])('one done while the network is away lands once too, %s', async (_, restarts) => {
+      const { w, second, squash, landsOnce } = await onTop('top\n\nonce\n\nmore\n');
+      const set = async (intent: string) => {
+        const { task: now } = await w.capJson<{ task: Task }>`task get ${second.id}`;
+        await w.capJson`task set ${second.id} --intent ${intent} --expect-version ${now.version}`;
+      };
+      await set('todo');
+      await squash('MERGEABLE');
+      // Quoll looks at the merge while the task is open: there is nothing to do yet.
+      await new Promise((r) => setTimeout(r, 3000));
+      const nowhere = 'url.http://127.0.0.1:1/.insteadOf';
+      const config = (...args: string[]) => execFileSync('git', ['-C', w.repo, 'config', ...args]);
+      config(nowhere, w.remote);
+      // Something to push, or the PR counts as up to date.
+      const tree = join(w.home, 'worktrees', second.id);
+      const as = ['-c', 'user.name=w', '-c', 'user.email=w@example.com'];
+      execFileSync('git', ['-C', tree, ...as, 'commit', '-q', '--allow-empty', '-m', 'More']);
+      await set('done');
+      await new Promise((r) => setTimeout(r, 3000));
+      if (restarts) await w.daemon.stop();
+      config('--unset', nowhere);
+      if (restarts) await w.daemon.start();
+      await landsOnce();
     });
 
     test('commits somebody pushed to the PR come along, in the merge and to the agent', async () => {

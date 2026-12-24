@@ -71,6 +71,7 @@ impl ShipTrees {
             if let Err(e) = me.ship(&id).await {
                 tracing::error!(task = id, error = %e, "shipping after a submodule was pushed failed");
             }
+            me.look_how_it_lands(&id).await;
         });
         Ok(Some("the submodule's commits were pushed"))
     }

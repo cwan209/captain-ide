@@ -66,6 +66,7 @@ impl ShipTrees {
         if let Err(e) = self.ship(task).await {
             tracing::error!(task, error = %e, "shipping a finished tree again failed");
         }
+        self.look_how_it_lands(task).await;
     }
 }
 
