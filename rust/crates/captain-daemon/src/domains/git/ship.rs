@@ -38,6 +38,7 @@ pub(crate) use unverified::UNVERIFIED_MARK;
 
 pub(super) mod again;
 mod arrived;
+mod below_first;
 mod borrowed;
 mod cards;
 mod gh_read;
@@ -586,6 +587,7 @@ impl Domain for ShipTrees {
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
+        self.watch_waiting();
         let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
         let mut news = self.news.load();
         match self.unheard() {
