@@ -21,6 +21,7 @@ pub mod result;
 pub mod score;
 pub mod settings;
 pub mod sidebar;
+pub mod standing;
 pub mod status;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod status_mark;

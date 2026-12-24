@@ -1,6 +1,6 @@
-//! A task's state as every page shows it (sidebar, tree diagram, task page): one shape and
-//! one label per state, and a tone. On the desktop only a failure may be red, only "needs you" amber,
-//! only "done" green and only work going on light blue (`ui::tone`), so every state has its own shape and never relies on colour.
+//! A task's state as every page shows it (sidebar, tree diagram, task page): one label per state,
+//! a shape for how it moves, and a tone. On the desktop only a failure may be red, only "needs you" amber,
+//! only "done" green and only work going on light blue (`ui::tone`), and no two of those share a shape, so none relies on colour.
 
 use crate::store::model::{Data, Node, Run};
 use crate::t;
@@ -94,21 +94,16 @@ impl Status {
         }
     }
 
-    /// The shape that tells states apart without colour.
+    /// The mark as a letter, for running text. As few as the marks: a shape of its own for every
+    /// state said nothing to the person (Luke 12/23), the words beside it do.
     #[must_use]
     pub fn shape(self) -> &'static str {
         match self {
             Self::NeedsYou => "?",
-            Self::Running => "●",
-            Self::Idle => "◐",
-            Self::Verifying => "◎",
-            Self::PlanCheck => "◈",
-            Self::Planning => "◍",
+            Self::Running | Self::Verifying | Self::PlanCheck | Self::Planning => "●",
+            Self::Idle | Self::Blocked | Self::Draft | Self::Todo => "○",
             Self::Failed => "✕",
-            Self::Blocked => "◷",
             Self::Paused => "‖",
-            Self::Draft => "◌",
-            Self::Todo => "○",
             Self::Done => "✓",
             Self::Cancelled => "⊘",
             Self::Option => "◇",
@@ -120,18 +115,18 @@ impl Status {
     pub fn label(self) -> &'static str {
         match self {
             Self::NeedsYou => t!("等你处理", "Needs you"),
-            Self::Running => t!("进行中", "Running"),
+            Self::Running => t!("进行中", "Working"),
             // A worker idles once its turn ends, which mostly waits on the tree, not on the
             // person (only an ask does): "等输入" read as "type something".
-            Self::Idle => t!("空闲", "Idle"),
-            Self::Verifying => t!("验收中", "Verifying"),
-            Self::PlanCheck => t!("计划检查中", "Checking plan"),
-            Self::Planning => t!("写计划中", "Writing plan"),
+            Self::Idle => t!("没人在做", "Not running"),
+            Self::Verifying => t!("验收中", "Checking"),
+            Self::PlanCheck => t!("检查计划", "Checking plan"),
+            Self::Planning => t!("写计划", "Planning"),
             Self::Failed => t!("失败", "Failed"),
             Self::Blocked => t!("等待中", "Waiting"),
             Self::Paused => t!("已暂停", "Paused"),
             Self::Draft => t!("草稿", "Draft"),
-            Self::Todo => t!("待办", "To do"),
+            Self::Todo => t!("还没开始", "Not started"),
             Self::Done => t!("完成", "Done"),
             Self::Cancelled => t!("已取消", "Cancelled"),
             Self::Option => t!("备选方案", "Option"),

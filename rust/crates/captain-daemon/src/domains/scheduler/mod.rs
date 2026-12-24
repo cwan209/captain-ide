@@ -9,7 +9,7 @@
 
 pub mod after_merge;
 pub mod finished;
-mod go_on;
+pub(super) mod go_on;
 pub mod handover_told;
 pub mod leader_guide;
 pub mod leader_questions;
