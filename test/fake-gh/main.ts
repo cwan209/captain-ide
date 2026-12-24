@@ -4,10 +4,10 @@
 // `gh repo create --source` (repo.create --github): a bare repository beside the state file stands
 // in for GitHub. Anything else fails.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { CommentSchema, StateSchema, type FakePrSchema } from './state.ts';
+import { CommentSchema, StateSchema, writeState, type FakePrSchema } from './state.ts';
 
 const canPush = (c: z.infer<typeof CommentSchema>) =>
   c.canPush ?? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association);
@@ -289,7 +289,7 @@ function pr(
       title: flag(args, '--title'),
       text: flag(args, '--body'),
     });
-    writeFileSync(stateFile, JSON.stringify(raw));
+    writeState(stateFile, raw);
     process.stdout.write(`${url(number)}\n`);
     return 0;
   }
@@ -325,7 +325,7 @@ function change(args: readonly string[], stateFile: string, url: (n: number) => 
     }
     pr['state'] = 'MERGED';
   }
-  writeFileSync(stateFile, JSON.stringify(raw));
+  writeState(stateFile, raw);
   return 0;
 }
 
@@ -339,7 +339,7 @@ function patch(args: readonly string[], stateFile: string): number {
     if (pr !== undefined && key === 'title') pr['title'] = value.join('=');
     if (pr !== undefined && key === 'body') pr['text'] = value.join('=');
   }
-  writeFileSync(stateFile, JSON.stringify(raw));
+  writeState(stateFile, raw);
   return 0;
 }
 

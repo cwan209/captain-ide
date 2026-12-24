@@ -1,4 +1,5 @@
 // The fake GitHub's state file: what the test says GitHub currently shows.
+import { renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 
 /** A comment on a line of the code, as part of a review. */
@@ -53,3 +54,10 @@ export const StateSchema = z.object({
   /** Repositories the login cannot see: deleted, or no access any more. */
   gone: z.array(z.string()).default([]),
 });
+
+/** All of it at once: a `gh` of the daemon reads the file while the test or another `gh` writes it. */
+export function writeState(file: string, state: unknown): void {
+  const next = `${file}.${String(process.pid)}`;
+  writeFileSync(next, JSON.stringify(state));
+  renameSync(next, file);
+}
