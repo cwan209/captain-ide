@@ -99,6 +99,7 @@ fn level(
                     Item::Group(_) => Shape::Box,
                 },
                 group: None,
+                part: None,
             })
             .collect(),
         edges: Vec::new(),
@@ -271,6 +272,7 @@ fn port(lg: &mut Graph, last: &mut Vec<bool>, leaving: bool) -> usize {
         label: Vec::new(),
         shape: Shape::Circle,
         group: None,
+        part: None,
     });
     last.push(leaving);
     lg.nodes.len() - 1
