@@ -12,13 +12,15 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::json;
 
-fn data() -> Data {
+fn data(why: &str) -> Data {
     Data {
         loose_asks: vec![Ask {
             id: "a_9".into(),
             task_id: Some("t_root".into()),
             kind: "event".into(),
-            body: "Task t_root \"重写登录流程\" passed verification. Could not push captain/t_root to origin: fatal: unable to access 'https://github.com/acme/shop.git/': Could not resolve host: github.com".into(),
+            body: format!(
+                "Task t_root \"重写登录流程\" passed verification. Could not push captain/t_root to origin: {why}"
+            ),
             state: "open".into(),
             ..Ask::default()
         }],
@@ -26,14 +28,20 @@ fn data() -> Data {
     }
 }
 
+const OFFLINE: &str = "fatal: unable to access 'https://github.com/acme/shop.git/': Could not resolve host: github.com";
+
 fn open(cx: &mut TestAppContext, answers: bool) -> support::TestApp {
-    let app = support::open_wide(cx, data(), 1280.);
+    open_with(cx, OFFLINE, answers)
+}
+
+fn open_with(cx: &mut TestAppContext, why: &'static str, answers: bool) -> support::TestApp {
+    let app = support::open_wide(cx, data(why), 1280.);
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
             s.answer_with(move |method, _| match method {
                 "task.prs" => Ok(json!({"items": [], "failed": [{"taskId": "t_root",
                     "askId": "a_9", "step": "push", "branch": "captain/t_root",
-                    "reason": "Could not resolve host: github.com"}]})),
+                    "reason": why}]})),
                 "ask.answer" if !answers => {
                     Err(CaptainError::new(ErrorCode::Internal, "the daemon is busy"))
                 }
@@ -113,5 +121,16 @@ fn telling_captain_opens_the_cards_box_with_the_keyboard_in_it(cx: &mut TestAppC
             .params
             .to_string()
             .contains("用另一个分支")
+    );
+}
+
+#[gpui_kit::test]
+fn a_reason_the_card_folds_away_is_named_in_a_few_words(cx: &mut TestAppContext) {
+    let why = "remote: Permission to acme/shop.git denied to luke.\nremote: See the access settings of this repository, or ask one of its owners\nTo https://github.com/acme/shop.git\n ! [remote rejected] captain/t_root -> captain/t_root (pre-receive hook declined)\nerror: failed to push some refs";
+    let app = open_with(cx, why, true);
+    let said = label(&app, cx, "pr-row-0");
+    assert!(
+        said.ends_with("Permission to acme/shop.git denied to luke."),
+        "{said}"
     );
 }

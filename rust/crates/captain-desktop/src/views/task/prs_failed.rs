@@ -111,7 +111,11 @@ impl PrStrip {
         }
         let c = self.card_of(&ask, cx)?;
         let id = |what: &str| SharedString::from(format!("pr-{what}-{n}"));
-        let said = sentence(&c);
+        let mut said = sentence(&c);
+        // The card folds a long reason away; a few words of it belong here.
+        if let Some((why, _)) = r.facts.first().filter(|_| !c.details.is_empty()) {
+            said = format!("{said} {why}");
+        }
         let details = parts::secondary(id("details"), t!("详情", "Details"), cx).on_click({
             let ask = ask.clone();
             cx.listener(move |this, _, _, cx| this.show_card(&ask, None, cx))
