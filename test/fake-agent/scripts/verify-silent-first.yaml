@@ -1,0 +1,9 @@
+# A verifier that says nothing the first time, and answers the next time.
+- sh: |
+    set -e
+    if [ ! -f "$CAPTAIN_HOME/verifier-was-silent" ]; then
+      touch "$CAPTAIN_HOME/verifier-was-silent"
+      exit 0
+    fi
+    capi verdict record --result pass --passed 1 --total 1 --summary "work.txt is there" --json
+- stop: 'Done.'

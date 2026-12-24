@@ -477,4 +477,20 @@ mod tests {
             "an agent's own claim is no proof: {b}"
         );
     }
+
+    /// Luke 12/24: GitHub was out of reach for Captain, and the check failed finished work for it.
+    #[tokio::test]
+    async fn the_brief_leaves_the_push_to_captain() {
+        let says = "holds when it is committed on this branch. A push of this branch";
+        let off = Harness::new(true).await;
+        let t = task(&off, None).await;
+        assert!(!brief(&off, &t).contains(says), "Captain pushes nothing");
+        let h = Harness::with_vars(&[("CAPTAIN_AUTO_PR", "1")]).await;
+        let t = task(&h, None).await;
+        let sub = task(&h, Some(&t)).await;
+        for id in [&t, &sub] {
+            let b = brief(&h, id);
+            assert!(b.contains(says), "{b}");
+        }
+    }
 }

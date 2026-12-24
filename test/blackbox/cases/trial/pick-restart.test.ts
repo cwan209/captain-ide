@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { doneTrial, git } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
@@ -25,7 +25,7 @@ async function expectPicked(w: World, task: Task, id: string, variant: number): 
   expect(shown).toMatchObject({ state: 'picked', pickedVariant: variant });
   const t = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
   expect(t.intent).toBe('done');
-  expect(git(own, 'branch', '--show-current')).toBe(`captain/${task.id}`);
+  expect(git(own, 'branch', '--show-current')).toBe(branchOf(task));
   expect(readFileSync(join(own, 'work.txt'), 'utf8')).toContain(task.id);
   // The commits are the picked variant's, and `task commits` can still read the directory.
   const commits = await w.capJson<{
@@ -45,22 +45,22 @@ async function expectPicked(w: World, task: Task, id: string, variant: number): 
 const opts = { agents: { worker: 'trial-work', verifier: 'verify-pass' } };
 
 /** The git steps of a first pick of variant 1, in order. */
-function firstPick(w: World, taskId: string): (() => void)[] {
-  const own = join(w.home, 'worktrees', taskId);
+function firstPick(w: World, task: Task): (() => void)[] {
+  const own = join(w.home, 'worktrees', task.id);
   return [
     () => void git(w.repo, 'worktree', 'move', `${own}-try-1`, own),
-    () => void git(w.repo, 'branch', '-m', `captain/${taskId}-try-1`, `captain/${taskId}`),
+    () => void git(w.repo, 'branch', '-m', `captain/${task.id}-try-1`, branchOf(task)),
   ];
 }
 
 /** The git steps of a change from variant 2 to variant 1, in order. */
-function secondPick(w: World, taskId: string): (() => void)[] {
-  const own = join(w.home, 'worktrees', taskId);
+function secondPick(w: World, task: Task): (() => void)[] {
+  const own = join(w.home, 'worktrees', task.id);
   return [
-    () => void git(w.repo, 'branch', '-m', `captain/${taskId}`, `captain/${taskId}-try-2`),
+    () => void git(w.repo, 'branch', '-m', branchOf(task), `captain/${task.id}-try-2`),
     () => void git(w.repo, 'worktree', 'remove', own),
-    () => void git(w.repo, 'worktree', 'add', own, `captain/${taskId}-try-1`),
-    () => void git(w.repo, 'branch', '-m', `captain/${taskId}-try-1`, `captain/${taskId}`),
+    () => void git(w.repo, 'worktree', 'add', own, `captain/${task.id}-try-1`),
+    () => void git(w.repo, 'branch', '-m', `captain/${task.id}-try-1`, branchOf(task)),
   ];
 }
 
@@ -73,7 +73,7 @@ describe.skipIf(!realDaemonAvailable())(
       const { task, id } = await doneTrial(w);
       await w.daemon.kill9();
       inFlight(w, task.id, id, 1, 'passed');
-      for (const step of firstPick(w, task.id).slice(0, n)) step();
+      for (const step of firstPick(w, task).slice(0, n)) step();
       await w.daemon.start();
       await expectPicked(w, task, id, 1);
       // Done once: the next restart finds nothing to do.
@@ -90,7 +90,7 @@ describe.skipIf(!realDaemonAvailable())(
       const w = await world(opts);
       const { task, id } = await doneTrial(w);
       await w.daemon.kill9();
-      for (const step of firstPick(w, task.id).slice(0, n)) step();
+      for (const step of firstPick(w, task).slice(0, n)) step();
       await w.daemon.start();
       expect((await w.capJson<{ worktrees: string[] }>`orphans list`).worktrees).toEqual([]);
       await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'passed'}`;
@@ -103,7 +103,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`trial pick ${id} --variant ${'2'} --reason ${'cheapest'}`;
       await w.daemon.kill9();
       inFlight(w, task.id, id, 1, 'second thoughts');
-      for (const step of secondPick(w, task.id).slice(0, n)) step();
+      for (const step of secondPick(w, task).slice(0, n)) step();
       await w.daemon.start();
       await expectPicked(w, task, id, 1);
     });
@@ -114,7 +114,7 @@ describe.skipIf(!realDaemonAvailable())(
       const { task, id } = await doneTrial(w);
       await w.daemon.kill9();
       inFlight(w, task.id, id, 1, 'passed');
-      for (const step of firstPick(w, task.id)) step();
+      for (const step of firstPick(w, task)) step();
       await w.daemon.start();
       const end = Date.now() + 30_000;
       while (!git(w.repo, 'ls-tree', '--name-only', 'main').includes('work.txt')) {

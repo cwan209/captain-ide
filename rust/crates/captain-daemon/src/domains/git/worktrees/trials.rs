@@ -89,7 +89,9 @@ impl Worktrees {
         if here == from_branch {
             return Ok(true);
         }
-        if here != self.branch_of(task_id) || self.branch_exists(repo, from_branch).await {
+        if here != self.branch_for(task_id, repo).await?
+            || self.branch_exists(repo, from_branch).await
+        {
             return Ok(false);
         }
         // Renamed already, or the variant's branch is just gone and this is the task's own work: a
@@ -219,7 +221,7 @@ impl Worktrees {
 
     /// Trial pick (§21.6): the picked variant's work becomes the task's own. Its worktree moves to
     /// the task's path (or is re-made there from its branch when it was already removed) and its
-    /// branch is renamed to `captain/<task>`, so integration, the code view and shipping see an
+    /// branch is renamed to the task's, so integration, the code view and shipping see an
     /// ordinary task. A task worktree or branch that holds work of its own is never replaced.
     /// Repeating a pick that already went through changes nothing.
     pub async fn adopt_variant(
@@ -242,7 +244,7 @@ impl Worktrees {
         };
         let repo_p = Path::new(&repo);
         let path = self.path_for(task_id);
-        let branch = self.branch_of(task_id);
+        let branch = self.branch_for(task_id, repo_p).await?;
         let from_exists = self.branch_exists(repo_p, from_branch).await;
         // Git went further before than what is recorded (a daemon killed in the middle of a pick,
         // exploratory P29): go on from there. The place was empty of work when that pick began.
@@ -487,6 +489,24 @@ impl Worktrees {
         // in the worktree, and the trial counted its 8k files as the variant's changes).
         self.prepare(task_id, Path::new(path), repo_p, sha).await;
         Ok(())
+    }
+
+    /// An error when git cannot compare `dir` with `base`. [`Self::diff_size`] then counts no file,
+    /// which reads as "the variant changed nothing" of one whose repository was moved away.
+    pub async fn comparable(&self, dir: &Path, base: &str) -> Result<(), CaptainError> {
+        if !dir.exists() {
+            return Err(validation(format!("{} is gone", dir.display())));
+        }
+        let commit = format!("{base}^{{commit}}");
+        let r = self.raw(dir, &["rev-parse", "--verify", &commit]).await;
+        if r.code == 0 {
+            return Ok(());
+        }
+        let why = r.stderr.trim();
+        Err(validation(format!(
+            "git could not read {}: {why}",
+            dir.display()
+        )))
     }
 
     /// Files changed, lines added and removed in `dir` since `base`, uncommitted work and new

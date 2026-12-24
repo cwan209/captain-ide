@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchIn, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { node, sleep, until } from '../m3/live-tree.ts';
 
@@ -49,7 +49,9 @@ describe.skipIf(!realDaemonAvailable())(
       );
       expect(git(w, 'show', 'main:shared.txt')).toContain(leaf);
       for (const id of [part, group, leaf]) {
-        expect(git(w, 'branch', '--contains', `captain/${id}`, '--list', 'main')).toContain('main');
+        expect(git(w, 'branch', '--contains', branchIn(w.repo, id), '--list', 'main')).toContain(
+          'main',
+        );
       }
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
       expect((await checkInvariants(w)).violations).toEqual([]);

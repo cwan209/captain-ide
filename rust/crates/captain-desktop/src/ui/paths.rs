@@ -342,6 +342,22 @@ pub struct Found {
 /// Reads the file system: not for the UI thread.
 #[must_use]
 pub fn resolve(refs: &[PathRef], roots: &[PathBuf], home: Option<&Path>) -> Option<Found> {
+    find(refs, roots, home, Path::is_file)
+}
+
+/// The first of `refs` that is a folder, looked for in the same places. Finder may show it; opened,
+/// an app would start.
+#[must_use]
+pub fn folder(refs: &[PathRef], roots: &[PathBuf], home: Option<&Path>) -> Option<PathBuf> {
+    find(refs, roots, home, Path::is_dir).map(|f| f.file)
+}
+
+fn find(
+    refs: &[PathRef],
+    roots: &[PathBuf],
+    home: Option<&Path>,
+    is: fn(&Path) -> bool,
+) -> Option<Found> {
     let mut all = roots.to_vec();
     for r in roots {
         let mut repos: Vec<PathBuf> = std::fs::read_dir(r)
@@ -359,9 +375,9 @@ pub fn resolve(refs: &[PathRef], roots: &[PathBuf], home: Option<&Path>) -> Opti
             _ => PathBuf::from(&r.path),
         };
         if p.is_absolute() {
-            return p.is_file().then_some(p);
+            return is(&p).then_some(p);
         }
-        all.iter().map(|root| root.join(&p)).find(|p| p.is_file())
+        all.iter().map(|root| root.join(&p)).find(|p| is(p))
     };
     let (file, line) = refs.iter().find_map(|r| Some((file(r)?, r.line)))?;
     let root = all

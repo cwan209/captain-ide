@@ -1,0 +1,10 @@
+# Claude's servers are down for the person's message and for the first try after it.
+- emit:
+    hook: StopFailure
+    payload: { error: server_error, last_assistant_message: 'API Error: 529 Overloaded.' }
+- wait_input: { contains: 'could not be reached', timeout: 30s }
+- emit:
+    hook: StopFailure
+    payload: { error: server_error, last_assistant_message: 'API Error: 529 Overloaded.' }
+- wait_input: { contains: 'could not be reached', timeout: 30s }
+- stop: 'Here is your answer.'

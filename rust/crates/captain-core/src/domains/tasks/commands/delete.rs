@@ -10,6 +10,7 @@ use super::{
     DeleteParams, DeleteResult, DeleteRoot, count, live_runs_in, refuse_live_runs, resolve_task,
 };
 use crate::domains::cleanup::{CleanupItem, CleanupItemKind, CleanupJob, CleanupState, insert_job};
+use crate::domains::lessons::forget_tasks;
 use crate::domains::runs::{runs_of_tasks, select_runs, write_run_obj};
 use crate::domains::tasks::rows::subtree_ids;
 use crate::domains::trials::retire_trials;
@@ -167,6 +168,8 @@ impl Core {
                 &[&tasks_json, &runs_json, &asks_json, &subs_json],
             )?;
 
+            let lessons = forget_tasks(tx, &tasks_json, p.drop_lessons == Some(true))?;
+            let conn = tx.conn;
             let retired_costs = retire_costs(conn, &runs_json, &tasks_json, root.parent_id.as_deref())?;
             let retired_trials = retire_trials(conn, &tasks_json)?;
 
@@ -259,6 +262,7 @@ impl Core {
                 log_paths,
                 worktrees,
                 cleanup_job_id,
+                lessons,
             };
             let mut tombstone = object(json!({
                 "title": root.title,

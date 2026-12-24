@@ -35,7 +35,7 @@ pub const NO_ORIGIN_REPO: &str = "This repository has no remote (no `origin`): d
 pub const UNCLEAR_REMOTE_REPO: &str = "This repository has several remotes and none is called `origin`, so Captain does not know where work goes: do not run `git push` and do not report a missing push. Commit on your branch; Captain asks the person when the work is finished.";
 
 /// What an agent is told about pushing from `repo`.
-pub async fn how_to_push(worktrees: &Worktrees, repo: &Path, leads: bool) -> String {
+pub async fn how_to_push(worktrees: &Worktrees, repo: &Path, branch: &str, leads: bool) -> String {
     let name = match worktrees.remote(repo).await {
         Ok(Remote::Missing) => return NO_ORIGIN_REPO.to_owned(),
         Ok(Remote::Unclear(_)) => return UNCLEAR_REMOTE_REPO.to_owned(),
@@ -47,16 +47,17 @@ pub async fn how_to_push(worktrees: &Worktrees, repo: &Path, leads: bool) -> Str
     } else {
         ORIGIN_PUSH_WORKER
     };
-    text.replace("push origin ", &format!("push {name} "))
+    text.replace("<branch>", branch)
+        .replace("push origin ", &format!("push {name} "))
         .replace("ls-remote origin", &format!("ls-remote {name}"))
 }
 
 /// How a worker pushes, appended only where the repository has an `origin`: in a repository
 /// without one it contradicted [`NO_ORIGIN_REPO`] (Mac mini check 12/20).
-pub const ORIGIN_PUSH_WORKER: &str = "Push with `git push origin captain/<your task id>`. A push with a `:` refspec (`HEAD:captain/…`) is refused by a fixed rule, not by anyone’s decision: run that plain form instead, which needs nobody’s approval, also when the brief or a message says otherwise.";
+pub const ORIGIN_PUSH_WORKER: &str = "Push with `git push origin <branch>`. A push with a `:` refspec (`HEAD:<branch>`) is refused by a fixed rule, not by anyone’s decision: run that plain form instead, which needs nobody’s approval, also when the brief or a message says otherwise.";
 
 /// The leader's side of [`ORIGIN_PUSH_WORKER`].
-pub const ORIGIN_PUSH_LEADER: &str = "Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>` (a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into this task’s branch, and when the tree passes Captain pushes it and opens its PR (or one per subtask as each passes, where the plan says so). Never ask the person or a worker to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log). A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:captain/…`), not a permission decision: answer it yourself with the plain form and tell it to run that; never ask the person about a push.";
+pub const ORIGIN_PUSH_LEADER: &str = "Pushing is never the person’s job: each worker pushes its own branch with `git push origin <its branch>` (a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into this task’s branch, and when the tree passes Captain pushes it and opens its PR (or one per subtask as each passes, where the plan says so). Never ask the person or a worker to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log). A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:<branch>`), not a permission decision: answer it yourself with the plain form and tell it to run that; never ask the person about a push.";
 
 /// True when there is no remote to push to, or nothing says which of several.
 pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> Result<bool, CaptainError> {

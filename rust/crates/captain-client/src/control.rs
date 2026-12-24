@@ -210,6 +210,16 @@ pub(crate) fn open_socket(opts: &ClientOptions) -> Result<UnixStream, CaptainErr
     Ok(stream)
 }
 
+/// A signal that arrives while it waits (a child ended, Ctrl-Z and back) is no lost connection.
+pub(crate) fn read_some(from: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    loop {
+        match from.read(buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            read => return read,
+        }
+    }
+}
+
 /// Read frames until `welcome`. Returns the actor and whatever bytes came after it.
 pub(crate) fn handshake(
     stream: &mut UnixStream,
@@ -232,7 +242,7 @@ pub(crate) fn handshake(
                 )),
             };
         }
-        let n = stream.read(&mut buf).map_err(|e| match e.kind() {
+        let n = read_some(stream, &mut buf).map_err(|e| match e.kind() {
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
                 let waited = stream.read_timeout().ok().flatten().unwrap_or_default();
                 unavailable(format!(
@@ -398,7 +408,7 @@ fn read_loop(mut stream: UnixStream, mut decoder: FrameDecoder, shared: &Arc<Sha
                 }
             }
         }
-        match stream.read(&mut buf) {
+        match read_some(&mut stream, &mut buf) {
             Ok(0) | Err(_) => {
                 shared.fail(&no_answer());
                 return;
@@ -469,6 +479,22 @@ fn dispatch(frame: &Value, shared: &Shared) -> Result<(), CaptainError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signal_while_it_waits_is_not_a_lost_connection() {
+        struct Signalled(u8);
+        impl Read for Signalled {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 > 0 {
+                    self.0 -= 1;
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                buf[0] = b'x';
+                Ok(1)
+            }
+        }
+        assert_eq!(read_some(&mut Signalled(2), &mut [0; 8]).unwrap(), 1);
+    }
 
     #[test]
     fn a_daemon_that_is_busy_is_not_called_gone() {

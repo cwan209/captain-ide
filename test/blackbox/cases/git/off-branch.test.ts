@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -108,7 +108,7 @@ describe.skipIf(!realDaemonAvailable())(
       await until('the landing', async () =>
         (await notes(w, root.id)).some((t) => t.includes('merged captain/')),
       );
-      for (const branch of [`captain/${root.id}`, 'main']) {
+      for (const branch of [branchOf(root), 'main']) {
         expect(git(w.repo, 'ls-tree', '--name-only', branch).split('\n')).toEqual([
           'README.md',
           own,
@@ -132,7 +132,7 @@ describe.skipIf(!realDaemonAvailable())(
       });
       const { task } = await w.capJson<{
         task: Task;
-      }>`task new ${'Try'} --phase approved --brief ${'write work.txt'} --acceptance ${'it exists'}`;
+      }>`task new ${'Trial'} --phase approved --brief ${'write work.txt'} --acceptance ${'it exists'}`;
       const { trial } = await w.capJson<{
         trial: { id: string } | null;
       }>`trial start ${task.id} --variants ${'sonnet:medium,haiku:high'} --budget ${'2'} --verifier ${'opus'}`;
@@ -141,7 +141,7 @@ describe.skipIf(!realDaemonAvailable())(
         Promise.resolve((await w.capJson<{ state: string }>`trial show ${id}`).state === 'done'),
       );
       await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'first'}`;
-      for (const branch of [`captain/${task.id}`, `captain/${task.id}-try-2`]) {
+      for (const branch of [branchOf(task), `captain/${task.id}-try-2`]) {
         expect(git(w.repo, 'ls-tree', '--name-only', branch)).toContain('work.txt');
       }
     });

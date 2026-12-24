@@ -257,8 +257,8 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         Some((
             Evidence::Checking,
             t!(
-                "计划检查中：意见会作为评论出现在「计划」页",
-                "Checking the plan: findings appear as comments on the Plan page"
+                "计划检查中：查出的问题由负责人处理",
+                "Checking the plan: the leader deals with what it finds"
             )
             .to_owned(),
         ))

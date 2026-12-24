@@ -51,7 +51,8 @@ async fn the_card_is_replaced_when_what_it_names_changes() {
         let b = part(&s, &top, "second", Some("b.txt")).await;
         s.done_by_hand(&top).await;
         let old = s.open_cards().remove(0);
-        assert!(old.body.contains(&a.id) && old.body.contains(&b.id));
+        let (one, two) = (s.wt.branch_of(&a.id), s.wt.branch_of(&b.id));
+        assert!(old.body.contains(&one) && old.body.contains(&two));
         s.ship.close_settled_cards().await.unwrap();
         assert_eq!(s.open_cards()[0].id, old.id, "nothing changed");
 
@@ -59,7 +60,7 @@ async fn the_card_is_replaced_when_what_it_names_changes() {
         s.ship.close_settled_cards().await.unwrap();
         let cards = s.open_cards();
         assert_eq!(cards.len(), 1, "{cards:?}");
-        assert!(!cards[0].body.contains(&a.id) && cards[0].body.contains(&b.id));
+        assert!(!cards[0].body.contains(&one) && cards[0].body.contains(&two));
         assert_eq!(cards[0].options, old.options);
         set_intent(&s.st, &b.id, TaskIntent::Cancelled);
         s.ship.close_settled_cards().await.unwrap();
@@ -100,7 +101,7 @@ async fn alone_they_get_one_card_until_there_is_something_to_offer() {
     s.ship.ship(&top.id).await.unwrap();
     let cards = s.open_cards();
     assert_eq!(cards.len(), 1, "{cards:?}");
-    assert!(cards[0].body.contains(&half.id) && !super::is_card(&cards[0]));
+    assert!(cards[0].body.contains(&s.wt.branch_of(&half.id)) && !super::is_card(&cards[0]));
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -60,7 +60,7 @@ describe.skipIf(!realDaemonAvailable())(
       await until('the landing note', async () =>
         (await notes(w, first.id)).some((t) => t.includes('merged captain/')),
       );
-      expect(sha(w.repo, 'main')).toBe(sha(w.repo, `captain/${first.id}`));
+      expect(sha(w.repo, 'main')).toBe(sha(w.repo, branchOf(first)));
       expect(sha(w.remote, 'main')).toBe(sha(w.repo, 'main'));
       expect((await notes(w, first.id)).join('\n')).toContain(before);
 
@@ -87,7 +87,7 @@ describe.skipIf(!realDaemonAvailable())(
       );
       const git = (...args: string[]) => execFileSync('git', args, { cwd: w.repo });
       git('checkout', '-q', '--', 'README.md');
-      git('update-ref', '-d', `refs/heads/captain/${task.id}`);
+      git('update-ref', '-d', `refs/heads/${branchOf(task)}`);
 
       const [run] = (await w.capJson<{ items: Run[] }>`run list --limit 200`).items.filter(
         (r) => r.taskId === task.id && r.role === 'worker',
@@ -96,7 +96,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`task set ${task.id} --intent todo --expect-version ${now.version}`;
       await w.capJson`run send ${run?.id ?? ''} --text ${'one more'}`;
       await until('the landing', async () => (await landings(w, task.id)).length === 1);
-      expect(sha(w.repo, 'main')).toBe(sha(w.repo, `captain/${task.id}`));
+      expect(sha(w.repo, 'main')).toBe(sha(w.repo, branchOf(task)));
       expect((await notes(w, task.id)).join('\n')).toContain('was deleted while its agent worked');
     });
 
@@ -121,7 +121,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`task set ${first.id} --intent todo --expect-version ${task.version}`;
       await w.capJson`run send ${run?.id ?? ''} --text ${'one more'}`;
       await until('it to land again', () => landed(first, 2));
-      expect(sha(w.repo, 'main')).toBe(sha(w.repo, `captain/${first.id}`));
+      expect(sha(w.repo, 'main')).toBe(sha(w.repo, branchOf(first)));
       const files = execFileSync('git', ['ls-tree', '--name-only', 'main'], {
         cwd: w.repo,
         encoding: 'utf8',
@@ -143,7 +143,7 @@ describe.skipIf(!realDaemonAvailable())(
         .map((e) => String(e['text']))
         .at(-1);
       const range = /What changed:.*`git diff (\w+)`/.exec(brief ?? '')?.[1] ?? 'no range';
-      const judged = execFileSync('git', ['diff', '--name-only', range, `captain/${first.id}`], {
+      const judged = execFileSync('git', ['diff', '--name-only', range, branchOf(first)], {
         cwd: w.repo,
         encoding: 'utf8',
       });
@@ -158,7 +158,7 @@ describe.skipIf(!realDaemonAvailable())(
       execFileSync('git', ['tag', 'main', 'refs/heads/main'], { cwd: w.repo });
       const task = await finish(w, 'Tagged');
       await until('the landing note', async () => (await landings(w, task.id)).length === 1);
-      const landed = sha(w.repo, `refs/heads/captain/${task.id}`);
+      const landed = sha(w.repo, `refs/heads/${branchOf(task)}`);
       expect(sha(w.repo, 'refs/heads/main')).toBe(landed);
       expect(sha(w.remote, 'refs/heads/main')).toBe(landed);
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
@@ -215,7 +215,7 @@ describe.skipIf(!realDaemonAvailable())(
 
       // The person does what the card says: it closes by itself.
       execFileSync('git', ['stash', '-q'], { cwd: w.repo });
-      execFileSync('git', ['merge', '-q', '--no-edit', `captain/${task.id}`], { cwd: w.repo });
+      execFileSync('git', ['merge', '-q', '--no-edit', branchOf(task)], { cwd: w.repo });
       await until('the card to close', async () => {
         const open = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
         return open.length === 0;

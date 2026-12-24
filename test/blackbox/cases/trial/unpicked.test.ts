@@ -54,5 +54,40 @@ describe.skipIf(!realDaemonAvailable())(
       expect(run.role).toBe('worker');
       await until('the card to close', async () => (await openAsks(w)).length === 0);
     });
+
+    // Exploratory P66 (12/24): the person only heard "its agent stopped", again after every answer.
+    test.each(['', 'after a restart'])(
+      'a version’s question that its leader leaves goes to the person %s',
+      async (restart) => {
+        const w = await world({
+          agents: { worker: 'trial-asks-idle', leader: 'answers-each', verifier: 'verify-pass' },
+          env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_STALL_WATCH: '1', CAPTAIN_STALL_SECONDS: '2' },
+        });
+        const { root, kids } = await approvedTree(w, ['A']);
+        await w.capJson`run start ${root.id} --role leader`;
+        const kid = kids['A']?.id ?? '';
+        const { trial } = await w.capJson<{
+          trial: { id: string };
+        }>`trial start ${kid} --variants sonnet --budget 1`;
+        await approve(w, root);
+        await until('the question', async () => (await openAsks(w)).length > 0);
+        expect((await openAsks(w))[0]?.routeTo).not.toBe('user');
+        if (restart) {
+          await w.daemon.stop();
+          await w.daemon.start();
+        }
+        const mine = async () => (await openAsks(w)).filter((a) => a.routeTo === 'user');
+        await until('the person to get it', async () => (await mine()).length > 0, 60_000);
+        for (const ask of await mine()) {
+          expect(ask.body).toContain('Which port should the server use?');
+          await w.capJson`ask answer ${ask.id} --text ${'port 8080'}`;
+        }
+        await until(
+          'the eval to end',
+          async () => (await w.capJson<{ state: string }>`trial show ${trial.id}`).state === 'done',
+          60_000,
+        );
+      },
+    );
   },
 );

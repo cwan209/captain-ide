@@ -96,7 +96,7 @@ async fn picked_variant_becomes_the_tasks_worktree_and_a_repick_gives_it_back() 
             .unwrap();
     picked(&f, &id, 1);
     assert_eq!(w.path, f.wt.path_for(&t.id));
-    assert_eq!(w.branch, format!("captain/{}", t.id));
+    assert_eq!(w.branch, format!("captain/t-{}", &t.id[30..]));
     let here = Path::new(&w.path);
     assert!(here.join("one.txt").exists());
     assert!(

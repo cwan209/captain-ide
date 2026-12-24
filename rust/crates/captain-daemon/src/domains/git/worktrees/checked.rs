@@ -6,12 +6,15 @@
 
 use std::path::Path;
 
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 
 use super::Worktrees;
+use super::naming::may_be_of;
+
+const CHECKED: &str = "refs/captain/checked/";
 
 fn checked_ref(task_id: &str) -> String {
-    format!("refs/captain/checked/{task_id}")
+    format!("{CHECKED}{task_id}")
 }
 
 impl Worktrees {
@@ -54,6 +57,21 @@ impl Worktrees {
         let _ = self
             .raw(repo, &["update-ref", "-d", &checked_ref(task_id)])
             .await;
+    }
+
+    /// The same once `branch` is deleted. Its task is deleted before it, and its record with that.
+    pub(super) async fn drop_checked_of_gone(&self, repo: &Path, branch: &str) {
+        let all = ["for-each-ref", "--format=%(refname)", CHECKED];
+        for full in self.raw(repo, &all).await.stdout.lines() {
+            if let Some(id) = full.strip_prefix(CHECKED)
+                && may_be_of(branch, id)
+                && self
+                    .task(id)
+                    .is_err_and(|e| e.body.code == ErrorCode::NotFound)
+            {
+                self.drop_checked(repo, id).await;
+            }
+        }
     }
 
     /// Commits of `tip` that came after that, oldest first, each as `` `sha` "subject" ``. Not

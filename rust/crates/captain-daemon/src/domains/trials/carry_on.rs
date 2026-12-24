@@ -97,7 +97,7 @@ pub async fn refuse_moved_on(
     .await
     .unwrap_or_default();
     let own = format!("refs/heads/{}", rec.branch);
-    let variants = format!("{own}-try-");
+    let variants = format!("refs/heads/captain/{}-try-", full.trial.task_id);
     if let Some(other) = holders
         .lines()
         .map(str::trim)

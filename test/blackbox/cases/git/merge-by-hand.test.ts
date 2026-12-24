@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchIn, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { node, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -45,11 +45,11 @@ async function halfWay() {
   };
   await finish(first);
   await until('the first merge', () =>
-    Promise.resolve(git('branch', '--merged', 'HEAD').includes(first)),
+    Promise.resolve(git('branch', '--merged', 'HEAD').includes(branchIn(w.repo, first))),
   );
   git('checkout', '-qb', 'other');
   commit('theirs');
-  git('checkout', '-q', `captain/${root}`);
+  git('checkout', '-q', branchIn(w.repo, root));
   commit('ours');
   expect(() => git('merge', 'other')).toThrow();
   writeFileSync(`${cwd}/${FILE}`, 'both');

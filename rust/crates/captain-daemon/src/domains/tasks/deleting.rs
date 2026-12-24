@@ -19,6 +19,7 @@ pub struct DeleteRequest {
     pub id: String,
     pub force: Option<bool>,
     pub delete_branches: Option<bool>,
+    pub drop_lessons: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +34,7 @@ pub struct DeleteOut {
     pub repo: Option<String>,
     pub dir: Option<String>,
     pub still_ships: Option<StillShips>,
+    pub lessons: i64,
 }
 
 impl Tasks {
@@ -92,6 +94,7 @@ impl Tasks {
                     )
                     .collect(),
             ),
+            drop_lessons: p.drop_lessons,
             extra: Map::new(),
         };
         if !dry && !all_branches {
@@ -145,6 +148,7 @@ impl Tasks {
             repo,
             dir,
             still_ships,
+            lessons: r.lessons,
         })
     }
 

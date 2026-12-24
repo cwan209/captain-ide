@@ -3,7 +3,7 @@
 // them out.
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { approve, approvedTree, node, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -36,7 +36,7 @@ describe.skipIf(!realDaemonAvailable())(
       const a = String(kids['A']?.id);
       await approve(w, root);
       const files = () =>
-        execFileSync('git', ['ls-tree', '--name-only', `captain/${root.id}`], {
+        execFileSync('git', ['ls-tree', '--name-only', branchOf(root)], {
           cwd: w.repo,
           encoding: 'utf8',
           stdio: 'pipe',
@@ -55,7 +55,7 @@ describe.skipIf(!realDaemonAvailable())(
       const seen = JSON.parse(dry.stdout) as { data: { stillShips: StillShips } };
       expect(seen.data.stillShips).toMatchObject({
         taskId: root.id,
-        branch: `captain/${root.id}`,
+        branch: branchOf(root),
       });
       const done = await w.capArgv(args);
       expect(done.code).toBe(0);

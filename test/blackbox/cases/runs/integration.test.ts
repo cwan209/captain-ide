@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -75,7 +75,7 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
     const ca = await w.capJson<Commits>`task commits ${a.id}`;
     const cb = await w.capJson<Commits>`task commits ${b.id}`;
     const croot = await w.capJson<Commits>`task commits ${root.id}`;
-    expect(ca.branch).toBe(`captain/${a.id}`);
+    expect(ca.branch).toBe(branchOf(a));
     expect(croot.baseSha).toBe(git(w, 'rev-parse', 'main'));
     expect(ca.baseSha).toBe(git(w, 'rev-parse', `${ca.mergedSha ?? ''}^1`));
     expect(ca.items).toHaveLength(1);
@@ -89,7 +89,7 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
       'b merged',
       async () => (await w.capJson<Commits>`task commits ${b.id}`).mergedSha !== null,
     );
-    const files = git(w, 'ls-tree', '--name-only', `captain/${root.id}`).split('\n');
+    const files = git(w, 'ls-tree', '--name-only', branchOf(root)).split('\n');
     expect(files).toEqual(expect.arrayContaining([`${a.id}.txt`, `${b.id}.txt`]));
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
@@ -139,7 +139,7 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
       async () => (await w.capJson<Commits>`task commits ${b.id}`).mergedSha !== null,
     );
     // Both sides survive on the tree's branch, and nobody was asked.
-    expect(git(w, 'show', `captain/${root.id}:shared.txt`).split('\n')).toEqual([a.id, b.id]);
+    expect(git(w, 'show', `${branchOf(root)}:shared.txt`).split('\n')).toEqual([a.id, b.id]);
     const asks = await w.capJson<{
       items: { kind: string; state: string }[];
     }>`ask list --task-id ${b.id}`;
@@ -179,7 +179,7 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
     await w.cap`task delete ${a.id} --force --yes --delete-branches --json`;
     const gone = () => {
       try {
-        git(w, 'rev-parse', '--verify', '--quiet', `refs/heads/captain/${a.id}`);
+        git(w, 'rev-parse', '--verify', '--quiet', `refs/heads/${branchOf(a)}`);
         return false;
       } catch {
         return true;
@@ -187,8 +187,6 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
     };
     await until('the branch to go', () => Promise.resolve(gone()));
     // The parent's branch still has the work.
-    expect(git(w, 'ls-tree', '--name-only', `captain/${root.id}`).split('\n')).toContain(
-      `${a.id}.txt`,
-    );
+    expect(git(w, 'ls-tree', '--name-only', branchOf(root)).split('\n')).toContain(`${a.id}.txt`);
   });
 });

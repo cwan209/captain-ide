@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchIn, branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -34,8 +34,8 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
       [b, rb.run],
     ] as const) {
       expect(readFileSync(join(r.cwd, 'README.md'), 'utf8').trim()).toBe(t.id);
-      expect(git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(`captain/${t.id}`);
-      expect(git(w.repo, 'show', `captain/${t.id}:README.md`)).toBe(t.id);
+      expect(git(r.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branchOf(t));
+      expect(git(w.repo, 'show', `${branchOf(t)}:README.md`)).toBe(t.id);
     }
     // The person's own checkout is untouched.
     expect(readFileSync(join(w.repo, 'README.md'), 'utf8')).toBe('# test repo\n');
@@ -57,7 +57,7 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     }>`task archive ${task.id} --force`;
     expect(forced).toEqual({ archived: 1, worktreesRemoved: 1 });
     expect(existsSync(run.cwd)).toBe(false);
-    expect(git(w.repo, 'show', `captain/${task.id}:README.md`)).toBe(task.id);
+    expect(git(w.repo, 'show', `${branchOf(task)}:README.md`)).toBe(task.id);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
@@ -72,7 +72,7 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     git(w.repo, 'branch', '-m', 'captain', 'mine');
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
-    expect(git(run.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(`captain/${task.id}`);
+    expect(git(run.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(branchOf(task));
     await w.cap`run stop ${run.id} --yes`;
   });
 
@@ -92,7 +92,7 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     expect(archived.archived).toBe(1);
     expect(existsSync(run.cwd)).toBe(false);
     // Not on the branch: it would go out with the next push.
-    expect(git(w.repo, 'ls-tree', '--name-only', `captain/${task.id}`)).not.toContain('scratch');
+    expect(git(w.repo, 'ls-tree', '--name-only', branchOf(task))).not.toContain('scratch');
 
     const refused = await w.cap`task delete ${task.id} --yes`;
     expect(refused.code).toBe(5);
@@ -157,7 +157,7 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     }>`task archive ${task.id}`;
     expect(archived).toEqual({ archived: 1, worktreesRemoved: 1 });
     expect(existsSync(run.cwd)).toBe(false);
-    expect(git(w.repo, 'show', `captain/${task.id}:src/wc.py`)).toBe("print('hi')");
+    expect(git(w.repo, 'show', `${branchOf(task)}:src/wc.py`)).toBe("print('hi')");
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
   // 12/19, Luke's live install: a plain `task delete` ran `git branch -D` on a merged branch in
@@ -165,7 +165,6 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
   // person's: only --delete-branches touches them, merged or not.
   test('delete leaves every branch alone without --delete-branches', async () => {
     const w = await world({ agents: { worker: 'idle' } });
-    const branchOf = (id: string) => git(w.repo, 'branch', '--list', `captain/${id}`);
     const ids: string[] = [];
     for (const title of ['Kept', 'Dropped']) {
       const { task } = await w.capJson<{ task: Task }>`task new ${title}`;
@@ -177,11 +176,11 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     }
     const [kept = '', dropped = ''] = ids;
     // No commits beyond main: merged.
-    expect(branchOf(kept)).toContain(`captain/${kept}`);
+    expect(branchIn(w.repo, kept)).toMatch(/^captain\/kept-/);
     await w.capJson`task delete ${kept} --yes`;
-    expect(branchOf(kept)).toContain(`captain/${kept}`);
+    expect(branchIn(w.repo, kept)).toMatch(/^captain\/kept-/);
     await w.capJson`task delete ${dropped} --yes --delete-branches`;
-    expect(branchOf(dropped)).toBe('');
+    expect(branchIn(w.repo, dropped)).toBe('');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

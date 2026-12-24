@@ -1,6 +1,8 @@
-//! One row of the task table, cell by cell. Every cell that can change is clickable; its id is
+//! One row of the task table, cell by cell: what the task does and what it waits for, the rest behind
+//! its arrow. Every cell that can change is clickable; its id is
 //! `table-<cell>-<task id>` so tests and driver scripts find it.
 
+use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -13,11 +15,12 @@ use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
 use super::shape::split;
 use super::view::{
-    MODEL_W, NUMBER_W, SIZE_W, TALK_W, TITLE_MIN, TITLE_W, TableEvent, Target, TaskTable, WAITS_W,
-    indent,
+    FOLD_W, NUMBER_W, TALK_W, TITLE_MIN, TITLE_W, TableEvent, Target, TaskTable, indent,
 };
+use crate::t;
+use crate::ui::diagram::with_diagrams;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::{t, tf};
 
 const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -64,19 +67,27 @@ impl TaskTable {
                     .items_start()
                     .gap_2()
                     .child(Self::number(r, cx))
-                    .child(self.title(r, cx))
-                    .child(Self::size(r, cx))
-                    .child(Self::model(r, cx))
-                    .child(Self::waits(r, cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w(px(TITLE_MIN))
+                            .overflow_hidden()
+                            .pl(indent(r.depth))
+                            .gap_1()
+                            .child(self.title(r, cx))
+                            .children(self.what(r, cx))
+                            .children(Self::waits(r, cx)),
+                    )
+                    .child(Self::wait_handle(r, cx))
+                    .child(self.fold(r, cx))
                     .child(Self::talk(r, cx)),
             )
-            .child(
+            .children(self.shows_lines(&r.id).then(|| {
                 div()
                     .w_full()
-                    .pl(px(NUMBER_W) + indent(r.depth) + px(26.))
-                    .child(self.lines(r, cx))
-                    .children(self.code(r)),
-            );
+                    .pl(px(NUMBER_W) + indent(r.depth) + px(8.))
+                    .child(self.details(r, cx))
+            }));
         let line = Self::dragging(line, r, cx);
         let line = self.with_menu(line, r, cx);
         v_flex()
@@ -101,50 +112,52 @@ impl TaskTable {
         }
     }
 
-    fn title(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
-        // Shapes, not colours: ◇ an option, ○ a draft, ● approved.
-        let shape = if r.option {
-            "◇"
-        } else if r.draft {
-            "○"
-        } else {
-            "●"
-        };
+    fn title(&self, r: &TaskRow, cx: &mut Context<Self>) -> AnyElement {
+        if self.editing == Some(Target::Title(r.id.clone())) {
+            return self.editor().into_any_element();
+        }
         let (tid, title) = (r.id.clone(), r.title.clone());
-        let text: AnyElement = if self.editing == Some(Target::Title(r.id.clone())) {
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(self.editor())
-                .into_any_element()
-        } else {
-            div()
-                .id(id("title", &r.id))
-                .test_support()
-                .flex_1()
-                // Long titles wrap inside the column instead of running over 大小 (Mac mini 12/21).
-                .min_w_0()
-                .cursor_text()
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .child(r.title.clone())
-                .on_click(cx.listener(move |t, _, window, cx| {
-                    t.start(Target::Title(tid.clone()), &title, window, cx);
-                }))
-                .into_any_element()
-        };
-        v_flex()
-            .flex_1()
-            .min_w(px(TITLE_MIN))
-            .overflow_hidden()
-            .pl(indent(r.depth))
-            .child(h_flex().gap_1().items_start().child(shape).child(text))
-            .children(r.batch.clone().map(|b| {
+        h_flex()
+            .gap_1()
+            .items_start()
+            // One of several ways to split the work: the person picks one.
+            .children(r.option.then_some("◇"))
+            .child(
                 div()
-                    .pl_4()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(b)
-            }))
+                    .id(id("title", &r.id))
+                    .test_support()
+                    // Long titles wrap inside the column instead of running over the next (Mac
+                    // mini 12/21).
+                    .min_w_0()
+                    .cursor_text()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    // A group reads as the heading of the tasks in it.
+                    .when(!r.leaf, Styled::text_base)
+                    .child(r.title.clone())
+                    .on_click(cx.listener(move |t, _, window, cx| {
+                        t.start(Target::Title(tid.clone()), &title, window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// What the task does; a click opens the rest of it.
+    fn what(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Opened, the brief is there in full.
+        if r.says.is_empty() || self.shows_lines(&r.id) {
+            return None;
+        }
+        let tid = r.id.clone();
+        Some(
+            div()
+                .id(id("says", &r.id))
+                .test_support()
+                .cursor_pointer()
+                .line_clamp(2)
+                .child(crate::ui::marks::styled(&r.says, cx))
+                .on_click(cx.listener(move |t, _, _, cx| t.toggle(&tid, cx)))
+                .into_any_element(),
+        )
     }
 
     fn size(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -152,8 +165,6 @@ impl TaskTable {
         div()
             .id(id("size", &r.id))
             .test_support()
-            .w(px(SIZE_W))
-            .flex_none()
             .cursor_pointer()
             .text_color(if r.size.is_some() {
                 Tone::Text.hsla(cx)
@@ -169,7 +180,9 @@ impl TaskTable {
             }))
     }
 
-    fn model(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Size, model and effort, each a click away from the next choice.
+    fn settings(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = Self::size(r, cx).into_any_element();
         let cell =
             |name: &str, c: &super::rows::Cell, what: Setting, all: &'static [&'static str]| {
                 let tid = r.id.clone();
@@ -193,24 +206,47 @@ impl TaskTable {
                         }
                     }))
             };
-        v_flex()
-            .w(px(MODEL_W))
-            .flex_none()
+        let label = |text: &'static str| div().text_color(Tone::Muted.hsla(cx)).child(text);
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .text_xs()
+            .child(label(t!("大小", "Size")))
+            .child(size)
+            .child(label(t!("· 模型", "· Model")))
             .child(cell("model", &r.model, Setting::Model, &MODELS))
+            .child(label(t!("· 思考力度", "· Effort")))
             .child(cell("effort", &r.effort, Setting::Effort, &EFFORTS))
     }
 
-    fn waits(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The tasks that have to finish first, by name.
+    fn waits(r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let muted = Tone::Muted.hsla(cx);
-        v_flex()
-            .w(px(WAITS_W))
-            .flex_none()
-            .gap_0p5()
+        let waits = !r.after.is_empty();
+        let ready = r.leaf && r.ready;
+        if !waits && !ready {
+            return None;
+        }
+        let line = h_flex()
+            .flex_wrap()
+            .gap_1()
+            .text_xs()
+            .text_color(muted)
+            .children(waits.then(|| t!("等", "After")))
             .children(r.after.iter().map(|a| {
                 let (waiting, first) = (r.id.clone(), a.id.clone());
                 h_flex()
                     .gap_1()
-                    .child(div().child(format!("⇠ {}", a.number)))
+                    .px_1p5()
+                    .rounded_md()
+                    .bg(Tone::Surface.hsla(cx))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_color(Tone::Text.hsla(cx))
+                            .child(format!("{} {}", a.number, a.title)),
+                    )
                     .child(
                         div()
                             .id(SharedString::from(format!(
@@ -224,25 +260,48 @@ impl TaskTable {
                                 a.title
                             )))
                             .cursor_pointer()
-                            .text_color(muted)
                             .child("×")
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(TableEvent::Edit(stop_waiting(&waiting, &first).into()));
                             })),
                     )
             }))
-            .child(Self::wait_handle(r, cx))
+            .children(waits.then(|| t!("做完", "")).filter(|w| !w.is_empty()))
+            .children(ready.then(|| {
+                div()
+                    .text_color(Tone::Success.hsla(cx))
+                    .child(t!("可以马上开始", "Can start right away"))
+            }));
+        Some(line.into_any_element())
+    }
+
+    /// Everything else about the task: when it is done, what its agent is told, how it runs.
+    fn details(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = Tone::Muted.hsla(cx);
+        let head = |text: &'static str| div().text_xs().text_color(muted).child(text);
+        v_flex()
+            .w_full()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(Tone::Surface.hsla(cx).opacity(0.4))
+            .children(self.brief(r, cx).map(|b| {
+                v_flex()
+                    .w_full()
+                    .gap_1()
+                    .pb_1()
+                    .child(head(t!("给 agent 的说明", "What its agent is told")))
+                    .child(b)
+            }))
+            .child(head(t!("怎样算做完", "Done when")))
+            .child(self.lines(r, cx))
+            .child(div().pt_1().child(Self::settings(r, cx)))
     }
 
     fn lines(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
         let mut col = v_flex().w_full().min_w_0().gap_0p5();
-        if self.folds() {
-            col = col.child(self.fold(r, cx));
-        }
-        if !self.shows_lines(&r.id) {
-            return col;
-        }
         for (i, l) in r.lines.iter().enumerate() {
             let (tid, text) = (r.id.clone(), l.text.clone());
             let body: AnyElement =
@@ -320,38 +379,57 @@ impl TaskTable {
         }
     }
 
-    /// How many done-when lines there are; a click opens them, with the code of the task's brief.
+    /// Opens and closes the rest of the task.
     fn fold(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let mark = if self.shows_lines(&r.id) {
-            "▾"
-        } else {
-            "▸"
-        };
-        let n = r.lines.len();
+        let open = self.shows_lines(&r.id);
         let tid = r.id.clone();
         div()
             .id(id("fold", &r.id))
             .test_support()
-            .cursor_pointer()
-            .text_xs()
-            .text_color(Tone::Muted.hsla(cx))
-            .child(tf!("{mark} {n} 条完成条件", "{mark} done-when: {n}"))
-            .on_click(cx.listener(move |t, _, _, cx| {
-                if !t.open.remove(&tid) {
-                    t.open.insert(tid.clone());
-                }
-                cx.notify();
+            .aria_label(if open {
+                t!("收起", "Show less")
+            } else {
+                t!("完成条件、说明、模型", "Done-when, brief and model")
+            })
+            .tooltip(parts::whole(if open {
+                t!("收起", "Show less")
+            } else {
+                t!("完成条件、说明、模型", "Done-when, brief and model")
             }))
+            .w(px(FOLD_W))
+            .flex_none()
+            .cursor_pointer()
+            // The only sign that there is more to a task: small and grey, nobody saw it.
+            .text_lg()
+            .line_height(gpui_kit::rems(1.25))
+            .text_color(Tone::Text.hsla(cx))
+            .child(if open { "▾" } else { "▸" })
+            .on_click(cx.listener(move |t, _, _, cx| t.toggle(&tid, cx)))
     }
 
-    /// The few lines of code that show what the task changes, from its brief.
-    fn code(&self, r: &TaskRow) -> Option<AnyElement> {
-        let brief = &self.data.node(&r.id)?.brief;
-        let code = super::rows::code_in(brief);
-        (self.folds() && self.shows_lines(&r.id) && !code.is_empty()).then(|| {
-            div()
-                .py_1()
-                .child(TextView::markdown(id("code", &r.id), code).selectable(true))
+    fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.open.remove(id) {
+            self.open.insert(id.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// The whole brief, with the code it shows.
+    fn brief(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let brief = self.data.node(&r.id)?.brief.trim();
+        let this = cx.entity().downgrade();
+        (!brief.is_empty()).then(|| {
+            TextView::markdown(id("brief", &r.id), brief.to_owned())
+                // Task text is plain words, not HTML: `<name>` must show as written.
+                .markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
+                .selectable(true)
+                // An agent wrote it: the page decides what a link may open.
+                .on_link_click(move |url, ev, _, cx| {
+                    if !ev.is_right_click() {
+                        let url = url.to_string();
+                        let _ = this.update(cx, |_, cx| cx.emit(TableEvent::Link(url)));
+                    }
+                })
                 .into_any_element()
         })
     }

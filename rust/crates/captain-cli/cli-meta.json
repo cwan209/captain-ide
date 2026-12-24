@@ -1,5 +1,5 @@
 {
-  "protocol": "1.55.0",
+  "protocol": "1.57.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -446,6 +446,29 @@
       "summary": "Wait until any condition holds, at most 90s. A timeout is a normal result (exit 8).",
       "examples": [
         "capi wait --any r_42ab:idle a_13ef:answered --timeout 90s"
+      ],
+      "hidden": false
+    },
+    "lesson.drop": {
+      "summary": "Delete a lesson for good, proposed or kept.",
+      "examples": [
+        "capi lesson drop l_4a1b"
+      ],
+      "hidden": false
+    },
+    "lesson.keep": {
+      "summary": "Give a lesson to later tasks in its repository, in your own words with --title or --body. Also changes one you kept before.",
+      "examples": [
+        "capi lesson keep l_4a1b",
+        "capi lesson keep l_4a1b --body \"Only for staff pages\""
+      ],
+      "hidden": false
+    },
+    "lesson.list": {
+      "summary": "What finished tasks taught, those waiting for you first.",
+      "examples": [
+        "capi lesson list",
+        "capi lesson list --state proposed"
       ],
       "hidden": false
     },

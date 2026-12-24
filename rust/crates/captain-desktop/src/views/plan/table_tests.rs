@@ -26,6 +26,13 @@ fn open_table(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>,
     (handle, page, store)
 }
 
+/// Done-when, size and model are behind each row's arrow.
+fn open_rows(cx: &mut TestAppContext, h: WindowHandle<Root>) {
+    for id in ["table-fold-t_0002", "table-fold-t_0003"] {
+        act(cx, h, |w, cx| w.click(id, cx));
+    }
+}
+
 pub(super) fn act(
     cx: &mut TestAppContext,
     h: WindowHandle<Root>,
@@ -50,6 +57,7 @@ fn methods(cx: &mut TestAppContext, store: &Entity<Store>) -> Vec<String> {
 #[gpui_kit::test]
 fn rows_show_and_size_steps_on_click(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
+    open_rows(cx, h);
     act(cx, h, |w, cx| {
         assert_eq!(w.find("table-row-t_0002").label(), Some("1 后端"));
         assert_eq!(w.find("table-row-t_0003").label(), Some("2 前端"));
@@ -68,6 +76,7 @@ fn rows_show_and_size_steps_on_click(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn typing_over_a_title_and_a_line(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
+    open_rows(cx, h);
     act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
     act(cx, h, |w, cx| {
         w.input("网页前端", cx);
@@ -90,6 +99,7 @@ fn typing_over_a_title_and_a_line(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_drops_an_edit(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
+    open_rows(cx, h);
     act(cx, h, |w, cx| w.click("table-addline-t_0003", cx));
     act(cx, h, |w, cx| {
         w.input("不要了", cx);
@@ -101,6 +111,7 @@ fn escape_drops_an_edit(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn scissors_split_a_task_in_two(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
+    open_rows(cx, h);
     act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
     assert_eq!(methods(cx, &store), ["task.create", "task.update"]);
     let add = &calls(cx, &store, "task.create")[0].params;
@@ -238,6 +249,7 @@ fn the_row_whose_menu_is_open_is_shaded_until_a_pick(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext) {
     let (h, page, _) = open_table(cx);
+    open_rows(cx, h);
     let notice = |cx: &mut TestAppContext| cx.update(|cx| page.read(cx).notice.clone());
     act(cx, h, |w, cx| w.click("table-size-t_0002", cx));
     assert!(notice(cx).is_some_and(|(_, bad)| !bad));
@@ -252,6 +264,7 @@ fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext
 fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) {
     use captain_protocol::{CaptainError, ErrorCode};
     let (h, page, store) = open_table(cx);
+    open_rows(cx, h);
     cx.update(|cx| {
         store.update(cx, |s, _| {
             s.answer_with(|_, _| Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone")));
@@ -267,6 +280,8 @@ fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) 
     });
     assert!(cx.update(|cx| page.read(cx).table.read(cx).unsent(cx)));
     act(cx, h, |w, cx| w.press("escape", cx));
+    // Closed again, for the box below to be on screen.
+    open_rows(cx, h);
     act(cx, h, |w, cx| w.click("table-add", cx));
     act(cx, h, |w, cx| {
         w.input("写文档", cx);
@@ -300,6 +315,7 @@ fn notice(cx: &mut TestAppContext, page: &Entity<PlanPage>) -> Option<String> {
 #[gpui_kit::test]
 fn a_line_edit_follows_its_line_when_another_is_put_above_it(cx: &mut TestAppContext) {
     let (h, page, store) = open_table(cx);
+    open_rows(cx, h);
     act(cx, h, |w, cx| w.click("table-line-t_0002-1", cx));
     act(cx, h, |w, cx| w.input("有单元测试", cx));
     elsewhere(cx, &page, |d| {
@@ -316,6 +332,7 @@ fn a_line_edit_follows_its_line_when_another_is_put_above_it(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn an_edit_of_a_line_that_is_gone_becomes_a_new_line(cx: &mut TestAppContext) {
     let (h, page, store) = open_table(cx);
+    open_rows(cx, h);
     act(cx, h, |w, cx| w.click("table-line-t_0002-1", cx));
     act(cx, h, |w, cx| w.input("有单元测试", cx));
     elsewhere(cx, &page, |d| {
@@ -432,6 +449,7 @@ fn refuse(cx: &mut TestAppContext, store: &Entity<Store>, refused: &'static [&'s
 #[gpui_kit::test]
 fn a_split_refused_halfway_takes_its_new_task_away(cx: &mut TestAppContext) {
     let (h, page, store) = open_table(cx);
+    open_rows(cx, h);
     refuse(cx, &store, &["task.update"]);
     act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
     assert_eq!(
@@ -450,6 +468,7 @@ fn a_split_refused_halfway_takes_its_new_task_away(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_split_carries_the_waits_it_can(cx: &mut TestAppContext) {
     let (h, page, store) = open_table(cx);
+    open_rows(cx, h);
     elsewhere(cx, &page, |d| {
         d.nodes.push(node("t_0004", Some("t_0001"), "文档"));
         for id in ["t_0003", "t_0004"] {
@@ -473,6 +492,7 @@ fn a_half_edited_cell_survives_a_restart(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     cx.update(|cx| crate::ui::draft::install(home.path(), cx));
     let (h, _, store) = open_table(cx);
+    open_rows(cx, h);
     let again = |cx: &mut TestAppContext, acceptance: &str| {
         // Forgets what is in memory and reads the file.
         cx.update(|cx| crate::ui::draft::install(home.path(), cx));
@@ -489,6 +509,7 @@ fn a_half_edited_cell_survives_a_restart(cx: &mut TestAppContext) {
         d.nodes.push(node("t_0003", Some("t_0001"), "前端"));
         cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
         cx.run_until_parked();
+        open_rows(cx, h);
     };
     act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
     act(cx, h, |w, cx| w.input("网页", cx));
@@ -520,4 +541,29 @@ fn a_half_edited_cell_survives_a_restart(cx: &mut TestAppContext) {
     act(cx, h, |w, cx| w.press("escape", cx));
     again(cx, "- 返回 200");
     act(cx, h, |w, _| assert!(w.try_find("table-editor").is_none()));
+}
+
+#[gpui_kit::test]
+fn a_row_says_what_it_does_and_keeps_the_rest_behind_its_arrow(cx: &mut TestAppContext) {
+    let (h, page, _) = open(cx);
+    let mut d = plan();
+    d.nodes[1].brief = "接口改成先查缓存。\n\n细节：用现有的缓存库。".into();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(h.into(), |_, w, cx| {
+            w.render_frame(cx);
+            [
+                "table-says-t_0002",
+                "table-size-t_0002",
+                "table-model-t_0002",
+            ]
+            .map(|id| w.try_find(id).is_some())
+        })
+        .unwrap()
+    };
+    assert_eq!(shown(cx), [true, false, false]);
+    act(cx, h, |w, cx| w.click("table-says-t_0002", cx));
+    // Opened, the whole brief stands there instead of its first words.
+    assert_eq!(shown(cx), [false, true, true]);
 }

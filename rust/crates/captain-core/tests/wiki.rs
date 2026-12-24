@@ -210,6 +210,7 @@ fn pages_outlive_deleted_tasks_and_artifacts_do_not() {
     let del = DeleteParams {
         id: root.clone(),
         delete_branches: None,
+        drop_lessons: None,
         extra: serde_json::Map::new(),
     };
     c.task_delete(&user(), &del).unwrap();

@@ -23,7 +23,7 @@ use super::handover_told::{self, Told, has_open_question};
 use super::still_failing;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
-use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::policies::typed_input::{BY_MESSAGE, TYPED_MARK};
 use crate::domains::tasks::decided::halted_after;
 use crate::domains::text::clip;
 use crate::run_control::{AgentEventMsg, short_id};
@@ -133,16 +133,21 @@ impl WorkerHandover {
         })
     }
 
-    /// Whether the person said something to `run` (typed in its terminal or sent it a message).
-    fn person_spoke(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
+    /// Whether the person is in a conversation with `run`: they typed in its terminal or sent it a
+    /// message. An answer to this module's card is no conversation: they told it to carry on and
+    /// left, and nobody heard it stop again (exploratory test 12/23).
+    fn in_talk(&self, task: &str, run: &str, told: Told) -> Result<bool, CaptainError> {
         let (past, own) = self
             .store
             .query(|c| Ok((c.task_past(task)?, c.run_and_before(run)?)))?;
         let marks = own.iter().map(|id| format!("{TYPED_MARK} worker {id} "));
         let marks: Vec<String> = marks.collect();
-        Ok(past
+        let last = past
             .iter()
-            .any(|i| i.kind == "task.logged" && marks.iter().any(|m| i.text.contains(m.as_str()))))
+            .rev()
+            .filter(|i| i.kind == "task.logged")
+            .find_map(|i| marks.iter().find_map(|m| i.text.split_once(m.as_str())));
+        Ok(last.is_some_and(|(_, how)| told == Told::Nothing || !how.starts_with(BY_MESSAGE)))
     }
 
     pub async fn on_turn_ended(&self, run_id: &str, last: &str) -> Result<(), CaptainError> {
@@ -162,9 +167,13 @@ impl WorkerHandover {
             None => self.store.query(|c| still_failing::untold(c, &task.id))?,
             Some(_) => None,
         };
-        let told = self.told(&run.id);
+        let mut told = self.told(&run.id);
         if told == Told::Reported && failing.is_none() {
-            return Ok(());
+            if !self.card_answered(&run, &task)? {
+                return Ok(());
+            }
+            // Told how to go on, on the card itself: it may stop once more, and that is news.
+            told = Told::Reminded;
         }
         if task.intent != TaskIntent::Todo || task.archived_at.is_some() {
             return Ok(());
@@ -178,7 +187,7 @@ impl WorkerHandover {
         // sat idle for good), and so did one the person denied something (#251).
         if task.parent_id.is_none()
             && failing.is_none()
-            && self.person_spoke(&task.id, &run.id)?
+            && self.in_talk(&task.id, &run.id, told)?
             && !self.was_denied(&task.id, &run.id)?
         {
             return Ok(());
@@ -230,23 +239,27 @@ impl WorkerHandover {
     /// Somebody told `run` how to go on, in its terminal or with a message: the card that asks for
     /// that is over. It stayed while the worker worked on, and hid what the worker said when it
     /// stopped again (exploratory TQ45, 12/23).
-    fn on_told(&self, run_id: &str) -> Result<(), CaptainError> {
+    pub(super) fn on_told(&self, run_id: &str) -> Result<(), CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
         let Some(task_id) = run.task_id.filter(|_| run.role == RunRole::Worker) else {
             return Ok(());
         };
-        let mut cards = self.store.query(|c| {
-            c.ask_all(&AskListParams {
+        let (mut cards, own) = self.store.query(|c| {
+            let cards = c.ask_all(&AskListParams {
                 task_id: Some(task_id),
-                state: Some(AskState::Open),
                 route_to: Some("user".into()),
                 ..AskListParams::default()
-            })
+            })?;
+            Ok((cards, c.run_and_before(run_id)?))
         })?;
-        cards.retain(|a| a.run_id.as_deref() == Some(run_id));
+        cards.retain(|a| a.run_id.as_ref().is_some_and(|r| own.contains(r)));
+        let mut again = false;
         for a in cards {
             let quiet = is_card(&a, AskReason::WorkerQuiet);
-            if !quiet && !is_card(&a, AskReason::WorkerBlocked) {
+            if a.state == AskState::Answered {
+                again |= quiet || still_failing::is_card(&a);
+            }
+            if a.state != AskState::Open || !(quiet || is_card(&a, AskReason::WorkerBlocked)) {
                 continue;
             }
             let p = DismissParams {
@@ -255,10 +268,11 @@ impl WorkerHandover {
             };
             self.store
                 .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
-            if quiet {
-                // Else nobody hears it stop once more.
-                self.set_told(run_id, Told::Reminded);
-            }
+            again |= quiet;
+        }
+        if again {
+            // Else nobody hears it stop once more.
+            self.set_told(run_id, Told::Reminded);
         }
         Ok(())
     }
@@ -275,6 +289,24 @@ impl WorkerHandover {
     /// Whether an ask of `run`'s own is still open on its task.
     fn asked(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
         self.store.query(|c| has_open_question(c, run, &task.id))
+    }
+
+    /// Whether the last card about `run` standing still was answered, not just put away.
+    fn card_answered(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
+        let asks = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: Some(task.id.clone()),
+                ..AskListParams::default()
+            })
+        })?;
+        let ours = |a: &&Ask| {
+            a.run_id.as_deref() == Some(run.id.as_str()) && is_card(a, AskReason::WorkerQuiet)
+        };
+        Ok(asks
+            .iter()
+            .filter(ours)
+            .max_by(|a, b| a.id.cmp(&b.id))
+            .is_some_and(|a| a.state == AskState::Answered))
     }
 
     fn open_asks(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {
@@ -560,6 +592,36 @@ mod tests {
             let again = stuck(&h, &t);
             assert_eq!(again.len(), 1, "blocked: {blocked}");
             assert!(again[0].body.contains("key is refused"));
+        }
+    }
+
+    /// A main task: the reply on its card was taken for a conversation, and the next stop was silent.
+    #[tokio::test]
+    async fn a_worker_told_to_carry_on_from_its_card_is_heard_when_it_stops_again() {
+        for (how, cards) in [("on its card", 1), ("message", 1), ("take-over", 0)] {
+            let h = Harness::new(true).await;
+            let t = task(&h, "alone", None).await;
+            let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+            let wh = &h.domains.worker_handover;
+            wh.on_turn_ended(&w, "Half done.").await.unwrap();
+            wh.on_turn_ended(&w, "Half done.").await.unwrap();
+            let card = stuck(&h, &t).remove(0).id;
+            if how == "on its card" {
+                h.ok("ask.answer", json!({"id": card, "text": "go on"}))
+                    .await;
+            }
+            let way = if how == "take-over" { how } else { "message" };
+            let p = LogParams {
+                id: t.clone(),
+                kind: "note".into(),
+                text: format!("{TYPED_MARK} worker {w} ({way}): go on"),
+            };
+            h.store
+                .command_as("user", |c, ctx| c.task_log(ctx, &p))
+                .unwrap();
+            wh.on_told(&w).unwrap();
+            wh.on_turn_ended(&w, "Now all done.").await.unwrap();
+            assert_eq!(stuck(&h, &t).len(), cards, "{how}");
         }
     }
 
