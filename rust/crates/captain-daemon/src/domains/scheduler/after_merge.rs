@@ -145,7 +145,7 @@ fn never(c: &Core, dep: &TaskDep, why: &str) -> Result<String, CaptainError> {
 
 impl Scheduler {
     /// Lets the tasks go whose PR is merged, and says once which will wait in vain.
-    pub(super) fn settle_merges(&self) -> Result<(), CaptainError> {
+    pub(super) async fn settle_merges(&self) -> Result<(), CaptainError> {
         let now = self.rt.clock.now_ms();
         let looked = self.store.query(|c| {
             let mut out = Vec::new();
@@ -166,6 +166,13 @@ impl Scheduler {
         for (dep, note) in looked {
             let Some(text) = note else {
                 tracing::info!(task = dep.blocked_id, after = dep.blocker_id, "merged");
+                // A tree whose leader planned it meanwhile has its branch already, without the
+                // merged work; its subtasks are cut from that (exploratory TQ76, 12/24).
+                if let Some(w) = &self.worktrees
+                    && let Err(err) = w.start_from_newest(&dep.blocked_id).await
+                {
+                    tracing::warn!(task = dep.blocked_id, error = %err, "it starts without what was merged");
+                }
                 self.store
                     .command_as("system", |c, ctx| c.task_dep_merged(ctx, &dep))?;
                 continue;
