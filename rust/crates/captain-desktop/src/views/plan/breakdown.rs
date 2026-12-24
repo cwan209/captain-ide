@@ -4,10 +4,11 @@
 use gpui_kit::Context;
 
 use super::actions::comment_node;
+use super::comments::in_one;
 use super::data::{PlanData, PlanNode};
 use super::page::PlanPage;
 use super::table::rows::children;
-use crate::t;
+use crate::{t, tf};
 
 /// A task that can still become a group: nobody has worked on it.
 #[must_use]
@@ -24,6 +25,16 @@ fn words() -> &'static str {
         "把这个任务再往下拆一层，拆成几个子任务。我要看更细的步骤，就算一个 agent 一次能做完也拆。",
         "Break this task down one more level, into a few subtasks. I want to see the smaller steps, even if one agent could do it all in one go."
     )
+}
+
+/// How the bar names what the person wrote. The button's words are not theirs (real use, 12/24).
+#[must_use]
+pub fn said(body: &str) -> String {
+    if body == words() {
+        return t!("你按了「继续拆分」", "You pressed “Break down”").to_owned();
+    }
+    let body = in_one(body);
+    tf!("你说「{body}」", "You: “{body}”")
 }
 
 /// The writer has it and did not answer yet.
@@ -53,8 +64,8 @@ impl PlanPage {
         }
         if let Some(mut a) = comment_node(id, words()) {
             t!(
-                "已交给负责人，拆好后子任务会出现在这里",
-                "Sent to the leader; the subtasks will show up here"
+                "已交给负责人，拆好的子任务会出现在这个任务下面",
+                "Sent to the leader; the subtasks will show up under this task"
             )
             .clone_into(&mut a.ok);
             self.run(a, cx);

@@ -9,6 +9,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Global, SharedString, TestSupportExt as _, div, relative};
 
+use super::breakdown::said;
 use super::changed::{Change, Read};
 use super::comments::in_one;
 use super::facts::facts;
@@ -181,7 +182,7 @@ impl PlanPage {
                 let you = self.data.author("user");
                 let asked = c.comments.iter().rev().find(|(who, _)| *who == you)?;
                 let (_, answer) = c.comments.last()?;
-                Some((c.id.clone(), in_one(&asked.1), in_one(answer)))
+                Some((c.id.clone(), said(&asked.1), in_one(answer)))
             })
             .collect();
         if self.unread.facts.is_empty() && answered.is_empty() {
@@ -191,11 +192,11 @@ impl PlanPage {
         let more =
             (more > 0).then(|| tf!("还回答了 {more} 条评论", "{more} more comments answered"));
         let words = self.unread.facts.iter().cloned();
-        let said = answered
+        let told = answered
             .iter()
             .take(ANSWERS)
-            .map(|(_, asked, answer)| tf!("「{asked}」：{answer}", "“{asked}”: {answer}"));
-        let label: Vec<String> = words.chain(said).chain(more.clone()).collect();
+            .map(|(_, asked, answer)| tf!("{asked}：{answer}", "{asked}: {answer}"));
+        let label: Vec<String> = words.chain(told).chain(more.clone()).collect();
         let muted = Tone::Muted.hsla(cx);
         let answered = answered
             .into_iter()
@@ -215,7 +216,7 @@ impl PlanPage {
                             .max_w(relative(0.4))
                             .truncate()
                             .text_color(muted)
-                            .child(tf!("你说「{asked}」", "You: “{asked}”")),
+                            .child(asked),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(answer))
             });
