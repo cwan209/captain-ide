@@ -30,7 +30,7 @@ pub mod worker_handover;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use captain_core::{RunRole, RunState, TaskNode};
 use captain_protocol::CaptainError;
@@ -90,6 +90,8 @@ struct State {
     failed: HashMap<String, String>,
     /// Worker runs of split tasks already decided on (split.rs).
     split_seen: HashSet<String>,
+    /// Origin did not answer whether a merge brought its work: asked again then.
+    ask_origin_at: Option<Instant>,
     subs: Vec<Subscription>,
     worker: Option<tokio::task::JoinHandle<()>>,
 }
@@ -164,6 +166,12 @@ impl Scheduler {
                 let joining = me.leaders.lock().joining.take();
                 if let Some(id) = joining {
                     me.rt.joining.over(&id).await;
+                    me.poke();
+                }
+                // Nor that the network is back.
+                let ask_origin = me.lock().ask_origin_at.filter(|t| *t > Instant::now());
+                if let Some(at) = ask_origin {
+                    tokio::time::sleep_until(at.into()).await;
                     me.poke();
                 }
                 // No event says that a pause is over.

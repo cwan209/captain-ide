@@ -4,6 +4,7 @@
 //! works on it until it is dealt with, and the next daemon goes on from there.
 
 use std::collections::HashMap;
+use std::iter::repeat;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,8 +12,9 @@ use captain_core::{RunListParams, RunRole, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::ShipTrees;
+use super::offline::{BEHIND_THE_CARD, PAUSES};
 use super::outgrown::{BACK_NOTE, MERGED_NOTE, NEEDS_YOU, Trouble, agent_note, is_trouble};
+use super::{ShipTrees, is_offline};
 use crate::domains::git::send_back::SendBack;
 use crate::domains::subscriptions::service::Observed;
 use crate::events::PublishedEvent;
@@ -28,6 +30,10 @@ pub(super) fn news_in(batch: &[PublishedEvent]) -> HashMap<String, Value> {
         })
         .map(|e| (e.seq.to_string(), (*e.json).clone()))
         .collect()
+}
+
+fn is_away(out: &Result<(), CaptainError>) -> bool {
+    out.as_ref().is_err_and(|e| is_offline(&e.body.message))
 }
 
 impl ShipTrees {
@@ -48,7 +54,7 @@ impl ShipTrees {
                 } else {
                     me.on_merged(&o).await
                 };
-                me.dealt_with(&key, &o, out);
+                me.dealt_with(&key, &event, &o, out);
             });
         }
     }
@@ -74,15 +80,50 @@ impl ShipTrees {
                 "going on with news of a PR"
             );
             let since = event.get("ts").and_then(Value::as_str).unwrap_or_default();
-            let out = match Trouble::of(&o.change.kind) {
-                Some(trouble) => self.go_on_mending(trouble, &o, since).await,
-                None => self.on_merged(&o).await,
-            };
-            self.dealt_with(&key, &o, out);
+            let out = self.go_on(&o, since).await;
+            self.dealt_with(&key, &event, &o, out);
         }
     }
 
-    fn dealt_with(&self, key: &str, o: &Observed, out: Result<(), CaptainError>) {
+    async fn go_on(&self, o: &Observed, since: &str) -> Result<(), CaptainError> {
+        match Trouble::of(&o.change.kind) {
+            Some(trouble) => self.go_on_mending(trouble, o, since).await,
+            None => self.on_merged(o).await,
+        }
+    }
+
+    /// A merge heard of while the network was away was forgotten: the PRs above it stayed as they
+    /// were, and work that needed another PR got none (random test, 12/24).
+    async fn go_on_later(self: Arc<Self>, key: String, event: Value) {
+        let Some(o) = Observed::of_event(&event) else {
+            return self.news.forget(&key);
+        };
+        let since = event.get("ts").and_then(Value::as_str).unwrap_or_default();
+        for pause in PAUSES.into_iter().chain(repeat(BEHIND_THE_CARD)) {
+            tokio::select! {
+                () = self.rt.shutdown.cancelled() => return,
+                () = tokio::time::sleep(pause) => {}
+            }
+            let out = self.go_on(&o, since).await;
+            if !is_away(&out) {
+                return self.dealt_with(&key, &event, &o, out);
+            }
+        }
+    }
+
+    fn dealt_with(
+        self: &Arc<Self>,
+        key: &str,
+        event: &Value,
+        o: &Observed,
+        out: Result<(), CaptainError>,
+    ) {
+        if is_away(&out) {
+            tracing::info!(pr = o.item_key, "news of a PR waits for the network");
+            let later = Arc::clone(self).go_on_later(key.to_owned(), event.clone());
+            tokio::spawn(later);
+            return;
+        }
         if let Err(e) = out {
             tracing::error!(pr = o.item_key, error = %e, "nobody dealt with news of a finished task's PR");
         }
@@ -206,7 +247,7 @@ mod tests {
         s.ship.keep_news(&news);
         let o = Observed::of_event(&news["7"]).unwrap();
         s.ship.rt.shutdown.cancel();
-        s.ship.dealt_with("7", &o, Ok(()));
+        s.ship.dealt_with("7", &news["7"], &o, Ok(()));
         let next = s.next_daemon();
         assert_eq!(next.news.load(), news);
         next.news.forget("7");

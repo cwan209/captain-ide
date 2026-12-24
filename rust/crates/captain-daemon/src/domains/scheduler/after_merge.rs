@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use captain_core::domains::tasks::{HistoryParams, LogParams};
 use captain_core::domains::wiki::ArtifactListParams;
@@ -15,6 +16,7 @@ use serde_json::Value;
 use super::Scheduler;
 use crate::clock::ms_from_iso;
 use crate::domains::git::land::needs_no_pr;
+use crate::domains::git::ship::is_offline;
 use crate::domains::git::worktrees::is_task_branch;
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
@@ -23,6 +25,8 @@ use crate::domains::subscriptions::pr_links::prs_in;
 const NEVER: &str = "Waits for a merge that will not come: ";
 /// Shipping opens the PR right after the check; checks of a push can take a while.
 const PR_COMES_MS: i64 = 10 * 60_000;
+/// How long origin is left alone after it did not answer.
+const ORIGIN_AWAY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Stand {
@@ -408,7 +412,7 @@ impl Scheduler {
         };
         for l in self.store.query(|c| legs(c, task))? {
             let repo = Path::new(&l.repo);
-            if trees.merged_after(repo, &l.into, &l.made, &l.heads).await
+            if trees.merged_after(repo, &l.into, &l.made, &l.heads).await?
                 && trees.has_more(repo, &l.task, &[]).await
             {
                 out.insert(l.key);
@@ -433,7 +437,22 @@ impl Scheduler {
         let mut looked = Vec::new();
         for (mut how, dep) in deps {
             if how == Stand::Merged {
-                let late = self.merged_late(&dep.blocker_id).await?;
+                // Started now, it would be without the work (random test, 12/24).
+                if self
+                    .lock()
+                    .ask_origin_at
+                    .is_some_and(|t| Instant::now() < t)
+                {
+                    continue;
+                }
+                let late = match self.merged_late(&dep.blocker_id).await {
+                    Err(e) if is_offline(&e.body.message) => {
+                        tracing::info!(task = dep.blocked_id, error = %e, "waits for the network");
+                        self.lock().ask_origin_at = Some(Instant::now() + ORIGIN_AWAY);
+                        continue;
+                    }
+                    late => late?,
+                };
                 if !late.is_empty() {
                     how = self.store.query(|c| stand(c, &dep, &late, now))?;
                 }

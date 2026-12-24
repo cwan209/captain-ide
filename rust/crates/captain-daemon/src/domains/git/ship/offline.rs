@@ -17,7 +17,7 @@ use super::sent_by_hand::is_card;
 use super::unfinished::BROKE_OFF;
 
 /// How long to wait before each new try. After the last one comes the card.
-const PAUSES: [Duration; 7] = [
+pub(super) const PAUSES: [Duration; 7] = [
     Duration::from_secs(10),
     Duration::from_secs(30),
     Duration::from_secs(60),
@@ -27,7 +27,7 @@ const PAUSES: [Duration; 7] = [
     Duration::from_secs(10 * 60),
 ];
 /// Between two tries once the card is there.
-const BEHIND_THE_CARD: Duration = Duration::from_secs(5 * 60);
+pub(super) const BEHIND_THE_CARD: Duration = Duration::from_secs(5 * 60);
 
 /// How git, ssh and gh say that they did not get through to the other side, or that it is down or
 /// wants to be left alone for a while, in lower case.

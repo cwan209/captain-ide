@@ -12,6 +12,7 @@ use captain_protocol::CaptainError;
 use super::{Remote, Worktrees};
 use crate::domains::git::land::has_no_origin;
 use crate::domains::git::ship::again::delivered;
+use crate::domains::git::ship::is_offline;
 
 /// How many of the person's own commits are named; the rest is a number.
 const NAMED: usize = 5;
@@ -142,26 +143,31 @@ impl Worktrees {
 
     /// Whether the merge that made commit `made` on `branch` came after the PRs of `branch` were
     /// merged, which ended at `heads`: they did not bring it along. `false` when git cannot tell,
-    /// also because the branch is gone on origin.
+    /// also because the branch is gone on origin; an error when the network is away.
     pub async fn merged_after(
         &self,
         repo: &Path,
         branch: &str,
         made: &str,
         heads: &[String],
-    ) -> bool {
+    ) -> Result<bool, CaptainError> {
+        if heads.is_empty() {
+            return Ok(false);
+        }
         // The merge is on origin only.
-        if heads.is_empty() || self.fetch_branch(repo, branch).await.is_err() {
-            return false;
+        match self.fetch_branch(repo, branch).await {
+            Ok(_) => {}
+            Err(e) if is_offline(&e.body.message) => return Err(e),
+            Err(_) => return Ok(false),
         }
         for head in heads {
             let inside = ["merge-base", "--is-ancestor", made, head];
             // 1 = it is not; anything else is git not knowing one of the two.
             if self.raw(repo, &inside).await.code != 1 {
-                return false;
+                return Ok(false);
             }
         }
-        true
+        Ok(true)
     }
 
     /// Whether `mine` is without the work of `theirs`. A squash has it under another commit.
