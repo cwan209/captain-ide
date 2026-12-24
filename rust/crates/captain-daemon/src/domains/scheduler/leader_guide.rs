@@ -133,7 +133,7 @@ capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
   "today": {"text": "How it works now: a command calls the service once and stops at the first error.",
    "drawing": "flowchart LR\n  cmd[Command] --> call[One call]\n  call -->|network drops| stop[Command fails]"},
   "after": {"text": "How it works then: the command waits and calls again, three times at most.",
-   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait] --> call\n  call -->|third time| stop[Command fails]"},
+   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait]:::part1 --> call\n  call -->|third time| stop[Command fails]"},
   "approach": "The parts of the work, in which order, and why in that order.",
   "leftOut": ["Uploads: they are not safe to repeat"]},
  "decisions": [{"question": "What is the prototype written in?", "task": "t_1a2b",
@@ -159,8 +159,10 @@ PLAN
    A plan of one or two small subtasks needs no opening. Draw what changes, in `today` and `after`
    alike, with the same names for the same boxes, so that the two are read side by side: about 3
    to 8 boxes, short labels in the language of the plan, Mermaid `flowchart` or `sequenceDiagram`
-   only, no colours. Never draw the subtasks: the page does that. Something new has no `today`
-   drawing; its `today` text says how people get by without it. `approach` names the parts the way
+   only, no colours of your own. In a flowchart of `after`, end each box that a part of this plan
+   makes or changes with `:::part1`, the number being the part's place in the tree
+   (`wait[Wait]:::part2`): the page gives it that part's colour. Never draw the subtasks: the
+   page does that. Something new has no `today` drawing; its `today` text says how people get by without it. `approach` names the parts the way
    the tree does. Decisions: only the choices they may want to change, the most important first, about five
    at most. The person has not read the code and may not have read the rest of the plan: `question`
    is what they decide, in plain words, and `background` one or two sentences on how it is today and
