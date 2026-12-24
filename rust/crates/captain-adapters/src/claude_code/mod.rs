@@ -26,6 +26,10 @@ pub mod tool_summary;
 pub mod translate;
 pub mod unchecked;
 
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde_json::json;
 
 use crate::types::{
@@ -34,10 +38,21 @@ use crate::types::{
     SendAction, SessionContext, SessionStep, SignalSource, SpawnSpec,
 };
 
-/// Strip ESC and other C0/C1 controls: an embedded `ESC[201~` would end a bracketed paste early.
+/// What a program prints to colour text, move the cursor or set a title. Only the ESC taken off, a
+/// pasted log read `[31mred[0m` (exploratory I100, 12/24).
+static ESCAPES: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))").ok());
+
+/// Strip terminal sequences and C0/C1 controls: an embedded `ESC[201~` would end a bracketed paste
+/// early. A lone carriage return breaks a line, as it did where the text was copied.
 #[must_use]
 pub fn strip_controls(text: &str) -> String {
-    text.chars()
+    let text = ESCAPES
+        .as_ref()
+        .map_or(Cow::Borrowed(text), |re| re.replace_all(text, ""));
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .chars()
         .filter(|c| {
             let u = u32::from(*c);
             !(u <= 0x08 || (0x0b..=0x1f).contains(&u) || (0x7f..=0x9f).contains(&u))

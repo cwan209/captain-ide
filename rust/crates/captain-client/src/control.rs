@@ -26,11 +26,25 @@ pub struct ClientOptions {
     /// `cli`, `hook` or `desktop` (the snapshot's `hello.client.kind`).
     pub client_kind: &'static str,
     pub credential: Option<Credential>,
-    /// The daemon answers hello in microseconds; this only bounds a hung one.
+    /// The daemon answers hello in microseconds, unless its disk is slow or the machine is busy.
     pub connect_timeout: Duration,
 }
 
+/// How long `capi` waits for a daemon that is there. An agent whose command fails with
+/// `daemon_unavailable` reports it and stops, so a slow disk ended its work after 2 s. A daemon
+/// that is gone refuses at once.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 impl ClientOptions {
+    /// For a command somebody waits for, rather than a window that has to say what is going on.
+    #[must_use]
+    pub fn patient(self) -> Self {
+        Self {
+            connect_timeout: PATIENCE,
+            ..self
+        }
+    }
+
     /// Options for a `capi` process: socket, build and identity from the environment.
     pub fn from_env(env: &Env) -> Result<Self, CaptainError> {
         Ok(Self {
@@ -57,6 +71,9 @@ impl ClientOptions {
         hello
     }
 }
+
+/// It holds its socket, so starting another one is no help.
+const BUSY_HINT: &str = "it is busy or stuck, and nothing was sent: try again in a minute; if it stays like this, `capi doctor` says more";
 
 /// `req.opts` (§10.3).
 #[derive(Debug, Clone, Default)]
@@ -217,7 +234,12 @@ pub(crate) fn handshake(
         }
         let n = stream.read(&mut buf).map_err(|e| match e.kind() {
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-                unavailable("captaind did not answer the handshake")
+                let waited = stream.read_timeout().ok().flatten().unwrap_or_default();
+                unavailable(format!(
+                    "captaind is there but did not answer in {} s",
+                    waited.as_secs().max(1)
+                ))
+                .with_hint(BUSY_HINT)
             }
             _ => unavailable("lost the connection to captaind"),
         })?;
@@ -442,4 +464,31 @@ fn dispatch(frame: &Value, shared: &Shared) -> Result<(), CaptainError> {
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_daemon_that_is_busy_is_not_called_gone() {
+        let dir = std::env::temp_dir().join(format!("capi-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket_path = dir.join("s");
+        let _listens = std::os::unix::net::UnixListener::bind(&socket_path).unwrap();
+        let opts = ClientOptions {
+            socket_path,
+            build_hash: String::new(),
+            client_version: String::new(),
+            client_kind: "cli",
+            credential: None,
+            connect_timeout: Duration::from_millis(50),
+        };
+        let e = Connection::connect(&opts).unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(e.body.code, ErrorCode::DaemonUnavailable);
+        // The desktop app starts a daemon when it reads "not running".
+        assert!(!e.body.message.contains("not running"), "{e}");
+        assert_eq!(e.body.hint.as_deref(), Some(BUSY_HINT));
+    }
 }

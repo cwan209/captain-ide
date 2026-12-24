@@ -134,7 +134,7 @@ pub fn short(s: &str, n: usize) -> String {
 
 /// The oldest Claude Code Captain was tried with. An older one may refuse the arguments Captain
 /// starts it with, and end at once (exploratory test U17, 12/22).
-const OLDEST_CLAUDE: [u32; 3] = [2, 1, 346];
+const OLDEST_CLAUDE: [u32; 3] = [2, 1, 339];
 
 /// `said`: the first line of `claude --version`, "2.1.353 (Claude Code)".
 #[must_use]

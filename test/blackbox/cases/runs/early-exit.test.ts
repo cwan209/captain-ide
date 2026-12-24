@@ -91,6 +91,7 @@ describe.skipIf(!realDaemonAvailable())(
         /^Claude ended right after it started on ".+" \(exit code 1\)/,
       );
       expect(cards[0]?.body).toContain("error: unknown option '--messaging-socket-path'");
+      expect(cards[0]?.body).toContain('claude update');
       expect(cards[0]?.body).toContain('Captain starts no other agent until one works');
       // One try at a time, after growing pauses.
       const more = (await tries(w)) - before;

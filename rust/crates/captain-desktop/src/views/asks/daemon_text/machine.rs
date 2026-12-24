@@ -22,6 +22,39 @@ const COPY_END: &str = "\"; 4. ";
 const FILE_GONE: &str = "Captain's database file was moved or deleted while Captain runs: ";
 const SAVED: &str = "everything so far is saved in \"";
 
+const ORPHANS: &str = "Captain found files no task or run accounts for";
+const NOT_DELETED: &str = "Nothing was deleted. ";
+const UNCOMMITTED: &str = " (uncommitted files: ";
+
+fn orphans(rest: &str) -> Option<Said> {
+    let (n, rest) = rest.strip_prefix(" (")?.split_once("):\n")?;
+    let list: Vec<String> = rest
+        .split_once(NOT_DELETED)?
+        .0
+        .trim_end()
+        .lines()
+        .map(|l| match l.split_once(UNCOMMITTED) {
+            Some((p, n)) => {
+                let n = n.trim_end_matches(')');
+                tf!(
+                    "{p}（有 {n} 个没提交的文件）",
+                    "{p} ({n} uncommitted files)"
+                )
+            }
+            None => l.to_owned(),
+        })
+        .collect();
+    let list = list.join("\n");
+    some(
+        t!("多出来的文件夹", "Folders of no task"),
+        tf!(
+            "Captain 的文件夹里有 {n} 个文件夹不属于任何任务，多半是恢复过旧备份，或中途断电留下的。什么都没有删：\n{list}\n\n先看看里面有没有要留的，不要的文件夹可以直接删掉。提交过的内容都在分支里，没提交的文件只在文件夹里。",
+            "{n} folders in Captain's folder belong to no task, probably since an older backup was put back or the power failed. Nothing was deleted:\n{list}\n\nLook whether you want to keep anything, and delete the other folders. What was committed is on its branch; uncommitted files are only in the folder."
+        ),
+        Next::Read,
+    )
+}
+
 /// `2026-12-22T03:00:00.000Z` for a person.
 fn at(iso: &str) -> String {
     format!("{} UTC", iso.get(..16).unwrap_or(iso).replace('T', " "))
@@ -81,6 +114,9 @@ fn file_gone(rest: &str) -> Option<Said> {
 }
 
 pub(super) fn machine(b: &str) -> Option<Said> {
+    if let Some(rest) = b.strip_prefix(ORPHANS) {
+        return orphans(rest);
+    }
     if let Some(rest) = b.strip_prefix(FILE_GONE) {
         return file_gone(rest);
     }
@@ -158,6 +194,13 @@ mod tests {
         reads_well(vec![
             (
                 card(
+                    "Captain found files no task or run accounts for (2):\n- /h/runs/r_1\n- /h/worktrees/t_1 (uncommitted files: 3)\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{\"paths\":[…]}' --yes` for the ones to go. Uncommitted files are put on a branch first.",
+                ),
+                "3",
+                Next::Read,
+            ),
+            (
+                card(
                     "The disk with Captain's data is almost full (120 MB free). Captain starts no new agent until 500 MB are free; then it goes on by itself.\nFree some space.",
                 ),
                 "120 MB",
@@ -225,6 +268,7 @@ mod tests {
             ("backup.rs", &[NO_BACKUP, NEWEST, FILE_GONE]),
             ("runs/service/limit.rs", &[LIMIT, "\\nThe agent says: "]),
             ("runs/service/unchecked.rs", &[UNCHECKED]),
+            ("tasks/orphans.rs", &[ORPHANS, NOT_DELETED, UNCOMMITTED]),
         ]);
     }
 }

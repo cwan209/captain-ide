@@ -37,6 +37,42 @@ async fn unfinished_subtasks_are_named_on_the_card_that_offers_the_rest() {
     assert!(!s.ws.join("half.txt").exists());
 }
 
+/// The card went on naming work that its button delivers by now (exploratory test 12/23).
+#[tokio::test]
+async fn the_card_is_replaced_when_what_it_names_changes() {
+    for offers in [true, false] {
+        let s = Setup::new();
+        let top = create(&s.st, json!({"title": "top"}));
+        let dir = s.wt.ensure(&top.id).await.unwrap().path;
+        if offers {
+            commit_file(Path::new(&dir), "top.txt", "x\n");
+        }
+        let a = part(&s, &top, "first", Some("a.txt")).await;
+        let b = part(&s, &top, "second", Some("b.txt")).await;
+        s.done_by_hand(&top).await;
+        let old = s.open_cards().remove(0);
+        assert!(old.body.contains(&a.id) && old.body.contains(&b.id));
+        s.ship.close_settled_cards().await.unwrap();
+        assert_eq!(s.open_cards()[0].id, old.id, "nothing changed");
+
+        set_intent(&s.st, &a.id, TaskIntent::Cancelled);
+        s.ship.close_settled_cards().await.unwrap();
+        let cards = s.open_cards();
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(!cards[0].body.contains(&a.id) && cards[0].body.contains(&b.id));
+        assert_eq!(cards[0].options, old.options);
+        set_intent(&s.st, &b.id, TaskIntent::Cancelled);
+        s.ship.close_settled_cards().await.unwrap();
+        let cards = s.open_cards();
+        assert_eq!(cards.len(), usize::from(offers), "{cards:?}");
+        if offers {
+            assert!(cards[0].body.ends_with("not in main."), "{}", cards[0].body);
+            s.answer(MERGE).await;
+            assert_eq!(s.on_main("top.txt"), "x");
+        }
+    }
+}
+
 #[tokio::test]
 async fn alone_they_get_one_card_until_there_is_something_to_offer() {
     let s = Setup::new();
