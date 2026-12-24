@@ -339,4 +339,38 @@ mod tests {
         std::fs::write(&installed, "").unwrap();
         assert_eq!(capi_path(&e, None), installed);
     }
+
+    /// The daemon of an app opened from the Dock could not push: it had no proxy (12/24).
+    #[test]
+    fn a_daemon_without_an_agent_starts_with_the_proxy_of_the_shell() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, text: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{text}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        let told = d.path().join("told");
+        let file = told.display();
+        let capi = script(
+            "capi",
+            &format!(
+                "[ \"$2\" = start ] && echo 'Could not find service' && exit 1\nprintf %s \"$HTTPS_PROXY\" > '{file}.new' && mv '{file}.new' '{file}'"
+            ),
+        );
+        let shell = script("shell", "export HTTPS_PROXY=http://proxy:1\neval \"$2\"");
+        let home = d.path().display().to_string();
+        let env = Env::from_pairs([
+            ("CAPTAIN_CAPI", capi.as_str()),
+            ("CAPTAIN_HOME", home.as_str()),
+            ("SHELL", shell.as_str()),
+        ]);
+        start_daemon(&env).unwrap();
+        let asked = Instant::now();
+        while !told.exists() && asked.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&told).unwrap(), "http://proxy:1");
+    }
 }
