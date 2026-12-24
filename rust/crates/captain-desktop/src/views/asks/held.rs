@@ -75,7 +75,8 @@ pub fn is_away(id: &str, cx: &App) -> bool {
 }
 
 /// The PR strip on screen has the cards of asks `ids`, and no others.
-pub fn in_strip(ids: HashSet<String>, cx: &mut App) {
+pub fn in_strip(ids: impl IntoIterator<Item = String>, cx: &mut App) {
+    let ids: HashSet<String> = ids.into_iter().collect();
     let answers = answers(cx);
     if answers.read(cx).in_strip != ids {
         answers.update(cx, |a, cx| {
