@@ -141,10 +141,12 @@ pub(super) fn flat(
     let xs = across(&layers, &up, &down, &vs);
     let gap = if spaced { RANK_GAP / 2. } else { RANK_GAP };
     let mut mids = Vec::with_capacity(ranks);
+    let mut bands = Vec::with_capacity(ranks);
     let mut y = 0.;
     for layer in &layers {
         let h = layer.iter().map(|&v| vs[v].h).fold(0., f32::max);
         mids.push(y + h / 2.);
+        bands.push((y, y + h));
         y += h + gap;
     }
     let rect = |v: usize| Rect {
@@ -153,10 +155,11 @@ pub(super) fn flat(
         w: vs[v].w,
         h: vs[v].h,
     };
+    let band = |v: usize| bands[vs[v].rank];
     let mut routes: Vec<Vec<(f32, f32)>> = chains
         .iter()
         .enumerate()
-        .map(|(i, c)| route(c, i, &chains, &rect, &xs, &|v| vs[v].pointy))
+        .map(|(i, c)| route(c, i, &chains, &rect, &band, &xs, &|v| vs[v].pointy))
         .collect();
     for (r, &b) in routes.iter_mut().zip(&flipped) {
         if b {
@@ -391,12 +394,14 @@ fn across(layers: &[Vec<usize>], up: &[Vec<usize>], down: &[Vec<usize>], vs: &[V
 }
 
 /// The points of chain `i`, top-down: out of the bottom of the first box, through the bend
-/// points, into the top of the last. Several edges leaving or entering one box spread out.
+/// points, into the top of the last. It is straight down beside the boxes of a rank (a `band` from
+/// top to bottom) and slants only between ranks, or it would cut the corner of a wide box. Several edges leaving or entering one box spread out.
 fn route(
     c: &[usize],
     i: usize,
     chains: &[Vec<usize>],
     rect: &dyn Fn(usize) -> Rect,
+    band: &dyn Fn(usize) -> (f32, f32),
     xs: &[f32],
     pointy: &dyn Fn(usize) -> bool,
 ) -> Vec<(f32, f32)> {
@@ -435,11 +440,13 @@ fn route(
         xs[v] + (f(at) - f(k - 1) / 2.) * step
     };
     let last = rect(c[c.len() - 1]);
-    let mut pts = vec![(spread(c[0], false), first.bottom())];
-    pts.extend(c[1..c.len() - 1].iter().map(|&d| {
-        let r = rect(d);
-        (xs[d], r.y + r.h / 2.)
-    }));
-    pts.push((spread(c[c.len() - 1], true), last.y));
+    let (from, to) = (spread(c[0], false), spread(c[c.len() - 1], true));
+    let mut pts = vec![(from, first.bottom()), (from, band(c[0]).1)];
+    for &d in &c[1..c.len() - 1] {
+        let (top, bottom) = band(d);
+        pts.extend([(xs[d], top), (xs[d], bottom)]);
+    }
+    pts.extend([(to, band(c[c.len() - 1]).0), (to, last.y)]);
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01);
     pts
 }

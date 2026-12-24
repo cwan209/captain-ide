@@ -91,7 +91,7 @@ pub struct Cards {
 }
 
 /// The name a card's written words are kept under.
-pub(super) fn kept_as(ask_id: &str, kind: TextKind) -> String {
+pub(crate) fn kept_as(ask_id: &str, kind: TextKind) -> String {
     format!("ask {ask_id} {kind:?}")
 }
 
@@ -230,7 +230,11 @@ impl Cards {
             }
             (None, _) => true,
             // A plan waiting has its own bar on the task page.
-            (Some(top), Some(t)) => c.kind != Kind::PlanReview && d.is_under(t, top),
+            (Some(top), Some(t)) => {
+                c.kind != Kind::PlanReview
+                    && d.is_under(t, top)
+                    && !held::is_in_strip(&c.ask_id, cx)
+            }
             (Some(_), None) => false,
         }
     }
@@ -322,6 +326,29 @@ impl Cards {
             Act::OpenConnectors => nav::go(Route::Connectors, cx),
             Act::Copy(text) => Self::copy(text.clone(), cx),
         }
+    }
+
+    /// The page came for card `id`: it is the open one, and `button`, one with a box, is pressed.
+    pub fn come_to(
+        &mut self,
+        id: &str,
+        button: Option<&Button>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.current = Some(id.to_owned());
+        self.turned.clone_from(&self.current);
+        self.shut = false;
+        self.keep_in_view();
+        window.focus(&self.focus, cx);
+        let card = self.cards(cx).into_iter().find(|c| c.ask_id == id);
+        if let Some((c, Act::Text(kind))) = card.zip(button.map(|b| b.act.clone())) {
+            self.open_box(&c, kind, window, cx);
+            if let Some(t) = self.box_of(id) {
+                window.focus(&t.state.read(cx).focus_handle(cx), cx);
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn copy(text: String, cx: &mut App) {

@@ -3,8 +3,12 @@ use crate::ui::diagram::layout::{Placed, Rect, TITLE};
 use crate::ui::diagram::parse::parse;
 
 fn place(src: &str) -> (Graph, Placed) {
+    place_sized(src, &|_| (80., 30.))
+}
+
+fn place_sized(src: &str, size: &dyn Fn(&str) -> (f32, f32)) -> (Graph, Placed) {
     let g = parse(src).unwrap();
-    let sizes = vec![(80., 30.); g.nodes.len()];
+    let sizes: Vec<_> = g.nodes.iter().map(|n| size(&n.id)).collect();
     let labels: Vec<_> = g
         .edges
         .iter()
@@ -49,8 +53,9 @@ fn top_down_ranks_follow_edges() {
     let (_, p) = place("flowchart TD\na --> b --> c\na --> c");
     assert!(p.nodes[0].bottom() < p.nodes[1].y);
     assert!(p.nodes[1].bottom() < p.nodes[2].y);
-    // The long edge a→c bends once, at b's rank.
-    assert_eq!(p.routes[2].len(), 3);
+    // The long edge a→c goes straight down past b.
+    let r = &p.routes[2];
+    assert!(r.len() == 4 && (r[1].0 - r[2].0).abs() < 0.01, "{r:?}");
     assert_no_overlap(&p);
     inside(&p);
 }
@@ -252,6 +257,24 @@ fn labels_of_edges_between_the_same_ranks_never_overlap() {
             assert!(p.nodes.iter().all(|n| !overlaps(n, a)), "{dir}: {a:?}");
         }
         assert_lines_miss_other_boxes(&g, &p);
+        inside(&p);
+    }
+}
+
+#[test]
+fn a_long_line_turns_only_between_ranks() {
+    for dir in ["TD", "LR", "RL", "BT"] {
+        let src = format!(
+            "flowchart {dir}\nA --> B\nB -->|yes| C\nB -->|no| F\nC --> D\nD -->|passed| G\nD -->|failed| F\nA -->|nothing| F\nC --> H\nB -->|again| D\n"
+        );
+        let large = if matches!(dir, "TD" | "BT") {
+            (400., 40.)
+        } else {
+            (80., 200.)
+        };
+        let (g, p) = place_sized(&src, &|id| if id == "C" { large } else { (80., 30.) });
+        assert_lines_miss_other_boxes(&g, &p);
+        assert_no_overlap(&p);
         inside(&p);
     }
 }

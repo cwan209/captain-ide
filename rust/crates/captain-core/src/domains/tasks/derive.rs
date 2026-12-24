@@ -80,7 +80,8 @@ struct Deriver<'a> {
     input: &'a DeriveInput,
     by_id: HashMap<&'a str, &'a Task>,
     children: HashMap<&'a str, Vec<&'a Task>>,
-    blockers: HashMap<&'a str, Vec<&'a str>>,
+    /// Each with whether its PR has to be merged first.
+    blockers: HashMap<&'a str, Vec<(&'a str, bool)>>,
     held_back: HashMap<&'a str, bool>,
     positions: SchedulePositions,
     out: HashMap<String, TaskNode>,
@@ -98,11 +99,12 @@ impl<'a> Deriver<'a> {
         // A cancelled or archived blocker will never be done: its dependents go on without it
         // (#670, exploratory W2), as the batches already do.
         let waits = self.blockers.get(t.id.as_str()).is_some_and(|bs| {
-            bs.iter().any(|b| {
-                !self.by_id.get(b).is_some_and(|x| {
-                    x.archived_at.is_some()
-                        || matches!(x.intent, TaskIntent::Done | TaskIntent::Cancelled)
-                })
+            bs.iter().any(|(b, unmerged)| {
+                *unmerged
+                    || !self.by_id.get(b).is_some_and(|x| {
+                        x.archived_at.is_some()
+                            || matches!(x.intent, TaskIntent::Done | TaskIntent::Cancelled)
+                    })
             })
         });
         let parent = t
@@ -206,7 +208,7 @@ impl<'a> Deriver<'a> {
 /// bottom-up, so the whole tree costs O(tasks + deps).
 ///
 /// - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker of
-///   it and of its ancestors done, cancelled or archived, no ancestor done, cancelled or
+///   it and of its ancestors done, cancelled or archived (and merged, where that is waited for), no ancestor done, cancelled or
 ///   blocked, and no active run.
 /// - badges count descendants (not the task itself), skipping archived ones unless the task is
 ///   archived too; asksForUser also counts the task's own asks.
@@ -219,12 +221,12 @@ pub fn derive_nodes(input: &DeriveInput) -> HashMap<String, TaskNode> {
             children.entry(p).or_default().push(t);
         }
     }
-    let mut blockers: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut blockers: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
     for d in &input.deps {
         blockers
             .entry(d.blocked_id.as_str())
             .or_default()
-            .push(d.blocker_id.as_str());
+            .push((d.blocker_id.as_str(), d.until_merged == Some(true)));
     }
     let mut d = Deriver {
         input,

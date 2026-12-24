@@ -12,6 +12,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 mod distil;
+pub mod giving;
 mod reading;
 
 use reading::Reading;

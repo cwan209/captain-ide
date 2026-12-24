@@ -43,6 +43,7 @@ pub use worker_handover::WorkerHandover;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::lessons::giving;
 use crate::domains::runs::service::overtaken;
 use crate::events::Committed;
 use crate::run_control::StartRunRequest;
@@ -215,7 +216,7 @@ impl Scheduler {
 
     async fn dispatch(&self, task: &TaskNode) {
         let started = async {
-            let brief = self.store.query(|c| c.task_brief(&task.task.id))?.brief;
+            let brief = giving::brief(&self.rt, &self.store, &task.task.id)?.brief;
             let (model, effort) =
                 crate::domains::tasks::inherit::model_and_effort(&self.store, &task.task)?;
             let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());

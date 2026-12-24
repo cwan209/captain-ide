@@ -15,6 +15,10 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
 const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, and a Chrome you start fails in your sandbox, so do not try. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
 
+/// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
+/// the criterion came back as a third card (real Claude, 12/24, round 8).
+const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you: where your sandbox stops such a command, do not ask for it again. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
@@ -136,7 +140,7 @@ impl Verify {
             if allowed.is_empty() {
                 String::new()
             } else {
-                format!("- The person allowed these commands to run outside the sandbox, so running them there is approved, not a way around it:\n{}", allowed.join("\n"))
+                format!("{ALLOWED}\n{}", allowed.join("\n"))
             },
             pull_request(&prs, delivers && task.parent_id.is_none()),
             if delivers { CAPTAIN_PUSHES.to_owned() } else { String::new() },
