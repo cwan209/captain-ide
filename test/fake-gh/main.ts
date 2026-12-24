@@ -56,6 +56,22 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   };
 }
 
+/** The threads on lines of the code; an answer in one counts as a thread of its own here. */
+function threads(pr: z.infer<typeof FakePrSchema>) {
+  const nodes = pr.comments.flatMap((c) =>
+    c.inline.map(({ path, line, body }) => ({
+      isResolved: false,
+      path,
+      line,
+      comments: {
+        totalCount: 1,
+        nodes: [{ author: { login: c.author }, body, createdAt: c.at ?? null }],
+      },
+    })),
+  );
+  return { totalCount: nodes.length, nodes };
+}
+
 function main(): number {
   const args = process.argv.slice(2);
   const stateFile = process.env['FAKE_GH_STATE'] ?? '';
@@ -103,6 +119,14 @@ function main(): number {
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
+  }
+  const threadsOf = args.find((a) => a.startsWith('url='))?.slice(4);
+  if (threadsOf !== undefined) {
+    const of = state.prs.find((p) => `https://github.com/${p.repo}/pull/${p.number}` === threadsOf);
+    process.stdout.write(
+      JSON.stringify({ data: { resource: of && { reviewThreads: threads(of) } } }),
+    );
+    return of === undefined ? 1 : 0;
   }
   const body = z.object({ query: z.string() }).parse(JSON.parse(readFileSync(0, 'utf8')));
   const data: Record<string, unknown> = {
@@ -205,12 +229,18 @@ function pr(
       deletions: 0,
       changedFiles: 0,
       files: [],
-      comments: seen.comments.map((c) => ({
-        author: { login: c.author },
-        body: c.body,
-        createdAt: c.at ?? null,
-      })),
-      reviews: [],
+      comments: seen.comments
+        .filter((c) => c.review === undefined)
+        .map((c) => ({ author: { login: c.author }, body: c.body, createdAt: c.at ?? null })),
+      // Without the comments on the code, as the real one.
+      reviews: seen.comments
+        .filter((c) => c.review !== undefined)
+        .map((c) => ({
+          author: { login: c.author },
+          body: c.body,
+          state: c.review,
+          submittedAt: c.at ?? null,
+        })),
     };
     process.stdout.write(
       JSON.stringify({ ...about, title, body, state: at, headRefOid, baseRefName }),
