@@ -148,7 +148,7 @@ pub(super) const UNCHECKED: &str = "[unchecked] is only for a criterion that nei
 
 /// When a failing check is not the work's failure (Luke 12/22: a repository-wide formatter check
 /// named five files the branch never touched). It must be shown, so a real failure stays one.
-pub(super) fn older_failures(base: &str) -> String {
+pub(crate) fn older_failures(base: &str) -> String {
     format!(
         "A failing check is the work's failure unless you show that it fails the same way without this change. There are two ways to show it: a tool that judges each file by itself (a formatter, a linter) complains only about files that `git diff --name-only {base}` does not list, and the change does not touch that tool's settings or version; or you ran the same check on a copy of {base} (`git archive`, into your temporary directory) and the same cases fail there. Then judge the criterion on what the check says about this change: it can be [pass], with \"already failed before this change\" and how you know on its line. A test can fail in an untouched file because of this change, so an untouched file alone proves nothing for tests. When you did not show it, or when the task is to fix that very failure, it is [fail]."
     )

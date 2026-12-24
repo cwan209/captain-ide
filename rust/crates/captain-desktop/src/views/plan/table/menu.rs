@@ -14,8 +14,9 @@ use super::links::{take_out, take_out_question};
 use super::ops::{Edit, wait_for};
 use super::rows::{TaskRow, children};
 use super::shape::{indent, merge, outdent, place_at, shift};
-use super::view::{NUMBER_W, TableEvent, Target, TaskTable};
+use super::view::{FOLD_W, NUMBER_W, TableEvent, Target, TaskTable};
 use crate::ui::menu::{Menu, MenuExt, Pick};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -89,10 +90,15 @@ impl TaskTable {
             .id(SharedString::from(format!("table-waitdrag-{}", r.id)))
             .test_support()
             .aria_label(t!("拖到另一行：等它做完", "Drag onto a row: wait for it"))
+            .w(px(FOLD_W))
+            .flex_none()
             .cursor_grab()
-            .text_xs()
             .text_color(Tone::Muted.hsla(cx))
-            .child(t!("⇢ 拖到要等的行", "⇢ drag to a row"))
+            .tooltip(parts::whole(t!(
+                "拖到另一行：等它做完",
+                "Drag onto a row: wait for it"
+            )))
+            .child("⇢")
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
     }
 

@@ -1,6 +1,6 @@
 //! A task's state as every page shows it (sidebar, tree diagram, task page): one shape and
-//! one label per state, and a tone. On the desktop only "needs you" may be red, only "done" green
-//! and only work going on light blue (DESKTOP-PLAN §4), so every state has its own shape and never relies on colour.
+//! one label per state, and a tone. On the desktop only a failure may be red, only "needs you" amber,
+//! only "done" green and only work going on light blue (`ui::tone`), so every state has its own shape and never relies on colour.
 
 use crate::store::model::{Data, Node, Run};
 use crate::t;
@@ -86,10 +86,9 @@ impl Status {
     #[must_use]
     pub fn tone(self) -> Tone {
         match self {
-            Self::NeedsYou => Tone::NeedsYou,
+            Self::NeedsYou => Tone::Waiting,
             Self::Done => Tone::Success,
-            // Worth a look, but the person is only waited on through an ask.
-            Self::Failed => Tone::Caution,
+            Self::Failed => Tone::NeedsYou,
             Self::Running | Self::Verifying | Self::PlanCheck | Self::Planning => Tone::Running,
             _ => Tone::Text,
         }
@@ -99,7 +98,7 @@ impl Status {
     #[must_use]
     pub fn shape(self) -> &'static str {
         match self {
-            Self::NeedsYou => "!",
+            Self::NeedsYou => "?",
             Self::Running => "●",
             Self::Idle => "◐",
             Self::Verifying => "◎",

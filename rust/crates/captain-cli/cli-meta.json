@@ -1,5 +1,5 @@
 {
-  "protocol": "1.56.0",
+  "protocol": "1.57.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -801,6 +801,13 @@
       ],
       "hidden": false
     },
+    "task.mergePr": {
+      "summary": "Merge an open PR of the task, or of one under it, on GitHub with the person's gh login. The person only: no agent may merge. Uses the way of merging gh would offer first in that repository.",
+      "examples": [
+        "capi task merge-pr t_9c1d https://github.com/acme/app/pull/12 --yes"
+      ],
+      "hidden": false
+    },
     "task.move": {
       "summary": "Re-parent or reorder a task. The daemon computes ord.",
       "examples": [
@@ -820,6 +827,13 @@
       "summary": "The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.",
       "examples": [
         "capi task prs t_9c1d --json"
+      ],
+      "hidden": false
+    },
+    "task.readyPr": {
+      "summary": "Mark a draft PR of the task, or of one under it, as ready for review, with the person's gh login. GitHub then asks its reviewers.",
+      "examples": [
+        "capi task ready-pr t_9c1d https://github.com/acme/app/pull/12"
       ],
       "hidden": false
     },
