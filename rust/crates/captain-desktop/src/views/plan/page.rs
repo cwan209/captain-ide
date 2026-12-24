@@ -97,6 +97,10 @@ pub struct PlanPage {
     reading: usize,
     /// The comments as last read, in the order of the text.
     pub(super) talk: Vec<Card>,
+    /// The section of the plan that the person reads (`toc.rs`).
+    pub(super) chosen: super::sections::Section,
+    /// The contents have room for every task's name.
+    pub(super) wide_contents: bool,
     /// Too narrow for a comment column beside the text.
     pub(super) narrow: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
@@ -207,6 +211,8 @@ impl PlanPage {
             unread: Unread::default(),
             reading: 0,
             talk: Vec::new(),
+            chosen: super::sections::Section::default(),
+            wide_contents: true,
             narrow: false,
             focus: cx.focus_handle(),
             store,
@@ -436,10 +442,14 @@ impl Render for PlanPage {
         self.paint_highlights(cx);
         let room = self.room(window);
         cx.on_next_frame(window, move |p, window, cx| {
-            if (p.room(window) < BESIDE) != (room < BESIDE) || p.fits(window) != p.abreast {
+            if (p.room(window) < BESIDE) != (room < BESIDE)
+                || p.fits(window) != p.abreast
+                || p.roomy(window) != p.wide_contents
+            {
                 cx.notify();
             }
         });
+        self.wide_contents = self.roomy(window);
         let narrow = room < BESIDE;
         if std::mem::replace(&mut self.narrow, narrow) != narrow {
             self.lay_out(cx);
@@ -488,7 +498,7 @@ impl Render for PlanPage {
                         if unread {
                             row.child(self.not_read(cx))
                         } else {
-                            row.child(self.document(cx))
+                            row.children(self.contents(cx)).child(self.document(cx))
                         }
                     })
                     .children((!inline).then(|| self.column(cx)))

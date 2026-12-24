@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use super::super::breakdown::can_break_down;
 use super::super::edits::{Setting, set};
+use super::head::chip;
 use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
 use super::shape::split;
@@ -55,6 +56,14 @@ impl TaskTable {
             .text_sm()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
+            // The part the page is about, in its colour over the whole width.
+            .when_some(r.part.filter(|_| self.heads(r)), |d, part| {
+                let own = Tone::Part(part).hsla(cx);
+                d.rounded_lg()
+                    .py_3()
+                    .bg(own.opacity(0.16))
+                    .border_color(own)
+            })
             .when(self.menu_row.as_deref() == Some(r.id.as_str()), |d| {
                 d.bg(Tone::Selected.hsla(cx))
             })
@@ -260,36 +269,25 @@ impl TaskTable {
             .children(waits.then(|| t!("等", "After")))
             .children(r.after.iter().map(|a| {
                 let (waiting, first) = (r.id.clone(), a.id.clone());
-                h_flex()
-                    .gap_1()
-                    .px_1p5()
-                    .rounded_md()
-                    .bg(Tone::Surface.hsla(cx))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_color(Tone::Text.hsla(cx))
-                            .child(format!("{} {}", a.number, a.title)),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "table-unwait-{}-{}",
-                                r.id, a.id
-                            )))
-                            .test_support()
-                            .aria_label(SharedString::from(format!(
-                                "{} {}",
-                                t!("不再等", "Stop waiting for"),
-                                a.title
-                            )))
-                            .cursor_pointer()
-                            .child("×")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(TableEvent::Edit(stop_waiting(&waiting, &first).into()));
-                            })),
-                    )
+                chip(&a.number, &a.title, a.part, cx).child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "table-unwait-{}-{}",
+                            r.id, a.id
+                        )))
+                        .test_support()
+                        .aria_label(SharedString::from(format!(
+                            "{} {}",
+                            t!("不再等", "Stop waiting for"),
+                            a.title
+                        )))
+                        .cursor_pointer()
+                        .text_color(muted)
+                        .child("×")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(TableEvent::Edit(stop_waiting(&waiting, &first).into()));
+                        })),
+                )
             }))
             .children(waits.then(|| t!("做完", "")).filter(|w| !w.is_empty()))
             .children(with)

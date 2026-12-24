@@ -60,10 +60,12 @@ pub fn graph(d: &PlanData, rows: &[TaskRow]) -> Option<(Graph, Vec<String>)> {
             label: Vec::new(),
             shape: Shape::Round,
             group: in_group(&r.parent_id),
+            part: r.part,
         });
         let frames = groups.iter().map(|g| Group {
             title: format!("{} {}", g.number, g.title),
             parent: in_group(&g.parent_id),
+            part: g.part,
         });
         let mut graph = Graph {
             dir: Dir::Right,

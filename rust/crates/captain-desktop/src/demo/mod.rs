@@ -9,6 +9,8 @@ mod app;
 pub mod diff;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod plan;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod shop;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use app::{DemoApp, Page, open, run};

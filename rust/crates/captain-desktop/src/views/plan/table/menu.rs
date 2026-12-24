@@ -79,7 +79,11 @@ impl TaskTable {
                     .child("⠿")
                     .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone())),
             )
-            .child(r.number.clone())
+            .child(
+                div()
+                    .when_some(r.part, |d, p| d.text_color(Tone::Part(p).hsla(cx)))
+                    .child(r.number.clone()),
+            )
     }
 
     pub(super) fn wait_handle(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -101,6 +105,27 @@ impl TaskTable {
             )))
             .child("⇢")
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+    }
+
+    /// A row dropped on a task elsewhere on the page.
+    pub(in crate::views::plan) fn moved_onto(
+        &self,
+        d: &RowDrag,
+        onto: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let ev = self.dropped(&d.id, onto, place_at);
+        cx.emit(ev);
+    }
+
+    pub(in crate::views::plan) fn waits_for(
+        &self,
+        d: &WaitDrag,
+        onto: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let ev = self.dropped(&d.id, onto, wait_for);
+        cx.emit(ev);
     }
 
     /// Both drags land on whole rows.

@@ -14,6 +14,7 @@ pub mod labels;
 pub mod model;
 pub mod parts;
 pub mod pieces;
+pub mod sections;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -72,6 +73,10 @@ mod table_group_tests;
 mod table_place_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod toc;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod toc_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod unread;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

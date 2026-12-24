@@ -17,6 +17,7 @@ use super::anchor::highlights;
 use super::document::Row;
 use super::page::PlanPage;
 use super::popover::Pop;
+use super::sections::{Section, of_task};
 use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -53,6 +54,8 @@ impl PlanPage {
             // The words a new comment is about may have moved; a thread finds its words again.
             self.follow_words(&before, cx);
         }
+        let section = self.section();
+        self.table.update(cx, |t, cx| t.show_only(section, cx));
         self.doc.set_rows(self.rows(), &changed);
     }
 
@@ -71,7 +74,8 @@ impl PlanPage {
             Some(parts) => self.part_rows(parts),
             None => self.text_rows(),
         };
-        if self.comments_inline() && self.talk.iter().any(|c| c.loose) {
+        let first = self.section().is_none_or(|s| s == Section::Overview);
+        if first && self.comments_inline() && self.talk.iter().any(|c| c.loose) {
             rows.push(Row::Talk);
         }
         rows
@@ -175,7 +179,8 @@ impl PlanPage {
 
     /// Scrolls to a task's row; `false` when the table was not drawn yet and only its top is known:
     /// then it is there to ask again on the next frame.
-    pub(super) fn go_to_task(&self, id: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn go_to_task(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        self.choose(of_task(&self.data, id), cx);
         let down = self.table.update(cx, |t, cx| t.point_at(id, cx));
         self.doc.go_to_task(down.unwrap_or_default());
         cx.notify();
@@ -186,12 +191,7 @@ impl PlanPage {
         let this = cx.entity().downgrade();
         let go = Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |p, cx| {
-                if !p.go_to_task(id, cx) {
-                    let id = id.to_owned();
-                    cx.on_next_frame(window, move |p, _, cx| {
-                        p.go_to_task(&id, cx);
-                    });
-                }
+                p.go_to_task_soon(id, window, cx);
             });
         });
         let table = self.table.clone();
@@ -208,7 +208,10 @@ impl PlanPage {
             |c| match (&c.range, row) {
                 _ if c.loose => *row == Row::Talk,
                 (Some(r), _) => self.doc.row_at(r.start) == Some(at),
-                (None, _) => *row == Row::Tasks,
+                (None, _) => {
+                    *row == Row::Tasks
+                        && self.section().is_none_or(|s| self.section_of(c) == Some(s))
+                }
             },
             cx,
         )

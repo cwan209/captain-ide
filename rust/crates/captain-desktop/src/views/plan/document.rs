@@ -245,7 +245,9 @@ impl Document {
     /// The file's offset under a point of the window.
     #[must_use]
     pub fn source_at(&self, at: Point<Pixels>, cx: &App) -> Option<usize> {
-        self.pieces.iter().find_map(|p| {
+        self.pieces.iter().enumerate().find_map(|(i, p)| {
+            // On a section that is not shown, a piece still says where it was last painted.
+            self.row_of(i)?;
             let view = p.view.read(cx);
             // Any point has a nearest word in every piece; only the piece under it counts.
             let hit = view
@@ -261,6 +263,7 @@ impl Document {
     pub fn bounds_at(&self, at: usize, side: CaretAffinity, cx: &App) -> Option<Bounds<Pixels>> {
         // Between two pieces the offset is the end of one and the start of the next.
         let last = self.holding(at)?;
+        self.row_of(last)?;
         let next = self.pieces.get(last + 1).filter(|p| p.range.start == at);
         let p = match side {
             CaretAffinity::Downstream => next.unwrap_or(&self.pieces[last]),

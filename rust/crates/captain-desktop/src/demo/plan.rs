@@ -12,7 +12,7 @@ use captain_protocol::CaptainError;
 use crate::store::{Store, model::Data};
 
 pub const ROOT: &str = "t_00000000000000000000000000000001";
-const AT: &str = "2026-12-20T00:00:00Z";
+pub(super) const AT: &str = "2026-12-20T00:00:00Z";
 
 /// `(id, title, brief, acceptance, model, size, wave)` of the root's children, in order.
 type Child = (
@@ -331,7 +331,7 @@ fn answer(method: &str, params: &Value, threads: &RefCell<Vec<Value>>) -> Value 
     }
 }
 
-fn node(id: &str, parent: Option<&str>, title: &str) -> Value {
+pub(super) fn node(id: &str, parent: Option<&str>, title: &str) -> Value {
     json!({
         "id": id, "parentId": parent, "ord": 0, "title": title, "brief": "", "acceptance": "",
         "phase": "draft", "intent": "todo", "archivedAt": null, "model": null, "effort": null,
@@ -396,7 +396,7 @@ fn doc() -> Value {
     })
 }
 
-fn section(task: &str, field: &str, line: usize, col: usize) -> Value {
+pub(super) fn section(task: &str, field: &str, line: usize, col: usize) -> Value {
     json!({"taskId": task, "field": field, "line": line, "col": col})
 }
 
@@ -412,7 +412,13 @@ fn field_text(task: &str, field: &str) -> String {
 }
 
 /// A thread whose anchor (UTF-16, as core stores it) is the quote's first place in its field.
-fn thread(n: usize, task: &str, field: &str, quote: &str, comments: &[(&str, &str)]) -> Value {
+pub(super) fn thread(
+    n: usize,
+    task: &str,
+    field: &str,
+    quote: &str,
+    comments: &[(&str, &str)],
+) -> Value {
     let id = format!("ct_{n:032x}");
     let text = field_text(task, field);
     let anchor = (!quote.is_empty())
@@ -433,7 +439,7 @@ fn thread(n: usize, task: &str, field: &str, quote: &str, comments: &[(&str, &st
     })
 }
 
-fn review() -> Value {
+pub(super) fn review() -> Value {
     json!({
         "id": "a_00000000000000000000000000000001", "taskId": ROOT, "runId": null,
         "kind": "plan_review", "routeTo": "user", "author": "captain",

@@ -97,6 +97,14 @@ impl PlanPage {
                 self.shut = false;
                 self.lay_out(cx);
             }
+            if let Some(s) = self
+                .talk
+                .iter()
+                .find(|c| Some(&c.id) == self.last_thread.as_ref())
+                .and_then(|c| self.section_of(c))
+            {
+                self.choose(s, cx);
+            }
             match words {
                 Some(r) => self.doc.reveal(&r, cx),
                 // Opened from its row: the table must not move away under the box.

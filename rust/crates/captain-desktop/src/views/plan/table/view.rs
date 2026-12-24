@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::data::PlanData;
 use super::super::edits::split;
+use super::super::sections::Section;
 use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
 use super::place::keep_place;
 use super::rows::{TaskRow, rows};
@@ -124,6 +125,8 @@ pub struct TaskTable {
     pub(super) open: HashSet<String>,
     /// Groups whose tasks are folded away.
     pub(super) shut: HashSet<String>,
+    /// The section of the plan it shows; `None` shows every task.
+    pub(super) only: Option<Section>,
     /// Tasks picked to be broken down further.
     pub(in crate::views::plan) down: Vec<String>,
     _subs: Vec<Subscription>,
@@ -161,7 +164,16 @@ impl TaskTable {
             cx.subscribe_in(&add, window, |t, s, ev: &InputEvent, window, cx| {
                 if sends(ev, s, window, cx) {
                     let text = s.read(cx).value().to_string();
-                    if let Some(a) = add_top(&t.data, &text) {
+                    // On the page of a part, a new task belongs to it.
+                    let part = match &t.only {
+                        Some(Section::Part(id)) => t.data.node(id),
+                        _ => None,
+                    };
+                    let new = match part {
+                        Some(part) => split(part, &text),
+                        None => add_top(&t.data, &text),
+                    };
+                    if let Some(a) = new {
                         let typed = Typed { target: None, text };
                         cx.emit(TableEvent::Typed(a.into(), typed));
                         s.update(cx, |s, cx| s.set_value("", window, cx));
@@ -192,6 +204,7 @@ impl TaskTable {
             menu_row: None,
             open: HashSet::new(),
             shut: HashSet::new(),
+            only: None,
             down: Vec::new(),
             _subs: subs,
             _kept: kept,
@@ -394,20 +407,23 @@ impl TaskTable {
 }
 
 impl Render for TaskTable {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
         let (top, ends) = (Rc::clone(&self.top), Rc::clone(&self.add_ends));
-        let rows: Vec<_> = self
+        let rows: Vec<(bool, TaskRow)> = self
             .rows
             .clone()
             .into_iter()
             .scan(0, |above, r| {
                 // Without a heading, a task after a group read as one more of that group.
                 let before = std::mem::replace(above, r.depth);
-                let own = r.depth == 0 && r.leaf && before > 0;
+                let own = r.depth == 0 && r.leaf && before > 0 && self.only.is_none();
                 Some((own, r))
             })
             .filter(|(_, r)| !self.hidden(r))
+            .collect();
+        let rows: Vec<_> = rows
+            .into_iter()
             .flat_map(|(own, r)| {
                 let head = own.then(|| {
                     div()
@@ -418,7 +434,8 @@ impl Render for TaskTable {
                         .child(t!("其他", "Other tasks"))
                         .into_any_element()
                 });
-                head.into_iter().chain([self.row(&r, cx)])
+                let band = self.band(&r, window, cx);
+                head.into_iter().chain([self.row(&r, cx)]).chain(band)
             })
             .collect();
         v_flex()
