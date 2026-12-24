@@ -19,7 +19,7 @@
     "test:blackbox": "vitest run -c vitest.blackbox.config.js",
     "release:sign": "node scripts/release/sign.ts",
     "protocol:api": "node scripts/protocol-api.ts",
-    "verify:rust": "cd rust && scripts/clean-git-env.sh sh -c 'cargo fmt --all --check && scripts/file-size.sh && scripts/agent-neutral.sh && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'"
+    "verify:rust": "cd rust && scripts/clean-git-env.sh sh -c 'cargo fmt --all --check && scripts/file-size.sh && scripts/agent-neutral.sh && scripts/product-name.sh && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",

@@ -17,12 +17,19 @@ enum Part {
     It,
     /// "this one", or an "it" with nothing named before.
     Unclear,
+    /// The sentence ends here, and a list of PRs with it.
+    Stop,
+    /// "41 ok" may be the end of an order or a word about 41.
+    Fine,
 }
 
 fn order_parts(own: &str, url: &str) -> Vec<Part> {
     static IT: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\bit\b|它"));
     static THIS: LazyLock<Option<Regex>> =
         LazyLock::new(|| regex(r"(?i)\b(?:this|that|them|both)\b|这个|那个"));
+    static STOP: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[.;!。；！\n]"));
+    static FINE: LazyLock<Option<Regex>> =
+        LazyLock::new(|| regex(r"(?i)\b(?:ok|okay|yes|yep)\b|好的"));
     let number = url.rsplit('/').next().unwrap_or_default();
     let mut found: Vec<(usize, usize, Part)> = Vec::new();
     let mut add = |re: &LazyLock<Option<Regex>>, part: &dyn Fn(&str) -> Part| {
@@ -50,6 +57,8 @@ fn order_parts(own: &str, url: &str) -> Vec<Part> {
     add(&BARE, &by_number);
     add(&IT, &|_| Part::It);
     add(&THIS, &|_| Part::Unclear);
+    add(&STOP, &|_| Part::Stop);
+    add(&FINE, &|_| Part::Fine);
     for a in ACTIONS {
         add(a.verb(), &|_| Part::Verb(a));
     }
@@ -84,27 +93,42 @@ pub(super) fn is_given_to(own: &str, action: Action, url: &str) -> bool {
         return true;
     }
     // Praise belongs to one of them, and may stand where a list goes on: "merge 42, 41 is ready".
-    if parts.contains(&Part::Unclear) || (prs.len() > 1 && matches(&PRAISE, own)) {
+    let after_first = parts
+        .iter()
+        .skip_while(|p| !matches!(p, Part::Pr(..)))
+        .any(|p| *p == Part::Fine);
+    let praised = prs.len() > 1 && (after_first || matches(&PRAISE, own));
+    if praised || parts.contains(&Part::Unclear) {
         return false;
     }
     // Which verbs each PR got.
     let mut given: Vec<(Vec<Action>, Vec<bool>)> = Vec::new();
+    let mut ended = false;
     for part in &parts {
         match part {
-            Part::Verb(a) => match given.last_mut() {
-                Some((verbs, prs)) if prs.is_empty() => verbs.push(*a),
-                _ => given.push((vec![*a], Vec::new())),
-            },
+            Part::Verb(a) => {
+                match given.last_mut() {
+                    Some((verbs, prs)) if prs.is_empty() => verbs.push(*a),
+                    _ => given.push((vec![*a], Vec::new())),
+                }
+                ended = false;
+            }
+            // "merge 42. 41": the second sentence orders nothing.
+            Part::Pr(..) if ended && prs.len() > 1 => return false,
             Part::Pr(_, this) => match given.last_mut() {
                 Some((_, prs)) => prs.push(*this),
                 // "41 looks good, approve and merge": one PR, named first, gets every verb.
                 None if prs.len() == 1 => {}
                 None => return false,
             },
-            Part::It | Part::Unclear => {}
+            Part::Stop => ended = true,
+            Part::It | Part::Unclear | Part::Fine => {}
         }
     }
-    let named_first = matches!(parts.first(), Some(Part::Pr(..)));
+    let first = parts
+        .iter()
+        .find(|p| matches!(p, Part::Verb(_) | Part::Pr(..)));
+    let named_first = matches!(first, Some(Part::Pr(..)));
     if !named_first && given.last().is_none_or(|(_, prs)| prs.is_empty()) {
         // "合了吧，41 关掉": the last verb has no PR, so 41 may be its own.
         return false;
@@ -138,6 +162,8 @@ mod tests {
             ("approve and merge 41", Action::Merge),
             ("41 looks good, approve and merge it", Action::Merge),
             ("approve 42 and 41, merge 41", Action::Merge),
+            ("ok, merge 42 and 41", Action::Merge),
+            ("merge 42. close 41.", Action::Close),
         ] {
             assert!(given(words, action), "{words}");
         }
@@ -154,6 +180,12 @@ mod tests {
             ("42 关掉，41 批准", Action::Close),
             ("close 42, 41 is fine", Action::Close),
             ("approve 42, 41 merge", Action::Approve),
+            ("close 42, 41 ok", Action::Close),
+            ("merge 42. 41 ok", Action::Merge),
+            ("merge 42，41 好的", Action::Merge),
+            ("merge 42. 41", Action::Merge),
+            ("close 42, 41approve", Action::Close),
+            ("close 42 merge41", Action::Close),
             ("合了吧，41 关掉", Action::Merge),
             ("merge it and close 41", Action::Merge),
             ("merge this, close 41", Action::Merge),

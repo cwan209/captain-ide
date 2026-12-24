@@ -86,6 +86,8 @@ pub struct PlanPage {
     pub(super) picks: Vec<super::swaps::Pick>,
     /// What someone else changed since the person read the plan (`unread.rs`).
     pub(super) unread: Unread,
+    /// Where those changes are (`marked.rs`).
+    pub(super) marks: super::marked::Marks,
     /// The writer's note in the bar shows whole.
     pub(super) note_open: bool,
     /// Where the writer is with the person's words (`round_bar.rs`).
@@ -96,6 +98,9 @@ pub struct PlanPage {
     pub(super) talk: Vec<Card>,
     /// The section of the plan that the person reads (`toc.rs`).
     pub(super) chosen: super::sections::Section,
+    /// The task that the page goes with once it is a part: the person just gave it a subtask, or it
+    /// was the part that showed.
+    pub(super) split: Option<String>,
     /// The contents have room for every task's name.
     pub(super) wide_contents: bool,
     /// Too narrow for the comments beside the text.
@@ -194,11 +199,13 @@ impl PlanPage {
             abreast: 1,
             picks: Vec::new(),
             unread: Unread::default(),
+            marks: super::marked::Marks::default(),
             note_open: false,
             watch: Watch::new(cx),
             reading: 0,
             talk: Vec::new(),
             chosen: super::sections::Section::default(),
+            split: None,
             wide_contents: true,
             narrow: false,
             list_over: false,
@@ -311,6 +318,7 @@ impl PlanPage {
         let mut talk = cards(&self.data);
         self.mark_new(&mut talk, cx);
         self.talk = talk;
+        self.stay_with_tasks(cx);
         self.lay_out(cx);
         self.sort_talk();
     }

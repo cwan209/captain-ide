@@ -22,6 +22,9 @@ const COPY_END: &str = "\"; 4. ";
 const FILE_GONE: &str = "Quoll's database file was moved or deleted while Quoll runs: ";
 const SAVED: &str = "everything so far is saved in \"";
 
+const PORT_TAKEN: &str = "Quoll could not open its local web port ";
+const PORT_WHY: &str = "). Until it can";
+
 const ORPHANS: &str = "Quoll found files no task or run accounts for";
 const NOT_DELETED: &str = "Nothing was deleted. ";
 const UNCOMMITTED: &str = " (uncommitted files: ";
@@ -50,6 +53,20 @@ fn orphans(rest: &str) -> Option<Said> {
         tf!(
             "Quoll 的文件夹里有 {n} 个文件夹不属于任何任务，多半是恢复过旧备份，或中途断电留下的。什么都没有删：\n{list}\n\n先看看里面有没有要留的，不要的文件夹可以直接删掉。提交过的内容都在分支里，没提交的文件只在文件夹里。",
             "{n} folders in Quoll's folder belong to no task, probably since an older backup was put back or the power failed. Nothing was deleted:\n{list}\n\nLook whether you want to keep anything, and delete the other folders. What was committed is on its branch; uncommitted files are only in the folder."
+        ),
+        Next::Read,
+    )
+}
+
+/// The port the connectors go through (`web/listen.rs`).
+fn port_taken(rest: &str) -> Option<Said> {
+    let (port, why) = rest.split_once(PORT_WHY)?.0.split_once(" (")?;
+    let find = format!("`lsof -nP -iTCP:{port} -sTCP:LISTEN`");
+    some(
+        t!("连接器的端口打不开", "Connector port not open"),
+        tf!(
+            "Quoll 打不开本机的端口 {port}：{why}。agent 照常启动，但用不了连接器。\n多半是别的程序占着它，在终端里运行这行就能看到是谁：\n{find}\n退出那个程序，Quoll 几秒内就会接上，这张卡片会自己关掉。在那之前启动的 agent 要重启才有连接器。",
+            "Quoll cannot open port {port} on this Mac: {why}. Agents still start, but without connectors.\nUsually another program holds it. This line in a terminal names it:\n{find}\nQuit that program: Quoll takes the port within seconds and this card closes by itself. Agents started before that need a restart to get their connectors."
         ),
         Next::Read,
     )
@@ -146,6 +163,9 @@ pub(super) fn machine(b: &str) -> Option<Said> {
             Next::Read,
         );
     }
+    if let Some(rest) = b.strip_prefix(PORT_TAKEN) {
+        return port_taken(rest);
+    }
     if b.starts_with(DISK_FAILED) {
         return some(
             t!("磁盘出过错", "Disk failed briefly"),
@@ -192,6 +212,13 @@ mod tests {
     fn the_cards_read_well() {
         let card = |body| ask("stuck", None, body);
         reads_well(vec![
+            (
+                card(
+                    "Quoll could not open its local web port 4798 (Address already in use (os error 48)). Until it can, agents start without connectors, and the browser version and outside MCP clients cannot connect. Usually another program holds the port: `lsof -nP -iTCP:4798 -sTCP:LISTEN` names it. Quit it and Quoll takes the port within seconds; this card closes by itself.",
+                ),
+                "`lsof -nP -iTCP:4798 -sTCP:LISTEN`",
+                Next::Read,
+            ),
             (
                 card(
                     "Quoll found files no task or run accounts for (2):\n- /h/runs/r_1\n- /h/worktrees/t_1 (uncommitted files: 3)\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{\"paths\":[…]}' --yes` for the ones to go. Uncommitted files are put on a branch first.",
@@ -268,6 +295,7 @@ mod tests {
             ("backup.rs", &[NO_BACKUP, NEWEST, FILE_GONE]),
             ("runs/service/limit.rs", &[LIMIT, "\\nThe agent says: "]),
             ("runs/service/unchecked.rs", &[UNCHECKED]),
+            ("../web/listen.rs", &[PORT_TAKEN.trim_end(), PORT_WHY]),
             ("tasks/orphans.rs", &[ORPHANS, NOT_DELETED, UNCOMMITTED]),
         ]);
     }

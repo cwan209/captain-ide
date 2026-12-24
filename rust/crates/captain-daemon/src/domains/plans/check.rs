@@ -22,10 +22,11 @@ mod deliver;
 mod restart;
 
 pub use super::check_text::checker_brief;
+use super::check_text::with_what_was_asked;
 use super::check_text::{checked_quote, count, open_findings, retry_note};
 use super::is_live_node;
 use super::reshape::{RESHAPE_LABEL, ReshapeInput, what};
-use super::reviews::{PlanReviews, SubmitParams};
+use super::reviews::{FiledUnsubmitted, PlanReviews, SubmitParams};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
@@ -135,7 +136,7 @@ struct State {
     starting: HashSet<String>,
     /// Leaders that were given findings, and whether they have worked since (`deliver.rs`).
     handling: HashMap<String, bool>,
-    sub: Option<Subscription>,
+    subs: Vec<Subscription>,
 }
 
 #[derive(Debug)]
@@ -308,9 +309,12 @@ impl PlanCheck {
         let place = self.worktrees.place(&task.task.id).await?;
         let plain = matches!(place, TaskPlace::Plain { .. });
         let used = model.unwrap_or_else(|| verifier_model(&self.rt.config));
-        let brief = match reshape {
-            Some(r) => r.brief(&task.task.id, live, deps, plain, earlier, prose),
-            None => checker_brief(&task.task.id, live, deps, parent, plain, earlier, prose),
+        let brief = if let Some(r) = reshape {
+            r.brief(&task.task.id, live, deps, plain, earlier, prose)
+        } else {
+            let said = self.reviews.sent_back_with(&task.task.id)?;
+            let brief = checker_brief(&task.task.id, live, deps, parent, plain, earlier, prose);
+            with_what_was_asked(brief, &said)
         };
         let mut req = StartRunRequest::new(
             &task.task.id,
@@ -641,7 +645,12 @@ impl Domain for PlanCheck {
             me.on_run_changed(run);
             me.on_leader_turn(run);
         });
-        self.lock().sub = Some(sub);
+        let me = Arc::clone(&self);
+        let filed = self.rt.bus.on(move |f: &FiledUnsubmitted| {
+            let (me, f) = (Arc::clone(&me), f.clone());
+            tokio::spawn(async move { me.after_submit(&f.root_id, &f.planner).await });
+        });
+        self.lock().subs = vec![sub, filed];
         let pending = self.saved.load();
         if !pending.is_empty() {
             tokio::spawn(Arc::clone(&self).check_again(pending));
@@ -650,7 +659,7 @@ impl Domain for PlanCheck {
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
-        self.lock().sub = None;
+        self.lock().subs.clear();
         Box::pin(async {})
     }
 }

@@ -14,7 +14,7 @@ use captain_desktop::app::frame::Frame;
 use captain_desktop::app::nav;
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::Store;
-use captain_desktop::store::model::{Data, Run};
+use captain_desktop::store::model::{Data, Node, Run};
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -139,6 +139,37 @@ fn a_running_task_does_not_redraw_the_chat(cx: &mut TestAppContext) {
     assert!(app.shows("captain-msg-99", cx));
     // The scrollbar shows for a moment after the chat opens. It looks at the real clock when to
     // go, which stands still here, so it asks again every two seconds.
+    app.in_a_second(cx);
+    let n = app.in_a_second(cx);
+    assert!(n <= 1, "{n} redraws in a second");
+}
+
+#[gpui_kit::test]
+fn what_agents_do_moves_in_the_sidebar_without_a_redraw(cx: &mut TestAppContext) {
+    let mut d = with_captain("done");
+    for (i, activity) in ["coding", "testing", "debugging", "reading"]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("t_do{i}");
+        d.nodes.push(Node {
+            id: id.clone(),
+            title: (*activity).into(),
+            display_state: "running".into(),
+            ..Node::default()
+        });
+        let run = Run {
+            id: format!("r_do{i}"),
+            task_id: Some(id),
+            role: "worker".into(),
+            state: "working".into(),
+            activity: Some((*activity).into()),
+            ..Run::default()
+        };
+        d.runs.insert(run.id.clone(), run);
+    }
+    let app = open(cx, d, 2);
+    assert!(app.shows("doing-t_do0", cx) && app.shows("doing-t_do3", cx));
     app.in_a_second(cx);
     let n = app.in_a_second(cx);
     assert!(n <= 1, "{n} redraws in a second");

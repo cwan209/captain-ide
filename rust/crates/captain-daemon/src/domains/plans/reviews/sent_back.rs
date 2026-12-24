@@ -6,7 +6,7 @@ use captain_adapters::Origin;
 use captain_core::{AskKind, CommentListParams, CommentThreadState, Core};
 use captain_protocol::CaptainError;
 
-use super::{PLAN_REVIEW_SEND_BACK, PlanReviews, draft_roots, planner};
+use super::{PLAN_REVIEW_SEND_BACK, PlanReviews, draft_roots, planner, reviews_of, was_sent_back};
 use crate::domains::plans::ended_planner;
 use crate::domains::text::utf16_prefix;
 use crate::run_control::short_id;
@@ -58,7 +58,15 @@ impl PlanReviews {
         Ok(out)
     }
 
-    /// An answered review whose tree is still a draft was sent back: Captain gets the note.
+    /// What the person wrote when they sent this tree's plan back, oldest first: a checker that did
+    /// not know it reported the flat plan they had asked for (real Claude, 12/24).
+    pub fn sent_back_with(&self, root_id: &str) -> Result<Vec<String>, CaptainError> {
+        let mut reviews = self.store.query(|c| reviews_of(c, root_id))?;
+        reviews.retain(was_sent_back);
+        reviews.sort_by(|a, b| a.answered_at.cmp(&b.answered_at));
+        Ok(reviews.into_iter().filter_map(|a| a.answer).collect())
+    }
+
     /// How many times the person has sent this tree's plan back since the daemon started.
     pub fn sent_backs(&self, root_id: &str) -> u32 {
         self.sent_back
@@ -69,6 +77,7 @@ impl PlanReviews {
             .unwrap_or_default()
     }
 
+    /// An answered review whose tree is still a draft was sent back: Captain gets the note.
     pub(super) async fn forward_sent_back(&self, ask_id: &str) -> Result<(), CaptainError> {
         let text = self.store.query(|c| {
             let Ok(got) = c.ask_get(ask_id) else {

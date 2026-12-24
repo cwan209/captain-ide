@@ -262,10 +262,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     };
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
-        Some((
-            Evidence::Checking,
-            t!("验收中…", "Checking the result…").to_owned(),
-        ))
+        Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
     } else if checking(d, n, true) {
         Some((
             Evidence::Checking,
@@ -285,7 +282,8 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         .as_ref()
         .filter(|e| e.0 != Evidence::Checking)
         .and_then(|_| judged_by(d, n));
-    let status = Rollup::new(d).status(d, n);
+    let below = Rollup::new(d);
+    let status = below.status(d, n);
     // The line about a check says so itself, and the grey line says 草稿.
     let said = status == Status::Draft
         || (evidence.as_ref()).is_some_and(|e| e.0 == Evidence::Checking)
@@ -294,7 +292,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         id: n.id.clone(),
         title: n.title.clone(),
         status,
-        standing: standing(d, n, status, None).filter(|_| !said),
+        standing: standing(d, n, status, below.doing(n, status), None).filter(|_| !said),
         meta: meta(d, n),
         repo: repo_line(n),
         waits: blockers(true),

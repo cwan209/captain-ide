@@ -243,6 +243,7 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
             grace: Some(GRACE),
             linger: None,
             pid_file: opts.pid_file.as_deref(),
+            said: None,
         })
     };
     let mut out = once(timeout).await;

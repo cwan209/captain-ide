@@ -58,6 +58,10 @@ pub fn create(store: &Store, v: serde_json::Value) -> Task {
 }
 
 pub fn set_intent(store: &Store, id: &str, intent: TaskIntent) -> Task {
+    set_intent_as(store, "user", id, intent)
+}
+
+pub fn set_intent_as(store: &Store, actor: &str, id: &str, intent: TaskIntent) -> Task {
     let t = store.query(|c| c.task_get(id)).unwrap().task.task;
     let p = UpdateParams {
         id: id.to_owned(),
@@ -68,7 +72,7 @@ pub fn set_intent(store: &Store, id: &str, intent: TaskIntent) -> Task {
         },
     };
     store
-        .command_as("user", |c, ctx| c.task_update(ctx, &p))
+        .command_as(actor, |c, ctx| c.task_update(ctx, &p))
         .unwrap()
         .task
 }

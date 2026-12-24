@@ -3,6 +3,7 @@
 mod activity;
 pub mod approval;
 mod check_call;
+mod check_places;
 pub mod closing_log;
 pub mod context_log;
 mod draft;
@@ -27,6 +28,7 @@ mod shell_own;
 mod shell_read;
 mod shell_words;
 pub mod tool_summary;
+mod tool_talk;
 pub mod translate;
 pub mod unchecked;
 
@@ -200,6 +202,10 @@ impl Adapter for ClaudeCode {
         activity::tool_step(raw)
     }
 
+    fn tool_talk(&self, raw: &RawSignal) -> Vec<crate::types::ToolTalk> {
+        tool_talk::tool_talk(raw)
+    }
+
     fn check_call(&self, raw: &RawSignal) -> Option<crate::types::CheckCall> {
         check_call::check_call(raw)
     }
@@ -362,7 +368,7 @@ impl Adapter for ClaudeCode {
         Some(question::plan(q))
     }
 
-    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, String> {
+    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, crate::types::NoAnswer> {
         question::answer(stdout)
     }
 

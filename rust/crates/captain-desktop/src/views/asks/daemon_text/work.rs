@@ -22,6 +22,8 @@ const ON_PR_END: &str = " The order is settled: ";
 const MERGE_END: &str = " Tasks cut from ";
 const TRIED: &str = " A worker already tried to resolve it ";
 const SILENT_VERIFIER: &str = " stopped without a verdict.";
+/// Why, when it had got nowhere (the daemon's verify/service/progress.rs).
+const LAST_COMMAND: &str = "; its last command was `";
 const OTHERS: &str = "The others said:\n";
 const CUT_SHORT: &str = " was cut short by a daemon restart";
 const CUT_SHORT_OLD: &str = " and could not be finished or started again (";
@@ -65,6 +67,18 @@ const KEPT: &str = " Nothing is lost: ";
 const OUTPUT: &str = "The command said:\n";
 const PR_CLOSED: &str = " was closed without merging; the task is blocked.";
 
+/// Why a verifier stopped, when it had got nowhere.
+fn got_nowhere(b: &str) -> String {
+    between(b, LAST_COMMAND, "`. Look at ")
+        .map(|last| {
+            tf!(
+                "它很久没有进展，最后一条命令是 `{last}`。",
+                " It had got nowhere for a long time; its last command was `{last}`."
+            )
+        })
+        .unwrap_or_default()
+}
+
 pub(super) fn work(b: &str) -> Option<Said> {
     if let Some(rest) = b.strip_prefix(START) {
         let why = rest.split_once("\": ")?.1;
@@ -95,8 +109,9 @@ pub(super) fn work(b: &str) -> Option<Said> {
         return some(
             t!("验收没有结论", "No verdict"),
             tf!(
-                "验收者没给结论就停了，任务还没验过。{others}",
-                "The verifier stopped without a verdict, so the task is not checked yet.{others}"
+                "验收者没给结论就停了，任务还没验过。{}{others}",
+                "The verifier stopped without a verdict, so the task is not checked yet.{}{others}",
+                got_nowhere(b)
             ),
             Next::Verify,
         );
