@@ -106,3 +106,27 @@ fn it_is_kept_in_the_persons_words(cx: &mut TestAppContext) {
         assert!(body.is_some_and(|b| b.contains("只有员工页。")));
     });
 }
+
+#[gpui_kit::test]
+fn the_sidebar_counts_what_waits(cx: &mut TestAppContext) {
+    let items = vec![
+        lesson("l_1", "价格带 A$", "proposed"),
+        lesson("l_2", "只用英文提交", "proposed"),
+        lesson("l_3", "旧的", "kept"),
+    ];
+    let (app, _) = open(cx, items);
+    let label = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            let l = w.find("sidebar-library");
+            l.label().unwrap_or_default().to_owned()
+        })
+    };
+    assert_eq!(label(&app, cx), "资料 2");
+    app.go(cx, Route::Home);
+    click(&app, "sidebar-library", cx);
+    assert_eq!(app.route(cx), Route::Lessons);
+    click(&app, "lesson-keep", cx);
+    assert_eq!(label(&app, cx), "资料 1");
+    click(&app, "lesson-drop", cx);
+    assert_eq!(label(&app, cx), "资料");
+}

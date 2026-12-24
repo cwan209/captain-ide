@@ -12,6 +12,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::model::{Lesson, parse_list};
+use super::waiting;
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
@@ -19,6 +20,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::view::{self as library, Line};
 use crate::views::library::{self as shelves, Shelf};
+use crate::views::settings::{Settings, config_path};
 use crate::views::{Call, failed};
 
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
@@ -98,6 +100,7 @@ impl LessonsView {
                 // Read after every line a task logs: mostly nothing is new.
                 Ok(items) if this.listed && items == this.items && this.error.is_none() => {}
                 Ok(items) => {
+                    waiting::seen(&items, cx);
                     this.items = items;
                     this.listed = true;
                     this.error = None;
@@ -256,10 +259,7 @@ impl LessonsView {
                 .into_any_element()
         });
         let Some(l) = self.shown() else {
-            let how = t!(
-                "每个做完的任务可以记下最多三条经验，由你决定留下哪些；留下的会给同一个仓库以后的任务看。默认不开，设置页写着怎么打开。",
-                "A finished task can leave up to three lessons. You decide which to keep; later tasks in the same repository get those. It is off by default; Settings says how to turn it on."
-            );
+            let how = how(is_on());
             let how = self.listed.then(|| library::note(how, cx));
             return error.or(how).unwrap_or_else(|| library::note("", cx));
         };
@@ -396,6 +396,26 @@ impl LessonsView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+fn is_on() -> bool {
+    let home = captain_client::Env::from_process().captain_home();
+    Settings::load(&config_path(&home)).lessons_on()
+}
+
+/// What an empty shelf says.
+fn how(on: bool) -> &'static str {
+    if on {
+        t!(
+            "已经打开。任务做完几分钟后，有值得记的才会出现在这里，每个任务最多三条，由你决定留下哪些；留下的会给同一个仓库以后的任务看。",
+            "It is on. A few minutes after a task is finished, what is worth noting shows here, at most three a task. You decide which to keep; later tasks in the same repository get those."
+        )
+    } else {
+        t!(
+            "每个做完的任务可以记下最多三条经验，由你决定留下哪些；留下的会给同一个仓库以后的任务看。现在没有打开，设置页写着怎么打开。",
+            "A finished task can leave up to three lessons. You decide which to keep; later tasks in the same repository get those. It is off now; Settings says how to turn it on."
+        )
     }
 }
 

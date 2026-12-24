@@ -173,6 +173,13 @@ impl Settings {
         self.get("browser.headed")
             .is_none_or(|r| r.default || r.value == t!("是", "Yes"))
     }
+
+    /// Whether finished tasks are read for lessons (`lessons.enabled`).
+    #[must_use]
+    pub fn lessons_on(&self) -> bool {
+        self.get("lessons.enabled")
+            .is_some_and(|r| !r.default && r.value == t!("是", "Yes"))
+    }
 }
 
 fn problem_text(p: &Problem) -> String {
