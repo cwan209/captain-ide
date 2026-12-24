@@ -43,6 +43,7 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     state: pr.state,
     isDraft: pr.draft,
     headRefName: pr.headRef,
+    baseRefName: pr.baseRef,
     headRefOid: pr.headSha,
     mergeable: pr.mergeable,
     reviewDecision: pr.reviewDecision,
