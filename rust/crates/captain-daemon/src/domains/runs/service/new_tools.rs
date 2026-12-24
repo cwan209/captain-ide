@@ -1,6 +1,6 @@
 //! Claude reads its MCP servers once, when it starts. An agent that asked the person to sign in to
 //! a connector heard "done" and still had none of its tools (exploratory test 12/23). So the
-//! person's message to an agent at rest starts its session again, in the same conversation, when
+//! message of the person, Captain or a leader to an agent at rest starts its session again, in the same conversation, when
 //! it lacks a connector, or a tool allowed since. Captain does the same for itself
 //! (`captain/service/connectors.rs`).
 
@@ -27,21 +27,27 @@ pub fn lacks(had: &Tools, now: &Tools) -> bool {
     })
 }
 
-fn note(text: &str) -> String {
+fn note(origin: Origin, text: &str) -> String {
+    let who = if origin == Origin::User {
+        "The person writes"
+    } else {
+        "Captain or your leader writes"
+    };
     format!(
-        "[captain] A connector was connected, or more of its tools allowed, since this session started. Captain started the session again, in the same conversation, so that you have them. Nothing else about your task changed.\n\nThe person writes:\n{text}"
+        "[captain] A connector was connected, or more of its tools allowed, since this session started. Captain started the session again, in the same conversation, so that you have them. Nothing else about your task changed.\n\n{who}:\n{text}"
     )
 }
 
 impl Runs {
-    /// A message to an agent that is up. The person's may start its session again first.
+    /// A message to an agent that is up. One that somebody wrote may start its session again first;
+    /// what the daemon says by itself never does.
     pub async fn send_with_tools(
         self: &Arc<Self>,
         run_id: &str,
         text: &str,
         origin: Origin,
     ) -> Result<SendOutcome, CaptainError> {
-        if origin != Origin::User || self.wants_new_tools(&self.get(run_id)?).is_none() {
+        if origin == Origin::System || self.wants_new_tools(&self.get(run_id)?).is_none() {
             return self.send_to_run(run_id, text, origin).await;
         }
         // One at a time, as every message that resumes a session: another may have done it by now.
@@ -61,7 +67,7 @@ impl Runs {
         let run = self.get(run_id)?;
         let Some(task) = self
             .wants_new_tools(&run)
-            .filter(|_| origin == Origin::User)
+            .filter(|_| origin != Origin::System)
         else {
             return self.send_to_run(&run.id, text, origin).await;
         };
@@ -71,7 +77,7 @@ impl Runs {
             ..StopOptions::default()
         };
         let ended = self.stop_run(&run.id, opts).await?;
-        self.go_on_as_new(&ended, &task, note(text)).await?;
+        self.go_on_as_new(&ended, &task, note(origin, text)).await?;
         Ok(SendOutcome::Queued)
     }
 

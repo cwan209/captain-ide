@@ -6,7 +6,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  asCaptain,
+  closeAllWorlds,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -122,11 +128,11 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
   });
 
   // It asked for the sign-in, was told "done", and had none of the tools (exploratory test 12/23).
-  test.each(['a message', 'the answer to its question'])(
+  test.each(['a message', 'the answer to its question', 'a message Captain passes on'])(
     'a worker at rest gets a connector signed in meanwhile with %s',
     async (how) => {
       const w = await world({
-        agents: { worker: 'asks-and-stops' },
+        agents: { worker: 'asks-and-stops', captain: 'captain-exec' },
         env: { CAPTAIN_WEB_PORT: '0' },
       });
       await w.capJson`connector add atl https://mcp.atlassian.com/v1/sse --roles worker`;
@@ -146,6 +152,8 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
       signedIn(w);
       if (how === 'a message') {
         await w.capJson`run send ${first.id} --text ${'signed in, go on'}`;
+      } else if (how === 'a message Captain passes on') {
+        await asCaptain(w, `capi run send ${first.id} --text 'signed in, go on'`);
       } else {
         const { items } = await w.capJson<{
           items: { id: string; runId: string | null }[];
