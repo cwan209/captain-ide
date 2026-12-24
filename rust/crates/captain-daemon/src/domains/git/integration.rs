@@ -26,6 +26,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 mod not_merged;
+mod parts;
 mod stacked;
 use stacked::Above;
 
@@ -174,6 +175,14 @@ impl Integration {
             self.worktrees.report_again(&p.task_id);
             return;
         }
+        let p = match self.in_part(&p).await {
+            Ok(Some(p)) => p,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!(task = p.task_id, error = %e, "could not look for the PR a part's conflict is about");
+                p
+            }
+        };
         // Its branch is its own PR (`pr_units.rs`): the usual fix, merging the parent's branch in,
         // would put every other subtask's work into that PR. How to order them is a decision.
         let unit = self
