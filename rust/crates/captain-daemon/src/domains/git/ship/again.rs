@@ -134,6 +134,9 @@ impl ShipTrees {
         }
         let mut ended = format!("{} is {was}", last.url);
         if missed {
+            if let Some(url) = self.carried_by(repo_p, branch, &last).await? {
+                return has(format!("No new PR: everything on {branch} is in {url}."));
+            }
             let _ = write!(ended, " into {}, not into {base}", last.base_ref_name);
             let onto = self.worktrees.branch_ref(repo_p, base).await;
             let same = ["diff", "--quiet", &onto, &full, "--"];

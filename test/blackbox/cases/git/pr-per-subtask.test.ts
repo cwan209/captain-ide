@@ -400,8 +400,8 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(got).toBe('changed by B\n');
   });
 
-  // On GitHub nothing stops it: the upper PR says "merged", and main never gets its work.
-  test('two stacked PRs merged before anyone looked: the upper one gets another PR', async () => {
+  /** Subtasks stacked on each other, their PRs squashed bottom up before the daemon looks. */
+  const mergedInARow = async (...titles: string[]) => {
     const w = await world({
       github: { viewer: 'luke' },
       agents: { worker: 'commit-task', verifier: 'verify-pass' },
@@ -416,9 +416,14 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
           task: Task;
         }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
       ).task;
-    const [a, b] = [await sub('A'), await sub('B')];
-    await w.capJson`task block ${a.id} ${b.id}`;
-    for (const t of [a, b]) {
+    const tasks: Task[] = [];
+    for (const title of titles) {
+      const t = await sub(title);
+      const below = tasks.at(-1);
+      if (below !== undefined) await w.capJson`task block ${below.id} ${t.id}`;
+      tasks.push(t);
+    }
+    for (const t of tasks) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, async () =>
         (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
@@ -447,14 +452,25 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
         mergeSha: git('rev-parse', 'HEAD'),
       };
     };
-    const merged = [squash(a, 'main'), squash(b, branchOf(a))];
+    const merged = tasks.map((t, i) => {
+      const below = tasks[i - 1];
+      return squash(t, below === undefined ? 'main' : branchOf(below));
+    });
     w.github?.set(
       merged.map((m, i) => ({ repo: 'acme/app', number: i + 1, state: 'MERGED' as const, ...m })),
     );
     await w.capJson`source poll gh-mine`;
     const creates = () =>
       (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
-    await until('another PR', () => Promise.resolve(creates().length === 3));
+    await until('another PR', () => Promise.resolve(creates().length > tasks.length));
+    return { w, tasks, git, creates };
+  };
+
+  // On GitHub nothing stops it: the upper PR says "merged", and main never gets its work.
+  test('two stacked PRs merged before anyone looked: the upper one gets another PR', async () => {
+    const { w, tasks, git, creates } = await mergedInARow('A', 'B');
+    const [, b] = tasks;
+    if (b === undefined) throw new Error('no second task');
     const again = creates()[2] ?? [];
     expect(flag(again, '--head')).toBe(branchOf(b));
     expect(flag(again, '--base')).toBe('main');
@@ -462,6 +478,24 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     git('fetch', '-q');
     expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(b)}`)).toBe(`${b.id}.txt`);
     expect((await notes(w, b.id)).some((n) => n.includes('is not on main'))).toBe(true);
+  });
+
+  // Real Claude 12/24: the second got one with the work of both, the third the same once more.
+  test('three stacked PRs merged before anyone looked: one new PR for the upper two', async () => {
+    const { w, tasks, git, creates } = await mergedInARow('A', 'B', 'C');
+    const [, b, c] = tasks;
+    if (b === undefined || c === undefined) throw new Error('no third task');
+    await until('C to say where its work is', async () =>
+      (await notes(w, c.id)).some((n) => n.includes('needs no PR of its own')),
+    );
+    expect(creates()).toHaveLength(4);
+    const again = creates()[3] ?? [];
+    expect(flag(again, '--head')).toBe(branchOf(b));
+    expect(flag(again, '--base')).toBe('main');
+    git('fetch', '-q');
+    expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(b)}`).split('\n')).toEqual(
+      [`${b.id}.txt`, `${c.id}.txt`].sort(),
+    );
   });
 
   // GitHub says "merged" for it too, and the work reaches nobody (random test, 12/24).
