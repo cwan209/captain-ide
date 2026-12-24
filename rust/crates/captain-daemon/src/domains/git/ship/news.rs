@@ -94,21 +94,36 @@ impl ShipTrees {
 
     /// A merge heard of while the network was away was forgotten: the PRs above it stayed as they
     /// were, and work that needed another PR got none (random test, 12/24).
+    /// CI that failed meanwhile was a card about the network. After half an hour it is one.
     async fn go_on_later(self: Arc<Self>, key: String, event: Value) {
         let Some(o) = Observed::of_event(&event) else {
             return self.news.forget(&key);
         };
         let since = event.get("ts").and_then(Value::as_str).unwrap_or_default();
-        for pause in PAUSES.into_iter().chain(repeat(BEHIND_THE_CARD)) {
+        for (n, pause) in (1..).zip(PAUSES.into_iter().chain(repeat(BEHIND_THE_CARD))) {
             tokio::select! {
                 () = self.rt.shutdown.cancelled() => return,
                 () = tokio::time::sleep(pause) => {}
             }
-            let out = self.go_on(&o, since).await;
+            let mut out = self.go_on(&o, since).await;
+            if let Err(e) = &out
+                && n >= PAUSES.len()
+                && is_trouble(&o.change.kind)
+                && !self.push_waits(&o)
+            {
+                out = self.not_mended(&o, e);
+            }
             if !is_away(&out) {
                 return self.dealt_with(&key, &event, &o, out);
             }
         }
+    }
+
+    /// That has a card of its own by then (`offline.rs`).
+    fn push_waits(&self, o: &Observed) -> bool {
+        let head = o.change.data.get("headRef").and_then(Value::as_str);
+        let task = self.task_of(head).ok().flatten();
+        task.is_some_and(|id| self.waits.is_waiting(&id))
     }
 
     fn dealt_with(

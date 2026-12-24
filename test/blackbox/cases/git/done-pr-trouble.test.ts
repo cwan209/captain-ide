@@ -261,6 +261,22 @@ describe.skipIf(!realDaemonAvailable())(
       },
     );
 
+    // The person got a card with what git said about the network (random test, 12/24).
+    test('failing CI heard of while origin does not answer goes to its agent a little later', async () => {
+      const { w, trouble } = await delivered();
+      const config = (...args: string[]) => execFileSync('git', ['-C', w.repo, 'config', ...args]);
+      const nowhere = 'url.http://127.0.0.1:1/.insteadOf';
+      config(nowhere, w.remote);
+      await trouble({ checks: 'FAILURE' });
+      await new Promise((r) => setTimeout(r, 4000));
+      expect(await openAsks(w)).toEqual([]);
+      config('--unset', nowhere);
+      await until('the agent to be told', async () =>
+        Promise.resolve(told(w).some((t) => t.includes('its CI fails'))),
+      );
+      expect(await openAsks(w)).toEqual([]);
+    });
+
     const review = (
       id: number,
       author: string,
