@@ -49,6 +49,8 @@ pub enum Draft {
     Changing {
         subtasks: usize,
     },
+    /// Its leader ended before it handed the plan in.
+    Stopped,
     NoPlan,
     /// A task added under a plan approved before: it is approved on its own, from its row.
     Added,
@@ -95,15 +97,14 @@ fn draft(data: &Data, root: &Node, asked: Option<Instant>) -> Draft {
                 .as_deref()
                 .is_some_and(|t| data.root_of(t) == root.id)
     });
-    let leader = root
-        .leader_run_id
-        .as_ref()
-        .and_then(|id| data.runs.get(id))
-        .filter(|r| r.ended_at.is_none());
+    let run = (root.leader_run_id.as_ref()).and_then(|id| data.runs.get(id));
+    let leader = run.filter(|r| r.ended_at.is_none());
     if data.plan_checking(&root.id) {
         Draft::Checking
     } else if subtasks > 0 && data.plan_in_work(&root.id) {
         Draft::Changing { subtasks }
+    } else if run.is_some() && leader.is_none() && !review {
+        Draft::Stopped
     } else if subtasks > 0 || review {
         Draft::Ready { subtasks, review }
     } else if leader.is_some() || asked.is_some() {
@@ -155,6 +156,11 @@ fn moving_line(state: &Draft) -> Option<String> {
             "负责人还在改计划，现在有 {subtasks} 个子任务；停下来后再请你批准。",
             "The leader is still changing the plan ({subtasks} subtasks so far); you approve it once it stops."
         ),
+        Draft::Stopped => t!(
+            "负责人停下来了，计划还没交上来。给它发消息，或到「计划」页点「让它继续」，它会接着写。",
+            "The leader stopped and has not handed in the plan. Send it a message, or press “Let it go on” on the Plan page."
+        )
+        .to_owned(),
         Draft::Added => t!(
             "这是后加的任务，还是草稿，不会自己开始。在「计划」页右键它：先「编辑说明、完成条件」，再「批准并开始」。",
             "This task was added later and is still a draft: it won't start by itself. On the Plan page right-click it: “Edit brief, done-when”, then “Approve and start”."
@@ -277,7 +283,7 @@ pub fn view(
                     ),
                 ),
                 Draft::Planning { secs, status } => (planning_line(secs, status.as_deref()), None),
-                Draft::Added => (
+                Draft::Added | Draft::Stopped => (
                     moving_line(&state).unwrap_or_default(),
                     Some(
                         parts::primary("task-plan-review", t!("去计划页", "Open the plan"))
@@ -437,6 +443,15 @@ mod tests {
                 subtasks: 1,
                 review: false
             })
+        );
+        // Stopped half-way: what is there was called a written plan (exploratory, 12/24).
+        let ended = Some("2026-12-24T14:00:00.000Z".to_owned());
+        if let Some(r) = d.runs.get_mut("r_l") {
+            r.ended_at = ended;
+        }
+        assert_eq!(
+            kind(&d, child.as_ref(), false, None),
+            Empty::Draft(Draft::Stopped)
         );
         // The plan was approved and this one added after: no plan waits, only this task.
         if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_1") {

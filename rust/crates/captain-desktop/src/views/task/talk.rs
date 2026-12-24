@@ -27,11 +27,13 @@ pub fn talk(n: &Node, r: &Run, ended: bool) -> Option<Talk> {
     let agent = matches!(r.role.as_str(), "worker" | "leader")
         && [&n.current_run_id, &n.leader_run_id].contains(&&Some(r.id.clone()));
     let open = n.archived_at.is_none() && n.phase == "approved";
+    // Stopped while it wrote the plan, it goes on with that.
+    let plans = n.archived_at.is_none() && n.phase == "draft" && r.role == "leader";
     if agent && open && finished(n) {
         Some(Talk::Ask)
     } else if !ended {
         Some(Talk::Live)
-    } else if agent && open && n.intent == "todo" {
+    } else if agent && (open || plans) && n.intent == "todo" {
         Some(Talk::Continue)
     } else {
         None
@@ -170,6 +172,23 @@ mod tests {
 
     /// Marked done while its agent worked: for the seconds until that is stopped the title said
     /// "a new session, the old conversation is lost" (found 12/23).
+    #[test]
+    fn a_leader_stopped_while_it_planned_goes_on_and_its_draft_has_no_worker_to() {
+        let of = |role: &str| {
+            let mut n = node("t_1", None);
+            n.phase = "draft".into();
+            n.leader_run_id = Some("r_1".into());
+            let run = Run {
+                id: "r_1".into(),
+                role: role.into(),
+                ..Run::default()
+            };
+            talk(&n, &run, true)
+        };
+        assert_eq!(of("leader"), Some(Talk::Continue));
+        assert_eq!(of("worker"), None);
+    }
+
     #[test]
     fn a_run_from_before_the_task_was_finished_answers_nobody() {
         let mut n = node("t_1", None);
