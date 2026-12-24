@@ -174,6 +174,10 @@ impl Runs {
             });
             if let AgentEvent::UserInput { text, mid_turn, .. } = event {
                 self.took_input(&id, text, *mid_turn);
+                if !*mid_turn {
+                    // The turn before may have been cut off, which ends without `TurnEnded`.
+                    self.no_activity(&id);
+                }
             }
             if let AgentEvent::TurnEnded {
                 background_work, ..
