@@ -21,14 +21,18 @@ const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you c
 /// stopped containers that other tests may have used to clean up after itself (Luke 12/24).
 const RUNNING: &str = "- Check with the narrowest commands that show it, and run each once: give a long one the longest time limit your Bash tool takes, send what it prints to a file (`mktemp`) and read that as often as you like. Other agents and the person work on this computer at the same time: never stop, remove or prune a container, process or server that you did not start yourself in this check, not even to clean up. Before you run a suite that uses containers, read what its script does: where it would do that to containers that are up now, do not run it.";
 
+/// The person follows a check on the task's page (Luke 12/24: "verifier session is not visible?").
+/// In the command's own field, not as text: a reply without a command ends the turn.
+const SAY_WHICH: &str = "- The person follows your check live. Start the `description` of each Bash call with the number of the criterion it is for, in square brackets: `[2] Run the unit tests`. Leave the number out when it is for no single criterion.";
+
 /// Verifiers wrote `timeout 590 …` by habit.
 const NO_TIMEOUT: &str = "- This is macOS: there is no `timeout` command, and `sed`, `date` and `stat` take BSD options.";
 
 fn running() -> String {
     if cfg!(target_os = "macos") {
-        format!("{RUNNING}\n{NO_TIMEOUT}")
+        format!("{RUNNING}\n{SAY_WHICH}\n{NO_TIMEOUT}")
     } else {
-        RUNNING.to_owned()
+        format!("{RUNNING}\n{SAY_WHICH}")
     }
 }
 
