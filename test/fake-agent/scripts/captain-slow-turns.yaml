@@ -1,0 +1,12 @@
+# Every message takes a turn during which no input prompt shows, as long as the daemon waits for one
+# (`prompt_wait`): one message finds no prompt, and the next, tried right after, does.
+steps:
+  - sleep: 300ms
+  - stop: 'Hello.'
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sleep: 1500ms
+              - stop: 'Done.'

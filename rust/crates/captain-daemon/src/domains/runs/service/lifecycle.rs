@@ -253,7 +253,13 @@ impl Runs {
         } else {
             None
         };
-        let aside = origin == Origin::User && self.set_draft_aside(&run.id, &adapter).await;
+        // Words sent just before that found no prompt while this one waited for its turn.
+        let behind = origin == Origin::User
+            && plan.kind != LaunchKind::Headless
+            && self.earlier_waits(&run.id, &m);
+        let actions = if behind { Vec::new() } else { actions };
+        let aside =
+            origin == Origin::User && !behind && self.set_draft_aside(&run.id, &adapter).await;
         for action in &actions {
             if self.sup.deliver(&run.id, action, &at_prompt).await == DeliverResult::Delivered {
                 tracing::info!(run_id = run.id, msg_id, "delivered");
@@ -267,16 +273,17 @@ impl Runs {
                 return SendOutcome::Delivered;
             }
         }
-        drop(last_typed);
         // It stays on disk for the next daemon.
         if self.rt.shutdown.is_cancelled() {
             return SendOutcome::Queued;
         }
         self.sent(&run.id, msg_id, false);
         if self.ending(&run.id) {
+            drop(last_typed);
             return self.undelivered_at_end(run, text, origin).await;
         }
         if origin == Origin::User && plan.kind != LaunchKind::Headless {
+            // Before the next one gets its turn to type (`last_typed`), which looks for it.
             self.hold(&run.id, m, aside);
             return SendOutcome::Queued;
         }
