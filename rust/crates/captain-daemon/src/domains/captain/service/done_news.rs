@@ -187,13 +187,18 @@ impl Captain {
         let found = self.store.query(|c| {
             let task = c.task_get(task_id)?.task.task;
             // Named by the worktree: a task that names no repository works in the only one.
-            let worked_in = c.worktree_for_task(&task.id)?.map(|w| w.repo);
-            Ok((task.id, task.parent_id, worked_in.or(task.repo)))
+            let (worked_in, at) = c
+                .worktree_for_task(&task.id)?
+                .map(|w| (w.repo, w.path))
+                .unzip();
+            Ok((task.id, task.parent_id, worked_in.or(task.repo), at))
         });
-        let Ok((id, None, Some(repo))) = found else {
+        let Ok((id, None, Some(repo), at)) = found else {
             return false;
         };
-        if !has_checks(&repo_dir(Path::new(&self.opts.workspace), &repo)) {
+        // The person's own checkout can be days behind origin; the task's began at the newest.
+        let theirs = repo_dir(Path::new(&self.opts.workspace), &repo);
+        if !has_checks(&theirs) && !at.is_some_and(|p| has_checks(Path::new(&p))) {
             return false;
         }
         let held = Held {
