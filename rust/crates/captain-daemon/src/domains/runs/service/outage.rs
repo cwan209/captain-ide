@@ -6,6 +6,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use captain_core::Run;
+
 use super::{Runs, lock};
 
 const GO_ON: &str = "Your last turn ended because Claude's servers could not be reached or were overloaded. Continue with your task from where you stopped.";
@@ -13,6 +15,8 @@ const FIRST_MS: i64 = 60_000;
 const LONGEST_MS: i64 = 60 * 60_000;
 /// About seven hours: what still fails then does not pass by itself.
 const MAX_TRIES: u32 = 12;
+/// Half an hour for a version in an eval: it has no card, so nobody knows why it takes so long.
+const TRIAL_TRIES: u32 = 5;
 
 /// Failures in a row, by run.
 #[derive(Debug, Default)]
@@ -20,10 +24,10 @@ pub(super) struct Outages(HashMap<String, u32>);
 
 impl Outages {
     /// One more failure of `run`: the pause before the next try, `None` when it was the last.
-    fn failed(&mut self, run: &str, first: i64) -> Option<(u32, i64)> {
+    fn failed(&mut self, run: &str, first: i64, most: u32) -> Option<(u32, i64)> {
         let n = self.0.entry(run.to_owned()).or_default();
         *n += 1;
-        if *n > MAX_TRIES {
+        if *n > most {
             self.0.remove(run);
             return None;
         }
@@ -34,16 +38,21 @@ impl Outages {
 
 impl Runs {
     /// `run` failed with an error that passes. Which failure in a row it is, when Captain tries again.
-    pub(super) fn try_again_later(&self, run_id: &str) -> Option<u32> {
+    pub(super) fn try_again_later(&self, run: &Run) -> Option<u32> {
         let me = self.me()?;
+        let most = if run.trial_id.is_some() {
+            TRIAL_TRIES
+        } else {
+            MAX_TRIES
+        };
         let first = self
             .rt
             .config
             .test_ms("CAPTAIN_TEST_OUTAGE_MS")
             .and_then(|ms| i64::try_from(ms).ok())
             .unwrap_or(FIRST_MS);
-        let (n, pause) = lock(&self.outages).failed(run_id, first)?;
-        let (id, due) = (run_id.to_owned(), self.rt.clock.now_ms() + pause);
+        let (n, pause) = lock(&self.outages).failed(&run.id, first, most)?;
+        let (id, due) = (run.id.clone(), self.rt.clock.now_ms() + pause);
         tokio::spawn(async move {
             // The clock, not one long sleep: that stands still while the computer sleeps.
             while me.rt.clock.now_ms() < due {
@@ -61,7 +70,7 @@ impl Runs {
     }
 
     /// Whether the run's last turn failed with an error that passes and it got nothing done since.
-    pub(super) fn in_outage(&self, run_id: &str) -> bool {
+    pub fn in_outage(&self, run_id: &str) -> bool {
         lock(&self.outages).0.contains_key(run_id)
     }
 
@@ -80,7 +89,10 @@ mod tests {
     #[test]
     fn the_pauses_grow_to_an_hour_and_end() {
         let mut o = Outages::default();
-        let mut next = || o.failed("r", FIRST_MS).map(|(_, ms)| ms / 60_000);
+        let mut next = || {
+            o.failed("r", FIRST_MS, MAX_TRIES)
+                .map(|(_, ms)| ms / 60_000)
+        };
         let pauses: Vec<_> = std::iter::from_fn(&mut next).collect();
         assert_eq!(pauses, [1, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60, 60]);
         assert_eq!(next(), Some(1), "a later outage starts anew");

@@ -3,7 +3,7 @@
 // news polled just before a restart never reached the worker.
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -132,7 +132,7 @@ describe.skipIf(!realDaemonAvailable())('PR events are not lost', { timeout: 90_
       const { task } = await w.capJson<{ task: Task }>`task new ${'Feature'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
       await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
-      gh.set([{ repo: 'acme/app', number: 7, headRef: `captain/${task.id}`, checks: 'FAILURE' }]);
+      gh.set([{ repo: 'acme/app', number: 7, headRef: branchOf(task), checks: 'FAILURE' }]);
       expect(await poll(w)).toContain('acme/app#7 pr.ci_failed');
       if (how === 'SIGKILL') await w.daemon.kill9();
       else await w.daemon.stop();
