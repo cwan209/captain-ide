@@ -11,6 +11,7 @@ pub mod error;
 pub mod frame;
 pub mod id;
 pub mod network_env;
+pub mod product;
 pub mod reads;
 pub mod terminal;
 pub mod version;
@@ -19,6 +20,7 @@ pub use api::{Api, MethodSpec, Perm, Role};
 pub use ask_reason::AskReason;
 pub use error::{CaptainError, ErrorBody, ErrorCode};
 pub use id::{Id, IdKind};
+pub use product::renamed;
 pub use version::{PROTOCOL_VERSION, is_compatible_protocol};
 
 /// Added by `capi hook` to a hook's payload: the Claude process that ran the hook. Not Claude's own

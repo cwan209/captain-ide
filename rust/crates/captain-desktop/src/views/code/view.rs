@@ -12,30 +12,29 @@ use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffMode, DiffSide, DiffSt
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, div, px, relative,
-};
+use gpui_kit::{App, Entity, SharedString, Subscription, TestSupportExt as _, div, relative};
 use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
 use super::live::Watch;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
-use super::note::diff_note;
 use super::notes::Notes;
 use super::patches::has_lines;
-use super::review::{counts, gone};
 use super::state::{CodeState, STALE};
 use super::tree::language;
 use crate::app::nav;
-use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::t;
 use crate::ui::tone::Tone;
 use crate::views::Call;
 use crate::views::reader::file::is_markdown;
-use crate::{t, tf};
 use captain_client::CallOptions;
 
+#[path = "view_list.rs"]
+mod list;
+#[path = "view_mode.rs"]
+mod mode;
 #[path = "view_page.rs"]
 mod page;
 #[path = "view_patch.rs"]
@@ -97,6 +96,7 @@ pub struct CodeView {
     later: bool,
     /// Lists asked for and not answered yet.
     asking: usize,
+    repo: mode::Repo,
     notes: Entity<Notes>,
     /// Where the comments go in the shown diff, and what that was worked out from.
     marks: (u64, Option<Arc<str>>, Vec<DiffAnnotation>),
@@ -152,6 +152,7 @@ impl CodeView {
             prefetching: false,
             later: false,
             asking: 0,
+            repo: mode::Repo::default(),
             notes,
             marks: (0, None, Vec::new()),
             _subs: subs,
@@ -181,6 +182,7 @@ impl CodeView {
             self.shown = Shown::Nothing;
             self.selected = None;
             self.page = None;
+            self.repo = mode::Repo::default();
             self.notes.update(cx, |n, cx| n.set_task(task_id, cx));
             self.refresh(false, cx);
         }
@@ -247,6 +249,9 @@ impl CodeView {
             if follow && here {
                 this.follow(cx);
             }
+            if here {
+                this.tell_repo(follow, cx);
+            }
             this.open_first(cx);
             this.prefetch(cx);
         });
@@ -304,6 +309,9 @@ impl CodeView {
     /// `None` when no file is open. The task page's editor button asks.
     #[must_use]
     pub fn editor_target(&self, cx: &App) -> Option<(String, Option<u32>)> {
+        if let Some(repo) = self.repo_on_screen() {
+            return repo.read(cx).editor_target(cx);
+        }
         match &self.shown {
             Shown::Patch {
                 path,
@@ -381,152 +389,6 @@ impl CodeView {
                 .unwrap_or_default();
         }
         self.state.rows(&self.task_id)
-    }
-
-    /// The line above the file list: the load error, the no-repo note, or the diff's own note.
-    fn list_note(&self, plain: bool) -> Option<String> {
-        match self.state.error(&self.task_id) {
-            Some(e) => Some(e.to_owned()),
-            None if plain => Some(no_repo_note()),
-            None => self.state.diff(&self.task_id).and_then(diff_note),
-        }
-    }
-
-    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let plain = self.state.is_plain(&self.task_id);
-        let open = self.selected.clone();
-        let notes = self.notes.read(cx);
-        let (threads, drafts) = (notes.threads(), notes.drafts(cx));
-        let counts = counts(threads, drafts);
-        let all = self.rows();
-        let listed: Vec<&str> = all
-            .iter()
-            .filter_map(|r| match r {
-                Row::File { path, .. } => Some(path.as_str()),
-                Row::Pending { .. } => None,
-            })
-            .collect();
-        let lost = if plain || self.state.diff(&self.task_id).is_none() {
-            Vec::new()
-        } else {
-            gone(threads, drafts, &listed)
-        };
-        let lost: Vec<AnyElement> = lost
-            .into_iter()
-            .enumerate()
-            .map(|(i, path)| {
-                let n = counts.get(&path).copied().unwrap_or(0);
-                self.gone_row(i, path, n, cx).into_any_element()
-            })
-            .collect();
-        let rows = all.into_iter().enumerate().map(|(i, row)| {
-            let (label, mut meta, path, pending) = row_text(row, plain);
-            if let Some(n) = path.as_ref().and_then(|p| counts.get(p)) {
-                meta = tf!("{meta} · {n} 条评论", "{meta} · comments: {n}");
-            }
-            let selected = path.is_some() && path == open;
-            let label: SharedString = label.into();
-            div()
-                .id(("code-row", i))
-                .test_support()
-                .aria_label(label.clone())
-                .px_3()
-                .py_1()
-                // One line a file over the diff, two in the narrow column at the left.
-                .when(self.stacked, |d| {
-                    d.flex().items_center().justify_between().gap_2()
-                })
-                .cursor_pointer()
-                .when(selected, |d| d.bg(Tone::Selected.hsla(cx)))
-                .hover(|d| d.bg(Tone::Selected.hsla(cx)))
-                .child(
-                    div()
-                        .min_w_0()
-                        .font_family(crate::ui::mono(cx))
-                        .text_color(Tone::Text.hsla(cx))
-                        .child(label),
-                )
-                .when(!meta.is_empty(), |d| {
-                    let meta = div().text_xs().text_color(Tone::Muted.hsla(cx)).child(meta);
-                    d.child(meta.when(self.stacked, Styled::flex_none))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(p) = path.clone() {
-                        // The daemon answers one connection in order: the file first, then the
-                        // list asked again (#684), or the diff waits for a whole re-list.
-                        this.open_file(p, cx);
-                        this.relist(false, cx);
-                    } else if let Some(t) = pending.clone() {
-                        nav::go(
-                            Route::Task {
-                                id: t,
-                                tab: TaskTab::Code,
-                            },
-                            cx,
-                        );
-                    }
-                }))
-        });
-        let note = self.list_note(plain);
-        v_flex()
-            .id("code-files")
-            // Fixed: as a flex child it shrank to fit whatever diff was open.
-            .flex_none()
-            .map(|d| {
-                if self.stacked {
-                    d.w_full().max_h(relative(0.3)).border_b_1()
-                } else {
-                    // A share of a narrow window: 320 px left the diff a few letters a line there.
-                    d.w(relative(0.36)).max_w(px(320.)).h_full().border_r_1()
-                }
-            })
-            .overflow_y_scroll()
-            .border_color(Tone::Border.hsla(cx))
-            .children(note.map(|n| {
-                div()
-                    .p_2()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(n)
-            }))
-            .children(rows)
-            .children(lost)
-    }
-
-    /// A file whose comments outlived it in the diff.
-    fn gone_row(
-        &self,
-        i: usize,
-        path: String,
-        n: usize,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let selected = self.selected.as_deref() == Some(path.as_str());
-        let label: SharedString = path.clone().into();
-        div()
-            .id(("code-gone", i))
-            .test_support()
-            .aria_label(label.clone())
-            .px_3()
-            .py_1()
-            .cursor_pointer()
-            .when(selected, |d| d.bg(Tone::Selected.hsla(cx)))
-            .hover(|d| d.bg(Tone::Selected.hsla(cx)))
-            .child(
-                div()
-                    .font_family(crate::ui::mono(cx))
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(label),
-            )
-            .child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(tf!(
-                "已经不在 diff 里 · {n} 条评论",
-                "No longer in the diff · comments: {n}"
-            )))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.select(&path, cx);
-                this.shown = Shown::Gone(path.clone());
-                cx.notify();
-            }))
     }
 
     /// The comments on the shown diff, placed again only when they or the diff changed.
@@ -707,69 +569,27 @@ impl Render for CodeView {
         self.ensure_editor(window, cx);
         self.place_notes(cx);
         self.notes.read(cx).header_cards.borrow_mut().clear(); // the cards say so again as they are laid out
-        div()
+        let body = if let Some(repo) = self.repo_on_screen() {
+            repo.clone().into_any_element()
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .map(|d| {
+                    if self.stacked {
+                        d.flex_col()
+                    } else {
+                        d.items_start()
+                    }
+                })
+                .child(self.list(cx))
+                .child(self.detail(cx))
+                .into_any_element()
+        };
+        v_flex()
             .id("code")
             .size_full()
-            .flex()
-            .map(|d| {
-                if self.stacked {
-                    d.flex_col()
-                } else {
-                    d.items_start()
-                }
-            })
-            .child(self.list(cx))
-            .child(self.detail(cx))
-    }
-}
-
-fn no_repo_note() -> String {
-    t!(
-        "这个任务不用仓库，没有 diff：下面是它目录里的文件",
-        "This task has no repo and no diff: below are the files in its folder"
-    )
-    .to_owned()
-}
-
-/// A file row's label and grey line, the file it opens, or the subtask it goes to.
-fn row_text(row: Row, plain: bool) -> (String, String, Option<String>, Option<String>) {
-    match row {
-        Row::File {
-            path,
-            label,
-            status,
-            counts,
-            overlap,
-            ..
-        } => {
-            let mark = if plain {
-                String::new()
-            } else {
-                format!("{} ", status.letter())
-            };
-            let meta = if overlap {
-                tf!(
-                    "{counts} · 不止一个子任务改了",
-                    "{counts} · changed by several subtasks"
-                )
-            } else {
-                counts
-            };
-            (format!("{mark}{label}"), meta, Some(path), None)
-        }
-        Row::Pending {
-            task_id,
-            title,
-            files,
-        } => (
-            format!("⏳ {title}"),
-            tf!(
-                "还没合并 · {}",
-                "Not merged yet · {}",
-                crate::ui::language::files(files as u64)
-            ),
-            None,
-            Some(task_id),
-        ),
+            .children(self.mode_bar(cx))
+            .child(div().flex_1().min_h_0().w_full().child(body))
     }
 }

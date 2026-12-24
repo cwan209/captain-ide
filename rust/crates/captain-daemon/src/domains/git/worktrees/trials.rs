@@ -89,7 +89,9 @@ impl Worktrees {
         if here == from_branch {
             return Ok(true);
         }
-        if here != self.branch_of(task_id) || self.branch_exists(repo, from_branch).await {
+        if here != self.branch_for(task_id, repo).await?
+            || self.branch_exists(repo, from_branch).await
+        {
             return Ok(false);
         }
         // Renamed already, or the variant's branch is just gone and this is the task's own work: a
@@ -219,7 +221,7 @@ impl Worktrees {
 
     /// Trial pick (§21.6): the picked variant's work becomes the task's own. Its worktree moves to
     /// the task's path (or is re-made there from its branch when it was already removed) and its
-    /// branch is renamed to `captain/<task>`, so integration, the code view and shipping see an
+    /// branch is renamed to the task's, so integration, the code view and shipping see an
     /// ordinary task. A task worktree or branch that holds work of its own is never replaced.
     /// Repeating a pick that already went through changes nothing.
     pub async fn adopt_variant(
@@ -242,7 +244,7 @@ impl Worktrees {
         };
         let repo_p = Path::new(&repo);
         let path = self.path_for(task_id);
-        let branch = self.branch_of(task_id);
+        let branch = self.branch_for(task_id, repo_p).await?;
         let from_exists = self.branch_exists(repo_p, from_branch).await;
         // Git went further before than what is recorded (a daemon killed in the middle of a pick,
         // exploratory P29): go on from there. The place was empty of work when that pick began.

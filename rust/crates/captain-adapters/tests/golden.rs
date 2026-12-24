@@ -148,7 +148,11 @@ fn sends_match() {
         let want = &g["sends"][name];
         // Rust only types the person's words; TS fell back to the inbox, which speaks as another
         // session.
-        let typed = json!([want["user"][0]]);
+        let mut typed = json!([want["user"][0]]);
+        // Only Rust takes the whole terminal sequence out, not just its ESC.
+        if let Some(Value::String(b)) = typed.pointer_mut("/0/bytes") {
+            *b = b.replacen(" [201~ done", "  done", 1);
+        }
         let user = cc.send(
             &ctx,
             "hello\nworld \u{1b}[201~ done",

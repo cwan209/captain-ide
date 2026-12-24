@@ -144,9 +144,8 @@ impl Runs {
     }
 
     pub(super) fn on_limit(&self, run: &Run, said: &str) {
-        // A trial's variant is over.
-        let goes_on = run.role == RunRole::Captain
-            || (run.task_id.is_some() && run.trial_id.is_none() && !self.is_follow_up(&run.id));
+        let goes_on =
+            run.role == RunRole::Captain || (run.task_id.is_some() && !self.is_follow_up(&run.id));
         let news = lock(&self.limit).hit(
             goes_on.then_some(run.id.as_str()),
             self.first_pause(),
@@ -196,8 +195,9 @@ impl Runs {
     }
 
     /// A run got something done: over, if it was one the limit had stopped. Captain's own turn
-    /// only says that it is worth a try now, unless it had stopped there itself: there are limits of a single model, and each word to a
-    /// Captain on another one woke every agent into the same limit, with a new card (12/23).
+    /// only says that it is worth a try now, unless it had stopped there itself: there are limits of
+    /// a single model, and each word to a Captain on another one woke every agent into the same
+    /// limit, with a new card (12/23).
     pub(super) fn limit_is_over_for(&self, run: &Run, turn_ended: bool) {
         let mut st = lock(&self.limit);
         let Some(l) = st.limit.as_mut() else { return };
@@ -320,6 +320,13 @@ impl Runs {
                 }
             }
         }
+    }
+
+    pub fn waits_for_limit(&self, run_id: &str) -> bool {
+        let st = lock(&self.limit);
+        st.limit
+            .as_ref()
+            .is_some_and(|l| l.waiting.iter().any(|w| w == run_id))
     }
 
     fn forget_waiting(&self, id: &str) {

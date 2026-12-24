@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { doneTrial, git } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
@@ -53,7 +53,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
       trial: { state: string; pickedVariant: number; pickReason: string };
       branch: string;
     }>`trial pick ${id} --variant ${'2'} --reason ${'cheapest that passed'}`;
-    expect(picked.branch).toBe(`captain/${task.id}`);
+    expect(picked.branch).toBe(branchOf(task));
     expect(picked.trial).toMatchObject({
       state: 'picked',
       pickedVariant: 2,
@@ -62,8 +62,8 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     expect(existsSync(v1)).toBe(false);
     expect(existsSync(v2)).toBe(false);
     expect(readFileSync(join(own, 'work.txt'), 'utf8')).toContain(task.id);
-    expect(git(own, 'branch', '--show-current')).toBe(`captain/${task.id}`);
-    expect(branches(w)).toEqual([`captain/${task.id}`, `captain/${task.id}-try-1`]);
+    expect(git(own, 'branch', '--show-current')).toBe(branchOf(task));
+    expect(branches(w)).toEqual([branchOf(task), `captain/${task.id}-try-1`]);
     // The reason is in the task's log.
     const log = await w.capJson<{ items: { text?: string }[] }>`task history ${task.id}`;
     expect(JSON.stringify(log)).toContain('cheapest that passed');
@@ -76,7 +76,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
       branch: string | null;
       items: { sha: string; runId: string | null }[];
     }>`task commits ${task.id}`;
-    expect(commits.branch).toBe(`captain/${task.id}`);
+    expect(commits.branch).toBe(branchOf(task));
     expect(commits.items.length).toBeGreaterThan(0);
     expect(commits.items.every((c) => c.runId === after.pickedRunId)).toBe(true);
 
@@ -92,7 +92,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     expect(now.items.length).toBeGreaterThan(0);
     expect(now.items.every((c) => c.runId === again.pickedRunId)).toBe(true);
     expect(now.items.map((c) => c.sha)).toContain(git(own, 'rev-parse', 'HEAD'));
-    expect(branches(w)).toEqual([`captain/${task.id}`, `captain/${task.id}-try-2`]);
+    expect(branches(w)).toEqual([branchOf(task), `captain/${task.id}-try-2`]);
     expect(git(own, 'log', '-1', '--format=%s')).toContain('trial work');
 
     // Unpicked branches live 7 days.
@@ -103,7 +103,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     while (branches(w).includes(`captain/${task.id}-try-2`) && Date.now() < end) {
       await new Promise((r) => setTimeout(r, 250));
     }
-    expect(branches(w)).toEqual([`captain/${task.id}`]);
+    expect(branches(w)).toEqual([branchOf(task)]);
 
     const stats = await w.capJson<{
       groups: {
@@ -139,7 +139,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     const end = Date.now() + 30_000;
     const pushed = () => {
       try {
-        git(w.repo, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/captain/${task.id}`);
+        git(w.repo, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branchOf(task)}`);
         return true;
       } catch {
         return false;
@@ -185,7 +185,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     const { task, id } = await doneTrial(w);
     await w.capJson`trial pick ${id} --variant ${'2'} --reason ${'cheapest'}`;
     // Nothing recorded the merge: the branch's tip on main is enough.
-    git(w.repo, 'merge', '--ff-only', '--quiet', `captain/${task.id}`);
+    git(w.repo, 'merge', '--ff-only', '--quiet', branchOf(task));
     const r = await w.cap`trial pick ${id} --variant ${'1'} --reason ${'too late'} --json`;
     expect(r.code).not.toBe(0);
     expect(r.stdout + r.stderr).toContain('merged into main');

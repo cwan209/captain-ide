@@ -1,6 +1,5 @@
 //! Draws a sequence diagram with the flowchart's colours, text and arrows.
 
-use gpui_kit::base::text::MarkdownNode;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, PathBuilder, SharedString, Window, canvas, div, point, px};
@@ -10,14 +9,9 @@ use super::layout::Rect;
 use super::parse::{Edge, Stroke};
 use super::sequence::Sequence;
 use super::sequence_layout::{Placed, layout};
-use super::view::{Colours, FONT, LABEL_FONT, LINE, measure, paint_edge, place, show};
+use super::view::{Colours, FONT, LABEL_FONT, LINE, measure, paint_edge, place};
 
-pub const NAME: &str = "mermaid-sequence";
-
-pub fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
-    let Some(seq) = node.data::<Sequence>() else {
-        return div().into_any_element();
-    };
+pub fn picture(seq: &Sequence, window: &Window, cx: &App) -> Picture {
     let placed = layout(seq, &|l| measure(l, FONT, window));
     let c = Colours::of(cx);
     let frames = placed.frames.iter().map(|r| {
@@ -63,12 +57,11 @@ pub fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElemen
         .chain(notes)
         .chain(said)
         .collect();
-    let picture = Picture {
+    Picture {
         width: placed.width,
         height: placed.height,
         parts,
-    };
-    show(node, vec![picture], window, cx)
+    }
 }
 
 fn words(lines: &[String], r: Rect, size: f32) -> gpui_kit::Div {

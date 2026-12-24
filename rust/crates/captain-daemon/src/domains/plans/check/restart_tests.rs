@@ -76,6 +76,7 @@ async fn a_finished_check_is_not_done_again() {
     )
     .await
     .unwrap();
+    settle().await;
     assert!(!h.dir.path().join(FILE).exists());
 }
 
@@ -98,6 +99,7 @@ async fn a_check_cut_off_again_and_again_is_given_up_with_a_word() {
     for _ in 0..MAX_RUNS {
         restarted(&h).await;
     }
+    settle().await;
     assert_eq!(starts(&h).len(), MAX_RUNS);
     assert!(
         notes(&h, &root)
