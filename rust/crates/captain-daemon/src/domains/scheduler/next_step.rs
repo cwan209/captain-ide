@@ -635,6 +635,15 @@ impl<'a> Look<'a> {
         for v in &self.c.verdict_list(&n.task.id)? {
             see(Some(&v.created_at));
         }
+        // An agent needs a moment to go on with an answer. The watchdog's own cards count for
+        // themselves (`Watchdog::answered`).
+        for a in &self.c.ask_all(&AskListParams {
+            state: Some(AskState::Answered),
+            task_id: Some(n.task.id.clone()),
+            ..AskListParams::default()
+        })? {
+            see(a.answered_at.as_ref().filter(|_| !is_ours(a)));
+        }
         let trials = self.c.trials_of_task(&n.task.id)?;
         for t in &trials {
             see(t.trial.ended_at.as_ref());

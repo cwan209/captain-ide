@@ -61,3 +61,46 @@ pub(crate) fn touches_asks(batch: &Committed) -> bool {
             .is_some_and(|t| t.starts_with("ask."))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use captain_core::{AskKind, CreateAskParams, RunRole};
+    use captain_protocol::AskReason;
+    use serde_json::json;
+
+    use super::*;
+    use crate::testkit::{Harness, create, live_run};
+
+    /// Full black-box run, 12/24: the card came at the moment the person answered the agent.
+    #[tokio::test]
+    async fn a_card_that_says_the_agent_stands_still_is_no_question_of_its_own() {
+        let h = Harness::new(true).await;
+        let trials = Trials::new(
+            Arc::clone(&h.rt),
+            Arc::clone(&h.store),
+            Arc::clone(&h.domains.worktrees),
+        );
+        let task = create(&h.store, json!({"title": "t"})).id;
+        let run = live_run(&h.store, Some(&task), RunRole::Worker);
+        let ask = |actor: &str, kind: AskKind, reason: Option<AskReason>| {
+            let p = CreateAskParams {
+                body: "b".into(),
+                task_id: Some(task.clone()),
+                run_id: Some(run.id.clone()),
+                kind: Some(kind),
+                reason,
+                route_to: Some("user".into()),
+                ..CreateAskParams::default()
+            };
+            h.store
+                .command_as(actor, |c, ctx| c.ask_create(ctx, &p))
+                .unwrap();
+        };
+        ask("system", AskKind::Stuck, Some(AskReason::Stalled));
+        assert_eq!(trials.open_asks_of(&run), 0);
+        ask(&format!("run:{}", run.id), AskKind::Question, None);
+        assert_eq!(trials.open_asks_of(&run), 1);
+    }
+}

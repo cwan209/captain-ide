@@ -144,6 +144,27 @@ async fn a_card_the_person_answered_leaves_time_to_act_on_it() {
     }
 }
 
+/// The card came in the second between the answer and the agent's next turn.
+#[tokio::test]
+async fn an_answer_to_the_agent_leaves_it_time_to_go_on() {
+    let h = Harness::new(true).await;
+    let task = ended(&h, "Fix it").await;
+    passes(&h, PASSES - 1);
+    let p = json!({"body": "Which port?", "taskId": task, "kind": "question", "routeTo": "user"});
+    let p = serde_json::from_value(p).unwrap();
+    let ask = h
+        .store
+        .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+        .unwrap()
+        .ask;
+    h.ok("ask.answer", json!({"id": ask.id, "text": "8080"}))
+        .await;
+    passes(&h, PASSES - 1);
+    assert_eq!(open(&h).len(), 0, "it may just have heard the answer");
+    passes(&h, 1);
+    assert_eq!(open(&h).len(), 1, "nothing came of it");
+}
+
 #[tokio::test]
 async fn one_card_for_a_tree_and_one_for_each_main_task() {
     let h = Harness::new(true).await;
