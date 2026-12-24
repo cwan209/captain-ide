@@ -65,7 +65,7 @@ fn one_commit_gives_its_body_and_several_a_list() {
 #[test]
 fn a_reviewer_does_not_read_about_lessons() {
     let mixed = "all 2 criteria hold\n\nDetails: Lesson 1, Ports: does not apply, no server\n\
-                 - Lesson 2, Dates: followed\nran `make test`\nLessons learned: none";
+                 - Lesson 2, Dates: followed\n**Decision 1**: kept, sorted\nDecision 2: not touched\nran `make test`\nLessons learned: none";
     assert_eq!(
         for_reviewers(mixed),
         "all 2 criteria hold\n\nDetails:\nran `make test`\nLessons learned: none"
@@ -145,6 +145,30 @@ async fn a_subtasks_pr_leaves_out_the_one_it_builds_on() {
         .unwrap();
     assert_eq!(text.title, "feat: tell the next in line");
     assert!(!text.body.contains("queue"), "{}", text.body);
+}
+
+/// Real Claude, 12/24: a part added later, from the work of the others, had the title of the first.
+#[tokio::test]
+async fn a_part_that_holds_another_without_waiting_for_it_has_its_own_title() {
+    let s = Setup::new();
+    let root = create(&s.st, json!({"title": "root", "prPerSubtask": true}));
+    let sub = |title: &str| create(&s.st, json!({"title": title, "parentId": root.id}));
+    let (a, b) = (sub("a"), sub("b"));
+    let wa = s.wt.ensure(&a.id).await.unwrap();
+    commit_file(Path::new(&wa.path), "a.txt", "x\n");
+    let wb = s.wt.ensure(&b.id).await.unwrap();
+    let dir = Path::new(&wb.path);
+    sh_git(dir, &["merge", "-q", &s.wt.branch_of(&a.id)]);
+    commit_file(dir, "b.txt", "x\n");
+    let base = Base {
+        branch: "main".into(),
+        ..Base::default()
+    };
+    for (t, own) in [(&b, "b.txt"), (&a, "a.txt")] {
+        let branch = s.wt.branch_of(&t.id);
+        let text = s.ship.pr_text(t, &s.ws, &branch, &base).await.unwrap();
+        assert!(text.title.contains(own), "{}", text.title);
+    }
 }
 
 /// Real Claude, 12/25: #10 on top of #9 had main merged in, and for a while the title of #4.
