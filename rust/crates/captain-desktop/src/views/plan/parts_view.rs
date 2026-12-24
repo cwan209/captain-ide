@@ -42,7 +42,11 @@ impl PlanPage {
     pub(super) fn part_rows(&self, p: &Parts) -> Vec<Row> {
         // What there is to do comes before what to choose: a decision about work the person has not
         // read of yet made no sense (Luke 12/24).
-        let mut rows = vec![Row::Goal, Row::TasksHead, Row::Tasks];
+        let mut rows = vec![Row::Goal];
+        if p.opening.as_ref().is_some_and(super::opening::has_more) {
+            rows.push(Row::Opening);
+        }
+        rows.extend([Row::TasksHead, Row::Tasks]);
         // One agent does it all: its brief and done-when are the work, so they stand here.
         let whole = self.is_whole();
         if whole {
@@ -121,6 +125,10 @@ impl PlanPage {
             .children(
                 self.part(What::Background, cx)
                     .map(|b| div().text_sm().child(b)),
+            )
+            .children(
+                self.part(What::Problem, cx)
+                    .map(|p| div().max_w(super::opening::READABLE).child(p)),
             )
             .children(
                 self.part(What::Facts, cx)

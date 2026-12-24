@@ -40,6 +40,8 @@ pub(super) enum Row {
     Piece(usize),
     /// The top of a plan in parts: what it is for.
     Goal,
+    /// How it works today and after, and the way there.
+    Opening,
     Decisions,
     Decision(usize),
     Risks,
@@ -193,7 +195,15 @@ impl Document {
         let what = self.pieces.get(i)?.what;
         let holds = |r: &Row| match what {
             What::Text | What::Notes | What::Brief => *r == Row::Piece(i),
-            What::Title | What::Goal | What::Background | What::Facts => *r == Row::Goal,
+            What::Title | What::Goal | What::Background | What::Facts | What::Problem => {
+                *r == Row::Goal
+            }
+            What::Today
+            | What::TodayDrawing
+            | What::After
+            | What::AfterDrawing
+            | What::Approach
+            | What::LeftOut => *r == Row::Opening,
             What::Question(n) | What::About(n) | What::Why(n) | What::Side(n, ..) => {
                 *r == Row::Decision(n)
             }

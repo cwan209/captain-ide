@@ -90,9 +90,12 @@ mod screens {
         run.line(&mut cx, "find id:plan-pop-send");
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
-        // The tasks sit under the goal and the picture of what waits for what.
+        // How it works today and after stands between the goal and the tasks.
+        run.line(&mut cx, "scroll 300 400 0 -400");
+        run.line(&mut cx, "frame 2");
+        run.shot(&mut cx, "03b2-plan-opening");
         // Twice: one scroll stops at the rows the list has laid out.
-        run.line(&mut cx, "scroll 300 400 0 -300");
+        run.line(&mut cx, "scroll 300 400 0 -500");
         run.line(&mut cx, "frame 2");
         run.line(&mut cx, "scroll 300 400 0 -100");
         run.shot(&mut cx, "03c-plan-table");

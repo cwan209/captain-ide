@@ -37,12 +37,14 @@ pub(super) fn open_demo(
 
 #[gpui_kit::test]
 fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_demo(1200., 2400., cx);
+    let (handle, _, _) = open_demo(1200., 3600., cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let top = |id: &'static str| window.find(id).bounds().top();
         let order = [
             "plan-goal",
+            "plan-today",
+            "plan-after",
             "plan-table",
             "plan-decision-0",
             "plan-decision-1",
@@ -51,6 +53,11 @@ fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) 
         assert!(order.windows(2).all(|w| top(w[0]) < top(w[1])), "in order");
         let texts = gpui_kit::base::test_support::texts(window);
         let shows = |t: &str| texts.iter().any(|x| x.text().contains(t));
+        assert!(
+            shows("214 条命令") && !shows("Problem:"),
+            "why, in the page's words"
+        );
+        assert!(!shows("flowchart LR"), "drawn, not shown as code");
         assert!(
             shows("SAFE.contains"),
             "the code of decision 2, all it says"
@@ -95,7 +102,7 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_demo(1200., 2400., cx);
+    let (handle, _, _) = open_demo(1200., 3600., cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("plan-column").is_none());
@@ -113,7 +120,7 @@ fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_demo(1200., 2400., cx);
+    let (handle, _, _) = open_demo(1200., 3600., cx);
     let shows = |cx: &mut TestAppContext| {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -139,7 +146,7 @@ fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
 /// page, folded to what the person had asked.
 #[gpui_kit::test]
 fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let (handle, page, _) = open_demo(1200., 3600., cx);
     cx.update(|cx| {
         page.update(cx, |p, cx| {
             let mut d = p.data.clone();
@@ -167,7 +174,7 @@ fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext)
 /// Mac mini 12/23: the card went back to how it was at once, and nothing showed what was picked.
 #[gpui_kit::test]
 fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let (handle, page, _) = open_demo(1200., 3600., cx);
     let ask = cx.update(|cx| page.read(cx).data.reviews[0].clone());
     cx.update(|cx| {
         page.update(cx, |p, cx| {
@@ -230,7 +237,7 @@ fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
 /// click on that did nothing.
 #[gpui_kit::test]
 fn a_brief_with_a_comment_can_be_closed(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let (handle, page, _) = open_demo(1200., 3600., cx);
     let mut d = cx.update(|cx| page.read(cx).data.clone());
     let doc = d.doc.as_mut().unwrap();
     doc.markdown = doc.markdown.replacen('\n', "\n\n网断了要能重试\n", 1);
@@ -324,7 +331,7 @@ fn a_line_under_the_goal_goes_to_the_decisions(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_plan_without_subtasks_shows_its_brief_where_the_tasks_would_be(cx: &mut TestAppContext) {
     use super::document::Row;
-    let (_, page, _) = open_demo(1200., 2400., cx);
+    let (_, page, _) = open_demo(1200., 3600., cx);
     let mut d = cx.update(|cx| page.read(cx).data.clone());
     let root = d.root_id.clone();
     d.nodes.retain(|n| n.id == root);
@@ -345,9 +352,15 @@ fn a_plan_without_subtasks_shows_its_brief_where_the_tasks_would_be(cx: &mut Tes
     cx.update(|cx| {
         let p = page.read(cx);
         assert_eq!(
-            p.doc.rows[..4],
-            [Row::Goal, Row::TasksHead, Row::Tasks, Row::Brief]
+            p.doc.rows[..5],
+            [
+                Row::Goal,
+                Row::Opening,
+                Row::TasksHead,
+                Row::Tasks,
+                Row::Brief
+            ]
         );
-        assert!(matches!(p.doc.rows[4], Row::Piece(_)));
+        assert!(matches!(p.doc.rows[5], Row::Piece(_)));
     });
 }

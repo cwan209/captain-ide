@@ -37,6 +37,8 @@ mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod merging_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod opening;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use page::PlanPage;
