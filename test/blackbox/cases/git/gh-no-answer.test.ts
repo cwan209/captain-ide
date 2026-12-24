@@ -24,15 +24,15 @@ async function until(what: string, fn: () => Promise<boolean>): Promise<void> {
   }
 }
 
-/** From now on the first two `gh pr list --state merged` fail as GitHub does when it is down. */
-function twoBadAnswers(w: World): string {
+/** From now on the first two `gh pr list` for `branch` fail as GitHub does when it is down. */
+function twoBadAnswers(w: World, branch: string): string {
   const gh = join((w.env['PATH'] ?? '').split(':')[0] ?? '', 'gh');
   const failed = join(w.home, 'gh-failed');
   renameSync(gh, `${gh}.real`);
   writeFileSync(
     gh,
     `#!/bin/sh
-case "$*" in "pr list"*"--state merged"*) [ -e "${failed}2" ] || { [ -e "${failed}" ] && touch "${failed}2"; touch "${failed}"
+case "$*" in "pr list"*"--head ${branch} "*) [ -e "${failed}2" ] || { [ -e "${failed}" ] && touch "${failed}2"; touch "${failed}"
   echo 'HTTP 502: Bad Gateway (https://api.github.com/graphql)' >&2; exit 1; } ;;
 esac
 exec "${gh}.real" "$@"
@@ -69,7 +69,7 @@ describe.skipIf(!realDaemonAvailable())('gh gets no answer', { timeout: 120_000 
     w.github?.set([
       { repo: 'acme/app', number: 1, headRef, headSha, state: 'MERGED', mergeSha: headSha },
     ]);
-    const failed = twoBadAnswers(w);
+    const failed = twoBadAnswers(w, headRef);
     await w.capJson`run start ${upper.id}`;
     await until('the upper PR', () => Promise.resolve(creates(w).length === 2));
     expect(existsSync(`${failed}2`)).toBe(true);
