@@ -256,3 +256,22 @@ mod methods {
         );
     }
 }
+
+#[test]
+fn a_disk_that_was_full_brings_no_revoked_token_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, before) = (dir.path().join("tokens.json"), dir.path().join("before"));
+    let s = store(&dir, Clock::fixed(0));
+    let (old, old_bearer) = s.create(new(true, None, 1));
+    // A directory in its place refuses the write, as a full disk would.
+    std::fs::rename(&file, &before).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(s.revoke(&old.id));
+    let (_, bearer) = s.create(new(false, None, 1));
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&before, &file).unwrap();
+    crate::files::settle(dir.path());
+    let next = store(&dir, Clock::fixed(0));
+    assert!(next.verify_bearer(&old_bearer).is_none());
+    assert!(next.verify_bearer(&bearer).is_some());
+}
