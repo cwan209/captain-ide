@@ -3,13 +3,14 @@
 use std::ops::Range;
 
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffHunkSeparator, DiffLineRange, DiffSide, DiffSpanHighlight,
+    Diff, DiffDecoration, DiffHunkSeparator, DiffLineRange, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, CursorStyle, SharedString, TestSupportExt as _, div, px, relative, uniform_list,
+    AnyElement, CursorStyle, Entity, SharedString, TestSupportExt as _, div, px, relative,
+    uniform_list,
 };
 
 use super::super::jump::Place;
@@ -38,11 +39,19 @@ impl RepoView {
             None if holds => "•".into(),
             None => "".into(),
         };
+        // A found file: its name first, since the folders alone can fill the row.
+        let (name, dir) = match r.path.rsplit_once('/') {
+            Some((dir, file)) if !is_dir && r.name == r.path => (
+                file.to_owned().into(),
+                Some(SharedString::from(dir.to_owned())),
+            ),
+            _ => (name, None),
+        };
         let depth = u8::try_from(r.depth).unwrap_or(u8::MAX);
         h_flex()
             .id(("repo-row", i))
             .test_support()
-            .aria_label(name.clone())
+            .aria_label(r.name.clone())
             .aria_selected(selected)
             .w_full()
             .h(px(24.))
@@ -61,9 +70,13 @@ impl RepoView {
             )
             .child(
                 div()
-                    .flex_1()
+                    .id(("repo-row-name", i))
+                    .test_support()
+                    .aria_label(name.clone())
                     .min_w_0()
                     .truncate()
+                    .when(dir.is_none(), Styled::flex_1)
+                    .when(is_dir, Styled::text_ellipsis_start)
                     .font_family(crate::ui::mono(cx))
                     .text_color(Tone::Text.hsla(cx))
                     .when(status.is_some() || holds, |d| {
@@ -71,6 +84,16 @@ impl RepoView {
                     })
                     .child(name),
             )
+            .children(dir.map(|dir| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_ellipsis_start()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(dir)
+            }))
             .child(
                 div()
                     .flex_none()
@@ -90,10 +113,11 @@ impl RepoView {
             return Some(t!("正在读取文件…", "Loading the files…").into());
         }
         if self.rows.is_empty() && self.cut {
+            // It may be among the rest.
             return Some(
                 tf!(
-                    "前 {} 个文件里没有这个名字，后面的文件没有列出来",
-                    "Not among the first {} files; the rest are not listed",
+                    "前 {} 个文件里没有这个名字；文件太多，后面的没有列出",
+                    "Not among the first {} files; there are too many to list the rest",
                     self.files.len()
                 )
                 .into(),
@@ -128,6 +152,8 @@ impl RepoView {
             .child(
                 div()
                     .truncate()
+                    // The file and the line are at its end.
+                    .text_ellipsis_start()
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(at),
@@ -261,7 +287,7 @@ impl RepoView {
     }
 
     /// Over the open file: back and ahead, what could not be marked, and its changes one by one.
-    fn header(&self, f: &File, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn header(&self, f: Option<&File>, cx: &Context<Self>) -> impl IntoElement + use<> {
         let go = |id, label, tip: &'static str, back: bool, on: bool| {
             parts::secondary(id, label, cx)
                 .small()
@@ -269,8 +295,8 @@ impl RepoView {
                 .disabled(!on)
                 .on_click(cx.listener(move |this, _, _, cx| this.step(back, cx)))
         };
-        let change = |id, label, next: bool| {
-            let state = f.state.clone();
+        let change = |state: &Entity<DiffState>, id, label, next: bool| {
+            let state = state.clone();
             parts::secondary(id, label, cx)
                 .small()
                 .on_click(move |_, _, cx| {
@@ -283,11 +309,7 @@ impl RepoView {
                     });
                 })
         };
-        let hint = t!(
-            "按住 ⌘ 点一个名字，去它定义的地方",
-            "⌘-click a name to go to its definition"
-        );
-        let note = f.note.clone().unwrap_or_else(|| hint.into());
+        let note = f.map_or_else(SharedString::default, |f| self.note_over(f));
         let (back, ahead) = (!self.trail.back.is_empty(), !self.trail.ahead.is_empty());
         h_flex()
             .flex_none()
@@ -307,14 +329,31 @@ impl RepoView {
                     .text_color(Tone::Muted.hsla(cx))
                     .child(note),
             )
-            .when(f.first_change.is_some(), |d| {
-                d.child(change(
-                    "repo-prev",
+            .children(f.filter(|f| f.first_change.is_some()).map(|f| {
+                let (before, after) = (
                     t!("上一处改动", "Previous change"),
-                    false,
-                ))
-                .child(change("repo-next", t!("下一处改动", "Next change"), true))
-            })
+                    t!("下一处改动", "Next change"),
+                );
+                h_flex()
+                    .gap_1()
+                    .child(change(&f.state, "repo-prev", before, false))
+                    .child(change(&f.state, "repo-next", after, true))
+            }))
+    }
+
+    fn note_over(&self, f: &File) -> SharedString {
+        if self.gone.as_ref() == Some(&f.path) {
+            return t!(
+                "这个文件已经不在了，下面是它之前的内容",
+                "This file is gone: below is what it said before"
+            )
+            .into();
+        }
+        let hint = t!(
+            "按住 ⌘ 点一个名字，去它定义的地方",
+            "⌘-click a name to go to its definition"
+        );
+        f.note.clone().unwrap_or_else(|| hint.into())
     }
 
     fn file(&self, f: &File, cx: &Context<Self>) -> AnyElement {
@@ -368,9 +407,11 @@ impl RepoView {
             Shown::Note(n) => say(n.clone()),
             Shown::File(f) => self.file(f, cx),
         };
+        // Also over what cannot be shown, such as a picture: the way back is here.
         let header = match &self.shown {
-            Shown::File(f) => Some(self.header(f, cx)),
-            _ => None,
+            Shown::Nothing => None,
+            Shown::File(f) => Some(self.header(Some(f), cx)),
+            Shown::Loading | Shown::Note(_) => Some(self.header(None, cx)),
         };
         v_flex()
             .flex_1()
