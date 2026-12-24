@@ -103,10 +103,7 @@ fn a_comment_shows_in_the_column_of_its_option(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let option = at(handle, "plan-side-0-2", cx);
-    let card = at(handle, "plan-card-ct_00000000000000000000000000000001", cx);
     let decision = at(handle, "plan-decision-0", cx);
-    let next = at(handle, "plan-decision-1", cx);
-    assert!(card.top() >= decision.bottom() && card.bottom() <= next.top());
     let said = cx.update(|cx| {
         let doc = page.read(cx).text();
         doc.bounds_at(from, CaretAffinity::Downstream, cx).unwrap()

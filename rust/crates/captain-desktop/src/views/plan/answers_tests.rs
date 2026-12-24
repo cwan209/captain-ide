@@ -30,8 +30,8 @@ fn answered(page: &Entity<PlanPage>, at: &str, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// (what the head of the comments says, how tall the thread's card is)
-fn seen(handle: WindowHandle<Root>, cx: &mut TestAppContext) -> (String, gpui_kit::Pixels) {
+/// (what the head of the comments says, how tall the thread's card is, if it is there)
+fn seen(handle: WindowHandle<Root>, cx: &mut TestAppContext) -> (String, Option<gpui_kit::Pixels>) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let head = window
@@ -39,8 +39,8 @@ fn seen(handle: WindowHandle<Root>, cx: &mut TestAppContext) -> (String, gpui_ki
             .label()
             .unwrap()
             .to_owned();
-        let card = window.find(format!("plan-card-{THREAD}")).bounds();
-        (head, card.size.height)
+        let card = window.try_find(format!("plan-card-{THREAD}"));
+        (head, card.map(|c| c.bounds().size.height))
     })
     .unwrap()
 }
@@ -62,14 +62,25 @@ fn a_settled_answer_shows_whole_until_it_is_read(cx: &mut TestAppContext) {
         answered(&page, "2026-12-24T04:00:00.000Z", cx);
         let (head, tall) = seen(handle, cx);
         assert!(head.contains("1 条新回答"), "{head}");
-        assert!(tall > px(120.), "the whole answer: {tall:?}");
+        assert!(tall.unwrap() > px(200.), "the whole answer: {tall:?}");
 
         click(handle, format!("{by}-{THREAD}"), cx);
         let opened = page.read_with(cx, |p, _| p.pop.is_some());
         assert_eq!(opened, by == "plan-card", "the button opens nothing");
-        let (head, short) = seen(handle, cx);
+        let (head, card) = seen(handle, cx);
         assert!(!head.contains("新回答"), "{head}");
-        assert!(short < tall, "{short:?} of {tall:?}");
+        // Read here it folds away with the settled ones; opened, it stays while it is read.
+        assert_eq!(card.is_some(), opened);
+        if opened {
+            click(handle, format!("plan-card-head-{THREAD}"), cx);
+        }
+        assert_eq!(seen(handle, cx).1, None);
+        click(handle, "plan-settled".into(), cx);
+        let short = seen(handle, cx).1.unwrap();
+        assert!(
+            short < px(150.),
+            "asked, and three lines of answer: {short:?}"
+        );
     }
 }
 

@@ -45,9 +45,6 @@ pub(super) fn in_one(body: &str) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The comment column's width.
-pub(super) const COLUMN_W: f32 = 340.;
-
 impl PlanPage {
     /// The box's text went in.
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -198,67 +195,21 @@ impl PlanPage {
         )
     }
 
-    /// Something to act on in the comments.
-    fn has_talk(&self) -> bool {
-        self.talk.iter().any(|c| !c.settled())
-    }
-
-    /// How many comments are open, and the way from one to the next.
-    fn count(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let open = self.talk.iter().filter(|c| !c.resolved).count();
-        let new = self.new_answers();
-        let words = [
-            Some(t!("评论", "Comments").to_owned()),
-            (open > 0).then(|| tf!("{open} 条没解决", "{open} open")),
-            (new > 0).then(|| tf!("{new} 条新回答", "new answers: {new}")),
-        ];
-        let words = words.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        h_flex()
-            .gap_2()
-            .child(
-                div()
-                    .id("plan-comments-count")
-                    .test_support()
-                    .aria_label(SharedString::from(words.clone()))
-                    .flex_1()
-                    .text_sm()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                    .child(words),
-            )
-            .children(self.whole_button(cx))
-            .children((open + new > 0).then(|| Self::steps(cx)))
-    }
-
-    /// Over the text while the comments sit under their words: a plan in parts, or a window with
-    /// no room for the column (P9, 12/22: at 900 px it cut the table's columns off).
-    pub(super) fn strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        (self.has_talk() || super::model::can_comment(&self.data)).then(|| {
-            v_flex()
-                .id("plan-strip")
-                .test_support()
-                .flex_none()
-                .w_full()
-                .px_5()
-                .py_2()
-                .gap_2()
-                .border_b_1()
-                .border_color(Tone::Border.hsla(cx))
-                .child(self.count(cx))
-                .into_any_element()
-        })
-    }
-
-    /// The notice over the plan's corner where there is no column for it. In the strip it pushed
+    /// The notice over the plan's corner while the list is shut. In a strip over the text it pushed
     /// the whole table down after every edit and let it jump back when it faded, so the next click
     /// or drag met another row (12/23).
     pub(super) fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let line = self.pop.is_none().then(|| self.notice_line(cx)).flatten()?;
+        if self.pop.is_some() || self.list_shows(cx) {
+            return None;
+        }
+        let line = self.notice_line(cx)?;
         Some(
             div()
                 .id("plan-toast")
                 .absolute()
                 .top_2()
-                .right_5()
+                // Beside the rail, whose button it covered.
+                .right(px(super::side::RAIL_W + 12.))
                 .max_w(px(480.))
                 .px_3()
                 .py_2()
@@ -273,71 +224,8 @@ impl PlanPage {
         )
     }
 
-    /// The comments that belong under a row, as cards.
-    pub(super) fn under(
-        &self,
-        fits: impl Fn(&Card) -> bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let mine: Vec<AnyElement> = self
-            .talk
-            .iter()
-            .filter(|c| fits(c))
-            .map(|c| self.card(c, cx))
-            .collect();
-        (!mine.is_empty()).then(|| {
-            v_flex()
-                .pt_2()
-                .gap_2()
-                .max_w(px(560.))
-                .children(mine)
-                .into_any_element()
-        })
-    }
-
-    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let all = &self.talk;
-        // #658: the box sat under every card, below the fold once a plan had a few comments, and
-        // the page did not scroll to it. It now stays at the top of the column; only the cards
-        // under it scroll.
-        v_flex()
-            .id("plan-column")
-            .test_support()
-            .w(px(COLUMN_W))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
-            .child(
-                v_flex()
-                    .flex_none()
-                    .p_4()
-                    .gap_3()
-                    .child(self.count(cx))
-                    .children(all.is_empty().then(|| {
-                        div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
-                            "在计划里选中文字就能评论，也可以评论整份计划；写计划的 agent 的回复会接在你的评论下面",
-                            "Select words in the plan to comment, or comment on the whole plan; replies from the agent that wrote it go under yours"
-                        ))
-                    }))
-                    .children(self.pop.is_none().then(|| self.notice_line(cx)).flatten()),
-            )
-            .child(
-                v_flex()
-                    .id("plan-column-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_4()
-                    .pb_4()
-                    .gap_3()
-                    .children(all.iter().map(|c| self.card(c, cx))),
-            )
-    }
-
     /// To the comment before or after this one, wherever in the plan its words are.
-    fn steps(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn steps(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let step = |id, mark, tip, back| {
             parts::secondary(id, mark, cx)
                 .xsmall()
@@ -383,8 +271,12 @@ impl PlanPage {
         v_flex().gap_1().children(asked).children(ended)
     }
 
-    fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
-        let muted = Tone::Muted.hsla(cx);
+    pub(super) fn card(
+        &self,
+        c: &Card,
+        stand: Option<(&'static str, Tone)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let thread = self.data.threads.iter().find(|t| t.id == c.id).cloned();
         let label = if c.resolved {
             t!("重新打开", "Reopen")
@@ -407,7 +299,9 @@ impl PlanPage {
                 }
             });
         });
-        let (open, id) = (cx.entity().downgrade(), c.id.clone());
+        let is_open = matches!(&self.pop, Some(Pop::Thread(id)) if *id == c.id);
+        let short = c.settled() && !is_open;
+        let id = c.id.clone();
         v_flex()
             .id(SharedString::from(format!("plan-card-{}", c.id)))
             .test_support()
@@ -421,50 +315,79 @@ impl PlanPage {
             .gap_1()
             .rounded_md()
             .border_1()
-            .border_color(Tone::Border.hsla(cx))
+            .border_color(if is_open { Tone::Focus } else { Tone::Border }.hsla(cx))
             .bg(Tone::Background.hsla(cx))
-            .when(c.settled() || c.orphaned, |d| d.opacity(0.7))
-            .on_click(move |_, window, cx| {
-                let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
+            .when((short || c.orphaned) && !is_open, |d| d.opacity(0.7))
+            .when(!is_open, |d| {
+                d.on_click(cx.listener(move |p, _, window, cx| {
+                    p.open_thread(id.clone(), None, window, cx);
+                }))
             })
-            .child(
+            .children(stand.map(|(words, tone)| {
                 div()
+                    .id(SharedString::from(format!("plan-stand-{}", c.id)))
+                    .test_support()
+                    .aria_label(words)
                     .text_xs()
-                    .text_color(muted)
-                    .when(c.settled(), gpui_kit::Styled::truncate)
-                    .child(tf!(
-                        "{}「{}」",
-                        "{} “{}”",
-                        if c.orphaned {
-                            t!("原文找不到了 · ", "original text gone · ")
-                        } else if c.resolved {
-                            t!("已解决 · ", "resolved · ")
-                        } else {
-                            ""
-                        },
-                        c.quote
-                    )),
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(tone.hsla(cx))
+                    .child(words)
+            }))
+            .child(Self::card_head(c, is_open, cx))
+            .children(short.then(|| Self::settled(c, cx)))
+            .children(
+                c.comments
+                    .iter()
+                    .filter(|_| !short && !is_open)
+                    .enumerate()
+                    .map(|(i, (who, body))| {
+                        // Replies sit under the first comment, as in the popover's thread.
+                        div()
+                            .text_sm()
+                            .when(i > 0, |d| {
+                                d.ml_2()
+                                    .pl_2()
+                                    .border_l_2()
+                                    .border_color(Tone::Border.hsla(cx))
+                            })
+                            .child(crate::ui::marks::styled(
+                                &tf!("{who}：{body}", "{who}: {body}"),
+                                cx,
+                            ))
+                    }),
             )
-            .children(c.settled().then(|| Self::settled(c, cx)))
-            .children(c.comments.iter().filter(|_| !c.settled()).enumerate().map(
-                |(i, (who, body))| {
-                    // Replies sit under the first comment, as in the popover's thread.
-                    div()
-                        .text_sm()
-                        .when(i > 0, |d| {
-                            d.ml_2()
-                                .pl_2()
-                                .border_l_2()
-                                .border_color(Tone::Border.hsla(cx))
-                        })
-                        .child(crate::ui::marks::styled(
-                            &tf!("{who}：{body}", "{who}: {body}"),
-                            cx,
-                        ))
-                },
-            ))
+            .children(is_open.then(|| self.thread_box(Some(c), cx)))
             .children(Self::read_button(c, cx))
             .captain_menu(Rc::new(menu), pick)
             .into_any_element()
+    }
+
+    /// What the comment is on. A click on it shuts the open thread.
+    fn card_head(c: &Card, is_open: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let short = c.settled() && !is_open;
+        div()
+            .id(SharedString::from(format!("plan-card-head-{}", c.id)))
+            .test_support()
+            .when(is_open, |d| {
+                d.on_click(cx.listener(|p, _, window, cx| {
+                    if !p.pop_written(cx) {
+                        p.close_pop(window, cx);
+                    }
+                }))
+            })
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .when(short, gpui_kit::Styled::truncate)
+            .when(!short, |d| d.line_clamp(2).text_ellipsis())
+            .child(match (c.orphaned, c.range.is_some()) {
+                (true, _) => tf!(
+                    "原文找不到了 · 「{}」",
+                    "original text gone · “{}”",
+                    c.quote
+                ),
+                (_, true) => tf!("「{}」", "“{}”", c.quote),
+                // On the whole plan or a task: its name, nobody's words.
+                (_, false) => c.quote.clone(),
+            })
     }
 }

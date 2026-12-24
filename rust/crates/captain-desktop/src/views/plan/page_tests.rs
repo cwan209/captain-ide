@@ -574,19 +574,19 @@ fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext
     }];
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    cx.simulate_window_resize(handle.into(), size(px(900.), px(700.)));
+    cx.simulate_window_resize(handle.into(), size(px(880.), px(700.)));
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
         assert!(window.try_find("plan-column").is_none());
-        assert!(window.try_find("plan-card-th_1").is_some());
+        let rail = window.find("plan-list-open").bounds();
         let talk = window.find("table-talk-t_0002").bounds();
-        assert!(talk.right() <= px(900.), "{talk:?}");
+        assert!(talk.right() <= rail.left(), "{talk:?} {rail:?}");
     })
     .unwrap();
     // Room for both again: the column is back, and still nothing of the table is behind it.
-    cx.simulate_window_resize(handle.into(), size(px(1010.), px(700.)));
+    cx.simulate_window_resize(handle.into(), size(px(905.), px(700.)));
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         for _ in 0..3 {

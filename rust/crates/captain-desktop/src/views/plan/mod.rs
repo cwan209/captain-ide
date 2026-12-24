@@ -71,6 +71,10 @@ mod round_bar;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod round_bar_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod side;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod side_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod table_edit;

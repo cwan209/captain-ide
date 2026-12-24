@@ -61,14 +61,13 @@ impl Answers {
 }
 
 impl PlanPage {
-    /// Marks the comments with an answer to read, and puts them with the ones still open.
+    /// Marks the comments with an answer to read.
     pub(super) fn mark_new(&self, talk: &mut [Card], cx: &mut App) {
         let answers = Answers::of(cx);
         for c in talk.iter_mut() {
             let t = self.data.threads.iter().find(|t| t.id == c.id);
             c.new_answer = t.is_some_and(|t| answers.is_new(t));
         }
-        talk.sort_by_key(Card::settled);
     }
 
     pub(super) fn new_answers(&self) -> usize {

@@ -50,8 +50,6 @@ pub(super) enum Row {
     /// The heading of the tasks and the picture of what waits for what.
     TasksHead,
     Tasks,
-    /// Comments with no words on the page to sit under.
-    Talk,
 }
 
 /// The text and the list it scrolls in.

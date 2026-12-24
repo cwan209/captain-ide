@@ -94,24 +94,6 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_demo(1200., 2400., cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("plan-column").is_none());
-        let card = "plan-card-ct_00000000000000000000000000000001";
-        let card = window.find(card).bounds();
-        let goal = window.find("plan-goal").bounds();
-        let next = window.find("plan-table").bounds();
-        // What there is to do comes before what to choose (Luke 12/24).
-        assert!(next.top() < window.find("plan-decision-0").bounds().top());
-        assert!(card.top() >= goal.bottom() && card.bottom() <= next.top());
-        assert!(window.find("plan-strip").bounds().bottom() <= goal.top());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
 fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
     let (handle, _, _) = open_demo(1200., 2400., cx);
     let shows = |cx: &mut TestAppContext| {
@@ -133,35 +115,6 @@ fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(shows(cx), [true, true]);
-}
-
-/// Mac mini 12/23: a leader answers and settles in one go, and the answer went to the end of the
-/// page, folded to what the person had asked.
-#[gpui_kit::test]
-fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 2400., cx);
-    cx.update(|cx| {
-        page.update(cx, |p, cx| {
-            let mut d = p.data.clone();
-            d.threads[0].state = "resolved".into();
-            let long = "先不改：写操作重发一次就多建一个任务。".repeat(8);
-            let last = d.threads[0].comments.last_mut().unwrap();
-            last.body = format!("{long}\n\n**第二段**：{long}\n\n{long}");
-            p.show(d, cx);
-        });
-    });
-    cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let card = "plan-card-ct_00000000000000000000000000000001";
-        let card = window.find(card).bounds();
-        assert!(card.top() >= window.find("plan-goal").bounds().bottom());
-        assert!(card.bottom() <= window.find("plan-decision-0").bounds().top());
-        let answer = "plan-answer-ct_00000000000000000000000000000001";
-        let tall = window.find(answer).bounds().size.height;
-        assert!(tall > px(40.) && tall < px(70.), "three lines: {tall:?}");
-    })
-    .unwrap();
 }
 
 /// Mac mini 12/23: the card went back to how it was at once, and nothing showed what was picked.

@@ -15,13 +15,14 @@ use gpui_kit::{
 };
 
 use super::actions::{Action, refusal};
-use super::comments::{COLUMN_W, Draft};
+use super::comments::Draft;
 use super::data::PlanData;
 use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::popover::Pop;
 use super::round_bar::Watch;
+use super::side::{LIST_W, TEXT_W};
 use super::table::TaskTable;
 use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
@@ -97,8 +98,13 @@ pub struct PlanPage {
     reading: usize,
     /// The comments as last read, in the order of the text.
     pub(super) talk: Vec<Card>,
-    /// Too narrow for a comment column beside the text.
+    /// Too narrow for the comments beside the text.
     pub(super) narrow: bool,
+    /// They are open over it.
+    pub(super) list_over: bool,
+    pub(super) list_scroll: ScrollHandle,
+    /// The settled ones show too.
+    pub(super) settled_open: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -128,9 +134,8 @@ impl std::fmt::Debug for PlanPage {
     }
 }
 
-/// The least width for the comments beside the text: their column, and the table's columns with some
-/// room for the titles.
-const BESIDE: Pixels = px(1000.);
+/// The least width for the comments beside the text.
+const BESIDE: Pixels = px(LIST_W + TEXT_W);
 
 impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -191,6 +196,9 @@ impl PlanPage {
             reading: 0,
             talk: Vec::new(),
             narrow: false,
+            list_over: false,
+            list_scroll: ScrollHandle::new(),
+            settled_open: false,
             focus: cx.focus_handle(),
             store,
             table,
@@ -302,12 +310,7 @@ impl PlanPage {
         self.mark_new(&mut talk, cx);
         self.talk = talk;
         self.lay_out(cx);
-        if self.comments_inline() {
-            // A comment more or less changes the height of its row, also off screen. The list's own
-            // `remeasure` keeps how far through the row the page is, not where: every task added
-            // under it slid the table along (12/23).
-            self.doc.list.remeasure_items(0..self.doc.rows.len());
-        }
+        self.sort_talk();
     }
 
     /// Shows a notice. One that says something worked fades after a few seconds, so it never
@@ -373,13 +376,12 @@ impl PlanPage {
 
     /// What the sidebar and other panels leave for this page. Counted from the window alone, the
     /// column cut the table's last ones off at 1100 px (12/23).
-    fn room(&self, window: &Window) -> Pixels {
+    fn room(&self, window: &Window, cx: &App) -> Pixels {
         let text = self.doc.width();
         if text == px(0.) {
             return window.viewport_size().width - px(sidebar_width::DEFAULT);
         }
-        let column = if self.comments_inline() { 0. } else { COLUMN_W };
-        text + px(column)
+        text + px(self.list_takes(cx))
     }
 
     /// Reads the tree again though the store did not move: a slow store may not have yet.
@@ -416,9 +418,9 @@ impl PlanPage {
 impl Render for PlanPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
-        let room = self.room(window);
+        let room = self.room(window, cx);
         cx.on_next_frame(window, move |p, window, cx| {
-            if (p.room(window) < BESIDE) != (room < BESIDE) || p.fits(window) != p.abreast {
+            if (p.room(window, cx) < BESIDE) != (room < BESIDE) || p.fits(window) != p.abreast {
                 cx.notify();
             }
         });
@@ -431,7 +433,6 @@ impl Render for PlanPage {
             // Another height for every decision, also off screen.
             self.doc.list.remeasure_items(0..self.doc.rows.len());
         }
-        let inline = self.comments_inline();
         if self.table.update(cx, |t, cx| t.pushed_add(window, cx)) {
             cx.on_next_frame(window, |p, _, cx| p.reveal_add(cx));
         }
@@ -459,7 +460,6 @@ impl Render for PlanPage {
                     .then(|| Cards::section(&self.asks, cx))
                     .flatten(),
             )
-            .children(inline.then(|| self.strip(cx)).flatten())
             .child(
                 h_flex()
                     .relative()
@@ -473,8 +473,8 @@ impl Render for PlanPage {
                             row.child(self.document(cx))
                         }
                     })
-                    .children((!inline).then(|| self.column(cx)))
-                    .children(inline.then(|| self.toast(cx)).flatten()),
+                    .children(self.side(cx))
+                    .children(self.toast(cx)),
             )
             .children(self.popover(cx))
     }
