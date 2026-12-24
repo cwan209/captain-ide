@@ -485,7 +485,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     }
     await w.capJson`source add gh-mine --kind github-pr`;
