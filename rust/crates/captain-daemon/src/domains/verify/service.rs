@@ -37,6 +37,7 @@ mod not_checked;
 mod off_branch;
 mod panel;
 mod person;
+mod proven;
 mod record;
 mod recovery;
 mod reworded;
@@ -59,12 +60,14 @@ use crate::domains::git::Worktrees;
 use crate::domains::git::ship::late::CheckAgain;
 use crate::domains::git::ship::recheck::MergedIn;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
+use crate::domains::runs::agent_setup::AgentConfig;
 use crate::domains::tasks::input::check_models;
 use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
 use died::{Died, Kept};
+use proven::Proven;
 
 /// Failed verifier checks on one task before its next failure goes to the person, not the leader.
 pub const MAX_FAILED_CHECKS: usize = 3;
@@ -243,6 +246,8 @@ pub struct Verify {
     state: Mutex<State>,
     trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
+    /// What the daemon saw pass, for the verifier's brief.
+    proven: Arc<Proven>,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
     after_turn_of: InFlightFile<Vec<String>>,
     /// Held while a verdict is acted on; stopping waits for it.
@@ -266,6 +271,7 @@ impl Verify {
         let saved = InFlightFile::new(&rt.config.home);
         let after_turn_of = InFlightFile::named(&rt.config.home, "verify-after-turn.json");
         after_turn_of.load();
+        let proven = Proven::new(Arc::clone(&rt), Arc::clone(&worktrees));
         Arc::new(Self {
             rt,
             store,
@@ -279,6 +285,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
+            proven,
             after_turn_of,
             acting: tokio::sync::RwLock::default(),
         })
@@ -725,9 +732,10 @@ impl Domain for Verify {
             .rt
             .bus
             .on(move |MergedIn(task): &MergedIn| me.drop_merged(task));
+        let on_check = self.proven.listen(&self.rt.bus);
         self.lock()
             .subs
-            .extend([on_commit, on_run, on_late, on_merge]);
+            .extend([on_commit, on_run, on_late, on_merge, on_check]);
         Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);
@@ -747,15 +755,15 @@ impl Domain for Verify {
     }
 }
 
-/// The worker's sandbox for verify commands (§22.5), also used by trials, unless
-/// `CAPTAIN_SANDBOX=0` turned every sandbox off for debugging.
+/// The sandbox for verify commands (§22.5), also used by trials. None when `agents.workerLimits`
+/// gives the worker none, or when `CAPTAIN_SANDBOX=0` turned every sandbox off for debugging.
 pub(crate) async fn worker_jail(
     cfg: &crate::config::DaemonConfig,
     worktrees: &Worktrees,
     cwd: &Path,
 ) -> Jail {
     let host = cfg.vars();
-    if cfg.var("CAPTAIN_SANDBOX") == Some("0") {
+    if cfg.var("CAPTAIN_SANDBOX") == Some("0") || AgentConfig::load(&cfg.home).frees_checks() {
         return Jail::new(host, None);
     }
     let paths = JailPaths {

@@ -34,8 +34,7 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 #[derive(Debug, Clone, Default)]
 pub struct Jail {
     pub env: BTreeMap<String, String>,
-    /// `None` only with `CAPTAIN_SANDBOX=0`, the debugging switch that also turns off the agents'
-    /// sandbox.
+    /// `None` where the worker has no sandbox either (`agents.workerLimits`, `CAPTAIN_SANDBOX=0`).
     pub profile: Option<String>,
 }
 
@@ -86,7 +85,7 @@ pub fn tmp_dirs(host: &BTreeMap<String, String>) -> Vec<String> {
 }
 
 impl Jail {
-    /// `paths` is `None` to run without the sandbox (`CAPTAIN_SANDBOX=0`).
+    /// `paths` is `None` to run without the sandbox.
     #[must_use]
     pub fn new(host: &BTreeMap<String, String>, paths: Option<&JailPaths>) -> Self {
         let profile = paths.map(|p| {

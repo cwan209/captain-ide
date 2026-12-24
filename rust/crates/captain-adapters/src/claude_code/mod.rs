@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod approval;
+mod check_call;
 pub mod closing_log;
 pub mod context_log;
 mod draft;
@@ -199,6 +200,10 @@ impl Adapter for ClaudeCode {
         activity::tool_step(raw)
     }
 
+    fn check_call(&self, raw: &RawSignal) -> Option<crate::types::CheckCall> {
+        check_call::check_call(raw)
+    }
+
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         screen::is_at_input_prompt(screen)
     }
@@ -287,7 +292,7 @@ impl Adapter for ClaudeCode {
         let command = word(input.and_then(|i| i.get("command")));
         let cwd = word(payload.get("cwd"));
         signal == "PermissionRequest"
-            && approval::is_outside_sandbox(&tool, input)
+            && tool == "Bash"
             && command.is_some_and(|c| {
                 let cwd = cwd.as_deref().map_or(folder, std::path::Path::new);
                 shell_own::only_own(&c, cwd, folder, captain_home)
@@ -297,21 +302,26 @@ impl Adapter for ClaudeCode {
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         let input = payload.get("tool_input");
         let tool = payload.get("tool_name")?.as_str()?;
-        if signal != "PermissionRequest" || !approval::is_outside_sandbox(tool, input) {
+        if signal != "PermissionRequest" || tool != "Bash" {
             return None;
         }
+        // A yes to a command inside the sandbox is none to run it outside.
+        let place = if approval::is_outside_sandbox(tool, input) {
+            ""
+        } else {
+            "as it is\0"
+        };
         let command = input?.get("command")?.as_str()?;
         let cwd = payload.get("cwd").and_then(|c| c.as_str()).unwrap_or("");
         // One yes to a commit is for the task's later ones too, whose messages all differ.
-        Some(
-            shell_commit::commits_in(command, std::path::Path::new(cwd)).map_or_else(
-                || {
-                    shell_own::kind_of(command, std::path::Path::new(cwd))
-                        .unwrap_or_else(|| format!("{cwd}\0{command}"))
-                },
-                |repo| format!("{}\0git commit", repo.display()),
-            ),
-        )
+        let call = shell_commit::commits_in(command, std::path::Path::new(cwd)).map_or_else(
+            || {
+                shell_own::kind_of(command, std::path::Path::new(cwd))
+                    .unwrap_or_else(|| format!("{cwd}\0{command}"))
+            },
+            |repo| format!("{}\0git commit", repo.display()),
+        );
+        Some(format!("{place}{call}"))
     }
 
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {

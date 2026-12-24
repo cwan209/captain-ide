@@ -16,7 +16,7 @@ const RULES: &str = r#"Below is the record of one finished task of a team of cod
 Write down what an agent would need to know that later works on a DIFFERENT task in this repository, so that it does not repeat a mistake or ask the person the same question again.
 
 Three kinds:
-- "rule": the person asked for something that holds beyond this task. Quote their words as evidence.
+- "rule": the person asked for something that holds beyond this task. Quote their words as evidence. The body says what they said and no more: no reason, example or limit of your own.
 - "pitfall": something went wrong here (a failed check, rework, a conflict) and would go wrong again. Say what to do instead.
 - "fact": something about the repository that cost effort to find and that neither its documents nor a look at its code tell.
 

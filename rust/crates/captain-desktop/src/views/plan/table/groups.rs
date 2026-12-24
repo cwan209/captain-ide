@@ -5,6 +5,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Pixels, SharedString, TestSupportExt as _, div};
 
+use super::super::sections::{Section, of_task};
 use super::rows::TaskRow;
 use super::view::{Target, TaskTable};
 use crate::tf;
@@ -28,8 +29,31 @@ impl TaskTable {
 
     /// Whether a task is folded away. One that is being typed in stays.
     pub(super) fn hidden(&self, r: &TaskRow) -> bool {
+        if let Some(only) = &self.only
+            && of_task(&self.data, &r.id) != *only
+        {
+            return true;
+        }
         let edited = self.editing.as_ref().map(Target::task) == Some(r.id.as_str());
         !edited && self.groups_of(&r.id).iter().any(|g| self.shut.contains(g))
+    }
+
+    /// Shows the tasks of one section, or all of them.
+    pub(in crate::views::plan) fn show_only(
+        &mut self,
+        only: Option<Section>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.only != only {
+            self.only = only;
+            self.starts.borrow_mut().clear();
+            cx.notify();
+        }
+    }
+
+    /// Whether `r` is the part this table is about: its row is the head of the page.
+    pub(super) fn heads(&self, r: &TaskRow) -> bool {
+        matches!(&self.only, Some(Section::Part(id)) if *id == r.id)
     }
 
     /// Shades the row of a task, unfolds the groups it is in, and says how far down the table it
@@ -51,7 +75,8 @@ impl TaskTable {
 
     /// Folds the tasks of a group away, or shows them again.
     pub(super) fn group_fold(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if r.leaf {
+        // The part that the page is about has nothing to fold away.
+        if r.leaf || self.heads(r) {
             return None;
         }
         let n = self

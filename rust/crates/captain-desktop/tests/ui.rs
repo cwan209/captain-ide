@@ -44,6 +44,8 @@ mod captain_scroll_ui;
 mod captain_table_ui;
 #[path = "captain_thumb_ui.rs"]
 mod captain_thumb_ui;
+#[path = "check_ui.rs"]
+mod check_ui;
 #[path = "code_comments.rs"]
 mod code_comments;
 #[path = "code_inner.rs"]
@@ -66,6 +68,8 @@ mod home_shell_ui;
 mod home_ui;
 #[path = "launch_ui.rs"]
 mod launch_ui;
+#[path = "lessons_ui.rs"]
+mod lessons_ui;
 #[path = "newtask_ui.rs"]
 mod newtask_ui;
 #[path = "notify_ui.rs"]
