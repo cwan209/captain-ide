@@ -374,3 +374,107 @@ fn the_verdict_comes_into_view_and_no_error_is_told(cx: &mut TestAppContext) {
         assert!(w.try_find("check-line").is_none());
     });
 }
+
+/// The rows of a round whose `make test` failed, where the daemon still has a round in which it
+/// printed `kept`.
+fn failed_round(cx: &mut TestAppContext, kept: &str) -> Vec<String> {
+    let printed = "ok\n".repeat(30);
+    let told = format!("`make test` failed:\n{printed}AssertionError\n(exit code 2)");
+    let kept = format!("{printed}{kept}");
+    let mut d = data(&[]);
+    if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_a") {
+        let v = json!({"stage": "commands", "result": "fail"});
+        n.verdict = serde_json::from_value(v).ok();
+    }
+    let app = support::open(cx, d);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                Ok(match method {
+                    "verdict.list" => json!({"items": [
+                        {"id": "v_1", "stage": "commands", "result": "fail", "runId": "r_1",
+                         "summary": told, "createdAt": "2026-12-24T06:08:00Z"}]}),
+                    "verdict.checks" if params["runId"] == "r_1" => json!({"commands": [
+                        {"command": "make lint", "state": "passed", "output": "fine",
+                         "startedAt": "2026-12-24T06:00:00Z", "endedAt": "2026-12-24T06:00:45Z"},
+                        {"command": "make test", "state": "failed", "output": kept,
+                         "startedAt": "2026-12-24T06:00:45Z", "endedAt": "2026-12-24T06:02:05Z"},
+                        {"command": "make e2e", "state": "waiting", "output": ""}]}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |w, cx| w.click("front-check", cx));
+    app.window(cx, |_, _| ());
+    let rows: Vec<String> = app.window(cx, |w, _| {
+        assert_eq!(w.find("check-head").label(), Some("检查命令 · 没过"));
+        assert!(w.try_find("check-not-begun").is_some());
+        let rows = (0..3usize).filter_map(|i| w.try_find(("check-command", i)));
+        rows.filter_map(|r| r.label().map(str::to_owned)).collect()
+    });
+    // A click shows all of its output, and the next one folds it again.
+    let last = rows.iter().position(|r| r.contains("没过")).unwrap();
+    let height = |cx: &mut TestAppContext| {
+        app.window(cx, |_, _| ());
+        app.window(cx, |w, _| {
+            w.find(("check-command", last)).bounds().size.height
+        })
+    };
+    let folded = height(cx);
+    app.window(cx, |w, cx| w.click(("check-command", last), cx));
+    assert!(height(cx) > folded * 2.);
+    app.window(cx, |w, cx| w.click(("check-command", last), cx));
+    assert_eq!(height(cx), folded);
+    rows
+}
+
+#[gpui_kit::test]
+fn a_failed_round_shows_each_command_and_how_it_ended(cx: &mut TestAppContext) {
+    assert_eq!(
+        failed_round(cx, "AssertionError\n(exit code 2)"),
+        [
+            "make lint · 45 秒",
+            "make test · 没过 · 退出码 2 · 1 分 20 秒",
+            "make e2e · 没有跑"
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn the_commands_of_a_later_round_are_not_shown_as_this_ones(cx: &mut TestAppContext) {
+    assert_eq!(
+        failed_round(cx, "SyntaxError\n(exit code 2)"),
+        ["make test · 没过 · 退出码 2"]
+    );
+}
+
+/// What the verifier says after handing in its verdict is that verdict again, broken off.
+#[gpui_kit::test]
+fn the_verdict_is_told_once_and_ends_the_progress(cx: &mut TestAppContext) {
+    let say = |text: &str| {
+        let v = json!({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": text}]}});
+        format!("{v}\n")
+    };
+    let verdict = "capi verdict record t_a --result pass --summary all";
+    let log: LogOf = Rc::new(RefCell::new(
+        call("a", "make", "[1] Build it") + &result("a", "ok") + &call("b", verdict, "[1] Record"),
+    ));
+    let app = open(cx, data(&[run("r_new", "verifier", false)]), &log);
+    app.window(cx, |w, _| assert!(w.try_find("check-progress").is_some()));
+    let height = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            assert!(w.try_find("check-progress").is_none());
+            w.find("check-body-end").bounds().top()
+        })
+    };
+    log.borrow_mut().push_str(&result("b", "recorded"));
+    support::wait(cx, 1100);
+    let before = height(cx);
+    log.borrow_mut()
+        .push_str(&say("[pass] It builds. I did not"));
+    support::wait(cx, 1100);
+    assert_eq!(height(cx), before);
+}

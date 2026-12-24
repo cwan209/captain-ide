@@ -19,6 +19,8 @@ pub struct Verdict {
     pub passed: Option<u32>,
     pub total: Option<u32>,
     pub summary: String,
+    /// Of check commands: the worker's.
+    pub run_id: Option<String>,
     verifier_run_id: Option<String>,
     created_at: String,
 }

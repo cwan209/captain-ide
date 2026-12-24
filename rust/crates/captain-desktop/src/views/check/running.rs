@@ -6,17 +6,19 @@ use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
 use serde_json::json;
 
 use super::commands::{Check, State, checks};
-use super::draw::{end_of, now, output};
-use super::entries::Entry;
+use super::draw::{end_of, last_rows, now, output};
+use super::entries::{Entry, Verdict};
 use super::view::{CheckView, EVERY};
 use crate::t;
 use crate::ui::parts;
 use crate::ui::status_ring::{Ring, StatusRing};
 use crate::ui::tone::Tone;
 
-/// Lines of its output a command shows: the one that runs, and one that is over.
+/// Lines of its output a command shows without a click: the one that runs, one that passed, and one
+/// that failed, few enough that its name stays in view.
 const LIVE: usize = 12;
-const OVER: usize = 3;
+const PASSED: usize = 3;
+const FAILED: usize = 5;
 
 impl CheckView {
     /// Whether commands may be running: the task is being checked and no verifier has started.
@@ -54,8 +56,43 @@ impl CheckView {
         }));
     }
 
-    /// Reads once what ran before the verifier on screen.
-    pub(super) fn read_commands(&mut self, run: &str, cx: &mut Context<Self>) {
+    /// Reads once the commands of the check on screen, unless they run now.
+    pub(super) fn read_commands(&mut self, e: &Entry, cx: &mut Context<Self>) {
+        match (&e.run, &e.commands) {
+            (Some(run), _) => self.read_before(run, cx),
+            (None, Some(v)) => self.read_failed(&e.key, v, cx),
+            (None, None) => {}
+        }
+    }
+
+    /// All commands of a round that failed. The daemon keeps the worker's last such round; of an
+    /// earlier one, and from an older daemon, only the failure in the verdict is left.
+    fn read_failed(&mut self, key: &str, v: &Verdict, cx: &mut Context<Self>) {
+        if self.before.contains_key(key) {
+            return;
+        }
+        let told = Check::of_verdict(&v.summary);
+        self.before
+            .insert(key.to_owned(), told.iter().cloned().collect());
+        let (Some(told), Some(run)) = (told, &v.run_id) else {
+            return;
+        };
+        let params = json!({"taskId": self.task, "runId": run});
+        let (reply, key) = (self.call("verdict.checks", &params, cx), key.to_owned());
+        cx.spawn(async move |this, cx| {
+            let got = checks(&reply.await).unwrap_or_default();
+            if got.iter().any(|c| c.same_failure(&told)) {
+                let _ = this.update(cx, |this, cx| {
+                    this.before.insert(key, got);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// What ran before a verifier.
+    fn read_before(&mut self, run: &str, cx: &mut Context<Self>) {
         if self.before.contains_key(run) {
             return;
         }
@@ -87,12 +124,15 @@ impl CheckView {
         match &e.run {
             Some(run) => self.before.get(run).map_or(&[], Vec::as_slice),
             None if e.live => &self.now,
-            None => &[],
+            None => self.before.get(&e.key).map_or(&[], Vec::as_slice),
         }
     }
 
-    pub(super) fn command_rows(all: &[Check], cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn command_rows(&self, e: &Entry, cx: &Context<Self>) -> Option<AnyElement> {
+        let all = self.commands_of(e);
         let (now, muted) = (now(), Tone::Muted.hsla(cx));
+        // The round ends with the first that fails.
+        let ended = all.iter().any(|c| c.state == State::Failed);
         let row = |(i, c): (usize, &Check)| {
             let running = c.state == State::Running;
             let mark = match c.state {
@@ -106,13 +146,28 @@ impl CheckView {
                 }
                 State::Waiting => div().text_color(muted).child("○").into_any_element(),
             };
-            let words = c.at_the_right(now);
-            let out = end_of(&c.output, if running { LIVE } else { OVER });
+            let words = match c.state {
+                State::Waiting if ended => t!("没有跑", "not run").to_owned(),
+                _ => c.at_the_right(now),
+            };
+            // A verifier's steps have its run's id.
+            let key = (format!("commands of {}", e.key), i);
+            let over = matches!(c.state, State::Passed | State::Failed);
+            let out = match c.state {
+                _ if over && self.open.contains(&key) => output(c.said().0, cx),
+                State::Passed => last_rows(&c.output, PASSED, cx),
+                State::Failed => output(&end_of(c.said().0, FAILED), cx),
+                State::Running | State::Waiting => output(&end_of(&c.output, LIVE), cx),
+            };
             v_flex()
                 .id(("check-command", i))
                 .test_support()
                 .aria_label(SharedString::from(format!("{} · {words}", c.command)))
                 .gap_1()
+                .when(over, |d| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(key.clone(), cx)))
+                })
                 .child(
                     h_flex()
                         .gap_2()
@@ -129,9 +184,7 @@ impl CheckView {
                         )
                         .child(div().flex_none().text_xs().text_color(muted).child(words)),
                 )
-                .when(!out.is_empty(), |d| {
-                    d.child(div().pl_6().child(output(&out, cx)))
-                })
+                .when(!c.said().0.is_empty(), |d| d.child(div().pl_6().child(out)))
         };
         (!all.is_empty()).then(|| {
             parts::card(cx)
