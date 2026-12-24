@@ -54,7 +54,7 @@ The installer checks the release signature, then puts everything under `~/.capta
 the folder your repositories are in, or one repository; it must exist. Open Capi.app; it starts the
 daemon if it isn't running. Upgrade later with `capi upgrade`.
 
-Capi was called Captain until December 2026. Releases up to v0.3.4 still install `Captain.app`; the next
+Capi was called Captain until December 2026. Releases up to v0.3.3 still install `Captain.app`; the next
 one turns it into `Capi.app` in the same place. Folders and settings keep the old name (`~/.captain`,
 `CAPTAIN_*`), and so does this repository.
 
