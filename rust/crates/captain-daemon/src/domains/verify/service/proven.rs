@@ -241,17 +241,21 @@ pub(super) fn noted(seen: &[Check]) -> String {
     )
 }
 
+/// A verifier ran the slow file by itself where the brief ruled out only the suite's command (real
+/// Claude, 12/24).
+const NOT_YOURS: &str = "Tests that the brief leaves to another task, the slow part of a suite by itself too, are not yours to run: judge the criterion from the code and the other tests.";
+
 /// For the verifier's brief.
 pub(super) fn section(seen: &[Check]) -> String {
     const TITLE: &str = "## Checks already run on these files";
     if seen.is_empty() {
         return format!(
-            "{TITLE}\n\nQuoll has no record of any. What the evidence says about tests is the worker's word; where a criterion rests on it, run that check once, as narrowly as it allows."
+            "{TITLE}\n\nQuoll has no record of any. What the evidence says about tests is the worker's word; where a criterion rests on it, run that check once, as narrowly as it allows. {NOT_YOURS}"
         );
     }
     let all: Vec<String> = seen.iter().map(Check::told).collect();
     format!(
-        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite).\n\n{}",
+        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite). {NOT_YOURS}\n\n{}",
         all.join("\n")
     )
 }
