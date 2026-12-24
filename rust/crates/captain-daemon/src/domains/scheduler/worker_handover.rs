@@ -239,23 +239,27 @@ impl WorkerHandover {
     /// Somebody told `run` how to go on, in its terminal or with a message: the card that asks for
     /// that is over. It stayed while the worker worked on, and hid what the worker said when it
     /// stopped again (exploratory TQ45, 12/23).
-    fn on_told(&self, run_id: &str) -> Result<(), CaptainError> {
+    pub(super) fn on_told(&self, run_id: &str) -> Result<(), CaptainError> {
         let run = self.store.query(|c| c.run_get(run_id))?.run;
         let Some(task_id) = run.task_id.filter(|_| run.role == RunRole::Worker) else {
             return Ok(());
         };
-        let mut cards = self.store.query(|c| {
-            c.ask_all(&AskListParams {
+        let (mut cards, own) = self.store.query(|c| {
+            let cards = c.ask_all(&AskListParams {
                 task_id: Some(task_id),
-                state: Some(AskState::Open),
                 route_to: Some("user".into()),
                 ..AskListParams::default()
-            })
+            })?;
+            Ok((cards, c.run_and_before(run_id)?))
         })?;
-        cards.retain(|a| a.run_id.as_deref() == Some(run_id));
+        cards.retain(|a| a.run_id.as_ref().is_some_and(|r| own.contains(r)));
+        let mut again = false;
         for a in cards {
             let quiet = is_card(&a, AskReason::WorkerQuiet);
-            if !quiet && !is_card(&a, AskReason::WorkerBlocked) {
+            if a.state == AskState::Answered {
+                again |= quiet || still_failing::is_card(&a);
+            }
+            if a.state != AskState::Open || !(quiet || is_card(&a, AskReason::WorkerBlocked)) {
                 continue;
             }
             let p = DismissParams {
@@ -264,10 +268,11 @@ impl WorkerHandover {
             };
             self.store
                 .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
-            if quiet {
-                // Else nobody hears it stop once more.
-                self.set_told(run_id, Told::Reminded);
-            }
+            again |= quiet;
+        }
+        if again {
+            // Else nobody hears it stop once more.
+            self.set_told(run_id, Told::Reminded);
         }
         Ok(())
     }
