@@ -120,8 +120,9 @@ impl CaptainOptions {
                 .min(100.0),
             checkpoint_idle_ms: (cfg.seconds("CAPTAIN_CHECKPOINT_IDLE_MIN", 50.0) * 60_000.0)
                 as i64,
-            // Below this the fresh session, which reads its instructions anew, saves next to nothing.
-            checkpoint_idle_ctx_pct: cfg.seconds("CAPTAIN_CHECKPOINT_IDLE_CTX_PCT", 15.0),
+            // The replacement costs about $0.36, for nothing when the person is back within the hour.
+            // At 22% it saved $0.32, or less than half of that when they come the next day (12/24).
+            checkpoint_idle_ctx_pct: cfg.seconds("CAPTAIN_CHECKPOINT_IDLE_CTX_PCT", 25.0),
             ask_ttl_ms: (cfg.seconds("CAPTAIN_ASK_TTL_H", 72.0) * 3_600_000.0) as i64,
             done_wait_ms: (cfg.seconds("CAPTAIN_DONE_WAIT_S", 600.0) * 1000.0) as i64,
             scheduler_on: cfg.flag("CAPTAIN_SCHEDULER"),
