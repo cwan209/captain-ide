@@ -203,6 +203,7 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     data.deps.push(captain_desktop::store::model::Dep {
         blocker_id: "t_a".into(),
         blocked_id: "t_b".into(),
+        ..Default::default()
     });
     let app = support::open(cx, data);
     app.window(cx, |w, _| {

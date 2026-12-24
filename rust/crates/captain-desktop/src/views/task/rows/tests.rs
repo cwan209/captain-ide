@@ -8,6 +8,7 @@ fn meta_has_waits_progress_and_cost_only_when_set() {
     d.deps.push(crate::store::model::Dep {
         blocker_id: "t_3".into(),
         blocked_id: "t_2".into(),
+        ..Default::default()
     });
     d.nodes[1].badges.done = 1;
     d.nodes[1].badges.total = 1;
@@ -17,6 +18,11 @@ fn meta_has_waits_progress_and_cost_only_when_set() {
     assert_eq!(meta(&d, get(&d, "t_2"), false), ["⇠1", "1/1"]);
     // The task it waited for is over: it waits no more.
     d.nodes[3].intent = "done".into();
+    assert_eq!(meta(&d, get(&d, "t_2"), false), ["1/1"]);
+    // It waits for the merge, not only for the work.
+    d.deps[0].until_merged = Some(true);
+    assert_eq!(meta(&d, get(&d, "t_2"), false), ["⇠1", "1/1"]);
+    d.deps[0].until_merged = Some(false);
     assert_eq!(meta(&d, get(&d, "t_2"), false), ["1/1"]);
 }
 

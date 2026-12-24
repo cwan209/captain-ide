@@ -14,7 +14,7 @@ pub fn still_waits(d: &Data, x: &Dep) -> bool {
         d.node(id)
             .is_some_and(|n| matches!(n.intent.as_str(), "done" | "cancelled"))
     };
-    !over(&x.blocker_id) && !over(&x.blocked_id)
+    (x.until_merged == Some(true) || !over(&x.blocker_id)) && !over(&x.blocked_id)
 }
 
 /// The muted bits after a task's title in the sidebar: `⇠1` (waits on one task), `2/5` (of its
