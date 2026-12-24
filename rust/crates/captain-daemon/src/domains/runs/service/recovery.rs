@@ -307,10 +307,14 @@ impl Runs {
                     tracing::info!(from = run.id, to = next.id, %was, quiet, "run resumed after daemon restart");
                 }
                 Err(e) => {
-                    ask(format!(
-                        "Run {} was {was} when the Captain daemon stopped; resuming it failed. Start it again.",
+                    let what = format!(
+                        "Run {} was {was} when the Captain daemon stopped; resuming it failed",
                         run.id
-                    ));
+                    );
+                    self.could_not_start(&run, was, killed_children.contains(&run.id), &what, &e);
+                    if run.role == RunRole::Leader {
+                        self.reroute_from_leader(&run.id);
+                    }
                     report.asked.push(run.id.clone());
                     tracing::error!(run_id = run.id, error = %e, "resume failed");
                 }
@@ -419,13 +423,11 @@ impl Runs {
             Ok(_) if knows => {}
             Ok(fresh) => self.tell_started_over(&run, &fresh),
             Err(e) => {
-                self.ask(
-                    &run.id,
-                    run.task_id.clone(),
-                    AskKind::Interrupted,
-                    format!("Run {} could not resume its session, and a fresh start failed too. Start it again.", run.id),
-                    None,
+                let what = format!(
+                    "Run {} could not resume its session, and a fresh start failed too",
+                    run.id
                 );
+                self.could_not_start(&run, RunState::Working, false, &what, &e);
                 tracing::error!(error = %e, "fresh start after failed resume failed");
             }
         }
@@ -637,10 +639,10 @@ impl Runs {
         let recovery = if self.opts.safe_mode {
             self.leave_for_later(interrupted, &killed_children)
         } else {
-            let mut items = self.left_in_safe_mode(&mut killed_children);
+            let (mut items, left) = self.left_over(&mut killed_children);
             items.extend(interrupted);
             let report = self.recover(items, &killed_children).await;
-            self.forget_left_in_safe_mode();
+            self.forget_left(left);
             report
         };
         if limited {

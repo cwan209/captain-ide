@@ -669,6 +669,11 @@ pub trait Adapter: Send + Sync {
     }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
+    /// What the prompt hook prints about a prompt that neither the person nor Captain wrote, so the
+    /// agent does not take it for the person's; `None`: the agent knows by itself.
+    fn stray_prompt_reply(&self, _prompt: &str) -> Option<String> {
+        None
+    }
     /// Drop per-run translation state once the run is over.
     fn forget(&self, run_id: &str);
     /// Where the agent keeps the log of session `session_ref`, most likely first; the daemon reads

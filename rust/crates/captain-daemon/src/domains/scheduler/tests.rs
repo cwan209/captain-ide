@@ -145,6 +145,20 @@ async fn start_failures_are_told_once_and_block_until_the_task_changes() {
             .iter()
             .all(|n| n.task.id != a)
     );
+    // The ask says that a restart tries again.
+    let blocked = |started: &str| {
+        h.store
+            .query(|c| super::stuck::start_blocked(c, &a, &task.updated_at, started))
+            .unwrap()
+    };
+    assert!(blocked(&asks[0].created_at));
+    assert!(!blocked("2999-01-01T00:00:00.000Z"));
+    // Something else is in the way now: the one ask says so.
+    let other = CaptainError::new(captain_protocol::ErrorCode::Validation, "no such model");
+    raise_start_failure(&h.store, &a, &task.title, &task.updated_at, "", &other).unwrap();
+    let asks = open_asks(&h, &a);
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].body.contains("no such model"));
     clear_start_failure(&h.store, &a).unwrap();
     assert!(open_asks(&h, &a).is_empty());
 }

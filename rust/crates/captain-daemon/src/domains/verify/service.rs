@@ -40,6 +40,7 @@ mod record;
 mod recovery;
 mod reworded;
 mod rework;
+mod settings_fixed;
 mod settle;
 pub(crate) mod told;
 mod turn_over;
@@ -732,6 +733,7 @@ impl Domain for Verify {
         self.lock()
             .subs
             .extend([on_commit, on_run, on_late, on_merge]);
+        Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);
         if !pending.is_empty() || !missed.is_empty() {

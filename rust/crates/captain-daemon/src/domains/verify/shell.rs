@@ -164,6 +164,10 @@ fn invocation(script: String, jail: &Jail) -> Result<(&'static str, Vec<String>)
     Ok(("/bin/sh", vec!["-c".into(), script]))
 }
 
+/// A command that ended is judged then, also when a server it started still holds its output: it
+/// was waited for until the timeout, and passed tests counted as failed (LD75, 12/24).
+const LINGER: Duration = Duration::from_secs(2);
+
 pub async fn shell_command(
     command: &str,
     cwd: &Path,
@@ -189,12 +193,15 @@ pub async fn shell_command(
         stdin: None,
         timeout,
         tail: OUTPUT_TAIL,
+        linger: Some(LINGER),
         ..Spec::default()
     })
     .await;
     // A silent failure (`test -f x`) would otherwise reach the person as an empty body.
     let why = if out.timed_out {
         format!("\n(timed out after {} s)", timeout.as_secs())
+    } else if out.code == 0 && out.left_running {
+        "\n(it left something running, which was stopped)".to_owned()
     } else if out.code == 0 {
         String::new()
     } else if out.code == proc::NOT_STARTED && !out.stderr.is_empty() {

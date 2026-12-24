@@ -59,6 +59,7 @@ impl Runs {
             st.claude_pids.remove(run_id);
             st.plans.remove(run_id);
             st.requests.remove(run_id);
+            st.written.forget(run_id);
             st.stopping.remove(run_id);
             (
                 st.resuming.remove(run_id),
@@ -205,6 +206,9 @@ impl Runs {
         let busy = matches!(run.state, RunState::Working | RunState::WaitingPermission);
         {
             let mut st = lock(&self.st);
+            if run.role == RunRole::Captain {
+                st.written.given(&run.id, origin, text);
+            }
             self.sending(&mut st, &run.id, &m, busy);
             self.save_unread(&st, &run.id);
         }
