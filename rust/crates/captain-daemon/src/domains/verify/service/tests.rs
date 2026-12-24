@@ -124,6 +124,53 @@ async fn a_failing_command_fails_without_a_verifier() {
 }
 
 #[tokio::test]
+async fn the_commands_show_while_they_run_and_beside_the_verifier_after() {
+    let h = Harness::new(true).await;
+    let go = h.rt.config.home.join("go");
+    let wait = format!(
+        "echo building; until [ -f {} ]; do sleep 0.05; done",
+        go.display()
+    );
+    config(
+        &h,
+        &json!({"verify": {"commands": ["echo linted", wait, "echo tested"]}}),
+    );
+    let id = task(&h).await;
+    let look = async |p: serde_json::Value| h.ok("verdict.checks", p).await["commands"].clone();
+    let part = |list: &serde_json::Value, key: &str| -> Vec<serde_json::Value> {
+        let all = list.as_array().unwrap();
+        all.iter().map(|c| c[key].clone()).collect()
+    };
+    assert_eq!(look(json!({"taskId": id})).await, json!([]));
+
+    let watch = async {
+        loop {
+            let now = look(json!({"taskId": id})).await;
+            if now[1]["output"] == "building" {
+                assert_eq!(part(&now, "state"), ["passed", "running", "waiting"]);
+                assert_eq!(now[0]["output"], "linted");
+                assert!(now[1]["startedAt"].is_string() && now[1]["endedAt"].is_null());
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        std::fs::write(&go, "").unwrap();
+    };
+    let (out, ()) = tokio::join!(h.ok("task.verify", json!({"id": id})), watch);
+
+    assert_eq!(look(json!({"taskId": id})).await, json!([]), "over");
+    let run = out["verifierRunId"].as_str().unwrap();
+    let after = look(json!({"taskId": id, "runId": run})).await;
+    assert_eq!(part(&after, "state"), ["passed", "passed", "passed"]);
+    assert_eq!(part(&after, "output"), ["linted", "building", "tested"]);
+    let other = task(&h).await;
+    let e = h
+        .user("verdict.checks", json!({"taskId": other, "runId": run}))
+        .await;
+    assert!(e.is_err());
+}
+
+#[tokio::test]
 async fn a_pass_finishes_the_task_and_a_verdict_counts_once() {
     let h = Harness::new(true).await;
     let id = task(&h).await;

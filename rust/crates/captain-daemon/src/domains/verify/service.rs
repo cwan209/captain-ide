@@ -24,6 +24,7 @@ use serde_json::Value;
 pub mod answers;
 mod brief;
 mod changed;
+mod checks;
 mod died;
 pub(crate) mod findings;
 mod handed_early;
@@ -49,7 +50,7 @@ mod withdraw;
 pub(crate) use reworded::reworded_since;
 
 use super::in_flight::{InFlightFile, Saved};
-use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
+use super::shell::{Jail, JailPaths, tmp_dirs};
 use super::verifier_model;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -63,6 +64,7 @@ use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use checks::Checks;
 use died::{Died, Kept};
 
 /// Failed verifier checks on one task before its next failure goes to the person, not the leader.
@@ -242,6 +244,7 @@ pub struct Verify {
     state: Mutex<State>,
     trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
+    checks: Checks,
     /// Leaders told of a person's answer: the tasks to check again when their turn ends.
     after_turn_of: InFlightFile<Vec<String>>,
     /// Held while a verdict is acted on; stopping waits for it.
@@ -278,6 +281,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
+            checks: Checks::default(),
             after_turn_of,
             acting: tokio::sync::RwLock::default(),
         })
@@ -389,20 +393,13 @@ impl Verify {
         // alone. So it does where a light task changed no file.
         let untouched = self.light_and_untouched(task, own.as_ref(), &place).await?;
         let commands = self.checks_for(repo.as_deref().filter(|_| !untouched))?;
-        let mut results: Vec<CommandResult> = Vec::new();
         let jail = if commands.is_empty() {
             Jail::default()
         } else {
             self.jail(Path::new(place.path())).await
         };
-        for command in &commands {
-            let r = shell_command(command, Path::new(place.path()), self.timeout, &jail).await;
-            let ok = r.ok;
-            results.push(r);
-            if !ok {
-                break;
-            }
-        }
+        let live = self.checks.begin(&task.id, &commands, &self.rt.clock);
+        let results = live.run(Path::new(place.path()), self.timeout, &jail).await;
         // Dropped while the commands ran: the person spoke to the worker (#343), or the task's
         // status changed.
         self.drop_withdrawn(&task.id)?;
@@ -454,6 +451,7 @@ impl Verify {
         let runs = self
             .start_panel(&task.id, models, brief, Kept::first(since, worded), judge)
             .await?;
+        live.keep(&self.rt.config.runs_dir, &runs);
         Ok(VerifyOut {
             verdict: None,
             verifier_run_id: runs.first().cloned(),
@@ -697,6 +695,7 @@ impl Domain for Verify {
                     .await
             }
         })?;
+        self.register_checks(reg)?;
         let me = Arc::clone(&self);
         reg.sync("verdict.record", move |p: RecordParams, call: &Call| {
             let run = call.caller.run.as_ref().ok_or_else(|| {
