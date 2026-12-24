@@ -2,6 +2,7 @@
 //! custom block whose text is still the code (so the page's text and comment offsets don't move
 //! and select-all copies the source). A block that does not parse stays a code block.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::text::{
@@ -10,8 +11,8 @@ use gpui_kit::base::text::{
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TextRun, Window, canvas, div,
-    point, px,
+    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, TextRun,
+    Window, canvas, div, point, px,
 };
 
 use super::compound::layout;
@@ -117,12 +118,34 @@ fn draw(
     Fit::new(format!("diagram-{start}"), pictures, open, window, cx).into_any_element()
 }
 
+/// What a click on a node does; it gets the node's place in the graph.
+pub type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// Where the boxes and arrows of a graph go, by the size of each box.
+pub type Place = fn(&Graph, &[(f32, f32)]) -> Placed;
+
+/// A graph that was not written as text, placed by `place`, whose boxes can be clicked. Their ids
+/// are `id-<node id>`.
+#[must_use]
+pub fn clickable(
+    id: &str,
+    graph: &Graph,
+    place: Place,
+    pick: &Pick,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let placed = place(graph, &sizes(graph, window));
+    let picture = painted(graph, &placed, Some((id, pick)), cx);
+    Fit::new(id.to_owned(), vec![picture], None, window, cx).into_any_element()
+}
+
+fn sizes(graph: &Graph, window: &Window) -> Vec<(f32, f32)> {
+    let nodes = graph.nodes.iter();
+    nodes.map(|n| box_size(n.shape, &n.label, window)).collect()
+}
+
 fn picture(graph: &Graph, window: &Window, cx: &App) -> Picture {
-    let sizes: Vec<(f32, f32)> = graph
-        .nodes
-        .iter()
-        .map(|n| box_size(n.shape, &n.label, window))
-        .collect();
     let labels: Vec<Option<(f32, f32)>> = graph
         .edges
         .iter()
@@ -133,7 +156,15 @@ fn picture(graph: &Graph, window: &Window, cx: &App) -> Picture {
             })
         })
         .collect();
-    let placed = layout(graph, &sizes, &labels);
+    painted(
+        graph,
+        &layout(graph, &sizes(graph, window), &labels),
+        None,
+        cx,
+    )
+}
+
+fn painted(graph: &Graph, placed: &Placed, pick: Option<(&str, &Pick)>, cx: &App) -> Picture {
     let colours = Colours::of(cx);
     let frames = graph
         .groups
@@ -144,12 +175,25 @@ fn picture(graph: &Graph, window: &Window, cx: &App) -> Picture {
         .nodes
         .iter()
         .zip(&placed.nodes)
-        .map(|(n, r)| node_box(n.shape, &n.label, *r, &colours).into_any_element());
+        .enumerate()
+        .map(|(i, (n, r))| {
+            let b = node_box(n.shape, &n.label, *r, &colours);
+            let Some((id, pick)) = pick else {
+                return b.into_any_element();
+            };
+            let pick = Rc::clone(pick);
+            b.id(SharedString::from(format!("{id}-{}", n.id)))
+                .test_support()
+                .cursor_pointer()
+                .hover(|s| s.border_color(colours.text))
+                .on_click(move |_, window, cx| pick(i, window, cx))
+                .into_any_element()
+        });
     let tags =
         graph.edges.iter().zip(&placed.labels).filter_map(|(e, r)| {
             Some(tag(e.label.as_deref()?, (*r)?, &colours).into_any_element())
         });
-    let lines = lines(graph, &placed, &colours).into_any_element();
+    let lines = lines(graph, placed, &colours).into_any_element();
     Picture {
         width: placed.width,
         height: placed.height,
@@ -240,7 +284,7 @@ fn frame(title: &str, r: Rect, c: &Colours) -> impl IntoElement {
         .child(SharedString::from(title.to_owned()))
 }
 
-fn node_box(shape: Shape, label: &[String], r: Rect, c: &Colours) -> impl IntoElement {
+fn node_box(shape: Shape, label: &[String], r: Rect, c: &Colours) -> gpui_kit::Div {
     let text = v_flex()
         .size_full()
         .items_center()

@@ -31,7 +31,7 @@ impl Writing {
 }
 
 /// Where `name` is kept in Captain's home; `None` before `install`.
-pub(super) fn in_home(name: &str, cx: &App) -> Option<PathBuf> {
+pub(crate) fn in_home(name: &str, cx: &App) -> Option<PathBuf> {
     cx.try_global::<Home>().map(|h| h.0.join(name))
 }
 

@@ -13,6 +13,7 @@
 1.56.0（12/24）：加 `lesson.list`、`lesson.keep`、`lesson.drop`（做完的任务里得出的经验，只有人能留下或丢掉，留下的才给同仓库后来的任务），实体 `lesson` 和它的三个事件；`task.delete` 加可选 `dropLessons`，结果加可选 `lessons`（留下的经验有几条）。
 1.54.0（12/24）：`plan.setParts` 的 `parts` 加可选 `background`（现在怎样、为什么要改）；decision 加可选 `question`（要决定什么）、`background`（没看过别的内容的人要知道什么才能选）、`details` 和 `alternatives`（最多 3 个别的选项）。每个选项回答同样的几件事：`does`、`pros`、`cons`、`effort`、`changes`，页面才能并排比较。`alternatives` 和旧的 `alternative` 二选一。
 1.53.0（12/23）：`browser.click` 加可选 `dialog`（`accept`：这一次点击弹出的确认框答「确定」，不写就是「取消」），结果加可选 `dialog`（弹了什么、怎么答的）。加 `browser.upload`（给网页选文件）。agent 只能在本机网页上用这两样，只能传自己任务文件夹里的文件。权限同 `browser.click`。
+1.59.0（12/24）：run 加可选 `activity`（agent 现在在做什么，从它用的工具看出来：`coding` 写代码、`testing` 跑测试、`debugging` 测试没过、还没改、`reading` 看代码；看不出来就没有），变了发事件 `run.activity_changed`。只在内存里，daemon 重启后等下一次工具调用才有。
 1.58.0（12/24）：`task.addDep` 加可选 `untilMerged`（等前一个任务的 PR 被合并，不只是做完；之后已批准的后一个任务自己开工）。依赖加可选 `untilMerged`：`true` 还在等，`false` 已合并，没有这个字段就是做完即可。
 1.57.0（12/24）：加 `task.mergePr`（合并任务的 PR，用 GitHub 上那个仓库默认的合并方式，可带 `headSha`：人看到的提交，变了就不合并）和 `task.readyPr`（把草稿 PR 标成 ready for review）。只有人能调用，agent 不行；`task.mergePr` 不能撤销，要 `confirmed`。
 1.50.0（12/23）：ask 加可选 `reason`（daemon 出这张卡的原因，固定代码，例如 `merge_conflict`；程序认卡片看它，不再匹配正文的英文）。没有代码的旧卡和 agent 自己提的问题没有这个字段；不认识的代码当作没有。

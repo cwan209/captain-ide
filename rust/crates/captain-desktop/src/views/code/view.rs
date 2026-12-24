@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffMode, DiffSide, DiffState};
+use gpui_kit::component::diff::{DiffAnnotation, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -506,35 +506,7 @@ impl CodeView {
             Shown::Patch {
                 cut: true, text, ..
             } if !has_lines(text) => div().into_any_element(),
-            Shown::Patch { state, text, .. } => div()
-                .id("code-diff")
-                .test_support()
-                .aria_label("diff")
-                .size_full()
-                .child(
-                    // Wrapped, not clipped: split columns otherwise cut long lines at their edge
-                    // and only a shared sideways scroll shows the rest (desktop dogfood #604).
-                    Diff::new(state)
-                        .line_number(true)
-                        .sticky_header(true)
-                        .soft_wrap(true)
-                        .annotations(self.marks.2.iter().cloned())
-                        .render_annotation({
-                            let notes = self.notes.clone();
-                            move |a, _, cx| {
-                                let id = a.id().to_string();
-                                let placed = a.position().is_some();
-                                notes.update(cx, |n, cx| n.card(&id, placed, cx))
-                            }
-                        })
-                        .on_add_annotation({
-                            let (notes, text) = (self.notes.clone(), text.clone());
-                            move |range, window, cx| {
-                                notes.update(cx, |n, cx| n.comment_on(range, &text, window, cx));
-                            }
-                        }),
-                )
-                .into_any_element(),
+            Shown::Patch { state, text, .. } => self.patch_body(state, text),
         };
         v_flex()
             .relative()

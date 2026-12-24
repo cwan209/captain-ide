@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use captain_client::CallOptions;
 use captain_protocol::ErrorCode;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Global, Task};
+use gpui_kit::{App, Entity, EntityId, Global, Task};
 
 use super::card::{Card, Send, TextKind};
 use super::view::kept_as;
@@ -37,8 +37,9 @@ pub struct Answers {
     /// The card a page asked for, and how many times one was.
     pub wanted: String,
     pub wants: usize,
-    /// Asks whose cards the PR strip of the page on screen has in its own lines.
-    in_strip: HashSet<String>,
+    /// Asks whose cards a PR strip has in its own lines, by strip: pages stay alive once opened,
+    /// and strips that wrote one shared list would answer each other for ever.
+    in_strip: HashMap<EntityId, HashSet<String>>,
     /// Until when a press is not one for the card it lands on.
     until: Option<Instant>,
     /// Asks whose answer failed, and the failure in the strip.
@@ -74,23 +75,29 @@ pub fn is_away(id: &str, cx: &App) -> bool {
         .is_some_and(|h| h.0.read(cx).away.contains(id))
 }
 
-/// The PR strip on screen has the cards of asks `ids`, and no others.
-pub fn in_strip(ids: impl IntoIterator<Item = String>, cx: &mut App) {
+/// The PR strip `strip` has the cards of asks `ids`, and no others.
+pub fn in_strip(strip: EntityId, ids: impl IntoIterator<Item = String>, cx: &mut App) {
     let ids: HashSet<String> = ids.into_iter().collect();
     let answers = answers(cx);
-    if answers.read(cx).in_strip != ids {
-        answers.update(cx, |a, cx| {
-            a.in_strip = ids;
-            cx.notify();
-        });
+    let had = answers.read(cx).in_strip.get(&strip);
+    if had.map_or(ids.is_empty(), |had| *had == ids) {
+        return;
     }
+    answers.update(cx, |a, cx| {
+        if ids.is_empty() {
+            a.in_strip.remove(&strip);
+        } else {
+            a.in_strip.insert(strip, ids);
+        }
+        cx.notify();
+    });
 }
 
 /// The page's own list leaves the card of ask `id` out: its PR strip has it.
 #[must_use]
 pub fn is_in_strip(id: &str, cx: &App) -> bool {
     cx.try_global::<Handle>()
-        .is_some_and(|h| h.0.read(cx).in_strip.contains(id))
+        .is_some_and(|h| h.0.read(cx).in_strip.values().any(|ids| ids.contains(id)))
 }
 
 /// How many asks wait on the person, without those just answered.

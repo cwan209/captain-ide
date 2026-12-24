@@ -18,6 +18,26 @@ fn a_brief_says_what_the_task_does_in_its_first_paragraph() {
 }
 
 #[test]
+fn links_pictures_and_check_boxes_are_words_on_the_row() {
+    assert_eq!(
+        says("See [the **spec**](https://x.y/z) for a[0] and [b](c.md)."),
+        "See the spec for a[0] and b."
+    );
+    assert_eq!(says("![flow](flow.png)\n\n画出流程"), "画出流程");
+    assert_eq!(says("- [ ] 加一张表\n- [x] 加索引"), "加一张表加索引");
+    assert_eq!(says("open [ bracket"), "open [ bracket");
+}
+
+#[test]
+fn a_wait_for_a_task_outside_the_plan_is_no_promise_to_start() {
+    let mut d = tree();
+    d.nodes[3].wave = Some(1);
+    assert!(!starts_at_once(&d, "t_0004"));
+    d.nodes[3].wave = Some(0);
+    assert!(starts_at_once(&d, "t_0004"));
+}
+
+#[test]
 fn a_task_in_a_waiting_group_does_not_start_at_once() {
     let mut d = tree();
     assert!(starts_at_once(&d, "t_0003"));

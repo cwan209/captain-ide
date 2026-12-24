@@ -175,7 +175,7 @@ impl Scheduler {
             tracing::error!(error = %err, "leader pass failed");
         }
         self.settle_splits().await;
-        if let Err(err) = self.settle_merges() {
+        if let Err(err) = self.settle_merges().await {
             tracing::error!(error = %err, "could not look for merges tasks wait for");
         }
         let picked = match self.pick() {
@@ -222,8 +222,11 @@ impl Scheduler {
     async fn dispatch(&self, task: &TaskNode) {
         let started = async {
             let brief = giving::brief(&self.rt, &self.store, &task.task.id)?.brief;
-            let (model, effort) =
-                crate::domains::tasks::inherit::model_and_effort(&self.store, &task.task)?;
+            let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
+                &self.store,
+                &task.task,
+                RunRole::Worker,
+            )?;
             let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
             let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
             req.effort = effort;

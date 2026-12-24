@@ -42,6 +42,8 @@ pub struct TaskRow {
     pub model: Cell,
     pub effort: Cell,
     pub after: Vec<After>,
+    /// The group it is in that waits, when it names nothing itself.
+    pub with: Option<After>,
     pub lines: Vec<Line>,
     pub open_comments: usize,
     pub option: bool,
@@ -72,7 +74,31 @@ pub fn rows(d: &PlanData) -> Vec<TaskRow> {
             })
             .collect();
     }
+    let with: Vec<Option<After>> = out.iter().map(|r| waiting_group(&out, r)).collect();
+    for (r, w) in out.iter_mut().zip(with) {
+        r.with = w;
+    }
     out
+}
+
+/// The nearest group around `r` that waits, unless `r` waits for something by name.
+fn waiting_group(rows: &[TaskRow], r: &TaskRow) -> Option<After> {
+    if !r.after.is_empty() {
+        return None;
+    }
+    let mut at = r;
+    // Bad data with a cycle must not hang a render.
+    for _ in 0..32 {
+        at = rows.iter().find(|x| x.id == at.parent_id)?;
+        if !at.after.is_empty() {
+            return Some(After {
+                id: at.id.clone(),
+                number: at.number.clone(),
+                title: at.title.clone(),
+            });
+        }
+    }
+    None
 }
 
 /// Live children of `parent`, in stored order.
@@ -117,6 +143,7 @@ fn row(d: &PlanData, n: &PlanNode, parent: &str, number: &str, depth: usize) -> 
         model,
         effort,
         after: Vec::new(),
+        with: None,
         lines: lines(&n.acceptance),
         open_comments: d.open_on(&n.id),
         option: n.is_option,

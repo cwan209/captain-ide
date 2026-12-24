@@ -97,7 +97,10 @@ mod tests {
             base: "abc".into(),
             landed: Vec::new(),
         };
-        h.domains.verify.brief(&task, Some(&own), &[]).unwrap()
+        h.domains
+            .verify
+            .brief(&task, Some(&own), Some(&[]))
+            .unwrap()
     }
 
     /// A version of the eval `trial` that asks, is told `said`, and logs what it did.
