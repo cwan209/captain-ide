@@ -4,6 +4,8 @@
 //! `style`, `click`, …) are skipped. Anything else is an error, so the caller shows the block as
 //! code instead of a half-drawn picture.
 
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+
 /// Which way ranks run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
@@ -439,7 +441,41 @@ fn label_lines(text: &str) -> Vec<String> {
         .replace("<br />", "\n")
         .replace("<br>", "\n")
         .replace("\\n", "\n");
-    t.lines().map(|l| l.trim().to_owned()).collect()
+    t.lines().flat_map(|l| wrapped(l.trim())).collect()
+}
+
+/// About the 200 px at which Mermaid breaks a label. In one line, a sentence in one box made the
+/// whole picture so wide that nothing in it could be read (12/24).
+const WIDEST: usize = 36;
+
+/// `line` in lines of at most [`WIDEST`] columns, broken between words where there are any.
+fn wrapped(line: &str) -> Vec<String> {
+    let push = |out: &mut Vec<String>, c| {
+        if let Some(last) = out.last_mut() {
+            last.push(c);
+        }
+    };
+    let mut out = vec![String::new()];
+    let mut used = 0;
+    for word in line.split(' ') {
+        if used > 0 && used + 1 + word.width() > WIDEST {
+            out.push(String::new());
+            used = 0;
+        } else if used > 0 {
+            push(&mut out, ' ');
+            used += 1;
+        }
+        for c in word.chars() {
+            let wide = c.width().unwrap_or(0);
+            if used + wide > WIDEST {
+                out.push(String::new());
+                used = 0;
+            }
+            push(&mut out, c);
+            used += wide;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
