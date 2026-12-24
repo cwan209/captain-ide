@@ -423,13 +423,11 @@ impl Runs {
             Ok(_) if knows => {}
             Ok(fresh) => self.tell_started_over(&run, &fresh),
             Err(e) => {
-                self.ask(
-                    &run.id,
-                    run.task_id.clone(),
-                    AskKind::Interrupted,
-                    format!("Run {} could not resume its session, and a fresh start failed too. Start it again.", run.id),
-                    None,
+                let what = format!(
+                    "Run {} could not resume its session, and a fresh start failed too",
+                    run.id
                 );
+                self.could_not_start(&run, RunState::Working, false, &what, &e);
                 tracing::error!(error = %e, "fresh start after failed resume failed");
             }
         }

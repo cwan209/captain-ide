@@ -7,8 +7,10 @@ use captain_core::{AskKind, AskState, CreateAskParams, Run, RunState};
 use captain_protocol::CaptainError;
 
 use super::Runs;
+use super::never_started::starts_again;
 use super::safe_mode::Left;
 use crate::domains::asks::with_fix;
+use crate::run_control::cut_off;
 
 impl Runs {
     /// `what`: the card's beginning, which says what failed; the reason and the way on follow it.
@@ -20,18 +22,32 @@ impl Runs {
         what: &str,
         e: &CaptainError,
     ) {
+        // A verifier, a trial and Captain itself are taken up by their own domains.
+        let again = starts_again(run);
+        // The daemon's own stop is no failure: the next one goes on, and there is nothing to tell.
+        if again && cut_off(e) {
+            self.leave(vec![Left {
+                run_id: run.id.clone(),
+                was,
+                killed_children,
+                card: None,
+            }]);
+            return;
+        }
+        let then = if again {
+            ", or restart the daemon: it tries again then"
+        } else {
+            ""
+        };
         let card = self.file_ask(&CreateAskParams {
-            body: format!(
-                "{what}: {} Start it again, or restart the daemon: it tries again then.",
-                with_fix(e)
-            ),
+            body: format!("{what}: {} Start it again{then}.", with_fix(e)),
             task_id: run.task_id.clone(),
             run_id: Some(run.id.clone()),
             kind: Some(AskKind::Interrupted),
             ..CreateAskParams::default()
         });
         // Without its card nobody could say that it need not go on.
-        if card.is_some() {
+        if again && card.is_some() {
             self.leave(vec![Left {
                 run_id: run.id.clone(),
                 was,

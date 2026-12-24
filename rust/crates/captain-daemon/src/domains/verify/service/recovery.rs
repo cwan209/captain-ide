@@ -5,7 +5,7 @@ use super::died::Died;
 use super::{Panel, Seen, Verify};
 use crate::domains::asks::with_fix;
 use crate::domains::disk::WORKS_AGAIN;
-use crate::run_control::short_id;
+use crate::run_control::{cut_off, short_id};
 use captain_core::domains::asks::DismissParams;
 use captain_core::{AskKind, AskListParams, AskState, Core, ReadEventsParams, TaskIntent, Verdict};
 use captain_protocol::CaptainError;
@@ -57,6 +57,11 @@ impl Verify {
             self.close_cut_short(&task_id);
             if let Err(err) = self.recover_one(&task_id, saved.clone()).await {
                 tracing::warn!(task = task_id, error = %err, "could not finish a verification cut short by a restart");
+                // The daemon's own stop is no failure: the next one goes on with it.
+                if cut_off(&err) {
+                    self.saved.set(&task_id, saved);
+                    continue;
+                }
                 let id = short_id(&task_id);
                 let _ = self.stuck(
                     &task_id,

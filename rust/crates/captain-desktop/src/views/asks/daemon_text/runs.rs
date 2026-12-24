@@ -1,5 +1,6 @@
 //! Agents that went quiet, lost their session or have a word for the person.
 
+use super::start::cause;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
 
@@ -8,7 +9,7 @@ const SILENT_RUN: &str = " has shown no activity (no hook signal, no terminal ou
 const NOT_STARTED: &str = " has not started its session after ";
 const FRESH: &str = " could not resume its session, so ";
 const MANY_FRESH: &str = " agents could not resume their sessions, so each started a fresh one from its task brief. Earlier conversations are not in their context:\n";
-const FRESH_FAILED: &str = " could not resume its session, and a fresh start failed too.";
+const FRESH_FAILED: &str = " could not resume its session, and a fresh start failed too";
 const TRUST_FAILED: &str = " stopped at Claude's trust dialog, and starting it again failed: ";
 const TRUST_FAILED_END: &str = " Start it again.";
 const UNDELIVERED: &str = "A message could not be delivered safely";
@@ -228,14 +229,21 @@ fn run(b: &str) -> Option<Said> {
             Next::OpenTask,
         );
     }
-    if b.contains(FRESH_FAILED) {
+    if let Some((_, why)) = b.split_once(FRESH_FAILED) {
+        // Daemons before 12/24 gave no reason.
+        let why = why
+            .strip_prefix(": ")
+            .and_then(|w| w.split_once(" Start it again"));
+        let (why, how) = why.map_or_else(Default::default, |(w, _)| cause(w));
+        let zh = if why.is_empty() { "" } else { "：" };
+        let en = if why.is_empty() { "" } else { ": " };
+        let how = how.map_or_else(String::new, |h| format!("\n{h}"));
         return some(
             lost,
-            t!(
-                "agent 的会话接不上，重新开也失败了。",
-                "The agent's session could not be picked up, and a new one did not start either."
-            )
-            .to_owned(),
+            tf!(
+                "agent 的会话接不上，重新开也失败了{zh}{why}。{how}",
+                "The agent's session could not be picked up, and a new one did not start either{en}{why}.{how}"
+            ),
             Next::Start { leader: false },
         );
     }
