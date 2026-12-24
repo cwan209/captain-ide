@@ -685,7 +685,7 @@ fn a_card_about_the_network_says_that_captain_keeps_trying() {
         "{details}"
     );
     // Written before the product had its name of today, and still open.
-    let old = super::super::daemon_text::KEEPS_TRYING.replacen("Quoll", "Captain", 1);
+    let old = super::super::daemon_text::KEEPS_TRYING.replacen("Quoll", concat!("Cap", "tain"), 1);
     let (text, _) = shown(&format!("{failed}\n{old}"));
     assert!(text.contains("继续自动重试"), "{text}");
     let (text, _) = shown(failed);

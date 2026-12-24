@@ -319,6 +319,10 @@ fn replay(file: &Path) -> Vec<String> {
                         if k == "comment_threads" {
                             r.remove("code");
                         }
+                        if k == "task_deps" {
+                            // 1.58: neither do waits for a merge.
+                            r.remove("until_merged");
+                        }
                         if k == "plans" {
                             r.remove("parts");
                         }

@@ -66,6 +66,15 @@ pub struct NotificationsConfig {
     pub when_closed: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LessonsConfig {
+    /// Read finished tasks for lessons, and give later tasks those the person kept. Off unless
+    /// asked for (Luke 12/24).
+    #[serde(default)]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TaskConfig {
     pub verify: VerifyConfig,
@@ -74,6 +83,7 @@ pub struct TaskConfig {
     pub terminal: TerminalConfig,
     pub setup: SetupConfig,
     pub notifications: NotificationsConfig,
+    pub lessons: LessonsConfig,
     /// One line per problem, for the daemon log.
     pub errors: Vec<String>,
     /// The file as a whole says nothing: it is not JSON, or cannot be read.
@@ -147,6 +157,7 @@ pub fn load(home: &Path) -> TaskConfig {
     out.git = section(&obj, "git", &mut errors).unwrap_or_default();
     out.setup = section(&obj, "setup", &mut errors).unwrap_or_default();
     out.notifications = section(&obj, "notifications", &mut errors).unwrap_or_default();
+    out.lessons = section(&obj, "lessons", &mut errors).unwrap_or_default();
     out.reply_style = section(&obj, "replyStyle", &mut errors);
     out.terminal = section(&obj, "terminal", &mut errors).unwrap_or_default();
     // TS bounds it to 0..=1440 minutes and drops the section otherwise.

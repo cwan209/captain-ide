@@ -631,17 +631,17 @@ fn describe(e: &Event) -> String {
                 .join("; ")
         }
         "task.deps_changed" => {
-            let added = get("added");
-            let dep = added.or_else(|| get("removed"));
-            format!(
-                "{} {}",
-                if added.is_none() {
-                    "unblocked by"
-                } else {
-                    "blocked by"
-                },
-                js_string(dep.and_then(|d| d.get("blockerId")))
-            )
+            let (does, dep) = [
+                ("blocked by", "added"),
+                ("waits for the merge of", "waits"),
+                ("no longer waits for the merge of", "merged"),
+            ]
+            .into_iter()
+            .find_map(|(does, key)| Some((does, get(key)?)))
+            .map_or(("unblocked by", get("removed")), |(does, d)| {
+                (does, Some(d))
+            });
+            format!("{does} {}", js_string(dep.and_then(|d| d.get("blockerId"))))
         }
         "task.archived" => "archived".into(),
         "task.unarchived" => "unarchived".into(),

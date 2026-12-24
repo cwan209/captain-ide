@@ -205,6 +205,9 @@ pub struct Task {
 pub struct TaskDep {
     pub blocker_id: String,
     pub blocked_id: String,
+    /// The PR of the first has to be merged: true while it is not, false once it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until_merged: Option<bool>,
 }
 
 /// Aggregates over a subtree, for home-page badges.

@@ -23,7 +23,8 @@ use crate::events::Committed;
 /// Ends the note of a merge Captain made in a finished task's branch.
 pub(in crate::domains) const UNCHECKED: &str = "The two together were not verified again.";
 const CHECKING: &str = "Checked again together with what was merged in: this repository has no CI";
-const BROKEN: &str = "no longer passes with what was merged in";
+/// Captain reads it too (`captain/service/recheck_news.rs`).
+pub(in crate::domains) const BROKEN: &str = "no longer passes with what was merged in";
 /// Several PRs merged in a row are one check.
 const QUIET_MS: i64 = 60_000;
 const TICK: Duration = Duration::from_secs(5);
@@ -55,7 +56,7 @@ fn is_merge(text: &str) -> bool {
 }
 
 /// Whether something was merged into the task's branch since its last check ended.
-fn unchecked(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
+pub(in crate::domains) fn unchecked(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
     let past = c.task_past(task_id)?;
     let Some(merged) = past.iter().rfind(|i| is_merge(&i.text)) else {
         return Ok(false);
@@ -64,6 +65,21 @@ fn unchecked(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
     Ok(!verdicts
         .iter()
         .any(|v| v.stage == VerdictStage::Verifier && v.created_at > merged.ts))
+}
+
+/// Whether the finished task, or a part of it with a PR of its own, waits for such a check.
+pub(in crate::domains) fn pending(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
+    let nodes = c.task_nodes()?;
+    let parts = nodes
+        .values()
+        .map(|n| &n.task)
+        .filter(|t| t.parent_id.as_deref() == Some(task_id) && t.archived_at.is_none());
+    for id in std::iter::once(task_id).chain(parts.map(|t| t.id.as_str())) {
+        if unchecked(c, id)? && !checks_seen(c, id)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the check that just ended was one of these, not one the person asked for.

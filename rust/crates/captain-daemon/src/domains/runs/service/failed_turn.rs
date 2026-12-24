@@ -11,6 +11,7 @@ use captain_core::{Ask, AskKind, Run, RunRole, RunState, TaskIntent, TaskPhase};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::{Request, Runs, conflict, lock, validation};
+use crate::domains::lessons::giving;
 use crate::domains::scheduler::leader_guide::leader_brief;
 use crate::run_control::StartRunRequest;
 use crate::supervisor::StopOptions;
@@ -168,7 +169,7 @@ impl Runs {
         let mut req = if let Some(r) = stored {
             r
         } else {
-            let brief = self.store.query(|c| c.task_brief(&task_id))?.brief;
+            let brief = giving::brief_for(&self.rt, &self.store, &task_id, run.role)?;
             let brief = if run.role == RunRole::Leader {
                 leader_brief(&brief, &task_id, task.phase == TaskPhase::Draft)
             } else {

@@ -95,19 +95,31 @@ fn read(out: impl std::io::BufRead) -> Option<BTreeMap<String, String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::os::unix::fs::PermissionsExt as _;
+pub mod tests {
+    use std::path::Path;
     use std::time::Instant;
 
     use super::*;
 
+    /// A program that runs `text`. Another process writes it: a test that starts something while
+    /// this one held the file open for writing would hand that on, and Linux refuses to run a file
+    /// somebody still writes ("Text file busy").
+    pub fn script(path: &Path, text: &str) -> String {
+        let write = r#"printf '#!/bin/sh\n%s\n' "$1" > "$2" && chmod 755 "$2""#;
+        let done = Command::new("/bin/sh")
+            .args(["-c", write, "sh", text])
+            .arg(path)
+            .status();
+        assert!(done.unwrap().success());
+        path.display().to_string()
+    }
+
     /// A login shell with this profile.
     fn shell(dir: &tempfile::TempDir, profile: &str) -> String {
-        let path = dir.path().join("shell");
-        let text = format!("#!/bin/sh\n{profile}\neval \"$2\"\n");
-        std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.display().to_string()
+        script(
+            &dir.path().join("shell"),
+            &format!("{profile}\neval \"$2\""),
+        )
     }
 
     #[test]

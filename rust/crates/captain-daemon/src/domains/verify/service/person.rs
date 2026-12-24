@@ -451,7 +451,7 @@ mod tests {
         );
         assert!(!b.contains("uv cache clean"), "{b}");
         assert!(
-            b.contains("not a way around it:\n  - Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
+            b.contains("the worker recorded no output of it.\n  - Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
             "{b}"
         );
     }

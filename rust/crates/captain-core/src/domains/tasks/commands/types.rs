@@ -121,6 +121,16 @@ pub struct AddDepParams {
     pub blocked_id: String,
 }
 
+/// `task.addDep`: the second task waits until the first is done, or until its PR is merged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockParams {
+    #[serde(flatten)]
+    pub dep: AddDepParams,
+    #[serde(default)]
+    pub until_merged: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddDepResult {
     pub dep: TaskDep,
