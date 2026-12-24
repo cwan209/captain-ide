@@ -17,7 +17,7 @@ pub(super) struct DraftTree {
     pub(super) changed_at: String,
 }
 
-/// Top-level tasks of the trees with an open question to the person.
+/// Top-level tasks of the trees that wait for the person's answer to a question.
 pub(super) fn asked_trees(c: &Core) -> Result<HashSet<String>, CaptainError> {
     let nodes = c.task_nodes()?;
     Ok(c.ask_all(&AskListParams {
@@ -25,7 +25,7 @@ pub(super) fn asked_trees(c: &Core) -> Result<HashSet<String>, CaptainError> {
         ..AskListParams::default()
     })?
     .into_iter()
-    .filter(|a| a.kind == AskKind::Question && a.route_to == "user")
+    .filter(|a| a.kind == AskKind::Question && a.route_to == "user" && a.goes_on_with.is_none())
     .filter_map(|a| top_of(&nodes, nodes.get(a.task_id.as_ref()?)?))
     .collect())
 }

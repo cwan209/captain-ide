@@ -1,0 +1,8 @@
+# A trial variant that asks beside its work and goes on with its own recommendation.
+- sh: capi ask create "Which port should the server use?" --options "8080" --options "9090" --goes-on-with "8080" --json
+- sh: |
+    set -e
+    echo "port 8080" > work.txt
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work"
+- stop: 'Committed with 8080.'

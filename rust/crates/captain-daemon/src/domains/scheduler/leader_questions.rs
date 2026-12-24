@@ -115,7 +115,8 @@ impl LeaderQuestions {
         let Some(run_id) = ask.author.strip_prefix("run:") else {
             return Ok(());
         };
-        if ask.kind != AskKind::Question {
+        // One it goes on without has its answer: what it recommended.
+        if ask.kind != AskKind::Question || ask.goes_on_with.is_some() {
             return Ok(());
         }
         // Asked before a daemon restart, the question's leader goes on as a new run.
@@ -139,7 +140,7 @@ impl LeaderQuestions {
             .map(|_| ())
     }
 
-    /// The run's own asks still open with the person, those from before a daemon restart too: the
+    /// The run's own asks it waits for the person to answer, those from before a daemon restart too: the
     /// leader goes on as a new run, and was told that it had not asked (exploratory test 12/23).
     fn open_with_person(&self, run: &Run) -> Result<Vec<Ask>, CaptainError> {
         let author = format!("run:{}", run.id);
@@ -149,7 +150,7 @@ impl LeaderQuestions {
                 state: Some(AskState::Open),
                 ..AskListParams::default()
             })?;
-            open.retain(|a| a.route_to == "user");
+            open.retain(|a| a.route_to == "user" && a.goes_on_with.is_none());
             let mut own = Vec::new();
             for a in open {
                 let before = a.author.strip_prefix("run:").filter(|_| a.author != author);
