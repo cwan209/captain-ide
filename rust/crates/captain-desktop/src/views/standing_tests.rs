@@ -96,6 +96,9 @@ fn a_task_nobody_is_at_says_so_and_what_is_left() {
     let idle = |d: &Data, id| standing(d, get(d, id), Status::Idle, None, done_of(d, get(d, id)));
     assert_eq!(idle(&d, "t_1").as_deref(), Some("没人在做 · 还剩 2 个"));
     assert_eq!(idle(&d, "t_3").as_deref(), Some("没人在做"));
+    // The next one starts by itself, seconds from now.
+    set(&mut d, "t_3", "ready");
+    assert_eq!(idle(&d, "t_1").as_deref(), Some("等着开始 · 还剩 2 个"));
     set(&mut d, "t_2", "done");
     set(&mut d, "t_3", "done");
     set(&mut d, "t_1", "running");

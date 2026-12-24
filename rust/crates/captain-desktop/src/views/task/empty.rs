@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, Hsla, SharedString, TestSupportExt as _, div};
 use serde_json::json;
 
 use super::menu::calls::Call;
@@ -17,6 +17,8 @@ use crate::app::routes::Route;
 use crate::store::model::{Data, Node, ago};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::standing::held_by;
+use crate::views::status::{Status, goes_on_below};
 use crate::{t, tf};
 
 /// What the column says.
@@ -24,6 +26,8 @@ use crate::{t, tf};
 pub enum Empty {
     Queued,
     Draft(Draft),
+    /// Nobody has to start it: what it waits for, or that it starts by itself.
+    ByItself(String),
     Idle,
     /// Archived or deleted: a link to it can be older than that.
     Gone,
@@ -73,8 +77,45 @@ pub fn kind(data: &Data, node: Option<&Node>, queued: bool, asked: Option<Instan
     } else if root.phase == "draft" || node.is_some_and(|n| n.phase == "draft") {
         Empty::Draft(draft(data, root, asked))
     } else {
-        Empty::Idle
+        node.and_then(|n| by_itself(data, n))
+            .map_or(Empty::Idle, Empty::ByItself)
     }
+}
+
+/// How an approved task without an agent gets one, when that needs nobody. Right after a plan was
+/// approved every page told the person to start it by hand, while a model picked its lessons for
+/// 6 s and more (exploratory, 12/24). An approved task of its own can be one only the person starts.
+fn by_itself(data: &Data, n: &Node) -> Option<String> {
+    if n.intent != "todo" || data.run_of(n).is_some() || Status::of(data, n) == Status::NeedsYou {
+        return None;
+    }
+    let parent = data.children(&n.id).next().is_some();
+    if parent && n.parent_id.is_some() {
+        return Some(
+            t!(
+                "这一部分由它下面的子任务来做，自己没有 agent。",
+                "The subtasks below do this part; it has no agent of its own."
+            )
+            .to_owned(),
+        );
+    }
+    if !parent && n.parent_id.is_none() {
+        return None;
+    }
+    if let Some(held) = held_by(data, n) {
+        return Some(tf!(
+            "{held}。在那之后它会自动开始。",
+            "{held}. After that it starts by itself."
+        ));
+    }
+    let starts = n.display_state == "ready" || (parent && goes_on_below(data, n));
+    starts.then(|| {
+        t!(
+            "它会自动开始，不用你启动。",
+            "It starts by itself; you need not start it."
+        )
+        .to_owned()
+    })
 }
 
 /// Whether `n` is a draft whose parent is approved: nothing will ask the person about it.
@@ -339,24 +380,35 @@ pub fn view(
                 ),
             )
             .into_any_element(),
-        Empty::Idle => div()
-            .id("term-empty")
-            .test_support()
-            .size_full()
-            .p_4()
-            .text_color(muted)
-            .child(t!(
+        Empty::ByItself(line) => nobody_yet(line, muted),
+        Empty::Idle => nobody_yet(
+            t!(
                 "还没有运行：右键任务 → 启动运行",
                 "Not run yet: right-click the task → Start run"
-            ))
-            .into_any_element(),
+            )
+            .to_owned(),
+            muted,
+        ),
     }
+}
+
+fn nobody_yet(line: String, muted: Hsla) -> AnyElement {
+    div()
+        .id("term-empty")
+        .test_support()
+        .aria_label(SharedString::from(line.clone()))
+        .size_full()
+        .p_4()
+        .text_color(muted)
+        .child(line)
+        .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::model::{Ask, Run};
+    use crate::views::task::fixtures::{dep, node, tree, with_run};
     use serde_json::json;
 
     #[test]
@@ -461,5 +513,33 @@ mod tests {
             kind(&d, child.as_ref(), false, None),
             Empty::Draft(Draft::Added)
         );
+    }
+
+    #[test]
+    fn a_task_that_starts_by_itself_does_not_ask_to_be_started() {
+        let mut d = tree();
+        let says = |d: &Data, id: &str| match kind(d, d.node(id), false, None) {
+            Empty::ByItself(line) => line,
+            other => format!("{other:?}"),
+        };
+        let mut ready = |id: &str| {
+            for n in d.nodes.iter_mut().filter(|n| n.id == id) {
+                n.display_state = "ready".into();
+            }
+        };
+        ready("t_3");
+        assert_eq!(says(&d, "t_1"), "它会自动开始，不用你启动。");
+        assert_eq!(says(&d, "t_3"), "它会自动开始，不用你启动。");
+        assert_eq!(
+            says(&d, "t_2"),
+            "这一部分由它下面的子任务来做，自己没有 agent。"
+        );
+        d.deps = vec![dep("t_2", "t_3")];
+        assert_eq!(says(&d, "t_3"), "等「任务t_2」。在那之后它会自动开始。");
+        // Stopped, or on its own: only the person starts it.
+        with_run(&mut d, "t_3", "r_3", "opus");
+        assert_eq!(says(&d, "t_3"), "Idle");
+        d.nodes.push(node("t_9", None));
+        assert_eq!(says(&d, "t_9"), "Idle");
     }
 }

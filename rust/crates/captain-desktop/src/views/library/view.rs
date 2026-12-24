@@ -35,8 +35,8 @@ pub struct Line {
     pub title: SharedString,
     /// The words found, or where it came from.
     pub sub: Option<String>,
-    /// Replaced by a newer page: still listed, quieter.
-    pub old: bool,
+    /// Why it holds no more, such as a newer page: still listed, quieter.
+    pub old: Option<&'static str>,
     pub open: bool,
 }
 
@@ -114,7 +114,7 @@ pub fn row(id: (&'static str, usize), l: &Line, cx: &App) -> Stateful<Div> {
         .gap_0p5()
         .px_3()
         .py_2()
-        .when(l.old, |d| d.opacity(0.62))
+        .when(l.old.is_some(), |d| d.opacity(0.62))
         .child(
             h_flex()
                 .w_full()
@@ -122,7 +122,7 @@ pub fn row(id: (&'static str, usize), l: &Line, cx: &App) -> Stateful<Div> {
                 .text_xs()
                 .text_color(muted)
                 .child(l.kind.clone())
-                .when(l.old, |d| d.child(t!("已被取代", "replaced")))
+                .children(l.old)
                 .child(div().ml_auto().flex_none().child(l.when.clone())),
         )
         .child(

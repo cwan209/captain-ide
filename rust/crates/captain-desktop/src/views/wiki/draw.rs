@@ -50,7 +50,7 @@ impl WikiView {
                 when: shelves::when(&p.updated_at),
                 title: p.title.clone().into(),
                 sub: item.snippet.clone(),
-                old: p.superseded(),
+                old: p.superseded().then(|| t!("已被取代", "replaced")),
                 open: open == Some(p.id.as_str()),
             };
             let slug = Some(p.name().to_owned());
