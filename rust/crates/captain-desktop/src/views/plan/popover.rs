@@ -111,6 +111,7 @@ impl PlanPage {
                 None if in_table && at.is_none() => self.doc.reveal_tasks(),
                 None => {}
             }
+            self.reveal_card();
             self.highlights_stale = true;
         }
     }
@@ -204,7 +205,7 @@ impl PlanPage {
         }
         self.pop = Some(pop);
         self.pop_seen = 0;
-        self.follow_thread();
+        self.follow_thread(cx);
         self.pop_at = at;
         self.drafting = d;
         self.notice = None;
@@ -232,15 +233,17 @@ impl PlanPage {
 
     /// Keeps the newest comment in view: the answer to a reply lands under it (Mac mini check:
     /// replies and answers fell below the box's fold).
-    pub(super) fn follow_thread(&mut self) {
+    pub(super) fn follow_thread(&mut self, cx: &mut Context<Self>) {
         let Some(Pop::Thread(id)) = &self.pop else {
             return;
         };
+        let id = id.clone();
+        self.read_answer(&id, cx);
         let n = self
             .data
             .threads
             .iter()
-            .find(|t| &t.id == id)
+            .find(|t| t.id == id)
             .map_or(0, |t| t.comments.len());
         if n != self.pop_seen {
             self.pop_seen = n;
@@ -256,7 +259,10 @@ impl PlanPage {
 
     /// The open comment after (or before) the last one opened, round the end; else the first.
     pub(super) fn step_thread(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.talk.iter().filter(|c| !c.resolved);
+        // The one opened last may be read and settled by now; the next is still counted from it.
+        let last = self.last_thread.as_ref();
+        let open = self.talk.iter();
+        let open = open.filter(|c| !c.settled() || Some(&c.id) == last);
         let ids: Vec<String> = open.map(|c| c.id.clone()).collect();
         let n = ids.len();
         // The press on the button already closed the box, so it can't say which one was open.
@@ -320,7 +326,47 @@ impl PlanPage {
             })
     }
 
+    /// The thread's comments, the box to write in and its buttons: in the popover, or in the thread's
+    /// card in the list (`side.rs`).
+    pub(super) fn thread_box(&self, card: Option<&Card>, cx: &mut Context<Self>) -> AnyElement {
+        let inner = v_flex()
+            .gap_2()
+            .min_h_0()
+            .max_h(px(380.))
+            .children(card.map(|c| Self::comments(c, &self.pop_scroll, cx)))
+            .child(
+                div().flex_none().child(
+                    div()
+                        .id("plan-pop-input")
+                        .test_support()
+                        .child(one_line_tall(&self.pop_input)),
+                ),
+            )
+            .child(div().flex_none().child(self.pop_buttons(card, cx)))
+            .children(self.notice_line(cx));
+        if self.thread_in_list(cx) {
+            // A press elsewhere leaves it open: shut under the pointer, the cards move up and the
+            // click lands on another one.
+            div()
+                .id("plan-pop")
+                .test_support()
+                .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        p.close_pop(window, cx);
+                    }
+                }))
+                .child(inner)
+                .into_any_element()
+        } else {
+            inner.into_any_element()
+        }
+    }
+
     pub(super) fn popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.thread_in_list(cx) {
+            return None;
+        }
         let pop = self.pop.clone()?;
         let card = match &pop {
             Pop::Thread(id) => Some(self.talk.iter().find(|c| &c.id == id)?.clone()),
@@ -379,20 +425,7 @@ impl PlanPage {
                     .line_clamp(2)
                     .child(tf!("「{}」", "“{}”", quote.trim())),
             )
-            .children(
-                card.as_ref()
-                    .map(|c| Self::comments(c, &self.pop_scroll, cx)),
-            )
-            .child(
-                div().flex_none().child(
-                    div()
-                        .id("plan-pop-input")
-                        .test_support()
-                        .child(one_line_tall(&self.pop_input)),
-                ),
-            )
-            .child(div().flex_none().child(self.pop_buttons(card.as_ref(), cx)))
-            .children(self.notice_line(cx));
+            .child(self.thread_box(card.as_ref(), cx));
         Some(
             deferred(
                 match place {

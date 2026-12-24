@@ -184,33 +184,6 @@ fn commenting_with_nothing_selected_says_what_to_do(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn send_back_needs_a_note_and_goes_to_captain(cx: &mut TestAppContext) {
-    let (handle, page, store) = open(cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("plan-send-back", cx);
-        window.render_frame(cx);
-        // Not the comment box's "select text to comment" (Mac mini 12/21).
-        let hint = page
-            .read(cx)
-            .draft
-            .read(cx)
-            .presentation()
-            .placeholder()
-            .to_string();
-        assert_eq!(hint, "要改什么？");
-        window.input("先补回滚方案", cx);
-        window.click("plan-submit", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let answer = calls(cx, &store, "ask.answer");
-    assert_eq!(answer.len(), 1);
-    assert_eq!(answer[0].params["text"], "先补回滚方案");
-    assert_eq!(answer[0].params["id"], "a_0001");
-}
-
-#[gpui_kit::test]
 fn cmd_enter_approves(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
@@ -291,7 +264,7 @@ fn approve_waits_while_a_plan_check_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn only_the_mouse_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
+fn nothing_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -326,13 +299,14 @@ fn only_the_mouse_approves_right_after_sending_a_comment(cx: &mut TestAppContext
     cx.run_until_parked();
     // On purpose since 12/22 (#591 let it): a second ⌘↵ started the plan just commented on.
     assert_eq!(calls(cx, &store, "plan.approve").len(), 0);
+    // Nor does the mouse: the plan is about to change (Luke 12/24).
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("plan-approve", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(calls(cx, &store, "plan.approve").len(), 1);
+    assert_eq!(calls(cx, &store, "plan.approve").len(), 0);
 }
 
 #[gpui_kit::test]
@@ -351,12 +325,12 @@ fn a_long_plan_wraps_and_keeps_the_column_in_the_window(cx: &mut TestAppContext)
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let column = window.find("plan-column").bounds();
-        let send_back = window.find("plan-send-back").bounds();
+        let approve = window.find("plan-approve").bounds();
         let width = window.viewport_size().width;
         assert!(column.right() <= width, "column {column:?} past {width:?}");
         assert!(
-            send_back.right() <= width,
-            "send back {send_back:?} past {width:?}"
+            approve.right() <= width,
+            "approve {approve:?} past {width:?}"
         );
     })
     .unwrap();
@@ -388,10 +362,8 @@ fn a_long_review_note_wraps_and_keeps_the_buttons_on_screen(cx: &mut TestAppCont
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let width = window.viewport_size().width;
-        for id in ["plan-approve", "plan-send-back"] {
-            let b = window.find(id).bounds();
-            assert!(b.right() <= width, "{id} {b:?} past {width:?}");
-        }
+        let b = window.find("plan-approve").bounds();
+        assert!(b.right() <= width, "{b:?} past {width:?}");
     })
     .unwrap();
 }
@@ -406,27 +378,6 @@ fn the_headings_plan_get_writes_read_in_chinese(cx: &mut TestAppContext) {
         !shown.contains("Plan") && !shown.contains("Tasks"),
         "{shown}"
     );
-}
-
-#[gpui_kit::test]
-fn send_back_opens_its_box_in_the_bar(cx: &mut TestAppContext) {
-    let (handle, _, store) = open(cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("plan-send-back", cx);
-        window.render_frame(cx);
-        let bar = window.find("plan-bar").bounds();
-        let draft = window.find("plan-draft").bounds();
-        assert!(
-            bar.contains(&draft.center()),
-            "the box is in the bar: {bar:?} {draft:?}"
-        );
-        window.click("plan-cancel", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("plan-draft").is_none(), "cancel closes it");
-    })
-    .unwrap();
-    assert!(calls(cx, &store, "ask.answer").is_empty());
 }
 
 #[gpui_kit::test]
@@ -446,22 +397,6 @@ fn task_text_keeps_its_stars_while_the_prose_is_markdown(cx: &mut TestAppContext
     let shown = cx.update(|cx| page.read(cx).text().rendered(cx));
     assert!(shown.contains("**后端** 先做"), "{shown}");
     assert!(shown.contains("先做后端，重试三次"), "{shown}");
-}
-
-#[gpui_kit::test]
-fn enter_in_the_box_sends(cx: &mut TestAppContext) {
-    let (handle, _, store) = open(cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("plan-send-back", cx);
-        window.input("先补回滚方案", cx);
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let answer = calls(cx, &store, "ask.answer");
-    assert_eq!(answer.len(), 1, "#658: Enter sends like 发送");
-    assert_eq!(answer[0].params["text"], "先补回滚方案");
 }
 
 /// #658: with a dozen comments the box sat under them, far below the window.
@@ -639,19 +574,19 @@ fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext
     }];
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    cx.simulate_window_resize(handle.into(), size(px(900.), px(700.)));
+    cx.simulate_window_resize(handle.into(), size(px(880.), px(700.)));
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
         assert!(window.try_find("plan-column").is_none());
-        assert!(window.try_find("plan-card-th_1").is_some());
+        let rail = window.find("plan-list-open").bounds();
         let talk = window.find("table-talk-t_0002").bounds();
-        assert!(talk.right() <= px(900.), "{talk:?}");
+        assert!(talk.right() <= rail.left(), "{talk:?} {rail:?}");
     })
     .unwrap();
     // Room for both again: the column is back, and still nothing of the table is behind it.
-    cx.simulate_window_resize(handle.into(), size(px(1010.), px(700.)));
+    cx.simulate_window_resize(handle.into(), size(px(905.), px(700.)));
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         for _ in 0..3 {

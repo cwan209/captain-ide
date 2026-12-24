@@ -12,12 +12,16 @@ use super::sections::Section;
 use crate::app::nav;
 use crate::demo::{plan::ROOT, shop};
 
-fn open(width: f32, cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>) {
+fn open_at(
+    width: f32,
+    height: f32,
+    cx: &mut TestAppContext,
+) -> (WindowHandle<Root>, Entity<PlanPage>) {
     cx.update(gpui_kit::init);
     cx.update(|cx| nav::install(|_| shop::store(), cx));
     let mut page = None;
     let handle = cx.open_window(
-        size(px(width), px(2400.)),
+        size(px(width), px(height)),
         |window, cx: &mut Context<Root>| {
             let view = cx.new(|cx| PlanPage::new(ROOT, window, cx));
             page = Some(view.clone());
@@ -26,6 +30,10 @@ fn open(width: f32, cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Plan
     );
     cx.run_until_parked();
     (handle, page.expect("the window ran its builder"))
+}
+
+fn open(width: f32, cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>) {
+    open_at(width, 2400., cx)
 }
 
 fn there(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) -> bool {
@@ -78,8 +86,13 @@ fn a_task_a_decision_and_a_comment_bring_up_their_part(cx: &mut TestAppContext) 
     let (handle, page) = open(1400., cx);
     click(handle, &format!("plan-go-{}", shop::id("23")), cx);
     assert!(there(handle, &row("23"), cx) && !there(handle, &row("12"), cx));
-    // The only comment is on a task of the first part.
-    click(handle, "plan-next-comment", cx);
+    // The list keeps the order of the plan, whatever part shows: 1.2 before 3.2.
+    let order: Vec<_> = cx.update(|cx| page.read(cx).talk.iter().map(|c| c.id.clone()).collect());
+    let ends: Vec<_> = order.iter().filter_map(|id| id.chars().last()).collect();
+    assert_eq!(ends, ['3', '1', '2']);
+    click(handle, &format!("plan-card-{}", order[2]), cx);
+    assert!(there(handle, &row("32"), cx) && !there(handle, &row("23"), cx));
+    click(handle, &format!("plan-card-{}", order[1]), cx);
     assert!(there(handle, &row("12"), cx) && !there(handle, &row("23"), cx));
     cx.update_window(handle.into(), |_, window, cx| window.press("escape", cx))
         .unwrap();
@@ -110,4 +123,23 @@ fn a_narrow_page_names_only_the_parts(cx: &mut TestAppContext) {
     let (handle, _) = open(700., cx);
     assert!(there(handle, &format!("plan-go-{}", shop::id("10")), cx));
     assert!(!there(handle, &format!("plan-go-{}", shop::id("11")), cx));
+}
+
+#[gpui_kit::test]
+fn a_part_starts_at_its_top(cx: &mut TestAppContext) {
+    let (handle, page) = open_at(1600., 1050., cx);
+    click(handle, &format!("plan-go-{}", shop::id("10")), cx);
+    for _ in 0..3 {
+        assert!(there(handle, &row("10"), cx));
+        let gap = cx
+            .update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let head = gpui_kit::SharedString::from(row("10"));
+                window.find(head).bounds().top() - window.find("plan-doc").bounds().top()
+            })
+            .unwrap();
+        assert_eq!(gap, px(20.));
+        let top = cx.update(|cx| page.read(cx).doc.list.logical_scroll_top());
+        assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
+    }
 }

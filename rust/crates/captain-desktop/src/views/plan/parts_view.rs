@@ -127,7 +127,7 @@ impl PlanPage {
     /// Whether the person's own words show. A plan without subtasks and an open comment in there
     /// open them, until the person closes them.
     pub(super) fn brief_open(&self) -> bool {
-        let mut open = self.talk.iter().filter(|c| !c.resolved);
+        let mut open = self.talk.iter().filter(|c| !c.settled());
         self.unfolded
             || !self.shut
                 && (self.is_whole()

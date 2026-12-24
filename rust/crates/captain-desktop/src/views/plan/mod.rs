@@ -8,15 +8,22 @@ pub mod anchor;
 pub mod changed;
 pub mod data;
 pub mod edits;
+pub mod facts;
 pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod model;
 pub mod parts;
 pub mod pieces;
+pub mod plain;
+pub mod round;
 pub mod sections;
 pub mod table;
 
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod answers;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod answers_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod approve;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
@@ -60,9 +67,19 @@ mod parts_view;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod parts_view_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod picks;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod round_bar;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod round_bar_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod side;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod side_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

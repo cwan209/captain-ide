@@ -109,7 +109,7 @@ mod screens {
         // Another option of a decision, picked in its own column.
         run.line(&mut cx, "scroll 300 400 0 -900");
         run.line(&mut cx, "frame 2");
-        run.line(&mut cx, "scroll 300 400 0 -400");
+        run.line(&mut cx, "scroll 300 400 0 -100");
         run.line(&mut cx, "frame 2");
         run.line(&mut cx, "click id:plan-pick-1-1");
         run.shot(&mut cx, "03e-plan-other-choice");

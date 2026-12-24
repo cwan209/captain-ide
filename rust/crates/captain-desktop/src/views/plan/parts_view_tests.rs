@@ -101,24 +101,6 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_demo(1200., 3600., cx);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("plan-column").is_none());
-        let card = "plan-card-ct_00000000000000000000000000000001";
-        let card = window.find(card).bounds();
-        let goal = window.find("plan-goal").bounds();
-        let next = window.find("plan-table").bounds();
-        // What there is to do comes before what to choose (Luke 12/24).
-        assert!(next.top() < window.find("plan-decision-0").bounds().top());
-        assert!(card.top() >= goal.bottom() && card.bottom() <= next.top());
-        assert!(window.find("plan-strip").bounds().bottom() <= goal.top());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
 fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
     let (handle, _, _) = open_demo(1200., 3600., cx);
     let shows = |cx: &mut TestAppContext| {
@@ -140,97 +122,6 @@ fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert_eq!(shows(cx), [true, true]);
-}
-
-/// Mac mini 12/23: a leader answers and settles in one go, and the answer went to the end of the
-/// page, folded to what the person had asked.
-#[gpui_kit::test]
-fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 3600., cx);
-    cx.update(|cx| {
-        page.update(cx, |p, cx| {
-            let mut d = p.data.clone();
-            d.threads[0].state = "resolved".into();
-            let long = "先不改：写操作重发一次就多建一个任务。".repeat(8);
-            let last = d.threads[0].comments.last_mut().unwrap();
-            last.body = format!("{long}\n\n**第二段**：{long}\n\n{long}");
-            p.show(d, cx);
-        });
-    });
-    cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        let card = "plan-card-ct_00000000000000000000000000000001";
-        let card = window.find(card).bounds();
-        assert!(card.top() >= window.find("plan-goal").bounds().bottom());
-        assert!(card.bottom() <= window.find("plan-decision-0").bounds().top());
-        let answer = "plan-answer-ct_00000000000000000000000000000001";
-        let tall = window.find(answer).bounds().size.height;
-        assert!(tall > px(40.) && tall < px(70.), "three lines: {tall:?}");
-    })
-    .unwrap();
-}
-
-/// Mac mini 12/23: the card went back to how it was at once, and nothing showed what was picked.
-#[gpui_kit::test]
-fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 3600., cx);
-    let ask = cx.update(|cx| page.read(cx).data.reviews[0].clone());
-    cx.update(|cx| {
-        page.update(cx, |p, cx| {
-            let choice = p.parts().unwrap().decisions[1].clone();
-            p.pick(&choice, 1, cx);
-            p.hand_over(cx);
-            assert_eq!(p.swapped(), 1);
-        });
-    });
-    cx.run_until_parked();
-    let show = |id: &str, follows: bool, cx: &mut TestAppContext| {
-        let mut ask = ask.clone();
-        ask.id = id.into();
-        cx.update(|cx| {
-            page.update(cx, |p, cx| {
-                let mut d = p.data.clone();
-                d.reviews = vec![ask];
-                if follows {
-                    let parts = d
-                        .doc
-                        .as_mut()
-                        .unwrap()
-                        .plan
-                        .as_mut()
-                        .unwrap()
-                        .parts
-                        .as_mut();
-                    parts.unwrap().decisions[1].choice = "按名字猜".into();
-                }
-                p.show(d, cx);
-                let second = p
-                    .data
-                    .doc
-                    .as_ref()
-                    .unwrap()
-                    .plan
-                    .as_ref()
-                    .unwrap()
-                    .parts
-                    .as_ref();
-                let second = second.unwrap().decisions[1].clone();
-                (p.swapped(), p.unmet(&second))
-            })
-        })
-    };
-    let late = show(&ask.id, false, cx);
-    assert_eq!(late, (1, false), "a late read of the old review");
-    // Without the pick in it, the main button must not turn into 批准.
-    assert_eq!(show("ask_next", false, cx), (1, true), "not followed");
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("plan-approve").is_none());
-        assert!(window.try_find("plan-picked-1").is_some());
-    })
-    .unwrap();
-    assert_eq!(show("ask_last", true, cx), (0, false), "followed");
 }
 
 /// Mac mini 12/23: an open comment in the brief opened it, its button said it was closed, and a

@@ -6,14 +6,14 @@ use std::rc::Rc;
 
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, MouseButton, SharedString, TestSupportExt as _, canvas, div,
     px,
 };
 
-use super::super::breakdown::can_break_down;
+use super::super::breakdown::{can_break_down, is_asked};
 use super::super::edits::{Setting, set};
 use super::head::chip;
 use super::ops::{next_size, size, stop_waiting};
@@ -256,7 +256,7 @@ impl TaskTable {
         let muted = Tone::Muted.hsla(cx);
         let waits = !r.after.is_empty();
         let ready = r.leaf && r.ready;
-        let down = self.down.contains(&r.id);
+        let down = is_asked(&self.data, &r.id);
         let with = Self::waits_with(r, cx);
         if !waits && !ready && !down && with.is_none() {
             return None;
@@ -416,11 +416,12 @@ impl TaskTable {
         }
     }
 
-    /// 继续拆分, and back.
+    /// 继续拆分.
     fn down_button(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.data.node(&r.id)?;
-        let label = if self.down.contains(&r.id) {
-            t!("不拆了", "Leave it whole")
+        let asked = is_asked(&self.data, &r.id);
+        let label = if asked {
+            t!("已交给负责人拆", "The leader has it")
         } else {
             t!("继续拆分", "Break down")
         };
@@ -428,6 +429,7 @@ impl TaskTable {
         can_break_down(&self.data, n).then(|| {
             parts::secondary(id("down", &r.id), label, cx)
                 .xsmall()
+                .disabled(asked)
                 .flex_none()
                 .tooltip(t!(
                     "让负责人把它拆成几个子任务",

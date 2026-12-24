@@ -52,8 +52,6 @@ pub(super) enum Row {
     /// The heading of the tasks and the picture of what waits for what.
     TasksHead,
     Tasks,
-    /// Comments with no words on the page to sit under.
-    Talk,
 }
 
 /// The text and the list it scrolls in.
@@ -168,6 +166,11 @@ impl Document {
     /// The piece that is `what`, if the plan has it.
     pub(super) fn find(&self, what: What) -> Option<usize> {
         self.pieces.iter().position(|p| p.what == what)
+    }
+
+    /// Where it is in the file.
+    pub(super) fn range_of(&self, what: What) -> Option<Range<usize>> {
+        Some(self.pieces.get(self.find(what)?)?.range.clone())
     }
 
     pub(super) fn all(&self, what: What) -> impl Iterator<Item = usize> {

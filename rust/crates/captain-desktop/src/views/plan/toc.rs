@@ -4,8 +4,8 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, ListOffset, Pixels, SharedString, TestSupportExt as _,
-    Window, div, px,
+    AnyElement, Context, Div, FontWeight, ListOffset, SharedString, TestSupportExt as _, Window,
+    div, px,
 };
 
 use super::data::PlanNode;
@@ -16,16 +16,13 @@ use super::parts::What;
 use super::sections::{Section, of_decision, of_task, part_of, parts, sections};
 use super::table::rows::{TaskRow, rows};
 use super::table::{RowDrag, WaitDrag};
-use crate::app::sidebar_width;
 use crate::ui::marks;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
 /// The contents with every task named, and with the parts alone.
-const WIDE: f32 = 264.;
+pub(super) const WIDE: f32 = 264.;
 const SLIM: f32 = 148.;
-/// What the page has to have for the wide one: the text beside it stays readable.
-const ROOMY: Pixels = px(860.);
 
 impl PlanPage {
     /// The section on the page; `None` when the plan is one page. A part that is gone leaves the
@@ -44,6 +41,8 @@ impl PlanPage {
         }
         self.chosen = to;
         self.lay_out(cx);
+        // The first and the last row have more room around them: others than before.
+        self.doc.list.remeasure_items(0..self.doc.rows.len());
         self.doc.list.scroll_to(ListOffset::default());
         self.highlights_stale = true;
         cx.notify();
@@ -75,15 +74,13 @@ impl PlanPage {
         cx.notify();
     }
 
-    /// Whether the contents have room to name every task; from the last frame's width.
-    pub(super) fn roomy(&self, window: &Window) -> bool {
-        let text = self.doc.width();
-        let all = if text == px(0.) {
-            window.viewport_size().width - px(sidebar_width::DEFAULT)
-        } else {
-            text + px(if self.wide_contents { WIDE } else { SLIM })
-        };
-        all >= ROOMY
+    /// What the contents take from the text.
+    pub(super) fn contents_take(&self) -> f32 {
+        match (self.section(), self.wide_contents) {
+            (None, _) => 0.,
+            (_, true) => WIDE,
+            (_, false) => SLIM,
+        }
     }
 
     pub(super) fn contents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

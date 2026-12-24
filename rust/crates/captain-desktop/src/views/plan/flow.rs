@@ -17,7 +17,7 @@ use super::anchor::highlights;
 use super::document::Row;
 use super::page::PlanPage;
 use super::popover::Pop;
-use super::sections::{Section, of_task};
+use super::sections::of_task;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -70,20 +70,10 @@ impl PlanPage {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = match self.parts().filter(|_| !self.source) {
+        match self.parts().filter(|_| !self.source) {
             Some(parts) => self.part_rows(parts),
             None => self.text_rows(),
-        };
-        let first = self.section().is_none_or(|s| s == Section::Overview);
-        if first && self.comments_inline() && self.talk.iter().any(|c| c.loose) {
-            rows.push(Row::Talk);
         }
-        rows
-    }
-
-    /// Whether comments sit under their words instead of in a column beside the text.
-    pub(super) fn comments_inline(&self) -> bool {
-        self.narrow || self.parts().is_some()
     }
 
     fn text_rows(&self) -> Vec<Row> {
@@ -158,7 +148,6 @@ impl PlanPage {
                 .text_sm()
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element(),
-            Row::Talk => super::parts_view::heading(t!("其他评论", "Other comments")),
             Row::TasksHead => self.tasks_head(window, cx),
             Row::Tasks => div()
                 .track_focus(&self.doc.in_table)
@@ -173,7 +162,6 @@ impl PlanPage {
             .pb(px(if *row == Row::TasksHead { 4. } else { 16. }))
             .when(at + 1 == self.doc.rows.len(), Styled::pb_5)
             .child(body)
-            .children(self.comments_under(at, row, cx))
             .into_any_element()
     }
 
@@ -197,24 +185,6 @@ impl PlanPage {
         let table = self.table.clone();
         let head = table.update(cx, |t, cx| t.head(go, window, cx));
         div().pt_2().child(head).into_any_element()
-    }
-
-    /// The open comments on what a row shows, in the same place as the words.
-    fn comments_under(&self, at: usize, row: &Row, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.comments_inline() {
-            return None;
-        }
-        self.under(
-            |c| match (&c.range, row) {
-                _ if c.loose => *row == Row::Talk,
-                (Some(r), _) => self.doc.row_at(r.start) == Some(at),
-                (None, _) => {
-                    *row == Row::Tasks
-                        && self.section().is_none_or(|s| self.section_of(c) == Some(s))
-                }
-            },
-            cx,
-        )
     }
 
     /// Opens and closes the task's own brief.

@@ -3,6 +3,7 @@
 //! 12/23), so every state but done is told in words.
 
 use super::asks::card::Kind;
+use super::asks::daemon_text;
 use super::status::Status;
 use super::task::rows::still_waits;
 use crate::store::model::{Data, Node};
@@ -32,11 +33,21 @@ pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -
             _ => label.to_owned(),
         },
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
+        // An agent was at it and was stopped: it did start.
+        Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
         Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
+        // The person has it before them already: they wrote on it, or its check found something.
+        Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
         Status::Running | Status::Paused | Status::Failed => counted(),
         _ => label.to_owned(),
     })
+}
+
+/// Its plan was handed in and still waits for the person.
+fn handed_in(d: &Data, n: &Node) -> bool {
+    let mut all = d.all_asks();
+    all.any(|a| a.kind == "plan_review" && a.task_id.as_deref() == Some(n.id.as_str()))
 }
 
 /// The colour of a state's words. Those of a task that does not move are as quiet as its mark.
@@ -57,19 +68,30 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
         Kind::Permission | Kind::TerminalPermission => t!("要你批准", "permission"),
         Kind::PlanReview => t!("看计划", "review plan"),
         Kind::PickVersion => t!("选版本", "pick a version"),
-        Kind::Question | Kind::TerminalQuestion => t!("回答问题", "question"),
+        // The daemon's trouble with a task asks nothing: its card's heading says what it is.
+        Kind::Question => daemon_text::said(ask)
+            .map(|s| s.label)
+            .filter(|l| *l != Kind::Question.label())
+            .unwrap_or_else(question),
+        Kind::TerminalQuestion => question(),
         Kind::VerifyFail | Kind::Void => t!("验收没过", "check failed"),
         Kind::Blocked => t!("没做完", "not finished"),
         Kind::Handover | Kind::Interrupted | Kind::Note => t!("停下来了", "stopped"),
     })
 }
 
+fn question() -> &'static str {
+    t!("回答问题", "question")
+}
+
 fn waits_for(d: &Data, n: &Node) -> Option<String> {
     let mut on = (d.deps.iter())
         .filter(|x| x.blocked_id == n.id && still_waits(d, x))
-        .filter_map(|x| d.node(&x.blocker_id));
-    let first = &on.next()?.title;
+        .filter_map(|x| Some((d.node(&x.blocker_id)?, x.until_merged == Some(true))));
+    let (first, merge) = on.next()?;
+    let first = &first.title;
     Some(match on.count() {
+        0 if merge => tf!("等「{first}」合并", "Waits until “{first}” is merged"),
         0 => tf!("等「{first}」", "Waits for “{first}”"),
         more => tf!(
             "等「{first}」和另外 {more} 个",

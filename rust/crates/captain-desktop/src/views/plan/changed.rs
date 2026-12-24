@@ -8,6 +8,8 @@ use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use super::data::{Dep, PlanData, PlanNode};
+use super::parts::Decision;
+use super::plain;
 use crate::store::model::Hands;
 use crate::{t, tf};
 
@@ -23,9 +25,21 @@ pub enum Mark {
     Note,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Added,
+    Edited,
+    /// To another place in the tree, whatever else changed on it.
+    Moved,
+    Removed,
+    Order,
+}
+
 /// One thing that changed: a text, a task, or the order of two.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
+    pub kind: Kind,
     pub what: String,
     pub lines: Vec<(Mark, String)>,
 }
@@ -36,7 +50,8 @@ pub struct Read {
     /// The review it was read for. A plan handed in again is a new one, read from the start.
     ask: String,
     prose: String,
-    nodes: Vec<PlanNode>,
+    pub(super) decisions: Vec<Decision>,
+    pub(super) nodes: Vec<PlanNode>,
     deps: Vec<Dep>,
     hands: HashMap<String, Hands>,
     /// Tasks a refused approval named: the event that tells of them may still be on its way.
@@ -51,6 +66,7 @@ impl Read {
         Some(Self {
             ask: ask.id.clone(),
             prose: d.doc.as_ref().map_or("", |p| p.prose()).to_owned(),
+            decisions: d.decisions().to_vec(),
             nodes: d.live().cloned().collect(),
             deps: d.deps.clone(),
             hands: hands.clone(),
@@ -108,8 +124,9 @@ impl Read {
         let prose = d.doc.as_ref().map_or("", |p| p.prose());
         if prose != self.prose && !self.own(&d.root_id, hands) {
             out.push(Change {
+                kind: Kind::Text,
                 what: t!("计划正文", "The plan's text").into(),
-                lines: diff(&self.prose, prose),
+                lines: diff(&self.prose, prose, true),
             });
         }
         for n in d.live() {
@@ -118,10 +135,11 @@ impl Read {
             }
             match self.nodes.iter().find(|o| o.id == n.id) {
                 None => out.push(Change {
+                    kind: Kind::Added,
                     what: tf!("加了「{}」", "Added “{}”", n.title),
                     lines: [&n.brief, &n.acceptance]
                         .into_iter()
-                        .flat_map(|x| diff("", x))
+                        .flat_map(|x| diff("", x, false))
                         .collect(),
                 }),
                 Some(o) => out.extend(edited(self, d, o, n)),
@@ -130,6 +148,7 @@ impl Read {
         for o in &self.nodes {
             if !d.live().any(|n| n.id == o.id) && !self.own_gone(&o.id, hands) {
                 out.push(Change {
+                    kind: Kind::Removed,
                     what: tf!("去掉了「{}」", "Removed “{}”", o.title),
                     lines: Vec::new(),
                 });
@@ -164,6 +183,7 @@ impl Read {
             .chain(new.filter_map(|x| Some((Mark::Added, line(x)?))))
             .collect();
         (!lines.is_empty()).then(|| Change {
+            kind: Kind::Order,
             what: t!("先后顺序", "The order").into(),
             lines,
         })
@@ -178,7 +198,7 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
         (&o.brief, &n.brief),
         (&o.acceptance, &n.acceptance),
     ] {
-        lines.extend(diff(was, now));
+        lines.extend(diff(was, now, false));
     }
     let default = || t!("默认", "default").to_owned();
     for (name, was, now) in [
@@ -196,7 +216,8 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
             ));
         }
     }
-    if o.parent_id != n.parent_id {
+    let moved = o.parent_id != n.parent_id;
+    if moved {
         let title = |id: &Option<String>| {
             let id = id.as_deref()?;
             let old = || read.nodes.iter().find(|x| x.id == id);
@@ -218,25 +239,19 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
         ));
     }
     (!lines.is_empty()).then(|| Change {
+        kind: if moved { Kind::Moved } else { Kind::Edited },
         what: tf!("「{}」", "“{}”", o.title),
         lines,
     })
 }
 
-/// The lines that went and came, in the order they stand.
-fn diff(was: &str, now: &str) -> Vec<(Mark, String)> {
-    let lines = |s: &str| -> Vec<String> {
-        s.lines()
-            .map(str::trim_end)
-            .filter(|l| !l.is_empty())
-            .map(ToOwned::to_owned)
-            .collect()
-    };
-    let (old, new) = (lines(was), lines(now));
+/// The lines that went and came, in the order they stand, as plain words (`plain.rs`).
+fn diff(was: &str, now: &str, prose: bool) -> Vec<(Mark, String)> {
+    let (old, new) = (plain::lines(was, prose), plain::lines(now, prose));
     let mut out = Vec::new();
     if old.len().max(new.len()) > COMPARED {
-        out.extend(old.into_iter().map(|l| (Mark::Removed, l)));
-        out.extend(new.into_iter().map(|l| (Mark::Added, l)));
+        out.extend(old.into_iter().map(|(_, l)| (Mark::Removed, l)));
+        out.extend(new.into_iter().map(|(_, l)| (Mark::Added, l)));
         return cut(out);
     }
     // `common[row][col]`: how many lines `old[row..]` and `new[col..]` share, in order.
@@ -267,11 +282,11 @@ fn diff(was: &str, now: &str) -> Vec<(Mark, String)> {
             (Some(was), now)
                 if now.is_none() || at(&common, row + 1, col) >= at(&common, row, col + 1) =>
             {
-                out.push((Mark::Removed, was.clone()));
+                out.push((Mark::Removed, was.1.clone()));
                 row += 1;
             }
             (_, Some(now)) => {
-                out.push((Mark::Added, now.clone()));
+                out.push((Mark::Added, now.1.clone()));
                 col += 1;
             }
             (Some(_), None) => row += 1,

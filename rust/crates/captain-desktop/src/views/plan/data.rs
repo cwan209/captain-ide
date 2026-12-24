@@ -22,6 +22,8 @@ pub struct PlanNode {
     pub effort: Option<String>,
     pub size: Option<String>,
     pub is_option: bool,
+    /// On the top-level task: each part opens a PR of its own, not one for all.
+    pub pr_per_subtask: Option<bool>,
     pub wave: Option<u32>,
     pub on_critical_path: bool,
     pub child_count: u32,
@@ -160,6 +162,9 @@ pub struct ReviewAsk {
     pub body: String,
     /// RFC 3339 UTC, comparable with `PlanNode::updated_at` as text.
     pub created_at: String,
+    /// What the person wrote instead of approving; "approved" when they did.
+    pub answer: Option<String>,
+    pub answered_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -194,6 +199,8 @@ pub struct PlanData {
     pub reviews: Vec<ReviewAsk>,
     /// Every open ask as last read, kept so a refetched tree re-filters them.
     pub all_reviews: Vec<ReviewAsk>,
+    /// The plan reviews the person has answered.
+    pub answered: Vec<ReviewAsk>,
     pub runs: HashMap<String, RunInfo>,
     /// The daemon's model for tasks that set none (`system.status`, 1.28.0); older daemons omit it.
     pub default_model: Option<String>,
@@ -292,6 +299,14 @@ impl PlanData {
             cur = self.node(p).and_then(|n| n.parent_id.as_deref());
         }
         d
+    }
+
+    /// What the plan decides, for one handed in by parts.
+    #[must_use]
+    pub fn decisions(&self) -> &[super::parts::Decision] {
+        let plan = self.doc.as_ref().and_then(|d| d.plan.as_ref());
+        plan.and_then(|p| p.parts.as_ref())
+            .map_or(&[], |p| &p.decisions)
     }
 
     #[must_use]

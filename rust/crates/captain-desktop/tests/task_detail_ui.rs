@@ -17,6 +17,7 @@ fn data() -> captain_desktop::store::model::Data {
     d.deps.push(Dep {
         blocker_id: "t_a".into(),
         blocked_id: "t_b".into(),
+        ..Default::default()
     });
     if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_b") {
         n.size = Some("S".into());

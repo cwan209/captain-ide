@@ -172,10 +172,15 @@ PLAN
    each for `does`, `pros`, `cons`, `effort` and `changes` (what it adds to, drops from or changes
    in this plan), and the person picks one there. So answer the same rows for every option, in a
    few words each, and say what differs; leave out a row that is the same for all, but always give
-   the `effort`, since the person weighs it. Be fair to the options you did not take.
-   A decision the person has taken, by picking an option or in words, is settled: their option is
-   the `choice`, without `details` or `alternatives`, and `why` says that they picked it.
-   Never call it your recommendation.
+   the `effort`, since the person weighs it: a size that says something by itself ("half a session",
+   "two sessions, one more worker"), never "included" or "a bit more". Be fair to the options you
+   did not take.
+   A decision the person has taken, by picking an option or in words, is settled. A pick on the page
+   comes to you as a comment on the question, "Go with “X” instead of “Y”" in their language: make
+   it the `choice`, word for word, and keep every other option, the former choice too, among the
+   `alternatives`, so that they can still change their mind. `why` says that they picked it; never
+   call it your recommendation. Change what else in the plan follows from it, then answer. If it
+   cannot work, leave the plan as it is and say why in your reply.
    Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).

@@ -253,12 +253,27 @@ fn doc() -> Value {
     })
 }
 
+fn threads() -> [Value; 3] {
+    let says = [("user", "付款的时候关掉页面会怎样？")];
+    let whole = [
+        ("user", "能赶在大促前一周做完吗？"),
+        (
+            "captain",
+            "能。第 1 和第 2 部分同时做，3.3 可以在 1 月 5 日开始。",
+        ),
+    ];
+    [
+        thread(1, &id("12"), "node", "", &says),
+        thread(2, &id("32"), "node", "", &[("user", "两次要跑一样久吗？")]),
+        thread(3, ROOT, "node", "", &whole),
+    ]
+}
+
 /// A fake store that answers the plan page's reads with this plan.
 #[must_use]
 pub fn store() -> Store {
     let mut s = Store::fake(Data::default());
-    let says = [("user", "付款的时候关掉页面会怎样？")];
-    let threads = [thread(1, &id("12"), "node", "", &says)];
+    let threads = threads();
     s.answer_with(move |method, _| Ok::<_, CaptainError>(answer(method, &threads)));
     s
 }
@@ -290,8 +305,14 @@ mod tests {
     #[test]
     fn every_answer_passes_the_snapshot() {
         let api = Api::get().unwrap_or_else(|e| unreachable!("{e}"));
-        for m in ["task.tree", "plan.get", "ask.list", "run.list"] {
-            api.check_result(m, &answer(m, &[]))
+        for m in [
+            "task.tree",
+            "plan.get",
+            "comment.list",
+            "ask.list",
+            "run.list",
+        ] {
+            api.check_result(m, &answer(m, &threads()))
                 .unwrap_or_else(|e| unreachable!("{m}: {e}"));
         }
     }

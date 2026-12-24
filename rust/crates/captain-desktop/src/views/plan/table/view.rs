@@ -127,8 +127,6 @@ pub struct TaskTable {
     pub(super) shut: HashSet<String>,
     /// The section of the plan it shows; `None` shows every task.
     pub(super) only: Option<Section>,
-    /// Tasks picked to be broken down further.
-    pub(in crate::views::plan) down: Vec<String>,
     _subs: Vec<Subscription>,
     _kept: Subscription,
 }
@@ -205,7 +203,6 @@ impl TaskTable {
             open: HashSet::new(),
             shut: HashSet::new(),
             only: None,
-            down: Vec::new(),
             _subs: subs,
             _kept: kept,
         }
