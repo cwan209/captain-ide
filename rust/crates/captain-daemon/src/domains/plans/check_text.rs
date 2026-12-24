@@ -280,6 +280,8 @@ pub fn checker_brief(
         "- granularity: a subtask far bigger than its siblings (should be split), or several small ones one worker could do together in one session (each subtask starts a new worker and verifier), or a split at all when one worker could do the whole task in one session.",
         "- granularity, too: more than four subtasks side by side under one task. Report it once, on the task above them: name two to four parts, each for what it achieves, and which subtasks go under each. Up to four are fine flat, and a part with only one subtask is one layer too many.",
         "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
+        // Real Claude, 12/24: four findings in one plan said that a part waits for nothing.
+        "A task with subtasks counts as done only when all of them are, so what waits for a part waits for everything in it: no gap.",
         "- parallel: subtasks chained by dependencies that could run at the same time. Look at each \"depends on\": it needs a reason, the other one’s result or the same code to change. Several that use one new piece each wait for that piece, not for each other.",
         "- granularity, last: the same slow suite (minutes long, or on shared Docker containers or a shared database) in the acceptance of several subtasks. Report it once, on the task above them: each names the tests of its own change, and the whole suite is a criterion only of the subtask that waits for all the others.",
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",

@@ -18,6 +18,11 @@ use crate::run_control::short_id;
 /// that never gets through.
 const MOST_REFUSALS: u32 = 2;
 
+/// What a leader hears with the last refusal of a plan that is only too wide. A person had sent a
+/// plan back for a flat one; its leader made it flat, was refused twice and gave up, not knowing
+/// that the next submit goes through (real Claude, 12/24).
+const AS_ASKED: &str = "If the person asked for it this way, leave the tasks as they are and submit again with a note that says so: that submit goes through.";
+
 /// A submit this soon after a refusal was sent without reading it: leaders wrote `capi plan submit …
 /// || capi plan submit …` in one go (real Claude, 12/24). It hears the same again.
 const UNREAD_MS: i64 = 3_000;
@@ -143,9 +148,7 @@ pub(super) fn noted(note: Option<&str>, gaps: &Gaps) -> Option<String> {
         said.push("This plan is not complete: its leader left out what helps you to read it.");
     }
     if !gaps.wide.is_empty() {
-        said.push(
-            "This plan has more than four tasks side by side: its leader was asked to group them and did not.",
-        );
+        said.push("This plan has more than four tasks side by side, in no groups.");
     }
     (!said.is_empty()).then(|| said.join("\n\n"))
 }
@@ -159,8 +162,15 @@ impl PlanReviews {
             .remove(root_id);
     }
 
-    /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times.
+    /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. Only too wide after the
+    /// person sent it back, once: they may have asked for just that.
     pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &Gaps) -> Result<(), CaptainError> {
+        let only_wide = gaps.opening.is_empty() && !gaps.wide.is_empty();
+        let most = if only_wide && self.sent_backs(root_id) > 0 {
+            1
+        } else {
+            MOST_REFUSALS
+        };
         let mut told = self
             .told_gaps
             .lock()
@@ -178,7 +188,7 @@ impl PlanReviews {
         if left.is_empty() {
             return Ok(());
         }
-        if read >= MOST_REFUSALS {
+        if read >= most {
             tracing::warn!(
                 task = root_id,
                 gaps = left.len(),
@@ -191,6 +201,9 @@ impl PlanReviews {
                 times: read + 1,
                 at_ms: now,
             };
+        }
+        if only_wide && read + 1 == most {
+            left.push(AS_ASKED.to_owned());
         }
         let id = short_id(root_id);
         Err(CaptainError::new(

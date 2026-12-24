@@ -1,6 +1,8 @@
 //! What a verifier is told.
 
-use super::{Verify, findings, person, told};
+use std::path::Path;
+
+use super::{Verify, findings, person, proven, told};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
 use crate::domains::verify::uncommitted::sections;
@@ -14,6 +16,21 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 /// A verifier started Chrome in its sandbox, got an error and called the criterion unmet; the next
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
 const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, and a Chrome you start fails in your sandbox, so do not try. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
+
+/// A verifier ran whole suites over and over for a small change, one of them on an old copy, and
+/// stopped containers that other tests may have used to clean up after itself (Luke 12/24).
+const RUNNING: &str = "- Check with the narrowest commands that show it, and run each once: give a long one the longest time limit your Bash tool takes, send what it prints to a file (`mktemp`) and read that as often as you like. Other agents and the person work on this computer at the same time: never stop, remove or prune a container, process or server that you did not start yourself in this check, not even to clean up. Before you run a suite that uses containers, read what its script does: where it would do that to containers that are up now, do not run it.";
+
+/// Verifiers wrote `timeout 590 …` by habit.
+const NO_TIMEOUT: &str = "- This is macOS: there is no `timeout` command, and `sed`, `date` and `stat` take BSD options.";
+
+fn running() -> String {
+    if cfg!(target_os = "macos") {
+        format!("{RUNNING}\n{NO_TIMEOUT}")
+    } else {
+        RUNNING.to_owned()
+    }
+}
 
 /// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
 /// the criterion came back as a third card (real Claude, 12/24, round 8).
@@ -73,11 +90,23 @@ impl Verify {
             return Ok(brief);
         };
         let found = sections(&self.worktrees, &task.id, path, &own.base).await;
-        Ok(if found.is_empty() {
-            brief
-        } else {
-            format!("{brief}\n\n{found}")
-        })
+        let seen = match commands {
+            Some(_) => {
+                let seen = self.proven.on(&task.id, Path::new(path)).await;
+                if !seen.is_empty() {
+                    // The person and Captain ask what stands behind a worker's word, too.
+                    self.note(&task.id, &proven::noted(&seen))?;
+                }
+                proven::section(&seen)
+            }
+            // The task changed no file, so it needs no checks of the repository's.
+            None => String::new(),
+        };
+        Ok([brief, found, seen]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 
     /// `commands`: the person's checks that passed, or `None` where the task changed no file they
@@ -135,6 +164,7 @@ impl Verify {
             } else {
                 format!("- What the workers of its subtasks logged as evidence, for their part and at that time:\n{}", below.join("\n"))
             },
+            running(),
             NO_BROWSER.to_owned(),
             if refused.is_empty() {
                 String::new()
@@ -199,3 +229,7 @@ impl Verify {
         .join("\n\n"))
     }
 }
+
+#[cfg(test)]
+#[path = "brief_tests.rs"]
+mod tests;

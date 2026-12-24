@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::super::reduce::state_after;
 use super::RESTARTED_AT_TRUST;
 use super::failed_turn::not_started_on;
-use crate::run_control::AgentEventMsg;
+use crate::run_control::{AgentEventMsg, CheckSeen};
 use crate::supervisor;
 
 use super::{
@@ -142,6 +142,13 @@ impl Runs {
         }
         if let Some(step) = adapter.tool_step(raw) {
             self.note_step(&run, step);
+        }
+        if matches!(run.role, RunRole::Worker | RunRole::Verifier)
+            && run.trial_id.is_none()
+            && let Some(call) = adapter.check_call(raw)
+        {
+            let run = run.clone();
+            self.rt.bus.emit(&CheckSeen { run, call });
         }
         let mut events = adapter.translate(raw, &ctx);
         if run.role == RunRole::Captain {
@@ -442,7 +449,7 @@ impl Runs {
             of: run.id.clone(),
             carry: queued,
         };
-        match Box::pin(self.start_run_as(start.req, "system", Some(restart))).await {
+        match Box::pin(self.start_run_as(start.req, "system", Some(restart), None)).await {
             Ok(fresh) => {
                 tracing::info!(
                     from = run.id,

@@ -1,0 +1,27 @@
+// A verifier that cannot tell whether the worker's "tests pass" is true runs them all again. The
+// daemon saw them pass on the same files, and says so (Luke 12/24).
+import type { Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { until } from '../m3/live-tree.ts';
+
+afterEach(closeAllWorlds);
+
+describe.skipIf(!realDaemonAvailable())('checks the daemon saw', () => {
+  test('tests run before the commit stand in the task’s history', { timeout: 90_000 }, async () => {
+    const w = await world({
+      agents: { worker: 'tests-then-commits', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Tested'} --phase approved --brief ${'b'} --acceptance ${'tests pass'}`;
+    await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const history = async () =>
+      (await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`).items
+        .map((i) => i.text)
+        .join('\n');
+    await until('the check', async () => (await history()).includes('saw these checks end'));
+    expect(await history()).toMatch(/`make test`: passed \(exit code 0\), \d+ s/);
+  });
+});

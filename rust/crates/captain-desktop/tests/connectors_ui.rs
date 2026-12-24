@@ -70,7 +70,11 @@ fn rows_show_status_and_sign_in_shows_the_address(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn roles_toggle_and_remove_asks_first(cx: &mut TestAppContext) {
     let app = open(cx);
-    app.window(cx, |w, cx| w.click("role-jira-leader", cx));
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("role-jira-captain").label(), Some("Quoll"));
+        assert_eq!(w.find("role-jira-leader").label(), Some("负责人"));
+        w.click("role-jira-leader", cx);
+    });
     let calls = app.calls(cx);
     let set = calls
         .iter()
