@@ -262,7 +262,7 @@ async fn a_dirty_main_checkout_is_left_alone_and_the_branch_too() {
     let b = s.work("b", "b.txt", "b\n").await;
     s.pass(&a).await;
     std::fs::write(s.ws.join("a.txt"), "mine\n").unwrap();
-    let tip = || sh_git(&s.ws, &["rev-parse", &format!("captain/{}", b.id)]);
+    let tip = || sh_git(&s.ws, &["rev-parse", &s.wt.branch_of(&b.id)]);
     let before = tip();
     s.pass(&b).await;
     assert_eq!(tip(), before);
@@ -293,7 +293,7 @@ async fn a_card_closes_once_the_person_merged_the_work_or_the_task_is_open_again
     };
     s.ship.close_settled_cards().await.unwrap();
     assert_eq!(open().len(), 2);
-    let branch = format!("captain/{}", a.id);
+    let branch = s.wt.branch_of(&a.id);
     sh_git(&s.ws, &["stash", "-q"]);
     sh_git(&s.ws, &["merge", "-q", "--no-edit", &branch]);
     s.ship.close_settled_cards().await.unwrap();

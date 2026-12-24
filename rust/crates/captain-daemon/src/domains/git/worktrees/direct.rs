@@ -59,7 +59,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::domains::git::worktrees::{WorktreeDeps, branch_of};
+    use crate::domains::git::worktrees::WorktreeDeps;
     use crate::store::Store;
     use crate::testkit::{commit_file, create, init_repo, set_intent, sh_git};
 
@@ -122,7 +122,7 @@ mod tests {
         }
 
         fn files(&self, root: &Task) -> String {
-            let branch = branch_of(&root.id);
+            let branch = self.wt.branch_of(&root.id);
             sh_git(&self.ws, &["ls-tree", "--name-only", &branch])
         }
     }

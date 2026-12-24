@@ -344,13 +344,14 @@ fn click_message(
 }
 
 #[gpui_kit::test]
-fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
+fn a_path_in_a_captain_message_opens_beside_it_or_in_the_editor(cx: &mut TestAppContext) {
     use captain_desktop::store::model::Run;
     use captain_desktop::ui::open_path::OpenWith;
     use captain_desktop::ui::tone::Tone;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
     std::fs::write(dir.path().join("src/foo.rs"), "x").unwrap();
+    std::fs::write(dir.path().join("src/logo.icns"), [0, 1]).unwrap();
     let mut data = support::sample();
     let run = Run {
         id: "r_cap".into(),
@@ -365,10 +366,11 @@ fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
             "kind": "assistant_text", "body": body, "ok": null, "createdAt": "2026-12-22T00:00:00Z"})
     };
     let page = serde_json::json!({"nextCursor": null, "items": [
-        item("t1", "`src/foo.rs:81` has the bug"),
+        item("t1", "`src/logo.icns` is not text"),
         item("t2", "src/gone.rs is not there now"),
         item("t3", "https://a.b/c is the pull request"),
         item("t4", "[run this now](vscode://x) for a look"),
+        item("t6", "`src/foo.rs:81` has the bug"),
         item("t5", "[the file that went away](src/gone.rs)"),
     ]});
     cx.update(|cx| {
@@ -393,15 +395,15 @@ fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
     let mut click = |id| click_message(cx, &app, id);
     assert_eq!(
         click("captain-msg-0").as_deref(),
-        Some("opened foo.rs Some(81)")
+        Some("opened logo.icns None")
     );
     // Named in passing and nowhere to be found: not a link, so the old notice stays.
     assert_eq!(
         click("captain-msg-1").as_deref(),
-        Some("opened foo.rs Some(81)")
+        Some("opened logo.icns None")
     );
     assert_eq!(
-        click("captain-msg-4").as_deref(),
+        click("captain-msg-5").as_deref(),
         Some("找不到文件 src/gone.rs")
     );
     let refused = click("captain-msg-3");
@@ -409,6 +411,11 @@ fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url(), None);
     click_message(cx, &app, "captain-msg-2");
     assert_eq!(cx.opened_url().as_deref(), Some("https://a.b/c"));
+    click_message(cx, &app, "captain-msg-4");
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("beside-name").label(), Some("foo.rs"));
+        assert!(w.try_find("reader-source").is_some() && w.try_find("reader-view").is_none());
+    });
 }
 
 #[gpui_kit::test]

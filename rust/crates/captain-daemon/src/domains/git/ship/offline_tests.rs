@@ -66,7 +66,7 @@ async fn it_goes_out_by_itself_once_the_network_is_back() {
     );
     s.ship.send_waiting(Instant::now() + LATER);
     until(|| s.ship.saved.get(&t.id).is_none()).await;
-    let branch = format!("refs/heads/captain/{}", t.id);
+    let branch = format!("refs/heads/{}", s.wt.branch_of(&t.id));
     assert_eq!(sh_git(&origin, &["rev-parse", &branch]).len(), 40);
     assert!(s.asks().is_empty(), "{:?}", s.asks());
 }

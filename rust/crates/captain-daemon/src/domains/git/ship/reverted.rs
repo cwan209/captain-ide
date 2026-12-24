@@ -11,7 +11,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use super::ShipTrees;
 use super::again::Pr;
 use crate::domains::git::cmd::{git, git_ok};
-use crate::domains::git::worktrees::{Restacked, branch_of};
+use crate::domains::git::worktrees::Restacked;
 
 /// Whether the last word of `log` (oldest first: full commit messages) about the PR is that it is
 /// out: `git revert` names the commit, GitHub's button the PR; a revert can be reverted again.
@@ -137,7 +137,7 @@ impl ShipTrees {
         };
         // The agent merged it already, revert and all: what is in the branch now is its choice, and
         // nothing says that the work is back.
-        let full = format!("refs/heads/{}", branch_of(&task.id));
+        let full = format!("refs/heads/{}", self.worktrees.branch_of(&task.id));
         if self.worktrees.is_ancestor(repo, &onto, &full).await {
             return Ok((Restacked::Done, false));
         }

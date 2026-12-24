@@ -168,7 +168,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::domains::git::worktrees::{WorktreeDeps, branch_of};
+    use crate::domains::git::worktrees::WorktreeDeps;
     use crate::domains::proc;
     use crate::testkit::{create, init_repo, runtime_at, sh_git, store};
 
@@ -267,7 +267,7 @@ mod tests {
         let note = wt.making_file(&path);
         std::fs::create_dir_all(note.parent().unwrap()).unwrap();
         let mut git = std::process::Command::new("git")
-            .args(["worktree", "add", "--quiet", "-b", &branch_of(&w.task)])
+            .args(["worktree", "add", "--quiet", "-b", &wt.branch_of(&w.task)])
             .arg(&path)
             .current_dir(&w.repo)
             .process_group(0)
@@ -288,7 +288,7 @@ mod tests {
         let w = slow_repo();
         let wt = w.worktrees("60");
         let path = PathBuf::from(wt.path_for(&w.task));
-        let (branch, p) = (branch_of(&w.task), path.to_string_lossy());
+        let (branch, p) = (wt.branch_of(&w.task), path.to_string_lossy());
         wt.make_room(&w.repo, &path).await.unwrap();
         wt.add_worktree(&w.repo, &path, &["-b", &branch, &p])
             .await

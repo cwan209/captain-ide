@@ -17,7 +17,6 @@ use super::carry_on::{carry_on, did_not_carry_on, pick_cut_off, refuse_moved_on,
 use super::pick;
 use super::service::{PickOut, TrialPicks, place_of, validation};
 use crate::domain::Call;
-use crate::domains::git::branch_of;
 
 /// One pick as the next daemon needs it, under its task's id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +126,10 @@ impl TrialPicks {
         call: Option<&Call>,
     ) -> Result<PickOut, CaptainError> {
         let (trial, branch) = if pick.is_recorded(full) {
-            (full.trial.clone(), branch_of(&full.trial.task_id))
+            (
+                full.trial.clone(),
+                self.worktrees.branch_of(&full.trial.task_id),
+            )
         } else {
             let place = place_of(full);
             let w = pick::apply(&self.worktrees, &place, pick.variant).await?;

@@ -11,7 +11,7 @@ use captain_protocol::{AskReason, CaptainError};
 use super::unfinished::CARD_MARK;
 use super::{ShipTrees, git};
 use crate::domains::git::land::has_no_origin;
-use crate::domains::git::worktrees::{OnBranch, branch_of};
+use crate::domains::git::worktrees::OnBranch;
 
 /// In place of [`CARD_MARK`] on every card about such a task.
 pub(crate) const UNVERIFIED_MARK: &str = " was marked done without passing verification. ";
@@ -98,7 +98,7 @@ impl ShipTrees {
         ) {
             return self.on_branch(task).await.map(|_| ());
         }
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let base = self.worktrees.default_branch(repo).await;
         if !self.has_commits(repo, &branch, &base).await?
             || self.is_in(repo, &branch, &base).await
@@ -121,7 +121,7 @@ impl ShipTrees {
         more: &str,
     ) -> Result<(), CaptainError> {
         self.worktrees.pin_checked(repo, &task.id).await?;
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let left = self.left_open(task, repo).await?.unwrap_or_default();
         self.close_left_open(task)?;
         let text = format!("{OFFER}{branch}, not in {base}.{more}{left}");
@@ -137,7 +137,10 @@ impl ShipTrees {
         repo: &Path,
     ) -> Result<Option<&'static str>, CaptainError> {
         let base = self.worktrees.default_branch(repo).await;
-        if self.is_in(repo, &branch_of(&task.id), &base).await {
+        if self
+            .is_in(repo, &self.worktrees.branch_of(&task.id), &base)
+            .await
+        {
             return Ok(Some("its work is on the default branch"));
         }
         if self.went_with_old_tree(task, repo).await? {
