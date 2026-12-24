@@ -618,6 +618,12 @@ impl Leaders {
 
     /// Whether the leader started; a failure is logged and filed as an ask.
     async fn start(&self, root: &TaskNode, extra: Option<String>) -> bool {
+        // A model takes seconds for it, so before the last look at whether a leader may still start
+        // (exploratory HS160, 12/24).
+        let id = &root.task.id;
+        if let Err(err) = giving::prepare(&self.rt, &self.store, id, RunRole::Leader).await {
+            tracing::error!(task = id, error = %err, "could not pick the lessons of a tree");
+        }
         // Leaders of other trees may have started first, seconds each: the person may have
         // cancelled, paused or archived this one meanwhile.
         let now = self.store.query(|c| c.task_get(&root.task.id));
@@ -658,7 +664,7 @@ impl Leaders {
         root: &TaskNode,
         extra: Option<String>,
     ) -> Result<(), CaptainError> {
-        let brief = giving::hand(&self.rt, &self.store, &root.task.id, RunRole::Leader).await?;
+        let brief = giving::brief(&self.rt, &self.store, &root.task.id)?.brief;
         let mut brief = leader_brief(&brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");

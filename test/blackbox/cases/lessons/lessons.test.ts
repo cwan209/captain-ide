@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Lesson, Task } from '@captain/protocol';
+import type { Lesson, Run, Task } from '@captain/protocol';
 import { afterAll, afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -68,10 +68,8 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
     expect(await brief(w, later.id)).not.toContain('Prices');
   });
 
-  // The model takes seconds. An agent on a task cancelled meanwhile did it and handed it over, and
-  // the task was open again (exploratory TQ97, 12/24).
-  test('a task cancelled while they are picked gets no agent', async () => {
-    const asked = join(dir, 'asked');
+  /** A world with one lesson, whose model takes 4 s to pick; `asked` is there once it began. */
+  async function picking(asked: string, env: Record<string, string> = {}): Promise<World> {
     const picks = `case "$asked" in *'about to start'*) touch ${asked}; sleep 4;; esac`;
     const w = await world({
       env: {
@@ -79,6 +77,7 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
         CAPTAIN_LESSONS_SWEEP_S: '0.2',
         CAPTAIN_LESSONS_SETTLE_S: '0.1',
         CAPTAIN_CLAUDE_PATH: model(picks),
+        ...env,
       },
     });
     const first = await task(w, 'Menu');
@@ -86,7 +85,14 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
     const { version } = (await w.capJson<{ task: Task }>`task show ${first.id}`).task;
     await w.capJson`task set ${first.id} --intent done --expect-version ${version}`;
     await expect.poll(() => lessons(w), { timeout: 20_000 }).toHaveLength(1);
+    return w;
+  }
 
+  // The model takes seconds. An agent on a task cancelled meanwhile did it and handed it over, and
+  // the task was open again (exploratory TQ97, 12/24).
+  test('a task cancelled while they are picked gets no agent', async () => {
+    const asked = join(dir, 'asked');
+    const w = await picking(asked);
     const later = await task(w, 'Till');
     const start = w.cap`run start ${later.id} --json`;
     await expect.poll(() => existsSync(asked), { timeout: 10_000 }).toBe(true);
@@ -94,5 +100,22 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
     expect((await start).stdout).toContain('was cancelled or paused meanwhile');
     const runs = await w.capJson<{ items: unknown[] }>`run list --task-id ${later.id}`;
     expect(runs.items).toEqual([]);
+  });
+
+  // The same for the leader the daemon starts itself: it worked on in the paused tree (exploratory
+  // HS160, 12/24).
+  test('a tree paused while they are picked gets no leader', async () => {
+    const asked = join(dir, 'asked-for-leader');
+    const w = await picking(asked, { CAPTAIN_SCHEDULER: '1' });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Till'} --phase draft`;
+    await w.capJson`task new ${'Till part'} --parent ${root.id} --brief b --acceptance a`;
+    await w.capJson`plan approve ${root.id} --expect-version 0`;
+    await expect.poll(() => existsSync(asked), { timeout: 10_000 }).toBe(true);
+    const { version } = (await w.capJson<{ task: Task }>`task show ${root.id}`).task;
+    await w.capJson`task set ${root.id} --intent blocked --expect-version ${version}`;
+    // Past the model's answer and the start that came after it.
+    await new Promise((r) => setTimeout(r, 7000));
+    const { items } = await w.capJson<{ items: Run[] }>`run list --limit 100`;
+    expect(items.filter((r) => r.role === 'leader')).toEqual([]);
   });
 });
