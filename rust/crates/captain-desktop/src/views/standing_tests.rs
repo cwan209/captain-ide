@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::model::Ask;
+use crate::store::model::{Ask, Run};
 use crate::ui::language::set_for_this_thread;
 use crate::views::sidebar::rollup::Rollup;
 use crate::views::status::done_of;
@@ -73,6 +73,46 @@ fn what_waits_for_the_person_says_for_what() {
     says(&d, "t_1", "等你处理", "Needs you");
     d.loose_asks = vec![ask("t_3", "permission")];
     says(&d, "t_3", "等你处理 · 要你批准", "Needs you · permission");
+}
+
+/// "还没开始" on a task whose agent the person had just stopped (12/24).
+#[test]
+fn a_task_whose_agent_was_stopped_did_start() {
+    let mut d = tree();
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.current_run_id = None;
+        n.display_state = "todo".into();
+    }
+    d.runs.clear();
+    says(&d, "t_3", "还没开始", "Not started");
+    let run = Run {
+        id: "r_9".into(),
+        task_id: Some("t_3".into()),
+        role: "worker".into(),
+        state: "exited".into(),
+        ..Run::default()
+    };
+    d.runs.insert("r_9".into(), run);
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.current_run_id = Some("r_9".into());
+    }
+    says(&d, "t_3", "没人在做", "Not running");
+}
+
+/// "回答问题" on work that could not be pushed, where nobody asked anything (12/24).
+#[test]
+fn trouble_the_daemon_tells_of_is_no_question() {
+    let mut d = tree();
+    d.loose_asks = vec![ask("t_3", "event")];
+    d.loose_asks[0].body = "Task t_3 \"x\" passed verification. Could not push captain/t_3 to origin: fatal: no access".into();
+    says(
+        &d,
+        "t_3",
+        "等你处理 · 没能交付",
+        "Needs you · Not delivered",
+    );
+    d.loose_asks[0].body = "Blue or green?".into();
+    says(&d, "t_3", "等你处理 · 回答问题", "Needs you · question");
 }
 
 #[test]
