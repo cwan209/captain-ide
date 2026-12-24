@@ -130,7 +130,7 @@ async fn a_check_leaves_findings_and_a_note_and_never_runs_twice() {
             .iter()
             .any(|n| n.contains("plan check done: 1 finding. nearly"))
     );
-    // The person asked: nobody is told; the run stops once its turn ends.
+    // The run stops once its turn ends. Who hears of the finding: check/deliver_tests.rs.
     run_state(&h, &run_id, RunState::Idle).await;
     assert!(
         h.runs
@@ -138,15 +138,10 @@ async fn a_check_leaves_findings_and_a_note_and_never_runs_twice() {
             .iter()
             .any(|c| *c == RunCall::Stop(run_id.clone()))
     );
-    assert!(
-        !h.runs
-            .calls()
-            .iter()
-            .any(|c| matches!(c, RunCall::Notify(_) | RunCall::Send(..)))
-    );
     // Over: a second check may start, and it is told about the open finding.
     h.ok("plan.check", json!({"id": root})).await;
-    assert!(starts(&h)[1].brief.contains("## Already reported"));
+    let second = starts(&h).pop().unwrap();
+    assert!(second.brief.contains("## Already reported"));
 }
 
 #[tokio::test]

@@ -124,8 +124,9 @@ PLAN
    submitted gets a reminder.
 5. The plan check's findings and the person's comments come to you. Fix what you agree with in the
    tree, answer each comment in its thread (`capi comment reply <thread> --body "…"`, then
-   `capi comment resolve <thread>`); where you disagree, or only the person can decide, reply with
-   your reason and leave it open. A plan sent back comes to you with their note: revise it, then
+   `capi comment resolve <thread>`). A finding is yours alone, the person does not see it: where you
+   disagree, reply with your reason and resolve it; what only they can decide is a card (step 1). On
+   a comment of theirs that you disagree with, reply with your reason and leave it open. A plan sent back comes to you with their note: revise it, then
    submit again with a note on what changed.
 6. Never `capi plan approve` this task and never `capi run start` anything in it. Once the person
    approves, you stay on as its leader: the scheduler starts the ready subtasks, and the part
