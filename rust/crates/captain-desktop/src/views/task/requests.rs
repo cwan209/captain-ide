@@ -7,7 +7,7 @@
 use super::shipped::Item;
 
 /// The daemon's marks: `the person typed in the terminal of worker r_1 (message): text`,
-/// `Captain passed on a request to worker r_1: text`.
+/// `Quoll passed on a request to worker r_1: text`.
 const PERSON: &str = "note: the person typed in the terminal of ";
 const CAPTAIN: &str = "note: Quoll passed on a request to ";
 
@@ -24,12 +24,10 @@ pub fn requests(history: &[Item]) -> Vec<String> {
                     .filter(|(who, _)| !who.contains('('))?
                     .1
             } else {
-                {
-                    // From before the product was renamed too; the request itself stays as written.
-                    let old = || i.text.strip_prefix("note: Quoll passed on a request to ");
-                    let rest = i.text.strip_prefix(CAPTAIN).or_else(old)?;
-                    rest.split_once(": ")?.1
-                }
+                // From before the product was renamed too; the request itself stays as written.
+                let old = || i.text.strip_prefix("note: Captain passed on a request to ");
+                let rest = i.text.strip_prefix(CAPTAIN).or_else(old)?;
+                rest.split_once(": ")?.1
             };
             Some(said.trim().to_owned()).filter(|s| !s.is_empty())
         })
@@ -80,14 +78,24 @@ mod tests {
                 "task.logged",
                 "note: Quoll passed on a request to worker r_2: add a README",
             ),
+            // Written before the new name.
+            item(
+                "task.logged",
+                "note: Captain passed on a request to worker r_2: say Captain",
+            ),
         ];
         assert_eq!(
             requests(&h),
-            ["只写到 c.txt 就行", "输出改成 hi: 全部", "add a README"]
+            [
+                "只写到 c.txt 就行",
+                "输出改成 hi: 全部",
+                "add a README",
+                "say Captain"
+            ]
         );
         assert_eq!(
             text(&requests(&h)),
-            "· 只写到 c.txt 就行\n· 输出改成 hi: 全部\n· add a README"
+            "· 只写到 c.txt 就行\n· 输出改成 hi: 全部\n· add a README\n· say Captain"
         );
         assert_eq!(requests(&h[..3]).len(), 1);
         assert!(requests(&h[1..4]).is_empty());

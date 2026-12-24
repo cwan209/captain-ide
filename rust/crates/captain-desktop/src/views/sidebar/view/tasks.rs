@@ -26,7 +26,7 @@ use crate::ui::menu::MenuExt;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, progress};
 use crate::views::sidebar::menu;
-use crate::views::standing::{standing, tone};
+use crate::views::standing::{held_by, standing, tone};
 use crate::views::status::{Status, done_of};
 use crate::views::status_mark::{StatusMark, steps};
 use crate::views::task::menu::Item;
@@ -247,10 +247,10 @@ impl Sidebar {
     }
 
     fn height(&self, d: &Data, r: &Row, below: &Rollup, width: f32, window: &Window) -> f32 {
+        let words = self.under(d, r.node, r.depth, below);
         if r.depth > 0 {
-            return SUBTASK;
+            return SUBTASK + words.map_or(0., |_| UNDER);
         }
-        let words = self.under(d, r.node, below);
         let title = Self::title_lines(r, width, window) * LINE;
         MAIN_PAD + title + words.map_or(0., |_| UNDER) + bar(r.has_children) + MAIN_PAD
     }
@@ -262,8 +262,13 @@ impl Sidebar {
         if title > room - 1. { 2. } else { 1. }
     }
 
-    /// The words under a main task's title; none under a finished one that has been seen.
-    fn under(&self, d: &Data, n: &Node, below: &Rollup) -> Option<String> {
+    /// The words under a main task's title; none under a finished one that has been seen. A subtask
+    /// has its word at the right, too narrow for the name of what it waits for.
+    fn under(&self, d: &Data, n: &Node, depth: usize, below: &Rollup) -> Option<String> {
+        if depth > 0 {
+            let waits = below.status(d, n) == Status::Blocked;
+            return waits.then(|| held_by(d, n)).flatten();
+        }
         if self.unseen.is_new(&n.id) {
             return Some(t!("刚完成", "Just done").to_owned());
         }
@@ -318,7 +323,8 @@ impl Sidebar {
         let main = row.depth == 0;
         let open_id = id.clone();
         let (word, cost) = self.right(n, row, status, width, window);
-        let under = main.then(|| self.under(d, n, below)).flatten();
+        let under = self.under(d, n, row.depth, below);
+        let word = word.filter(|_| under.is_none());
         let words = under.as_ref().map_or(0., |_| UNDER);
         let title = row.place.height - words - bar(row.has_children) - 2. * MAIN_PAD;
         let two = main && title > 1.5 * LINE;
@@ -376,7 +382,7 @@ impl Sidebar {
                 small(format!("task-standing-{id}"), text.into(), tone, cx)
                     .h(sized(UNDER))
                     .line_height(sized(UNDER))
-                    .pl(sized(MAIN_MARK + GAP))
+                    .pl(sized(if main { MAIN_MARK } else { MARK } + GAP))
                     .truncate()
             }))
             .when(main && row.has_children, |l| {

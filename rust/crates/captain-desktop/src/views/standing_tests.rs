@@ -115,6 +115,11 @@ fn what_waits_for_the_person_says_for_what() {
     says(&d, "t_1", "等你处理", "Needs you");
     d.loose_asks = vec![ask("t_3", "permission")];
     says(&d, "t_3", "等你处理 · 要你批准", "Needs you · permission");
+    d.loose_asks = vec![ask("t_3", "question")];
+    says(&d, "t_3", "等你处理 · 回答问题", "Needs you · question");
+    // The daemon asks nothing there: a conflict, a check that could not start.
+    d.loose_asks = vec![ask("t_3", "stuck")];
+    says(&d, "t_3", "等你处理 · 看卡片", "Needs you · see the card");
 }
 
 /// "还没开始" on a task whose agent the person had just stopped (12/24).
@@ -161,8 +166,16 @@ fn trouble_the_daemon_tells_of_is_no_question() {
 fn a_task_names_what_it_waits_for() {
     let mut d = tree();
     set(&mut d, "t_3", "blocked");
-    // Its parent is paused: there is no task to name.
     says(&d, "t_3", "等待中", "Waiting");
+    // What holds the task above it holds this one too.
+    let above = get(&d, "t_3").parent_id.clone().unwrap();
+    d.deps.push(dep("t_4", &above));
+    says(&d, "t_3", "等「任务t_4」", "Waits for “任务t_4”");
+    d.deps.clear();
+    for n in d.nodes.iter_mut().filter(|n| n.id == above) {
+        n.intent = "blocked".into();
+    }
+    says(&d, "t_3", "上级任务已暂停", "The task above is paused");
     d.deps.push(dep("t_2", "t_3"));
     says(&d, "t_3", "等「任务t_2」", "Waits for “任务t_2”");
     d.deps.push(dep("t_4", "t_3"));

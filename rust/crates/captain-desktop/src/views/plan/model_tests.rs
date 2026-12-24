@@ -198,6 +198,15 @@ fn a_leaders_note_is_signed_as_in_its_comments() {
     }];
     let note = bar(&d).unwrap_or_else(|| unreachable!()).note;
     assert_eq!(note.as_deref(), Some("负责人：拆成三步"));
+
+    // What the daemon warns of below the note is not the leader's, and stood there in English.
+    d.reviews[0]
+        .body
+        .push_str("\n\nThis plan has more than four tasks side by side, in no groups.");
+    let b = bar(&d).unwrap_or_else(|| unreachable!());
+    assert_eq!(b.note.as_deref(), Some("负责人：拆成三步"));
+    let warning = "这份计划有一层超过四个任务，没有分组。";
+    assert!(b.lines.iter().any(|l| l == warning), "{:?}", b.lines);
 }
 
 #[test]

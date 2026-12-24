@@ -8,6 +8,7 @@
 
 use super::items::Item;
 use super::shape::{Flow, Rect};
+use crate::store::order;
 
 pub const CARD_W: f32 = 300.;
 /// With room for two lines of title, and for one.
@@ -75,7 +76,7 @@ pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
         .filter_map(|w| side_by_side(items, *w))
         .collect();
     for k in &mut kids {
-        *k = in_order(k, &order);
+        *k = order::firsts_first(k, &order);
     }
     let rows = match flow {
         Flow::Across => kids.iter().filter(|k| k.is_empty()).count(),
@@ -304,19 +305,6 @@ fn needed(waits: &[(usize, usize)]) -> Vec<(usize, usize)> {
         false
     };
     waits.iter().copied().filter(|w| !follows(*w)).collect()
-}
-
-/// `kids` in the plan's order, but none before one it waits for.
-fn in_order(kids: &[usize], waits: &[(usize, usize)]) -> Vec<usize> {
-    let mut left = kids.to_vec();
-    let mut out = Vec::with_capacity(kids.len());
-    while !left.is_empty() {
-        let held = |i: usize| waits.iter().any(|(a, b)| *b == i && left.contains(a));
-        // Those that wait in a circle (bad data) stay as they are.
-        let at = left.iter().position(|i| !held(*i)).unwrap_or(0);
-        out.push(left.remove(at));
-    }
-    out
 }
 
 #[cfg(test)]
