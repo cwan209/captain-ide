@@ -47,7 +47,7 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'cpt-install-'));
   execFileSync(
     process.execPath,
-    [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-ui', '--no-desktop'],
+    [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-desktop'],
     { stdio: 'pipe' },
   );
   const built = readdirSync(dir).find((f) => f.endsWith('.tar.gz'));

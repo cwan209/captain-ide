@@ -186,7 +186,7 @@ impl CodeView {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .text_color(Tone::NeedsYou.hsla(cx))
+                .text_color(Tone::Failed.hsla(cx))
                 .child(text),
         )
     }
@@ -208,7 +208,7 @@ impl CodeView {
                 .px_3()
                 .py_1()
                 .text_sm()
-                .text_color(Tone::NeedsYou.hsla(cx))
+                .text_color(Tone::Failed.hsla(cx))
                 .child(tf!(
                     "第 {} 行有看不见的字符，会打乱显示的顺序：看到的可能和真正运行的不一样",
                     "Line {} has hidden characters that change the order text is shown in: what you see may not be what runs",

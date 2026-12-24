@@ -1,7 +1,7 @@
 //! The introduction of a plan, before its tasks: how it works today and after, each with its
 //! drawing, then the way there (Luke 12/24: "没有介绍，没有画图"). // lang: as-is
 
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, FontWeight, Rems, SharedString, TestSupportExt as _, div, rems,
@@ -44,13 +44,27 @@ impl PlanPage {
                 .child(heading(t!("怎么做", "The approach")))
                 .child(div().text_sm().max_w(READABLE).child(a))
         });
-        let left_out = self.part(What::LeftOut, cx).map(|l| {
+        let left_out: Vec<_> = (0..)
+            .map_while(|i| self.part(What::LeftOut(i), cx))
+            .map(|one| {
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .child(div().flex_none().text_color(muted).child("•")) // lang: as-is
+                    .child(div().flex_1().min_w_0().child(one))
+            })
+            .collect();
+        let left_out = (!left_out.is_empty()).then(|| {
             v_flex()
-                .text_sm()
-                .text_color(muted)
-                .max_w(READABLE)
-                .child(t!("这次故意不做：", "Left out on purpose:"))
-                .child(l)
+                .gap_2()
+                .child(heading(t!("这次故意不做", "Left out on purpose")))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .text_sm()
+                        .max_w(READABLE)
+                        .children(left_out),
+                )
         });
         v_flex()
             .id("plan-opening")

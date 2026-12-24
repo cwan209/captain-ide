@@ -1,6 +1,6 @@
 //! The workspace tab's right column: what the task's tree produced, grouped by type (PRs, plans and
 //! reports, wiki, evidence), from `artifact.list {rootId}` plus the wiki pages the task uses
-//! (`wiki.list {taskId}`), as the web UI's `task-detail/Artifacts.tsx` groups them. PRs the
+//! (`wiki.list {taskId}`). PRs the
 //! daemon recorded are shown by [`super::prs`] instead.
 //!
 //! Results are external data: parsed leniently with serde, unknown fields ignored.

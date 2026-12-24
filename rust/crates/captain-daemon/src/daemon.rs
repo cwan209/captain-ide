@@ -18,10 +18,10 @@ use crate::domains::system::{AgentLimits, System};
 use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
 use crate::server::home_lock::{self, Taken};
+use crate::server::serve_connection;
 use crate::server::socket::{Acquired, acquire_socket, still_owner};
-use crate::server::{ConnectionOptions, serve_connection};
 use crate::store::Store;
-use crate::web::{Web, WebDeps, listen};
+use crate::web::{WebDeps, listen};
 use captain_core::OpenOptions;
 
 /// How often the daemon checks that its socket file was not replaced by another daemon.
@@ -38,7 +38,6 @@ pub enum Outcome {
 pub struct Daemon {
     rt: Arc<Runtime>,
     domains: Vec<Arc<dyn Domain>>,
-    web: Arc<Web>,
     /// Domains whose `start` is skipped in safe mode (their methods still answer).
     background: Vec<bool>,
     safe_mode: bool,
@@ -69,11 +68,9 @@ impl Daemon {
     /// A daemon with the runtime's own `system` domain.
     #[must_use]
     pub fn new(rt: Arc<Runtime>) -> Self {
-        let web = Arc::new(Web::new(&rt));
         let mut d = Self {
             rt,
             domains: Vec::new(),
-            web: Arc::clone(&web),
             background: Vec::new(),
             safe_mode: false,
             store: None,
@@ -81,7 +78,6 @@ impl Daemon {
         d.add(Arc::new(System {
             limits: crate::domains::system::AgentLimits::default(),
         }));
-        d.add(web);
         d.add(Arc::new(crate::tokens::Tokens));
         d
     }
@@ -185,7 +181,6 @@ impl Daemon {
                                 w,
                                 Arc::clone(&accept_rt),
                                 dispatcher.clone(),
-                                ConnectionOptions::default(),
                             ));
                         }
                         Err(e) => {
@@ -262,14 +257,11 @@ async fn keep_socket(path: &Path, inode: u64) -> Result<Option<Bound>, CaptainEr
 }
 
 impl Daemon {
-    /// A taken port costs the browser version, not the daemon (§9.4).
+    /// A taken port costs the connectors and outside MCP clients, not the daemon.
     async fn start_web(&self, port: u16, dispatcher: Dispatcher, extra: axum::Router) {
         let deps = WebDeps {
             rt: Arc::clone(&self.rt),
             dispatcher,
-            auth: Arc::clone(&self.web.auth),
-            confirm: Arc::clone(&self.web.confirm),
-            ui_dir: self.rt.config.ui_dir.clone(),
             extra,
         };
         listen(deps, port, self.store.clone()).await;
@@ -530,6 +522,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     daemon.add_background(crate::domains::disk::Disk::new(
         Arc::clone(rt),
         Arc::clone(&store),
+        Arc::clone(&tasks.worktrees),
     ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS). Somebody has to tell them of it, too.
@@ -569,7 +562,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     Ok((daemon, store))
 }
 
-/// Connectors over the browser shell's port (their OAuth redirect and MCP proxy live on it) and
+/// Connectors over the local HTTP port (their OAuth redirect and MCP proxy live on it) and
 /// the runs table (the proxy takes a live run's token as its credential).
 fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, CaptainError> {
     let weak = Arc::downgrade(rt);

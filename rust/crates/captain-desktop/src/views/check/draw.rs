@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, d
 
 use super::commands::lasted;
 use super::entries::{Entry, progress};
-use super::log::{Item, Step};
+use super::log::{Item, Step, trouble};
 use super::view::CheckView;
 use crate::ui::marks;
 use crate::ui::parts;
@@ -148,7 +148,7 @@ impl CheckView {
         };
         let took = s.start.zip(s.end).map(|(a, b)| b - a).filter(|n| *n > 0);
         let took = took.map(lasted);
-        let ended: Vec<String> = s.trouble().into_iter().chain(took).collect();
+        let ended: Vec<String> = trouble(s).into_iter().chain(took).collect();
         let ended = ended.join(" · ");
         let shows_command = s.tool == "Bash";
         let command = if open {

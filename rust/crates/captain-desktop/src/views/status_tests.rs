@@ -140,7 +140,7 @@ fn each_colour_means_one_thing() {
         let want = match s {
             NeedsYou => Tone::Waiting,
             Done => Tone::Success,
-            Failed => Tone::NeedsYou,
+            Failed => Tone::Failed,
             Running | Verifying | PlanCheck | Planning => Tone::Running,
             _ => Tone::Text,
         };

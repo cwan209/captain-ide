@@ -141,7 +141,7 @@ fn open_as(
             let opened = cx.background_spawn(async move { editor.open(&found) });
             Some(opened.await)
         }
-        Err(why) => Some((why, Tone::NeedsYou)),
+        Err(why) => Some((why, Tone::Failed)),
     })
 }
 
@@ -212,7 +212,7 @@ fn at_place(made: &Made, act: InPlace, cx: &mut App) -> Task<Option<(String, Ton
         Ok(root) => cx.update(|cx| act(&name, root, cx)).await,
         Err(e) => Some((
             tf!("打不开 {name}：{e}", "Can't open {name}: {e}"),
-            Tone::NeedsYou,
+            Tone::Failed,
         )),
     })
 }
@@ -252,7 +252,7 @@ fn reveal_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String
     let full = root.map_or_else(|| name.into(), |r| r.join(name));
     if !full.exists() {
         let said = tf!("找不到文件 {name}", "No such file: {name}");
-        return Task::ready(Some((said, Tone::NeedsYou)));
+        return Task::ready(Some((said, Tone::Failed)));
     }
     cx.reveal_path(&full);
     Task::ready(None)
@@ -288,7 +288,7 @@ fn missing(refs: &[PathRef]) -> String {
 fn in_editor(found: &Found, launcher: &Launcher) -> (String, Tone) {
     let file = found.file.display();
     let Some(ed) = editor::for_env(&Env::from_process()) else {
-        return (no_editor(&file.to_string()), Tone::NeedsYou);
+        return (no_editor(&file.to_string()), Tone::Failed);
     };
     let in_root = found.root.as_ref().and_then(|root| {
         let rel = found.file.strip_prefix(root).ok()?;
@@ -316,7 +316,7 @@ fn in_editor(found: &Found, launcher: &Launcher) -> (String, Tone) {
                 "{label} 启动不了（{e}）：在 config.json 里把 editor 设成装了的编辑器",
                 "Could not start {label} ({e}): set editor in config.json to one you have"
             ),
-            Tone::NeedsYou,
+            Tone::Failed,
         ),
     }
 }

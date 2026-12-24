@@ -53,8 +53,8 @@ impl PlanPage {
         }
         if let Some(mut a) = comment_node(id, words()) {
             t!(
-                "已交给负责人，拆好后子任务会出现在这里",
-                "Sent to the leader; the subtasks will show up here"
+                "已交给负责人，拆好后子任务会出现在这个任务下面",
+                "Sent to the leader; the subtasks will show up under this task"
             )
             .clone_into(&mut a.ok);
             self.run(a, cx);

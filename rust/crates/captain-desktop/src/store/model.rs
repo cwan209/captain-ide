@@ -3,6 +3,7 @@
 //! the snapshot). Ported from the TUI's `panel/model.rs` with the same names, so a page's spec in
 //! the TUI reads the same here. No GPUI: Linux CI tests whatever reads it.
 
+pub use captain_protocol::agent_log::unix_seconds;
 use std::collections::HashMap;
 
 use super::picks;
@@ -309,22 +310,6 @@ pub fn ago(s: i64) -> String {
     }
 }
 
-/// Seconds since 1970 of a protocol timestamp (`2026-12-19T06:56:23.866Z`, always UTC).
-#[must_use]
-pub fn unix_seconds(t: &str) -> Option<i64> {
-    let num = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
-    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (hh, mm, ss) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    // Days from the civil date (H. Hinnant's algorithm).
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
-}
-
 /// Changes to one task, by whose hand.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Hands {
@@ -369,6 +354,17 @@ pub struct Data {
     pub daemon_build: Option<String>,
     /// Why the daemon has to be restarted, if it has to.
     pub restart: Option<Restart>,
+    /// The checks going on, by task (`views::check::watch`).
+    pub checking: HashMap<String, CheckNow>,
+}
+
+/// How far a check is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckNow {
+    /// Since its first command began.
+    pub minutes: i64,
+    /// What it is at when that takes long, and for how many minutes.
+    pub at: Option<(String, i64)>,
 }
 
 impl Data {

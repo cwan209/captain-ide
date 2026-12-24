@@ -61,7 +61,7 @@ pub fn outcome(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Ou
             let (text, tone) = match seq.answer(reply.as_ref().map(|_| ())) {
                 Step::More => continue,
                 Step::Done(text) => (text + &open, Tone::Muted),
-                Step::Failed(text) => (text, Tone::NeedsYou),
+                Step::Failed(text) => (text, Tone::Failed),
             };
             if tone == Tone::Muted
                 && let Some(s) = reply.ok().as_ref().and_then(still_ships::of)
@@ -83,7 +83,7 @@ pub fn run(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Option
     cx.spawn(async move |_| match task.await {
         Outcome::Notice(text, tone) => Some((text, tone)),
         Outcome::Ships(text, ..) => Some((text, Tone::Muted)),
-        Outcome::Leftovers(_, call) => Some((leftovers::words(&call).title.into(), Tone::NeedsYou)),
+        Outcome::Leftovers(_, call) => Some((leftovers::words(&call).title.into(), Tone::Failed)),
         Outcome::Quiet => None,
     })
 }

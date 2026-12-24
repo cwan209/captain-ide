@@ -396,7 +396,7 @@ impl Render for Notes {
                     )
             }))
             .children(self.notice.clone().map(|(text, error)| {
-                let tone = if error { Tone::NeedsYou } else { Tone::Muted };
+                let tone = if error { Tone::Failed } else { Tone::Muted };
                 div()
                     .id("code-notes-notice")
                     .test_support()

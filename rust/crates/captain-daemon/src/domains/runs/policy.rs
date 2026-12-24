@@ -105,13 +105,16 @@ const EDIT_TOOLS: &[&str] = &["Edit", "Write", "NotebookEdit"];
 
 /// A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
 /// A worker that followed Luke's global CLAUDE.md made a worktree of its own, out of the task's
-/// sight (Mac mini, PR 120 round 2), so workers and verifiers may not.
+/// sight (Mac mini, PR 120 round 2), so workers and verifiers may not. The stash is one for all
+/// worktrees: `git stash` with nothing to put there, then `pop`, took the person's own out of it.
 pub const STAY_ON_TASK_BRANCH: &[&str] = &[
     "Bash(git worktree *)",
     "Bash(git switch *)",
     "Bash(git checkout -b*)",
     "Bash(git checkout -B*)",
     "Bash(git checkout --orphan*)",
+    "Bash(git stash)",
+    "Bash(git stash *)",
 ];
 
 fn owned(list: &[&str]) -> Vec<String> {
@@ -224,6 +227,19 @@ pub fn with_looser_verifier(policy: RunPolicy, confine: Confine) -> RunPolicy {
     p
 }
 
+/// A leader that may look anywhere and write nothing of the repository. A yes could not
+/// change that, so it cannot ask to leave the sandbox either.
+#[must_use]
+pub fn with_open_reads(policy: RunPolicy, confine: Confine) -> RunPolicy {
+    let mut p = policy;
+    if let Some(allow) = p.allow_rules.as_mut() {
+        allow.retain(|r| r != "Bash");
+    }
+    p.sandbox_escape = Some(false);
+    p.confine = Some(confine);
+    p
+}
+
 /// A session that answers about a finished task (`service/follow_up.rs`): the leader's lock for
 /// either role. Applied after `agent_setup`, so `agents.permissionMode: auto` does not reopen
 /// it: what no rule allows is refused, not judged. The person's MCP tools are lookups only.
@@ -313,8 +329,14 @@ mod tests {
     fn worker_keeps_the_deny_list_and_may_escape() {
         let p = with_role_rules(RunRole::Worker, None);
         let deny = p.deny_rules.unwrap();
-        assert!(deny.contains(&"Bash(git worktree *)".to_owned()));
-        assert!(deny.contains(&"Bash(*--no-verify*)".to_owned()));
+        for r in [
+            "git worktree *",
+            "git stash",
+            "git stash *",
+            "*--no-verify*",
+        ] {
+            assert!(deny.contains(&format!("Bash({r})")), "{r}");
+        }
         // A cache outside the worktree is the person's call, on a card.
         let rm: Vec<_> = deny.iter().filter(|r| r.contains("rm -rf")).collect();
         assert!(
@@ -346,6 +368,26 @@ mod tests {
         assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(p.deny_rules, before.deny_rules);
         assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+    }
+
+    #[test]
+    fn a_leader_that_looks_anywhere_still_changes_nothing() {
+        let before = with_role_rules(RunRole::Leader, None);
+        let p = with_open_reads(before.clone(), Confine::ReadOnly);
+        assert_eq!(p.deny_rules, before.deny_rules);
+        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+        assert_eq!(
+            (p.sandbox_escape, p.read_only_cwd),
+            (Some(false), Some(true))
+        );
+    }
+
+    #[test]
+    fn a_trial_without_a_sandbox_still_pushes_nothing() {
+        let p = with_trial_rules(with_role_rules(RunRole::Worker, None));
+        let deny = without_worker_limits(p, Confine::Nothing).deny_rules;
+        let deny = deny.unwrap_or_default();
+        assert!(TRIAL_DENY.iter().all(|r| deny.iter().any(|d| d == r)));
     }
 
     #[test]

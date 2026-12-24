@@ -167,7 +167,7 @@ impl SettingsPage {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_color(Tone::NeedsYou.hsla(cx))
+                                .text_color(Tone::Failed.hsla(cx))
                                 .child(permission::words()),
                         )
                         .child(
@@ -376,7 +376,7 @@ impl SettingsPage {
                     .id("settings-problem")
                     .test_support()
                     .aria_label(SharedString::from(p.clone()))
-                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .text_color(Tone::Failed.hsla(cx))
                     .child(p)
             }))
             .when(s.exists && !s.lines.is_empty(), |d| {

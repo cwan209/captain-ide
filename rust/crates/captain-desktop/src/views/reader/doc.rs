@@ -166,7 +166,7 @@ impl Doc {
                 "只能打开网页和文件，这个不行：{url}",
                 "Only web pages and files open, not {url}"
             );
-            self.say(why, Tone::NeedsYou, cx);
+            self.say(why, Tone::Failed, cx);
             return;
         };
         let opened = open_path::look(target, self.base.clone().into_iter().collect(), cx);
@@ -191,7 +191,7 @@ impl Doc {
                 "这个文件里没有「{name}」",
                 "No section \"{name}\" in this file"
             );
-            self.say(why, Tone::NeedsYou, cx);
+            self.say(why, Tone::Failed, cx);
         }
     }
 

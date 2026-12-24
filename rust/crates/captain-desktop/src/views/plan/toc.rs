@@ -12,7 +12,7 @@ use super::data::PlanNode;
 use super::document::Row;
 use super::model::Card;
 use super::page::PlanPage;
-use super::parts::What;
+use super::parts::{Decision, What};
 use super::sections::{Section, of_decision, of_task, part_of, parts, sections};
 use super::table::rows::{TaskRow, rows};
 use super::table::{RowDrag, WaitDrag};
@@ -49,27 +49,16 @@ impl PlanPage {
         cx.notify();
     }
 
-    /// A first subtask makes a part of a task that was in none, and a part that loses its last one
-    /// is none any more: the page goes with the task. It fell back to the overview, away from what
-    /// the person was editing (12/24).
+    /// The page goes with the task on it: one moved under another task shows in that part, and the
+    /// first subtask of all, which divides a plan that was one page, brings up its own part. The
+    /// page fell back to the overview, away from what the person was editing (12/24).
     pub(super) fn stay_with_tasks(&mut self, cx: &mut Context<Self>) {
-        let now = |id: &str| {
-            let there = self.data.live().any(|n| n.id == id);
-            there.then(|| of_task(&self.data, id))
+        let id = match (&self.chosen, &self.split) {
+            (Section::Part(id), _) | (Section::Overview, Some(id)) => id,
+            (Section::Overview, None) => return,
         };
-        let to = match (&self.chosen, &self.split) {
-            (Section::Part(id), _) => now(id),
-            (Section::Rest, Some(id)) => now(id).filter(|s| matches!(s, Section::Part(_))),
-            _ => None,
-        };
-        if let Some(to) = to.filter(|to| *to != self.chosen) {
-            // An agent that plans a part anew takes its tasks out before it puts others in.
-            let back = match &self.chosen {
-                Section::Part(id) if to == Section::Rest => Some(id.clone()),
-                _ => None,
-            };
-            self.choose(to, cx);
-            self.split = back;
+        if self.data.live().any(|n| n.id == *id) {
+            self.choose(of_task(&self.data, id), cx);
         }
     }
 
@@ -118,21 +107,10 @@ impl PlanPage {
             overview(self.wide_contents, cx),
             cx,
         ));
-        for (i, part) in parts(&self.data) {
+        for (i, part) in parts(&self.data).into_iter().enumerate() {
             let id = Section::Part(part.id.clone());
             let inner = self.part_entry(i + 1, part, &all, cx);
             list = list.child(self.entry(&id, &now, part_of(&self.data, &part.id), inner, cx));
-        }
-        if sections(&self.data).contains(&Section::Rest) {
-            let inner = v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t!("其他任务", "Other tasks")),
-                )
-                .children(self.tasks_in(&Section::Rest, &all, cx));
-            list = list.child(self.entry(&Section::Rest, &now, None, inner, cx));
         }
         let width = if self.wide_contents { WIDE } else { SLIM };
         Some(
@@ -164,7 +142,6 @@ impl PlanPage {
         let id: SharedString = match section {
             Section::Overview => "plan-go-overview".into(),
             Section::Part(id) => format!("plan-go-{id}").into(),
-            Section::Rest => "plan-go-rest".into(),
         };
         let own = Tone::Part(part.unwrap_or_default()).hsla(cx);
         let (line, fill) = match part {
@@ -179,7 +156,7 @@ impl PlanPage {
         let to = section.clone();
         let onto = match section {
             Section::Part(id) => Some(id.clone()),
-            _ => None,
+            Section::Overview => None,
         };
         let entry = div()
             .id(id)
@@ -344,7 +321,15 @@ impl PlanPage {
             }))
     }
 
-    /// Every decision, with what is recommended.
+    fn standing(&self, d: &Decision) -> String {
+        // Said "recommended" after the person had picked another (run with real Claude 12/24).
+        match self.chosen(d) {
+            Some(c) => tf!("你选的：{}", "Your pick: {}", c.name),
+            None => tf!("推荐：{}", "Recommended: {}", d.choice),
+        }
+    }
+
+    /// Every decision, with what the person picked, or else what is recommended.
     fn decision_entries(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = &self.parts()?.decisions;
         if all.is_empty() {
@@ -361,8 +346,7 @@ impl PlanPage {
             .enumerate()
             .map(|(i, d)| {
                 let name = d.question.as_ref().unwrap_or(&d.choice);
-                let pick = (d.question.is_some() && self.wide_contents)
-                    .then(|| tf!("推荐：{}", "Recommended: {}", d.choice));
+                let pick = (d.question.is_some() && self.wide_contents).then(|| self.standing(d));
                 div()
                     .id(SharedString::from(format!("plan-go-decision-{i}")))
                     .test_support()

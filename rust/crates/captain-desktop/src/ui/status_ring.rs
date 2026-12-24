@@ -79,7 +79,7 @@ impl Ring {
         match self {
             Self::NeedsYou => Tone::Waiting,
             Self::Done => Tone::Success,
-            Self::Failed => Tone::NeedsYou,
+            Self::Failed => Tone::Failed,
             Self::Running => Tone::Running,
             _ => Tone::Muted,
         }
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn waiting_for_the_person_does_not_look_like_a_failure() {
         assert_eq!(Ring::NeedsYou.tone(), Tone::Waiting);
-        assert_eq!(Ring::Failed.tone(), Tone::NeedsYou);
+        assert_eq!(Ring::Failed.tone(), Tone::Failed);
         assert_ne!(Ring::NeedsYou.shape(), Ring::Failed.shape());
     }
 
