@@ -55,7 +55,7 @@ fn row_name(cell: Cell) -> &'static str {
         Cell::Pros => t!("好处", "For"),
         Cell::Cons => t!("坏处", "Against"),
         Cell::Effort => t!("工作量", "Effort"),
-        Cell::Changes => t!("影响的任务", "Subtasks"),
+        Cell::Changes => t!("对计划的影响", "Effect on the plan"),
         Cell::Code => t!("代码", "Code"),
     }
 }

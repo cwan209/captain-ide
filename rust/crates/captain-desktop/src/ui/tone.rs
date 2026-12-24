@@ -1,14 +1,17 @@
-//! The only place a page gets a colour from. Luke's rule (DESKTOP-PLAN §4): red means "needs
-//! you", green means "succeeded", nothing else; light blue means "being worked on" (his redesign
-//! of 12/22); everything else is greyscale plus shape. Pages
+//! The only place a page gets a colour from. Luke's rules: red means "went wrong" and amber "waits
+//! for you" (12/24: a plan to approve looked like a failure), green means "succeeded", light blue
+//! "being worked on" (12/22); everything else is greyscale plus shape. Pages
 //! name what a colour means (`Tone::NeedsYou`), never the colour, and a test below fails the build
 //! when `src/views/**` or `src/app/**` writes a colour by hand.
 
 /// What a colour means. Map to pixels with [`Tone::hsla`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tone {
-    /// Waiting on the person: an ask, a plan to approve, a failure they must look at. Red.
+    /// It went wrong and the person must look at it. Red.
     NeedsYou,
+    /// Waits for an ordinary answer from the person: a plan to approve, a question, a permission.
+    /// Amber.
+    Waiting,
     /// Done and verified. Green.
     Success,
     /// Being worked on right now: running, being checked, its plan being written. Light blue.
@@ -44,7 +47,10 @@ impl Tone {
     /// The tones that carry a status; everything else is neutral.
     #[must_use]
     pub const fn is_status(self) -> bool {
-        matches!(self, Self::NeedsYou | Self::Success | Self::Running)
+        matches!(
+            self,
+            Self::NeedsYou | Self::Waiting | Self::Success | Self::Running
+        )
     }
 }
 
@@ -62,6 +68,9 @@ mod paint {
             let t = cx.theme();
             match self {
                 Self::NeedsYou => t.danger,
+                // The theme's amber is too pale to read on white.
+                Self::Waiting if t.is_dark() => rgb(0x00ec_b04a).into(),
+                Self::Waiting => rgb(0x0096_5a00).into(),
                 Self::Success => t.success,
                 // The prototype's own: the theme's light blue is too pale to read on white.
                 Self::Running if t.is_dark() => rgb(0x007c_c7ee).into(),
@@ -170,7 +179,7 @@ mod tests {
         }
         assert!(
             bad.is_empty(),
-            "colours must come from ui::tone::Tone (red = needs you, green = success):\n{}",
+            "colours must come from ui::tone::Tone (red = went wrong, amber = waits for the person, green = success):\n{}",
             bad.join("\n")
         );
     }

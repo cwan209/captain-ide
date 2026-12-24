@@ -251,10 +251,10 @@ fn doing(p: &Pr, now_s: i64) -> Option<Words> {
             Tone::Caution,
         ),
         "you" if about == Some("approved") => {
-            (t!("等你合并", "waiting for you to merge"), Tone::NeedsYou)
+            (t!("等你合并", "waiting for you to merge"), Tone::Waiting)
         }
-        "you" => (t!("等你处理", "waiting for you"), Tone::NeedsYou),
-        "nobody" => (t!("没有 agent 在处理", "no agent is on it"), Tone::NeedsYou),
+        "you" => (t!("等你处理", "waiting for you"), Tone::Waiting),
+        "nobody" => (t!("没有 agent 在处理", "no agent is on it"), Tone::Waiting),
         // Its agent's changes are on the PR: the next look is the reviewer's.
         "watching" if about == Some("review") => (
             t!("改好了，等审阅者再看", "changed, waiting for the reviewer"),
@@ -401,7 +401,7 @@ fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) ->
         title: title(&f.task_id).unwrap_or_default(),
         place: String::new(),
         facts: vec![(tf!("{what}：{why}", "{what}: {why}"), Tone::NeedsYou)],
-        doing: Some((t!("等你处理", "waiting for you").to_owned(), Tone::NeedsYou)),
+        doing: Some((t!("等你处理", "waiting for you").to_owned(), Tone::Waiting)),
         note: None,
         busy: false,
         act: Act::Handle(if f.task_id.is_empty() {

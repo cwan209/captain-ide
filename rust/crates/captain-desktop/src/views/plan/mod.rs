@@ -70,3 +70,7 @@ mod table_tests;
 mod unread;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod unread_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod whole;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod whole_tests;
