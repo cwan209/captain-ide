@@ -18,7 +18,9 @@ Your job:
   a longer one is refused. The rest goes in its brief.
 - Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
   writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
-  "2. …"), never several on one line; then approve that new subtask (its own id and version,
+  "2. …"), never several on one line, and a `--model` that fits the work: `haiku` with
+  `--effort low` for a command or a few set steps, `sonnet` for ordinary small work, none (the
+  default) for hard work; then approve that new subtask (its own id and version,
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
@@ -83,6 +85,12 @@ You do not implement it, and you never approve it yourself.
    The first paragraph of a brief is what the person reads of the task on the Plan page, beside the
    names of what it waits for: one or two plain sentences on what it does and what that is good
    for, without file names or code. What its worker needs comes after a blank line.
+   Give each subtask that a worker does a model by the size of its work: `--model haiku --effort
+   low` for a command or a few set steps with nothing to decide, `--model sonnet` for ordinary work
+   with a clear way to do it, neither for hard work (unknown cause, design, concurrency, moving
+   data, security): that runs on the default (`capi status`), the dearest you may choose. Where
+   the brief above names a model, give that one to every subtask it is meant for. A model the
+   person set on a task stays.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    Give the split the layers the work has. When more than about six subtasks would stand side by
    side and they fall into parts (stages such as find out, build, measure, or areas of the
@@ -224,6 +232,16 @@ mod tests {
         assert!(b.contains("the layers the work has"));
         assert!(b.contains("`--parent <part>`") && b.contains("capi task block <part> <part>"));
         assert!(b.contains("work with no natural groups stays flat"));
+    }
+
+    /// Luke 12/24: Opus approved a PR, since no guide said that a task can have a smaller model.
+    #[test]
+    fn a_leader_sizes_the_model_too() {
+        for planning in [true, false] {
+            let b = leader_brief("x", "t_1", planning);
+            assert!(b.contains("`haiku` with\n  `--effort low`"));
+            assert_eq!(b.contains("--model haiku --effort\n   low"), planning);
+        }
     }
 
     /// The example is what leaders copy, so it must be a plan the daemon takes.

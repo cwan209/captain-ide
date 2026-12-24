@@ -27,6 +27,7 @@ use crate::domains::lessons::giving;
 use crate::domains::runs::ended_for_restart;
 use crate::domains::runs::service::early_exit::never_worked;
 use crate::domains::runs::service::overtaken;
+use crate::domains::tasks::inherit::model_and_effort;
 use crate::domains::verify::Verify;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 use crate::runtime::Runtime;
@@ -645,13 +646,10 @@ impl Leaders {
             brief.push_str("\n\n");
             brief.push_str(&e);
         }
-        let model = root
-            .task
-            .model
-            .clone()
-            .unwrap_or_else(|| self.rt.config.default_model.clone());
+        let (model, effort) = model_and_effort(&self.store, &root.task, RunRole::Leader)?;
+        let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(&root.task.id, RunRole::Leader, brief, model);
-        req.effort.clone_from(&root.task.effort);
+        req.effort = effort;
         let run = self.rt.run_control().start_run(req, "system").await?;
         self.set_leader(&root.task.id, &run.id)?;
         self.lock().notes.remove(&root.task.id);

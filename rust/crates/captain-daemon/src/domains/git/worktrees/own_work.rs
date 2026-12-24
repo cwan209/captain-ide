@@ -103,6 +103,13 @@ impl Worktrees {
         })
     }
 
+    /// Whether the directory `at` holds nothing but `base`: no commit that changes a file, and
+    /// nothing uncommitted. False when git could not say.
+    pub async fn same_as(&self, at: &Path, base: &str) -> bool {
+        self.raw(at, &["diff", "--quiet", base, "HEAD"]).await.code == 0
+            && self.dirty_files(at).await.is_ok_and(|f| f.is_empty())
+    }
+
     pub async fn own_work(&self, rec: &WorktreeRecord) -> Result<OwnWork, CaptainError> {
         if let Some(base) = self.unit_base(rec).await? {
             let landed = Vec::new();

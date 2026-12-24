@@ -219,7 +219,10 @@ mod tests {
             base: "abc".into(),
             landed: Vec::new(),
         };
-        h.domains.verify.brief(&task, Some(&own), &[]).unwrap()
+        h.domains
+            .verify
+            .brief(&task, Some(&own), Some(&[]))
+            .unwrap()
     }
 
     #[tokio::test]
