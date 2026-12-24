@@ -25,7 +25,7 @@ pub use reviews::PlanReviews;
 use crate::domains::scheduler::last_planner;
 
 /// The card text that names a review's "send back" action; the TUI matches it.
-pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Captain";
+pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Quoll";
 
 pub(crate) fn is_live_node(n: &TaskNode) -> bool {
     n.task.archived_at.is_none() && n.task.intent != TaskIntent::Cancelled

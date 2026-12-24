@@ -47,7 +47,7 @@ impl Verify {
         let told = open.iter().any(|a| {
             a.kind == AskKind::Stuck
                 && a.route_to == "user"
-                && (a.body == body
+                && (a.text() == body
                     || is_not_merged(a, &task.id)
                     || left.iter().any(|l| a.task_id.as_ref() == Some(&l.task_id)))
         });

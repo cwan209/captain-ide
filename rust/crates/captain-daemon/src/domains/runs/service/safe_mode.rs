@@ -68,7 +68,7 @@ impl Runs {
                 &run,
                 AskKind::Interrupted,
                 AskReason::SafeMode,
-                format!("Run {} was {was} when the Captain daemon stopped. Captain is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.", run.id),
+                format!("Run {} was {was} when the Quoll daemon stopped. Quoll is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.", run.id),
                 Vec::new(),
             );
             report.asked.push(run.id);
@@ -165,9 +165,9 @@ impl Runs {
                 && a.run_id.as_deref() == Some(run.id.as_str())
                 && (a.is_for(AskReason::SafeMode)
                     // From before cards had a reason.
-                    || (a.reason.is_none() && a.body.contains("Captain is in safe mode")))
+                    || (a.reason.is_none() && a.text().contains("Quoll is in safe mode")))
             {
-                self.dismiss(&a.id, "Captain restarted and left safe mode");
+                self.dismiss(&a.id, "Quoll restarted and left safe mode");
             }
         }
     }

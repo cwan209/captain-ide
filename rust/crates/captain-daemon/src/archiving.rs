@@ -2,12 +2,15 @@
 //! then marks the tasks: a check that passed in that time made the task done and landed it, and a
 //! second verifier was started beside (exploratory V5, 12/22). Checks wait here until the archive
 //! is through; one that failed lets them go on where they were.
+//!
+//! The same kind of hold says which finished subtasks are still being merged into their tree
+//! (`Runtime::joining`): the whole is checked after that.
 
 use std::collections::HashMap;
 
 use tokio::sync::watch;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Archiving(watch::Sender<HashMap<String, u32>>);
 
 impl Default for Archiving {
@@ -17,15 +20,23 @@ impl Default for Archiving {
 }
 
 impl Archiving {
-    /// Holds these tasks until the guard is dropped, however the archive ends.
+    /// Holds these tasks until the guard is dropped, however the work ends.
     #[must_use]
-    pub fn hold(&self, tasks: Vec<String>) -> Held<'_> {
+    pub fn hold(&self, tasks: Vec<String>) -> Held {
         self.0.send_modify(|held| {
             for t in &tasks {
                 *held.entry(t.clone()).or_default() += 1;
             }
         });
-        Held { of: self, tasks }
+        Held {
+            of: self.clone(),
+            tasks,
+        }
+    }
+
+    #[must_use]
+    pub fn holds(&self, task: &str) -> bool {
+        self.0.borrow().contains_key(task)
     }
 
     /// Waits until no archive holds the task. Whether one did.
@@ -40,12 +51,12 @@ impl Archiving {
 }
 
 #[derive(Debug)]
-pub struct Held<'a> {
-    of: &'a Archiving,
+pub struct Held {
+    of: Archiving,
     tasks: Vec<String>,
 }
 
-impl Drop for Held<'_> {
+impl Drop for Held {
     fn drop(&mut self) {
         self.of.0.send_modify(|held| {
             for t in &self.tasks {

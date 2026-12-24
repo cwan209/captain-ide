@@ -86,7 +86,7 @@ impl PlanReviews {
             // The card decides, not who drafted what is there now: with its leader gone, a plan
             // without subtasks looks like the person's own, and the note reached nobody
             // (exploratory test 12/23).
-            if !ask.body.contains(PLAN_REVIEW_SEND_BACK)
+            if !ask.text().contains(PLAN_REVIEW_SEND_BACK)
                 || !draft_roots(c)?.contains_key(&root.task.id)
             {
                 return Ok(None);
@@ -108,7 +108,7 @@ impl PlanReviews {
                 short_id(&root.task.id)
             ));
             let live = planner(c, &root.task.id)?;
-            // With its run over, the leader is resumed, as for a comment: Captain did not write this
+            // With its run over, the leader is resumed, as for a comment: Quoll did not write this
             // plan, and nobody changed it (exploratory test 12/24).
             let ended = match live {
                 Some(_) => None,
@@ -125,6 +125,7 @@ impl PlanReviews {
             .unwrap_or_else(PoisonError::into_inner)
             .entry(root_id.clone())
             .or_default() += 1;
+        self.forget_gaps(&root_id);
         let to = live.as_ref().or(ended.as_ref());
         self.comments.discard_for(&root_id, to.map(String::as_str));
         let rc = self.rt.run_control();

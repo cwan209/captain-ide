@@ -124,7 +124,7 @@ async fn the_draft_trees_leader_writes_and_submits_its_plan() {
         !to_captain(&h)
             .iter()
             .any(|t| t.contains("which b?") || t.contains("too coarse")),
-        "Captain heard it too"
+        "Quoll heard it too"
     );
 
     // Approved: the same leader leads it, no second one.
@@ -231,4 +231,87 @@ async fn a_comment_written_just_before_a_send_back_reaches_the_leader_once() {
     settle().await;
     let heard = sent_to(&h, &run).join("\n");
     assert_eq!(heard.matches("make it smaller").count(), 1, "{heard}");
+}
+
+async fn draft(
+    h: &Harness,
+    l: Option<&crate::caller::Caller>,
+    title: &str,
+    under: &Value,
+) -> Value {
+    let mut p = json!({"title": title, "brief": "b", "acceptance": "a", "phase": "draft"});
+    if !under.is_null() {
+        p["parentId"] = under.clone();
+    }
+    match l {
+        Some(l) => as_leader(h, l, "task.create", p).await["task"]["id"].clone(),
+        None => h.ok("task.create", p).await["task"]["id"].clone(),
+    }
+}
+
+async fn submit(
+    h: &Harness,
+    l: &crate::caller::Caller,
+    root: &Value,
+) -> Result<Value, captain_protocol::ErrorBody> {
+    h.call_as(
+        l,
+        "plan.submit",
+        json!({"id": root}),
+        CallOptions::default(),
+    )
+    .await
+}
+
+/// Luke 12/24: the page went from the goal straight to the tasks.
+#[tokio::test]
+async fn a_leaders_plan_with_several_subtasks_needs_an_opening() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    let write =
+        |parts: Value, version: u32| json!({"id": root, "parts": parts, "expectVersion": version});
+    draft(&h, Some(&l), "engine", &root).await;
+    draft(&h, Some(&l), "eviction", &root).await;
+    let bare = write(json!({"goal": "Fast reads"}), 0);
+    as_leader(&h, &l, "plan.setParts", bare).await;
+    submit(&h, &l, &root).await.unwrap();
+
+    draft(&h, Some(&l), "bench", &root).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert!(e.message.contains("`opening` is missing"), "{}", e.message);
+    let full = json!({"goal": "Fast reads", "opening": {
+        "problem": "A read takes 80 ms.",
+        "today": {"text": "Each read asks the disk."},
+        "after": {"text": "Most ask the memory.", "drawing": "flowchart LR\n  read --> cache --> disk"},
+        "approach": "The engine first.",
+    }});
+    as_leader(&h, &l, "plan.setParts", write(full, 1)).await;
+    submit(&h, &l, &root).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_plan_with_gaps_is_refused_twice_at_most() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    for title in ["engine", "eviction", "bench"] {
+        draft(&h, Some(&l), title, &root).await;
+    }
+    let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
+    as_leader(&h, &l, "plan.setProse", prose).await;
+    assert!(submit(&h, &l, &root).await.is_err());
+    assert!(submit(&h, &l, &root).await.is_err());
+    let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
+    assert!(
+        review["body"].as_str().unwrap().contains("not complete"),
+        "{review}"
+    );
+
+    // Sent back, the plan is held to the rules again.
+    h.ok("ask.answer", json!({"id": review["id"], "text": "redo it"}))
+        .await;
+    settle().await;
+    assert!(submit(&h, &l, &root).await.is_err());
 }
