@@ -14,6 +14,7 @@ use captain_adapters::SandboxSpec;
 use captain_adapters::claude_code::launch::ENV_ALLOWLIST;
 use captain_adapters::claude_code::sandbox::seatbelt_profile;
 use captain_protocol::network_env::network_env;
+use tokio::sync::watch;
 
 use super::plain::plain;
 use crate::domains::proc::{self, Said, Spec};
@@ -174,7 +175,7 @@ pub async fn shell_command(
     timeout: Duration,
     jail: &Jail,
 ) -> CommandResult {
-    heard_command(command, cwd, timeout, jail, None).await
+    heard_command(command, cwd, timeout, jail, None, None).await
 }
 
 /// The same, with the output collected in `said` as it comes.
@@ -184,6 +185,7 @@ pub async fn heard_command(
     timeout: Duration,
     jail: &Jail,
     said: Option<&Said>,
+    pid: Option<&watch::Sender<i32>>,
 ) -> CommandResult {
     // stderr joins stdout so the tail keeps their order.
     let (program, args) = match invocation(format!("exec 2>&1; {command}"), jail) {
@@ -206,6 +208,7 @@ pub async fn heard_command(
         tail: OUTPUT_TAIL,
         linger: Some(LINGER),
         said,
+        pid,
         ..Spec::default()
     })
     .await;

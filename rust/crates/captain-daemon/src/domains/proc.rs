@@ -13,6 +13,7 @@ use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
 
 /// Exit code reported when the timeout killed the command (as `timeout(1)` does).
 pub const TIMED_OUT: i32 = 124;
@@ -51,6 +52,8 @@ pub struct Spec<'a> {
     pub linger: Option<Duration>,
     /// Gets the child's pid once it runs, for a later daemon to find what this one left running.
     pub pid_file: Option<&'a Path>,
+    /// Told the child's pid once it runs.
+    pub pid: Option<&'a watch::Sender<i32>>,
     /// Collects the output here, for others to read while the program runs.
     pub said: Option<&'a Said>,
 }
@@ -151,6 +154,9 @@ pub async fn run(spec: Spec<'_>) -> Output {
         && let Err(e) = std::fs::write(file, pid.to_string())
     {
         tracing::warn!(file = %file.display(), error = %e, "could not note a child's pid");
+    }
+    if let (Some(tell), Some(pid)) = (spec.pid, group) {
+        tell.send_replace(pid.as_raw());
     }
     if let (Some(input), Some(mut stdin)) = (spec.stdin, child.stdin.take()) {
         let input = input.to_owned();

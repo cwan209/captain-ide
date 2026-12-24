@@ -5,12 +5,15 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
+use super::super::in_flight::InFlightFile;
 use super::super::plain::plain;
 use super::super::shell::{CommandResult, Jail, OUTPUT_TAIL, heard_command};
 use super::Verify;
@@ -18,8 +21,11 @@ use crate::clock::Clock;
 use crate::domain::{Call, Registry};
 use crate::domains::proc::{Said, said};
 use crate::files::write_private_json;
+use crate::supervisor::proc_tree::{ProcRef, ProcRow, collect_tree, kill_recorded, list_processes};
 
 const FILE: &str = "checks.json";
+/// How long a command left running may take to end once asked.
+const END_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -66,6 +72,11 @@ struct Shown {
     now: Mutex<Arc<Said>>,
 }
 
+async fn processes() -> Vec<ProcRow> {
+    let rows = tokio::task::spawn_blocking(list_processes).await;
+    rows.ok().and_then(Result::ok).unwrap_or_default()
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -83,10 +94,68 @@ impl Shown {
 }
 
 /// The verify commands under way, by task.
-#[derive(Debug, Default)]
-pub struct Checks(Mutex<HashMap<String, Arc<Shown>>>);
+#[derive(Debug)]
+pub struct Checks {
+    shown: Mutex<HashMap<String, Arc<Shown>>>,
+    /// The process of each. A daemon that is killed does not take it along: the next one ran the
+    /// commands beside it, and the second failed on the port or lock file the first still had, so
+    /// good work went back to its worker (exploratory C30, 12/24).
+    running: InFlightFile<ProcRef>,
+}
 
 impl Checks {
+    pub fn new(home: &Path) -> Self {
+        let running = InFlightFile::named(home, "checks-running.json");
+        running.load();
+        Self {
+            shown: Mutex::default(),
+            running,
+        }
+    }
+
+    /// Ends the command an earlier check of the task left running, if it is still that process.
+    pub(super) async fn end_left(&self, task_id: &str) {
+        let Some(left) = self.running.get(task_id) else {
+            return;
+        };
+        let rows = processes().await;
+        let mut tree = Vec::new();
+        if rows.iter().any(|r| r.as_ref() == left) {
+            tree.extend(
+                collect_tree(&rows, left.pid, left.pid)
+                    .iter()
+                    .map(ProcRow::as_ref),
+            );
+        }
+        if !tree.is_empty() {
+            tracing::info!(
+                task_id,
+                pid = left.pid,
+                "ending a verify command left running"
+            );
+            kill_recorded(&tree, END_WAIT, list_processes).await;
+        }
+        self.over(task_id, &left);
+    }
+
+    /// Notes the process `pid` of a command, and returns once it has one.
+    async fn note(&self, task_id: &str, mut pid: watch::Receiver<i32>) -> Option<ProcRef> {
+        pid.changed().await.ok()?;
+        let pid = *pid.borrow();
+        let row = processes().await.into_iter().find(|r| r.pid == pid)?;
+        self.running.set(task_id, row.as_ref());
+        Some(row.as_ref())
+    }
+
+    /// A newer check of the task may have noted its own command since.
+    fn over(&self, task_id: &str, ended: &ProcRef) {
+        self.running.update(|m| {
+            if m.get(task_id) == Some(ended) {
+                m.remove(task_id);
+            }
+        });
+    }
+
     pub fn begin<'a>(&'a self, task_id: &str, commands: &[String], clock: &'a Clock) -> Live<'a> {
         let waiting = commands.iter().cloned().map(Check::waiting);
         let shown = Arc::new(Shown {
@@ -94,7 +163,7 @@ impl Checks {
             now: Mutex::default(),
         });
         if !commands.is_empty() {
-            lock(&self.0).insert(task_id.to_owned(), Arc::clone(&shown));
+            lock(&self.shown).insert(task_id.to_owned(), Arc::clone(&shown));
         }
         Live {
             all: self,
@@ -105,7 +174,7 @@ impl Checks {
     }
 
     fn read(&self, task_id: &str) -> Vec<Check> {
-        let shown = lock(&self.0).get(task_id).cloned();
+        let shown = lock(&self.shown).get(task_id).cloned();
         shown.map(|s| s.read()).unwrap_or_default()
     }
 }
@@ -155,7 +224,25 @@ impl Live<'_> {
                 c.command.clone()
             })
             .unwrap_or_default();
-        let r = heard_command(&command, cwd, timeout, jail, Some(&heard)).await;
+        let (tell, pid) = watch::channel(0);
+        let mut runs = pin!(heard_command(
+            &command,
+            cwd,
+            timeout,
+            jail,
+            Some(&heard),
+            Some(&tell)
+        ));
+        let r = tokio::select! {
+            r = &mut runs => r,
+            noted = self.all.note(&self.task_id, pid) => {
+                let r = runs.await;
+                if let Some(p) = noted {
+                    self.all.over(&self.task_id, &p);
+                }
+                r
+            }
+        };
         self.change(n, |c| {
             c.state = if r.ok { State::Passed } else { State::Failed };
             c.ended_at = Some(self.clock.now_iso());
@@ -188,7 +275,7 @@ impl Live<'_> {
 
 impl Drop for Live<'_> {
     fn drop(&mut self) {
-        let mut all = lock(&self.all.0);
+        let mut all = lock(&self.all.shown);
         // A check withdrawn meanwhile may have made room for a newer one.
         if all
             .get(&self.task_id)
@@ -232,5 +319,53 @@ impl Verify {
             let commands = me.read_checks(&p)?;
             Ok(serde_json::json!({ "commands": commands }))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::{Child, Command};
+
+    use super::*;
+
+    fn slow() -> Child {
+        let mut c = Command::new("sh");
+        std::os::unix::process::CommandExt::process_group(&mut c, 0);
+        c.args(["-c", "sleep 60 & wait"]).spawn().unwrap()
+    }
+
+    async fn noted(home: &Path, child: &Child) -> ProcRef {
+        let (tell, pid) = watch::channel(0);
+        tell.send_replace(i32::try_from(child.id()).unwrap());
+        Checks::new(home).note("t_1", pid).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_command_of_a_killed_daemon_is_ended_before_the_next_check() {
+        let home = tempfile::tempdir().unwrap();
+        let mut old = slow();
+        noted(home.path(), &old).await;
+
+        let next = Checks::new(home.path());
+        next.end_left("t_2").await;
+        assert!(old.try_wait().unwrap().is_none(), "of another task");
+        next.end_left("t_1").await;
+        assert!(!old.wait().unwrap().success());
+        assert!(Checks::new(home.path()).running.all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn another_process_with_its_number_is_left_alone() {
+        let home = tempfile::tempdir().unwrap();
+        let mut other = slow();
+        let mut of = noted(home.path(), &other).await;
+        of.start.push('0');
+        let next = Checks::new(home.path());
+        next.running.set("t_1", of);
+        next.end_left("t_1").await;
+        assert!(other.try_wait().unwrap().is_none());
+        let group = nix::unistd::Pid::from_raw(i32::try_from(other.id()).unwrap());
+        nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).unwrap();
+        other.wait().unwrap();
     }
 }

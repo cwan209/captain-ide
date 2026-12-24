@@ -278,6 +278,7 @@ impl Verify {
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
         let saved = InFlightFile::new(&rt.config.home);
+        let checks = Checks::new(&rt.config.home);
         let after_turn_of = InFlightFile::named(&rt.config.home, "verify-after-turn.json");
         after_turn_of.load();
         let proven = Proven::new(Arc::clone(&rt), Arc::clone(&worktrees));
@@ -294,7 +295,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
-            checks: Checks::default(),
+            checks,
             proven,
             after_turn_of,
             acting: tokio::sync::RwLock::default(),
