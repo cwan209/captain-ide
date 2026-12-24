@@ -449,7 +449,7 @@ fn words_of_what_an_agent_is_told_can_be_commented(cx: &mut TestAppContext) {
         line: doc.markdown.matches('\n').count() + 1,
         col: 0,
     });
-    doc.markdown.push_str(&format!("\n\n{TOLD}\n"));
+    doc.markdown = format!("{}\n\n{TOLD}\n", doc.markdown);
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
     let mut act = |f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {

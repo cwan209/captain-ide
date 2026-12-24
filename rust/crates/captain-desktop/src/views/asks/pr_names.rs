@@ -33,22 +33,20 @@ fn named(text: &str, prs: &[Target]) -> String {
         let (url, after) = from.split_at(end.unwrap_or(from.len()));
         // A full stop or colon after it belongs to the sentence.
         let bare = url.trim_end_matches(['.', ':', '/']);
-        let plain = !out.ends_with(['(', '[', '"', '`']) && out.matches('`').count() % 2 == 0;
-        match prs.iter().find(|p| plain && p.url == bare) {
-            Some(p) => {
-                let bracketed = out.ends_with('<') && after.starts_with('>');
-                if bracketed {
-                    out.pop();
-                }
-                out.push_str(&link(&p.label, &p.url));
-                out.push_str(&url[bare.len()..]);
-                rest = &after[usize::from(bracketed)..];
-            }
-            None => {
-                out.push_str(url);
-                rest = after;
-            }
+        let plain =
+            !out.ends_with(['(', '[', '"', '`']) && out.matches('`').count().is_multiple_of(2);
+        let Some(p) = prs.iter().find(|p| plain && p.url == bare) else {
+            out.push_str(url);
+            rest = after;
+            continue;
+        };
+        let bracketed = out.ends_with('<') && after.starts_with('>');
+        if bracketed {
+            out.pop();
         }
+        out.push_str(&link(&p.label, &p.url));
+        out.push_str(&url[bare.len()..]);
+        rest = &after[usize::from(bracketed)..];
     }
     out + rest
 }
@@ -65,6 +63,7 @@ pub fn unseen(text: &str) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::model::{Ask, Data};
 
     fn prs(of: &[(u32, &str)]) -> Vec<Target> {
         let items = of.iter().map(|(n, title)| {
@@ -72,7 +71,7 @@ mod tests {
                 "title": title, "createdAt": "2026-12-25"})
         });
         let listed = serde_json::json!({"items": items.collect::<Vec<_>>()});
-        crate::views::captain::mention::prs(&listed, &crate::store::model::Data::default())
+        crate::views::captain::mention::prs(&listed, &Data::default())
     }
 
     #[test]
@@ -110,7 +109,7 @@ mod tests {
         let text = format!("按这个顺序合并这 5 个 PR 吗？\n{}", urls.join(" 、"));
         let mut c = Card {
             asked: read(&text),
-            ..crate::views::asks::card::card(&Default::default(), &Default::default())
+            ..crate::views::asks::card::card(&Data::default(), &Ask::default())
         };
         assert!(wants(&c));
         name(&mut c, &prs);
