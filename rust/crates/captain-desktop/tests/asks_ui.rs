@@ -133,6 +133,51 @@ fn a_plan_card_goes_to_the_plan_and_no_card_says_so(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("asks-empty").is_some()));
 }
 
+/// "Merge these PRs?" over bare addresses did not say what goes in (real Claude, 12/25).
+#[gpui_kit::test]
+fn a_card_about_prs_names_them(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks.clear();
+    let app = open(cx, data.clone());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|m, _| {
+                let pr = |n: u32, title: &str| {
+                    json!({"taskId": "t_root", "ref": format!("https://github.com/o/r/pull/{n}"),
+                        "title": title, "createdAt": "2026-12-25"})
+                };
+                Ok(match m {
+                    "artifact.list" => json!({"items": [pr(1, "Kits"), pr(2, "Hours")]}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    data.loose_asks = vec![Ask {
+        id: "a_2".into(),
+        kind: "question".into(),
+        author: "captain".into(),
+        body: "合并这 2 个 PR 吗？\nhttps://github.com/o/r/pull/1 、https://github.com/o/r/pull/2"
+            .into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    cx.update(|cx| app.store.update(cx, |s, cx| s.set_data(data, cx)));
+    // The answer comes after the card is first drawn.
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, _| {
+        let notes = w.find("ask-a_2-notes");
+        let said = notes.label().unwrap();
+        assert!(
+            said.contains("#1 Kits") && said.contains("#2 Hours"),
+            "{said}"
+        );
+    });
+    let read = app.calls(cx);
+    let read = read.iter().filter(|c| c.method == "artifact.list").count();
+    assert_eq!(read, 1);
+}
+
 /// `sample` with a second permission, `a_9`.
 fn two() -> Data {
     let mut data = support::sample();
