@@ -57,6 +57,7 @@ mod recall;
 mod records;
 mod recovery;
 mod resume_again;
+mod reviving;
 mod safe_mode;
 mod session_home;
 mod signals;
@@ -356,7 +357,7 @@ pub struct Runs {
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
     unanswered: InFlightFile<unanswered::Unanswered>,
     /// Held while a message resumes an ended run.
-    reviving: tokio::sync::Mutex<()>,
+    reviving: reviving::Reviving,
     /// The connectors' proxy servers, once the connectors domain plugs them in.
     mcp_proxy: std::sync::OnceLock<Arc<dyn super::agent_setup::McpServerSource>>,
     me: Weak<Runs>,
@@ -521,7 +522,7 @@ impl Runs {
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),
                 unanswered,
-                reviving: tokio::sync::Mutex::new(()),
+                reviving: reviving::Reviving::default(),
                 mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),
             }

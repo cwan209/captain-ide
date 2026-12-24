@@ -118,7 +118,7 @@ impl Runs {
             return Ok((sent, run.id));
         };
         // One at a time: two quick messages must not resume one session twice.
-        let _one = self.reviving.lock().await;
+        let _one = self.reviving.turn(&task.id).await;
         let same_role: Vec<Run> = self
             .list(&RunListParams {
                 task_id: Some(task.id.clone()),

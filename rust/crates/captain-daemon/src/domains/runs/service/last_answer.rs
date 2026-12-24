@@ -46,7 +46,7 @@ impl Runs {
             let mut phase = me.rt().watch_phase();
             let _ = phase.wait_for(|p| *p != Phase::Starting).await;
             // As for a message: two must not resume one session.
-            let _one = me.reviving.lock().await;
+            let _one = me.reviving.turn(&task.id).await;
             // Reopened or written to meanwhile: someone else goes on with it.
             let same = me
                 .store
