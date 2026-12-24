@@ -98,11 +98,7 @@ async fn a_check_that_failed_for_the_disk_is_taken_up_again() {
     verify.not_checked(&mine, super::super::not_checked::Failed::ToStart, &e);
     assert!(verify.missed_handovers(&HashMap::new()).is_empty());
 
-    let disk = crate::domains::disk::Disk::new(
-        Arc::clone(&h.rt),
-        Arc::clone(&h.store),
-        Arc::clone(&h.domains.worktrees),
-    );
+    let disk = crate::domains::disk::Disk::new(Arc::clone(&h.rt), Arc::clone(&h.store), &h.domains);
     disk.close_owed_cards().unwrap();
     let missed = verify.missed_handovers(&HashMap::new());
     assert!(matches!(&missed[..], [Seen::HandedOver(t, _)] if *t == mine));

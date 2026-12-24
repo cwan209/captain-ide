@@ -24,15 +24,19 @@ fn is_marked_cache(dir: &Path) -> bool {
 
 impl Worktrees {
     /// Deletes it from the worktree of every finished task where nobody works; how many
-    /// directories went.
-    pub async fn drop_build_output(&self) -> Result<usize, CaptainError> {
+    /// directories went. `is_checking`: a finished task is checked again after a merge, and its
+    /// check commands build there before any verifier runs.
+    pub async fn drop_build_output(
+        &self,
+        is_checking: impl Fn(&str) -> bool,
+    ) -> Result<usize, CaptainError> {
         let mut dropped = 0;
         for w in self.store().query(captain_core::Core::worktrees_all)? {
             let path = Path::new(&w.path);
             if w.removed_at.is_some() || !self.is_owned(path) || !path.is_dir() {
                 continue;
             }
-            if self.is_at_rest(&w)? {
+            if !is_checking(&w.task_id) && self.is_at_rest(&w)? {
                 // One broken worktree must not keep the others full.
                 match self.drop_build_output_in(path).await {
                     Ok(n) => dropped += n,
@@ -118,7 +122,9 @@ mod tests {
         set_intent(&f.store, &talking, TaskIntent::Done);
         live_run(&f.store, Some(&talking), captain_core::RunRole::Worker);
 
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
+        let checked = f.wt.drop_build_output(|t| t == done).await;
+        assert_eq!(checked.unwrap(), 0);
+        assert_eq!(f.wt.drop_build_output(|_| false).await.unwrap(), 1);
         assert!(!done_dir.join("rust/target").exists());
         for kept in ["data/set.csv", ".env", "notes.md"] {
             assert!(done_dir.join(kept).exists(), "{kept}");
@@ -126,7 +132,7 @@ mod tests {
         for dir in [open_dir, talking_dir] {
             assert!(dir.join("rust/target/debug/app").exists());
         }
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
+        assert_eq!(f.wt.drop_build_output(|_| false).await.unwrap(), 0);
     }
 
     #[tokio::test]
@@ -137,7 +143,7 @@ mod tests {
         let tag = std::str::from_utf8(SIGNATURE).unwrap();
         commit_file(&dir, "fixtures/CACHEDIR.TAG", tag);
         set_intent(&f.store, &id, TaskIntent::Done);
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
+        assert_eq!(f.wt.drop_build_output(|_| false).await.unwrap(), 1);
         assert!(dir.join("fixtures/CACHEDIR.TAG").exists());
     }
 }

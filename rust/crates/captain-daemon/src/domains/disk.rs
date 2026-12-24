@@ -23,6 +23,8 @@ use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::git::Worktrees;
+use crate::domains::verify::Verify;
+use crate::domains::wiring::TaskDomains;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -156,6 +158,7 @@ pub struct Disk {
     rt: Arc<Runtime>,
     store: Arc<Store>,
     worktrees: Arc<Worktrees>,
+    verify: Arc<Verify>,
     timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -189,11 +192,12 @@ fn is_owed_to_disk(a: &Ask) -> bool {
 
 impl Disk {
     #[must_use]
-    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, tasks: &TaskDomains) -> Arc<Self> {
         Arc::new(Self {
             rt,
             store,
-            worktrees,
+            worktrees: Arc::clone(&tasks.worktrees),
+            verify: Arc::clone(&tasks.verify),
             timer: Mutex::new(None),
         })
     }
@@ -342,7 +346,11 @@ impl Domain for Disk {
                     let tight = me.free().is_some_and(|f| f < low.saturating_mul(TIDY));
                     if tight && tidied.is_none_or(|t| t.elapsed() >= TIDY_AGAIN) {
                         tidied = Some(Instant::now());
-                        if let Err(e) = me.worktrees.drop_build_output().await {
+                        if let Err(e) = me
+                            .worktrees
+                            .drop_build_output(|t| me.verify.is_checking(t))
+                            .await
+                        {
                             tracing::warn!(error = %e, "could not look for build output");
                         }
                     }

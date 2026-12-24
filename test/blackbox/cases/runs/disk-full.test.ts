@@ -82,6 +82,30 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
     expect(await cards(w)).toEqual([]);
   });
 
+  // Its verifier starts only after the commands: until then no agent of the task is live.
+  test('getting full while a finished task is checked again: its build goes on', async () => {
+    const { w, free } = await worldOnDisk(9000);
+    const { root, kids } = await approvedTree(w, ['A', 'B']);
+    const a = Object.values(kids)[0];
+    if (!a) throw new Error('no subtask');
+    await approve(w, root);
+    await until('its worker', () => working(w, a.id));
+    writeFileSync(join(w.home, 'worktrees', a.id, '.gitignore'), 'target/\n');
+    release(w, a.id);
+    await until('done', async () => (await node(w, a.id)).intent === 'done', 60_000);
+
+    const building = join(w.home, 'building');
+    const tag = 'Signature: 8a477f597d28d172789f06886806bc55';
+    const build = `mkdir -p target && echo '${tag}' > target/CACHEDIR.TAG && touch '${building}'`;
+    const commands = [`${build} && sleep 3 && test -e target/CACHEDIR.TAG`];
+    writeFileSync(join(w.home, 'config.json'), JSON.stringify({ verify: { commands } }));
+    const checked = w.capJson<{ verdict: { result: string } | null }>`task verify ${a.id}`;
+    await until('its build', () => Promise.resolve(existsSync(building)));
+    free(4000);
+    // A failed command gives its verdict at once; else the verifier starts.
+    expect((await checked).verdict).toBeNull();
+  });
+
   test('full, then room again: the daemon starts anew, says so once, and goes on', async () => {
     const { w, free } = await worldOnDisk(9000);
     const { root, kids } = await approvedTree(w, ['A', 'B']);
