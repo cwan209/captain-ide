@@ -1,14 +1,20 @@
 //! What the person approved with a plan holds for every task under it. A subtask's brief went
 //! against a decision of the approved plan, its worker built the brief, and its verifier passed it:
 //! neither had ever seen the decision, and the person found out by asking (real Claude, 12/24).
+//!
+//! A leader may write its plan again after the approval. What it changes there is not what the
+//! person approved, and did stand in the briefs as such (exploratory TQ100, 12/24).
 
 use std::collections::HashSet;
 
+use rusqlite::Connection;
+
 use super::find_plan;
-use super::parts::{PlanDecision, one_line, opt_line};
-use crate::Core;
-use crate::Result;
+use super::parts::{PlanDecision, PlanParts, one_line, opt_line};
+use crate::error::OrInternal;
 use crate::model::TaskPhase;
+use crate::sql::query_one;
+use crate::{Core, Result};
 
 fn line(d: &PlanDecision) -> String {
     let choice = one_line(&d.choice);
@@ -16,6 +22,32 @@ fn line(d: &PlanDecision) -> String {
         Some(q) => format!("- {q} → {choice}"),
         None => format!("- {choice}"),
     }
+}
+
+fn lines(parts: Option<&PlanParts>) -> Vec<String> {
+    parts.map_or_else(Vec::new, |p| p.decisions.iter().map(line).collect())
+}
+
+/// The plan of `id` as the person last had it: as it was approved, or as they or Quoll, who speaks
+/// for them, wrote it since. `None` when that has no parts, or only its leader ever wrote one.
+fn as_approved(conn: &Connection, id: &str) -> Result<Option<PlanParts>> {
+    let parts = query_one(
+        conn,
+        "SELECT json_extract(payload, '$.parts') FROM events
+         WHERE entity = 'task' AND entity_id = ?1 AND type = 'plan.prose_set'
+           AND (actor IN ('user', 'captain') OR seq < (
+             SELECT max(seq) FROM events
+             WHERE entity = 'task' AND entity_id = ?1 AND type = 'task.updated'
+               AND json_extract(payload, '$.before.phase') = 'draft'
+               AND json_extract(payload, '$.after.phase') = 'approved'))
+         ORDER BY seq DESC LIMIT 1",
+        &[&id],
+        |r| r.get::<_, Option<String>>(0).or_internal(),
+    )?;
+    parts
+        .flatten()
+        .map(|p| serde_json::from_str(&p).or_internal())
+        .transpose()
 }
 
 /// The section of a task's brief, or nothing.
@@ -38,12 +70,23 @@ impl Core {
         while let Some(id) = at.filter(|id| seen.insert(id.clone())) {
             let task = self.task_row(&id)?;
             if task.phase == TaskPhase::Approved
-                && let Some(parts) = find_plan(&self.conn, &id)?.and_then(|p| p.parts)
+                && let Some(now) = find_plan(&self.conn, &id)?
             {
-                plans.push(parts.decisions);
+                let mut of_it = lines(as_approved(&self.conn, &id)?.as_ref());
+                let now = lines(now.parts.as_ref());
+                let since: Vec<_> = now
+                    .iter()
+                    .filter(|l| !of_it.contains(l))
+                    .map(|l| l.trim_start_matches("- "))
+                    .collect();
+                if !since.is_empty() {
+                    let since = since.join("; ");
+                    of_it.push(format!("- (Its leader wrote this into the plan after the approval. It counts only where the person agreed to it, in an answer or a comment.) {since}"));
+                }
+                plans.push(of_it);
             }
             at = task.parent_id;
         }
-        Ok(plans.iter().rev().flatten().map(line).collect())
+        Ok(plans.into_iter().rev().flatten().collect())
     }
 }
