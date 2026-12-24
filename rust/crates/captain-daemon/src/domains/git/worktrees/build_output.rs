@@ -5,12 +5,17 @@
 //! Only directories that git ignores as a whole and whose tool marked them as a cache that may be
 //! deleted at any time (<https://bford.info/cachedir/>). Cargo does; `dist/` or `data/` could hold
 //! anything, so they stay.
+//!
+//! The person may be building or trying out a finished task in a terminal of their own. No run
+//! says so, so a worktree that any process works in, or runs a program from, is left alone too.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use captain_core::domains::runs::RunListParams;
 use captain_core::{TaskIntent, WorktreeRecord};
 use captain_protocol::CaptainError;
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::Worktrees;
 use super::cleanup::remove_all;
@@ -18,8 +23,45 @@ use super::cleanup::remove_all;
 const TAG: &str = "CACHEDIR.TAG";
 const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
+/// How often a worktree that something works in is looked at before it is left alone.
+const LOOKS: usize = 3;
+
 fn is_marked_cache(dir: &Path) -> bool {
     std::fs::read(dir.join(TAG)).is_ok_and(|b| b.starts_with(SIGNATURE))
+}
+
+/// The folder each process works in and the program it runs, of those this user may see.
+fn folders_in_use() -> Vec<PathBuf> {
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        ProcessRefreshKind::new()
+            .with_cwd(UpdateKind::Always)
+            .with_exe(UpdateKind::Always),
+    );
+    let of = |p: &sysinfo::Process| [p.cwd(), p.exe()].map(|d| d.map(Path::to_owned));
+    sys.processes().values().flat_map(of).flatten().collect()
+}
+
+/// Asked anew for each worktree: deleting the one before may have taken a while. More than once,
+/// because what a run that just ended started may still be on its way out.
+async fn is_in_use(worktree: &Path) -> Result<bool, CaptainError> {
+    // The system names folders without links (`/private/var` for `/var` on macOS).
+    let real = worktree
+        .canonicalize()
+        .unwrap_or_else(|_| worktree.to_owned());
+    for look in 0..LOOKS {
+        if look > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let real = real.clone();
+        let used = move || folders_in_use().iter().any(|d| d.starts_with(&real));
+        let used = tokio::task::spawn_blocking(used).await;
+        if !used.map_err(|e| super::internal(e.to_string()))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl Worktrees {
@@ -32,7 +74,7 @@ impl Worktrees {
             if w.removed_at.is_some() || !self.is_owned(path) || !path.is_dir() {
                 continue;
             }
-            if self.is_at_rest(&w)? {
+            if self.is_at_rest(&w)? && !is_in_use(path).await? && self.is_at_rest(&w)? {
                 // One broken worktree must not keep the others full.
                 match self.drop_build_output_in(path).await {
                     Ok(n) => dropped += n,
@@ -45,7 +87,7 @@ impl Worktrees {
         Ok(dropped)
     }
 
-    /// Asked right before its files go: the task may have been reopened a moment ago.
+    /// Asked again right before its files go: the task may have been reopened a moment ago.
     fn is_at_rest(&self, w: &WorktreeRecord) -> Result<bool, CaptainError> {
         let live = RunListParams {
             task_id: Some(w.task_id.clone()),
@@ -139,5 +181,22 @@ mod tests {
         set_intent(&f.store, &id, TaskIntent::Done);
         assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
         assert!(dir.join("fixtures/CACHEDIR.TAG").exists());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_with_the_persons_terminal_in_it_stays() {
+        let f = fx();
+        let (id, dir) = built(&f, "t").await;
+        set_intent(&f.store, &id, TaskIntent::Done);
+        let mut shell = std::process::Command::new("sleep")
+            .arg("60")
+            .current_dir(dir.join("rust"))
+            .spawn()
+            .unwrap();
+        assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
+        assert!(dir.join("rust/target/debug/app").exists());
+        shell.kill().unwrap();
+        shell.wait().unwrap();
+        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
     }
 }
