@@ -248,6 +248,16 @@ async fn draft(
     }
 }
 
+/// A plan's parts with nothing missing.
+fn fast_reads() -> Value {
+    json!({"goal": "Fast reads", "opening": {
+        "problem": "Slow.",
+        "today": {"text": "Each read asks the disk."},
+        "after": {"text": "Most ask the memory.", "drawing": "flowchart LR\n  a --> b"},
+        "approach": "The engine first.",
+    }})
+}
+
 async fn submit(
     h: &Harness,
     l: &crate::caller::Caller,
@@ -333,13 +343,7 @@ async fn a_plan_with_five_side_by_side_or_a_long_row_goes_back_to_its_leader() {
         let p = json!({"blockerId": w[0], "blockedId": w[1]});
         as_leader(&h, &l, "task.addDep", p).await;
     }
-    let parts = json!({"goal": "Fast reads", "opening": {
-        "problem": "Slow.",
-        "today": {"text": "Each read asks the disk."},
-        "after": {"text": "Most ask the memory.", "drawing": "flowchart LR\n  a --> b"},
-        "approach": "The engine first.",
-    }});
-    let p = json!({"id": root, "parts": parts, "expectVersion": 0});
+    let p = json!({"id": root, "parts": fast_reads(), "expectVersion": 0});
     as_leader(&h, &l, "plan.setParts", p).await;
     let e = submit(&h, &l, &root).await.unwrap_err();
     assert!(
@@ -377,14 +381,33 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     for title in ["one", "two", "three", "four", "five"] {
         draft(&h, Some(&l), title, &root).await;
     }
-    let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
-    as_leader(&h, &l, "plan.setProse", prose).await;
-    for _ in 0..2 {
+    let p = json!({"id": root, "parts": fast_reads(), "expectVersion": 0});
+    as_leader(&h, &l, "plan.setParts", p).await;
+    for last in [false, true] {
         let e = submit(&h, &l, &root).await.unwrap_err();
         assert!(e.message.contains("side by side"), "{}", e.message);
+        let way_out = e.message.contains("that submit goes through");
+        assert_eq!(way_out, last, "{}", e.message);
         h.rt.clock.advance(60_000);
     }
     let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
     let body = review["body"].as_str().unwrap();
     assert!(body.contains("more than four tasks side by side"), "{body}");
+
+    // The person may have asked for a flat plan: refused once, and told that the next one passes.
+    h.ok(
+        "ask.answer",
+        json!({"id": review["id"], "text": "no groups"}),
+    )
+    .await;
+    settle().await;
+    h.rt.clock.advance(60_000);
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(
+        e.message.contains("that submit goes through"),
+        "{}",
+        e.message
+    );
+    h.rt.clock.advance(60_000);
+    submit(&h, &l, &root).await.unwrap();
 }
