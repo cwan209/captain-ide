@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{ACTIONS, Action, BARE, NUMBER, PRAISE, URL, all, matches, regex};
+use super::{ACTIONS, Action, BARE, NUMBER, PRAISE, URL, all, matches, regex, replaced};
 
 /// What an order is made of, in the order it was said.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +74,23 @@ fn order_parts(own: &str, url: &str) -> Vec<Part> {
     parts
 }
 
+/// "把 42 和 41 都合并了": one list, and one verb right after it that is for all of it. Only with 都:
+/// "把 42 和 41 合并" can also ask to make one of the two.
+fn is_for_all(own: &str, action: Action) -> bool {
+    static LIST: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(r"(?i)^[^#]*#(?:\s*(?:、|和|&|\band\b)\s*#)+\s*都\s*(?:给我|帮我|直接)?\s*([^#]+)$")
+    });
+    let mut text = own.to_owned();
+    for pr in [&URL, &NUMBER, &BARE] {
+        text = replaced(pr, &text, "#");
+    }
+    let rest = all(&LIST).and_then(|r| r.captures(&text)?.get(1));
+    let verb = action.verb().as_ref();
+    rest.zip(verb)
+        .and_then(|(rest, verb)| verb.find(rest.as_str()))
+        .is_some_and(|m| m.start() == 0)
+}
+
 /// Whether `own` gives `action` to the PR at `url` and to no other reading, when it names several
 /// PRs or gives several orders. "42 合并，41 关掉" and "merge 42, 41 close" hold the same words in
 /// the same order, so only verbs with their PRs right behind them count: "merge 42 and close 41".
@@ -91,6 +108,9 @@ pub(super) fn is_given_to(own: &str, action: Action, url: &str) -> bool {
         .any(|p| matches!(p, Part::Verb(a) if *a != action));
     if prs.is_empty() || (prs.len() == 1 && !mixed) {
         return true;
+    }
+    if !mixed && !parts.contains(&Part::Unclear) && is_for_all(own, action) {
+        return prs.iter().any(|(_, this)| *this);
     }
     // Praise belongs to one of them, and may stand where a list goes on: "merge 42, 41 is ready".
     let after_first = parts
@@ -164,11 +184,23 @@ mod tests {
             ("approve 42 and 41, merge 41", Action::Merge),
             ("ok, merge 42 and 41", Action::Merge),
             ("merge 42. close 41.", Action::Close),
+            ("把 #42 和 #41 都合并了。", Action::Merge),
+            ("41、42 都合了吧", Action::Merge),
+            ("把 41 和 42 都关了", Action::Close),
         ] {
             assert!(given(words, action), "{words}");
         }
         for (words, action) in [
             ("42 合并，41 关掉", Action::Merge),
+            ("42 和 41 都合并了", Action::Merge),
+            ("把 42 和 41 合并", Action::Merge),
+            ("把 42 和 43 都合并了", Action::Merge),
+            ("把 42 和 41 都关了", Action::Merge),
+            ("把 42 和 41 都合并了吗", Action::Merge),
+            ("先别把 42 和 41 都合并了", Action::Merge),
+            ("把 42 和 41 都合并到 40", Action::Merge),
+            ("把 42 都合并了，41 关掉", Action::Merge),
+            ("42 都好了，41 合并", Action::Merge),
             ("42 合并 41 关掉", Action::Merge),
             ("把 42 合了，41 关掉", Action::Merge),
             ("42 merge, 41 close", Action::Merge),
