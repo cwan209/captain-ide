@@ -1,5 +1,5 @@
-//! Chinese or English for the app's own words (Luke 12/21). Chinese unless the person picks
-//! otherwise: the app was written in Chinese and that is what Luke reads. The choice lives in
+//! Chinese or English for the app's own words (Luke 12/21). English unless the person picks
+//! otherwise (Luke 12/24; it was Chinese before). The choice lives in
 //! `<captain home>/desktop-language.json`; `System` takes macOS's first preferred language.
 //!
 //! Every page reads the language through [`english`], a process-wide flag, rather than through
@@ -19,8 +19,8 @@ use super::saved;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Language {
-    #[default]
     Chinese,
+    #[default]
     English,
     System,
 }
@@ -46,7 +46,8 @@ thread_local! {
     static THIS_THREAD: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// Whether the app speaks English now. Chinese until [`apply`] says otherwise.
+/// Whether the app speaks English now. The app calls [`apply`] before it shows anything; the flag
+/// starts as Chinese for the headless tests, which never do and read the Chinese labels.
 #[must_use]
 pub fn english() -> bool {
     THIS_THREAD
@@ -88,7 +89,7 @@ pub fn path(captain_home: &Path) -> PathBuf {
     captain_home.join("desktop-language.json")
 }
 
-/// A missing or unreadable file means the default, Chinese.
+/// A missing or unreadable file means the default, English.
 #[must_use]
 pub fn load(file: &Path) -> Language {
     saved::read::<Saved>(file).map_or_else(Language::default, |s| s.language)
@@ -168,10 +169,9 @@ mod choice {
     /// Reads the saved choice and applies it. Call before the first window opens.
     pub fn install(file: PathBuf, cx: &mut App) {
         let current = load(&file);
-        // macOS may speak another language since the choice was saved.
-        if current == Language::System {
-            save(&file, current);
-        }
+        // Every start, for the daemon: a home without the file leaves the agents guessing the
+        // language, and macOS may speak another one since `System` was saved.
+        save(&file, current);
         apply(current);
         cx.set_global(Choice { current, file });
     }
@@ -206,10 +206,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_chinese_and_round_trips() {
+    fn defaults_to_english_and_round_trips() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let f = path(dir.path());
-        assert_eq!(load(&f), Language::Chinese);
+        assert_eq!(load(&f), Language::English);
         for l in [Language::English, Language::System, Language::Chinese] {
             save(&f, l);
             assert_eq!(load(&f), l);
@@ -217,10 +217,10 @@ mod tests {
             assert!(shows.is_some(), "the daemon reads it");
         }
         // As apps before 12/24 saved it.
-        std::fs::write(&f, "{\"language\":\"english\"}").unwrap_or(());
-        assert_eq!(load(&f), Language::English);
-        std::fs::write(&f, "{\"language\":\"klingon\"}").unwrap_or(());
+        std::fs::write(&f, "{\"language\":\"chinese\"}").unwrap_or(());
         assert_eq!(load(&f), Language::Chinese);
+        std::fs::write(&f, "{\"language\":\"klingon\"}").unwrap_or(());
+        assert_eq!(load(&f), Language::English);
     }
 
     #[test]
