@@ -3,7 +3,7 @@
 //! it runs everything again (Luke 12/24). The hooks around a command show how it ended; it counts
 //! for as long as no file changes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -36,7 +36,7 @@ enum Ended {
     Hidden,
 }
 
-/// One check on files that were the same before and after it.
+/// One check, and the files it ran on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Check {
@@ -144,10 +144,17 @@ impl Proven {
         let after = files();
         let (me, command) = (Arc::clone(self), call.command.clone());
         let by_verifier = run.role == RunRole::Verifier;
+        let edits = call.edits;
+        // It may be the edit that failed, and no test ever ran.
+        if edits && !end.ok {
+            return self.forget(&task, &command);
+        }
         tokio::spawn(async move {
-            // It changed files, or someone did meanwhile: what it looked at is not known.
-            if let (Ok(Some(was)), Ok(Some(is))) = (before.files.await, after.await)
-                && was.id == is.id
+            let was = before.files.await.ok().flatten();
+            // It changed files, or someone did meanwhile: what it looked at is not known, unless
+            // the line itself changed them first.
+            if let Ok(Some(is)) = after.await
+                && (edits || was.is_some_and(|w| w.id == is.id))
             {
                 me.keep(
                     &task,
@@ -163,6 +170,14 @@ impl Proven {
                         at: now,
                     },
                 );
+            }
+        });
+    }
+
+    fn forget(&self, task: &str, command: &str) {
+        self.file.update(|m| {
+            if let Some(checks) = m.get_mut(task) {
+                checks.retain(|c| c.command != command);
             }
         });
     }
@@ -185,15 +200,23 @@ impl Proven {
         });
     }
 
-    /// The checks seen on the files now in `dir`.
-    pub(super) async fn on(&self, task: &str, dir: &Path) -> Vec<Check> {
-        let Some(mut checks) = self.file.get(task) else {
-            return Vec::new();
-        };
+    /// The checks seen on the files now in `dir`, also those of other tasks: a parent that took in
+    /// its last subtask has the very files that subtask was tested with.
+    pub(super) async fn on(&self, dir: &Path) -> Vec<Check> {
+        let mut checks: Vec<Check> = self.file.all().into_values().flatten().collect();
+        if checks.is_empty() {
+            return checks;
+        }
         let Some(files) = self.worktrees.files_now(dir).await else {
             return Vec::new();
         };
         checks.retain(|c| c.files == files.id);
+        checks.sort_by_key(|c| std::cmp::Reverse(c.at));
+        let mut seen = HashSet::new();
+        // Its last word counts.
+        checks.retain(|c| seen.insert(c.command.clone()));
+        checks.truncate(PER_TASK);
+        checks.reverse();
         checks
     }
 }
@@ -228,7 +251,7 @@ pub(super) fn section(seen: &[Check]) -> String {
     }
     let all: Vec<String> = seen.iter().map(Check::told).collect();
     format!(
-        "{TITLE}\n\nQuoll itself saw these commands end in this directory, and no file has changed since. Do not run them again, nor the same tests another way: judge from this. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite).\n\n{}",
+        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite).\n\n{}",
         all.join("\n")
     )
 }
