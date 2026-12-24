@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use super::proc_tree::{ProcRef, ProcRow, kill_recorded, list_processes};
+use super::proc_tree::{ProcRef, ProcRow, command_line, kill_recorded, list_processes};
 
 /// A process that starts others while it is ended needs another look, one that never stops
 /// starting them must not hold the daemon.
@@ -20,14 +20,63 @@ const LOOKS: usize = 3;
 /// The run and the home a process was started in.
 type Mark = (String, PathBuf);
 
+/// What [`end`] found still alive.
+#[derive(Debug, Default)]
+pub struct Ended {
+    pub pids: Vec<i32>,
+    /// Those of `pids` that ran a hook or the status line of Captain's own settings.
+    pub hooks: HashSet<i32>,
+}
+
+impl Ended {
+    async fn add(&mut self, refs: &[ProcRef], grace: Duration) -> Vec<i32> {
+        let asked: Vec<i32> = refs.iter().map(|r| r.pid).collect();
+        // Before they are gone: afterwards nothing says what they were.
+        let hooks = tokio::task::spawn_blocking(move || {
+            list_processes().map(|rows| hooks_among(&rows, &asked, command_line))
+        })
+        .await;
+        self.hooks
+            .extend(hooks.ok().and_then(Result::ok).unwrap_or_default());
+        let pids = kill_recorded(refs, grace, list_processes).await;
+        self.pids.extend(&pids);
+        pids
+    }
+}
+
+/// Those of `pids` that are a hook of ours, its shell, or something it started (the status line
+/// runs the person's own).
+fn hooks_among(
+    rows: &[ProcRow],
+    pids: &[i32],
+    command: impl Fn(i32) -> Option<String>,
+) -> HashSet<i32> {
+    let live = rows.iter().filter(|r| pids.contains(&r.pid));
+    let mut hooks: HashSet<i32> = live
+        .filter(|r| command(r.pid).is_some_and(|c| runs_hook(&c)))
+        .map(|r| r.pid)
+        .collect();
+    loop {
+        let below = |r: &&ProcRow| hooks.contains(&r.ppid) && !hooks.contains(&r.pid);
+        let more: Vec<i32> = rows.iter().filter(below).map(|r| r.pid).collect();
+        if more.is_empty() {
+            return hooks;
+        }
+        hooks.extend(more);
+    }
+}
+
+/// As the adapter's settings write it: the path to `capi`, quoted in the shell's command line.
+fn runs_hook(command: &str) -> bool {
+    command.contains("capi hook ") || command.contains("capi' hook ")
+}
+
 /// Ends what run `run_id` of `home` left: `known` (its recorded tree), then what carries its mark.
-/// Returns the pids that were still alive.
-pub async fn end(run_id: &str, home: &Path, known: &[ProcRef], grace: Duration) -> Vec<i32> {
-    let mut ended = if known.is_empty() {
-        Vec::new()
-    } else {
-        kill_recorded(known, grace, list_processes).await
-    };
+pub async fn end(run_id: &str, home: &Path, known: &[ProcRef], grace: Duration) -> Ended {
+    let mut ended = Ended::default();
+    if !known.is_empty() {
+        ended.add(known, grace).await;
+    }
     for _ in 0..LOOKS {
         let mark = (run_id.to_owned(), home.to_owned());
         let left = tokio::task::spawn_blocking(move || {
@@ -48,9 +97,8 @@ pub async fn end(run_id: &str, home: &Path, known: &[ProcRef], grace: Duration) 
         if left.is_empty() {
             break;
         }
-        let pids = kill_recorded(&left, grace, list_processes).await;
+        let pids = ended.add(&left, grace).await;
         tracing::info!(run_id, ?pids, "ended what the run left running");
-        ended.extend(pids);
     }
     ended
 }
@@ -230,6 +278,32 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_its_shell_and_what_it_runs_are_no_work() {
+        // The agent (10); a hook's shell (11) and `capi` (12), which runs the person's status line
+        // (13); a server (14) and its child (15).
+        let rows = [
+            row(10, 1),
+            row(11, 10),
+            row(12, 11),
+            row(13, 12),
+            row(14, 10),
+            row(15, 14),
+        ];
+        let command = |pid: i32| {
+            let of = match pid {
+                10 => "claude --settings /h/runs/r_1/settings.json",
+                11 => "/bin/sh -c '/my apps/capi' hook statusline",
+                12 => "/my apps/capi hook statusline",
+                13 => "bash line.sh",
+                _ => "node server.js",
+            };
+            Some(of.to_owned())
+        };
+        let got = hooks_among(&rows, &[10, 11, 12, 13, 14, 15], command);
+        assert_eq!(got, HashSet::from([11, 12, 13]));
+    }
+
+    #[test]
     fn another_run_or_home_is_another_mark() {
         let rows = [row(20, 1), row(21, 1), row(22, 1)];
         let marks = |_: &[i32]| {
@@ -311,7 +385,7 @@ mod tests {
         }
         let ended = end(&run, Path::new(home), &[], GRACE).await;
 
-        assert_eq!(ended, vec![mine]);
+        assert_eq!(ended.pids, vec![mine]);
         assert!(!alive(mine));
         assert!(persons.try_wait().unwrap().is_none());
         persons.kill().unwrap();
