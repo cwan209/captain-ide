@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::LogParams;
 use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
 use captain_core::{
     AddWatchParams, AskKind, AskListParams, AskState, Core, CreateAskParams, Task, TaskIntent,
@@ -309,18 +309,9 @@ impl PrLinks {
         } else {
             TaskIntent::Blocked
         };
-        if task.intent != intent {
-            let p = UpdateParams {
-                id: task.id.clone(),
-                expect_version: task.version,
-                patch: TaskPatch {
-                    intent: Some(intent),
-                    ..TaskPatch::default()
-                },
-            };
-            self.store
-                .command_as("system", |c, ctx| c.task_update(ctx, &p))?;
-        }
+        self.store.move_task(&task.id, |_, t| {
+            Ok(if closed(t) { t.intent } else { intent })
+        })?;
         // Mac mini 12/17: the task sat in verify with no verifier, since only an agent handing
         // over starts one automatically.
         if merged {

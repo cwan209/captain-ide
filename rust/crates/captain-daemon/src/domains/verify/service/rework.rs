@@ -101,10 +101,12 @@ impl Verify {
     }
 
     async fn back_to_worker(&self, task_id: &str, why: &str) -> Result<(), CaptainError> {
-        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
-        if task.intent == TaskIntent::Verify {
-            self.set_intent(&task, TaskIntent::Todo)?;
-        }
+        self.move_to(task_id, |_, t| {
+            Ok(match t.intent {
+                TaskIntent::Verify => TaskIntent::Todo,
+                other => other,
+            })
+        })?;
         tracing::info!(
             task = task_id,
             "check dropped: the worker is still changing the task"
