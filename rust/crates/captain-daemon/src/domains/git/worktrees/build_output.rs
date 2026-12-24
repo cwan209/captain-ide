@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use captain_core::domains::runs::RunListParams;
-use captain_core::{TaskIntent, WorktreeRecord};
+use captain_core::domains::trials::TrialListParams;
+use captain_core::{TaskIntent, TrialState, WorktreeRecord};
 use captain_protocol::CaptainError;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -80,6 +81,33 @@ impl Worktrees {
                     Ok(n) => dropped += n,
                     Err(e) => {
                         tracing::warn!(path = w.path, error = %e, "could not delete build output");
+                    }
+                }
+            }
+        }
+        dropped += self.drop_build_output_of_evals().await?;
+        Ok(dropped)
+    }
+
+    /// An ended eval has one `target/` per variant until the person picks one.
+    async fn drop_build_output_of_evals(&self) -> Result<usize, CaptainError> {
+        let mut dropped = 0;
+        for t in self
+            .store()
+            .query(|c| c.trial_list(&TrialListParams::default()))?
+        {
+            if t.trial.state == TrialState::Running {
+                continue;
+            }
+            for v in &t.variants {
+                let path = Path::new(&v.worktree_path);
+                if !self.is_owned(path) || !path.is_dir() || is_in_use(path).await? {
+                    continue;
+                }
+                match self.drop_build_output_in(path).await {
+                    Ok(n) => dropped += n,
+                    Err(e) => {
+                        tracing::warn!(path = v.worktree_path, error = %e, "could not delete build output");
                     }
                 }
             }

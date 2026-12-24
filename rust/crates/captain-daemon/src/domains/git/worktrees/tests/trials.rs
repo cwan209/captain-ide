@@ -5,9 +5,14 @@ use super::*;
 /// A finished trial of `n` variants as trials make them: worktrees `<task>-try-<k>` cut at
 /// `base`, with their rows, so pinned git runs in them.
 fn trial(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String)>) {
-    use captain_core::domains::trials::{
-        CreateTrialParams, NewTrialVariant, VariantEndParams, VariantRunParams,
-    };
+    let (id, out) = started(f, task, base, n);
+    end(f, &id, n);
+    (id, out)
+}
+
+/// The same, still running.
+fn started(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String)>) {
+    use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
     let mut out = Vec::new();
     for k in 1..=n {
         let path = format!("{}-try-{k}", f.wt.path_for(task));
@@ -43,12 +48,17 @@ fn trial(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String
         .trial
         .trial
         .id;
+    (id, out)
+}
+
+fn end(f: &Fx, id: &str, n: i64) {
+    use captain_core::domains::trials::{VariantEndParams, VariantRunParams};
     let elsewhere = create(&f.store, json!({"title": "runs"}));
     for k in 1..=n {
         let run =
             crate::testkit::live_run(&f.store, Some(&elsewhere.id), captain_core::RunRole::Worker);
         let rp = VariantRunParams {
-            trial_id: id.clone(),
+            trial_id: id.to_owned(),
             variant: k,
             run_id: run.id,
         };
@@ -56,7 +66,7 @@ fn trial(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String
             .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &rp))
             .unwrap();
         let ep = VariantEndParams {
-            trial_id: id.clone(),
+            trial_id: id.to_owned(),
             variant: k,
             outcome: Some(captain_core::TrialOutcome::Finished),
             ..VariantEndParams::default()
@@ -65,7 +75,6 @@ fn trial(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String
             .command_as("system", |c, ctx| c.trial_variant_end(ctx, &ep))
             .unwrap();
     }
-    (id, out)
 }
 
 fn picked(f: &Fx, trial_id: &str, k: i64) {
@@ -179,4 +188,26 @@ fn trial_branches() {
     assert!(!is_trial_branch("captain/t_01abc-try-"));
     assert!(!is_trial_branch("captain/t_01abc-try-x"));
     assert!(!is_trial_branch("feature/t-try-1"));
+}
+
+#[tokio::test]
+async fn the_build_output_of_an_ended_evals_variants_goes_too() {
+    let f = fx();
+    commit_file(f.wt.workspace(), ".gitignore", "target/\n");
+    let base = sh_git(f.wt.workspace(), &["rev-parse", "HEAD"]);
+    let task = create(&f.store, json!({"title": "t"})).id;
+    let (id, variants) = started(&f, &task, base.trim(), 2);
+    let targets: Vec<_> = variants
+        .iter()
+        .map(|(path, _)| Path::new(path).join("target"))
+        .collect();
+    for t in &targets {
+        std::fs::create_dir_all(t).unwrap();
+        let tag = "Signature: 8a477f597d28d172789f06886806bc55";
+        std::fs::write(t.join("CACHEDIR.TAG"), tag).unwrap();
+    }
+    assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
+    end(&f, &id, 2);
+    assert_eq!(f.wt.drop_build_output().await.unwrap(), 2);
+    assert!(targets.iter().all(|t| !t.exists()));
 }
