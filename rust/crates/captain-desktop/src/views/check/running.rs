@@ -21,11 +21,18 @@ const PASSED: usize = 3;
 const FAILED: usize = 5;
 
 impl CheckView {
-    /// Whether commands may be running: the task is being checked and no verifier has started.
+    /// Whether commands may be running: the task is being checked and no verifier has started. A
+    /// task whose failed check runs again stays "to do": the page went on showing the failure, for
+    /// minutes with a long test suite (12/24). [`super::watch`] knows of those.
     fn before_the_verifier(&self, cx: &Context<Self>) -> bool {
         let data = self.store.read(cx).data();
-        let verify = data.node(&self.task).is_some_and(|n| n.intent == "verify");
-        verify && !super::entries::going_on(data, &self.task)
+        (self.handed_over(cx) || data.checking.contains_key(&self.task))
+            && !super::entries::going_on(data, &self.task)
+    }
+
+    fn handed_over(&self, cx: &Context<Self>) -> bool {
+        let node = self.store.read(cx).data().node(&self.task);
+        node.is_some_and(|n| n.intent == "verify")
     }
 
     /// Looks at the running commands, then again every second.
@@ -40,8 +47,12 @@ impl CheckView {
         }
         let reply = self.call("verdict.checks", &json!({"taskId": self.task}), cx);
         self.following = Some(cx.spawn(async move |this, cx| {
-            let got = checks(&reply.await).unwrap_or_default();
+            let mut got = checks(&reply.await).unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
+                // Else these are the commands of a check that is over.
+                if !this.handed_over(cx) && !got.iter().any(|c| c.state == State::Running) {
+                    got.clear();
+                }
                 // Also when nothing changed: the time goes on.
                 if !got.is_empty() || !this.now.is_empty() {
                     this.now = got;

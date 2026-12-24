@@ -340,10 +340,22 @@ fn a_failed_check_that_runs_again_says_so(cx: &mut TestAppContext) {
         })
     };
     assert_ne!(status(cx), Status::Verifying);
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |w, cx| w.click("front-check", cx));
+    let head = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            let head = w.try_find("check-head");
+            head.and_then(|h| h.label().map(str::to_owned))
+        })
+    };
+    let running = Some("检查命令 · 运行中".to_owned());
+    assert_ne!(head(cx), running);
     state.set("running");
     assert_eq!(status(cx), Status::Verifying);
+    assert_eq!(head(cx), running);
     state.set("failed");
     assert_ne!(status(cx), Status::Verifying);
+    assert_ne!(head(cx), running);
     drop(watch);
 }
 

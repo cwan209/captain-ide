@@ -43,6 +43,7 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     state: pr.state,
     isDraft: pr.draft,
     headRefName: pr.headRef,
+    baseRefName: pr.baseRef,
     headRefOid: pr.headSha,
     mergeable: pr.mergeable,
     reviewDecision: pr.reviewDecision,
@@ -193,7 +194,10 @@ function pr(
   if (args[1] === 'list') {
     const wanted = (flag(args, '--state') ?? 'open').toUpperCase();
     const found = state.prs.filter(
-      (p) => p.repo === repo && p.headRef === head && (wanted === 'ALL' || p.state === wanted),
+      (p) =>
+        p.repo === repo &&
+        (head === undefined || p.headRef === head) &&
+        (wanted === 'ALL' || p.state === wanted),
     );
     const fields = (flag(args, '--json') ?? '').split(',');
     const shown = found

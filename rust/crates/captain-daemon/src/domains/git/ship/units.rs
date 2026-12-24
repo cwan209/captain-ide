@@ -139,8 +139,8 @@ impl ShipTrees {
         let branch = self.worktrees.branch_of(&task.id);
         for lower in self.worktrees.stacked_on(repo_p, task).await? {
             let below = self.worktrees.branch_of(&lower.id);
-            if self.pr_of(repo_p, &below, "merged").await?.is_some()
-                && !self.restacked(task, &lower, repo_p).await?
+            if let Some(went) = self.went_into(repo_p, &below).await?
+                && !self.restacked(task, &lower, repo_p, &went).await?
             {
                 return Ok(None);
             }
@@ -169,11 +169,16 @@ impl ShipTrees {
         let mut base = Base::default();
         if self.worktrees.is_pr_unit(task)? {
             for below in self.worktrees.stacked_on(repo_p, task).await? {
-                let branch = self.worktrees.branch_of(&below.id);
+                let mut branch = self.worktrees.branch_of(&below.id);
                 self.settled(&below.id).await;
-                if !self.has_commits(repo_p, &branch, &default).await?
-                    || self.pr_of(repo_p, &branch, "merged").await?.is_some()
-                {
+                if !self.has_commits(repo_p, &branch, &default).await? {
+                    continue;
+                }
+                let went = self.went_into(repo_p, &branch).await?;
+                if let Some(went) = &went {
+                    branch.clone_from(&went.into);
+                }
+                if branch == default || branch == base.branch || base.also.contains(&branch) {
                     continue;
                 }
                 if base.below.is_some() {
@@ -183,6 +188,7 @@ impl ShipTrees {
                 let pr = self.pr_of(repo_p, &branch, "open").await?;
                 // GitHub needs the base branch; without a PR it may not have been pushed.
                 if pr.is_none()
+                    && went.is_none()
                     && let Err(why) = self.push_branch(repo_p, &branch).await
                 {
                     tracing::warn!(

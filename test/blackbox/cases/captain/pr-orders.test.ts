@@ -199,7 +199,7 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
     );
 
-    await say(w, `${url} is open`);
+    // The chat has not named it: it is the only one open there.
     await say(w, `把 ${repo} 那个 PR 合了`);
     expect(await order(w, `merge ${url} --words '合了'`)).toContain('已合并');
     const last = writes(w).slice(-2);
@@ -208,9 +208,23 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       ['pr', 'merge', url],
     ]);
 
+    // Three at once, each asked for by itself.
+    const three = [51, 52, 53];
+    w.github?.set(three.map((number) => ({ repo: 'acme/app', number, title: `Part ${number}` })));
+    await say(w, 'app 那三个按顺序都合了吧');
+    for (const n of three) {
+      const part = `https://github.com/acme/app/pull/${n}`;
+      expect(await order(w, `merge ${part} --words '都合了吧'`)).toContain('已合并');
+    }
+    w.github?.set([{ repo: 'acme/app', number: 54, title: 'Later' }]);
+    const later = 'https://github.com/acme/app/pull/54';
+    const refused = await order(w, `merge ${later} --words '都合了吧'`);
+    expect(refused).toContain('not clear which PRs');
+    expect(refused).toContain('is a draft is none');
+
     w.github?.set([{ repo: 'acme/app', number: 41, title: 'Spacing', draft: true }]);
     await say(w, `merge ${PR}`);
     expect(await order(w, `merge ${PR} --words merge`)).toContain('did not open');
-    expect(writes(w).slice(-2)).toEqual(last);
+    expect(writes(w).at(-1)?.[2]).toBe('https://github.com/acme/app/pull/53');
   });
 });

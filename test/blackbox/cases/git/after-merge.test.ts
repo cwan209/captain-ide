@@ -133,4 +133,57 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     await w.capJson`source poll gh-mine`;
     await until('the second to start', async () => (await node(w, then.id)).currentRunId !== null);
   });
+
+  // GitHub says "merged", but the work is in the branch of a PR that is still open (random test, 12/24).
+  test('waits on when the PR was merged into the one below it, until that is merged too', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
+    });
+    const make = async (title: string, ...more: string[]) => {
+      const args = ['task', 'new', title, '--phase', 'approved', '--brief', 'go'];
+      const out = await w.capArgv([...args, '--acceptance', 'ok', '--yes', '--json', ...more]);
+      return (JSON.parse(out.stdout) as { data: { task: Task } }).data.task;
+    };
+    const root = await make('Root', '--pr-per-subtask');
+    const [low, up] = [
+      await make('Low', '--parent', root.id),
+      await make('Up', '--parent', root.id),
+    ];
+    const then = await make('Then');
+    await w.capJson`task block ${low.id} ${up.id}`;
+    await w.capJson`task block ${up.id} ${then.id} --until-merged`;
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`run start ${low.id}`;
+    for (const t of [low, up])
+      await until(`the PR of ${t.title}`, async () => {
+        const past = await w.capJson<{ items: { text: string }[] }>`task history ${t.id}`;
+        return past.items.some((i) => i.text.includes('opened by Quoll, draft'));
+      });
+    const see = async (below: 'OPEN' | 'MERGED') => {
+      const pr = (number: number, t: Task, baseRef: string) => ({
+        repo: 'acme/app',
+        number,
+        headRef: branchOf(t),
+        baseRef,
+        headSha: execFileSync('git', ['-C', w.remote, 'rev-parse', branchOf(t)], {
+          encoding: 'utf8',
+        }).trim(),
+      });
+      w.github?.set([
+        { ...pr(1, low, 'main'), state: below },
+        { ...pr(2, up, branchOf(low)), state: 'MERGED' },
+      ]);
+      await w.capJson`source poll gh-mine`;
+    };
+    await see('OPEN');
+    await new Promise((r) => setTimeout(r, 4000));
+    expect((await node(w, then.id)).currentRunId).toBeNull();
+    await see('MERGED');
+    await until('the waiting task to start', async () => {
+      const now = await node(w, then.id);
+      return now.currentRunId !== null || now.intent === 'done';
+    });
+  });
 });

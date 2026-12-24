@@ -209,6 +209,10 @@ pub fn build_settings(
     // After a few auto-mode blocks Claude offers /auto-mode-setup in a dialog at the end of a
     // turn: in an agent's pane nobody answers it, and its draft would write ~/.claude.
     out.insert("skillOverrides".into(), json!({ "auto-mode-setup": "off" }));
+    // After each turn Claude asks its model what the person might type next, with the whole
+    // conversation: about 18% of what Quoll's chat cost in a day with real Claude (12/24). Nobody
+    // sees that in the app's message box.
+    out.insert("promptSuggestionEnabled".into(), json!(false));
     // Off unless the daemon says so: 158 connector tool definitions once cost ~160k tokens a start
     // (Mac mini 12/16). The daemon turns them on for every role by default (Luke 12/21).
     if !claude_ai_connectors {
@@ -235,6 +239,7 @@ mod tests {
         let none = McpHook::default();
         let s = build_settings("/o'b/capi", None, false, none, Writes::Unchecked);
         assert_eq!(s["disableAllHooks"], false);
+        assert_eq!(s["promptSuggestionEnabled"], false);
         assert_eq!(
             s["hooks"]["SessionStart"][0]["hooks"][0]["command"],
             r"'/o'\''b/capi' hook SessionStart --path '/o'\''b'"

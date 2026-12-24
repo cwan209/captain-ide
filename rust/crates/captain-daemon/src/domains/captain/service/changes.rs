@@ -111,7 +111,7 @@ impl Captain {
         }
         // The person stopped it themselves: telling Captain only fills its terminal with
         // Claude's long relay notice (desktop acceptance 12/20).
-        if self.runs.take_stopped_by_person(&run.id) {
+        if self.runs.stopped_by_person(&run.id) {
             return None;
         }
         let task = run

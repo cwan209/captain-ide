@@ -37,6 +37,9 @@ pub struct PrStatus {
     pub review: Option<String>,
     pub mergeable: String,
     pub head_sha: String,
+    /// Not in the answer agents get: the protocol has no such field.
+    #[serde(skip)]
+    pub base_ref: String,
 }
 
 /// Only enum-like fields: the snapshot also holds untrusted title and comment text, which must not
@@ -58,6 +61,7 @@ pub fn pr_status_of(snapshot: &Value) -> Option<PrStatus> {
         review: s("reviewDecision"),
         mergeable: s("mergeable").unwrap_or_else(|| "UNKNOWN".into()),
         head_sha: s("headSha").unwrap_or_default(),
+        base_ref: s("baseRef").unwrap_or_default(),
     })
 }
 

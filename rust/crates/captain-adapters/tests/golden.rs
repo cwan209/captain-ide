@@ -33,8 +33,8 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
 }
 
 /// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
-/// are closed to agents, `/auto-mode-setup` is off (auto mode, 12/20), and a run that may not leave
-/// its sandbox has a `PreToolUse` hook that refuses extra network hosts. The file tools have one that
+/// are closed to agents, `/auto-mode-setup` is off (auto mode, 12/20), so are prompt suggestions,
+/// and a run that may not leave its sandbox has a `PreToolUse` hook that refuses extra network hosts. The file tools have one that
 /// keeps them out of Captain's folder, and two more files there are closed. The prompts' paragraphs
 /// on the browser and on a worker's closing words are tested in `role_prompt.rs`. Taken out of the
 /// Rust plan so the rest still matches TS byte for byte.
@@ -71,6 +71,7 @@ fn without_rust_only(mut plan: Value) -> Value {
         if let Some(obj) = settings.as_object_mut() {
             obj.shift_remove("skillOverrides");
             obj.shift_remove("disableAllHooks");
+            obj.shift_remove("promptSuggestionEnabled");
         }
         if let Some(Value::String(c)) =
             settings.pointer_mut("/hooks/SessionStart/0/hooks/0/command")

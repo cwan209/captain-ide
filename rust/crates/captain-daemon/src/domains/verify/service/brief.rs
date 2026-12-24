@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{Verify, findings, person, proven, told};
+use super::{Verify, findings, lessons, person, proven, told};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
 use crate::domains::verify::uncommitted::sections;
@@ -19,7 +19,7 @@ const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you c
 
 /// A verifier ran whole suites over and over for a small change, one of them on an old copy, and
 /// stopped containers that other tests may have used to clean up after itself (Luke 12/24).
-const RUNNING: &str = "- Check with the narrowest commands that show it, and run each once: give a long one the longest time limit your Bash tool takes, send what it prints to a file (`mktemp`) and read that as often as you like. Other agents and the person work on this computer at the same time: never stop, remove or prune a container, process or server that you did not start yourself in this check, not even to clean up. Before you run a suite that uses containers, read what its script does: where it would do that to containers that are up now, do not run it.";
+const RUNNING: &str = "- Check with the narrowest commands that show it, and run each once: in the foreground, a long one with the longest `timeout` your Bash tool takes, all in one call: `out=$(mktemp); <command> > \"$out\" 2>&1; echo \"exit $?\"; echo \"$out\"; tail -n 40 \"$out\"`. The file is there to read again as often as you like. Quoll keeps a record of tests it saw end that way, so that no later check has to run them again; in the background, or with nothing on the screen, it sees nothing. Only what takes longer than that `timeout` goes to the background. Other agents and the person work on this computer at the same time: never stop, remove or prune a container, process or server that you did not start yourself in this check, not even to clean up. Before you run a suite that uses containers, read what its script does: where it would do that to containers that are up now, do not run it.";
 
 /// The person follows a check on the task's page (Luke 12/24: "verifier session is not visible?").
 /// In the command's own field, not as text: a reply without a command ends the turn.
@@ -106,7 +106,8 @@ impl Verify {
             // The task changed no file, so it needs no checks of the repository's.
             None => String::new(),
         };
-        Ok([brief, found, seen]
+        let given = lessons::section(&self.given(task)?);
+        Ok([brief, found, seen, given]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()

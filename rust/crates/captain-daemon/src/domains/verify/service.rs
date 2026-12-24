@@ -32,6 +32,7 @@ mod handed_early;
 pub(crate) mod judge;
 mod leader;
 mod left_out;
+mod lessons;
 mod light;
 mod merged;
 mod not_checked;

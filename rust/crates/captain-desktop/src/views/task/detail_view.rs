@@ -27,6 +27,7 @@ use crate::store::Store;
 use crate::ui::marks;
 use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
+use crate::views::lessons::given::GivenPanel;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::standing::tone;
 use crate::views::status_mark::StatusMark;
@@ -60,6 +61,7 @@ pub struct DetailPanel {
     detail: Option<Detail>,
     /// What it made, once there is a task.
     files: Option<Entity<FilesPanel>>,
+    lessons: Entity<GivenPanel>,
     brief_open: bool,
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
@@ -86,9 +88,13 @@ impl std::fmt::Debug for DetailPanel {
 
 impl DetailPanel {
     #[must_use]
-    pub fn new(store: Entity<Store>) -> Self {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        let lessons = cx.new(|_| GivenPanel::new(store.clone()));
+        // The first lesson makes room for the list.
+        cx.observe(&lessons, |_, _, cx| cx.notify()).detach();
         Self {
             store,
+            lessons,
             detail: None,
             files: None,
             brief_open: false,
@@ -173,7 +179,7 @@ impl DetailPanel {
         if refetch {
             self.fetch_verdicts(cx);
         }
-        self.follow_files(cx);
+        self.follow_lists(cx);
         // A reopening and a verdict change what the history says about the verdict too.
         let data = self.store.read(cx).data();
         let logged = data.news("task.logged")
@@ -185,7 +191,7 @@ impl DetailPanel {
         }
     }
 
-    fn follow_files(&mut self, cx: &mut Context<Self>) {
+    fn follow_lists(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.detail.as_ref().map(|d| d.id.clone()) else {
             return;
         };
@@ -197,6 +203,7 @@ impl DetailPanel {
             files
         });
         files.update(cx, |f, cx| f.follow(&id, cx));
+        self.lessons.update(cx, |l, cx| l.follow(&id, cx));
     }
 
     fn fetch_requests(&mut self, cx: &mut Context<Self>) {
@@ -698,6 +705,9 @@ impl Render for DetailPanel {
             rows.push(line("detail-options", t, Tone::Text, cx));
         }
         rows.extend(self.sections(&x, cx));
+        if !self.lessons.read(cx).is_empty() {
+            rows.push(self.lessons.clone().into_any_element());
+        }
         v_flex()
             .id("task-detail")
             .gap_2()

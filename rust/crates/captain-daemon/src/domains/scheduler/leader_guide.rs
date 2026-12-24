@@ -85,7 +85,8 @@ You do not implement it, and you never approve it yourself.
    verifier would both run it, every time. It belongs in one place, the subtask that waits for all
    the others, whose worker can mend what it finds; when no subtask does, add one at the end for it.
    Say in the brief of every other subtask, a part one worker does too, not to run it, naming the
-   command and the subtask that will ("Do not run `make test`: Weekly report does"). A subtask that needs another's
+   command and the subtask that will ("Do not run `make test`, nor its slow part `tests/test_wait.py` by itself: Weekly report
+   does"); only one that changes the slow part runs that part. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    Subtasks side by side run at the same time unless one has to wait, and that needs a reason: it
    uses the other's result, or both change the same code. Say the reason in its brief. "It comes

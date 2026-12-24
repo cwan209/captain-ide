@@ -4,7 +4,7 @@
 //!
 //! Agents often change files and test them in one line. What comes before the first check may do
 //! anything to the files: the check ran on what it left, which is what the line leaves too, as long
-//! as nothing after the check writes.
+//! as nothing after the check writes. Of several checks with writes between them the last counts.
 
 use std::iter::Peekable;
 use std::path::{Component, Path, PathBuf};
@@ -324,6 +324,10 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
     let (mut checked, mut repaired, mut behind) = (false, false, false);
     // The check's output went to a file, and nothing has read one since.
     let mut unread = false;
+    // Something after the check may have changed files.
+    let mut written = false;
+    // The `cd`s and settings so far, which hold for a later check too, and the paths in the settings.
+    let (mut way, mut set) = (String::new(), Vec::new());
     let (parts, grouped) = commands(line)?;
     for Part { op, words } in parts {
         // What comes after a check hides its exit code, or `||` whether it ran at all.
@@ -340,15 +344,13 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         if SHELL.contains(&program) {
             return None;
         }
-        // From here on nothing may write: the files the check saw are known only by what is left.
-        let settled = out.edits && checked;
-        if settled && writes && !op.starts_with('|') {
-            return None;
-        }
+        written |= checked && writes && !op.starts_with('|');
         let second = kept.get(1).map_or("", String::as_str);
         if only_reads(program, &kept) || (program == "git" && LOOKS.contains(&second)) {
             out.edits |= writes && !checked;
-            unread &= !matches!(program, "tail" | "head" | "cat" | "grep" | "sed");
+            // `echo "exit=$?"` tells how it went, too.
+            let tells = !writes && kept.iter().any(|w| w.contains("$?"));
+            unread &= !(tells || matches!(program, "tail" | "head" | "cat" | "grep" | "sed"));
             continue;
         }
         if checked && program == "git" && COMMITS.contains(&second) {
@@ -362,6 +364,7 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
             dir = from(&dir, second);
             out.places.push(dir.clone());
             add(&mut out.checks, &kept);
+            add(&mut way, &kept);
             continue;
         }
         // `./gradlew`, `node_modules/.bin/vitest` are checks where they match as one. The first
@@ -369,34 +372,50 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         let check = is_check(&kept.join(" ").replace([';', '&', '|', '(', '\n'], "_"));
         let tool = TOOLS.contains(&program);
         if !check && !tool && !SETUP.contains(&program) {
-            if checked {
-                return None;
-            }
-            out.edits = true;
+            written |= checked;
+            out.edits |= !checked;
             continue;
         }
         let repair = check && repairs(&kept);
+        if check && !repair && written {
+            // The checks before that saw other files than this one, which is the one that counts.
+            out = Where {
+                places: [vec![dir.clone()], set.clone()].concat(),
+                edits: true,
+                sure: op != "||",
+                checks: way.clone(),
+            };
+            (written, unread) = (false, false);
+        }
         // `export PYTEST_ADDOPTS='-k one'`: told without it, one test would read as all of them.
         if check || !tool {
             add(&mut out.checks, &kept);
         }
-        if settled && (repair || !check && tool) {
-            return None;
+        if !check && !tool {
+            add(&mut way, &kept);
         }
+        // Without edits a tool or a formatter shows as a change between before and after.
+        written |= checked && (repair || !check && tool);
+        out.edits |= !checked && (check && !repair && repaired || !check && writes);
         checked |= check && !repair;
         unread |= check && writes;
         repaired |= repair;
-        out.edits |= !checked && writes || !settled && check && !repair && repaired;
         for path in kept.iter().flat_map(|w| paths(w)) {
             if path.starts_with('~') || path.contains(UNKNOWN) {
                 return None;
             }
-            out.places.push(from(&dir, path));
+            let place = from(&dir, path);
+            if !check && !tool {
+                set.push(place.clone());
+            }
+            out.places.push(place);
         }
     }
     out.sure &= !grouped;
     let told = out.sure || !unread;
-    ((checked || repaired) && told && !(out.edits && behind)).then_some(out)
+    // What the line left is what the check saw only if nothing wrote after it.
+    let known = !out.edits || !(behind || written);
+    ((checked || repaired) && told && known).then_some(out)
 }
 
 #[cfg(test)]
@@ -443,6 +462,9 @@ mod tests {
             "git add -A && git commit -m \"$(cat <<'EOF'\nfix: it's $x\n\nBy: a\nEOF\n)\" && make test 2>&1 | tail -5",
             "sed -i s/a/b/ a && make test && git commit -am \"$(cat <<'EOF'\nm\nEOF\n)\" && capi task log t --text 'see /tmp/x'",
             "sed -i s/a/b/ a && make test > /tmp/o; sed -n 1,9p /tmp/o",
+            "pytest tests/test_a.py | tail -3; cat > t.py <<'E'\nx\nE\nmake test 2>&1 | tail -5",
+            "make quick-test && sed -i s/a/b/ a && make test",
+            "cd app && make lint; cd /copy && make test; cd /w; python3 fix.py; make test",
             "# first\nperl -pi -e 1 a.pl # it's needed\nmake lint && make test",
             "sed -i s/a/b/ a.py && make test > /tmp/out.txt 2>&1; tail -5 /tmp/out.txt",
         ] {
@@ -476,6 +498,11 @@ mod tests {
             let at = go(line);
             assert!(inside(line) && !at.unwrap().edits, "{line}");
         }
+        assert!(inside("make test > /tmp/o 2>&1; echo \"exit=$?\""));
+        // What the verifier's brief tells it to write.
+        assert!(inside(
+            "out=$(mktemp); make test > \"$out\" 2>&1; echo \"exit $?\"; echo \"$out\"; tail -n 40 \"$out\""
+        ));
         // Neither its exit code nor its output says how it went.
         let blind = "f=$(mktemp); cd app && make test > \"$f\" 2>&1; echo \"exit=$?\" >> \"$f\"; echo \"$f\"";
         assert_eq!(go(blind), None);
@@ -487,6 +514,15 @@ mod tests {
             "cd app && python3 - <<'PY'\nx = 1\nPY\nmake lint && pytest -k 'a or b' 2>&1 | tail -3";
         let checks = go(line).unwrap().checks;
         assert_eq!(checks, "cd app && make lint && pytest -k 'a or b'");
+        let line = "cd app && pytest a.py; echo x > b.py; make test";
+        assert_eq!(go(line).unwrap().checks, "cd app && make test");
+        // The settings hold for the last check too, and so do the places they name.
+        let line = "export PYTEST_ADDOPTS='-k one'; make lint; echo x > b.py; make test";
+        let checks = go(line).unwrap().checks;
+        assert_eq!(checks, "export 'PYTEST_ADDOPTS=-k one' && make test");
+        assert!(!inside(
+            "export PYTHONPATH=/copy; make lint; echo x > b.py; make test"
+        ));
         let line = "export PYTEST_ADDOPTS='-k one' && sed -i s/a/b/ a.py && npm ci && make test";
         let checks = go(line).unwrap().checks;
         assert_eq!(checks, "export 'PYTEST_ADDOPTS=-k one' && make test");
@@ -501,7 +537,6 @@ mod tests {
             "sed -i s/a/b/ a.py && make test && cargo fmt",
             "cat > a.py <<E\nx\nE\nmake test\ncat > a.py <<E\ny\nE",
             "python3 edit.py & make test",
-            "make test && python3 edit.py",
             "exit 0; make test",
             "sed -i s/a/b/ a && make test && git checkout a",
             "git commit -m \"$(cat <<'EOF'\nm\nEOF\n && cd /copy)\" && make test",
@@ -512,7 +547,11 @@ mod tests {
             assert!(!inside(line), "{line}: {:?}", go(line));
         }
         // The files before and after are compared for these.
-        for line in ["make test && cargo fmt", "make test && git commit -qam x"] {
+        for line in [
+            "make test && cargo fmt",
+            "make test && git commit -qam x",
+            "make test && python3 edit.py",
+        ] {
             assert!(!go(line).unwrap().edits, "{line}");
         }
     }
@@ -524,6 +563,7 @@ mod tests {
             ("cd app; make lint && make test", true),
             ("python3 x.py || make test", false),
             ("make lint; make test", false),
+            ("make lint; sed -i s/a/b/ a.py; make test", true),
             ("sed -i s/a/b/ a.py && make test | tail", false),
         ] {
             assert_eq!(go(line).unwrap().sure, sure, "{line}");
