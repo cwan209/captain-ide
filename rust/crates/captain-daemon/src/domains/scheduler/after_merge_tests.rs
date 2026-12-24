@@ -26,7 +26,9 @@ fn waiting() -> (std::sync::Arc<crate::store::Store>, Task, TaskDep) {
 }
 
 fn how(store: &crate::store::Store, dep: &TaskDep, now: i64) -> Stand {
-    store.query(|c| stand(c, dep, now)).unwrap()
+    store
+        .query(|c| stand(c, dep, &HashSet::new(), now))
+        .unwrap()
 }
 
 #[tokio::test]
@@ -215,4 +217,18 @@ async fn a_tree_with_a_pr_per_subtask_waits_until_each_has_one() {
     testkit::set_intent(&store, &part, TaskIntent::Cancelled);
     assert_eq!(missing(&root.id), Some(Vec::new()));
     assert_eq!(missing(&dep.blocked_id), None);
+}
+
+#[test]
+fn a_pr_merged_too_late_counts_only_when_nothing_else_tells_more() {
+    let closed = || Stand::Never("its PR was closed");
+    assert_eq!(together(vec![]), None);
+    assert_eq!(together(vec![Stand::Late]), Some(Stand::Late));
+    assert_eq!(
+        together(vec![Stand::Late, Stand::Merged]),
+        Some(Stand::Merged)
+    );
+    assert_eq!(together(vec![Stand::Late, closed()]), Some(closed()));
+    let open = vec![Stand::Merged, Stand::Waits, Stand::Late];
+    assert_eq!(together(open), Some(Stand::Waits));
 }

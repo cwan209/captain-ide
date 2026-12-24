@@ -100,6 +100,7 @@ fn snapshot_has_the_ts_shape() {
             "headRef",
             "baseRef",
             "headSha",
+            "mergeCommit",
             "mergeable",
             "reviewDecision",
             "checks",
