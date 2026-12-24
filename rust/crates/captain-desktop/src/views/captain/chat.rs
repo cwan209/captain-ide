@@ -153,6 +153,14 @@ pub fn lines(history: &Value) -> Vec<Line> {
             Some((id.to_owned(), outcome == "stopped"))
         })
         .collect();
+    // `capi captain say --pr-list`: each list of PRs takes the place of the one before.
+    let replaced: HashSet<String> = page
+        .items
+        .iter()
+        .filter(|i| i.kind == "event")
+        .filter_map(|i| i.body.strip_prefix("pr-list ")?.split(' ').nth(1))
+        .map(str::to_owned)
+        .collect();
     // Each message has its own turn, so this names the one Captain was on.
     let interrupted: HashSet<String> = page
         .items
@@ -166,7 +174,7 @@ pub fn lines(history: &Value) -> Vec<Line> {
         .filter_map(|i| {
             let recalled = recalled.get(&i.id).copied();
             // Taken back before Captain read it: it was never said.
-            if recalled == Some(false) {
+            if recalled == Some(false) || replaced.contains(&i.id) {
                 return None;
             }
             let (who, body) = match (i.origin.as_str(), i.kind.as_str()) {
@@ -503,6 +511,20 @@ mod tests {
                 "An answer to the person stays.",
             ]
         );
+    }
+
+    #[test]
+    fn only_the_newest_list_of_prs_shows() {
+        let row = |id: &str, kind: &str, body: &str| json!({"id": id, "turnId": id, "origin": "captain_say", "kind": kind, "body": body});
+        let page = json!({"items": [
+            row("m_1", "assistant_text", "1. #7, 2. #8"),
+            row("m_2", "event", "pr-list m_1 -"),
+            row("m_3", "assistant_text", "The checks of #8 failed."),
+            row("m_4", "assistant_text", "1. #8"),
+            row("m_5", "event", "pr-list m_4 m_1"),
+        ]});
+        let got: Vec<String> = lines(&page).into_iter().map(|l| l.text).collect();
+        assert_eq!(got, ["The checks of #8 failed.", "1. #8"]);
     }
 
     #[test]
