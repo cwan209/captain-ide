@@ -16,25 +16,38 @@ impl Captain {
     /// An ask was answered: Captain hears the answers to its own asks; the workspace trust card
     /// has its own handling.
     pub(super) async fn on_ask_answered(&self, ask_id: &str, by: &str) {
+        if self.answer_heard(ask_id, by).await {
+            self.untold.forget(ask_id);
+        }
+    }
+
+    /// The answers the last daemon did not get to: it stopped between recording one and telling it,
+    /// or could not start Captain for it (exploratory test, 12/24).
+    pub async fn tell_untold(&self) {
+        for (id, by) in self.untold.all() {
+            self.on_ask_answered(&id, &by).await;
+        }
+    }
+
+    /// False when Captain still has to hear it.
+    async fn answer_heard(&self, ask_id: &str, by: &str) -> bool {
         let Ok(got) = self.store.query(|c| c.ask_get(ask_id)) else {
-            return;
+            // A stopping daemon can't read it; else it is gone with its task.
+            return !self.lock().shutting_down;
         };
         let ask = got.ask;
-        if ask.state != AskState::Answered {
-            return;
-        }
         // A plan review's answer is a send back, which the plans domain tells Captain.
-        if ask.kind == AskKind::PlanReview {
-            return;
+        if ask.state != AskState::Answered || ask.kind == AskKind::PlanReview {
+            return true;
         }
         if ask.author != "captain" {
             if by == "user" {
                 self.on_trust_answered(&ask).await;
                 if heard_by_nobody(&ask) && !self.is_trust_card(&ask) {
-                    self.hear(about_card(&ask)).await;
+                    return self.hear(about_card(&ask)).await;
                 }
             }
-            return;
+            return true;
         }
         let answer = ask.answer.clone().unwrap_or_default();
         let id = short_id(&ask.id);
@@ -54,23 +67,29 @@ impl Captain {
                 text: format!("Answer to your question {id} from {by}:\n{asked}{answer}"),
             }
         };
-        self.hear(p).await;
+        self.hear(p).await
     }
 
     /// Captain input that must not be lost: held while the person has Captain's terminal,
-    /// otherwise delivered, starting Captain when it is off.
-    async fn hear(&self, p: Pending) {
+    /// otherwise delivered, starting Captain when it is off. False when that failed.
+    async fn hear(&self, p: Pending) -> bool {
         let _g = self.serial.lock().await;
         if self.lock().shutting_down {
-            return;
+            return false;
         }
         if self.held_for_person() {
             self.lock().backlog.push(p);
-            return;
+            return true;
         }
         match self.deliver(p).await {
-            Ok((_, run, _)) => tracing::info!(run, "answer delivered to Quoll"),
-            Err(e) => tracing::warn!(error = %e, "answer to Quoll not delivered"),
+            Ok((_, run, _)) => {
+                tracing::info!(run, "answer delivered to Quoll");
+                true
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "answer to Quoll not delivered");
+                false
+            }
         }
     }
 }

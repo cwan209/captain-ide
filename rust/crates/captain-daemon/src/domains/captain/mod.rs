@@ -167,6 +167,8 @@ impl Domain for CaptainDomain {
                 tracing::warn!(error = %e, "captain recovery failed");
             }
             self.captain.start_timers();
+            let captain = Arc::clone(&self.captain);
+            tokio::spawn(async move { captain.tell_untold().await });
             Ok(())
         })
     }

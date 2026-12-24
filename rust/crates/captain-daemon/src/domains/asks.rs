@@ -19,6 +19,7 @@ use serde::Deserialize;
 use crate::bus::Subscription;
 use crate::caller::Caller;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
@@ -34,12 +35,15 @@ pub(crate) fn with_fix(e: &CaptainError) -> String {
 }
 
 mod route;
+mod untold;
 
 #[derive(Debug)]
 pub struct Asks {
     rt: Arc<Runtime>,
     store: Arc<Store>,
     sub: Mutex<Option<Subscription>>,
+    /// Answers their asker may not have heard yet, with who gave them (`untold.rs`).
+    untold: InFlightFile<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,10 +65,12 @@ pub struct TreesParams {
 impl Asks {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
+        let untold = untold::file(&rt.config.home);
         Arc::new(Self {
             rt,
             store,
             sub: Mutex::new(None),
+            untold,
         })
     }
 
@@ -175,7 +181,7 @@ impl Asks {
             .ask)
     }
 
-    pub fn answer(&self, call: &Call, p: &AnswerParams) -> Result<Ask, CaptainError> {
+    pub fn answer(self: &Arc<Self>, call: &Call, p: &AnswerParams) -> Result<Ask, CaptainError> {
         // The daemon's own permission asks act only on Allow: an answer in words (允许) was
         // recorded and then read as a deny (#413).
         let before = self.store.query(|c| c.ask_get(&p.id))?.ask;
@@ -230,33 +236,8 @@ impl Asks {
             && ask.author != "captain"
             && !accepted
         {
-            let target = ask.run_id.clone();
-            // The person's answer reaches the agent as the person's own words (#132); a leader's
-            // or Captain's stays relayed, so it can't grant what only the person can.
-            if call.caller.actor == "user" && ask.kind == AskKind::Stuck {
-                // Answering "Claude is not trusted here" means "go again" (#342).
-                self.start_or_tell(
-                    target,
-                    format!("Answer to your question {}:\n{}", short_id(&ask.id), p.text),
-                );
-            } else if call.caller.actor == "user" {
-                self.tell_run(
-                    target,
-                    format!("Answer to your question {}:\n{}", short_id(&ask.id), p.text),
-                    Origin::User,
-                );
-            } else {
-                self.tell_run(
-                    target,
-                    format!(
-                        "[Quoll] Answer to your question {} from {}:\n{}",
-                        short_id(&ask.id),
-                        call.caller.actor,
-                        p.text
-                    ),
-                    Origin::Agent,
-                );
-            }
+            self.untold.set(&ask.id, call.caller.actor.clone());
+            self.tell_asker(ask.clone(), call.caller.actor.clone());
         }
         Ok(ask)
     }
@@ -390,26 +371,6 @@ impl Asks {
         Ok(())
     }
 
-    /// A run held at the trust check starts again; any other run hears the person's answer.
-    fn start_or_tell(&self, run_id: Option<String>, text: String) {
-        let Some(run_id) = run_id else { return };
-        let up = self.carrying_on(&run_id);
-        let rt = Arc::clone(&self.rt);
-        tokio::spawn(async move {
-            let rc = rt.run_control();
-            if rc.start_again_after_trust(&run_id).await {
-                return;
-            }
-            let run_id = up.unwrap_or(run_id);
-            // An ended run has nobody to tell; that is not worth a warning.
-            if let Err(e) = rc.send_to_run(&run_id, &text, Origin::User).await
-                && e.body.code != ErrorCode::Conflict
-            {
-                tracing::warn!(run_id, error = %e, "could not tell a run about an ask");
-            }
-        });
-    }
-
     /// The model named on the card of a run whose model Claude refused. A failure gets a card of
     /// its own: the one just answered is closed.
     fn start_on_model(&self, run_id: String, model: String, actor: String) {
@@ -535,6 +496,7 @@ impl Domain for Asks {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |b: &Committed| me.on_committed(b));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        self.tell_untold();
         Box::pin(async { Ok(()) })
     }
 

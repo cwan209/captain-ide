@@ -61,6 +61,7 @@ use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domains::app_language::language_nudge;
 use crate::domains::runs::Runs;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::events::{Committed, PublishedEvent};
 use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, SendOutcome};
@@ -203,6 +204,8 @@ pub struct Captain {
     subs: Mutex<Vec<Subscription>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     done_news: done_news::Waiting,
+    /// Answers Captain may not have heard yet, with who gave them (`answers.rs`).
+    untold: InFlightFile<String>,
     /// One order on a PR at a time, so none is carried out twice.
     pr_orders: tokio::sync::Mutex<pr_begun::Begun>,
 }
@@ -240,6 +243,8 @@ impl Captain {
         opts: CaptainOptions,
     ) -> Arc<Self> {
         let pr_orders = tokio::sync::Mutex::new(pr_begun::Begun::new(&opts.home));
+        let untold = InFlightFile::named(&opts.home, "captain-answers-untold.json");
+        untold.load();
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -274,6 +279,7 @@ impl Captain {
             subs: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
+            untold,
             pr_orders,
         })
     }
