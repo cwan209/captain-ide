@@ -105,6 +105,44 @@ async fn diff_none_then_worktree_then_branch() {
     assert_eq!(branch["files"].as_array().unwrap().len(), 1);
 }
 
+/// A merged task whose worktree and branch are gone still has its files to look around in.
+#[tokio::test]
+async fn a_merged_and_cleaned_up_task_reads_its_merge_commit() {
+    let h = Harness::new(true).await;
+    let root = task(&h, "root").await;
+    let a = create(&h.store, json!({"title": "a", "parentId": root})).id;
+    let wt = h.domains.worktrees.ensure(&a).await.unwrap();
+    commit_file(Path::new(&wt.path), "one.txt", "find me\n");
+    h.domains.worktrees.scan_commits(&a, None).await.unwrap();
+    set_intent(&h.store, &a, TaskIntent::Done);
+    h.domains.worktrees.integrate(&root).await.unwrap();
+    h.domains
+        .worktrees
+        .remove(Path::new(&wt.path), true)
+        .await
+        .unwrap();
+    sh_git(&h.ws, &["branch", "-D", &wt.branch]);
+
+    let diff = h.ok("code.diff", json!({"taskId": a})).await;
+    assert_eq!(diff["view"], "merged");
+    let tree = h.ok("code.tree", json!({"taskId": a})).await;
+    assert_eq!(tree["root"]["taskId"], a.as_str());
+    assert!(
+        tree["files"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("one.txt"))
+    );
+    let read = h
+        .ok("code.read", json!({"taskId": a, "path": "one.txt"}))
+        .await;
+    assert_eq!(read["content"], "find me\n");
+    let found = h
+        .ok("code.search", json!({"taskId": a, "query": "find me"}))
+        .await;
+    assert_eq!(found["items"][0]["path"], "one.txt");
+}
+
 #[tokio::test]
 async fn a_filter_driver_never_runs_while_reading_a_worktree() {
     let h = Harness::new(true).await;

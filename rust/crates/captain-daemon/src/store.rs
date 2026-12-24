@@ -67,7 +67,7 @@ impl Store {
         &self,
         f: impl FnOnce(&Core) -> Result<R, CaptainError>,
     ) -> Result<R, CaptainError> {
-        f(self.lock().as_ref().ok_or_else(stopping)?)
+        f(self.lock().as_ref().ok_or_else(stopping)?).inspect_err(|e| self.rt.disk.note_error(e))
     }
 
     /// A command on behalf of a caller: its actor, the request's dry run and idempotency key.

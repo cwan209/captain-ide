@@ -83,7 +83,7 @@ fn a_new_dependency_says_wait_only_when_it_does() {
 }
 
 #[test]
-fn moving_open_work_under_a_finished_task_says_that_it_opens_again() {
+fn moving_open_work_under_an_ended_or_paused_task_says_what_follows() {
     let mut d = tree();
     let at = |d: &Data, id: &str| d.nodes.iter().position(|n| n.id == id).unwrap();
     let (n, to) = (at(&d, "t_3"), at(&d, "t_2"));
@@ -92,6 +92,12 @@ fn moving_open_work_under_a_finished_task_says_that_it_opens_again() {
     d.nodes[to].intent = "done".into();
     let said = |d: &Data| chosen(d, &d.nodes[n], Pick::Move, &d.nodes[to]).ok;
     assert!(said(&d).contains("重新打开"));
+    d.nodes[to].intent = "cancelled".into();
+    assert!(said(&d).contains("后才会接着做"));
+    d.nodes[to].intent = "blocked".into();
+    assert!(said(&d).contains("继续后才会接着做"));
     d.nodes[n].intent = "done".into();
+    assert!(!said(&d).contains("接着做"));
+    d.nodes[to].intent = "done".into();
     assert!(!said(&d).contains("重新打开"));
 }
