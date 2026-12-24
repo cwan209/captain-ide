@@ -247,14 +247,14 @@ async fn delete_refuses_dirty_worktrees_and_cleans_up() {
         .unwrap();
     assert_eq!(
         dry["unmergedBranches"],
-        json!([format!("captain/root-{}", &id[30..])])
+        json!([format!("capi/root-{}", &id[30..])])
     );
     let d = h
         .ok("task.delete", json!({"id": id, "deleteBranches": true}))
         .await;
     assert_eq!(d["tasks"], 1);
     assert!(h.store.query(|c| c.task_get(&id)).is_err());
-    let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
+    let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "cap*/*"]);
     assert!(branches.is_empty(), "{branches}");
 }
 
@@ -300,7 +300,7 @@ async fn delete_takes_its_trials_worktrees_and_branches() {
     for v in &variants {
         assert!(!Path::new(&v.worktree_path).exists(), "{}", v.worktree_path);
     }
-    let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "captain/*"]);
+    let branches = crate::testkit::sh_git(&h.ws, &["branch", "--list", "cap*/*"]);
     assert!(branches.is_empty(), "{branches}");
     let stats = h.ok("trial.stats", json!({"since": "30d"})).await;
     assert_eq!(stats, json!({"groups": []}));

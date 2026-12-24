@@ -126,12 +126,12 @@ pub struct PurgeResult {
     pub error: Option<String>,
 }
 
-/// A trial variant's branch (§21.2): `captain/<task>-try-<k>`, beside the task's own branch rather
-/// than under it, since git cannot hold `captain/<task>` and `captain/<task>/try-1` at once.
+/// A trial variant's branch (§21.2): `capi/<task>-try-<k>`, beside the task's own branch rather
+/// than under it, since git cannot hold `capi/<task>` and `capi/<task>/try-1` at once.
 #[must_use]
 pub fn is_trial_branch(name: &str) -> bool {
     let name = name.strip_prefix("refs/heads/").unwrap_or(name);
-    name.strip_prefix("captain/")
+    naming::after_prefix(name)
         .and_then(|rest| rest.rsplit_once("-try-"))
         .is_some_and(|(task, k)| {
             !task.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())
@@ -658,7 +658,7 @@ mod naming;
 mod own_work;
 pub(super) use aside::untracked_added;
 pub use merge::CatchUp;
-pub use naming::is_task_branch;
+pub use naming::{HEADS, after_prefix, is_task_branch};
 pub use own_work::OwnWork;
 mod pin;
 mod pr_units;

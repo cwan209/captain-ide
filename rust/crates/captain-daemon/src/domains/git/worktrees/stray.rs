@@ -9,7 +9,7 @@ use captain_core::domains::tasks::LogParams;
 use captain_protocol::CaptainError;
 
 use super::made_here::Whose;
-use super::{SubtreeWorktrees, Worktrees, internal, lock_for};
+use super::{HEADS, SubtreeWorktrees, Worktrees, internal, lock_for};
 
 /// Where a worktree's commits are, seen from the branch they belong on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl Worktrees {
         let busy = self.unfinished_operation(dir).await?;
         let others = at
             .as_deref()
-            .is_some_and(|r| r.starts_with("refs/heads/captain/"));
+            .is_some_and(|r| HEADS.iter().any(|ours| r.starts_with(ours)));
         let elsewhere = self
             .g(repo, &["for-each-ref", "--format=%(worktreepath)", &own])
             .await?;

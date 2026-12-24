@@ -16,7 +16,7 @@ use super::closed::check_open;
 const REFUSED: &str = "git refuses the repository";
 use super::pin::{check_registered, pin_repo};
 use super::scan::Scan;
-use super::{Repos, Worktrees, exists, same_path, validation};
+use super::{Repos, Worktrees, after_prefix, exists, same_path, validation};
 use crate::domains::proc;
 
 /// `git` runs at once while listing: a workspace can hold hundreds of repositories.
@@ -409,7 +409,7 @@ impl Worktrees {
                 l.strip_prefix("refs/heads/")
                     .or_else(|| l.strip_prefix(theirs.as_str()))
             })
-            .filter(|n| !n.starts_with("captain/") && *n != "HEAD")
+            .filter(|n| after_prefix(n).is_none() && *n != "HEAD")
             .collect();
         names.sort_unstable();
         names.dedup();

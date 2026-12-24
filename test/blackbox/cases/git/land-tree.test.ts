@@ -34,7 +34,7 @@ async function begin(w: World, title: string): Promise<Task> {
 }
 
 const landings = async (w: World, id: string) =>
-  (await notes(w, id)).filter((t) => t.includes('merged captain/'));
+  (await notes(w, id)).filter((t) => t.includes('merged capi/'));
 
 async function finish(w: World, title: string): Promise<Task> {
   const task = await begin(w, title);
@@ -58,7 +58,7 @@ describe.skipIf(!realDaemonAvailable())(
       const before = sha(w.repo, 'main');
       const first = await finish(w, 'First');
       await until('the landing note', async () =>
-        (await notes(w, first.id)).some((t) => t.includes('merged captain/')),
+        (await notes(w, first.id)).some((t) => t.includes('merged capi/')),
       );
       expect(sha(w.repo, 'main')).toBe(sha(w.repo, branchOf(first)));
       expect(sha(w.remote, 'main')).toBe(sha(w.repo, 'main'));
@@ -109,7 +109,7 @@ describe.skipIf(!realDaemonAvailable())(
       });
       const first = await finish(w, 'First');
       const landed = async (t: Task, n: number) =>
-        (await notes(w, t.id)).filter((x) => x.includes('merged captain/')).length === n;
+        (await notes(w, t.id)).filter((x) => x.includes('merged capi/')).length === n;
       await until('the first landing', () => landed(first, 1));
       const second = await finish(w, 'Second');
       await until('the second landing', () => landed(second, 1));

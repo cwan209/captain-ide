@@ -62,23 +62,20 @@ fn a_ticket_is_told_from_what_only_looks_like_one() {
 async fn a_branch_says_ticket_and_title_and_keeps_its_name() {
     let f = fx();
     let (t, branch) = made(&f, json!({"title": "ABC-123: Latency report"})).await;
-    assert_eq!(
-        branch,
-        format!("captain/ABC-123-latency-report-{}", end(&t))
-    );
+    assert_eq!(branch, format!("capi/ABC-123-latency-report-{}", end(&t)));
     let sub = json!({"title": "Add p99", "brief": "Like XY-7, for ABC-123.", "parentId": t.id});
     let (part, sub) = made(&f, sub).await;
-    assert_eq!(sub, format!("captain/ABC-123-add-p99-{}", end(&part)));
+    assert_eq!(sub, format!("capi/ABC-123-add-p99-{}", end(&part)));
     let (tidy, briefed) = made(
         &f,
         json!({"title": "Tidy up", "brief": "Do XY-7, only XY-7"}),
     )
     .await;
-    assert_eq!(briefed, format!("captain/XY-7-tidy-up-{}", end(&tidy)));
+    assert_eq!(briefed, format!("capi/XY-7-tidy-up-{}", end(&tidy)));
     let (rocket, bare) = made(&f, json!({"title": "🚀"})).await;
     assert_eq!(
         bare,
-        format!("captain/task-{}", &rocket.id[rocket.id.len() - 8..])
+        format!("capi/task-{}", &rocket.id[rocket.id.len() - 8..])
     );
 
     for name in [&branch, &sub, &briefed, &bare] {
@@ -105,12 +102,12 @@ async fn chinese_stays_where_the_repository_does_not_speak_against_it() {
     let f = fx();
     let title = "修复 login 超时";
     let (t, branch) = made(&f, json!({"title": title})).await;
-    assert_eq!(branch, format!("captain/修复-login-超时-{}", end(&t)));
+    assert_eq!(branch, format!("capi/修复-login-超时-{}", end(&t)));
     for n in 0..5 {
         commit_file(f.wt.workspace(), &format!("{n}.txt"), "x\n");
     }
     let (t, branch) = made(&f, json!({"title": title})).await;
-    assert_eq!(branch, format!("captain/login-{}", end(&t)));
+    assert_eq!(branch, format!("capi/login-{}", end(&t)));
 }
 
 /// Made before names were readable, with and without a record of it.
@@ -145,7 +142,7 @@ async fn a_name_another_task_has_gets_more_digits() {
         .unwrap();
     let second = f.wt.branch_for(&b.id, f.wt.workspace()).await.unwrap();
     assert_ne!(first, second);
-    assert_eq!(second, format!("captain/same-{}", &b.id[b.id.len() - 8..]));
+    assert_eq!(second, format!("capi/same-{}", &b.id[b.id.len() - 8..]));
 }
 
 /// The checked commit's ref goes with the branch of a deleted task, and only then.

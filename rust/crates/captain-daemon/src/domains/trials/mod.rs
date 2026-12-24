@@ -39,11 +39,11 @@ use crate::run_control::{AgentEventMsg, RunChanged};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-/// The branch of variant `k` (1-based) of a trial on `task_id`. Not `captain/<task>/try-<k>`
-/// (§21.2): git can't hold that next to the task's own `captain/<task>` branch.
+/// The branch of variant `k` (1-based) of a trial on `task_id`. Not `capi/<task>/try-<k>`
+/// (§21.2): git can't hold that next to the task's own `capi/<task>` branch.
 #[must_use]
 pub fn variant_branch(task_id: &str, k: i64) -> String {
-    format!("captain/{task_id}-try-{k}")
+    format!("capi/{task_id}-try-{k}")
 }
 
 /// The highest `k` among these variant branches; 0 when there are none.

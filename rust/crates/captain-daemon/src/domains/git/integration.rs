@@ -472,7 +472,7 @@ mod tests {
                 assert_eq!(t.intent, TaskIntent::Todo, "round {round}");
                 assert_eq!(starts.len(), round);
                 let last = starts.last().unwrap();
-                assert!(last.brief.contains("git merge captain/"), "{}", last.brief);
+                assert!(last.brief.contains("git merge capi/"), "{}", last.brief);
                 if round == 1 {
                     assert_eq!(
                         last.resume.as_ref().unwrap().from,

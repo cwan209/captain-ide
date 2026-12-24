@@ -1,9 +1,9 @@
-//! What a task's branch is called: `captain/ABC-123-latency-report-7f3a`, from its ticket and its
+//! What a task's branch is called: `capi/ABC-123-latency-report-7f3a`, from its ticket and its
 //! title, so that a branch list or a pull request page says what the work is. It was the task's
 //! whole id before, which told nobody anything, colleagues least of all (Luke, 12/24).
 //!
 //! The name is made once, with the branch, and the worktree record keeps it: a title that changes
-//! later renames nothing, and branches from before keep the name they have.
+//! later renames nothing, and branches from before keep the name they have, `captain/…` ones too.
 //!
 //! The last four digits of the task's id are always there. A name without them could not be
 //! checked: another Captain, a deleted task or a PR closed long ago may have used it, and GitHub
@@ -18,7 +18,11 @@ use regex::Regex;
 
 use super::{RepoWrites, Worktrees, has_han};
 
-const PREFIX: &str = "captain/";
+const PREFIX: &str = "capi/";
+/// What it was before the product was renamed (Luke, 12/24). Those branches are still ours.
+const OLD_PREFIX: &str = "captain/";
+/// Where to look for branches of ours.
+pub const HEADS: [&str; 2] = ["refs/heads/capi/", "refs/heads/captain/"];
 /// Of the words from the title. Enough for the four words Captain gives a title.
 const MAX_WORDS: usize = 40;
 
@@ -35,13 +39,20 @@ const NOT_TICKETS: &[&str] = &[
 /// What branches were called before they had readable names, and what a task without a branch
 /// answers to: no such branch exists then.
 fn by_id(task_id: &str) -> String {
-    format!("{PREFIX}{task_id}")
+    format!("{OLD_PREFIX}{task_id}")
+}
+
+/// What follows the prefix in the name of a branch some Captain made, for whatever it was.
+#[must_use]
+pub fn after_prefix(name: &str) -> Option<&str> {
+    name.strip_prefix(PREFIX)
+        .or_else(|| name.strip_prefix(OLD_PREFIX))
 }
 
 /// A branch some Captain made for a task, also one of another home or of a deleted task.
 #[must_use]
 pub fn is_task_branch(name: &str) -> bool {
-    name.strip_prefix(PREFIX).is_some_and(|n| !n.is_empty()) && !super::is_trial_branch(name)
+    after_prefix(name).is_some_and(|n| !n.is_empty()) && !super::is_trial_branch(name)
 }
 
 fn tickets_in(text: &str) -> Vec<&str> {
@@ -141,7 +152,7 @@ fn name(tasks: &[Task], chinese: bool, digits: usize) -> Option<String> {
 
 /// Whether the branch `name` could be that of the task `id`: it ends like its id.
 pub(super) fn may_be_of(name: &str, id: &str) -> bool {
-    name.strip_prefix(PREFIX)
+    after_prefix(name)
         .and_then(|n| n.rsplit('-').next())
         .is_some_and(|end| end.len() >= 4 && id.ends_with(end))
 }
@@ -188,7 +199,7 @@ impl Worktrees {
                 return Ok(name);
             }
         }
-        Ok(old)
+        Ok(format!("{PREFIX}{task_id}"))
     }
 }
 

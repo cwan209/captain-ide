@@ -1,5 +1,5 @@
 // M5 #41 line D2: picking a trial variant makes its work the task's own (§21.3, §21.6). The picked
-// branch becomes captain/<task> in the task's own worktree, the others' worktrees go at once and
+// branch becomes capi/<task> in the task's own worktree, the others' worktrees go at once and
 // their branches 7 days later, a pick can be changed, and deleting the task takes every variant.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import { doneTrial, git } from './done-trial.ts';
 afterEach(closeAllWorlds);
 
 const branches = (w: World): string[] =>
-  git(w.repo, 'branch', '--list', 'captain/*', '--format=%(refname:short)')
+  git(w.repo, 'branch', '--list', 'capi/*', '--format=%(refname:short)')
     .split('\n')
     .filter(Boolean)
     .sort();
@@ -63,7 +63,7 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     expect(existsSync(v2)).toBe(false);
     expect(readFileSync(join(own, 'work.txt'), 'utf8')).toContain(task.id);
     expect(git(own, 'branch', '--show-current')).toBe(branchOf(task));
-    expect(branches(w)).toEqual([branchOf(task), `captain/${task.id}-try-1`]);
+    expect(branches(w)).toEqual([branchOf(task), `capi/${task.id}-try-1`]);
     // The reason is in the task's log.
     const log = await w.capJson<{ items: { text?: string }[] }>`task history ${task.id}`;
     expect(JSON.stringify(log)).toContain('cheapest that passed');
@@ -92,15 +92,15 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     expect(now.items.length).toBeGreaterThan(0);
     expect(now.items.every((c) => c.runId === again.pickedRunId)).toBe(true);
     expect(now.items.map((c) => c.sha)).toContain(git(own, 'rev-parse', 'HEAD'));
-    expect(branches(w)).toEqual([branchOf(task), `captain/${task.id}-try-2`]);
+    expect(branches(w)).toEqual([branchOf(task), `capi/${task.id}-try-2`]);
     expect(git(own, 'log', '-1', '--format=%s')).toContain('trial work');
 
     // Unpicked branches live 7 days.
     await w.clock.advance('167h');
-    expect(branches(w)).toContain(`captain/${task.id}-try-2`);
+    expect(branches(w)).toContain(`capi/${task.id}-try-2`);
     await w.clock.advance('2h');
     const end = Date.now() + 20_000;
-    while (branches(w).includes(`captain/${task.id}-try-2`) && Date.now() < end) {
+    while (branches(w).includes(`capi/${task.id}-try-2`) && Date.now() < end) {
       await new Promise((r) => setTimeout(r, 250));
     }
     expect(branches(w)).toEqual([branchOf(task)]);

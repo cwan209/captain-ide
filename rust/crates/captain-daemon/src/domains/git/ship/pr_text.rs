@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::units::Base;
 use crate::domains::git::cmd::git;
-use crate::domains::git::worktrees::has_han;
+use crate::domains::git::worktrees::{HEADS, has_han};
 use crate::domains::plans::top_of;
 use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::run_control::short_id;
@@ -179,7 +179,8 @@ impl ShipTrees {
             "--format=%(refname)",
             "--no-merged",
             &default,
-            "refs/heads/captain/",
+            HEADS[0],
+            HEADS[1],
         ];
         let open = Box::pin(git(repo_p, &args, &opts)).await;
         if open.code != 0 {

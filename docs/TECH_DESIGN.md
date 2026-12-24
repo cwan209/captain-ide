@@ -2753,8 +2753,8 @@ main ──●──────────────────────
               captain/t_c ──────────────────┘
 ```
 
-- 本文里的 `captain/<task>` 指任务自己的分支。12/24 起新分支叫 `captain/<单号>-<标题>-<id 末 4 位>`（如
-  `captain/ABC-123-latency-report-7f3a`），规则见 `git/worktrees/naming.rs`；名字建好就不变，以 worktree 记录为准，旧分支保留旧名。
+- 本文里的 `captain/<task>` 指任务自己的分支。12/24 起新分支叫 `capi/<单号>-<标题>-<id 末 4 位>`（如
+  `capi/ABC-123-latency-report-7f3a`），规则见 `git/worktrees/naming.rs`；名字建好就不变，以 worktree 记录为准，旧分支保留旧名，`captain/` 开头的照样认得。
 - 顶层任务批准时，从 `main` 建集成分支 `captain/<task>`，记下 `base_sha`。
 - 每个子任务从父分支切出自己的分支 `captain/<task>`，在自己的 git worktree 里跑（worker 的 `cwd` 就是它）。
   子任务的 PR 指向**父分支**，合并方式用 merge commit（或 squash，但每个子任务在父分支上留下恰好一个提交）。

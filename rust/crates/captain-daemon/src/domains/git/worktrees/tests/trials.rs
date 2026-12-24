@@ -11,7 +11,7 @@ fn trial(f: &Fx, task: &str, base: &str, n: i64) -> (String, Vec<(String, String
     let mut out = Vec::new();
     for k in 1..=n {
         let path = format!("{}-try-{k}", f.wt.path_for(task));
-        let branch = format!("captain/{task}-try-{k}");
+        let branch = format!("capi/{task}-try-{k}");
         sh_git(
             f.wt.workspace(),
             &["worktree", "add", "-q", "-b", &branch, &path, base],
@@ -96,7 +96,7 @@ async fn picked_variant_becomes_the_tasks_worktree_and_a_repick_gives_it_back() 
             .unwrap();
     picked(&f, &id, 1);
     assert_eq!(w.path, f.wt.path_for(&t.id));
-    assert_eq!(w.branch, format!("captain/t-{}", &t.id[30..]));
+    assert_eq!(w.branch, format!("capi/t-{}", &t.id[30..]));
     let here = Path::new(&w.path);
     assert!(here.join("one.txt").exists());
     assert!(
@@ -173,6 +173,7 @@ async fn pick_never_replaces_the_tasks_own_work() {
 #[test]
 fn trial_branches() {
     assert!(is_trial_branch("captain/t_01abc-try-1"));
+    assert!(is_trial_branch("capi/t_01abc-try-1"));
     assert!(is_trial_branch("refs/heads/captain/t_01abc-try-12"));
     assert!(!is_trial_branch("captain/t_01abc"));
     assert!(!is_trial_branch("captain/t_01abc-try-"));

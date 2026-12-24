@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::service::Observed;
 use crate::domain::BoxFuture;
+use crate::domains::git::worktrees::after_prefix;
 use crate::run_control::short_id;
 use crate::store::Store;
 
@@ -89,7 +90,7 @@ pub fn task_of_branch(core: &Core, head: &str) -> Result<Option<String>, Captain
 
 /// `captain/t_<32 hex>`, what branches were called before they had readable names → the task id.
 fn id_in_branch(head: &str) -> Option<&str> {
-    let id = head.strip_prefix("captain/")?;
+    let id = after_prefix(head)?;
     let hex = id.strip_prefix("t_")?;
     (hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
 }
@@ -379,6 +380,7 @@ mod tests {
     fn task_branches() {
         let id = format!("t_{}", "a".repeat(32));
         assert_eq!(id_in_branch(&format!("captain/{id}")), Some(id.as_str()));
+        assert_eq!(id_in_branch(&format!("capi/{id}")), Some(id.as_str()));
         assert_eq!(id_in_branch("captain/t_123"), None);
         assert_eq!(id_in_branch("feature/x"), None);
     }

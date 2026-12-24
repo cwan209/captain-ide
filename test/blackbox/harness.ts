@@ -316,12 +316,12 @@ export async function closeAllWorlds(): Promise<void> {
 /** The branch Captain makes for a task whose title is plain English and names no ticket. */
 export function branchOf(task: { id: string; title: string }): string {
   const words = task.title.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  return ['captain/', words.filter((w) => w !== 'try').join('-'), '-', task.id.slice(-4)].join('');
+  return ['capi/', words.filter((w) => w !== 'try').join('-'), '-', task.id.slice(-4)].join('');
 }
 
 /** The branch `repo` has for the task `id`; empty when it has none. */
 export function branchIn(repo: string, id: string): string {
-  const all = `refs/heads/captain/*-${id.slice(-4)}`;
+  const all = `refs/heads/capi/*-${id.slice(-4)}`;
   const args = ['for-each-ref', '--format=%(refname:short)', all];
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
 }

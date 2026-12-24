@@ -61,7 +61,7 @@ flowchart LR
 | `captain.db` | SQLite，唯一的真相源。迁移前自动备份到 `backups/`，每天也备份一次 |
 | `config.json` | 人写的配置。每次用时现读，某一节写错只丢那一节 |
 | `runs/<run>/` | 每次运行的设置文件、终端原始输出、关键帧 |
-| `worktrees/<task>` | 每个任务一个 git worktree，分支 `captain/<单号>-<标题>-<id 末 4 位>`（`git/worktrees/naming.rs`；名字以 worktree 记录为准） |
+| `worktrees/<task>` | 每个任务一个 git worktree，分支 `capi/<单号>-<标题>-<id 末 4 位>`（`git/worktrees/naming.rs`；名字以 worktree 记录为准） |
 | `spool/` | daemon 连不上时 hook 先写在这里，启动时补收 |
 | `captaind.sock`、`captaind.pid`、`captaind.start-error` | socket、进程号、上次为什么没起来 |
 
