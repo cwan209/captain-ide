@@ -210,7 +210,7 @@ impl Runs {
     /// `words`: a message its first prompt carries, whose it is; kept until the agent has it.
     pub(super) async fn start_run_as(
         &self,
-        req: StartRunRequest,
+        mut req: StartRunRequest,
         actor: &str,
         restart: Option<Restart>,
         words: Option<(&str, Origin)>,
@@ -218,6 +218,12 @@ impl Runs {
         if req.role != RunRole::Captain {
             lock(&self.start_again).started(std::time::Instant::now());
         }
+        // `words` and a restart have the held messages in them already.
+        let left = if words.is_none() && restart.is_none() {
+            self.add_held(&mut req)
+        } else {
+            Vec::new()
+        };
         // Captain itself is started for a message the person just wrote.
         let patient = actor == "system" && req.role != RunRole::Captain;
         let p = {
@@ -236,6 +242,10 @@ impl Runs {
         let launched = self.launch(p, patient).await;
         if launched.is_err() {
             self.hand_back_unstarted(&id);
+        } else {
+            for run in &left {
+                self.held_passed_on(run);
+            }
         }
         launched
     }

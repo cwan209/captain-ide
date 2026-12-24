@@ -69,6 +69,20 @@ describe.skipIf(!realDaemonAvailable())(
       expect(now.find((r) => r.id !== run.id)?.resumedFrom).toBe(run.id);
     });
 
+    test('leaves what it had not read to the leader started in its place', async () => {
+      const { w, task, run } = await busyLeader('0');
+      await w.capJson`run send ${run.id} --text ${'use ZEBRA'}`;
+      await w.capJson`run stop ${run.id} --yes --force`;
+
+      const before = inputs(w).length;
+      const next = await w.capJson<{ run: Run }>`run start ${task.id} --role leader`;
+      expect(next.run.resumedFrom ?? null).toBeNull();
+      const told = () => inputs(w).slice(before).join('\n');
+      await expect.poll(told, { timeout: 30_000 }).toContain('use ZEBRA');
+      expect(told().split('use ZEBRA')).toHaveLength(2);
+      expect((await history(w)).filter((b) => b.includes('ZEBRA'))).toEqual([]);
+    });
+
     test('one that crashed still leaves its unread comment to Quoll', async () => {
       const { w, task, run } = await busyLeader('0');
       await w.capJson`comment add ${task.id} --field node --body ${'use ZEBRA'}`;
