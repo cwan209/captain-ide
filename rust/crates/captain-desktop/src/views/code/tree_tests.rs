@@ -111,3 +111,26 @@ fn browser_shows_folders_first_and_only_open_children() {
     );
     assert_eq!(t.rows(&open)[2].path, "src/a/x.rs");
 }
+
+#[test]
+fn folders_with_nothing_but_a_folder_share_a_row() {
+    let t = FileTree::from_paths(&["app/src/main/A.java", "app/src/main/x/B.java", "web/a/b.ts"]);
+    let open: HashSet<String> = FileTree::parents("app/src/main/A.java")
+        .into_iter()
+        .collect();
+    let rows: Vec<(String, String)> = t
+        .rows(&open)
+        .into_iter()
+        .map(|r| (r.name, r.path))
+        .collect();
+    let row = |name: &str, path: &str| (name.to_owned(), path.to_owned());
+    assert_eq!(
+        rows,
+        [
+            row("app/src/main", "app/src/main"),
+            row("x", "app/src/main/x"),
+            row("A.java", "app/src/main/A.java"),
+            row("web/a", "web/a"),
+        ]
+    );
+}

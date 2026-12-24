@@ -31,11 +31,19 @@ impl RepoView {
             None if holds => "•".into(),
             None => "".into(),
         };
+        // A found file: its name first, since the folders alone can fill the row.
+        let (name, dir) = match r.path.rsplit_once('/') {
+            Some((dir, file)) if !is_dir && r.name == r.path => (
+                file.to_owned().into(),
+                Some(SharedString::from(dir.to_owned())),
+            ),
+            _ => (name, None),
+        };
         let depth = u8::try_from(r.depth).unwrap_or(u8::MAX);
         h_flex()
             .id(("repo-row", i))
             .test_support()
-            .aria_label(name.clone())
+            .aria_label(r.name.clone())
             .aria_selected(selected)
             .w_full()
             .h(px(24.))
@@ -54,9 +62,13 @@ impl RepoView {
             )
             .child(
                 div()
-                    .flex_1()
+                    .id(("repo-row-name", i))
+                    .test_support()
+                    .aria_label(name.clone())
                     .min_w_0()
                     .truncate()
+                    .when(dir.is_none(), Styled::flex_1)
+                    .when(is_dir, |d| d.text_ellipsis_start())
                     .font_family(crate::ui::mono(cx))
                     .text_color(Tone::Text.hsla(cx))
                     .when(status.is_some() || holds, |d| {
@@ -64,6 +76,16 @@ impl RepoView {
                     })
                     .child(name),
             )
+            .children(dir.map(|dir| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_ellipsis_start()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(dir)
+            }))
             .child(
                 div()
                     .flex_none()
@@ -141,7 +163,7 @@ impl RepoView {
     }
 
     /// Over a file with changes: to the next one and back, and what could not be marked.
-    fn header(f: &File, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn header(&self, f: &File, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let step = |id, label, next: bool| {
             let state = f.state.clone();
             parts::secondary(id, label, cx)
@@ -156,7 +178,21 @@ impl RepoView {
                     });
                 })
         };
-        (f.first_change.is_some() || f.note.is_some()).then(|| {
+        let gone = self.gone.then(|| {
+            SharedString::from(t!(
+                "这个文件已经不在了，下面是它之前的内容",
+                "This file is gone: below is what it said before"
+            ))
+        });
+        let note = gone.or_else(|| f.note.clone());
+        (f.first_change.is_some() || note.is_some()).then(|| {
+            let note = note.unwrap_or_else(|| {
+                let colours = t!(
+                    "绿色和红色是这个任务改的行",
+                    "Green and red are this task's changes"
+                );
+                colours.into()
+            });
             h_flex()
                 .flex_none()
                 .p_1()
@@ -166,17 +202,12 @@ impl RepoView {
                     div()
                         .id("repo-file-note")
                         .test_support()
+                        .aria_label(note.clone())
                         .flex_1()
                         .min_w_0()
                         .text_xs()
                         .text_color(Tone::Muted.hsla(cx))
-                        .child(f.note.clone().unwrap_or_else(|| {
-                            t!(
-                                "绿色和红色是这个任务改的行",
-                                "Green and red are this task's changes"
-                            )
-                            .into()
-                        })),
+                        .child(note),
                 )
                 .when(f.first_change.is_some(), |d| {
                     d.child(step(
@@ -222,7 +253,7 @@ impl RepoView {
                 .into_any_element(),
         };
         let header = match &self.shown {
-            Shown::File(f) => Self::header(f, cx),
+            Shown::File(f) => self.header(f, cx),
             _ => None,
         };
         v_flex()

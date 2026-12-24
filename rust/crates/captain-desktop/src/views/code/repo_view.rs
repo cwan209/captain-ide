@@ -74,6 +74,8 @@ pub struct RepoView {
     filter: Option<(Entity<InputState>, Subscription)>,
     typed: String,
     selected: Option<String>,
+    /// The open file is no longer among the listed ones.
+    gone: bool,
     shown: Shown,
     scroll: UniformListScrollHandle,
 }
@@ -101,6 +103,7 @@ impl RepoView {
             filter: None,
             typed: String::new(),
             selected: None,
+            gone: false,
             shown: Shown::Nothing,
             scroll: UniformListScrollHandle::new(),
         };
@@ -163,6 +166,8 @@ impl RepoView {
                         this.files = t.files;
                         this.lay_out();
                     }
+                    let there = |path: &String| this.files.contains(path);
+                    this.gone = !this.cut && !this.selected.as_ref().is_none_or(there);
                     if !std::mem::replace(&mut this.listed, true) {
                         this.find_row();
                     }
@@ -217,6 +222,7 @@ impl RepoView {
     fn pick(&mut self, path: String, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&path) {
             self.selected = Some(path.clone());
+            self.gone = false;
             self.shown = Shown::Loading;
         }
         self.read(path, cx);
@@ -269,6 +275,10 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) {
         let cut = diff.as_ref().is_some_and(|p| p.cut);
+        // A new name or other rights, and an empty file: there is no line to mark.
+        let no_lines = diff
+            .as_ref()
+            .is_some_and(|p| !p.cut && !p.text.lines().any(|l| l.starts_with("@@ ")));
         let marked = diff.and_then(|p| whole(text, &p.text)).and_then(|hunk| {
             let files = DiffFile::parse(&hunk).ok()?;
             Some((hunk, files))
@@ -277,6 +287,11 @@ impl RepoView {
             Some(_) if cut => Some(t!(
                 "这个文件的改动太长，只标出了前面一部分",
                 "This file's changes are too long: only the first part is marked"
+            )),
+            None if no_lines && text.is_empty() => Some(t!("这个文件是空的", "This file is empty")),
+            None if no_lines => Some(t!(
+                "这个任务只改了文件的名字或权限，内容没变",
+                "This task changed only the file's name or its permissions, not its text"
             )),
             None if changed => Some(t!(
                 "这个任务改过这个文件，但这里标不出改了哪些行，请在“改动”里看",
@@ -387,6 +402,8 @@ impl RepoView {
     fn click(&mut self, path: String, is_dir: bool, cx: &mut Context<Self>) {
         if is_dir {
             if !self.open.remove(&path) {
+                // Those above too: a file that comes into one of them gives it a row of its own.
+                self.open.extend(FileTree::parents(&path));
                 self.open.insert(path);
             }
             self.lay_out();
