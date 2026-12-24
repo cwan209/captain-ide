@@ -1,0 +1,83 @@
+//! How a task stands, in a few words that say what goes on and what it waits for: the line under
+//! its title in the sidebar and in its details. The marks alone said nothing to the person (Luke
+//! 12/23), so every state but done is told in words.
+
+use super::asks::card::Kind;
+use super::status::Status;
+use super::task::rows::still_waits;
+use crate::store::model::{Data, Node};
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// `等你处理 · 看计划`, `进行中 · 2/5`, `等「搬数据」`; None once it is done, which the tick says.
+/// `status` is the one its mark shows; `count`, how many of its subtasks are done of how many, is
+/// left out where that stands beside it anyway.
+#[must_use]
+pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -> Option<String> {
+    let label = status.label();
+    let counted = || match count {
+        Some((done, of)) => format!("{label} · {done}/{of}"),
+        None => label.to_owned(),
+    };
+    Some(match status {
+        Status::Done => return None,
+        Status::NeedsYou => match asked(d, n) {
+            Some(what) => format!("{label} · {what}"),
+            None => counted(),
+        },
+        Status::Idle => match count {
+            Some((done, of)) if done < of => {
+                tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
+            }
+            _ => label.to_owned(),
+        },
+        Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
+        Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
+        Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
+        Status::Running | Status::Paused | Status::Failed => counted(),
+        _ => label.to_owned(),
+    })
+}
+
+/// The colour of a state's words. Those of a task that does not move are as quiet as its mark.
+#[must_use]
+pub fn tone(status: Status) -> Tone {
+    match status.tone() {
+        Tone::Text => Tone::Muted,
+        tone => tone,
+    }
+}
+
+/// What the task itself asks of the person; None when something below it does the asking.
+fn asked(d: &Data, n: &Node) -> Option<&'static str> {
+    let ask = d
+        .asks()
+        .find(|a| a.task_id.as_deref() == Some(n.id.as_str()))?;
+    Some(match Kind::of(d, ask) {
+        Kind::Permission | Kind::TerminalPermission => t!("要你批准", "permission"),
+        Kind::PlanReview => t!("看计划", "review plan"),
+        Kind::PickVersion => t!("选版本", "pick a version"),
+        Kind::Question | Kind::TerminalQuestion => t!("回答问题", "question"),
+        Kind::VerifyFail | Kind::Void => t!("验收没过", "check failed"),
+        Kind::Blocked => t!("没做完", "not finished"),
+        Kind::Handover | Kind::Interrupted | Kind::Note => t!("停下来了", "stopped"),
+    })
+}
+
+fn waits_for(d: &Data, n: &Node) -> Option<String> {
+    let mut on = (d.deps.iter())
+        .filter(|x| x.blocked_id == n.id && still_waits(d, x))
+        .filter_map(|x| d.node(&x.blocker_id));
+    let first = &on.next()?.title;
+    Some(match on.count() {
+        0 => tf!("等「{first}」", "Waits for “{first}”"),
+        more => tf!(
+            "等「{first}」和另外 {more} 个",
+            "Waits for “{first}” and {more} more"
+        ),
+    })
+}
+
+#[cfg(test)]
+#[path = "standing_tests.rs"]
+mod tests;

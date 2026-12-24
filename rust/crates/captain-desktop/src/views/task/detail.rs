@@ -7,6 +7,7 @@ use super::rows::still_waits;
 use crate::store::model::{Ask, Data, Node, Run, usd};
 use crate::views::score;
 use crate::views::sidebar::rollup::Rollup;
+use crate::views::standing::standing;
 use crate::views::status::{Status, done_of};
 use crate::{t, tf};
 
@@ -61,6 +62,9 @@ pub struct Detail {
     pub id: String,
     pub title: String,
     pub status: Status,
+    /// `等你处理 · 看计划`, the words under its title in the sidebar, less the count, which has a
+    /// tile here; None when another line says it.
+    pub standing: Option<String>,
     /// `草稿 · sonnet · high · 大小 M · 批次 2 · 关键`: the grey line of what matters
     /// less; the verdict, progress, cost and run are the badge and tiles above it (Luke 12/21).
     pub meta: String,
@@ -252,7 +256,10 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     };
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
-        Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
+        Some((
+            Evidence::Checking,
+            t!("验收中…", "Checking the result…").to_owned(),
+        ))
     } else if checking(d, n, true) {
         Some((
             Evidence::Checking,
@@ -272,10 +279,16 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         .as_ref()
         .filter(|e| e.0 != Evidence::Checking)
         .and_then(|_| judged_by(d, n));
+    let status = Rollup::new(d).status(d, n);
+    // The line about a check says so itself, and the grey line says 草稿.
+    let said = status == Status::Draft
+        || (evidence.as_ref()).is_some_and(|e| e.0 == Evidence::Checking)
+            && status != Status::NeedsYou;
     Detail {
         id: n.id.clone(),
         title: n.title.clone(),
-        status: Rollup::new(d).status(d, n),
+        status,
+        standing: standing(d, n, status, None).filter(|_| !said),
         meta: meta(d, n),
         repo: repo_line(n),
         waits: blockers(true),

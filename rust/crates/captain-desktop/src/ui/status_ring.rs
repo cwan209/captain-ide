@@ -1,6 +1,6 @@
 //! The mark of a state: a ring that turns while something is being done, a tick when it is done,
-//! a person when it waits for the person, a red cross when it failed. Every state has its own shape, so none relies on its
-//! colour. Only the three at work move, and without redrawing the window ([`super::motion`]).
+//! a person when it waits for the person, a red cross when it failed. They are few, so that
+//! each can be told at a glance, and none relies on its colour; words beside it say the rest. Only work going on moves, and without redrawing the window ([`super::motion`]).
 
 use std::time::Duration;
 
@@ -14,31 +14,22 @@ use super::motion;
 use super::tone::Tone;
 
 const TICK: Duration = Duration::from_millis(350);
+const TURN: Duration = Duration::from_secs(1);
 /// 14 px at normal text size.
 const WIDE: f32 = 0.875;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {
-    /// Not begun: an empty ring.
+    /// Nothing goes on: not begun, waiting for something else, or left: an empty ring.
     Todo,
-    /// Not begun because something else comes first: a clock.
-    Waiting,
-    /// A plan nobody has approved yet: a dashed ring.
-    Draft,
-    /// Its agent works: an arc that turns.
+    /// Work goes on, of whatever kind: an arc that turns.
     Running,
-    /// Its work is being checked: a dotted ring that turns.
-    Verifying,
-    /// Its plan is being written: a dashed ring that turns slowly.
-    Planning,
-    /// Its agent rests: a half-filled ring.
-    Idle,
     /// Waits for the person: a disc with a person in it.
     NeedsYou,
     Done,
     Failed,
-    /// Stopped by the person: a square.
-    Stopped,
+    /// Paused by the person: two bars.
+    Paused,
     Cancelled,
     /// One of several ways to do it: a diamond.
     Option,
@@ -58,33 +49,22 @@ macro_rules! shape {
 }
 
 impl Ring {
-    // The dashes divide the ring's length, 2π × 6.5 = 40.84, so the seam doesn't show.
     fn shape(self) -> &'static [u8] {
         match self {
             Self::Todo => shape!(r#"<circle cx="8" cy="8" r="6.5"/>"#),
-            Self::Waiting => {
-                shape!(r#"<circle cx="8" cy="8" r="6.5"/><path d="M8 4.8V8l2.2 1.6"/>"#)
-            }
-            Self::Draft | Self::Planning => shape!(
-                r#"<circle cx="8" cy="8" r="6.5" stroke-linecap="butt" stroke-dasharray="3 2.105"/>"#
-            ),
             Self::Running => shape!(
                 r#"<circle cx="8" cy="8" r="6.5" stroke-opacity=".28"/><path d="M8 1.5A6.5 6.5 0 0 1 14.5 8"/>"#
-            ),
-            Self::Verifying => {
-                shape!(r#"<circle cx="8" cy="8" r="6.5" stroke-dasharray="0.01 4.074"/>"#)
-            }
-            Self::Idle => shape!(
-                r##"<circle cx="8" cy="8" r="6.5"/><path d="M8 4a4 4 0 0 1 0 8z" fill="#000" stroke="none"/>"##
             ),
             Self::NeedsYou => shape!(
                 r##"<path fill="#000" stroke="none" fill-rule="evenodd" d="M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM8 3.4a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6zM3.9 11.9h8.2c-.4-1.9-2-3-4.1-3s-3.7 1.1-4.1 3z"/>"##
             ),
             Self::Done => shape!(r#"<path d="M2.8 8.6l3.4 3.5 7-8"/>"#),
             Self::Failed => shape!(r#"<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>"#),
-            Self::Stopped => shape!(
-                r##"<rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="#000" stroke="none"/>"##
-            ),
+            Self::Paused => {
+                shape!(
+                    r##"<path fill="#000" stroke="none" d="M3.6 2.5h3v11h-3zM9.4 2.5h3v11h-3z"/>"##
+                )
+            }
             Self::Cancelled => {
                 shape!(r#"<circle cx="8" cy="8" r="6.5"/><path d="M3.6 12.4l8.8-8.8"/>"#)
             }
@@ -100,19 +80,14 @@ impl Ring {
             Self::NeedsYou => Tone::Waiting,
             Self::Done => Tone::Success,
             Self::Failed => Tone::NeedsYou,
-            Self::Running | Self::Verifying | Self::Planning => Tone::Running,
+            Self::Running => Tone::Running,
             _ => Tone::Muted,
         }
     }
 
     /// How long one turn takes; None for the states that keep still.
     fn turn(self) -> Option<Duration> {
-        Some(Duration::from_secs(match self {
-            Self::Running => 1,
-            Self::Verifying => 3,
-            Self::Planning => 5,
-            _ => return None,
-        }))
+        (self == Self::Running).then_some(TURN)
     }
 }
 
@@ -190,16 +165,11 @@ mod tests {
     fn only_work_going_on_moves_and_is_blue() {
         for r in [
             Ring::Todo,
-            Ring::Waiting,
-            Ring::Draft,
             Ring::Running,
-            Ring::Verifying,
-            Ring::Planning,
-            Ring::Idle,
             Ring::NeedsYou,
             Ring::Done,
             Ring::Failed,
-            Ring::Stopped,
+            Ring::Paused,
             Ring::Cancelled,
             Ring::Option,
             Ring::Archived,
