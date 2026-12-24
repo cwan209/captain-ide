@@ -1,5 +1,5 @@
 {
-  "protocol": "1.65.0",
+  "protocol": "1.68.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -983,6 +983,13 @@
       "summary": "Stop a trial's running variants. What already ended is kept.",
       "examples": [
         "capi trial stop tr_4a1b"
+      ],
+      "hidden": false
+    },
+    "verdict.checks": {
+      "summary": "The workspace's verify commands and what they print: the ones running for the task now, or with --run-id the ones that ran before that verifier. Empty when there are none.",
+      "examples": [
+        "capi verdict checks t_9c1d --json"
       ],
       "hidden": false
     },

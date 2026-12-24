@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 fn sent(app: &support::TestApp, cx: &mut TestAppContext) -> Vec<(String, Value)> {
     app.calls(cx)
         .into_iter()
-        // The tray beside Home reads the PRs.
-        .filter(|c| c.method != "artifact.list")
+        // The tray beside Home reads the PRs, the sidebar how many lessons wait.
+        .filter(|c| !["artifact.list", "lesson.list"].contains(&c.method.as_str()))
         .map(|c| (c.method, c.params))
         .collect()
 }

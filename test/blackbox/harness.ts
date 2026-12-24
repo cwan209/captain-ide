@@ -106,6 +106,8 @@ export interface World {
   readonly clock: { advance(duration: string): Promise<void> };
   /** Everything every fake agent in this world logged, in order. */
   agentLog(): AgentLogEntry[];
+  /** Removes what the fake agent keeps of session `ref`, as if Claude no longer had it. */
+  forgetSession(ref: string): void;
   /** Present when the world was built with `github`. */
   readonly github: FakeGitHub | null;
   close(): Promise<void>;
@@ -271,6 +273,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       },
     },
     agentLog: () => readAgentLogs(logs),
+    forgetSession: (ref) => {
+      rmSync(join(logs, 'transcripts', `${ref}.jsonl`));
+    },
     github,
     async close() {
       worlds.delete(w);
@@ -486,6 +491,7 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
   if (!existsSync(dir)) return [];
   const entries: AgentLogEntry[] = [];
   for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.jsonl')) continue; // `transcripts`
     // An agent may be appending while this reads: the text after the last newline can be half a
     // line. Complete lines only; the rest is there on the next read.
     const lines = readFileSync(join(dir, f), 'utf8').split('\n');

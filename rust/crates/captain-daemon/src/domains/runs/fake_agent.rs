@@ -98,6 +98,12 @@ impl Adapter for FakeAgent {
     fn tool_step(&self, raw: &RawSignal) -> Option<captain_adapters::ToolStep> {
         self.inner.tool_step(raw)
     }
+    fn tool_talk(&self, raw: &RawSignal) -> Vec<captain_adapters::ToolTalk> {
+        self.inner.tool_talk(raw)
+    }
+    fn check_call(&self, raw: &RawSignal) -> Option<captain_adapters::CheckCall> {
+        self.inner.check_call(raw)
+    }
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {
         self.inner.is_at_input_prompt(screen)
     }

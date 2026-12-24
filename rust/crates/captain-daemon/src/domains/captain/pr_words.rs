@@ -10,6 +10,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
+use given::is_given_to;
+
+mod given;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
@@ -59,10 +63,10 @@ static AROUND_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r#"(?i)\b(?:on|to|as|with|in|under|that|saying|a|the|add|leave|put|review)\b|一[个条句]|[在上下里加打个条说为]|["'`“”‘’「」]"#,
     )
 });
-/// An approval may hold up the merge in the same breath.
+/// An approval may hold up the merge in the same breath, of the PR it is for.
 static NO_MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:but )?(?:don['’]?t|do not) (?:merge|close)(?: it)?(?: yet)?\b|(?:但是?)?先?(?:别|不要?)(?:合并|关闭?)",
+        r"(?i)(?:\b(?:but )?(?:don['’]?t|do not) (?:merge|close)(?: it)?(?: yet)?|(?:但是?)?先?(?:别|不要?)(?:合并|关闭?))\s*(?:$|[,，.。;；!！\n])",
     )
 });
 static POLITE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\b(?:can|could) you\b"));
@@ -293,7 +297,7 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     if !is_plain(&words, action) {
         return Some("the person's words say more than a plain order to do this now".to_owned());
     }
-    which(said, action, url)
+    which(said, &words, action, url)
 }
 
 /// Why the person's `answer` to the card `question` is no order to do `action` on the PR at `url`.
@@ -313,7 +317,9 @@ pub fn card_refusal(
     }
     let number = url.rsplit('/').next().unwrap_or_default();
     let other = all(&BARE).is_none_or(|r| r.find_iter(answer).any(|m| m.as_str() != number));
-    (other || !action.asked_for(&spaced(answer)) || !is_plain(answer, action))
+    let answer = spaced(answer);
+    let plain = action.asked_for(&answer) && is_plain(&answer, action);
+    (other || !plain || !is_given_to(&answer, action, url))
         .then(|| "their answer to the card does not plainly say so".to_owned())
 }
 
@@ -345,34 +351,28 @@ fn numbers(own: &str, in_chat: &BTreeSet<String>) -> Vec<(Option<String>, String
     found.into_iter().map(|n| (None, n)).collect()
 }
 
-/// Whether the PR `number` stands in the list right after the verb ("approve 41 and 42").
-fn listed_after_verb(own: &str, action: Action, number: &str) -> bool {
-    let Some(verb) = action.verb().as_ref().and_then(|r| r.find_iter(own).last()) else {
-        return false;
-    };
-    let between = r"(?i)^(?:https://\S+/pull/\d+|[\w.-]+/[\w.-]+#\d+|\d+|[\s#&,、，和]|and|both|prs?|pull requests?)*";
-    let list = regex(between).and_then(|r| r.find(own.get(verb.end()..)?).map(|m| m.as_str()));
-    let list = list.unwrap_or_default();
-    all(&BARE).is_some_and(|r| r.find_iter(list).any(|m| m.as_str() == number))
-}
-
-/// Why it is not clear that `said` is about the PR at `url`.
-fn which(said: &Said<'_>, action: Action, url: &str) -> Option<String> {
+/// Why it is not clear that `own`, the words of `said` without quotes and the text, is about the PR
+/// at `url`.
+fn which(said: &Said<'_>, own: &str, action: Action, url: &str) -> Option<String> {
     const OTHER: &str = "the person named another PR";
     let (repo, number) = all(&URL)
         .and_then(|r| r.captures(url))
         .map(|c| (c[1].to_owned(), c[2].to_owned()))?;
-    let own = spaced(&own_lines(said.words));
-    let several = |n: usize| {
-        (n > 1 && !listed_after_verb(&own, action, &number))
-            .then(|| "they name several PRs, and not plainly this one for this".to_owned())
+    let mut own = spaced(own);
+    if action == Action::Approve {
+        own = without(&NO_MERGE, &own);
+    }
+    let mixed_up = || {
+        (!is_given_to(&own, action, url)).then(|| {
+            "they name several PRs or orders, and not plainly this one for this".to_owned()
+        })
     };
     let named = urls(&own);
     if !named.is_empty() {
         if !named.contains(url) {
             return Some(OTHER.to_owned());
         }
-        return several(named.len());
+        return mixed_up();
     }
     let in_chat: BTreeSet<String> = said.before.iter().flat_map(|t| urls(t)).collect();
     let numbers = numbers(&own, &in_chat);
@@ -389,10 +389,9 @@ fn which(said: &Said<'_>, action: Action, url: &str) -> Option<String> {
         if same.next().is_none() && action == Action::Merge {
             return Some("the chat does not show which repository's PR this is".to_owned());
         }
-        let distinct: BTreeSet<&String> = numbers.iter().map(|(_, n)| n).collect();
-        return several(distinct.len());
+        return mixed_up();
     }
-    if matches(&NUMBER, &own) {
+    if !numbers.is_empty() {
         return Some(OTHER.to_owned());
     }
     // "approve it": the PR in what they quote, else the one spoken of last, when it is one alone.
@@ -411,9 +410,9 @@ fn which(said: &Said<'_>, action: Action, url: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const PR: &str = "https://github.com/acme/site/pull/41";
+    pub(super) const PR: &str = "https://github.com/acme/site/pull/41";
 
-    fn ok(words: &str, before: &[&str], action: Action, text: Option<&str>) -> bool {
+    pub(super) fn ok(words: &str, before: &[&str], action: Action, text: Option<&str>) -> bool {
         let said = Said {
             words,
             before: before.to_vec(),
@@ -517,6 +516,7 @@ mod tests {
             ("修好 41 再合并", Action::Merge),
             ("我自己合并 41", Action::Merge),
             ("merge 41?", Action::Merge),
+            ("approve 42, but don't merge 41", Action::Approve),
             ("取消合并 41", Action::Merge),
             ("暂停合并 41", Action::Merge),
             ("合并的事先放一放", Action::Merge),

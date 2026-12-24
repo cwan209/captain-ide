@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::super::reduce::state_after;
 use super::RESTARTED_AT_TRUST;
 use super::failed_turn::not_started_on;
-use crate::run_control::AgentEventMsg;
+use crate::run_control::{AgentEventMsg, CheckSeen, ToolHeard};
 use crate::supervisor;
 
 use super::{
@@ -143,6 +143,18 @@ impl Runs {
         if let Some(step) = adapter.tool_step(raw) {
             self.note_step(&run, step);
         }
+        if run.role == RunRole::Verifier {
+            for talk in adapter.tool_talk(raw) {
+                self.rt.bus.emit(&ToolHeard(run.id.clone(), talk));
+            }
+        }
+        if matches!(run.role, RunRole::Worker | RunRole::Verifier)
+            && run.trial_id.is_none()
+            && let Some(call) = adapter.check_call(raw)
+        {
+            let run = run.clone();
+            self.rt.bus.emit(&CheckSeen { run, call });
+        }
         let mut events = adapter.translate(raw, &ctx);
         if run.role == RunRole::Captain {
             self.name_writers(&run.id, &mut events);
@@ -167,6 +179,10 @@ impl Runs {
             });
             if let AgentEvent::UserInput { text, mid_turn, .. } = event {
                 self.took_input(&id, text, *mid_turn);
+                if !*mid_turn {
+                    // The turn before may have been cut off, which ends without `TurnEnded`.
+                    self.no_activity(&id);
+                }
             }
             if let AgentEvent::TurnEnded {
                 background_work, ..
@@ -442,7 +458,7 @@ impl Runs {
             of: run.id.clone(),
             carry: queued,
         };
-        match Box::pin(self.start_run_as(start.req, "system", Some(restart))).await {
+        match Box::pin(self.start_run_as(start.req, "system", Some(restart), None)).await {
             Ok(fresh) => {
                 tracing::info!(
                     from = run.id,

@@ -15,7 +15,7 @@ use captain_adapters::claude_code::launch::ENV_ALLOWLIST;
 use captain_adapters::claude_code::sandbox::seatbelt_profile;
 use captain_protocol::network_env::network_env;
 
-use crate::domains::proc::{self, Spec};
+use crate::domains::proc::{self, Said, Spec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResult {
@@ -25,7 +25,7 @@ pub struct CommandResult {
     pub output: String,
 }
 
-const OUTPUT_TAIL: usize = 3000;
+pub const OUTPUT_TAIL: usize = 3000;
 
 #[cfg(target_os = "macos")]
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -34,8 +34,7 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 #[derive(Debug, Clone, Default)]
 pub struct Jail {
     pub env: BTreeMap<String, String>,
-    /// `None` only with `CAPTAIN_SANDBOX=0`, the debugging switch that also turns off the agents'
-    /// sandbox.
+    /// `None` where the worker has no sandbox either (`agents.workerLimits`, `CAPTAIN_SANDBOX=0`).
     pub profile: Option<String>,
 }
 
@@ -86,7 +85,7 @@ pub fn tmp_dirs(host: &BTreeMap<String, String>) -> Vec<String> {
 }
 
 impl Jail {
-    /// `paths` is `None` to run without the sandbox (`CAPTAIN_SANDBOX=0`).
+    /// `paths` is `None` to run without the sandbox.
     #[must_use]
     pub fn new(host: &BTreeMap<String, String>, paths: Option<&JailPaths>) -> Self {
         let profile = paths.map(|p| {
@@ -174,6 +173,17 @@ pub async fn shell_command(
     timeout: Duration,
     jail: &Jail,
 ) -> CommandResult {
+    heard_command(command, cwd, timeout, jail, None).await
+}
+
+/// The same, with the output collected in `said` as it comes.
+pub async fn heard_command(
+    command: &str,
+    cwd: &Path,
+    timeout: Duration,
+    jail: &Jail,
+    said: Option<&Said>,
+) -> CommandResult {
     // stderr joins stdout so the tail keeps their order.
     let (program, args) = match invocation(format!("exec 2>&1; {command}"), jail) {
         Ok(i) => i,
@@ -194,6 +204,7 @@ pub async fn shell_command(
         timeout,
         tail: OUTPUT_TAIL,
         linger: Some(LINGER),
+        said,
         ..Spec::default()
     })
     .await;

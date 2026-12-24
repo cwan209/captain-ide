@@ -8,6 +8,7 @@ pub mod anchor;
 pub mod changed;
 pub mod data;
 pub mod edits;
+pub mod facts;
 pub mod fetch;
 pub mod fold;
 pub mod labels;
@@ -15,6 +16,8 @@ pub mod model;
 pub mod parts;
 pub mod pieces;
 pub mod plain;
+pub mod round;
+pub mod sections;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -42,6 +45,8 @@ mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod merging_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod opening;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use page::PlanPage;
@@ -68,6 +73,14 @@ mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod round_bar;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod round_bar_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod side;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod side_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod table_edit;
@@ -77,6 +90,10 @@ mod table_group_tests;
 mod table_place_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod toc;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod toc_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod unread;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

@@ -1,0 +1,18 @@
+# A worker that tests its work through its Bash tool, commits exactly that and hands it over.
+- sh: |
+    TASK=$(capi whoami --json | node $FAKE_AGENT_DIR/jget.ts data.taskId)
+    echo "$TASK" > "$TASK.txt"
+    printf 'test:\n\t@echo 41 tests passed\n' > Makefile
+- tool:
+    name: Bash
+    input: { command: make test }
+    run: make test
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Tested, committed and handed over.'

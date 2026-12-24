@@ -1,4 +1,4 @@
-//! `captain.readPr` (1.65): what a PR says and changes, for the chat agent to answer a question about
+//! `captain.readPr` (1.68): what a PR says and changes, for the chat agent to answer a question about
 //! it. It has no network of its own, so such a question became a task with a leader on Opus.
 
 use serde::Deserialize;

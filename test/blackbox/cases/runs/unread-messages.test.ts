@@ -3,9 +3,6 @@
 // Claude does not bring its queue back on --resume (2.1.356). The run that carries on gets it now,
 // once, and what it had read is not sent again.
 import type { Run, Task } from '@captain/protocol';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -120,6 +117,31 @@ describe.skipIf(!realDaemonAvailable())(
       },
     );
 
+    // Exploratory LD94 (12/24): the words were in the first prompt of the new process only.
+    test('one that woke an ended agent is not lost while that agent starts', async () => {
+      const w = await world({ agents: { worker: 'slow-start' } });
+      const run = await worker(w);
+      await inState(w, run.id, 'idle');
+      await w.capJson`run stop ${run.id} --yes`;
+      await inState(w, run.id, 'killed');
+      await w.capJson`run send ${run.id} --text ${'and use tabs'}`;
+      // At once: on a busy machine the agent is up before one more command has answered.
+      await w.daemon.kill9();
+      await w.daemon.start();
+      const woken = await carriedOn(w, run.id);
+      expect(got(w, woken, 'use tabs')).toBe(0);
+      const next = await carriedOn(w, woken);
+      await until('the message', () => Promise.resolve(got(w, next, 'use tabs') === 1));
+      await inState(w, next, 'idle');
+      await quiet();
+      await w.daemon.kill9();
+      await w.daemon.start();
+      const last = await carriedOn(w, next);
+      await inState(w, last, 'idle');
+      await quiet();
+      expect(got(w, last, 'use tabs')).toBe(0);
+    });
+
     test('its session is gone: the new conversation gets them', async () => {
       const w = await world({ agents: { worker: 'busy-queues-input' } });
       const run = await worker(w);
@@ -127,7 +149,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`run send ${run.id} --text ${'and use tabs'}`;
       await until('it in the queue', () => Promise.resolve(got(w, run.id, 'use tabs') === 1));
       const { sessionRef } = (await runs(w)).find((r) => r.id === run.id) ?? {};
-      rmSync(join(tmpdir(), 'fake-agent-transcripts', `${sessionRef ?? ''}.jsonl`));
+      w.forgetSession(sessionRef ?? '');
       await w.daemon.stop();
       await w.daemon.start();
       await until('the message', async () =>

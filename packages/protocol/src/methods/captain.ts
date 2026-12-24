@@ -110,7 +110,7 @@ export const captainMethods = defineMethods('captain', {
     },
   }),
 
-  /** 1.65. */
+  /** 1.68. */
   readPr: method({
     summary:
       "Quoll only: what a PR says and changes, read from GitHub now with the person's `gh` login: title, description, files, comments and, with --diff, the code. Long parts are cut, and say so. To answer a question about a PR; changes nothing.",

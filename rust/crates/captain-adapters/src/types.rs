@@ -17,16 +17,20 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod check_call;
 mod question;
 mod session;
 mod step;
+mod tool_talk;
 
+pub use check_call::{CheckCall, CheckEnd};
 pub use question::{Answer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
     StepKind, StepTokens,
 };
 pub use step::ToolStep;
+pub use tool_talk::ToolTalk;
 
 /// An agent role. The protocol's `Role` adds the non-agent callers (user, external).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -606,6 +610,14 @@ pub trait Adapter: Send + Sync {
     fn tool_step(&self, _raw: &RawSignal) -> Option<ToolStep> {
         None
     }
+    /// The tool calls that start or end in a line of a headless run's stream.
+    fn tool_talk(&self, _raw: &RawSignal) -> Vec<ToolTalk> {
+        Vec::new()
+    }
+    /// A command that checks the code, as it starts or ends; `None` for anything else.
+    fn check_call(&self, _raw: &RawSignal) -> Option<CheckCall> {
+        None
+    }
     /// pty delivery only happens at an empty input prompt (§6.2).
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool;
     /// Keys that close a pop-up the agent opened on its own (no question for anyone, e.g. a
@@ -653,7 +665,7 @@ pub trait Adapter: Send + Sync {
     fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
         Vec::new()
     }
-    /// Whether `signal` asks to run, outside the sandbox, only what belongs to the repository at
+    /// Whether `signal` asks to run only what belongs to the repository at
     /// `folder` (its make targets, scripts, tests and builds) or to read what holds no secrets.
     fn runs_own_code(
         &self,
@@ -664,7 +676,7 @@ pub trait Adapter: Send + Sync {
     ) -> bool {
         false
     }
-    /// What makes two requests to leave the sandbox the same call: the directory and the command
+    /// What makes two requests to run a command the same call: the directory and the command
     /// without the lookups and log files around it, or the repository when all they do is commit
     /// there. `None` when `signal` is no such request.
     fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {

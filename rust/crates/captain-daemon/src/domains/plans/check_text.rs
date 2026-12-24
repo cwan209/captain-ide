@@ -240,6 +240,18 @@ pub(super) fn squash_ws(s: &str) -> String {
     out
 }
 
+/// The brief of a plan that comes again after the person sent it back.
+pub(super) fn with_what_was_asked(brief: String, said: &[String]) -> String {
+    if said.is_empty() {
+        return brief;
+    }
+    let said: Vec<String> = said.iter().map(|s| format!("- {}", squash_ws(s))).collect();
+    format!(
+        "{brief}\n\n## What the person asked for\n\nThey sent earlier versions of this plan back with these words, oldest first. What they asked for is settled, also where it goes against something above (a flat list instead of groups, say): never report it.\n\n{}",
+        said.join("\n")
+    )
+}
+
 /// The checker's whole brief: the split inline, so it needs no tool to read the tree.
 #[must_use]
 pub fn checker_brief(
@@ -280,8 +292,10 @@ pub fn checker_brief(
         "- granularity: a subtask far bigger than its siblings (should be split), or several small ones one worker could do together in one session (each subtask starts a new worker and verifier), or a split at all when one worker could do the whole task in one session.",
         "- granularity, too: more than four subtasks side by side under one task. Report it once, on the task above them: name two to four parts, each for what it achieves, and which subtasks go under each. Up to four are fine flat, and a part with only one subtask is one layer too many.",
         "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
+        // Real Claude, 12/24: four findings in one plan said that a part waits for nothing.
+        "A task with subtasks counts as done only when all of them are, so what waits for a part waits for everything in it: no gap.",
         "- parallel: subtasks chained by dependencies that could run at the same time. Look at each \"depends on\": it needs a reason, the other one’s result or the same code to change. Several that use one new piece each wait for that piece, not for each other.",
-        "- granularity, last: the same slow suite (minutes long, or on shared Docker containers or a shared database) in the acceptance of several subtasks. Report it once, on the task above them: each names the tests of its own change, and the whole suite is a criterion only of the subtask that waits for all the others.",
+        "- granularity, last: the same slow suite (minutes long, or on shared Docker containers or a shared database) in the acceptance of several subtasks. Report it once, on the task above them: each names the tests of its own change, and the whole suite is a criterion only of the subtask that waits for all the others. Never ask for it on the top task as well: its verifier would run it once more.",
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",
         "- unclear, too: several numbered acceptance criteria on one line (\"1. … 2. … 3. …\"); ask for each on its own line.",
         "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" or \"waits with its parent for\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",

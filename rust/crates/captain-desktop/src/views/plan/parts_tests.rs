@@ -2,7 +2,7 @@ use super::super::data::{Plan, PlanDoc, PlanNode, Section};
 use super::*;
 
 /// As core renders the parts below (`captain-core` `plans/parts.rs`).
-const PROSE: &str = "Retry calls that are safe.\n\nBackground: The net drops.\n\nno PR · one doc\n\n### Decisions\n\nTo decide: Language?\n\nBackground: New here.\n\n\
+const PROSE: &str = "Retry calls that are safe.\n\nBackground: The net drops.\n\nno PR · one doc\n\nProblem: It fails.\n\nToday: Once.\n\n```mermaid\nflowchart LR\na --> b\n```\n\nAfter: Again.\n\nApproach: The client.\n\nLeft out: x · y\n\n### Decisions\n\nTo decide: Language?\n\nBackground: New here.\n\n\
 **Python**\n\nQuick to write.\n\nFor: Small\n\nEffort: A day\n\n`src/retry.py`\n\n````py\ndef f():\n    pass\n```\n````\n\nAlternative: Rust\n\n\
 Against: Slow\n\n```rs\nfn f() {}\n```\n\nAlternative: Go\n\n### Risks\n\n**Done twice**\n\nTwo tasks.\n\nList them first.\n\n### Notes\n\na\n\n# b\n\nc";
 
@@ -16,6 +16,19 @@ pub fn sample() -> Parts {
     Parts {
         goal: "Retry calls that are safe.".into(),
         background: Some("The net drops.".into()),
+        opening: Some(Opening {
+            problem: "It fails.".into(),
+            today: Some(Picture {
+                text: "Once.".into(),
+                drawing: Some("flowchart LR\na --> b".into()),
+            }),
+            after: Some(Picture {
+                text: "Again.".into(),
+                drawing: None,
+            }),
+            approach: Some("The client.".into()),
+            left_out: vec!["x".into(), "y".into()],
+        }),
         facts: vec!["no PR".into(), "one doc".into()],
         decisions: vec![Decision {
             question: Some("Language?".into()),
@@ -103,6 +116,12 @@ fn every_part_is_found_in_the_text() {
             (What::Goal, "Retry calls that are safe."),
             (What::Background, "The net drops."),
             (What::Facts, "no PR · one doc"),
+            (What::Problem, "It fails."),
+            (What::Today, "Once."),
+            (What::TodayDrawing, "```mermaid\nflowchart LR\na --> b\n```"),
+            (What::After, "Again."),
+            (What::Approach, "The client."),
+            (What::LeftOut, "x · y"),
             (What::Question(0), "Language?"),
             (What::About(0), "New here."),
             (What::Side(0, 0, Cell::Name), "Python"),

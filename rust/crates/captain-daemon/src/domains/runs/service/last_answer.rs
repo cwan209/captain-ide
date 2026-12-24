@@ -3,6 +3,7 @@
 //! can be answering a message about a task finished long ago. A finished task's agent does not
 //! start again, so both answers were lost without a word: it goes on, as a follow-up.
 
+use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
 use captain_core::{RunState, Task, TaskIntent};
 
@@ -54,7 +55,10 @@ impl Runs {
             if !same || me.has_agent(&task.id) {
                 return;
             }
-            if let Err(e) = me.revive(&run, &task, NOTE.to_owned()).await {
+            if let Err(e) = me
+                .revive(&run, &task, NOTE.to_owned(), Origin::System)
+                .await
+            {
                 tracing::warn!(run_id = run.id, error = %e, "an answer cut off by a restart is lost");
             }
         });

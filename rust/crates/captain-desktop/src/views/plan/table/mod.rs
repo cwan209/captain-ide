@@ -26,4 +26,6 @@ mod place;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub use menu::{RowDrag, WaitDrag};
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use view::{TableEvent, TaskTable, Typed};

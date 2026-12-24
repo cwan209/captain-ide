@@ -1,4 +1,4 @@
-//! What both library shelves share: the switch, the search box and the list on the left, one
+//! What the library's shelves share: the switch, the search box and the list on the left, one
 //! article on the right. A shelf hands in its rows and its article.
 
 use std::cell::Cell;
@@ -58,7 +58,7 @@ pub fn shelf(
         "library-shelves",
         Shelf::ALL.map(Shelf::label),
         at,
-        |i, _, cx| nav::go(Shelf::ALL[i.min(1)].route(), cx),
+        |i, _, cx| nav::go(Shelf::ALL[i.min(Shelf::ALL.len() - 1)].route(), cx),
     );
     h_flex()
         .size_full()

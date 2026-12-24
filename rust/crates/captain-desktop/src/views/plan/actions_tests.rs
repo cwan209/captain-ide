@@ -56,12 +56,8 @@ fn approve_and_send_back() {
     assert_eq!(c.call.params["expectVersion"], 3);
     let own = ask("请审核");
     assert!(!can_send_back(&own));
-    assert!(send_back(&own, "改一下").is_none());
     let captains = ask(&format!("请审核\n{SEND_BACK}"));
-    assert!(send_back(&captains, "  ").is_none());
-    let c = send_back(&captains, " 加个回滚 ").unwrap_or_else(|| unreachable!());
-    valid(&c);
-    assert_eq!(c.call.params["text"], "加个回滚");
+    assert!(can_send_back(&captains));
 }
 
 #[test]

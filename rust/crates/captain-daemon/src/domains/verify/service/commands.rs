@@ -4,8 +4,9 @@ use std::path::Path;
 
 use captain_protocol::CaptainError;
 
-use super::super::shell::{CommandResult, Jail, shell_command};
+use super::super::shell::{CommandResult, Jail};
 use super::Verify;
+use super::checks::Live;
 
 /// How often they run when commits keep coming under them.
 const ROUNDS: usize = 3;
@@ -18,23 +19,15 @@ impl Verify {
         &self,
         task_id: &str,
         cwd: &Path,
-        commands: &[String],
+        live: &Live<'_>,
     ) -> Result<Option<Vec<CommandResult>>, CaptainError> {
-        if commands.is_empty() {
+        if live.is_empty() {
             return Ok(Some(Vec::new()));
         }
         let jail: Jail = self.jail(cwd).await;
         for _ in 0..ROUNDS {
             let before = self.worktrees.head(task_id).await?;
-            let mut results = Vec::new();
-            for command in commands {
-                let r = shell_command(command, cwd, self.timeout, &jail).await;
-                let ok = r.ok;
-                results.push(r);
-                if !ok {
-                    break;
-                }
-            }
+            let results = live.run(cwd, self.timeout, &jail).await;
             if before == self.worktrees.head(task_id).await? || !self.is_checking(task_id) {
                 return Ok(Some(results));
             }
