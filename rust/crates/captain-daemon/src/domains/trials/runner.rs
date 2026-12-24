@@ -11,7 +11,7 @@ use captain_core::domains::trials::{
 };
 use captain_core::{AskListParams, AskState, Run, RunRole, RunState, VerdictResult};
 use captain_core::{TrialCommands, TrialOutcome, TrialState};
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::budget;
@@ -77,7 +77,7 @@ impl Trials {
             .ok_or_else(|| not_found(format!("trial {} has no variant {k}", full.trial.id)))
     }
 
-    /// Asks the run created that nobody has answered yet.
+    /// What the run asked that nobody has answered yet.
     fn open_asks_of(&self, run: &Run) -> usize {
         self.asks_of(run)
             .iter()
@@ -104,6 +104,9 @@ impl Trials {
             })
             .map(|p| {
                 p.into_iter()
+                    // The watchdog's card names the run, and no answer to it is on the way to the agent:
+                    // taken for its question, it kept a finished variant waiting for good.
+                    .filter(|a| !a.is_for(AskReason::Stalled))
                     .filter(|a| a.run_id.as_ref().is_some_and(|r| ids.contains(r)))
                     .collect()
             })
