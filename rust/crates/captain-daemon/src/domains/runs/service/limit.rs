@@ -165,7 +165,7 @@ impl Runs {
             let said: String = said.trim().chars().take(MAX_SAID).collect();
             let p = CreateAskParams {
                 body: format!(
-                    "{LEAD}. Captain starts no new agent. It tries again by itself, and once that works every agent goes on from where it stopped. Close this card to try right now.\nThe agent says: {said}"
+                    "{LEAD}. Quoll starts no new agent. It tries again by itself, and once that works every agent goes on from where it stopped. Close this card to try right now.\nThe agent says: {said}"
                 ),
                 kind: Some(AskKind::Stuck),
                 reason: Some(AskReason::UsageLimit),

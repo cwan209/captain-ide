@@ -46,7 +46,7 @@ impl Runs {
                 AgentEvent::UserInput { text, origin, .. } => {
                     *origin = st.written.who(run_id, text);
                     if origin.is_none() {
-                        tracing::warn!(run_id, "Captain got a prompt that nobody here wrote");
+                        tracing::warn!(run_id, "Quoll got a prompt that nobody here wrote");
                     }
                 }
                 AgentEvent::TurnEnded { .. } | AgentEvent::Interrupted => {
@@ -338,7 +338,7 @@ impl Runs {
                 run,
                 NeedsUser::WorkspaceTrust,
                 format!(
-                    "Claude is showing its workspace trust dialog in {cwd}. Captain does not answer it; take over the terminal and choose, or stop the run."
+                    "Claude is showing its workspace trust dialog in {cwd}. Quoll does not answer it; take over the terminal and choose, or stop the run."
                 ),
                 None,
             );

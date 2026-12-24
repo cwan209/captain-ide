@@ -8,7 +8,7 @@ use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
 
-const START: &str = "Captain could not start ";
+const START: &str = "Quoll could not start ";
 const START_END: &str = " Fix it and change the task (or start it by hand)";
 const LEADER_OF: &str = "the leader of ";
 const MERGE: &str = " does not merge into ";
@@ -20,7 +20,7 @@ const CUT_SHORT: &str = " was cut short by a daemon restart";
 const CUT_SHORT_WHY: &str = " and could not be finished or started again: ";
 const PICK: &str = " did not carry on from it: ";
 const PICK_END: &str = " Its branch holds the picked work";
-const PICK_CUT: &str = "Captain stopped while variant ";
+const PICK_CUT: &str = "Quoll stopped while variant ";
 const PICK_CUT_WHY: &str = "could not finish it now: ";
 const PICK_CUT_END: &str = " Nothing was deleted.";
 const PASSED: &str = " passed verification. ";
@@ -37,10 +37,10 @@ const MERGE_IT: &str = "Merge it";
 const PUSH: &str = "Could not push ";
 /// The last line of a card about a network that was away.
 pub const KEEPS_TRYING: &str =
-    "Captain keeps trying by itself, and this card closes once the work is out.";
+    "Quoll keeps trying by itself, and this card closes once the work is out.";
 const NO_PR: &str = ", but gh could not open a PR: ";
-const NO_HOST: &str = "There is no PR host, so Captain ";
-const UNDELIVERED: &str = "Captain could not deliver it: ";
+const NO_HOST: &str = "There is no PR host, so Quoll ";
+const UNDELIVERED: &str = "Quoll could not deliver it: ";
 /// The answer that has the daemon deliver the work again.
 pub const RETRY: &str = "Try again";
 const ARCHIVED: &str = "the task was archived before its turn came";
@@ -99,8 +99,8 @@ pub(super) fn work(b: &str) -> Option<Said> {
         return some(
             t!("验收没有结论", "No verdict"),
             tf!(
-                "Captain 重启打断了验收，没能接着验：{why}。{how}",
-                "A Captain restart cut the check short and it could not go on: {why}.{how}"
+                "Quoll 重启打断了验收，没能接着验：{why}。{how}",
+                "A Quoll restart cut the check short and it could not go on: {why}.{how}"
             ),
             Next::Verify,
         );
@@ -124,8 +124,8 @@ pub(super) fn work(b: &str) -> Option<Said> {
         return some(
             t!("评测选到一半断了", "Pick cut short"),
             tf!(
-                "选定评测结果时 Captain 停了，重启后也没能接着做完：{why}。\n没有删掉任何东西。到任务的评测页重新选一次。",
-                "Captain stopped while you were picking an eval result and could not finish it after the restart: {why}.\nNothing was deleted. Pick it again on the task's eval page."
+                "选定评测结果时 Quoll 停了，重启后也没能接着做完：{why}。\n没有删掉任何东西。到任务的评测页重新选一次。",
+                "Quoll stopped while you were picking an eval result and could not finish it after the restart: {why}.\nNothing was deleted. Pick it again on the task's eval page."
             ),
             Next::OpenTask,
         );
@@ -249,8 +249,8 @@ fn offer(rest: &str, unverified: bool) -> Option<Said> {
     some(
         t!("还没交付", "Not delivered"),
         tf!(
-            "任务标成了完成，但没有通过验收，所以 Captain 没有交付它。代码只在分支 {branch} 上，不在 {base} 里。{late}",
-            "The task is marked done but did not pass a check, so Captain did not deliver it. Its code is only on the branch {branch}, not in {base}.{late}"
+            "任务标成了完成，但没有通过验收，所以 Quoll 没有交付它。代码只在分支 {branch} 上，不在 {base} 里。{late}",
+            "The task is marked done but did not pass a check, so Quoll did not deliver it. Its code is only on the branch {branch}, not in {base}.{late}"
         ),
         Next::Offer,
     )
@@ -284,8 +284,8 @@ fn rewritten(back: &str, by_hand: &str) -> String {
     let back = bullets(back.trim_end_matches('.'));
     if by_hand.is_empty() {
         tf!(
-            "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\nCaptain 分不清哪些是任务自己的提交，需要你手动把它们挑到主分支上。",
-            "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nCaptain cannot tell the task's own commits apart, so pick them onto the main branch by hand."
+            "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\nQuoll 分不清哪些是任务自己的提交，需要你手动把它们挑到主分支上。",
+            "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nQuoll cannot tell the task's own commits apart, so pick them onto the main branch by hand."
         )
     } else {
         tf!(
@@ -372,13 +372,13 @@ fn delivery(rest: &str) -> Option<Said> {
             )
         } else if what.contains("has uncommitted changes") {
             tf!(
-                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。{warn}先提交或 stash，再点「再试一次」，或者自己运行：{by_hand}",
-                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged.{warn} Commit or stash them, then click “Try again”, or run:{by_hand}"
+                "任务做完了，但仓库里有你没提交的改动，Quoll 不会碰它们，所以没有合并。{warn}先提交或 stash，再点「再试一次」，或者自己运行：{by_hand}",
+                "The work is done, but the repository has uncommitted changes, which Quoll never touches, so it is not merged.{warn} Commit or stash them, then click “Try again”, or run:{by_hand}"
             )
         } else if what.contains("is on ") {
             tf!(
-                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。{warn}切回主分支后点「再试一次」，或者自己运行：{by_hand}",
-                "The work is done, but the repository is not on its main branch, so Captain did not merge it.{warn} Switch back and click “Try again”, or run:{by_hand}"
+                "任务做完了，但仓库现在不在主分支上，Quoll 没有合并。{warn}切回主分支后点「再试一次」，或者自己运行：{by_hand}",
+                "The work is done, but the repository is not on its main branch, so Quoll did not merge it.{warn} Switch back and click “Try again”, or run:{by_hand}"
             )
         } else if let Some(files) = mine {
             tf!(
@@ -395,8 +395,8 @@ fn delivery(rest: &str) -> Option<Said> {
             )
         } else {
             tf!(
-                "任务做完了，但主分支在这期间往前走了，Captain 没能把两边合到一起。代码还在任务的分支上，可以再试一次，或者自己合并：{by_hand}",
-                "The work is done, but the main branch has moved on since and Captain could not combine the two. The work is still on the task's branch. Try again, or merge it yourself:{by_hand}"
+                "任务做完了，但主分支在这期间往前走了，Quoll 没能把两边合到一起。代码还在任务的分支上，可以再试一次，或者自己合并：{by_hand}",
+                "The work is done, but the main branch has moved on since and Quoll could not combine the two. The work is still on the task's branch. Try again, or merge it yourself:{by_hand}"
             )
         }
     };

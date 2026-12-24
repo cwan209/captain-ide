@@ -59,12 +59,12 @@ pub fn shorten(
         *only = lead;
         *details = words;
     }
-    if a.body.ends_with(KEEPS_TRYING)
+    if captain_protocol::renamed(&a.body).ends_with(KEEPS_TRYING)
         && let Some(last) = shown.last_mut()
     {
         *last += t!(
-            "Captain 会继续自动重试，推上去后这张卡片会自己关掉。",
-            " Captain keeps trying by itself, and this card closes once the code is out."
+            "Quoll 会继续自动重试，推上去后这张卡片会自己关掉。",
+            " Quoll keeps trying by itself, and this card closes once the code is out."
         );
     }
     (shown, Wish::default())

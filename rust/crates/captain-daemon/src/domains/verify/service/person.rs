@@ -72,7 +72,8 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
             } else if let Some(pr) = text.strip_prefix(OPENED_PR).filter(|_| own) {
                 prs.extend(prs_in(pr).into_iter().map(|(_, url)| url));
             } else if let Some(n) = text.strip_prefix("note: ")
-                && (n.starts_with(TYPED_MARK) || n.starts_with(RELAY_MARK))
+                && (n.starts_with(TYPED_MARK)
+                    || captain_protocol::renamed(n).starts_with(RELAY_MARK))
             {
                 person.push(format!("- {on}{n}"));
             }
@@ -108,9 +109,11 @@ pub(super) fn logged(c: &Core, task_id: &str) -> Result<Vec<HistoryItem>, Captai
 
 /// Whether one of `runs` logged this line, or it notes what that run was told.
 pub(super) fn of_one(runs: &[String], actor: &str, text: &str) -> bool {
+    // A line of an older daemon has the product's old name in the mark.
+    let line = captain_protocol::renamed(text);
     let told = [TYPED_MARK, RELAY_MARK]
         .iter()
-        .find_map(|m| text.strip_prefix("note: ")?.strip_prefix(m))
+        .find_map(|m| line.strip_prefix("note: ")?.strip_prefix(m))
         // "<mark> <role> <run> (…): …" or "<mark> <role> <run>: …"
         .and_then(|rest| rest.split_whitespace().nth(1))
         .map(|run| run.trim_end_matches(':'));
@@ -487,7 +490,7 @@ mod tests {
         let says = "holds when it is committed on this branch. A push of this branch";
         let off = Harness::new(true).await;
         let t = task(&off, None).await;
-        assert!(!brief(&off, &t).contains(says), "Captain pushes nothing");
+        assert!(!brief(&off, &t).contains(says), "Quoll pushes nothing");
         let h = Harness::with_vars(&[("CAPTAIN_AUTO_PR", "1")]).await;
         let t = task(&h, None).await;
         let sub = task(&h, Some(&t)).await;
@@ -495,5 +498,13 @@ mod tests {
             let b = brief(&h, id);
             assert!(b.contains(says), "{b}");
         }
+    }
+
+    #[test]
+    fn a_line_of_an_older_daemon_is_still_known_as_that_runs() {
+        let old = RELAY_MARK.replacen("Quoll", concat!("Cap", "tain"), 1);
+        let line = format!("note: {old} worker r_1: do it again");
+        assert!(super::of_one(&["r_1".to_owned()], "daemon", &line));
+        assert!(!super::of_one(&["r_2".to_owned()], "daemon", &line));
     }
 }
