@@ -203,9 +203,8 @@ captain_install() {
     # left, and the old app's own "click to reopen" still finds one. Hidden: in Finder it would look like
     # another app.
     old="$apps/Captain.app"
-    moved=""
     if [ -d "$old" ] && [ ! -L "$old" ] && [ "$(bundle_id "$old")" = "$(bundle_id "$1")" ]; then
-      if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; moved=1; fi
+      if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; fi
       ln -s Quoll.app "$old"
       chflags -h hidden "$old" 2>/dev/null || true
       say "Captain is called Quoll now: $old became $app"
@@ -214,10 +213,10 @@ captain_install() {
     mv "$1" "$apps/.Quoll.app.new"
     xattr -dr com.apple.quarantine "$apps/.Quoll.app.new" 2>/dev/null || true
     # A Dock icon or an alias of Captain.app remembers the folder itself and does not take the link for
-    # it (Mac mini, 12/24): the renamed folder stays and only what is in it is replaced. Else two
-    # renames: the app is missing only between them, never half-written. A running app keeps its old
-    # files until it quits.
-    if [ -z "$moved" ] || ! { mv "$app/Contents" "$apps/.Quoll.app.old" && mv "$apps/.Quoll.app.new/Contents" "$app/Contents"; }; then
+    # it (Mac mini, 12/24). So our folder stays, at every update, and only what is in it is replaced: two
+    # renames, never a half-written file. If that fails, the whole app is replaced. A running app keeps
+    # its old files until it quits.
+    if [ ! -d "$app/Contents" ] || ! { mv "$app/Contents" "$apps/.Quoll.app.old" && mv "$apps/.Quoll.app.new/Contents" "$app/Contents"; }; then
       if [ -e "$app" ]; then rm -rf "$apps/.Quoll.app.old"; mv "$app" "$apps/.Quoll.app.old"; fi
       mv "$apps/.Quoll.app.new" "$app"
     fi

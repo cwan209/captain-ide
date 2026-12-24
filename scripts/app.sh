@@ -61,11 +61,10 @@ sh "$root/rust/crates/captain-desktop/bundle/package.sh" --bin "$target/release/
 
 # Until 12/24 the app was Captain.app: its place becomes a hidden link to the new one, as in install.sh.
 old="$apps/Captain.app"
-moved=""
 if [ -d "$old" ] && [ ! -L "$old" ]; then
   has=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$old/Contents/Info.plist" 2>/dev/null || true)
   if [ "$has" = "$bundle_id" ]; then
-    if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; moved=1; fi
+    if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; fi
     ln -s Quoll.app "$old"
     chflags -h hidden "$old" 2>/dev/null || true
     echo "Captain is called Quoll now: $old became $app"
@@ -73,9 +72,9 @@ if [ -d "$old" ] && [ ! -L "$old" ]; then
 fi
 
 # A Dock icon or an alias of Captain.app remembers the folder itself and does not take the link for it
-# (Mac mini, 12/24): the renamed folder stays and only what is in it is replaced. Else two renames,
-# never a half-written app. One that is running keeps its old files until it quits.
-if [ -z "$moved" ] || ! { mv "$app/Contents" "$new/old" && mv "$new/Quoll.app/Contents" "$app/Contents"; }; then
+# (Mac mini, 12/24). So our folder stays, at every update, and only what is in it is replaced. If that
+# fails, the whole app is. One that is running keeps its old files until it quits.
+if [ ! -d "$app/Contents" ] || ! { mv "$app/Contents" "$new/old" && mv "$new/Quoll.app/Contents" "$app/Contents"; }; then
   if [ -e "$app" ]; then mv "$app" "$new/old.app"; fi
   mv "$new/Quoll.app" "$app"
 fi
