@@ -16,6 +16,7 @@ use super::Captain;
 use crate::domains::git::Worktrees;
 use crate::domains::git::repo_guard::repo_dir;
 use crate::domains::git::ship::auto_pr;
+use crate::domains::git::ship::recheck::pending;
 use crate::domains::sources::pr_checks::{has_checks, newest_pr};
 use crate::domains::workspace_config::PullRequestMode;
 
@@ -33,6 +34,10 @@ struct Held {
     since_ms: i64,
     /// Captain knows that the task is done, not that the checks passed.
     told: bool,
+    /// No CI looks at its PR: the news waits only while Captain checks again what it merged in
+    /// (`git/ship/recheck.rs`).
+    #[serde(default)]
+    no_ci: bool,
 }
 
 /// How the task's PR stands.
@@ -54,6 +59,18 @@ enum Next {
     Say(String),
     /// And once more when the checks have passed.
     SayAndFollow(String),
+}
+
+/// The same where no CI runs: `open` while something merged in is not checked yet.
+fn next_unchecked(held: &Held, age_ms: i64, wait_ms: i64, open: bool) -> Next {
+    let plain = &held.text;
+    match open {
+        false => Next::Say(plain.clone()),
+        true if age_ms < wait_ms => Next::Wait,
+        true => Next::Say(format!(
+            "{plain} Other work was merged into its PR after its check, and the two together are not checked yet: do not call it checked."
+        )),
+    }
 }
 
 /// What to do about `held` now that its PR stands like `pr`.
@@ -166,13 +183,15 @@ impl Captain {
         };
         // The person's own checkout can be days behind origin; the task's began at the newest.
         let theirs = repo_dir(Path::new(&self.opts.workspace), &repo);
-        if !has_checks(&theirs) && !at.is_some_and(|p| has_checks(Path::new(&p))) {
+        let no_ci = !has_checks(&theirs) && !at.is_some_and(|p| has_checks(Path::new(&p)));
+        if no_ci && !self.store.query(|c| pending(c, &id)).unwrap_or(false) {
             return false;
         }
         let held = Held {
             text: text.to_owned(),
             since_ms: self.rt.clock.now_ms(),
             told: false,
+            no_ci,
         };
         self.with_waiting(|w| w.insert(id, held));
         true
@@ -210,13 +229,16 @@ impl Captain {
                 // Taken up again, it will be done again.
                 let repo = c.worktree_for_task(&id)?.map(|w| w.repo);
                 Ok(if done {
-                    Some((pr_of(c, &id)?, repo))
+                    Some((pr_of(c, &id)?, repo, h.no_ci && pending(c, &id)?))
                 } else {
                     None
                 })
             });
             let step = match look {
-                Ok(Some(((pr, seen_at), repo))) => {
+                Ok(Some((_, _, open))) if h.no_ci => {
+                    next_unchecked(&h, now - h.since_ms, self.opts.done_wait_ms, open)
+                }
+                Ok(Some(((pr, seen_at), repo, _))) => {
                     let old = match (self.done_news.worktrees.get(), repo) {
                         (Some(w), Some(repo)) if !seen_at.is_empty() => {
                             w.ahead_of_pr(Path::new(&repo), &id, &seen_at).await
@@ -263,7 +285,19 @@ mod tests {
             text: "Task t_1 \"Cart\" is now done (by run r_1).".into(),
             since_ms: 0,
             told,
+            no_ci: false,
         }
+    }
+
+    #[test]
+    fn without_ci_the_news_waits_for_the_check_of_what_was_merged_in() {
+        let at = |age: i64, open: bool| next_unchecked(&held(false), age, WAIT, open);
+        assert_eq!(at(1000, true), Next::Wait);
+        assert_eq!(at(1000, false), Next::Say(held(false).text));
+        let Next::Say(late) = at(WAIT, true) else {
+            panic!("the time is up");
+        };
+        assert!(late.contains("do not call it checked"));
     }
 
     #[test]
