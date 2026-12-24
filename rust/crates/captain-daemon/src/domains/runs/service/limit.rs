@@ -30,6 +30,7 @@ const LONGEST_MS: i64 = 60 * 60_000;
 /// After the reset time: clocks differ.
 const MARGIN_MS: i64 = 30_000;
 const MAX_SAID: usize = 300;
+const STARTING_POLL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,10 +233,19 @@ impl Runs {
         tokio::spawn(async move {
             for id in l.waiting {
                 if went_on.as_ref() != Some(&id) {
+                    while me.is_starting(&id) && !me.rt.shutdown.is_cancelled() {
+                        tokio::time::sleep(STARTING_POLL).await;
+                    }
                     me.tell_to_go_on(&id, StoppedBy::Limit).await;
                 }
             }
         });
+    }
+
+    /// Resumed after a restart, and its session is not up yet: it cannot be told anything.
+    fn is_starting(&self, id: &str) -> bool {
+        self.get(id)
+            .is_ok_and(|r| matches!(r.state, RunState::Queued | RunState::Starting))
     }
 
     /// False when the run is over, or carried on already.
@@ -279,7 +289,7 @@ impl Runs {
         open
     }
 
-    fn wait_for_limit(&self) {
+    pub(super) fn wait_for_limit(&self) {
         let Some(me) = self.me() else { return };
         // The clock, not one long sleep: that stands still while the computer sleeps.
         let every = Duration::from_millis(
@@ -311,6 +321,8 @@ impl Runs {
                 Due::NotYet => return,
                 // Nobody to try it with: the next agent that starts will tell.
                 Due::Nobody => return self.lift_limit(None),
+                // Forgotten, it sat at its prompt for good, without a card (exploratory I102, 12/24).
+                Due::Try(id) if self.is_starting(&id) => return self.try_soon(),
                 Due::Try(id) => {
                     self.save_limit();
                     if self.tell_to_go_on(&id, StoppedBy::Limit).await {
@@ -329,6 +341,14 @@ impl Runs {
             .is_some_and(|l| l.waiting.iter().any(|w| w == run_id))
     }
 
+    /// At the next look, starting with the next of those who wait.
+    fn try_soon(&self) {
+        if let Some(l) = lock(&self.limit).limit.as_mut() {
+            l.tried = None;
+            l.until = 0;
+        }
+    }
+
     fn forget_waiting(&self, id: &str) {
         if let Some(l) = lock(&self.limit).limit.as_mut() {
             l.waiting.retain(|w| w != id);
@@ -337,16 +357,17 @@ impl Runs {
         }
     }
 
-    /// What the last daemon knew of it. Before its runs are resumed.
-    pub(super) fn load_limit(&self) {
+    /// What the last daemon knew of it, if anything. Before its runs are resumed; after that,
+    /// [`Runs::wait_for_limit`]: until then those who wait are the last daemon's runs, all over.
+    pub(super) fn load_limit(&self) -> bool {
         let Some(l) = std::fs::read(self.limit_file())
             .ok()
             .and_then(|b| serde_json::from_slice::<Limit>(&b).ok())
         else {
-            return;
+            return false;
         };
         lock(&self.limit).limit = Some(Limit { tried: None, ..l });
-        self.wait_for_limit();
+        true
     }
 
     /// `next` carries on for `run`, which waits for the limit or, unless it was `idle`, would run
