@@ -13,6 +13,8 @@ use crate::domains::policies::typed_input::{RELAY_MARK, TYPED_MARK};
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::text::clip;
 
+pub(super) mod added;
+
 /// How `task.openPr` notes a PR it opened.
 const OPENED_PR: &str = "note: PR attached (opened by its worker";
 
@@ -47,6 +49,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     let mut refused = Vec::new();
     let mut allowed = Vec::new();
     let mut prs = Vec::new();
+    let approved = c.tree_approved_at(task_id)?;
     for node in &tree.nodes {
         let t = &node.task;
         let own = t.id == task_id;
@@ -58,6 +61,9 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
         } else {
             format!("On “{}”: ", t.title)
         };
+        if !own {
+            person.extend(added::line(c, t, approved.as_deref())?);
+        }
         for i in logged(c, &t.id)? {
             if of_one(&others, &i.actor, &i.text) {
                 continue;
