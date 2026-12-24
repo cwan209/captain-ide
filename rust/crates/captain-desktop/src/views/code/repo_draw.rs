@@ -25,7 +25,8 @@ impl RepoView {
             _ => "",
         };
         let (path, is_dir) = (r.path.clone(), r.is_dir);
-        let name: SharedString = r.name.clone().into();
+        // A name may hold a line break, and a row is one line.
+        let name: SharedString = r.name.replace(char::is_control, " ").into();
         let mark = match status {
             Some(s) => SharedString::from(s.letter().to_string()),
             None if holds => "•".into(),
@@ -82,6 +83,16 @@ impl RepoView {
         if !self.listed {
             return Some(t!("正在读取文件…", "Loading the files…").into());
         }
+        if self.rows.is_empty() && self.cut {
+            return Some(
+                tf!(
+                    "前 {} 个文件里没有这个名字，后面的文件没有列出来",
+                    "Not among the first {} files; the rest are not listed",
+                    self.files.len()
+                )
+                .into(),
+            );
+        }
         if self.rows.is_empty() {
             return Some(t!("没有这个名字的文件", "No file with this name").into());
         }
@@ -131,6 +142,7 @@ impl RepoView {
                 div()
                     .id("repo-note")
                     .test_support()
+                    .aria_label(n.clone())
                     .px_3()
                     .pb_1()
                     .text_xs()

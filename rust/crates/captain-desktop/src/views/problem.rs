@@ -443,6 +443,13 @@ fn pages(m: &str) -> Option<&'static str> {
             )
         } else if has("no such file: ") {
             t!("文件已经不在了", "the file is gone")
+        } else if m.starts_with("path leaves the worktree: ") {
+            t!(
+                "这是一个链接，指向任务文件夹外面，或者指向的文件不在了",
+                "this is a link to a place outside the task's folder, or to a file that is gone"
+            )
+        } else if m.ends_with(" is not a file") {
+            t!("这是一个文件夹，不是文件", "this is a folder, not a file")
         } else if m.ends_with(" is not in this diff") {
             t!("这个文件现在没有改动", "this file has no changes any more")
         } else if m.starts_with("slug \"") && m.ends_with("\" is taken") {

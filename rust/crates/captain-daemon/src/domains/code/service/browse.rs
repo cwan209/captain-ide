@@ -6,12 +6,27 @@ use std::time::Duration;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{
-    CODE_DEFAULT_MAX_BYTES, Code, DiffView, PLAIN_SEARCH_BYTES, PLAIN_SEARCH_FILES, ReadOut,
-    ReadParams, Root, SEARCH_TEXT_MAX, SearchItem, SearchOut, SearchParams, TREE_LIMIT, TreeOut,
-    TreeParams, not_found, sorted_unique, under,
+    CODE_DEFAULT_MAX_BYTES, Code, DiffView, PLAIN_SEARCH_BYTES, PLAIN_SEARCH_FILES,
+    PLAIN_TREE_LIMIT, ReadOut, ReadParams, Root, SEARCH_TEXT_MAX, SearchItem, SearchOut,
+    SearchParams, TREE_BYTES, TREE_LIMIT, TreeOut, TreeParams, not_found, sorted_unique, under,
 };
 use crate::domains::code::paths::{clean_rel, inside, is_file, looks_binary};
 use crate::domains::git::Worktrees;
+
+/// The first of `all`: at most `most` files, and paths of at most `bytes` together. And whether
+/// any were left out.
+fn fitting(mut all: Vec<String>, most: usize, bytes: usize) -> (Vec<String>, bool) {
+    let mut left = bytes;
+    let fit = all.iter().take(most).take_while(|f| {
+        let room = left.checked_sub(f.len());
+        left = room.unwrap_or(0);
+        room.is_some()
+    });
+    let fit = fit.count();
+    let cut = fit < all.len();
+    all.truncate(fit);
+    (all, cut)
+}
 
 impl Code {
     /// A task's live worktree, else its branch (or merge commit); without a task, the default
@@ -158,7 +173,7 @@ impl Code {
         let all: Vec<String> = match &r {
             Root::Worktree {
                 cwd, plain: true, ..
-            } => Worktrees::list_plain(Path::new(cwd), TREE_LIMIT + 1)
+            } => Worktrees::list_plain(Path::new(cwd), PLAIN_TREE_LIMIT + 1)
                 .into_iter()
                 .filter(|f| under(f, prefix.as_deref()))
                 .collect(),
@@ -180,10 +195,15 @@ impl Code {
                 sorted_unique(&self.g(cwd, &args).await?)
             }
         };
+        let most = match &r {
+            Root::Worktree { plain: true, .. } => PLAIN_TREE_LIMIT,
+            _ => TREE_LIMIT,
+        };
+        let (files, truncated) = fitting(all, most, TREE_BYTES);
         Ok(TreeOut {
             root: r.out(),
-            truncated: all.len() > TREE_LIMIT,
-            files: all.into_iter().take(TREE_LIMIT).collect(),
+            files,
+            truncated,
         })
     }
 
@@ -335,5 +355,18 @@ impl Code {
             truncated: items.len() > limit,
             items: items.into_iter().take(limit).collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitting;
+
+    #[test]
+    fn a_long_list_is_cut_by_number_and_by_size() {
+        let all = || ["aaa", "bbb", "ccc"].map(String::from).to_vec();
+        assert_eq!(fitting(all(), 3, 9), (all(), false));
+        assert_eq!(fitting(all(), 2, 9), (all()[..2].to_vec(), true));
+        assert_eq!(fitting(all(), 3, 8), (all()[..2].to_vec(), true));
     }
 }

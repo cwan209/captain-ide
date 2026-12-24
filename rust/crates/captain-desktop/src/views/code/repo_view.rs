@@ -158,9 +158,18 @@ impl RepoView {
                 Ok(t) => {
                     this.error = None;
                     this.cut = t.truncated;
-                    if !this.listed || t.files != this.files {
-                        this.tree = FileTree::from_paths(&t.files);
-                        this.files = t.files;
+                    let mut files = t.files;
+                    if this.cut {
+                        // What the task changed is there to open, wherever the list ends.
+                        let listed: HashSet<&String> = files.iter().collect();
+                        let more = this.changed.keys().filter(|p| !listed.contains(p));
+                        let mut more: Vec<String> = more.cloned().collect();
+                        more.sort_unstable();
+                        files.extend(more);
+                    }
+                    if !this.listed || files != this.files {
+                        this.tree = FileTree::from_paths(&files);
+                        this.files = files;
                         this.lay_out();
                     }
                     if !std::mem::replace(&mut this.listed, true) {
