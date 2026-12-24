@@ -53,7 +53,7 @@ pub fn show(cx: &mut App) {
         display_id,
         // One title bar: the frame draws it, macOS adds only the traffic lights.
         titlebar: Some(TitlebarOptions {
-            title: Some("Captain".into()),
+            title: Some("Quoll".into()),
             ..TitleBar::title_bar_options()
         }),
         ..Default::default()

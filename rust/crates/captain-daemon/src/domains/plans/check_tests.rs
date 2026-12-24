@@ -179,7 +179,7 @@ async fn a_silent_checker_runs_once_more_then_the_check_closes() {
         "{n:?}"
     );
     let leader_run = leader.run.unwrap().id;
-    assert!(h.runs.calls().iter().any(|c| matches!(c, RunCall::Send(to, text) if *to == leader_run && text.starts_with("[captain] Plan check of \"root\""))));
+    assert!(h.runs.calls().iter().any(|c| matches!(c, RunCall::Send(to, text) if *to == leader_run && text.starts_with("[capi] Plan check of \"root\""))));
 }
 
 #[tokio::test]
@@ -234,7 +234,7 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     assert!(!brief.contains("## The plan's prose"));
     assert!(brief.contains("- unclear, too: several numbered acceptance criteria on one line"));
     assert!(brief.contains("ask for each on its own line"));
-    assert!(brief.contains("- granularity, too: more than about six subtasks side by side"));
+    assert!(brief.contains("- granularity, too: more than four subtasks side by side"));
 }
 
 /// Its end was told before the check knew the run: the check stayed "already running".

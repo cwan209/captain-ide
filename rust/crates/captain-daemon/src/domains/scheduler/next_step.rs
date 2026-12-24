@@ -30,7 +30,7 @@ pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainEr
 }
 
 /// The newest leader of a task that is still a draft: it was to write the plan.
-pub(super) fn last_planner(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+pub(in crate::domains) fn last_planner(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
     if c.task_get(task)?.task.task.phase != TaskPhase::Draft {
         return Ok(None);
     }

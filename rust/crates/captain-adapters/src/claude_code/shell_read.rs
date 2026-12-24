@@ -87,7 +87,7 @@ fn looks(words: &[&str]) -> bool {
         "gh" => gh_reads(words),
         "curl" => curl_reads(args),
         "ps" => ps_reads(args),
-        "docker" => docker_reads(args),
+        "docker" | "podman" => docker_reads(args),
         "kubectl" => kubectl_reads(args),
         "aws" => aws_reads(args),
         "find" => find_reads(args),
@@ -311,24 +311,36 @@ fn docker_reads(args: &[&str]) -> bool {
         "--size",
         "--tail",
         "--timestamps",
+        "--type",
         "--until",
         "--verbose",
     ];
     let rest = match args {
         ["top", name] => return !flag(name),
         ["stats", rest @ ..] if rest.contains(&"--no-stream") => rest,
-        ["ps" | "images" | "version" | "logs" | "port", rest @ ..]
-        | ["system", "df", rest @ ..]
-        | [
-            "container" | "image" | "volume" | "network",
-            "ls",
+        [
+            "info" | "ps" | "images" | "version" | "logs" | "port" | "inspect" | "history" | "diff",
             rest @ ..,
         ] => rest,
+        [group, verb, rest @ ..] if docker_group_reads(group, verb) => rest,
         _ => return false,
     };
     rest.iter().all(|w| {
         !flag(w) || short(w, "aqfnlstv") || FLAGS.contains(&w.split('=').next().unwrap_or(w))
     })
+}
+
+fn docker_group_reads(group: &str, verb: &str) -> bool {
+    match group {
+        "system" => matches!(verb, "df" | "info"),
+        "context" => matches!(verb, "ls" | "show" | "inspect"),
+        "compose" => matches!(verb, "ls" | "ps" | "images" | "logs" | "version"),
+        "buildx" => matches!(verb, "ls" | "version" | "du"),
+        "container" | "image" | "volume" | "network" => {
+            matches!(verb, "ls" | "list" | "inspect")
+        }
+        _ => false,
+    }
 }
 
 /// Not secrets, and not flags that name a file or another server.

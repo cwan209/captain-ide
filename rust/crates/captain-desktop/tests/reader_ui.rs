@@ -313,3 +313,32 @@ fn a_wide_table_scrolls_to_its_last_column(cx: &mut TestAppContext) {
     });
     assert!(last(cx));
 }
+
+#[gpui_kit::test]
+fn a_patch_reads_as_its_diff_and_as_its_text(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pr.diff");
+    let patch = |new: &str| {
+        format!(
+            "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+{new}\ndiff --git a/b.go b/b.go\n--- a/b.go\n+++ b/b.go\n@@ -1 +1 @@\n-x\n+y\n"
+        )
+    };
+    std::fs::write(&file, patch("new")).unwrap();
+    let app = open(cx, &file);
+    let has = |app: &support::TestApp, id: &'static str, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| w.try_find(id).is_some())
+    };
+    assert!(has(&app, "patch-diff", cx) && has(&app, "patch-files", cx));
+    app.window(cx, |w, cx| support::click_label(w, "原文", cx));
+    assert!(has(&app, "reader-source", cx) && !has(&app, "patch-diff", cx));
+    app.window(cx, |w, cx| support::click_label(w, "改动", cx));
+    assert!(has(&app, "patch-diff", cx));
+
+    // Written over with something else, it is text.
+    std::fs::write(&file, "no patch at all\n").unwrap();
+    look_again(cx);
+    assert!(has(&app, "reader-source", cx));
+    std::fs::write(&file, patch("newer")).unwrap();
+    look_again(cx);
+    assert!(has(&app, "patch-diff", cx));
+}

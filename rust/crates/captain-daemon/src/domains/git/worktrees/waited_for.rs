@@ -65,6 +65,25 @@ impl Worktrees {
         Ok(out)
     }
 
+    /// Whether the task's branch has work that neither its merged PRs, which ended at `heads`, nor
+    /// the default branch has. `false` when git does not know any of them.
+    pub async fn has_more(&self, repo: &Path, task_id: &str, heads: &[String]) -> bool {
+        for head in heads {
+            if !self.ahead_of_pr(repo, task_id, head).await {
+                return false;
+            }
+        }
+        // Shipping may have found that the default branch has it all, and opened no PR.
+        let Ok((_, onto)) = self.fetch_default(repo).await else {
+            return true;
+        };
+        let tip = format!("refs/heads/{}", self.branch_of(task_id));
+        let both = ["merge-tree", "--write-tree", &onto, &tip];
+        let (both, tree) = (self.raw(repo, &both).await, format!("{onto}^{{tree}}"));
+        let now = self.raw(repo, &["rev-parse", &tree]).await;
+        both.code != 0 || now.code != 0 || both.stdout.trim() != now.stdout.trim()
+    }
+
     /// Whether `mine` is without the work of `theirs`. A squash has it under another commit.
     async fn lacks(&self, repo: &Path, mine: &str, theirs: &str) -> Result<bool, CaptainError> {
         let (m, t) = (format!("refs/heads/{mine}"), format!("refs/heads/{theirs}"));
@@ -151,5 +170,25 @@ mod tests {
             &["commit", "-q", "-m", "first (#1)"],
         );
         assert_eq!(told(&f, &second).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_went_on_after_its_merge_has_more_until_main_has_it_too() {
+        let f = fx();
+        let ws = f.tmp.path().join("ws");
+        let hub = f.tmp.path().join("hub.git");
+        let hub = hub.to_str().unwrap();
+        sh_git(&ws, &["clone", "-q", "--bare", ".", hub]);
+        sh_git(&ws, &["remote", "add", "origin", hub]);
+        let (first, _) = waiting(&f).await;
+        let tree = f.wt.ensure(&first.id).await.unwrap().path;
+        let tree = Path::new(&tree);
+        let merged = vec![sh_git(tree, &["rev-parse", "HEAD"]).trim().to_owned()];
+        assert!(!f.wt.has_more(&ws, &first.id, &merged).await);
+        commit_file(tree, "first.txt", "2");
+        assert!(f.wt.has_more(&ws, &first.id, &merged).await);
+        assert!(!f.wt.has_more(&ws, &first.id, &["0".repeat(40)]).await);
+        sh_git(tree, &["push", "-q", "origin", "HEAD:main"]);
+        assert!(!f.wt.has_more(&ws, &first.id, &merged).await);
     }
 }

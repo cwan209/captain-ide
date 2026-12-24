@@ -16,8 +16,23 @@ use crate::types::{
 /// Variables copied from the daemon's environment. Everything else is dropped: a daemon started
 /// from inside another Claude session carries `CLAUDE_CODE_*` variables that change the child's
 /// behaviour, and some (`DISABLE_TELEMETRY`, `DO_NOT_TRACK`…) switch off the inbox socket.
-pub const ENV_ALLOWLIST: [&str; 9] = [
-    "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+pub const ENV_ALLOWLIST: &[&str] = &[
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    // Where Docker listens with Colima, Rancher or Podman: without them tests find no Docker.
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "TESTCONTAINERS_HOST_OVERRIDE",
+    "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE",
+    "TESTCONTAINERS_RYUK_DISABLED",
 ];
 
 /// Copied for Claude itself only, not for the verify shell: where Claude keeps its config

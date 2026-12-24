@@ -66,6 +66,8 @@ pub(super) struct State {
     failed: HashMap<String, i64>,
     /// Leaders of finished trees that may still end their turn, and since when.
     ending: HashMap<String, Instant>,
+    /// A subtask still being merged, which kept its tree from its check in this pass.
+    pub(super) joining: Option<String>,
 }
 
 #[derive(Debug)]
@@ -355,7 +357,7 @@ impl Leaders {
                 self.start(
                     root,
                     Some(format!(
-                        "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Captain checks the task again once they are done. {tail}",
+                        "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Quoll checks the task again once they are done. {tail}",
                         fc.body
                     )),
                 )
@@ -416,7 +418,7 @@ impl Leaders {
                     self.lock().told_done.remove(&mid.task.id);
                     continue;
                 }
-                if self.worker_hands_over(&mid.task.id)? {
+                if self.worker_hands_over(&mid.task.id)? || self.not_joined(own)? {
                     continue;
                 }
                 if !self.lock().told_done.insert(mid.task.id.clone()) {
@@ -439,6 +441,7 @@ impl Leaders {
             // it would only fail again.
             if open.is_empty()
                 && failed_check.is_none()
+                && !self.not_joined(&below)?
                 && self.lock().told_done.insert(root.task.id.clone())
             {
                 if root.task.intent == TaskIntent::Verify {
@@ -595,7 +598,7 @@ impl Leaders {
         match res {
             Ok(()) => self.note(
                 root_id,
-                format!("Every subtask of {which} is done or cancelled. Captain set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
+                format!("Every subtask of {which} is done or cancelled. Quoll set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
             ),
             Err(err) => {
                 tracing::warn!(task = task.task.id, error = %err, "could not hand a finished tree to verification");

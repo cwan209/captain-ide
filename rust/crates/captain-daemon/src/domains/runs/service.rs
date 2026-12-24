@@ -106,9 +106,9 @@ const NOT_DELIVERED: &str = "A message could not be delivered safely";
 
 /// First message of a resumed session (§7.5). The agent reads it, so it is plain English.
 const RESUME_NOTE_LOSSLESS: &str =
-    "Captain restarted and your session was resumed. Nothing was lost; continue with your task.";
-const RESUME_NOTE_LOSSY: &str = "Your process was interrupted (Captain restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.";
-const RESUME_NOTE_BACKGROUND: &str = "Captain restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.";
+    "Quoll restarted and your session was resumed. Nothing was lost; continue with your task.";
+const RESUME_NOTE_LOSSY: &str = "Your process was interrupted (Quoll restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.";
+const RESUME_NOTE_BACKGROUND: &str = "Quoll restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.";
 
 /// Where the last turn's end is recorded in a run directory (read after a crash).
 const TURN_FILE: &str = "turn.json";
@@ -287,6 +287,9 @@ struct State {
     /// Runs whose agent never asks in its terminal (a worker without the full sandbox): only Captain's
     /// card can answer them, taken over or not.
     asks_only_here: HashSet<String>,
+    /// Runs whose own repository's commands need no card (`Adapter::runs_own_code`). Not those of
+    /// `agents.workerLimits: sandbox`: whoever set that wants to be asked.
+    own_code_free: HashSet<String>,
     /// Runs resumed by a message to an ended run.
     written_to: HashSet<String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).

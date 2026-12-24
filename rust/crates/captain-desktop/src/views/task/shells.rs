@@ -67,7 +67,11 @@ fn factory(task: String, dir: String) -> Factory {
         };
         let area = cx.entity();
         cx.default_global::<Kept>().0.insert(task.clone(), area);
-        Some(cx.new(|cx| TermPane::new("shell".into(), connect, cx).in_dir(&dir)))
+        Some(cx.new(|cx| {
+            TermPane::new("shell".into(), connect, cx)
+                .in_dir(&dir)
+                .taking_files()
+        }))
     })
 }
 

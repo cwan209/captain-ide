@@ -18,7 +18,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::captain::mode;
-use crate::views::captain::tray::{self, Tray};
+use crate::views::captain::tray::Tray;
 
 pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| NewTaskPage::new(window, cx)).into()
@@ -55,8 +55,8 @@ impl Refused {
             Self::Offline => (
                 "new-task-offline",
                 t!(
-                    "没连上 Captain 后台，还没交出去；连上后再交",
-                    "Not connected to the Captain daemon, so nothing was handed over; try again once connected"
+                    "没连上 Quoll 后台，还没交出去；连上后再交",
+                    "Not connected to the Quoll daemon, so nothing was handed over; try again once connected"
                 ),
             ),
         }
@@ -81,8 +81,8 @@ impl NewTaskPage {
             TextareaState::new(window, cx)
                 .auto_grow(6, 16)
                 .placeholder(t!(
-                    "要做什么？标题、仓库这些 Captain 来定",
-                    "What should be done? Captain fills in the rest"
+                    "要做什么？标题、仓库这些 Quoll 来定",
+                    "What should be done? Quoll fills in the rest"
                 ))
         });
         // ⌘N means "let me type": no click into the only box first. The page is kept between
@@ -178,7 +178,7 @@ impl Render for NewTaskPage {
         let (paste, drop) = (self.images.clone(), self.images.clone());
         v_flex()
             .id("new-task")
-            .on_drag_move(tray::wake_mouse)
+            .on_drag_move(crate::ui::file_drop::wake_mouse)
             .on_drop(move |paths: &ExternalPaths, _, cx| {
                 drop.update(cx, |t, cx| t.add_files(paths.paths(), cx));
             })
@@ -233,9 +233,9 @@ impl Render for NewTaskPage {
                     )
                     .child(parts::with_keys(
                         "new-task-submit-tip",
-                        parts::primary("new-task-submit", t!("交给 Captain", "Give to Captain"))
+                        parts::primary("new-task-submit", t!("交给 Quoll", "Give to Quoll"))
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                        t!("交给 Captain", "Give to Captain"),
+                        t!("交给 Quoll", "Give to Quoll"),
                         parts::key("cmd-enter"),
                     )),
             )

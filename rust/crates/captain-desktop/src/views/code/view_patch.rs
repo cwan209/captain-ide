@@ -15,6 +15,7 @@ use super::super::flipped;
 use super::super::grammars::with_languages;
 use super::super::model::{Body, DiffResult, DiffView, diff_call, parse};
 use super::super::patches::{Patch, Sig, has_lines, sig_in};
+use super::inner::AsPatch;
 use super::{BUILT_MAX, CodeView, STICKY_ROWS, Shown};
 use crate::ui::tone::Tone;
 use crate::views::task::editor::first_changed_line;
@@ -112,19 +113,28 @@ impl CodeView {
         if self.built.len() > BUILT_MAX {
             self.built.remove(0);
         }
+        let was = match &mut self.shown {
+            Shown::Patch { path: p, inner, .. } if p == path => std::mem::take(inner),
+            _ => AsPatch::No,
+        };
         self.shown = Shown::Patch {
             path: path.to_owned(),
             first: first_changed_line(&text),
             text,
             cut,
             state,
+            inner: AsPatch::No,
         };
+        self.read_inner(was, cx);
     }
 
     /// Lines or words of the open diff are selected: a new diff would drop them.
     pub(in crate::views::code) fn has_selection(&self, cx: &App) -> bool {
         if let Some(repo) = self.repo_on_screen() {
             return repo.read(cx).has_selection(cx);
+        }
+        if let Some(inner) = self.inner() {
+            return inner.has_selection(cx);
         }
         matches!(&self.shown, Shown::Patch { state, .. } if {
             let s = state.read(cx);
