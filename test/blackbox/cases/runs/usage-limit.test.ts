@@ -114,7 +114,7 @@ describe.skipIf(!realDaemonAvailable())('the usage limit', { timeout: 120_000 },
 
   // 12/24: the first try found the agents still starting, took them for gone and closed the card.
   // They sat at their prompts for good.
-  test('over while Captain was away: agents that take a while to start go on too', async () => {
+  test('over while Quoll was away: agents that take a while to start go on too', async () => {
     const { w, over } = await limited(4000, 3000);
     const { root } = await approvedTree(w, KIDS);
     await approve(w, root);
@@ -133,7 +133,7 @@ describe.skipIf(!realDaemonAvailable())('the usage limit', { timeout: 120_000 },
 
   // 12/23: there are limits of a single model. Each word to a Captain on another one closed the
   // card and sent every agent into the limit again, for a new card.
-  test('a turn of Captain has one agent try, and the card stays', async () => {
+  test('a turn of Quoll has one agent try, and the card stays', async () => {
     const w = await world({
       agents: { worker: 'at-limit-always', leader: 'idle', captain: 'captain' },
       env: { CAPTAIN_TEST_LIMIT_MS: '600000', CAPTAIN_SCHEDULER: '1' },

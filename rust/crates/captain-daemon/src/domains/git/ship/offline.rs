@@ -74,10 +74,11 @@ pub(crate) fn is_offline(why: &str) -> bool {
 
 /// The last line of such a card. The desktop app reads it (`views/asks/quiet.rs`).
 const KEEPS_TRYING: &str =
-    "Captain keeps trying by itself, and this card closes once the work is out.";
+    "Quoll keeps trying by itself, and this card closes once the work is out.";
 
 /// The card says that the network was away, and nothing else is in the way.
 fn is_offline_card(ask: &Ask) -> bool {
+    let body = ask.text();
     is_card(ask)
         && [
             "Could not push ",
@@ -85,7 +86,7 @@ fn is_offline_card(ask: &Ask) -> bool {
             BROKE_OFF,
         ]
         .iter()
-        .filter_map(|w| ask.body.split_once(w))
+        .filter_map(|w| body.split_once(w))
         .any(|(_, why)| is_offline(why))
 }
 
@@ -185,7 +186,7 @@ impl ShipTrees {
                 if n == 1 {
                     self.note(
                         &task.id,
-                        format!("GitHub did not answer, or the network was away: Captain tries again by itself. {why}"),
+                        format!("GitHub did not answer, or the network was away: Quoll tries again by itself. {why}"),
                     )?;
                 }
                 Ok(())
