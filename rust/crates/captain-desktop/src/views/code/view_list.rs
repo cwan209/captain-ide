@@ -1,23 +1,88 @@
-//! The code tab's list: the changed files under their folders, the subtasks not merged yet, and the files whose
-//! comments outlived them. Part of [`super::CodeView`]; split off to keep `view.rs` small.
+//! The code tab's list: the changed files under their folders, the subtasks not merged yet, and
+//! the files whose comments outlived them. Part of [`super::CodeView`]; split off to keep `view.rs`
+//! small.
 
 use std::collections::HashMap;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Div, SharedString, Stateful, TestSupportExt as _, div, px, relative};
+use gpui_kit::{
+    AnyElement, App, Div, SharedString, Stateful, TestSupportExt as _, div, px, relative,
+};
 
 use super::super::changed::{Line, lines};
 use super::super::model::Row;
 use super::super::note::diff_note;
 use super::super::review::{counts, gone};
+use super::super::test_files::{HideTests, is_test};
 use super::{CodeView, Shown};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
 impl CodeView {
+    /// Whether a file is left out of the list as a test. The open one never is: its diff would
+    /// stand there without a row.
+    fn hides(&self, path: &str) -> bool {
+        is_test(path) && self.selected.as_deref() != Some(path)
+    }
+
+    /// The rows the list shows. [`CodeView::rows`] has the hidden tests too.
+    pub(in crate::views::code) fn listed_rows(&self, cx: &App) -> Vec<Row> {
+        let mut rows = self.rows();
+        if hiding(cx) && !self.is_plain() {
+            rows.retain(|r| !matches!(r, Row::File { path, .. } if self.hides(path)));
+        }
+        rows
+    }
+
+    /// Nothing without a test among the changes. While they are hidden it says how many, so that
+    /// nobody takes the change for smaller than it is.
+    pub(super) fn tests_switch(&self, cx: &Context<Self>) -> Option<Button> {
+        let rows = self.rows();
+        let tests = rows.iter().filter_map(|r| match r {
+            Row::File { path, .. } if is_test(path) => Some(path),
+            _ => None,
+        });
+        let tests: Vec<&String> = tests.collect();
+        if tests.is_empty() {
+            return None;
+        }
+        let on = hiding(cx);
+        let label = if on {
+            let n = tests.iter().filter(|p| self.hides(p)).count();
+            tf!("已隐藏测试文件：{n}", "Test files hidden: {n}")
+        } else {
+            t!("隐藏测试文件", "Hide test files").to_owned()
+        };
+        Some(
+            parts::choice("code-hide-tests", label, on, cx)
+                .small()
+                .on_click(cx.listener(move |this, _, _, cx| this.hide_tests(!on, cx))),
+        )
+    }
+
+    fn hide_tests(&mut self, on: bool, cx: &mut Context<Self>) {
+        cx.default_global::<HideTests>().set(on);
+        // The open diff goes with its row, to the first file left.
+        if on && self.selected.as_deref().is_some_and(is_test) {
+            self.selected = None;
+            self.page = None;
+            self.shown = Shown::Nothing;
+            self.notes.update(cx, |n, cx| {
+                n.put_away(cx);
+            });
+            if let Some(path) = self.top_file(cx) {
+                self.open_file(path, cx);
+            }
+        }
+        self.open_first(cx);
+        cx.notify();
+    }
+
     /// The line above the file list: the load error, the no-repo note, or the diff's own note.
     fn list_note(&self, plain: bool) -> Option<String> {
         match self.state.error(&self.task_id) {
@@ -54,7 +119,7 @@ impl CodeView {
             })
             .collect();
         let (mut dirs, mut files) = (0, 0);
-        let rows: Vec<AnyElement> = lines(all, &|dir| !self.shut.contains(dir))
+        let rows: Vec<AnyElement> = lines(self.listed_rows(cx), &|dir| !self.shut.contains(dir))
             .into_iter()
             .map(|line| {
                 let n = if matches!(line, Line::Dir { .. }) {
@@ -285,6 +350,10 @@ impl CodeView {
                 cx.notify();
             }))
     }
+}
+
+fn hiding(cx: &App) -> bool {
+    cx.try_global::<HideTests>().is_some_and(HideTests::on)
 }
 
 fn no_repo_note() -> String {

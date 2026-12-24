@@ -32,7 +32,7 @@ fn data() -> Data {
 }
 
 fn diff(files: usize, path: Option<&str>) -> Value {
-    let files: Vec<Value> = ["src/a.rs", "src/b.rs"][..files]
+    let files: Vec<Value> = ["src/a.rs", "src/b.rs", "src/a_test.rs"][..files]
         .iter()
         .map(|p| {
             json!({"path": p, "oldPath": null, "status": "modified", "additions": 1,
@@ -111,6 +111,40 @@ fn the_changed_files_stand_under_their_folders(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find(("code-row", 0usize)).selected(), Some(true));
     });
+}
+
+/// Luke 12/24: "add a hide test file toggle".
+#[gpui_kit::test]
+fn test_files_can_be_hidden(cx: &mut TestAppContext) {
+    let app = open(cx, 3, 1280.);
+    let row = |w: &mut gpui_kit::Window, i: usize| {
+        let row = w.try_find(("code-row", i))?;
+        Some(row.label()?.to_owned())
+    };
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("code-hide-tests").label(), Some("隐藏测试文件"));
+        assert_eq!(row(w, 1).as_deref(), Some("M src/a_test.rs"));
+        w.click(("code-row", 1usize), cx);
+    });
+    // The open test's diff goes with it, and what is hidden stays counted.
+    app.window(cx, |w, cx| w.click("code-hide-tests", cx));
+    app.window(cx, |w, _| {
+        let switch = w.find("code-hide-tests");
+        assert_eq!(switch.label(), Some("已隐藏测试文件：1"));
+        assert_eq!(switch.selected(), Some(true));
+        assert_eq!(w.find("side-code").label(), Some("代码 3"));
+        assert_eq!(w.find(("code-row", 0usize)).selected(), Some(true));
+        assert_eq!(row(w, 1).as_deref(), Some("M src/b.rs"));
+        assert_eq!(row(w, 2), None);
+    });
+    app.window(cx, |w, cx| w.click("code-hide-tests", cx));
+    app.window(cx, |w, _| assert!(row(w, 2).is_some()));
+}
+
+#[gpui_kit::test]
+fn without_tests_there_is_nothing_to_hide(cx: &mut TestAppContext) {
+    let app = open(cx, 2, 1280.);
+    app.window(cx, |w, _| assert!(w.try_find("code-hide-tests").is_none()));
 }
 
 /// The 代码 tab is the same view with the room to put the list at the left.

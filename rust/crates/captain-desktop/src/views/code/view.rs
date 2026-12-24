@@ -455,9 +455,14 @@ impl CodeView {
             .child(div().flex_none().child(self.view_switch(cx)))
     }
 
-    fn nothing_open(&self) -> &'static str {
+    fn nothing_open(&self, cx: &App) -> &'static str {
         if self.reading() {
             t!("正在读取改动…", "Loading the changes…")
+        } else if self.top_file(cx).is_none() && self.has_files() {
+            t!(
+                "改动的文件都是测试，现在隐藏着",
+                "Every changed file is a test, and tests are hidden"
+            )
         } else if self.stacked {
             t!("在上面选一个文件", "Pick a file above")
         } else {
@@ -473,7 +478,7 @@ impl CodeView {
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
-                .child(self.nothing_open())
+                .child(self.nothing_open(cx))
                 .into_any_element(),
             Shown::Loading => div()
                 .p_6()

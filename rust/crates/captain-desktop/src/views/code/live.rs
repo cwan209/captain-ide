@@ -3,9 +3,11 @@
 
 use std::time::Duration;
 
+use gpui_kit::App;
 use gpui_kit::prelude::*;
 
 use super::changed::{Line, lines};
+use super::model::Row;
 use super::notes::Notes;
 use super::view::CodeView;
 use crate::app::nav;
@@ -80,15 +82,23 @@ impl CodeView {
         if !self.stacked || self.open_path().is_some() || self.is_plain() {
             return;
         }
-        // The top one on screen, which is not the first the daemon names.
-        let lines = lines(self.rows(), &|_| true);
-        let first = lines.into_iter().find_map(|l| match l {
-            Line::File { path, .. } => Some(path),
-            Line::Dir { .. } | Line::Pending { .. } => None,
-        });
-        if let Some(path) = first {
+        if let Some(path) = self.top_file(cx) {
             self.open_file(path, cx);
         }
+    }
+
+    /// Whether anything changed here, shown or not.
+    pub(super) fn has_files(&self) -> bool {
+        self.rows().iter().any(|r| matches!(r, Row::File { .. }))
+    }
+
+    /// The file at the top of the list on screen, which is not the first the daemon names.
+    pub(super) fn top_file(&self, cx: &App) -> Option<String> {
+        let lines = lines(self.listed_rows(cx), &|_| true);
+        lines.into_iter().find_map(|l| match l {
+            Line::File { path, .. } => Some(path),
+            Line::Dir { .. } | Line::Pending { .. } => None,
+        })
     }
 
     /// The next look starts once the last answer is in: a slow repository is never asked twice.
