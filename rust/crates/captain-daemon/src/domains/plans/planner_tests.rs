@@ -124,7 +124,7 @@ async fn the_draft_trees_leader_writes_and_submits_its_plan() {
         !to_captain(&h)
             .iter()
             .any(|t| t.contains("which b?") || t.contains("too coarse")),
-        "Captain heard it too"
+        "Quoll heard it too"
     );
 
     // Approved: the same leader leads it, no second one.
@@ -230,4 +230,161 @@ async fn a_comment_written_just_before_a_send_back_reaches_the_leader_once() {
     settle().await;
     let heard = sent_to(&h, &run).join("\n");
     assert_eq!(heard.matches("make it smaller").count(), 1, "{heard}");
+}
+
+async fn draft(
+    h: &Harness,
+    l: Option<&crate::caller::Caller>,
+    title: &str,
+    under: &Value,
+) -> Value {
+    let mut p = json!({"title": title, "brief": "b", "acceptance": "a", "phase": "draft"});
+    if !under.is_null() {
+        p["parentId"] = under.clone();
+    }
+    match l {
+        Some(l) => as_leader(h, l, "task.create", p).await["task"]["id"].clone(),
+        None => h.ok("task.create", p).await["task"]["id"].clone(),
+    }
+}
+
+async fn submit(
+    h: &Harness,
+    l: &crate::caller::Caller,
+    root: &Value,
+) -> Result<Value, captain_protocol::ErrorBody> {
+    h.call_as(
+        l,
+        "plan.submit",
+        json!({"id": root}),
+        CallOptions::default(),
+    )
+    .await
+}
+
+/// Luke 12/24: the page went from the goal straight to the tasks.
+#[tokio::test]
+async fn a_leaders_plan_with_several_subtasks_needs_an_opening() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    let write =
+        |parts: Value, version: u32| json!({"id": root, "parts": parts, "expectVersion": version});
+    draft(&h, Some(&l), "engine", &root).await;
+    draft(&h, Some(&l), "eviction", &root).await;
+    let bare = write(json!({"goal": "Fast reads"}), 0);
+    as_leader(&h, &l, "plan.setParts", bare).await;
+    submit(&h, &l, &root).await.unwrap();
+
+    draft(&h, Some(&l), "bench", &root).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    assert!(e.message.contains("`opening` is missing"), "{}", e.message);
+    let full = json!({"goal": "Fast reads", "opening": {
+        "problem": "A read takes 80 ms.",
+        "today": {"text": "Each read asks the disk."},
+        "after": {"text": "Most ask the memory.", "drawing": "flowchart LR\n  read --> cache --> disk"},
+        "approach": "The engine first.",
+    }});
+    as_leader(&h, &l, "plan.setParts", write(full, 1)).await;
+    submit(&h, &l, &root).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_plan_with_gaps_is_refused_twice_at_most() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    for title in ["engine", "eviction", "bench"] {
+        draft(&h, Some(&l), title, &root).await;
+    }
+    let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
+    as_leader(&h, &l, "plan.setProse", prose).await;
+    assert!(submit(&h, &l, &root).await.is_err());
+    // Twice in one command: nobody read the refusal, so it does not count.
+    assert!(submit(&h, &l, &root).await.is_err());
+    h.rt.clock.advance(60_000);
+    assert!(submit(&h, &l, &root).await.is_err());
+    h.rt.clock.advance(60_000);
+    let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
+    assert!(
+        review["body"].as_str().unwrap().contains("not complete"),
+        "{review}"
+    );
+
+    // Sent back, the plan is held to the rules again.
+    h.ok("ask.answer", json!({"id": review["id"], "text": "redo it"}))
+        .await;
+    settle().await;
+    assert!(submit(&h, &l, &root).await.is_err());
+}
+
+/// Luke 12/24: seven tasks in one row, planned twice.
+#[tokio::test]
+async fn a_plan_with_five_side_by_side_or_a_long_row_goes_back_to_its_leader() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    let mut tasks = Vec::new();
+    for title in ["one", "two", "three", "four", "five"] {
+        tasks.push(draft(&h, Some(&l), title, &root).await);
+    }
+    for w in tasks.windows(2) {
+        let p = json!({"blockerId": w[0], "blockedId": w[1]});
+        as_leader(&h, &l, "task.addDep", p).await;
+    }
+    let parts = json!({"goal": "Fast reads", "opening": {
+        "problem": "Slow.",
+        "today": {"text": "Each read asks the disk."},
+        "after": {"text": "Most ask the memory.", "drawing": "flowchart LR\n  a --> b"},
+        "approach": "The engine first.",
+    }});
+    let p = json!({"id": root, "parts": parts, "expectVersion": 0});
+    as_leader(&h, &l, "plan.setParts", p).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(
+        e.message
+            .contains("1. \"KV cache\" has 5 subtasks side by side"),
+        "{}",
+        e.message
+    );
+    assert!(
+        e.message.contains("2. Under \"KV cache\", 5 subtasks wait"),
+        "{}",
+        e.message
+    );
+
+    h.rt.clock.advance(60_000);
+    let part = draft(&h, Some(&l), "Reads are fast", &root).await;
+    for t in &tasks[1..] {
+        let v = h.ok("task.get", json!({"id": t})).await["task"]["version"].clone();
+        let p = json!({"id": t, "newParentId": part, "expectVersion": v});
+        as_leader(&h, &l, "task.move", p).await;
+    }
+    // Four of them still wait one for the other, which was said once and may be right.
+    let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
+    assert!(
+        !review["body"].as_str().unwrap().contains("side by side"),
+        "{review}"
+    );
+}
+
+#[tokio::test]
+async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    for title in ["one", "two", "three", "four", "five"] {
+        draft(&h, Some(&l), title, &root).await;
+    }
+    let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
+    as_leader(&h, &l, "plan.setProse", prose).await;
+    for _ in 0..2 {
+        let e = submit(&h, &l, &root).await.unwrap_err();
+        assert!(e.message.contains("side by side"), "{}", e.message);
+        h.rt.clock.advance(60_000);
+    }
+    let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
+    let body = review["body"].as_str().unwrap();
+    assert!(body.contains("more than four tasks side by side"), "{body}");
 }

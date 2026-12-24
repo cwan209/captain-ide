@@ -107,7 +107,7 @@ impl TaskConfig {
             let e = e.replace(&format!("{named}: "), &format!("\"{section}\" is wrong, "));
             Err(
                 CaptainError::new(ErrorCode::Validation, format!("{UNUSABLE}: {e}"))
-                    .with_hint("correct the file in Captain's folder, then try again"),
+                    .with_hint("correct the file in Quoll's folder, then try again"),
             )
         })
     }

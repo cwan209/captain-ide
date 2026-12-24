@@ -217,6 +217,8 @@ impl PlanPage {
             _table: on_table,
             _kept: kept,
         };
+        page.pick_up(cx);
+        cx.observe_self(|p, cx| p.keep_picks(cx)).detach();
         page.sync(cx);
         page
     }
@@ -419,8 +421,8 @@ impl PlanPage {
     fn not_read(&self, cx: &App) -> impl IntoElement + use<> {
         let words = if !self.store.read(cx).data().connected {
             t!(
-                "还没读到计划：没连上 Captain 后台，连上后会显示。",
-                "The plan has not been read: not connected to the Captain daemon. It shows once connected."
+                "还没读到计划：没连上 Quoll 后台，连上后会显示。",
+                "The plan has not been read: not connected to the Quoll daemon. It shows once connected."
             )
             .to_owned()
         } else if let Some(why) = self.data.error.as_ref().filter(|_| self.reading == 0) {

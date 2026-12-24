@@ -35,6 +35,7 @@ impl Leaders {
                 || t.phase != TaskPhase::Approved
                 || !self.store.query(|c| c.news_since_last_status(&t.id))?
                 || self.worker_hands_over(&t.id)?
+                || self.not_joined(own)?
             {
                 continue;
             }

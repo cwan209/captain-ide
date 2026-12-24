@@ -186,7 +186,7 @@ impl ShipTrees {
         }
         tracing::info!(task, url = p.url, merged, "PR merged for the person");
         let said = if merged {
-            format!("Merged by the person in Captain: {}", p.url)
+            format!("Merged by the person in Quoll: {}", p.url)
         } else {
             format!("The person asked GitHub to merge {}", p.url)
         };

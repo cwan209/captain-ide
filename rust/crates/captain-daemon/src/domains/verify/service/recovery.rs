@@ -90,7 +90,7 @@ impl Verify {
             if a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(CUT_SHORT) {
                 let p = DismissParams {
                     id: a.id,
-                    reason: Some("Captain restarted and tries again".into()),
+                    reason: Some("Quoll restarted and tries again".into()),
                 };
                 let _ = self
                     .store

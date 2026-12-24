@@ -1,6 +1,6 @@
 //! Sends the person's plan comments to whoever can act on them (§5.5 `route_to`; design: to the
 //! owner or leader, not always Captain). A draft task is its planner's: the leader writing the
-//! tree's plan, else Captain (it drafted the plan); an
+//! tree's plan, resumed if its run ended, else Captain (it drafted the plan); an
 //! approved one goes to its live worker, else the nearest live leader, else Captain. Only the
 //! person's comments are sent: agents' replies and a plan check's findings are for the person to
 //! read.
@@ -16,13 +16,12 @@ use std::time::Duration;
 use captain_adapters::Origin;
 use captain_core::domains::comments::ThreadIdParams;
 use captain_core::{
-    AskKind, AskListParams, AskState, CommentField, CommentListParams, CommentThread,
-    CommentThreadState, Core, RunRole, TaskPhase,
+    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, TaskPhase,
 };
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 
-use super::{planner, top_of};
+use super::{ended_planner, planner};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
@@ -33,11 +32,10 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-const DEFAULT_BATCH_MS: u64 = 8000;
-/// While a plan waits for the person's review: they read on between two comments. Sent after the
-/// first one, the leader rewrote the plan under them and needed a second round for the rest
-/// (real Claude, 12/23). Sending the plan back does not wait.
-const REVIEW_BATCH_MS: u64 = 60_000;
+/// Each comment goes out at once: the person wants to be answered while they read on (Luke 12/24;
+/// a plan under review used to wait a minute for their next one). An agent at work takes it up in
+/// the turn it is in. The moment is for several sent together.
+const BATCH_MS: u64 = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
@@ -91,7 +89,6 @@ pub struct CommentRouting {
     store: Arc<Store>,
     asks: Arc<Asks>,
     batch: Duration,
-    review_batch: Duration,
     heard: Heard,
     state: Mutex<State>,
 }
@@ -100,8 +97,7 @@ impl CommentRouting {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, asks: Arc<Asks>) -> Arc<Self> {
         let test = rt.config.test_ms("CAPTAIN_TEST_COMMENT_BATCH_MS");
-        let ms = |default| Duration::from_millis(test.unwrap_or(default));
-        let (batch, review_batch) = (ms(DEFAULT_BATCH_MS), ms(REVIEW_BATCH_MS));
+        let batch = Duration::from_millis(test.unwrap_or(BATCH_MS));
         let heard = Heard::named(&rt.config.home, "comments-heard.json");
         Arc::new(Self {
             rt,
@@ -109,7 +105,6 @@ impl CommentRouting {
             store,
             asks,
             batch,
-            review_batch,
             state: Mutex::new(State::default()),
         })
     }
@@ -263,11 +258,6 @@ impl CommentRouting {
                 return self.dealt_with(&[item]);
             }
         };
-        let wait = if self.in_review(&item.task_id) {
-            self.review_batch
-        } else {
-            self.batch
-        };
         let key = target.key();
         let generation = {
             let mut st = self.lock();
@@ -282,7 +272,7 @@ impl CommentRouting {
         };
         let me = Arc::clone(self);
         tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
+            tokio::time::sleep(me.batch).await;
             me.send(&key, Some(generation)).await;
         });
     }
@@ -330,24 +320,6 @@ impl CommentRouting {
         }
     }
 
-    /// The person has a plan with this task before them, to approve or send back.
-    pub(super) fn in_review(&self, task_id: &str) -> bool {
-        let found = self.store.query(|c| {
-            let nodes = c.task_nodes()?;
-            let Some(root) = nodes.get(task_id).and_then(|n| top_of(&nodes, n)) else {
-                return Ok(false);
-            };
-            let asks = c.ask_list(&AskListParams {
-                task_id: Some(root),
-                state: Some(AskState::Open),
-                limit: Some(200),
-                ..AskListParams::default()
-            })?;
-            Ok(asks.items.iter().any(|a| a.kind == AskKind::PlanReview))
-        });
-        found.unwrap_or(false)
-    }
-
     fn target_of(&self, item: &Item) -> Result<Option<Target>, CaptainError> {
         let on_code = self.store.query(|c| c.comment_get(&item.thread_id))?;
         if on_code.is_some_and(|t| t.field == CommentField::Code) {
@@ -366,9 +338,11 @@ impl CommentRouting {
                 return Ok(Some(Target::Captain));
             };
             if node.task.phase == TaskPhase::Draft {
-                return Ok(Some(
-                    planner(c, task_id)?.map_or(Target::Captain, Target::Run),
-                ));
+                let writer = match planner(c, task_id)? {
+                    Some(run) => Some(run),
+                    None => ended_planner(c, task_id)?,
+                };
+                return Ok(Some(writer.map_or(Target::Captain, Target::Run)));
             }
             if let Some(run_id) = &node.current_run_id {
                 let run = c.run_get(run_id)?.run;
@@ -426,20 +400,26 @@ impl CommentRouting {
         let gone = match &batch.target {
             Target::Code(_) => false,
             Target::Captain => true,
-            Target::Run(id) => !self
-                .store
-                .query(|c| c.run_get(id))
-                .is_ok_and(|r| r.run.state.is_live()),
+            Target::Run(id) => self.has_ended(id),
         };
         let now = batch.items.first().filter(|_| gone);
         now.and_then(|it| self.target_for(&it.task_id).ok())
             .unwrap_or_else(|| batch.target.clone())
     }
 
+    fn has_ended(&self, run: &str) -> bool {
+        let run = self.store.query(|c| c.run_get(run));
+        !run.is_ok_and(|r| r.run.state.is_live())
+    }
+
     async fn deliver(&self, target: &Target, key: &str, text: &str, words: &str) {
         let rc = self.rt.run_control();
         let sent = match target {
             Target::Captain => rc.relay_to_captain(text).await,
+            Target::Run(id) if self.has_ended(id) => rc
+                .write_to_agent(id, text, words, Origin::User)
+                .await
+                .map(|_| ()),
             Target::Run(id) => rc.send_to_run(id, text, Origin::User).await.map(|_| ()),
             Target::Code(id) => rc
                 .write_to_agent(id, text, words, Origin::User)
@@ -452,7 +432,7 @@ impl CommentRouting {
         if !matches!(target, Target::Captain)
             && let Err(e) = rc.relay_to_captain(text).await
         {
-            tracing::warn!(error = %e, "could not tell Captain about plan comments");
+            tracing::warn!(error = %e, "could not tell Quoll about plan comments");
         }
     }
 }

@@ -10,6 +10,16 @@ pub(super) struct Simple {
     pub words: Vec<String>,
     /// Reads what the command before it prints.
     pub piped: bool,
+    /// The files its output goes to ([`commands_with_files`] only).
+    pub writes: Vec<String>,
+}
+
+/// What of the shell [`split`] follows besides plain commands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Follow {
+    Plain,
+    Texts,
+    Files,
 }
 
 /// Characters that mean only themselves outside quotes, in bash and zsh.
@@ -27,14 +37,57 @@ fn after_home(rest: &str) -> Option<&str> {
 /// do anything besides running them: expand, substitute, redirect to a file, or put a command in
 /// the background.
 pub(super) fn commands(line: &str) -> Option<Vec<Simple>> {
-    split(line, false)
+    split(line, Follow::Plain)
 }
 
 /// [`commands`], also of several lines and with the ways agents write a long text as an argument:
 /// escapes in double quotes, and `"$(cat <<'EOF' … EOF)"`. Not for a line that is allowed without
 /// the person's yes: macOS's old bash can read such a text differently.
 pub(super) fn commands_with_text(line: &str) -> Option<Vec<Simple>> {
-    split(line, true)
+    split(line, Follow::Texts)
+}
+
+/// [`commands_with_text`], also with output sent to files.
+pub(super) fn commands_with_files(line: &str) -> Option<Vec<Simple>> {
+    split(line, Follow::Files)
+}
+
+/// What follows a redirection of output to a file at the start of `rest`.
+fn after_redirect(rest: &str) -> Option<&str> {
+    ["&>>", "&>", "2>>", "2>", "1>>", "1>", ">>", ">"]
+        .into_iter()
+        .find_map(|r| rest.strip_prefix(r))
+        .map(|r| r.trim_start_matches([' ', '\t']))
+        .filter(|r| !r.is_empty() && !r.starts_with(['&', '(', '|', '>', '<', ';', '\n']))
+}
+
+/// What follows a redirection at the start of `rest`, and whether that is the name of a file.
+/// Outer `None`: one that cannot be followed.
+#[allow(clippy::option_option)]
+fn output(rest: &str, follow: Follow) -> Option<Option<(&str, bool)>> {
+    // Error output joined or dropped, as agents write it by habit.
+    if let Some(r) = rest
+        .strip_prefix("2>&1")
+        .or_else(|| rest.strip_prefix("2>/dev/null"))
+    {
+        let ends = r.is_empty() || r.starts_with([' ', '|', ';']);
+        return ends.then_some(Some((r, false)));
+    }
+    let file = (follow == Follow::Files).then(|| after_redirect(rest));
+    Some(file.flatten().map(|r| (r, true)))
+}
+
+/// Puts the finished `word` where it belongs: the command's words, or the files it writes.
+fn finish(out: &mut [Simple], word: &mut Option<String>, to_file: &mut bool) -> Option<()> {
+    if let Some(w) = word.take() {
+        let last = out.last_mut()?;
+        if std::mem::take(to_file) {
+            last.writes.push(w);
+        } else {
+            last.words.push(w);
+        }
+    }
+    Some(())
 }
 
 /// The text of a double-quoted word that `rest` is the inside of, and what follows the word.
@@ -71,20 +124,18 @@ fn quoted_text(rest: &str) -> Option<(String, &str)> {
     None
 }
 
-fn split(line: &str, texts: bool) -> Option<Vec<Simple>> {
+fn split(line: &str, follow: Follow) -> Option<Vec<Simple>> {
+    let texts = follow != Follow::Plain;
+    let mut to_file = false;
     let mut out = vec![Simple::default()];
     let mut word: Option<String> = None;
     let mut rest = line.trim();
     while let Some(c) = rest.chars().next() {
-        // Error output joined or dropped, as agents write it by habit.
         if word.is_none()
-            && let Some(r) = rest
-                .strip_prefix("2>&1")
-                .or_else(|| rest.strip_prefix("2>/dev/null"))
+            && !to_file
+            && let Some((r, file)) = output(rest, follow)?
         {
-            if !(r.is_empty() || r.starts_with([' ', '|', ';'])) {
-                return None;
-            }
+            to_file = file;
             rest = r;
             continue;
         }
@@ -92,7 +143,7 @@ fn split(line: &str, texts: bool) -> Option<Vec<Simple>> {
             .into_iter()
             .find(|j| rest.starts_with(j) && (texts || *j != "\n"));
         if let Some(j) = joint {
-            out.last_mut()?.words.extend(word.take());
+            finish(&mut out, &mut word, &mut to_file)?;
             rest = rest[j.len()..].trim_start_matches([' ', '\t']);
             if texts {
                 rest = rest.trim_start();
@@ -107,6 +158,7 @@ fn split(line: &str, texts: bool) -> Option<Vec<Simple>> {
             out.push(Simple {
                 words: Vec::new(),
                 piped: j == "|",
+                writes: Vec::new(),
             });
             continue;
         }
@@ -122,7 +174,7 @@ fn split(line: &str, texts: bool) -> Option<Vec<Simple>> {
         }
         rest = &rest[c.len_utf8()..];
         match c {
-            ' ' | '\t' => out.last_mut()?.words.extend(word.take()),
+            ' ' | '\t' => finish(&mut out, &mut word, &mut to_file)?,
             '\'' => {
                 let (text, after) = rest.split_once('\'')?;
                 word.get_or_insert_default().push_str(text);
@@ -167,6 +219,6 @@ fn split(line: &str, texts: bool) -> Option<Vec<Simple>> {
             _ => return None,
         }
     }
-    out.last_mut()?.words.extend(word);
+    finish(&mut out, &mut word, &mut to_file)?;
     out.iter().all(|s| !s.words.is_empty()).then_some(out)
 }

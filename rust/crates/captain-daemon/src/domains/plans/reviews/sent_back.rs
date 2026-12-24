@@ -85,7 +85,7 @@ impl PlanReviews {
             // The card decides, not who drafted what is there now: with its leader gone, a plan
             // without subtasks looks like the person's own, and the note reached nobody
             // (exploratory test 12/23).
-            if !ask.body.contains(PLAN_REVIEW_SEND_BACK)
+            if !ask.text().contains(PLAN_REVIEW_SEND_BACK)
                 || !draft_roots(c)?.contains_key(&root.task.id)
             {
                 return Ok(None);
@@ -118,6 +118,7 @@ impl PlanReviews {
             .unwrap_or_else(PoisonError::into_inner)
             .entry(root_id.clone())
             .or_default() += 1;
+        self.forget_gaps(&root_id);
         self.comments.discard_for(&root_id, to.as_deref());
         let rc = self.rt.run_control();
         let sent = match &to {

@@ -19,9 +19,11 @@
 //! stays a draft until it submits again.
 
 mod drafts;
+mod gaps;
 mod sent_back;
 
 use drafts::{DraftTree, asked_trees, draft_roots, drafted_by_person, lacks_prose, reviews_of};
+use gaps::Gaps;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -71,6 +73,8 @@ pub struct PlanReviews {
     reminded: Mutex<HashMap<String, (String, u32)>>,
     /// Times the person sent each tree's plan back: a resubmit after one is checked again.
     sent_back: Mutex<HashMap<String, u32>>,
+    /// Times each tree's leader was told what its plan lacks.
+    told_gaps: Mutex<HashMap<String, gaps::Told>>,
 }
 
 /// What a committed batch asks of the reviews, picked under the store lock.
@@ -94,12 +98,13 @@ impl PlanReviews {
             subs: Mutex::new(Vec::new()),
             reminded: Mutex::new(HashMap::new()),
             sent_back: Mutex::new(HashMap::new()),
+            told_gaps: Mutex::new(HashMap::new()),
         })
     }
 
     /// `plan.submit`: the tree holding `id` is ready; its open review (filed now if none).
     pub fn submit(&self, call: &Call, p: &SubmitParams) -> Result<Ask, CaptainError> {
-        let (tree, open, by_person) = self.store.query(|c| {
+        let (tree, open, by_person, gaps) = self.store.query(|c| {
             let task = c.task_get(&p.id)?.task;
             let nodes = c.task_nodes()?;
             let top = nodes.get(&task.task.id).and_then(|n| top_of(&nodes, n));
@@ -128,11 +133,21 @@ impl PlanReviews {
                     "capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json, 0 at first> (goal, decisions, risks), then submit again"
                 )));
             }
-            Ok((tree, open, by_person))
+            let root = &tree.root.task.id;
+            // The person may hand in what they like, and Captain has not read the leader's guide.
+            let by_leader = call.caller.actor != "user" && planner(c, root)?.is_some();
+            let gaps = if by_leader {
+                gaps::find(c, root)?
+            } else {
+                Gaps::default()
+            };
+            Ok((tree, open, by_person, gaps))
         })?;
-        let body = review_body(&tree.root, p.note.as_deref(), by_person);
+        self.refuse_gaps(&tree.root.task.id, &gaps)?;
+        let note = gaps::noted(p.note.as_deref(), &gaps);
+        let body = review_body(&tree.root, note.as_deref(), by_person);
         if let Some(open) = open {
-            if open.body == body || p.note.is_none() {
+            if open.text() == body || p.note.is_none() {
                 return Ok(open);
             }
             // A resubmission with a new note replaces the open review, so the card shows what
@@ -183,7 +198,7 @@ impl PlanReviews {
     /// plan): a changed, unsubmitted draft of its own gets a reminder the first time and its
     /// review the next. Returns the reminders to send.
     fn file_missing(&self, leader: Option<&str>) -> Result<Vec<String>, CaptainError> {
-        let (due, rested): (Vec<DraftTree>, Vec<String>) = self.store.query(|c| {
+        let (due, rested): (Vec<(DraftTree, Gaps)>, Vec<String>) = self.store.query(|c| {
             let mut due = Vec::new();
             let mut rested = Vec::new();
             let asked = asked_trees(c)?;
@@ -219,7 +234,11 @@ impl PlanReviews {
                     rested.push(tree.root.task.id);
                     continue;
                 }
-                due.push(tree);
+                let gaps = match leader {
+                    Some(_) => gaps::find(c, &tree.root.task.id)?,
+                    None => Gaps::default(),
+                };
+                due.push((tree, gaps));
             }
             Ok((due, rested))
         })?;
@@ -231,24 +250,25 @@ impl PlanReviews {
             for id in &rested {
                 reminded.remove(id);
             }
-            for tree in due {
+            for (tree, gaps) in due {
                 let times = match reminded.remove(&tree.root.task.id) {
                     Some((at, _)) if at == tree.changed_at => MOST_REMINDERS,
                     Some((_, n)) => n,
                     None => 0,
                 };
                 if times >= MOST_REMINDERS {
-                    files.push(tree.root);
+                    files.push((tree.root, gaps));
                 } else {
-                    reminders.push(reminder(&tree.root));
+                    reminders.push(reminder(&tree.root, &gaps.all()));
                     let now = (tree.changed_at, times.saturating_add(1));
                     reminded.insert(tree.root.task.id.clone(), now);
                 }
             }
         }
-        for root in files {
+        for (root, gaps) in files {
+            let note = gaps::noted(None, &gaps);
             let cp = CreateAskParams {
-                body: review_body(&root, None, false),
+                body: review_body(&root, note.as_deref(), false),
                 task_id: Some(root.task.id.clone()),
                 kind: Some(AskKind::PlanReview),
                 route_to: Some("user".into()),
@@ -305,7 +325,7 @@ impl PlanReviews {
                 text.push_str(&self.comments.hand_over(&task.task.id));
                 self.comments.no_more_waiting(&task.task.id).await;
                 if let Err(err) = self.rt.run_control().notify_captain(&text).await {
-                    tracing::warn!(error = %err, "could not tell Captain a plan was approved");
+                    tracing::warn!(error = %err, "could not tell Quoll a plan was approved");
                 }
             } else {
                 let dp = DismissParams {
@@ -415,6 +435,9 @@ impl PlanReviews {
     }
 
     async fn on_batch(self: Arc<Self>, w: Work) {
+        for id in &w.approved {
+            self.forget_gaps(id);
+        }
         for id in &w.answered {
             if let Err(err) = self.forward_sent_back(id).await {
                 tracing::warn!(error = %err, "could not forward a sent-back plan");
@@ -438,12 +461,18 @@ fn was_sent_back(review: &Ask) -> bool {
     review.state == AskState::Answered && review.answer.as_deref() != Some(APPROVED)
 }
 
-fn reminder(root: &TaskNode) -> String {
+fn reminder(root: &TaskNode, gaps: &[String]) -> String {
     let id = short_id(&root.task.id);
-    format!(
+    let mut text = format!(
         "[plan not submitted] Your draft plan \"{}\" ({id}) changed or was sent back, but you did not submit it: the person has not been asked to review it and no plan check ran. If the tree is complete, write its prose unless it has some (`capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json, 0 at first>`: goal, decisions, risks), then run `capi plan submit {id} --note \"<what to look at>\"` and act on the plan check as usual. If you are still building it or waiting for the person, reply \"ok\": it goes to their Needs you as it is when your next turn ends.",
         root.task.title
-    )
+    );
+    if !gaps.is_empty() {
+        text.push_str(" The plan still lacks: ");
+        text.push_str(&gaps.join("; "));
+        text.push('.');
+    }
+    text
 }
 
 /// `/approv|批准/i`.

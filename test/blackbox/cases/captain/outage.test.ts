@@ -16,7 +16,7 @@ const told = async (w: World, why: string) =>
 const answered = async (w: World) =>
   (await history(w)).some((m) => m.body === 'Here is your answer.');
 
-describe.skipIf(!realDaemonAvailable())('Captain is stopped by', { timeout: 60_000 }, () => {
+describe.skipIf(!realDaemonAvailable())('Quoll is stopped by', { timeout: 60_000 }, () => {
   test('an outage of Claude: it answers by itself once that is over', async () => {
     const w = await world({
       agents: { captain: 'captain-outage' },

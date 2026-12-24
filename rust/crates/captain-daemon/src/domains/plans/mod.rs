@@ -4,6 +4,7 @@
 pub mod check;
 pub mod check_text;
 pub mod comments;
+mod levels;
 pub mod reshape;
 pub mod reviews;
 
@@ -22,8 +23,10 @@ pub use comments::CommentRouting;
 pub use reshape::Reshape;
 pub use reviews::PlanReviews;
 
+use crate::domains::scheduler::last_planner;
+
 /// The card text that names a review's "send back" action; the TUI matches it.
-pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Captain";
+pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Quoll";
 
 pub(crate) fn is_live_node(n: &TaskNode) -> bool {
     n.task.archived_at.is_none() && n.task.intent != TaskIntent::Cancelled
@@ -91,4 +94,19 @@ pub(crate) fn planner(c: &Core, task_id: &str) -> Result<Option<String>, Captain
                 && r.run.task_id.as_deref() == Some(root.task.id.as_str())
         })
         .map(|r| r.run.id))
+}
+
+/// The leader that was writing the draft tree holding `task_id` when its run ended: a message
+/// resumes it. `None` for a paused tree, which nothing starts, and where only Captain planned.
+pub(crate) fn ended_planner(c: &Core, task_id: &str) -> Result<Option<String>, CaptainError> {
+    let nodes = c.task_nodes()?;
+    let root = nodes
+        .get(task_id)
+        .and_then(|n| top_of(&nodes, n))
+        .and_then(|id| nodes.get(&id));
+    let Some(root) = root.filter(|r| is_live_node(r) && r.task.intent != TaskIntent::Blocked)
+    else {
+        return Ok(None);
+    };
+    Ok(last_planner(c, &root.task.id)?.map(|r| r.id))
 }

@@ -17,9 +17,10 @@ use captain_mux::screen::Screen;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, SharedString, Size, Task, UTF16Selection, Window, canvas, div, point, px, size,
+    App, Bounds, ClipboardItem, ElementInputHandler, EntityInputHandler, ExternalPaths,
+    FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollEvent, SharedString, Size, Task, UTF16Selection, Window,
+    canvas, div, point, px, size,
 };
 
 use super::keys::{self, Key, KeyPress, Modes, Mods};
@@ -37,6 +38,7 @@ mod frame;
 mod ime;
 mod links;
 mod menu;
+mod paste;
 mod replayed;
 mod select;
 mod status;
@@ -189,6 +191,8 @@ pub struct TermPane {
     /// The left button went down on a link: its drag and release are not the program's either.
     on_link: bool,
     roots: Option<links::Roots>,
+    /// Files dropped on the pane are its program's (`paste.rs`), not the owner's.
+    takes_files: bool,
     /// How opening a clicked path went.
     notice: Option<SharedString>,
     /// Focus at the last render: losing it hands an agent's run back (`holder.rs`).
@@ -231,6 +235,7 @@ impl TermPane {
             selecting: None,
             on_link: false,
             roots: None,
+            takes_files: false,
             notice: None,
             was_focused: false,
             find: None,
@@ -364,17 +369,6 @@ impl TermPane {
         if let Some(text) = self.shared.borrow().screen.selection_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
-    }
-
-    fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
-            return;
-        };
-        let mut sh = self.shared.borrow_mut();
-        let bracketed = sh.screen.mode().contains(TermMode::BRACKETED_PASTE);
-        sh.send_typed(&keys::paste(&text, bracketed));
-        drop(sh);
-        cx.notify();
     }
 
     fn scroll(&mut self, ev: &ScrollEvent, _w: &mut Window, cx: &mut Context<Self>) {
@@ -608,6 +602,11 @@ impl Render for TermPane {
             .key_context(tab_keys::CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .when(self.takes_files, |d| {
+                d.drag_over::<ExternalPaths>(|s, _, _, _| s.opacity(0.6))
+                    .on_drag_move(crate::ui::file_drop::wake_mouse)
+                    .on_drop(cx.listener(Self::drop_files))
+            })
             .on_scroll(cx.listener(Self::scroll))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
