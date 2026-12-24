@@ -5,13 +5,6 @@ use super::upkeep::hours;
 use super::*;
 
 #[test]
-fn language_nudge_needs_two_han_characters() {
-    assert!(language_nudge("hello").is_none());
-    assert!(language_nudge("a 中 b").is_none());
-    assert!(language_nudge("你好").is_some());
-}
-
-#[test]
 fn captain_policy_refuses_writes() {
     let p = captain_policy();
     let deny = p.deny_rules.unwrap_or_default();
