@@ -101,11 +101,13 @@ impl Verify {
                 match me.rt.run_control().start_run(req, "system").await {
                     Ok(run) => {
                         started.push(run.id.clone());
-                        me.saved.add_run(&task_id, id, &run.id);
+                        // Before it is saved: that waits for the disk, and until it has its seat
+                        // the verifier's verdict is refused.
                         let seated = me
                             .panel_mut(&mut me.lock(), &task_id, id)
                             .map(|p| p.runs.push(run.id.clone()))
                             .is_some();
+                        me.saved.add_run(&task_id, id, &run.id);
                         if !seated {
                             // The check was dropped while this one started: nobody else stops it.
                             me.stop_quietly(&run.id).await;

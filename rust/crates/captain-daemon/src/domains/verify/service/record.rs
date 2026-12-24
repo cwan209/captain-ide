@@ -49,15 +49,27 @@ impl Verify {
                 },
             ));
         };
-        let open = {
+        let (open, no_seat_yet) = {
             let st = self.lock();
-            matches!(
-                st.in_flight.get(&task_id),
-                Some(Flight::Panel(f)) if f.runs.contains(&run.id)
-                    && !f.verdicts.contains_key(&run.id)
-                    && !f.silent.contains(&run.id)
-            )
+            match st.in_flight.get(&task_id) {
+                Some(Flight::Panel(f)) => (
+                    f.runs.contains(&run.id)
+                        && !f.verdicts.contains_key(&run.id)
+                        && !f.silent.contains(&run.id),
+                    f.starting && !f.runs.contains(&run.id),
+                ),
+                _ => (false, false),
+            }
         };
+        // On a slow machine it can be done before its start is. "Already has a verdict" was wrong
+        // then, and it left without one.
+        if no_seat_yet {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                "this verification is still being set up",
+            )
+            .with_hint("nothing was recorded: run the same command again in a few seconds"));
+        }
         if !open {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,

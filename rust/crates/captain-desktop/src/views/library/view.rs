@@ -51,6 +51,8 @@ pub fn shelf(
     cx: &App,
 ) -> Div {
     let narrow = window.viewport_size().width < px(NARROW);
+    // With large text the switch needs more than the narrow width, or it runs into the article.
+    let list_w = px(if narrow { 240. } else { 320. }).max(window.rem_size() * 12.5);
     let at = Shelf::ALL.iter().position(|s| *s == on).unwrap_or(0);
     let switch = parts::segmented(
         "library-shelves",
@@ -65,7 +67,7 @@ pub fn shelf(
         .child(
             v_flex()
                 .flex_none()
-                .w(px(if narrow { 240. } else { 320. }))
+                .w(list_w)
                 .h_full()
                 .border_r_1()
                 .border_color(Tone::Border.hsla(cx))

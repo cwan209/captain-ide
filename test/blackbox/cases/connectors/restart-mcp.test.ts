@@ -121,6 +121,12 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
     expect(await until(() => mcpServers(w, second.id))).toEqual(['atl']);
     // The same conversation, not a new one.
     expect(second.sessionRef).toBe(first.sessionRef);
+    // It has the task list already: once more made a pasted block of a one-line message.
+    const given = await until(() => {
+      const got = w.agentLog().map((e) => JSON.stringify(e));
+      return got.find((t) => t.includes('look at my tickets'));
+    });
+    expect(given).not.toContain('The task list as it is now');
 
     // Nothing new since: the session stays as it is.
     await w.capJson`captain send ${'and now?'}`;
