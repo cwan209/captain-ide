@@ -27,3 +27,13 @@ pub struct Answer {
     pub text: String,
     pub cost_usd: Option<f64>,
 }
+
+/// Why there is no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoAnswer {
+    /// In the agent's words.
+    pub why: String,
+    /// It has nothing to do with the question, and the same one may be answered later: a usage
+    /// limit, no sign-in, an outage.
+    pub passes: bool,
+}

@@ -142,7 +142,7 @@ pub fn person_text(a: &Ask) -> Option<String> {
             "⚠ Runs without the task's limits: {rest}"
         ));
     }
-    None
+    b.strip_prefix(super::card::STOPPED).map(str::to_owned)
 }
 
 /// The same from an older Captain, whose cards stay open over an update: the reason was in brackets

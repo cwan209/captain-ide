@@ -168,6 +168,11 @@ impl Document {
         self.pieces.iter().position(|p| p.what == what)
     }
 
+    /// Where piece `i` is in the file.
+    pub(super) fn range_at(&self, i: usize) -> Option<Range<usize>> {
+        Some(self.pieces.get(i)?.range.clone())
+    }
+
     /// Where it is in the file.
     pub(super) fn range_of(&self, what: What) -> Option<Range<usize>> {
         Some(self.pieces.get(self.find(what)?)?.range.clone())

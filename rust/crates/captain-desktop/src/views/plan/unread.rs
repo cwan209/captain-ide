@@ -55,6 +55,7 @@ impl PlanPage {
         let changes = before.map_or_else(Vec::new, |r| r.changes(&self.data, hands));
         let facts = before.map_or_else(Vec::new, |r| facts(r, &self.data, &changes));
         let first = before.is_none();
+        let kept = before.cloned();
         // What a plan sent back came back with is news as well: the page showed it like any new plan,
         // and nothing said what had become of the person's words (Luke 12/24).
         let again = before.is_some_and(|r| !r.is_for(&self.data));
@@ -64,6 +65,7 @@ impl PlanPage {
         {
             self.keep_read(now, cx);
         }
+        self.mark_changes(kept.as_ref(), &changes, cx);
         if changes == self.unread.changes {
             return;
         }
@@ -232,5 +234,6 @@ impl PlanPage {
     pub(super) fn forget_read(&mut self, cx: &mut Context<Self>) {
         cx.default_global::<ReadPlans>().0.clear();
         self.unread = Unread::default();
+        self.marks = super::marked::Marks::default();
     }
 }

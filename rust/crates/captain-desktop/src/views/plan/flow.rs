@@ -154,6 +154,7 @@ impl PlanPage {
                 .child(self.table.clone())
                 .into_any_element(),
         };
+        let mark = self.row_mark(at, row, cx);
         div()
             .w_full()
             .px_5()
@@ -161,6 +162,7 @@ impl PlanPage {
             // The heading belongs to the table under it.
             .pb(px(if *row == Row::TasksHead { 4. } else { 16. }))
             .when(at + 1 == self.doc.rows.len(), Styled::pb_5)
+            .children(mark)
             .child(body)
             .into_any_element()
     }

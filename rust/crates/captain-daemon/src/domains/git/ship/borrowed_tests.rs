@@ -71,6 +71,21 @@ async fn work_of_an_unfinished_tree_is_not_landed_by_another() {
     assert_eq!(s.asks().len(), 1);
 }
 
+/// Its own PR said nothing about the work it brought along (exploratory TQ83, 12/24).
+#[tokio::test]
+async fn the_pr_of_a_moved_subtask_names_the_work_it_was_built_on() {
+    let s = Setup::new();
+    let (_, _, second) = second_moved_to_a_new_tree(&s).await;
+    let branch = s.wt.branch_of(&second.id);
+    let second = s.ship.current(&second).unwrap();
+    let pr = s.ship.borrowed_in_pr(&second, &s.ws, &branch, "main");
+    let pr = pr.await.unwrap();
+    assert!(
+        pr.contains("\"old\" › \"first\". It was moved from there"),
+        "{pr}"
+    );
+}
+
 /// The other task went on after "second" was cut from its branch.
 #[tokio::test]
 async fn work_begun_in_a_branch_that_went_on_is_still_that_of_its_tree() {

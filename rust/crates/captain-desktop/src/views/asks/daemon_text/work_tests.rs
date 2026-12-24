@@ -37,6 +37,15 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
+                "The verifier r_01a2 stopped without a verdict. It had got nowhere for a long time; its last command was `Bash: make test`. Look at its output (`capi run log r_01a2`) and verify again (`capi task verify t_1`).",
+            ),
+            "`Bash: make test`",
+            Next::Verify,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
                 "Verification of t_1 was cut short by a daemon restart and could not be finished or started again: no such model. Verify it again: `capi task verify t_1`.",
             ),
             "no such model",
@@ -64,7 +73,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "\"Add login\" (branch captain/t_1) has its own PR, and it conflicts with another finished subtask of this plan: conflicts in src/a.rs, src/b.rs. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> t_1`), reopen this one (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then captain/t_9, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                "\"Add login\" (branch captain/t_1) has its own PR, and it conflicts with another finished subtask of this plan: conflicts in src/a.rs, src/b.rs. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> t_1`), reopen this one (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then captain/t_9, where Quoll collects the whole plan's work for the last check, lacks this subtask.",
             ),
             "- src/a.rs\n- src/b.rs",
             Next::OpenTask,

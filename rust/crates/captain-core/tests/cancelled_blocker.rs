@@ -10,8 +10,13 @@ fn ctx() -> Ctx {
 }
 
 fn create(core: &mut Core, title: &str) -> String {
+    create_under(core, title, None)
+}
+
+fn create_under(core: &mut Core, title: &str, parent: Option<&str>) -> String {
     let p = TaskCreateParams {
         title: title.into(),
+        parent_id: parent.map(str::to_owned),
         phase: Some(TaskPhase::Approved),
         ..TaskCreateParams::default()
     };
@@ -56,4 +61,24 @@ fn a_cancelled_blocker_lets_its_dependent_start() {
     // Reopening the cancelled one makes the check wait again.
     set_intent(&mut core, &b, TaskIntent::Todo);
     assert!(!ready(&core, &check));
+}
+
+/// Exploratory TQ81 (12/24): only the part was cancelled, what is left in it stays "todo".
+#[test]
+fn a_blocker_in_a_cancelled_part_lets_its_dependent_start() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "plan");
+    let part = create_under(&mut core, "part", Some(&root));
+    let first = create_under(&mut core, "in the part", Some(&part));
+    let check = create_under(&mut core, "elsewhere", Some(&root));
+    let p = AddDepParams {
+        blocker_id: first.clone(),
+        blocked_id: check.clone(),
+    };
+    core.task_add_dep(&ctx(), &p).unwrap();
+    assert!(!ready(&core, &check));
+    set_intent(&mut core, &part, TaskIntent::Cancelled);
+    assert!(ready(&core, &check), "nothing in the part is done any more");
+    set_intent(&mut core, &part, TaskIntent::Todo);
+    assert!(!ready(&core, &check), "taken up again");
 }

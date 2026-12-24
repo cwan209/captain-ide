@@ -21,14 +21,16 @@ mod check_call;
 mod question;
 mod session;
 mod step;
+mod tool_talk;
 
 pub use check_call::{CheckCall, CheckEnd};
-pub use question::{Answer, Question, QuestionPlan};
+pub use question::{Answer, NoAnswer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
     StepKind, StepTokens,
 };
 pub use step::ToolStep;
+pub use tool_talk::ToolTalk;
 
 /// An agent role. The protocol's `Role` adds the non-agent callers (user, external).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -608,6 +610,10 @@ pub trait Adapter: Send + Sync {
     fn tool_step(&self, _raw: &RawSignal) -> Option<ToolStep> {
         None
     }
+    /// The tool calls that start or end in a line of a headless run's stream.
+    fn tool_talk(&self, _raw: &RawSignal) -> Vec<ToolTalk> {
+        Vec::new()
+    }
     /// A command that checks the code, as it starts or ends; `None` for anything else.
     fn check_call(&self, _raw: &RawSignal) -> Option<CheckCall> {
         None
@@ -681,8 +687,11 @@ pub trait Adapter: Send + Sync {
         None
     }
     /// The answer in what the plan's program printed, or why there is none.
-    fn answer(&self, _stdout: &str) -> Result<Answer, String> {
-        Err("this agent answers no single question".into())
+    fn answer(&self, _stdout: &str) -> Result<Answer, NoAnswer> {
+        Err(NoAnswer {
+            why: "this agent answers no single question".into(),
+            passes: false,
+        })
     }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;

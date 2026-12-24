@@ -126,7 +126,7 @@ pub fn entries(d: &Data, task: &str, verdicts: &[Verdict]) -> Vec<Entry> {
             let live = is_live(r);
             let how = match &verdict {
                 Some(v) => v.words(),
-                None if live => t!("验收中", "Checking").to_owned(),
+                None if live => t!("验收中", "Verifying").to_owned(),
                 None => t!("没有结论", "no verdict").to_owned(),
             };
             // Those of an earlier round are not this one's: a verdict stands between.

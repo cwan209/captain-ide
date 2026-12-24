@@ -38,6 +38,7 @@ mod not_checked;
 mod off_branch;
 mod panel;
 mod person;
+mod progress;
 mod proven;
 mod record;
 mod recovery;
@@ -174,6 +175,8 @@ struct Panel {
     /// Tries after a pause so far (died.rs).
     pauses: usize,
     died: Died,
+    /// One got nowhere and was stopped (progress.rs), with its last command.
+    stood_still: Option<String>,
     /// When the check began: a person's words to the worker shortly before it (#392) mean the
     /// worker may still be acting on them.
     started: Instant,
@@ -212,6 +215,8 @@ struct State {
     in_flight: HashMap<String, Flight>,
     /// When the person last spoke to each task's worker (#392).
     spoke: HashMap<String, rework::Spoke>,
+    /// What each verifier does, by its run.
+    doing: HashMap<String, progress::Doing>,
     subs: Vec<Subscription>,
 }
 
@@ -329,10 +334,8 @@ impl Verify {
         {
             let mut st = self.lock();
             if st.in_flight.contains_key(&task.id) {
-                return Err(CaptainError::new(
-                    ErrorCode::Conflict,
-                    format!("task {} is already being verified", task.id),
-                ));
+                drop(st);
+                return Err(self.already_checking(&task.id));
             }
             st.in_flight
                 .insert(task.id.clone(), Flight::Commands(since));
@@ -681,7 +684,11 @@ impl Verify {
                 "verifier ended without a verdict; starting it again"
             );
             let kept = flight.again();
-            self.start_panel(task_id, flight.models, flight.brief, kept, None)
+            let brief = match &flight.stood_still {
+                Some(last) => progress::told_next(&flight.brief, last),
+                None => flight.brief,
+            };
+            self.start_panel(task_id, flight.models, brief, kept, None)
                 .await?;
             return Ok(());
         }
@@ -739,10 +746,11 @@ impl Domain for Verify {
             .rt
             .bus
             .on(move |MergedIn(task): &MergedIn| me.drop_merged(task));
+        let on_tool = self.watch_progress();
         let on_check = self.proven.listen(&self.rt.bus);
         self.lock()
             .subs
-            .extend([on_commit, on_run, on_late, on_merge, on_check]);
+            .extend([on_commit, on_run, on_late, on_merge, on_check, on_tool]);
         Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);

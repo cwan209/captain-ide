@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::super::next_step::{NEVER_STARTED, Wait};
 use super::*;
-use crate::testkit::{Harness, live_run, set_intent};
+use crate::testkit::{Harness, live_run, set_intent, set_intent_as};
 
 struct Case {
     h: Harness,
@@ -176,6 +176,23 @@ async fn a_check_that_is_not_running_is_a_stall() {
     assert!(all[0].slow, "the person may be checking it themselves");
     c.checking = true;
     assert_eq!(c.found(), vec![]);
+}
+
+#[tokio::test]
+async fn a_lost_check_shows_though_the_person_has_the_worker() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let run = c.run(&t, RunRole::Worker, &["working"]);
+    let taken = serde_json::from_value(json!({"id": run, "takenOver": true})).unwrap();
+    c.h.store
+        .command_as("user", |c, ctx| c.run_update(ctx, &taken))
+        .unwrap();
+    assert_eq!(c.found(), vec![], "they work on it together");
+    c.h.rt.clock.advance(1000);
+    set_intent_as(&c.h.store, "system", &t, TaskIntent::Verify);
+    assert_eq!(c.found(), vec![], "its turn is not over");
+    c.moved(&run, "idle", None);
+    assert_eq!(c.found(), vec![(t, Why::NotChecked)]);
 }
 
 #[tokio::test]

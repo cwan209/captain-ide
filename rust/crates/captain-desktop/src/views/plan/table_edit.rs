@@ -81,6 +81,8 @@ impl PlanPage {
                 match send(&store, &a, cx).await {
                     Ok(v) if a.call.method == "task.create" => {
                         // The new task's id, once it exists, carries the waits it takes over.
+                        let parent = a.call.params["parentId"].as_str().map(str::to_owned);
+                        let _ = this.update(cx, |p, _| p.split = parent);
                         if let Some(id) = v["task"]["id"].as_str() {
                             steps.extend(e.wires.calls(id));
                             made = Some(id.to_owned());

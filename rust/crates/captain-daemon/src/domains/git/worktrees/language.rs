@@ -10,8 +10,8 @@ use regex::Regex;
 
 use super::Worktrees;
 
-/// Appended to a worker's system prompt when its task is in Chinese and its repository is not.
-pub const NOT_CHINESE_REPO: &str = "This repository is not written in Chinese: its commit history is in another language (most often English). Your task, replies, asks and evidence stay in Chinese, but everything that goes into the repository (commit messages, code comments, docs, text the code prints) goes in the language of the repository's existing commits and files (`git log --oneline -10` shows it), never in Chinese. Do not copy wording from your Chinese brief into commits or code.";
+/// Appended to a worker's system prompt when it reads or writes Chinese for its task and its repository is not in it.
+pub const NOT_CHINESE_REPO: &str = "This repository is not written in Chinese: its commit history is in another language (most often English). That changes nothing about the language of your replies, asks and evidence, but everything that goes into the repository (commit messages, code comments, docs, text the code prints) goes in the language of the repository's existing commits and files (`git log --oneline -10` shows it), never in Chinese. Do not copy Chinese wording from your brief into commits or code.";
 
 /// The same when the README is in Chinese: commits in one language and texts in another is common,
 /// and a worker told "never in Chinese" there wrote English into a Chinese README (real use, 12/23).
