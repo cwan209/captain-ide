@@ -245,7 +245,10 @@ async fn delete_refuses_dirty_worktrees_and_cleans_up() {
         )
         .await
         .unwrap();
-    assert_eq!(dry["unmergedBranches"], json!([format!("captain/{id}")]));
+    assert_eq!(
+        dry["unmergedBranches"],
+        json!([format!("captain/root-{}", &id[30..])])
+    );
     let d = h
         .ok("task.delete", json!({"id": id, "deleteBranches": true}))
         .await;

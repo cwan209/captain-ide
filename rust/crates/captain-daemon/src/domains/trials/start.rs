@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::budget::{self, Resolved, VariantSpec};
 use super::runner::cost_of;
+use super::runner::pause::Pause;
 use super::runner::turn_end::Turn;
 use super::{Live, Phase, Trials, last_try_number, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
@@ -418,6 +419,7 @@ impl Trials {
                     asked: false,
                     error: None,
                     turn: Turn::default(),
+                    pause: Pause::default(),
                 });
         }
         let p = VariantRunParams {

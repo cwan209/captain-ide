@@ -56,6 +56,10 @@ impl RunControl for RunsDomain {
         Box::pin(self.runs.resume_variant(run_id, policy))
     }
 
+    fn goes_on_later(&self, run_id: &str) -> bool {
+        self.runs.waits_for_limit(run_id) || self.runs.in_outage(run_id)
+    }
+
     fn is_stopping(&self, run_id: &str) -> bool {
         self.runs.is_stopping(run_id)
     }

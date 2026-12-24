@@ -117,6 +117,8 @@ async fn a_leaders_copy_of_the_news_is_no_second_card() {
     let worker = live_run(&h.store, Some(&leaf.id), RunRole::Worker);
     h.watch(json!({"taskId": leaf.id, "match": {"kind": {"eq": "pr.commented"}}, "actions": [{"do": "wake_run"}, {"do": "wake_leader"}]}));
     let words = "new review by @kim";
+    // As in `failed`: on a busy machine they heard it before they had ended here.
+    tokio::time::pause();
     h.observe(
         &[("acme/app#12", json!({"state": "OPEN"}))],
         &[(
@@ -130,6 +132,7 @@ async fn a_leaders_copy_of_the_news_is_no_second_card() {
     }
     ended(&h, worker.id);
     ended(&h, leader.id);
+    tokio::time::resume();
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(50)).await;
         wait().await;

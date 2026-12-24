@@ -1,0 +1,27 @@
+# `commit-task`, and sent back over a conflict with main it solves that in words of its own, so two
+# agents that solve the same conflict disagree.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sh: |
+                  set -e
+                  J="node $FAKE_AGENT_DIR/jget.ts"
+                  G="git -c user.name=fake -c user.email=fake@example.com"
+                  TASK=$(capi whoami --json | $J data.taskId)
+                  if $G merge -q --no-edit refs/remotes/origin/main >/dev/null 2>&1; then
+                    echo "$TASK" >> "$TASK.txt"
+                    git add -A
+                    $G commit -q -m "work on $TASK"
+                  else
+                    for f in $(git diff --name-only --diff-filter=U); do
+                      git show "HEAD:$f" | sed "1s/.*/solved by $TASK/" > "$f"
+                    done
+                    git add -A
+                    $G commit -q --no-edit
+                  fi
+                  VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+                  capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+              - stop: 'Committed and handed over.'

@@ -8,6 +8,7 @@ import { commentMethods } from './comment.ts';
 import { connectorMethods } from './connector.ts';
 import { dbMethods } from './db.ts';
 import { eventsMethods } from './events.ts';
+import { lessonMethods } from './lesson.ts';
 import { planMethods } from './plan.ts';
 import { repoMethods } from './repo.ts';
 import { runMethods } from './run.ts';
@@ -89,6 +90,7 @@ export const METHODS = {
   ...browserMethods,
   ...wikiMethods,
   ...artifactMethods,
+  ...lessonMethods,
   ...repoMethods,
   ...tokenMethods,
 };

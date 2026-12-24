@@ -95,6 +95,13 @@ export const EVENT_TYPES = [
   /** Artifacts (§5.6), since 1.22. Entity: the artifact's task. Payload { artifact }. */
   'artifact.added',
   'artifact.updated',
+  /**
+   * Lessons, since 1.56. Entity `lesson`. Payload { lesson }, the whole row; dropped has none, and
+   * takes the lesson's earlier events with it.
+   */
+  'lesson.proposed',
+  'lesson.kept',
+  'lesson.dropped',
 ] as const;
 
 export const EventTypeSchema = z.enum(EVENT_TYPES);
@@ -110,6 +117,8 @@ export const EntityKindSchema = z.enum([
   'subscription',
   /** Since 1.22. Not a subscription topic: follow the wiki with an untopiced events.tail. */
   'wiki',
+  /** Since 1.56. Not a subscription topic either. */
+  'lesson',
 ]);
 export type EntityKind = z.infer<typeof EntityKindSchema>;
 

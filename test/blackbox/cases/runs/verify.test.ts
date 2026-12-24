@@ -138,6 +138,21 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(await asksOf(w, task.id)).toHaveLength(1);
   });
 
+  // Only its first stop was: the person had answered, and waited for good.
+  test('a worker that stops again after the answer to that card is heard', async () => {
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-partial' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_WORKER_HANDOVER: '1' },
+    });
+    const { task } = await startWorker(w, 'Document the API');
+    await until('the card', async () => (await asksOf(w, task.id)).length > 0);
+    const [card] = await asksOf(w, task.id);
+    await w.capJson`ask answer ${card?.id ?? ''} --text ${'leave the README as it is'}`;
+    await until('its reply', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'stuck' && a.state === 'open'),
+    );
+  });
+
   test('a partial verdict carries its score to Needs you and keeps the worker', async () => {
     const w = await world({
       agents: { worker: 'complete-task', verifier: 'verify-partial' },

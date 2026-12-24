@@ -234,16 +234,18 @@ impl ShipTrees {
                 if self.worktrees.is_ancestor(repo, &onto, &mine).await {
                     return Ok(());
                 }
-                let merged = if own {
-                    // First: git alone can also merge without a conflict and wrongly, a line
-                    // that is in both landing twice (round 7).
-                    match self.past_squashes(task, repo, &onto).await? {
-                        Some(merged) => merged,
-                        None => self.worktrees.follow(repo, task, &onto).await?,
-                    }
+                let mut hint = String::new();
+                let mut merged = if own {
+                    self.merged_in(task, repo, &onto).await?
                 } else {
                     Restacked::Conflicts(Vec::new())
                 };
+                if own && matches!(merged, Restacked::Conflicts(_)) {
+                    let Some(again) = self.after_below(task, repo, &onto, o).await? else {
+                        return Ok(());
+                    };
+                    (merged, hint) = again;
+                }
                 match merged {
                     // GitHub does not try as hard as git here does.
                     Restacked::Done => {
@@ -261,7 +263,7 @@ impl ShipTrees {
                         format!("it conflicts with {base}")
                     }
                     Restacked::Conflicts(files) => {
-                        format!("it conflicts with {base} in {}", files.join(", "))
+                        format!("it conflicts with {base} in {}{hint}", files.join(", "))
                     }
                     Restacked::Busy(why) => return self.ask_about(task, o, &format!(" {why}")),
                 }
@@ -305,6 +307,25 @@ impl ShipTrees {
             "PR of a finished task sent back"
         );
         Ok(())
+    }
+
+    /// Merges `onto` into the branch of `task` where git can.
+    pub(super) async fn merged_in(
+        &self,
+        task: &Task,
+        repo: &Path,
+        onto: &str,
+    ) -> Result<Restacked, CaptainError> {
+        let full = format!("refs/heads/{}", self.worktrees.branch_of(&task.id));
+        if self.worktrees.is_ancestor(repo, onto, &full).await {
+            return Ok(Restacked::Done);
+        }
+        // First: git alone can also merge without a conflict and wrongly, a line that is in both
+        // landing twice (round 7).
+        match self.past_squashes(task, repo, onto).await? {
+            Some(merged) => Ok(merged),
+            None => self.worktrees.follow(repo, task, onto).await,
+        }
     }
 
     /// The person can point a PR at another branch on GitHub: merging the default branch would put

@@ -2,7 +2,9 @@
 
 mod parts;
 
-pub use parts::{PlanDecision, PlanParts, PlanRisk, PlanSnippet, SetPartsParams};
+pub use parts::{
+    PlanAlternative, PlanDecision, PlanDetails, PlanParts, PlanRisk, PlanSnippet, SetPartsParams,
+};
 
 use std::collections::HashMap;
 

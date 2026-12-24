@@ -5,6 +5,7 @@ pub mod browser;
 pub mod captain;
 pub mod cleanup;
 pub mod comments;
+pub mod lessons;
 pub mod meta;
 pub mod plans;
 mod restart;

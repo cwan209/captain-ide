@@ -103,8 +103,8 @@ impl PlanPage {
             b.lines.insert(
                 1,
                 t!(
-                    "检查完按钮就能点，意见会出现在评论里",
-                    "The button works once the check is done; its findings show as comments"
+                    "检查完按钮就能点；检查出的问题由负责人处理",
+                    "The button works once the check is done; the leader deals with what it finds"
                 )
                 .to_owned(),
             );

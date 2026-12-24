@@ -18,8 +18,38 @@ export const PlanSnippetSchema = z.object({
 });
 export type PlanSnippet = z.infer<typeof PlanSnippetSchema>;
 
+/**
+ * What a person compares when they choose (1.54.0): the same questions for every option, so a UI can
+ * put the answers side by side. All optional; leave out what does not tell the options apart.
+ */
+const compared = {
+  /** What taking this option does. */
+  does: line(300).optional(),
+  pros: line(300).optional(),
+  cons: line(300).optional(),
+  /** Work or cost, e.g. "half a day", "one more subtask". */
+  effort: line(120).optional(),
+  /** The subtasks that this option adds, drops or changes. */
+  changes: line(200).optional(),
+};
+
+export const PlanDetailsSchema = z.object(compared);
+export type PlanDetails = z.infer<typeof PlanDetailsSchema>;
+
+/** Another option of a decision (1.54.0). */
+export const PlanAlternativeSchema = z.object({
+  choice: line(120),
+  ...compared,
+  snippet: PlanSnippetSchema.optional(),
+});
+export type PlanAlternative = z.infer<typeof PlanAlternativeSchema>;
+
 /** A choice the planner made that the person may want to change. */
 export const PlanDecisionSchema = z.object({
+  /** What is being decided, e.g. "Where do retries go?" (1.54.0). */
+  question: line(120).optional(),
+  /** What the person must know to choose, for someone who has read nothing else (1.54.0). */
+  background: line(400).optional(),
   choice: line(120),
   why: line(500),
   /** What it would be instead, short enough for a button. */
@@ -27,6 +57,10 @@ export const PlanDecisionSchema = z.object({
   snippet: PlanSnippetSchema.optional(),
   /** The same place in the code if the alternative is taken. */
   alternativeSnippet: PlanSnippetSchema.optional(),
+  /** How `choice` compares with `alternatives` (1.54.0). */
+  details: PlanDetailsSchema.optional(),
+  /** The other options, instead of `alternative` and `alternativeSnippet` (1.54.0). */
+  alternatives: z.array(PlanAlternativeSchema).max(3).optional(),
 });
 export type PlanDecision = z.infer<typeof PlanDecisionSchema>;
 
@@ -45,6 +79,8 @@ export type PlanRisk = z.infer<typeof PlanRiskSchema>;
 export const PlanPartsSchema = z.object({
   /** One or two sentences: what will be true when it is done, and how. */
   goal: line(300),
+  /** How things are today and why that needs changing (1.54.0). */
+  background: line(600).optional(),
   /** Short facts on scope, e.g. "docs only", "no PR". */
   facts: z.array(line(60)).max(5).optional(),
   decisions: z.array(PlanDecisionSchema).max(10).optional(),

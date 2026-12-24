@@ -147,7 +147,7 @@ impl Links {
 /// the notice to show, if any.
 pub fn open(url: &str, cx: &mut App) -> Task<Option<(String, Tone)>> {
     open_with(url, cx, |target, cx| {
-        open_path::open(target, open_path::captain_roots(cx), cx)
+        open_path::look(target, open_path::captain_roots(cx), cx)
     })
 }
 
@@ -156,7 +156,7 @@ pub fn open(url: &str, cx: &mut App) -> Task<Option<(String, Tone)>> {
 pub fn follow(url: &str, base: Option<PathBuf>, cx: &mut App) {
     let opened = open_with(url, cx, |target, cx| {
         let roots = base.into_iter().chain(open_path::captain_roots(cx));
-        open_path::open(target, roots.collect(), cx)
+        open_path::look(target, roots.collect(), cx)
     });
     cx.spawn(async move |cx| {
         if let Some((text, tone)) = opened.await {

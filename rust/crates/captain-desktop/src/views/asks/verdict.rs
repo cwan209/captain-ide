@@ -9,6 +9,10 @@ use crate::{t, tf};
 /// The answer that takes the result as it is (`verify/service/answers.rs`).
 pub const ACCEPT: &str = "Accept as is";
 
+/// Before what the worker said when it stopped instead of mending it (daemon
+/// `scheduler/still_failing.rs`).
+const STOPPED: &str =
+    "Its worker was told and stopped without handing it over again. Its last words:";
 const NOT_LOOKED_AT: &str = "Nothing was checked: ";
 const ONLY: &str = ". Only ";
 
@@ -74,8 +78,13 @@ pub fn read(body: &str) -> Report {
     // After the title, which may hold brackets of its own.
     let after = head.rsplit_once('"').map_or("", |(_, r)| r);
     let score = score_in(after);
+    let (text, stopped) = match text.rsplit_once(STOPPED) {
+        Some((found, last)) => (found, Some(last.trim())),
+        None => (text, None),
+    };
     let text = text.trim();
-    if let Some(r) = other_branch(text) {
+    if let Some(mut r) = other_branch(text) {
+        add_stopped(&mut r, stopped);
         return r;
     }
     let mut r = structured(text).unwrap_or_else(|| paragraph(text));
@@ -93,7 +102,32 @@ pub fn read(body: &str) -> Report {
     r.score = score
         .filter(|_| r.checks.is_empty())
         .map(|(p, n)| tf!("{n} 条完成条件里 {p} 条通过。", "{p} of {n} criteria hold."));
+    add_stopped(&mut r, stopped);
     r
+}
+
+/// Why the card is there: behind the click, a worker's question went unseen.
+fn add_stopped(r: &mut Report, last: Option<&str>) {
+    let Some(last) = last else { return };
+    let (short, cut) = clip(&last.split_whitespace().collect::<Vec<_>>().join(" "), LEAD);
+    let line = if short.is_empty() {
+        t!(
+            "执行者没有改好就停了。",
+            "Its worker stopped without fixing it."
+        )
+        .to_owned()
+    } else {
+        tf!(
+            "执行者没有改好就停了，它最后说：{short}",
+            "Its worker stopped without fixing it. It last said: {short}"
+        )
+    };
+    let lead = format!("{}\n{line}", r.lead);
+    lead.trim().clone_into(&mut r.lead);
+    if cut {
+        let details = format!("{}\n\n{last}", r.details);
+        details.trim().clone_into(&mut r.details);
+    }
 }
 
 /// The daemon's own verdict when the task's folder shows another branch (`verify/service/off_branch.rs`).

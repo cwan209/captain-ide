@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -39,7 +39,7 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
       env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
     });
     const task = await finish(w);
-    const branch = `captain/${task.id}`;
+    const branch = branchOf(task);
     await until('the PR to be noted', async () =>
       (await notes(w, task.id)).some((t) => t.includes('opened by Captain, draft')),
     );

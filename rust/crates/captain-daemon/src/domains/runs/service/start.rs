@@ -448,7 +448,7 @@ impl Runs {
             && let Ok(repo) = w.repo_for(Some(t)).await
         {
             let repo = std::path::Path::new(&repo);
-            let mut text = how_to_push(w, repo, req.role == RunRole::Leader).await;
+            let mut text = how_to_push(w, repo, &w.branch_of(t), req.role == RunRole::Leader).await;
             // A trial's variants all start from the same commit.
             if req.trial.is_none()
                 && let Some(missing) = w.work_not_here(repo, t).await
@@ -610,9 +610,11 @@ impl Runs {
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
         if let Some(info) = early {
+            lock(&self.st).early_states.remove(&id);
             self.on_exited(&id, info);
             return self.get(&id);
         }
+        self.apply_early(&id);
         // Output that arrived while the row was still `queued` was not probed; look once now.
         self.on_screen_changed(&id);
         // stdin of a stream-json session takes messages at once; no need to wait.
@@ -659,6 +661,7 @@ impl Runs {
         st.queued.remove(id);
         self.save_unread(&st, id);
         st.early_exits.remove(id);
+        st.early_states.remove(id);
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.

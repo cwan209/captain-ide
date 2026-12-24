@@ -26,6 +26,8 @@ export const ID_PREFIXES = {
   token: 'tk',
   /** Since 1.19 (§21). */
   trial: 'tr',
+  /** Since 1.56. */
+  lesson: 'l',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;
@@ -55,6 +57,7 @@ export const CleanupJobIdSchema = idString('cleanupJob').brand<'CleanupJobId'>()
 export const TokenIdSchema = idString('token').brand<'TokenId'>();
 export const CheckpointIdSchema = idString('checkpoint').brand<'CheckpointId'>();
 export const TrialIdSchema = idString('trial').brand<'TrialId'>();
+export const LessonIdSchema = idString('lesson').brand<'LessonId'>();
 
 export type TaskId = z.infer<typeof TaskIdSchema>;
 export type RunId = z.infer<typeof RunIdSchema>;
@@ -72,6 +75,7 @@ export type DeliveryId = z.infer<typeof DeliveryIdSchema>;
 export type CleanupJobId = z.infer<typeof CleanupJobIdSchema>;
 export type TokenId = z.infer<typeof TokenIdSchema>;
 export type TrialId = z.infer<typeof TrialIdSchema>;
+export type LessonId = z.infer<typeof LessonIdSchema>;
 
 /** What a user or agent may type where an id is expected: a full id, or `<prefix>_<4+ hex>`. */
 export const IdRefSchema = z

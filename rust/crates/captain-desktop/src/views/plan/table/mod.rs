@@ -1,5 +1,5 @@
-//! The plan's task table (Luke 12/21): one row per subtask with its size, model and effort,
-//! what it waits for and its done-when lines, edited in place. The tree is the source of truth
+//! The plan's task table (Luke 12/21, 12/24): one row per subtask saying what it does and what it
+//! waits for; its done-when lines, brief, size, model and effort open on a click. All edited in place. The tree is the source of truth
 //! (design 12/14): every edit is a `task.*` call on the draft tree and PLAN.md follows from it.
 //! `rows`, `ops` and `shape` decide everything without GPUI, so they are tested on Linux; `view`,
 //! `cells` and `menu` draw it.
@@ -8,6 +8,7 @@ pub mod links;
 pub mod merge;
 pub mod ops;
 pub mod rows;
+pub mod says;
 pub mod shape;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

@@ -17,6 +17,7 @@ use super::model::TrialView;
 use super::page::TrialPage;
 use super::state::{Notice, TrialState};
 use crate::ui::parts;
+use crate::ui::scroll;
 use crate::ui::tone::Tone;
 use crate::views::status::Status;
 use crate::{t, tf};
@@ -203,35 +204,39 @@ impl TrialPage {
 impl Render for TrialPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep(window, cx);
-        let page = div().id("trial").size_full().p_6().overflow_y_scroll();
+        let page = div().id("trial").p_6();
         if !self.state.leaf {
             let d = self.data(cx).clone();
-            return page.child(self.leaves(&d, cx));
+            return scroll::page("trial-scroll", page.child(self.leaves(&d, cx)));
         }
         self.tick(cx);
         // A launch that starts by itself has nothing to ask, unless it was refused.
         let launch = self.state.launch.clone().filter(|l| !l.go);
         let busy = self.state.busy;
-        page.child(
-            v_flex()
-                .w_full()
-                .max_w(px(PAGE_W))
-                .mx_auto()
-                .gap_4()
-                .children(self.notice(cx))
-                .children(busy.map(|b| {
-                    div()
-                        .id("trial-busy")
-                        .test_support()
-                        .aria_label(SharedString::from(b))
-                        .text_sm()
-                        .text_color(Tone::Muted.hsla(cx))
-                        .child(format!("⏳ {b}"))
-                }))
-                .children(
-                    launch.map(|l| Self::launch_card(&l, busy.is_some(), cx).into_any_element()),
-                )
-                .child(self.body(cx)),
+        scroll::page(
+            "trial-scroll",
+            page.child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(PAGE_W))
+                    .mx_auto()
+                    .gap_4()
+                    .children(self.notice(cx))
+                    .children(busy.map(|b| {
+                        div()
+                            .id("trial-busy")
+                            .test_support()
+                            .aria_label(SharedString::from(b))
+                            .text_sm()
+                            .text_color(Tone::Muted.hsla(cx))
+                            .child(format!("⏳ {b}"))
+                    }))
+                    .children(
+                        launch
+                            .map(|l| Self::launch_card(&l, busy.is_some(), cx).into_any_element()),
+                    )
+                    .child(self.body(cx)),
+            ),
         )
     }
 }

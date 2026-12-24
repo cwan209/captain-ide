@@ -112,7 +112,7 @@ export const planMethods = defineMethods('plan', {
   }),
   setParts: method({
     summary:
-      'Write the plan in parts: goal, decisions (each with its reason and the alternative), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.',
+      'Write the plan in parts: goal, decisions (each with its reason and the options it was chosen from), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.',
     params: z.object({
       id: IdRefSchema,
       /** JSON. */

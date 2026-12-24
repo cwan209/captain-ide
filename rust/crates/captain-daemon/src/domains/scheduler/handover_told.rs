@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use captain_core::{AskListParams, AskState, Core, Run};
+use captain_core::{Ask, AskListParams, AskState, Core, Run};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
@@ -49,24 +49,28 @@ pub fn carry(from: &Path, to: &Path) {
     }
 }
 
-/// Whether an ask of `run`'s own is still open on its task, also one from before a restart: the run
-/// that carries on waits for the same answer.
+/// Whether an ask of `run`'s own is still open on its task ([`open_questions`]).
 pub fn has_open_question(c: &Core, run: &Run, task_id: &str) -> Result<bool, CaptainError> {
-    let open = c.ask_all(&AskListParams {
+    Ok(!open_questions(c, run, task_id)?.is_empty())
+}
+
+/// The asks of `run`'s own still open on its task, also those from before a restart: the run that
+/// carries on waits for the same answer.
+pub fn open_questions(c: &Core, run: &Run, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
+    let mut open = c.ask_all(&AskListParams {
         task_id: Some(task_id.to_owned()),
         state: Some(AskState::Open),
         ..AskListParams::default()
     })?;
-    let mut next = Some(run.clone());
-    while let Some(r) = next {
-        let author = format!("run:{}", r.id);
-        if open.iter().any(|a| a.author == author) {
-            return Ok(true);
-        }
-        next = match (&r.resumed_from, open.is_empty()) {
-            (Some(from), false) => Some(c.run_get(from)?.run),
-            _ => None,
-        };
+    if open.is_empty() {
+        return Ok(open);
     }
-    Ok(false)
+    let mut own = vec![format!("run:{}", run.id)];
+    let mut before = run.resumed_from.clone();
+    while let Some(id) = before {
+        before = c.run_get(&id)?.run.resumed_from;
+        own.push(format!("run:{id}"));
+    }
+    open.retain(|a| own.contains(&a.author));
+    Ok(open)
 }

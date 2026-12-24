@@ -533,6 +533,9 @@ mod tests {
             on_removed: None,
             integration: None,
         });
+        // First, so that it stays: the daemon's own answer to the conflict came late once, and had
+        // already reopened c.
+        wt.set_on_merge_problem(Arc::new(|_| {}));
         let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
         let integ = Integration::new(Arc::clone(&rt), Arc::clone(&st), &wt, asks);
         let root = create(&st, json!({"title": "root", "prPerSubtask": true}));

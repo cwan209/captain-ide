@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 interface Batch {
   operation: string;
@@ -109,7 +109,7 @@ test.skipIf(!usable)(
     await git(mate, 'push', '-q', 'origin', 'HEAD:main');
 
     const { task } = await w.capJson<{
-      task: { id: string };
+      task: { id: string; title: string };
     }>`task new Greeting --phase approved --brief hi --acceptance ok`;
     await w.capJson`run start ${task.id}`;
     const dir = join(w.home, 'worktrees', task.id);
@@ -124,7 +124,7 @@ test.skipIf(!usable)(
       if (Date.now() > end) throw new Error(`no PR:\n${await notes()}`);
       await new Promise((r) => setTimeout(r, 250));
     }
-    const pointer = await git(w.remote, 'show', `captain/${task.id}:${task.id}.txt`);
+    const pointer = await git(w.remote, 'show', `${branchOf(task)}:${task.id}.txt`);
     const oid = /oid sha256:(\w+)/.exec(pointer)?.[1] ?? pointer;
     expect([...lfs.files.keys()]).toContain(oid);
     // Git LFS's own hook did nothing that was not done.

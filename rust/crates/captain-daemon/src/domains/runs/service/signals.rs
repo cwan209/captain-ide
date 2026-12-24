@@ -125,6 +125,9 @@ impl Runs {
                 ),
                 _ => format!("{source}:{name}"),
             };
+            if run.state == RunState::Queued && !child {
+                self.keep_early(&id, event, plan.idle_at_start);
+            }
             // A child's question does not stop the run, and no later hook would set it going again.
             let moved = state_after(run.state, event)
                 .filter(|_| !child)

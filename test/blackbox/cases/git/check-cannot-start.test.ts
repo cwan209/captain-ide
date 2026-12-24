@@ -6,7 +6,7 @@ import { mkdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchIn, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { node, sleep, until } from '../m3/live-tree.ts';
 
@@ -78,7 +78,9 @@ describe.skipIf(!realDaemonAvailable())('a check that cannot start', { timeout: 
   test('branch deleted: one card', async () => {
     const w = await start();
     const id = await committed(w);
-    execFileSync('git', ['update-ref', '-d', `refs/heads/captain/${id}`], { cwd: w.repo });
+    execFileSync('git', ['update-ref', '-d', `refs/heads/${branchIn(w.repo, id)}`], {
+      cwd: w.repo,
+    });
     open(w, id);
     await oneCard(w, id);
     expect((await checkInvariants(w)).violations).toEqual([]);

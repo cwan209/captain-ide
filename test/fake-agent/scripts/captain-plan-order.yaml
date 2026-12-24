@@ -11,7 +11,7 @@ steps:
       capi plan prose "$ROOT" --prose "First the API, then the login page on top of it." --expect-version 0 --json
       capi plan submit "$ROOT" --note "two steps" --json
   # On its own draft Captain fixes what it agrees with, replies and resolves (M4 acceptance 12/17).
-  - wait_input: { contains: 'This is your own draft', timeout: 60s }
+  - wait_input: { contains: 'The findings are yours to deal with', timeout: 60s }
   - sh: |
       set -e
       J="node $FAKE_AGENT_DIR/jget.ts"

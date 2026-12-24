@@ -38,6 +38,7 @@ pub(crate) use unverified::UNVERIFIED_MARK;
 
 pub(super) mod again;
 mod arrived;
+mod below_first;
 mod borrowed;
 mod cards;
 mod gh_read;
@@ -58,6 +59,7 @@ mod other_captain;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
+mod pr_buttons;
 mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
@@ -223,6 +225,9 @@ impl ShipTrees {
         };
         if !self.waits.is_waiting(&task.id) && told {
             self.saved.forget(&task.id);
+            if let Err(e) = self.close_offline_cards(&task) {
+                tracing::warn!(task = task.id, error = %e, "a card about the network stays open");
+            }
         }
         self.in_flight
             .lock()
@@ -576,6 +581,16 @@ impl Domain for ShipTrees {
             let me = Arc::clone(&me);
             async move { me.open_for_worker(&p).await }
         })?;
+        let me = Arc::clone(&self);
+        reg.method("task.mergePr", move |p: pr_buttons::Merge, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.merge_for_person(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.readyPr", move |p: pr_buttons::Ready, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.ready_for_person(&p).await }
+        })?;
         Ok(())
     }
 
@@ -586,6 +601,7 @@ impl Domain for ShipTrees {
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
+        self.watch_waiting();
         let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
         let mut news = self.news.load();
         match self.unheard() {

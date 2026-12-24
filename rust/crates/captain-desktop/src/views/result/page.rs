@@ -22,6 +22,7 @@ use crate::store::model::{Data, Node};
 use crate::ui::diagram::with_diagrams;
 use crate::ui::meant::as_meant;
 use crate::ui::parts;
+use crate::ui::scroll;
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::Mark;
 use crate::views::captain::bubbles::{now_secs, text_style};
@@ -357,10 +358,10 @@ fn subtask(s: &Sub, cx: &App) -> AnyElement {
 
 impl Render for ResultTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = v_flex().id("result-tab").size_full().overflow_y_scroll();
+        let page = v_flex().id("result-tab");
         let data = self.store.read(cx).data();
         let Some(n) = data.node(&self.task) else {
-            return page;
+            return scroll::page("result-scroll", page);
         };
         // Finished again since that read: the verdict is the new one, and the next read says so.
         let stale = self.reading.is_some() || self.read_at != Some(Self::news(data));
@@ -392,37 +393,42 @@ impl Render for ResultTab {
             (None, checks)
         };
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
-        page.child(
-            v_flex()
-                .w_full()
-                .max_w(px(WIDTH))
-                .mx_auto()
-                .px_6()
-                .py_6()
-                .gap_6()
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id("result-head")
-                                .test_support()
-                                .aria_label(title.clone())
-                                .text_xl()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(head.tone.hsla(cx))
-                                .child(title),
-                        )
-                        .children(head.by.map(|by| muted("result-by", by, cx)))
-                        .children(way.map(|(text, tone)| line("result-shipped", text, tone, cx))),
-                )
-                .children(first)
-                .children(answer)
-                .when(!self.files.read(cx).is_empty(), |c| {
-                    c.child(self.files.clone())
-                })
-                .children(checks)
-                .children(section(t!("子任务", "Subtasks"), subs, cx)),
+        scroll::page(
+            "result-scroll",
+            page.child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(WIDTH))
+                    .mx_auto()
+                    .px_6()
+                    .py_6()
+                    .gap_6()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("result-head")
+                                    .test_support()
+                                    .aria_label(title.clone())
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(head.tone.hsla(cx))
+                                    .child(title),
+                            )
+                            .children(head.by.map(|by| muted("result-by", by, cx)))
+                            .children(
+                                way.map(|(text, tone)| line("result-shipped", text, tone, cx)),
+                            ),
+                    )
+                    .children(first)
+                    .children(answer)
+                    .when(!self.files.read(cx).is_empty(), |c| {
+                        c.child(self.files.clone())
+                    })
+                    .children(checks)
+                    .children(section(t!("子任务", "Subtasks"), subs, cx)),
+            ),
         )
     }
 }

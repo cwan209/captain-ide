@@ -567,8 +567,8 @@ impl Runs {
         (reaped.iter().flatten().count(), with_children)
     }
 
-    /// Ends what is left of one recorded run. Whether more than its root was still alive; `None`
-    /// when it is not this home's.
+    /// Ends what is left of one recorded run. Whether work of its own was still alive, beside its
+    /// root and our hooks; `None` when it is not this home's.
     async fn reap_orphan(
         &self,
         rec: &supervisor::proc_tree::ProcRecord,
@@ -594,11 +594,18 @@ impl Runs {
         refs.extend(rec.tree.iter().cloned());
         let (id, home) = (&rec.run_id, &self.opts.home);
         let killed = supervisor::left_behind::end(id, home, &refs, self.opts.grace).await;
-        if !killed.is_empty() {
-            tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
+        if !killed.pids.is_empty() {
+            tracing::warn!(
+                run_id = rec.run_id,
+                ?killed,
+                "killed orphaned run processes"
+            );
         }
         let _ = std::fs::remove_file(path);
-        Some(killed.iter().any(|p| *p != rec.root.pid))
+        // An agent whose terminal went with the daemon says so in a hook, and its status line runs
+        // on its own: an idle one was told its background work was lost, and spent a turn on that.
+        let work = |p: &&i32| **p != rec.root.pid && !killed.hooks.contains(p);
+        Some(killed.pids.iter().any(|p| work(&p)))
     }
 
     /// Startup (§7.2 step 4): spooled hooks, then orphans, then runs the DB still calls live.

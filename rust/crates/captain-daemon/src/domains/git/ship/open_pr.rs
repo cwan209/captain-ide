@@ -14,7 +14,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 use super::pr_refresh::{By, signed};
-use super::{NewPr, ShipTrees};
+use super::{NewPr, ShipTrees, is_offline};
 use crate::domains::git::land::has_no_origin;
 use crate::domains::git::worktrees::Remote;
 use crate::domains::subscriptions::pr_links::{PrLinks, prs_in};
@@ -38,6 +38,15 @@ pub struct Opened {
 
 fn refuse(message: impl Into<String>, hint: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, message).with_hint(hint)
+}
+
+/// What a worker can do about a push that failed: nothing, when only the network was away.
+fn push_hint(why: &str) -> &'static str {
+    if is_offline(why) {
+        "the network was away, which is not yours to fix and no reason to stop or ask: commit and hand the task over; Captain pushes the branch and opens the PR itself once the task passes"
+    } else {
+        "if origin has commits you lack, `git fetch origin` and merge them; never force"
+    }
 }
 
 impl ShipTrees {
@@ -116,9 +125,8 @@ impl ShipTrees {
             ));
         }
         self.push_branch(repo_p, &branch).await.map_err(|why| {
-            CaptainError::new(ErrorCode::Conflict, why).with_hint(
-                "if origin has commits you lack, `git fetch origin` and merge them; never force",
-            )
+            let hint = push_hint(&why);
+            CaptainError::new(ErrorCode::Conflict, why).with_hint(hint)
         })?;
         // Open ones only: a merged or closed PR does not carry the new commits anywhere.
         let known = self.pr_of(repo_p, &branch, "open").await?;
@@ -181,5 +189,18 @@ impl ShipTrees {
             branch,
             base: base.to_owned(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_hands_over_when_only_the_network_is_away() {
+        let offline = push_hint("Could not push x to origin: Could not resolve host: github.com");
+        assert!(offline.contains("hand the task over"), "{offline}");
+        let behind = push_hint("Could not push x to origin: ! [rejected] x -> x (fetch first)");
+        assert!(behind.contains("git fetch origin"), "{behind}");
     }
 }

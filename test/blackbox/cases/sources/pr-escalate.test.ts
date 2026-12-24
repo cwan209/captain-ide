@@ -3,7 +3,7 @@
 // without a leader the person is asked.
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -130,7 +130,7 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
       {
         repo: 'acme/app',
         number: 12,
-        headRef: `captain/${task.id}`,
+        headRef: branchOf(task),
         checks: 'SUCCESS',
         state: 'MERGED',
       },
@@ -187,7 +187,7 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
       all.map(({ task }, i) => ({
         repo: 'acme/app',
         number: 20 + i,
-        headRef: `captain/${task.id}`,
+        headRef: branchOf(task),
         checks: 'FAILURE',
       })),
     );

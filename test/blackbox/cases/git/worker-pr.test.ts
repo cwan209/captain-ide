@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -33,7 +33,7 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
       env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
     });
     const task = await newTask(w, 'Add greeting');
-    const branch = `captain/${task.id}`;
+    const branch = branchOf(task);
     await w.capJson`run start ${task.id}`;
     await until('the finished task to ship', async () =>
       (await notes(w, task.id)).some((t) => t.includes('it already has a PR')),

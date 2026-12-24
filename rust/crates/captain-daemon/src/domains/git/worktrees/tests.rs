@@ -81,7 +81,7 @@ async fn ensure_creates_once_and_records() {
     let root = create(&f.store, json!({"title": "root"}));
     let a = f.wt.ensure(&root.id).await.unwrap();
     assert!(a.created);
-    assert_eq!(a.branch, format!("captain/{}", root.id));
+    assert_eq!(a.branch, format!("captain/root-{}", &root.id[30..]));
     assert!(Path::new(&a.path).join("README.md").exists());
     let b = f.wt.ensure(&root.id).await.unwrap();
     assert!(!b.created);
@@ -409,10 +409,7 @@ async fn merges_and_language_follow_the_repository_not_the_title() {
     assert!(f.wt.integrate(&root.id).await.unwrap().is_empty());
     let wr = f.wt.ensure(&root.id).await.unwrap();
     let msg = sh_git(Path::new(&wr.path), &["log", "-1", "--format=%B"]);
-    assert!(
-        msg.starts_with(&format!("Merge captain/{}\n", a.id)),
-        "{msg}"
-    );
+    assert!(msg.starts_with(&format!("Merge {}\n", wa.branch)), "{msg}");
     assert!(!msg.contains("解析复合时长"), "{msg}");
 }
 

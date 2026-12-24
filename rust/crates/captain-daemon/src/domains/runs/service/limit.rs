@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Runs, lock};
 use crate::files::write_private_json;
+use crate::run_control::StoppedBy;
 
 /// How the card starts: how the daemon finds it again, and what the desktop app reads.
 const LEAD: &str = "The usage limit is reached";
@@ -143,11 +144,8 @@ impl Runs {
     }
 
     pub(super) fn on_limit(&self, run: &Run, said: &str) {
-        // Captain's own message is the person's to send again, a trial's variant is over.
-        let goes_on = run.role != RunRole::Captain
-            && run.task_id.is_some()
-            && run.trial_id.is_none()
-            && !self.is_follow_up(&run.id);
+        let goes_on =
+            run.role == RunRole::Captain || (run.task_id.is_some() && !self.is_follow_up(&run.id));
         let news = lock(&self.limit).hit(
             goes_on.then_some(run.id.as_str()),
             self.first_pause(),
@@ -197,8 +195,9 @@ impl Runs {
     }
 
     /// A run got something done: over, if it was one the limit had stopped. Captain's own turn
-    /// only says that it is worth a try now: there are limits of a single model, and each word to a
-    /// Captain on another one woke every agent into the same limit, with a new card (12/23).
+    /// only says that it is worth a try now, unless it had stopped there itself: there are limits of
+    /// a single model, and each word to a Captain on another one woke every agent into the same
+    /// limit, with a new card (12/23).
     pub(super) fn limit_is_over_for(&self, run: &Run, turn_ended: bool) {
         let mut st = lock(&self.limit);
         let Some(l) = st.limit.as_mut() else { return };
@@ -233,20 +232,31 @@ impl Runs {
         tokio::spawn(async move {
             for id in l.waiting {
                 if went_on.as_ref() != Some(&id) {
-                    me.tell_to_go_on(&id, GO_ON).await;
+                    me.tell_to_go_on(&id, StoppedBy::Limit).await;
                 }
             }
         });
     }
 
     /// False when the run is over, or carried on already.
-    pub(super) async fn tell_to_go_on(&self, id: &str, text: &str) -> bool {
-        let waits = self
+    pub(super) async fn tell_to_go_on(&self, id: &str, by: StoppedBy) -> bool {
+        let Some(run) = self
             .get(id)
-            .is_ok_and(|r| matches!(r.state, RunState::Errored | RunState::Idle));
-        if !waits {
+            .ok()
+            .filter(|r| matches!(r.state, RunState::Errored | RunState::Idle))
+        else {
             return false;
+        };
+        if run.role == RunRole::Captain {
+            return match self.captain.get() {
+                Some(c) => c.go_on(id, by).await,
+                None => false,
+            };
         }
+        let text = match by {
+            StoppedBy::Limit => GO_ON,
+            StoppedBy::Outage => super::outage::GO_ON,
+        };
         match self.send_to_run(id, text, Origin::System).await {
             Ok(_) => true,
             Err(e) => {
@@ -303,13 +313,20 @@ impl Runs {
                 Due::Nobody => return self.lift_limit(None),
                 Due::Try(id) => {
                     self.save_limit();
-                    if self.tell_to_go_on(&id, GO_ON).await {
+                    if self.tell_to_go_on(&id, StoppedBy::Limit).await {
                         return;
                     }
                     self.forget_waiting(&id);
                 }
             }
         }
+    }
+
+    pub fn waits_for_limit(&self, run_id: &str) -> bool {
+        let st = lock(&self.limit);
+        st.limit
+            .as_ref()
+            .is_some_and(|l| l.waiting.iter().any(|w| w == run_id))
     }
 
     fn forget_waiting(&self, id: &str) {

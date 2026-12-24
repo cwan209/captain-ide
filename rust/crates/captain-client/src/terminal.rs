@@ -1,7 +1,7 @@
 //! A terminal connection (TECH_DESIGN §9.1): `hello` (mode=terminal) and `attach`, then binary frames.
 //! Used by `capi run attach`, which is also what an agent pane runs inside the mux.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,7 +14,7 @@ use captain_protocol::terminal::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
-use crate::control::{ClientOptions, error_of, handshake, open_socket};
+use crate::control::{ClientOptions, error_of, handshake, open_socket, read_some};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TermEvent {
@@ -281,7 +281,7 @@ fn read_attached(
                 }
             }
         }
-        match stream.read(&mut buf) {
+        match read_some(&mut stream, &mut buf) {
             Ok(0) | Err(_) if ended => return Ok(Next::Done),
             Ok(0) | Err(_) => return Ok(Next::Lost),
             Ok(n) => pending.extend_from_slice(&buf[..n]),

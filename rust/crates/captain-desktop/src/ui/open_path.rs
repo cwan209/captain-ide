@@ -12,7 +12,7 @@ use gpui_kit::{App, AppContext as _, Global, Task};
 use serde_json::json;
 
 use super::launch::{Job, Launcher, launcher};
-use super::paths::{Found, Made, PathRef, Target, path, resolve};
+use super::paths::{Found, Made, PathRef, Target, folder, path, resolve};
 use super::tone::Tone;
 use crate::app::nav;
 use crate::views::home::beside;
@@ -69,9 +69,35 @@ pub fn captain_roots(cx: &App) -> Vec<PathBuf> {
     roots
 }
 
-/// Opens it; resolves to the notice to show, none for an address (the browser comes up) and for a
-/// file the app shows itself.
+/// What a click found on disk.
+enum There {
+    File {
+        found: Found,
+        readable: bool,
+    },
+    Folder(PathBuf),
+    /// For the app the system shows it with ([`shown_by_system`]).
+    Page(PathBuf),
+}
+
+/// Opens it; resolves to the notice to show, none for an address (the browser comes up), a folder
+/// (Finder does) and for a file the app shows itself.
 pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
+    open_as(target, roots, false, cx)
+}
+
+/// [`open`] for a link an agent wrote for the person to look at: a page, a PDF or a picture is shown
+/// as one, where the editor showed its source. At a line, the source is meant.
+pub fn look(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
+    open_as(target, roots, true, cx)
+}
+
+fn open_as(
+    target: Target,
+    roots: Vec<PathBuf>,
+    look: bool,
+    cx: &App,
+) -> Task<Option<(String, Tone)>> {
     let refs = match target {
         Target::Url(url) => {
             cx.open_url(&url);
@@ -82,12 +108,27 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
     let editor = Editor::of(cx);
     let found = cx.background_spawn(async move {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let found = resolve(&refs, &roots, home.as_deref()).ok_or_else(|| missing(&refs))?;
+        let Some(found) = resolve(&refs, &roots, home.as_deref()) else {
+            return folder(&refs, &roots, home.as_deref())
+                .map(There::Folder)
+                .ok_or_else(|| missing(&refs));
+        };
+        if let Some(page) = shown_by_system(&found.file).filter(|_| look && found.line.is_none()) {
+            return Ok(There::Page(page));
+        }
         let readable = is_readable(&found.file);
-        Ok((found, readable))
+        Ok(There::File { found, readable })
     });
     cx.spawn(async move |cx| match found.await {
-        Ok((found, readable)) => {
+        Ok(There::Folder(dir)) => {
+            cx.update(|cx| cx.reveal_path(&dir));
+            None
+        }
+        Ok(There::Page(page)) => {
+            cx.update(|cx| cx.open_with_system(&page));
+            None
+        }
+        Ok(There::File { found, readable }) => {
             if cx.update(|cx| beside::show(&found, readable, cx)) {
                 return None;
             }

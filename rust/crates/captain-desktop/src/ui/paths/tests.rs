@@ -122,6 +122,9 @@ fn only_an_existing_regular_file_resolves_and_the_nearest_project_wins() {
     assert_eq!(r("~/out.md").unwrap().root, None);
     assert_eq!(r("src/gone.rs"), None);
     assert_eq!(r("src/Evil.app"), None, "a folder never opens");
+    let shown = |p: &str| folder(&[path(p).unwrap()], std::slice::from_ref(&ws), None);
+    assert_eq!(shown("app/src/Evil.app"), Some(repo.join("src/Evil.app")));
+    assert_eq!(shown("app/src/a.rs"), None);
 }
 
 /// A pasted blob froze the window, and again each time it was opened (C23).

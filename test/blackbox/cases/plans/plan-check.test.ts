@@ -45,8 +45,8 @@ async function split(w: World): Promise<{ root: Task; api: Task; ui: Task }> {
 }
 
 describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () => {
-  test('findings land on their nodes, anchored when quoted; the tree is not changed', async () => {
-    const w = await world({ agents: { verifier: 'plan-check' } });
+  test('findings land on their nodes and go to a leader; the split is not changed', async () => {
+    const w = await world({ agents: { verifier: 'plan-check', leader: 'leader-waits' } });
     const { root, api, ui } = await split(w);
 
     const started = await w.capJson<{ taskId: string; runId: string }>`plan check ${root.id}`;
@@ -79,8 +79,19 @@ describe.skipIf(!realDaemonAvailable())('plan check', { timeout: 120_000 }, () =
       'needs the schema from the UI task: add a dependency',
     );
 
-    // Read-only: no node of the split changed.
-    for (const t of [root, api, ui]) {
+    // The person split it and asked: a leader is started for the findings (Luke 12/24).
+    const forLeader = () =>
+      w
+        .agentLog()
+        .filter((e) => e.t === 'input')
+        .map((e) => String(e['text']))
+        .find((t) => t.includes('Keep their split'));
+    await until('a leader to get the findings', () => Promise.resolve(forLeader() !== undefined));
+    expect(forLeader()).toContain('plan check done: 2 findings');
+    expect(forLeader()).toContain('The findings are yours to deal with');
+
+    // The check itself is read-only: no subtask of the split changed.
+    for (const t of [api, ui]) {
       const { task } = await w.capJson<{ task: Task }>`task get ${t.id}`;
       expect(task.version).toBe(t.version);
     }

@@ -92,6 +92,8 @@ pub(crate) struct Live {
     pub error: Option<String>,
     /// Whether its worker's turn is over, the hooks at its end too.
     pub turn: runner::turn_end::Turn,
+    /// Whether an error that passes stopped the agent.
+    pub pause: runner::pause::Pause,
 }
 
 #[derive(Debug, Default)]
@@ -170,7 +172,9 @@ impl Trials {
             {
                 live.error = Some(message.trim().chars().take(runner::MAX_SAID).collect());
             }
-            if !matches!(&live.phase, Phase::Working { run } if *run == m.run_id) {
+            let works = matches!(&live.phase, Phase::Working { run } if *run == m.run_id);
+            live.pause.heard(&m.event, works);
+            if !works {
                 return;
             }
             let through = live.turn.heard(&m.event);

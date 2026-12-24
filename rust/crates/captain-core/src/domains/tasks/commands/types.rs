@@ -217,6 +217,9 @@ pub struct DeleteParams {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete_branches: Option<Vec<String>>,
+    /// Also the lessons the person kept from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop_lessons: Option<bool>,
     /// Protocol fields the core does not use (`force`); see [`IdParams::extra`].
     #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -241,6 +244,14 @@ pub struct DeleteResult {
     /// Worktree directories still on disk; the cleanup job removes them (§5.9).
     pub worktrees: Vec<String>,
     pub cleanup_job_id: Option<String>,
+    /// Lessons the person kept from it, dropped or not. Left out when there are none.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub lessons: i64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+const fn is_none(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

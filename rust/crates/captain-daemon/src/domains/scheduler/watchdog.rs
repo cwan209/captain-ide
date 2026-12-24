@@ -16,12 +16,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use captain_core::domains::asks::DismissParams;
+use captain_core::domains::asks::{DismissParams, RouteParams};
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
 use super::go_on::{self, GO_ON};
+use super::handover_told::open_questions;
 use super::next_step::Outside;
 use super::stalled::{Still, Why, still};
 use crate::bus::Subscription;
@@ -273,7 +274,9 @@ impl Watchdog {
             {
                 continue;
             }
-            self.file(s, &tree[1..])?;
+            if !self.hand_on_questions(s)? {
+                self.file(s, &tree[1..])?;
+            }
         }
         Ok(())
     }
@@ -343,6 +346,33 @@ impl Watchdog {
         {
             tracing::warn!(ask = a.id, error = %e, "could not close the card of a task that moves again");
         }
+    }
+
+    /// An agent that is quiet because it asked its leader, which did nothing with it: the person gets
+    /// the question itself. A card that only said "its agent stopped" came back after every answer,
+    /// for good, because no word to the agent closes what it asked (exploratory test 12/24).
+    fn hand_on_questions(&self, s: &Still) -> Result<bool, CaptainError> {
+        let Why::Quiet(run) = &s.why else {
+            return Ok(false);
+        };
+        let asked = self
+            .store
+            .query(|c| open_questions(c, &c.run_get(run)?.run, &s.task))?;
+        for a in &asked {
+            tracing::warn!(
+                task = s.task,
+                ask = a.id,
+                "nobody answers an agent's question; telling the person"
+            );
+            let p = RouteParams {
+                id: a.id.clone(),
+                route_to: "user".into(),
+                reason: Some("nobody answered it".into()),
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_route(ctx, &p))?;
+        }
+        Ok(!asked.is_empty())
     }
 
     fn file(&self, s: &Still, others: &[&Still]) -> Result<(), CaptainError> {

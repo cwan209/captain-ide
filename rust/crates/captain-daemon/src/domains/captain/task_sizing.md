@@ -157,10 +157,12 @@ To plan a task that already exists (say the person made it), start its leader th
 ### When the person split it themselves
 
 If the person made the subtasks and asks what you think of the split (or asks you to check it), run
-`capi plan check <task>`: a separate read-only reviewer reads the split and leaves findings on the
-nodes (missing work, dependencies, sizes, acceptance nobody can check, steps that could run in
-parallel). You get a message when it is done; read the findings, then summarise them for the person.
-The check changes nothing: do not apply its findings to the tree unless the person asks you to.
+`capi plan check <task>`: a separate read-only reviewer reads the split and leaves findings (missing
+work, dependencies, sizes, acceptance nobody can check, steps that could run in parallel). They go
+to the tree's leader, and a draft without one gets one then: it fixes what it agrees with, keeps the
+person's split otherwise, and asks them on a card what only they can decide. The person does not see
+the findings and does not want to: never list them. You get a message when the check is done; it
+says when the findings are yours to deal with instead.
 
 ## Always
 

@@ -130,7 +130,7 @@ async fn a_check_leaves_findings_and_a_note_and_never_runs_twice() {
             .iter()
             .any(|n| n.contains("plan check done: 1 finding. nearly"))
     );
-    // The person asked: nobody is told; the run stops once its turn ends.
+    // The run stops once its turn ends. Who hears of the finding: check/deliver_tests.rs.
     run_state(&h, &run_id, RunState::Idle).await;
     assert!(
         h.runs
@@ -138,15 +138,10 @@ async fn a_check_leaves_findings_and_a_note_and_never_runs_twice() {
             .iter()
             .any(|c| *c == RunCall::Stop(run_id.clone()))
     );
-    assert!(
-        !h.runs
-            .calls()
-            .iter()
-            .any(|c| matches!(c, RunCall::Notify(_) | RunCall::Send(..)))
-    );
     // Over: a second check may start, and it is told about the open finding.
     h.ok("plan.check", json!({"id": root})).await;
-    assert!(starts(&h)[1].brief.contains("## Already reported"));
+    let second = starts(&h).pop().unwrap();
+    assert!(second.brief.contains("## Already reported"));
 }
 
 #[tokio::test]
@@ -203,6 +198,9 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     let c = id(h
         .ok("task.create", json!({"title": "c", "parentId": top}))
         .await);
+    let under_c = id(h
+        .ok("task.create", json!({"title": "d", "parentId": c}))
+        .await);
     h.ok("task.addDep", json!({"blockerId": b, "blockedId": c}))
         .await;
     let tree = h
@@ -222,11 +220,21 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     assert!(brief.contains(&format!("#### {} a", short_id(&a))));
     assert!(brief.contains(&format!("##### {} b", short_id(&b))));
     assert!(brief.contains(&format!("depends on: {} b", short_id(&b))));
+    // It read as free to start at once (real Claude, 12/24: five wrong findings per plan).
+    let block = brief.split(&format!("{} d", short_id(&under_c))).nth(1);
+    assert!(
+        block.is_some_and(|x| x.trim_start().starts_with(&format!(
+            "size: not set · depends on: nothing · waits with its parent for: {} b",
+            short_id(&b)
+        ))),
+        "{brief}"
+    );
     assert!(brief.contains("Brief:\n(empty)"));
     assert!(brief.contains("This work has no repository"));
     assert!(!brief.contains("## The plan's prose"));
     assert!(brief.contains("- unclear, too: several numbered acceptance criteria on one line"));
     assert!(brief.contains("ask for each on its own line"));
+    assert!(brief.contains("- granularity, too: more than about six subtasks side by side"));
 }
 
 /// Its end was told before the check knew the run: the check stayed "already running".
