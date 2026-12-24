@@ -12,7 +12,7 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::unverified::is_offer;
-use super::{ShipTrees, left_open, sent_by_hand, submodules};
+use super::{ShipTrees, left_open, pr_question, sent_by_hand, submodules};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{NO_HOST, RETRIED};
 use crate::domains::git::worktrees::lock_for;
@@ -72,11 +72,14 @@ impl ShipTrees {
         };
         for ask in open {
             let submodule = submodules::is_card(&ask);
-            if !submodule && !about_work(&ask) {
+            let offered = pr_question::offered(&ask);
+            if !submodule && offered.is_none() && !about_work(&ask) {
                 continue;
             }
             let settled = if submodule {
                 self.submodule_settled(&ask).await
+            } else if let Some(pr) = &offered {
+                self.store.query(|c| pr_question::settled(c, pr))
             } else {
                 self.settled_since(&ask).await
             };
@@ -97,6 +100,7 @@ impl ShipTrees {
                         }
                     }
                 }
+                Ok(None) if offered.is_some() => {}
                 Ok(None) => {
                     if let Err(e) = self.name_again(&ask).await {
                         tracing::debug!(ask = ask.id, error = %e, "could not look at unfinished subtasks");
