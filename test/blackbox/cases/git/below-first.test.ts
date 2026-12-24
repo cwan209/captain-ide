@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, expect, describe, test } from 'vitest';
 import type { FakePr } from '../../../fake-gh/state.ts';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -57,7 +57,7 @@ async function twoPrs() {
     git(at(t), 'push', '-q', 'origin', 'HEAD');
   };
   commit(lower, 'top\n\nmiddle\n');
-  git(at(upper), 'merge', '-q', '--no-edit', `captain/${lower.id}`);
+  git(at(upper), 'merge', '-q', '--no-edit', branchOf(lower));
   commit(upper, 'top\n\nmiddle\n\nmore\n');
   const hub = join(w.home, '..', 'hub');
   execFileSync('git', ['clone', '-q', w.remote, hub]);
@@ -70,7 +70,7 @@ async function twoPrs() {
       [lower, upper].map((t, i) => ({
         repo: 'acme/app',
         number: i + 1,
-        headRef: `captain/${t.id}`,
+        headRef: branchOf(t),
         checks: 'SUCCESS',
         ...state,
       })),
@@ -99,7 +99,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(told()).toHaveLength(1);
       expect(told()[0]).toContain('"Greeting"');
       git(hub, 'fetch', '-q');
-      expect(git(hub, 'show', `origin/captain/${upper.id}:${file}`)).toBe(
+      expect(git(hub, 'show', `origin/${branchOf(upper)}:${file}`)).toBe(
         `solved by ${lower.id}\n\nmiddle\n\nmore`,
       );
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);

@@ -345,6 +345,11 @@ fn rust_only_migrations_add_only_their_tables() {
             "wiki_pages_updated",
             // v24
             "events_type",
+            // v26
+            "lesson_looks",
+            "lessons",
+            "lessons_repo",
+            "lessons_task",
         ]
         .map(String::from),
     );
