@@ -6,12 +6,15 @@
 //! is the person's text size.
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, Pixels, Rems, ScrollHandle, SharedString, Style,
     TestSupportExt as _, Window, div, px, relative, rems, size,
 };
+
+use crate::t;
 
 const REM: f32 = 16.;
 /// Text of 12 px is still readable at 9.
@@ -35,15 +38,25 @@ pub struct Picture {
     pub parts: Vec<AnyElement>,
 }
 
+/// What a click on the picture does.
+pub type Open = Box<dyn Fn(&mut App)>;
+
 pub struct Fit {
     id: SharedString,
     scroll: ScrollHandle,
     /// The one to draw, then one to draw instead where the first does not fit.
     pictures: Vec<Picture>,
+    open: Option<Open>,
 }
 
 impl Fit {
-    pub fn new(id: String, pictures: Vec<Picture>, window: &mut Window, cx: &mut App) -> Self {
+    pub fn new(
+        id: String,
+        pictures: Vec<Picture>,
+        open: Option<Open>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let id = SharedString::from(id);
         let key = ElementId::from(SharedString::from(format!("{id}-scroll")));
         let scroll = window.use_keyed_state(key, cx, |_, _| ScrollHandle::default());
@@ -52,6 +65,7 @@ impl Fit {
             id,
             scroll,
             pictures,
+            open,
         }
     }
 }
@@ -68,7 +82,12 @@ fn choose(widths: &[f32], room: f32) -> (usize, f32) {
     (i, scale)
 }
 
-fn sheet(id: SharedString, scroll: &ScrollHandle, picture: Picture) -> AnyElement {
+fn sheet(
+    id: SharedString,
+    scroll: &ScrollHandle,
+    picture: Picture,
+    open: Option<Open>,
+) -> AnyElement {
     div()
         .relative()
         .size_full()
@@ -88,6 +107,13 @@ fn sheet(id: SharedString, scroll: &ScrollHandle, picture: Picture) -> AnyElemen
                     if d.x.abs() > d.y.abs() {
                         cx.stop_propagation();
                     }
+                })
+                .when_some(open, |d, open| {
+                    d.cursor_pointer()
+                        .tooltip(|window, cx| {
+                            Tooltip::new(t!("点开放大", "Open larger")).build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| open(cx))
                 })
                 .py(px(MARGIN))
                 .child(
@@ -164,7 +190,7 @@ impl Element for Fit {
         }
         let picture = self.pictures.swap_remove(i);
         let rem = px(REM * full * shrunk);
-        let mut child = sheet(self.id.clone(), &self.scroll, picture);
+        let mut child = sheet(self.id.clone(), &self.scroll, picture, self.open.take());
         window.with_rem_size(Some(rem), |window| {
             child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
             child.prepaint_at(bounds.origin, window, cx);

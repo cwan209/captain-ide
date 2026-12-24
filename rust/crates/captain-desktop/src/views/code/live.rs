@@ -69,6 +69,7 @@ impl CodeView {
             return;
         }
         self.stacked = stacked;
+        self.shape_repo(cx);
         self.mode_again(cx);
         self.open_first(cx);
         cx.notify();

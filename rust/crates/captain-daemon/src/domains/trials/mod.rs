@@ -90,6 +90,8 @@ pub(crate) struct Live {
     pub asked: bool,
     /// What Claude said when an error ended the worker's or the verifier's turn.
     pub error: Option<String>,
+    /// Whether its worker's turn is over, the hooks at its end too.
+    pub turn: runner::turn_end::Turn,
 }
 
 #[derive(Debug, Default)]
@@ -155,7 +157,7 @@ impl Trials {
     }
 
     fn on_agent_event(self: &Arc<Self>, m: &AgentEventMsg) {
-        let budget = {
+        let (budget, through) = {
             let mut st = self.lock();
             let Some(key) = st.by_run.get(&m.run_id).cloned() else {
                 return;
@@ -171,7 +173,8 @@ impl Trials {
             if !matches!(&live.phase, Phase::Working { run } if *run == m.run_id) {
                 return;
             }
-            match &m.event {
+            let through = live.turn.heard(&m.event);
+            let budget = match &m.event {
                 AgentEvent::ToolCall { .. } => {
                     live.tool_calls += 1;
                     false
@@ -184,11 +187,14 @@ impl Trials {
                     true
                 }
                 _ => false,
-            }
+            };
+            (budget, through)
         };
         // Claude may sit at its prompt after a budget stop; the variant is over either way.
         if budget {
             self.work_ended(&m.run_id);
+        } else if through && let Ok(now) = self.store.query(|c| c.run_get(&m.run_id)) {
+            self.on_run_changed(&now.run);
         }
     }
 

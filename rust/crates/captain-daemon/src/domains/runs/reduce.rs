@@ -11,6 +11,16 @@ pub fn state_after(state: RunState, event: &AgentEvent) -> Option<RunState> {
     (target != state && state.can_transition(target)).then_some(target)
 }
 
+/// What an event says of a run whose start is not recorded yet. `idle_at_start`: launched without a
+/// first message, so its session starts at the prompt.
+#[must_use]
+pub fn state_at_start(event: &AgentEvent, idle_at_start: bool) -> Option<RunState> {
+    match event {
+        AgentEvent::SessionStarted { .. } => idle_at_start.then_some(RunState::Idle),
+        _ => state_after(RunState::Starting, event),
+    }
+}
+
 fn target_of(event: &AgentEvent) -> Option<RunState> {
     match event {
         // Every launch carries a first message (the brief or the resume note), and its
@@ -40,6 +50,18 @@ fn target_of(event: &AgentEvent) -> Option<RunState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_that_starts_without_a_message_is_idle() {
+        let started = AgentEvent::SessionStarted {
+            session_ref: "s".into(),
+            source: captain_adapters::SessionSource::Resume,
+        };
+        assert_eq!(state_at_start(&started, true), Some(RunState::Idle));
+        assert_eq!(state_at_start(&started, false), None, "its brief follows");
+        let turn = state_at_start(&AgentEvent::TurnStarted, false);
+        assert_eq!(turn, Some(RunState::Working));
+    }
 
     #[test]
     fn late_signals_never_move_a_run_back() {

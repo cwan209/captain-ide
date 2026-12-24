@@ -6,7 +6,7 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -63,7 +63,7 @@ describe.skipIf(!realDaemonAvailable())('gh gets no answer', { timeout: 120_000 
     await w.capJson`run start ${lower.id}`;
     await until('the lower PR', () => Promise.resolve(creates(w).length === 1));
 
-    const headRef = `captain/${lower.id}`;
+    const headRef = branchOf(lower);
     const headSha = git(w.remote, 'rev-parse', headRef);
     git(w.remote, 'update-ref', 'refs/heads/main', headSha);
     w.github?.set([
@@ -74,7 +74,7 @@ describe.skipIf(!realDaemonAvailable())('gh gets no answer', { timeout: 120_000 
     await until('the upper PR', () => Promise.resolve(creates(w).length === 2));
     expect(existsSync(`${failed}2`)).toBe(true);
     expect(creates(w)[1]).toEqual(
-      expect.arrayContaining(['--head', `captain/${upper.id}`, '--base', 'main']),
+      expect.arrayContaining(['--head', branchOf(upper), '--base', 'main']),
     );
   });
 });

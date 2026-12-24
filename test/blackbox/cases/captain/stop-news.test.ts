@@ -34,7 +34,7 @@ describe.skipIf(!realDaemonAvailable())('news Captain does not need', { timeout:
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     await until(async () => {
       const { run: r } = await w.capJson<{ run: Run }>`run get ${run.id}`;
-      return ['running', 'idle', 'starting'].includes(r.state) ? r.state : false;
+      return ['starting', 'working', 'idle'].includes(r.state) ? r.state : false;
     }, 'worker running');
     await w.capJson`run stop ${run.id} --yes`;
     await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
