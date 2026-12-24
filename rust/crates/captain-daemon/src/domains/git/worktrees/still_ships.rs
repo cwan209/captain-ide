@@ -13,7 +13,7 @@ use captain_protocol::CaptainError;
 use serde::Serialize;
 
 use super::pin::refs;
-use super::{Worktrees, branch_of, lock_for};
+use super::{Worktrees, lock_for};
 use crate::domains::git::land::git_in;
 use crate::domains::git::ship::again::delivered;
 
@@ -62,7 +62,7 @@ impl Worktrees {
         let repo = Path::new(&into.repo);
         // Every merge of it: one that was reopened and finished again has several. By subject
         // (`merge_one`), which survives a parent branch that other work was merged into.
-        let subject = format!("Merge {}", branch_of(&task.id));
+        let subject = format!("Merge {}", self.branch_of(&task.id));
         let grep = format!("--grep={subject}");
         let tip = format!("refs/heads/{}", into.branch);
         let not_landed = format!("^{}", self.default_ref(repo).await);
@@ -131,7 +131,7 @@ impl Worktrees {
             not_landed.clone(),
         ];
         for below in self.stacked_on(repo, unit).await? {
-            own.push(format!("^refs/heads/{}", branch_of(&below.id)));
+            own.push(format!("^refs/heads/{}", self.branch_of(&below.id)));
         }
         let own = self.g(repo, &refs(&own)).await?;
         let mut above = Vec::new();
@@ -256,7 +256,7 @@ mod tests {
 
         let s = f.wt.still_ships(a).await.unwrap().unwrap();
         assert_eq!((&s.task_id, s.title.as_str()), (&root, "root"));
-        assert_eq!(s.branch, branch_of(&root));
+        assert_eq!(s.branch, f.wt.branch_of(&root));
         assert_eq!(f.wt.still_ships(&kids[1].0).await.unwrap(), None);
         assert_eq!(f.wt.still_ships(&root).await.unwrap(), None);
 
@@ -292,7 +292,7 @@ mod tests {
         set_intent(&f.store, &a, TaskIntent::Done);
         f.wt.integrate(&root).await.unwrap();
         assert!(f.wt.still_ships(&a).await.unwrap().is_some());
-        let branch = branch_of(&root);
+        let branch = f.wt.branch_of(&root);
         sh_git(f.wt.workspace(), &["merge", "-q", "--ff-only", &branch]);
         assert_eq!(f.wt.still_ships(&a).await.unwrap(), None);
     }

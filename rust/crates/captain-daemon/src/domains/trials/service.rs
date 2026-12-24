@@ -18,7 +18,7 @@ use crate::clock::{iso_from_ms, ms_from_iso, parse_duration};
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::code::Code;
 use crate::domains::code::service::CodeDiff;
-use crate::domains::git::{Worktrees, branch_of, git_ok};
+use crate::domains::git::{Worktrees, git_ok};
 use crate::domains::verify::Verify;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::runtime::Runtime;
@@ -180,7 +180,7 @@ impl TrialPicks {
                 .trial;
             return Ok(PickOut {
                 trial,
-                branch: branch_of(&full.trial.task_id),
+                branch: self.worktrees.branch_of(&full.trial.task_id),
             });
         }
         // A pick refused on the way is over too: the person decides again, not the next daemon.
@@ -213,6 +213,7 @@ impl TrialPicks {
 
     /// Where a variant's work is now: its own branch and worktree, or the task's once picked.
     pub(super) fn place_of_variant(
+        &self,
         full: &TrialFull,
         n: i64,
     ) -> Result<(String, String), CaptainError> {
@@ -220,7 +221,7 @@ impl TrialPicks {
             .variant(n)
             .ok_or_else(|| not_found(format!("trial {} has no variant {n}", full.trial.id)))?;
         if full.trial.state == TrialState::Picked && full.trial.picked_variant == Some(n) {
-            return Ok((branch_of(&full.trial.task_id), String::new()));
+            return Ok((self.worktrees.branch_of(&full.trial.task_id), String::new()));
         }
         Ok((v.branch.clone(), v.worktree_path.clone()))
     }
@@ -232,7 +233,7 @@ impl TrialPicks {
         }
         let task = full.trial.task_id.clone();
         let repo = self.worktrees.repo_for(Some(&task)).await?;
-        let (branch_a, path_a) = Self::place_of_variant(&full, p.a)?;
+        let (branch_a, path_a) = self.place_of_variant(&full, p.a)?;
         let path_a = if path_a.is_empty() {
             self.worktrees.path_for(&task)
         } else {
@@ -274,7 +275,7 @@ impl TrialPicks {
                 )
                 .await;
         };
-        let (branch_b, path_b) = Self::place_of_variant(&full, b)?;
+        let (branch_b, path_b) = self.place_of_variant(&full, b)?;
         let path_b = if path_b.is_empty() {
             self.worktrees.path_for(&task)
         } else {

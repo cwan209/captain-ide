@@ -16,7 +16,7 @@ use super::{ShipTrees, auto_pr};
 use crate::config::DaemonConfig;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::send_back::{SendBack, logged};
-use crate::domains::git::worktrees::{Restacked, branch_of};
+use crate::domains::git::worktrees::Restacked;
 use crate::domains::sources::failing;
 use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::domains::subscriptions::service::Observed;
@@ -95,11 +95,11 @@ pub fn looks_after(config: &DaemonConfig, store: &Store, o: &Observed) -> Option
         return None;
     }
     let head = o.change.data.get("headRef").and_then(Value::as_str)?;
-    let id = task_of_branch(head)?;
+    let id = store.query(|c| task_of_branch(c, head)).ok()??;
     if auto_pr(config) == PullRequestMode::Off {
         return None;
     }
-    let task = store.query(|c| c.task_get(id)).ok()?.task.task; // Else another home's task.
+    let task = store.query(|c| c.task_get(&id)).ok()?.task.task; // Else another home's task.
     let ours = task.intent == TaskIntent::Done && task.archived_at.is_none();
     ours.then_some(task)
 }
@@ -128,6 +128,11 @@ pub fn hears_later(config: &DaemonConfig, task: &Task, lines: &[String]) -> bool
 }
 
 impl ShipTrees {
+    /// The task whose branch a PR's `headRef` is.
+    pub(super) fn task_of(&self, head: Option<&str>) -> Result<Option<String>, CaptainError> {
+        head.map_or(Ok(None), |h| self.store.query(|c| task_of_branch(c, h)))
+    }
+
     pub(super) async fn on_trouble(&self, o: &Observed) -> Result<(), CaptainError> {
         let (Some(trouble), Some(task)) = (
             Trouble::of(&o.change.kind),
@@ -158,9 +163,9 @@ impl ShipTrees {
     fn keep_for_later(&self, o: &Observed) {
         let head = o.change.data.get("headRef").and_then(Value::as_str);
         if Trouble::of(&o.change.kind) == Some(Trouble::Conflict)
-            && let Some(id) = head.and_then(task_of_branch)
+            && let Ok(Some(id)) = self.task_of(head)
         {
-            self.conflicts.set(id, o.clone());
+            self.conflicts.set(&id, o.clone());
         }
     }
 
@@ -205,7 +210,7 @@ impl ShipTrees {
             return self.ask_about(task, o, "");
         };
         let repo = Path::new(&rec.repo);
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         // First what somebody pushed to the PR: an agent would look for the failure in older code,
         // and a merge made without it could not be pushed.
         if !self.pushed(task, repo, &branch).await? {
@@ -304,7 +309,10 @@ impl ShipTrees {
         task: &Task,
         repo: &Path,
     ) -> Result<Option<String>, CaptainError> {
-        let base = match self.last_pr(repo, &branch_of(&task.id)).await? {
+        let base = match self
+            .last_pr(repo, &self.worktrees.branch_of(&task.id))
+            .await?
+        {
             Some(pr) if pr.state == "OPEN" => pr.base_ref_name,
             Some(_) => return Ok(None),
             None => self.base_of(task, repo).await?.branch,
@@ -419,7 +427,7 @@ mod tests {
     async fn a_conflict_its_agent_solved_is_no_failed_try() {
         let s = Setup::new();
         let t = s.work("a", "a.txt", "one\n").await;
-        let branch = branch_of(&t.id);
+        let branch = s.wt.branch_of(&t.id);
         let rec = s.st.query(|c| c.worktree_for_task(&t.id)).unwrap();
         let mark = format!("{BACK_NOTE} conflict:");
         for n in 1..=3 {
@@ -454,7 +462,7 @@ mod tests {
             "payload": { "source": "gh", "itemKey": "acme/app#1", "change": {
                 "kind": "pr.conflict", "observationKey": "k",
                 "summary": "PR 1: conflicts with its base",
-                "data": { "headRef": branch_of(&t.id) },
+                "data": { "headRef": s.wt.branch_of(&t.id) },
             }},
         }))
         .unwrap();

@@ -23,7 +23,7 @@ async fn own(s: &Setup, t: &Task) -> OwnWork {
 /// The files the verifier's diffs show.
 async fn judged(s: &Setup, t: &Task) -> Vec<String> {
     let own = own(s, t).await;
-    let mut ranges = vec![(own.base, format!("captain/{}", t.id))];
+    let mut ranges = vec![(own.base, s.wt.branch_of(&t.id))];
     ranges.extend(own.landed);
     let mut files: Vec<String> = Vec::new();
     for (from, to) in ranges {
@@ -145,7 +145,7 @@ async fn a_subtask_that_took_in_its_parents_branch_is_judged_by_its_own_work() {
     assert_eq!(judged(&s, a).await, ["a.txt"]);
 
     let dir = Path::new(&at.path);
-    sh_git(dir, &["merge", "--quiet", &format!("captain/{}", root.id)]);
+    sh_git(dir, &["merge", "--quiet", &s.wt.branch_of(&root.id)]);
     commit_file(dir, "a2.txt", "x\n");
     assert_eq!(judged(&s, a).await, ["a.txt", "a2.txt"]);
 }

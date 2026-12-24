@@ -12,7 +12,7 @@ use captain_protocol::CaptainError;
 use super::Integration;
 use crate::domains::git::cmd::{GitOptions, git, git_ok};
 use crate::domains::git::ship::again::delivered;
-use crate::domains::git::worktrees::{MergeProblem, Restacked, branch_of};
+use crate::domains::git::worktrees::{MergeProblem, Restacked};
 
 /// What a conflict of a subtask with its own PR is about.
 pub(super) enum Above {
@@ -58,7 +58,7 @@ impl Integration {
         let mut settled = false;
         let mut passed: Vec<(Task, Vec<Task>)> = Vec::new();
         for (upper, on) in self.stack_above(repo, &lower).await? {
-            let branch = branch_of(&upper.id);
+            let branch = self.worktrees.branch_of(&upper.id);
             let into = format!("refs/heads/{branch}");
             let tried = self
                 .worktrees
@@ -81,7 +81,7 @@ impl Integration {
                 }
                 // The one right below it, once that has the change.
                 let mut into = p.branch.clone();
-                for below in on.iter().map(|t| branch_of(&t.id)) {
+                for below in on.iter().map(|t| self.worktrees.branch_of(&t.id)) {
                     let at = format!("refs/heads/{below}");
                     if self.worktrees.is_ancestor(repo, &from, &at).await {
                         into = below;
@@ -100,7 +100,7 @@ impl Integration {
         }
         // It may be the upper one itself that does not take in what is below it: just as settled.
         for below in self.worktrees.stacked_on(repo, &lower).await? {
-            let into = branch_of(&below.id);
+            let into = self.worktrees.branch_of(&below.id);
             let theirs = format!("refs/heads/{into}");
             if self.worktrees.is_ancestor(repo, &theirs, &from).await
                 || delivered(&self.worktrees, repo, &into).await?
@@ -144,7 +144,7 @@ impl Integration {
         mid: &Task,
         under: &[Task],
     ) -> Result<Option<Above>, CaptainError> {
-        let branch = branch_of(&mid.id);
+        let branch = self.worktrees.branch_of(&mid.id);
         let full = format!("refs/heads/{branch}");
         let from = format!("refs/heads/{}", p.branch);
         if self.worktrees.is_ancestor(repo, &from, &full).await
@@ -156,7 +156,7 @@ impl Integration {
             return Ok(Some(Above::Busy));
         }
         let mut below = p.branch.clone();
-        for b in under.iter().map(|t| branch_of(&t.id)) {
+        for b in under.iter().map(|t| self.worktrees.branch_of(&t.id)) {
             let at = format!("refs/heads/{b}");
             if self.worktrees.is_ancestor(repo, &from, &at).await {
                 below = b;
@@ -308,7 +308,7 @@ mod tests {
         commit_file(Path::new(&a.path), "f.txt", "a again\n");
         let p = wt.integrate(&root.id).await.unwrap().remove(0);
 
-        let branches: Vec<String> = stack.iter().map(|t| branch_of(&t.id)).collect();
+        let branches: Vec<String> = stack.iter().map(|t| wt.branch_of(&t.id)).collect();
         let Above::Conflicts(q) = integ.above(&p).await.unwrap() else {
             panic!("c conflicts");
         };

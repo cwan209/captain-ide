@@ -25,7 +25,6 @@ use super::unverified::sets_intent;
 use super::{ShipTrees, auto_pr, pr_url};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{by_hand, checkout_on, git_in, has_no_origin, published};
-use crate::domains::git::worktrees::branch_of;
 use crate::domains::workspace_config::PullRequestMode;
 
 /// The note on each task the card names, so that it is named once.
@@ -52,7 +51,7 @@ impl ShipTrees {
     }
 
     pub(super) fn failed(&self, task: &Task, why: &str) -> Result<(), CaptainError> {
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         self.not_sent(
             task,
             &format!(
@@ -197,7 +196,7 @@ impl ShipTrees {
         if self.heard_of(task)? {
             return Ok(None);
         }
-        let (repo, branch) = (Path::new(&rec.repo), branch_of(&task.id));
+        let (repo, branch) = (Path::new(&rec.repo), self.worktrees.branch_of(&task.id));
         let base = self.worktrees.default_branch(repo).await;
         if !self.has_commits(repo, &branch, &base).await? || self.holds(repo, &branch, &base).await
         {

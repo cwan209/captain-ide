@@ -8,7 +8,7 @@ use std::path::Path;
 
 use captain_protocol::CaptainError;
 
-use super::{Worktrees, branch_of};
+use super::Worktrees;
 
 fn checked_ref(task_id: &str) -> String {
     format!("refs/captain/checked/{task_id}")
@@ -17,7 +17,7 @@ fn checked_ref(task_id: &str) -> String {
 impl Worktrees {
     /// The work of `task_id` was looked at as its branch stands now.
     pub async fn pin_checked(&self, repo: &Path, task_id: &str) -> Result<(), CaptainError> {
-        let tip = format!("refs/heads/{}", branch_of(task_id));
+        let tip = format!("refs/heads/{}", self.branch_of(task_id));
         self.g(repo, &["update-ref", &checked_ref(task_id), &tip])
             .await?;
         Ok(())
@@ -36,7 +36,7 @@ impl Worktrees {
     /// The commit that was looked at, if the task's branch still has it.
     pub async fn checked_commit(&self, repo: &Path, task_id: &str) -> Option<String> {
         let checked = checked_ref(task_id);
-        let tip = format!("refs/heads/{}", branch_of(task_id));
+        let tip = format!("refs/heads/{}", self.branch_of(task_id));
         let inside = ["merge-base", "--is-ancestor", &checked, &tip];
         if self.raw(repo, &inside).await.code != 0 {
             return None;

@@ -125,11 +125,6 @@ pub struct PurgeResult {
     pub error: Option<String>,
 }
 
-#[must_use]
-pub fn branch_of(task_id: &str) -> String {
-    format!("captain/{task_id}")
-}
-
 /// A trial variant's branch (§21.2): `captain/<task>-try-<k>`, beside the task's own branch rather
 /// than under it, since git cannot hold `captain/<task>` and `captain/<task>/try-1` at once.
 #[must_use]
@@ -502,7 +497,7 @@ impl Worktrees {
     async fn do_ensure(&self, task_id: &str) -> Result<EnsuredWorktree, CaptainError> {
         let rec = self.record_of(task_id)?;
         let path = self.path_for(task_id);
-        let branch = branch_of(task_id);
+        let branch = self.branch_of(task_id);
         if let Some(r) = &rec
             && r.removed_at.is_none()
             && !self.unfinished(Path::new(&r.path))
@@ -658,9 +653,11 @@ mod made_here;
 mod making;
 mod merge;
 mod moved;
+mod naming;
 mod own_work;
 pub(super) use aside::untracked_added;
 pub use merge::CatchUp;
+pub use naming::is_task_branch;
 pub use own_work::OwnWork;
 mod pin;
 mod pr_units;

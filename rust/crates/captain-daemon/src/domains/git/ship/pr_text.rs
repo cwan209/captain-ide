@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::units::Base;
 use crate::domains::git::cmd::git;
-use crate::domains::git::worktrees::{branch_of, has_han};
+use crate::domains::git::worktrees::has_han;
 use crate::domains::plans::top_of;
 use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::run_control::short_id;
@@ -135,7 +135,7 @@ impl ShipTrees {
             let on = self.worktrees.stacked_on(repo_p, task).await?;
             below.extend(
                 on.iter()
-                    .map(|t| format!("refs/heads/{}", branch_of(&t.id))),
+                    .map(|t| format!("refs/heads/{}", self.worktrees.branch_of(&t.id))),
             );
         }
         let mut out = vec![self.worktrees.remote_ref(repo_p, base).await];
@@ -196,8 +196,8 @@ impl ShipTrees {
             };
             let older = |full: &&str| {
                 full.strip_prefix("refs/heads/")
-                    .and_then(task_of_branch)
-                    .and_then(top)
+                    .and_then(|b| task_of_branch(c, b).ok().flatten())
+                    .and_then(|id| top(&id))
                     .is_some_and(|t| (&t.created_at, &t.id) < (&mine.created_at, &mine.id))
             };
             let open = open.stdout.lines().filter(older);
@@ -235,7 +235,7 @@ impl ShipTrees {
         repo_p: &Path,
         base: &Base,
     ) -> Result<PrText, CaptainError> {
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let text = self.pr_text(task, repo_p, &branch, base).await?;
         let theirs = Box::pin(self.borrowed_in_pr(task, repo_p, &branch, &base.branch)).await?;
         let hook = self.skipped_hook(repo_p).await;

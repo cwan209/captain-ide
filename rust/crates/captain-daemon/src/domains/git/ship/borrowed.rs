@@ -14,7 +14,6 @@ use serde_json::{Map, Value};
 use super::ShipTrees;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{by_hand, kept, no_host};
-use crate::domains::git::worktrees::branch_of;
 use crate::domains::plans::top_of;
 
 /// Work named on the card.
@@ -99,7 +98,10 @@ impl ShipTrees {
         let mut prs = Vec::new();
         for (t, _) in self.of_trees(task, repo, branch, base_ref, true).await? {
             // Without one it was merged as a squash, or is part of what another of these brings.
-            if let Some(url) = self.pr_of(repo, &branch_of(&t.id), "open").await? {
+            if let Some(url) = self
+                .pr_of(repo, &self.worktrees.branch_of(&t.id), "open")
+                .await?
+            {
                 prs.push(format!("{url} (\"{}\")", t.title));
             }
         }

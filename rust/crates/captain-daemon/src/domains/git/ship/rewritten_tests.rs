@@ -154,7 +154,7 @@ async fn a_task_whose_landing_was_undone_lands_again() {
         commit_file(Path::new(&w.path), file, "more\n");
     }
     // Merged and undone by hand.
-    sh_git(&s.ws, &["merge", "-q", &format!("captain/{}", t.id)]);
+    sh_git(&s.ws, &["merge", "-q", &s.wt.branch_of(&t.id)]);
     sh_git(&s.ws, &["reset", "-q", "--hard", &start]);
     commit_file(Path::new(&w.path), "e.txt", "more\n");
     s.pass(&t).await;

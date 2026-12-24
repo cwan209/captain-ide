@@ -12,7 +12,7 @@ use captain_protocol::CaptainError;
 use super::again::Pr;
 use super::{ShipTrees, auto_pr};
 use crate::domains::git::cmd::git;
-use crate::domains::subscriptions::pr_links::task_of_branch;
+use crate::domains::git::worktrees::is_task_branch;
 use crate::domains::workspace_config::PullRequestMode;
 
 impl ShipTrees {
@@ -20,7 +20,7 @@ impl ShipTrees {
     /// when git cannot tell.
     pub(super) async fn missed_main(&self, repo: &Path, pr: &Pr) -> Result<bool, CaptainError> {
         let base = &pr.base_ref_name;
-        if pr.state != "MERGED" || task_of_branch(base).is_none() {
+        if pr.state != "MERGED" || !is_task_branch(base) {
             return Ok(false);
         }
         let (Some(made), Some(below)) = (&pr.merge_commit, self.merged_pr(repo, base).await?)
@@ -45,7 +45,7 @@ impl ShipTrees {
 
     /// Opens another PR for the work of `task` when its merged one missed the default branch.
     pub(super) async fn catch_up(&self, task: &Task, repo: &Path) -> Result<(), CaptainError> {
-        let branch = super::branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let Some(pr) = self.last_pr(repo, &branch).await? else {
             return Ok(());
         };
