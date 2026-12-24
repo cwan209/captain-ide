@@ -91,6 +91,35 @@ fn one_order_is_carried_out_once_and_can_be_taken_back() {
 }
 
 #[test]
+fn a_wait_does_not_wear_off_after_a_card() {
+    let p = PrOrder {
+        url: PR.into(),
+        action: Action::Merge,
+        words: "Merge".into(),
+        text: None,
+    };
+    let card = |min_ago: i64, answer: &str| -> Ask {
+        serde_json::from_value(json!({
+            "id": "a_1", "author": "captain", "kind": "question", "body": format!("Merge {PR}?"),
+            "routeTo": "user", "state": "answered", "answer": answer, "closedBy": "user",
+            "createdAt": crate::clock::iso_from_ms(NOW - 60 * 60_000),
+            "answeredAt": crate::clock::iso_from_ms(NOW - min_ago * 60_000),
+        }))
+        .unwrap()
+    };
+    let yes = card(30, "Merge");
+    assert_eq!(
+        order(&[], std::slice::from_ref(&yes), &p, NOW),
+        Ok("a_1".into())
+    );
+    let mut chat = vec![said("m_0", 20, "wait")];
+    chat.extend((1..=6).map(|i| said(&format!("m_{i}"), 10 - i, "thanks")));
+    assert!(order(&chat[1..], std::slice::from_ref(&yes), &p, NOW).is_ok());
+    assert!(order(&chat, std::slice::from_ref(&yes), &p, NOW).is_err());
+    assert!(order(&[], &[yes, card(5, "Leave it")], &p, NOW).is_err());
+}
+
+#[test]
 fn the_line_is_a_link_in_their_language() {
     let en = line(
         Action::Approve,

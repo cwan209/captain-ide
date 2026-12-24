@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 use super::recall::is_recalled;
 use super::{Captain, language_nudge};
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, Said, card_refusal, is_pr, refusal, takes_back};
+use crate::domains::captain::pr_words::{
+    Action, Said, card_refusal, is_card_of, is_pr, refusal, takes_back,
+};
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
@@ -92,8 +94,17 @@ fn order(
         .take(NEWEST)
         .collect();
     let held_since = |at: &str| {
-        said.iter()
-            .any(|(_, m)| m.created_at.as_str() > at && takes_back(&m.body))
+        // Every later message, not only the newest: a "wait" does not wear off.
+        let message = items
+            .iter()
+            .filter(|m| spoken(m, items) && m.created_at.as_str() > at)
+            .any(|m| takes_back(&m.body, p.action));
+        let card = cards.iter().any(|a| {
+            let later = a.answered_at.as_deref().is_some_and(|t| t > at);
+            let answer = a.answer.as_deref().unwrap_or_default();
+            later && is_card_of(&a.body, &p.url) && takes_back(answer, p.action)
+        });
+        message || card
     };
     let used = |id: &str| {
         let row = format!("{DONE}{} {} {id}", p.action.name(), p.url);
