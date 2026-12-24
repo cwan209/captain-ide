@@ -10,7 +10,7 @@
 //! its agent when Captain restarted within the batch window (exploratory C15, 12/23).
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_adapters::Origin;
@@ -28,6 +28,7 @@ use crate::domains::asks::Asks;
 use crate::domains::code_comments;
 use crate::domains::heard::{Heard, agents_are_back, since};
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -111,8 +112,8 @@ impl CommentRouting {
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Send every pending batch now (tests; and before a plan goes back to Captain).

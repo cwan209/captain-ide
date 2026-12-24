@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use captain_core::{Core, Origin, TaskIntent};
@@ -19,6 +19,7 @@ use crate::domains::git::ship::auto_pr;
 use crate::domains::git::ship::recheck::pending;
 use crate::domains::sources::pr_checks::{has_checks, newest_pr};
 use crate::domains::workspace_config::PullRequestMode;
+use crate::own_lock::{self, OwnGuard};
 
 const TICK: Duration = Duration::from_secs(5);
 /// Shipping opens the PR right after the check. Without one by now, none is coming.
@@ -136,8 +137,8 @@ pub(super) struct Waiting {
 }
 
 impl Waiting {
-    fn lock(&self) -> MutexGuard<'_, Option<BTreeMap<String, Held>>> {
-        self.news.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, Option<BTreeMap<String, Held>>> {
+        own_lock::lock(&self.news)
     }
 }
 

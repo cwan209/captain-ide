@@ -7,7 +7,7 @@
 //! from their keys, so the note is written at Enter, #343, and never for a prompt the daemon typed
 //! itself, #344), and messages they send with `capi run send` / the TUI message box.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use captain_core::domains::tasks::LogParams;
 use captain_core::{Run, RunRole, TaskIntent};
@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::verify::Verify;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::PersonTyped;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -57,8 +58,8 @@ impl TypedInputNotes {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Such a message is only answered: it asks nothing of the work.

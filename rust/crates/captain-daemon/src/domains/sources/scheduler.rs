@@ -3,7 +3,7 @@
 //! change.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_core::{Source, SourceState};
@@ -16,6 +16,7 @@ use super::pace::{QUICK_MS, is_awaited};
 use super::service::{Sources, waits_for_a_look};
 use crate::bus::Subscription;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 
 const MAX_BACKOFF_MS: f64 = 60.0 * 60_000.0;
 
@@ -82,8 +83,8 @@ impl SourceScheduler {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.st.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.st)
     }
 
     /// Needs a tokio runtime: timers are tasks.

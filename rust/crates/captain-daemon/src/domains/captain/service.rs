@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
@@ -60,6 +60,7 @@ use crate::config::DaemonConfig;
 use crate::domains::app_language::language_nudge;
 use crate::domains::runs::Runs;
 use crate::events::{Committed, PublishedEvent};
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -263,8 +264,8 @@ impl Captain {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.st.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.st)
     }
 
     /// Start listening to agent events and committed events. Call once, before the socket serves.

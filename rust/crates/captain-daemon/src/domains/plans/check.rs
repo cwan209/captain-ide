@@ -8,7 +8,7 @@
 //! already left stay.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use captain_adapters::{PermissionMode, RunPolicy};
 use captain_core::domains::tasks::{LogParams, TaskTreeParams};
@@ -34,6 +34,7 @@ use crate::domains::git::worktrees::TaskPlace;
 use crate::domains::tasks::input::check_model;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::verify::verifier_model;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, git_writes, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -172,8 +173,8 @@ impl PlanCheck {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     pub async fn check(

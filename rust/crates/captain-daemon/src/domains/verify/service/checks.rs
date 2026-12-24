@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
@@ -18,6 +18,7 @@ use crate::clock::Clock;
 use crate::domain::{Call, Registry};
 use crate::domains::proc::{Said, said};
 use crate::files::write_private_json;
+use crate::own_lock::lock;
 
 const FILE: &str = "checks.json";
 
@@ -64,10 +65,6 @@ struct Shown {
     checks: Mutex<Vec<Check>>,
     /// The output of the command that runs now.
     now: Mutex<Arc<Said>>,
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Shown {

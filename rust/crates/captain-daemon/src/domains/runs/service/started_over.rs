@@ -2,9 +2,11 @@
 //! One card names them all. After one restart that hit every agent there was a card for each, 11 in
 //! all (12/23).
 
+use std::sync::PoisonError;
+
 use captain_core::{AskKind, AskState, CreateAskParams, Run};
 
-use super::{Runs, lock};
+use super::Runs;
 use crate::run_control::short_id;
 
 /// The agents this daemon started over, and the open card about them.
@@ -34,8 +36,12 @@ impl Runs {
             (Some(title), Some(id)) => format!("- \"{title}\" ({})", short_id(id)),
             _ => format!("- {}", short_id(&fresh.id)),
         };
-        // Held while the card is written: two that start over at once must not write two.
-        let mut told = lock(&self.started_over);
+        // Held while the card is written: two that start over at once must not write two. No domain's
+        // state (`own_lock.rs`): nothing else takes it, so nobody waits for it with the store held.
+        let mut told = self
+            .started_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let open = told
             .card
             .take()

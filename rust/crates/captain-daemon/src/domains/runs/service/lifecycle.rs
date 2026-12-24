@@ -390,12 +390,16 @@ impl Runs {
 
     /// Give the run what waits for it, also what comes in meanwhile. One flush at a time.
     pub(super) async fn flush_queued(&self, run_id: &str) {
+        if !lock(&self.st).queued.contains_key(run_id) {
+            return;
+        }
+        // Read before the lock is taken (`store.rs` says why).
+        let Ok(now) = self.get(run_id) else { return };
         let typed = {
             let mut st = lock(&self.st);
             let Some(q) = st.queued.get(run_id) else {
                 return;
             };
-            let Ok(now) = self.get(run_id) else { return };
             // Only the person's messages are typed, so only they need the empty prompt.
             let typed = st
                 .plans
@@ -432,8 +436,19 @@ impl Runs {
     /// `None` when nothing may go now, and then the flush is over: under one lock, so a message
     /// queued at that moment starts its own.
     fn next_to_flush(&self, run_id: &str) -> Option<Vec<Queued>> {
-        let mut st = lock(&self.st);
+        // Read before the lock is taken (`store.rs` says why).
         let now = self.get(run_id).ok();
+        let taken_over = now.as_ref().is_some_and(|r| r.taken_over);
+        let go = self.take_to_flush(run_id, now);
+        // Given back between the two, the run had its own flush turned away by this one.
+        if go.is_none() && taken_over && self.get(run_id).is_ok_and(|r| !r.taken_over) {
+            self.spawn_flush(run_id);
+        }
+        go
+    }
+
+    fn take_to_flush(&self, run_id: &str, now: Option<Run>) -> Option<Vec<Queued>> {
+        let mut st = lock(&self.st);
         // Words that found no prompt wait for it in `drafts.rs`, which flushes again.
         let Some(now) = now.filter(|_| !st.holding.contains(run_id)) else {
             st.flushing.remove(run_id);
