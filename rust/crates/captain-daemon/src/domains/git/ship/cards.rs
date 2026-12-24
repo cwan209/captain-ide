@@ -19,7 +19,7 @@ use crate::domains::git::worktrees::lock_for;
 
 const EVERY: Duration = Duration::from_secs(5);
 /// Why a card about a half updated checkout is closed.
-const RETRYING: &str = "the checkout is in order again, so Captain tries again";
+const RETRYING: &str = "the checkout is in order again, so Capi tries again";
 
 impl ShipTrees {
     pub(super) fn watch_cards(self: &Arc<Self>) {
@@ -68,7 +68,7 @@ impl ShipTrees {
         })?;
         let about_work = |a: &Ask| {
             a.kind == AskKind::Event
-                && (is_offer(a) || a.body.contains(NO_HOST) || sent_by_hand::is_card(a))
+                && (is_offer(a) || a.text().contains(NO_HOST) || sent_by_hand::is_card(a))
         };
         for ask in open {
             let submodule = submodules::is_card(&ask);
@@ -127,7 +127,7 @@ impl ShipTrees {
             let left = self.left_open(&task, repo).await?;
             return Ok(left.is_none().then_some("nothing is left behind any more"));
         }
-        if !is_offer(ask) && !ask.body.contains(NO_HOST) {
+        if !is_offer(ask) && !ask.text().contains(NO_HOST) {
             return self.sent_by_hand(ask, &task, repo).await;
         }
         let opts = self.worktrees.git_options(repo);
@@ -141,7 +141,7 @@ impl ShipTrees {
             if is_offer(ask) {
                 return self.offer_settled(ask, &task, repo).await;
             }
-            let retried = ask.body.contains(RETRIED) && !self.worktrees.is_cut_off(repo);
+            let retried = ask.text().contains(RETRIED) && !self.worktrees.is_cut_off(repo);
             return Ok(retried.then_some(RETRYING));
         }
         let p = MergedParams {

@@ -103,9 +103,9 @@ const NOT_DELIVERED: &str = "A message could not be delivered safely";
 
 /// First message of a resumed session (§7.5). The agent reads it, so it is plain English.
 const RESUME_NOTE_LOSSLESS: &str =
-    "Captain restarted and your session was resumed. Nothing was lost; continue with your task.";
-const RESUME_NOTE_LOSSY: &str = "Your process was interrupted (Captain restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.";
-const RESUME_NOTE_BACKGROUND: &str = "Captain restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.";
+    "Capi restarted and your session was resumed. Nothing was lost; continue with your task.";
+const RESUME_NOTE_LOSSY: &str = "Your process was interrupted (Capi restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.";
+const RESUME_NOTE_BACKGROUND: &str = "Capi restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.";
 
 /// Where the last turn's end is recorded in a run directory (read after a crash).
 const TURN_FILE: &str = "turn.json";

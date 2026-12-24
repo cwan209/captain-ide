@@ -15,7 +15,7 @@ use crate::run_control::{cut_off, short_id};
 
 /// How these cards start and go on: what the desktop app reads, and how the daemon finds one from
 /// before cards had a reason.
-const LEAD: &str = "Captain could not ";
+const LEAD: &str = "Capi could not ";
 const WAITS: &str = " Nobody is checking the task now.";
 
 /// What Captain was doing when it failed.
@@ -100,7 +100,7 @@ impl Verify {
             short_id(&task.id)
         );
         let open = self.open_not_checked(&task.id)?;
-        if open.iter().any(|a| a.body == body) {
+        if open.iter().any(|a| a.text() == body) {
             return Ok(());
         }
         self.dismiss_all(open, "failed again")?;

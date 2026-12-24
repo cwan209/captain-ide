@@ -57,7 +57,7 @@ impl ShipTrees {
         if matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled) {
             return Err(refuse(
                 format!("{} is finished", short_id(&task.id)),
-                "Captain opens a finished task's PR itself; reopen the task to change it",
+                "Capi opens a finished task's PR itself; reopen the task to change it",
             ));
         }
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&task.id))? else {
@@ -98,13 +98,13 @@ impl ShipTrees {
                     "this repository has several remotes ({}) and none is called origin, so nothing says where the PR goes",
                     names.join(", ")
                 ),
-                "commit and hand the task over: Captain asks the person once it passes",
+                "commit and hand the task over: Capi asks the person once it passes",
             ));
         }
         if has_no_origin(&self.worktrees, repo_p).await? {
             return Err(refuse(
                 "this repository has no origin, so there is nowhere to open a PR",
-                "commit and hand the task over: Captain lands it on the default branch once it passes",
+                "commit and hand the task over: Capi lands it on the default branch once it passes",
             ));
         }
         let on = self.base_of(task, repo_p).await?;

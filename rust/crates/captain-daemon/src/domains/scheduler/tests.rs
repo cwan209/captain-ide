@@ -136,7 +136,7 @@ async fn start_failures_are_told_once_and_block_until_the_task_changes() {
     assert_eq!(asks.len(), 1);
     assert_eq!(
         asks[0].body,
-        "Captain could not start \"a\": no repository. Fix: capi task set --repo. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart."
+        "Capi could not start \"a\": no repository. Fix: capi task set --repo. Fix it and change the task (or start it by hand); Capi tries again only then, or after a daemon restart."
     );
     assert!(
         scheduler(&h, 3)
@@ -190,7 +190,7 @@ async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
     assert_eq!(to_leader.len(), 1, "{to_leader:?}");
     let news = &to_leader[0];
     assert!(
-        news.starts_with("[captain] News in your tree \"root\":"),
+        news.starts_with("[capi] News in your tree \"root\":"),
         "{news}"
     );
     assert!(news.contains("\"a\" is now done."));
@@ -226,7 +226,7 @@ async fn the_leader_leaves_a_subtask_captain_paused() {
     s.pass().await;
     let heard = sent(&h)
         .into_iter()
-        .any(|(_, t)| t.contains("\"a\" is now blocked. Captain paused it: leave it"));
+        .any(|(_, t)| t.contains("\"a\" is now blocked. Capi paused it: leave it"));
     assert!(heard);
 }
 

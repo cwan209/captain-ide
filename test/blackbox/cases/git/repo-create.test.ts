@@ -65,7 +65,7 @@ describe.skipIf(!realDaemonAvailable())('repo.create', { timeout: 90_000 }, () =
     expect(again.stderr).toContain('--repo notes-app');
   });
 
-  test("Captain's GitHub copy waits for the person's Allow", async () => {
+  test("Capi's GitHub copy waits for the person's Allow", async () => {
     const w = await world({ agents: { captain: 'captain-exec' }, github: { viewer: 'viewer' } });
     await asCaptain(w, 'capi repo create site --github --json');
     const path = join(w.repo, 'site');

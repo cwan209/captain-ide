@@ -43,7 +43,7 @@ impl Verify {
             return Err(CaptainError::new(
                 ErrorCode::Forbidden,
                 if run.role == RunRole::Leader {
-                    "verdict.record: Captain has not asked you to check that subtask"
+                    "verdict.record: Capi has not asked you to check that subtask"
                 } else {
                     "verdict.record is for verifier runs"
                 },

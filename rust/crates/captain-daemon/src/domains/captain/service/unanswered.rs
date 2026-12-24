@@ -12,13 +12,13 @@ use captain_adapters::claude_code::recall::same_message;
 use captain_core::{
     AgentStatus, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run,
 };
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, renamed};
 
 use super::recall::RECALLED;
 use super::{Captain, wire_text};
 
-const CUT_OFF: &str = "Captain's daemon restarted";
-pub(super) const CRASHED: &str = "Captain's process ended unexpectedly";
+const CUT_OFF: &str = "Capi's daemon restarted";
+pub(super) const CRASHED: &str = "Capi's process ended unexpectedly";
 
 /// The daemon's own upkeep: nothing is lost with it (the next checkpoint is asked for again).
 const UPKEEP: [&str; 4] = [
@@ -29,6 +29,7 @@ const UPKEEP: [&str; 4] = [
 ];
 
 fn is_told(body: &str) -> bool {
+    let body = renamed(body);
     [CUT_OFF, CRASHED].iter().any(|t| body.starts_with(t))
 }
 
@@ -44,7 +45,7 @@ fn unanswered<'a>(
     // Stopped on purpose, or with nothing left to answer: nothing before it comes back.
     let stopped = items
         .iter()
-        .rposition(|m| m.kind == Event && m.body.starts_with("Captain stopped ("));
+        .rposition(|m| m.kind == Event && renamed(&m.body).starts_with("Capi stopped ("));
     let items = &items[stopped.map_or(0, |i| i + 1)..];
     let told: HashSet<&str> = items
         .iter()
@@ -90,7 +91,7 @@ fn unanswered<'a>(
         .filter_map(|m| m.body.strip_prefix(RECALLED)?.split(' ').next())
         .collect();
     let upkeep = |m: &CaptainMessage| {
-        m.origin == Origin::System && UPKEEP.iter().any(|u| m.body.starts_with(u))
+        m.origin == Origin::System && UPKEEP.iter().any(|u| renamed(&m.body).starts_with(u))
     };
     let unread: HashSet<usize> = unread
         .iter()
@@ -255,8 +256,8 @@ mod tests {
     #[test]
     fn what_was_taken_back_stopped_or_upkeep_stays_away() {
         let rows = [
-            ("0", ME, UserText, "before Captain stopped"),
-            ("n", SYS, Event, "Captain stopped (killed)"),
+            ("0", ME, UserText, "before Capi stopped"),
+            ("n", SYS, Event, "Capi stopped (killed)"),
             ("1", ME, UserText, "taken back"),
             ("1", ME, Event, "recalled m_2 withdrawn"),
             ("2", ME, UserText, "escaped"),

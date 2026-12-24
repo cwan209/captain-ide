@@ -7,7 +7,7 @@ import { asCaptain, closeAllWorlds, realDaemonAvailable, world } from '../../har
 afterEach(closeAllWorlds);
 
 describe.skipIf(!realDaemonAvailable())('starting a draft task', () => {
-  test('Captain starts its leader, not its work; the person starts either', async () => {
+  test('Capi starts its leader, not its work; the person starts either', async () => {
     const w = await world({ agents: { captain: 'captain-exec', worker: 'idle', leader: 'idle' } });
     const { task } = await w.capJson<{
       task: Task;

@@ -32,7 +32,7 @@ const runCost = async (w: World, id: string) =>
   (await w.capJson<{ run: Run }>`run get ${id}`).run.costUsd;
 
 describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_000 }, () => {
-  test("two children's runs add up on the parent; Captain's spend stays apart", async () => {
+  test("two children's runs add up on the parent; Capi's spend stays apart", async () => {
     const w = await world({ agents: { captain: 'captain-spend', worker: 'spend' } });
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
     const kids: Task[] = [];
@@ -47,7 +47,7 @@ describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_
       await until('the run to report its cost', async () => (await runCost(w, run.id)) === 0.25);
     }
     await w.capJson`captain send ${'hello'}`;
-    await until('Captain to report its cost', async () => {
+    await until('Capi to report its cost', async () => {
       const c = await w.capJson<Costs>`run cost`;
       return (c.captain?.usd ?? 0) > 0;
     });

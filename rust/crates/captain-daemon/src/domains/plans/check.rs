@@ -572,7 +572,7 @@ impl PlanCheck {
                 let sent = match &planner {
                     Some(run) => rc
                         .run_control()
-                        .send_to_run(run, &format!("[captain] {message}"), Origin::System)
+                        .send_to_run(run, &format!("[capi] {message}"), Origin::System)
                         .await
                         .map(|_| ()),
                     None => rc.run_control().notify_captain(&message).await,
@@ -586,7 +586,7 @@ impl PlanCheck {
         let Some(to) = requester.strip_prefix("run:").map(str::to_owned) else {
             return;
         };
-        let message = format!("[captain] {head}\n{hint} Nothing in the tree was changed.");
+        let message = format!("[capi] {head}\n{hint} Nothing in the tree was changed.");
         tokio::spawn(async move {
             if let Err(err) = rc
                 .run_control()

@@ -25,7 +25,7 @@ fn card(branch: &str, links: &[UnpushedLink]) -> String {
         .collect();
     let paths: Vec<&str> = links.iter().map(|l| l.path.as_str()).collect();
     format!(
-        "Not merged or pushed yet: {branch} points at {UNPUSHED} ({}). Nobody else could check it out. Nothing is lost. Push them, to this branch or one of your own, and Captain goes on by itself: {}",
+        "Not merged or pushed yet: {branch} points at {UNPUSHED} ({}). Nobody else could check it out. Nothing is lost. Push them, to this branch or one of your own, and Capi goes on by itself: {}",
         paths.join(", "),
         push.join(" && ")
     )

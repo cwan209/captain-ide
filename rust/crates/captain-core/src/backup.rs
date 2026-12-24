@@ -247,7 +247,7 @@ fn not_copied(conn: &Connection, dir: &Path, from: i64, e: &rusqlite::Error) -> 
         "the database (v{from}) was not upgraded: copying it first failed: {e}"
     ))
     .hint(format!(
-        "nothing was changed; the copy needs about {mb} MB in \"{}\": free some space, then start Captain again",
+        "nothing was changed; the copy needs about {mb} MB in \"{}\": free some space, then start Capi again",
         dir.display()
     ))
 }

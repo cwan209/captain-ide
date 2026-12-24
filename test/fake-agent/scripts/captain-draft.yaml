@@ -1,4 +1,4 @@
-# Captain in its terminal, where the person leaves something behind after a message: `leave text` a
+# Capi in its terminal, where the person leaves something behind after a message: `leave text` a
 # half-written thought in the input box, `leave command` a slash command, `open menu` a picker that
 # closes after 6 s. Anything else is answered at once.
 raw_keys: true

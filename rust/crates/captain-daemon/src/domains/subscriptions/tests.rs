@@ -380,7 +380,7 @@ async fn a_task_branch_pr_attaches_wakes_its_worker_and_merging_verifies() {
     let sends = h.sends();
     assert_eq!(sends.len(), 1);
     assert_eq!(sends[0].0, worker.id);
-    assert!(sends[0].1.starts_with(&format!("[Captain] PR acme/app#12: CI failed on abc {URL}. You are handling this; details: capi source item gh acme/app#12 --json")));
+    assert!(sends[0].1.starts_with(&format!("[Capi] PR acme/app#12: CI failed on abc {URL}. You are handling this; details: capi source item gh acme/app#12 --json")));
     assert!(sends[0].1.contains("Fix it now: read the failing check"));
     let notes = h
         .store

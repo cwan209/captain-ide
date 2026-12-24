@@ -45,7 +45,7 @@ impl Browser {
                     ErrorCode::Forbidden,
                     "agents save screenshots in their worktree (or leave out --out)",
                 )
-                .with_hint("leave out --out to save under the Captain home's artifacts"));
+                .with_hint("leave out --out to save under the Capi home's artifacts"));
             }
         }
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {

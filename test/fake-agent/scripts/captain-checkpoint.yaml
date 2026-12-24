@@ -1,10 +1,10 @@
-# Captain that checkpoints on request: told "checkpoint", it writes one with a note and ends its
+# Capi that checkpoints on request: told "checkpoint", it writes one with a note and ends its
 # turn; the fresh session after the rotation reads its brief and answers from it.
-reply: 'Captain: {input}'
+reply: 'Capi: {input}'
 steps:
   - branch:
       cases:
-        - contains: 'continuing from Captain checkpoint'
+        - contains: 'continuing from Capi checkpoint'
           steps:
             - stop: 'Fresh session: picked up the checkpoint.'
         - contains: 'checkpoint'
@@ -12,4 +12,4 @@ steps:
             - sh: capi captain checkpoint --note "Luke wants small PRs; auth work waits on his TTL answer." --json
             - stop: 'Checkpoint written.'
       default:
-        - stop: 'Hello, I am Captain.'
+        - stop: 'Hello, I am Capi.'

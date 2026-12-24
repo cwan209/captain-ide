@@ -452,7 +452,7 @@ impl CommentRouting {
         if !matches!(target, Target::Captain)
             && let Err(e) = rc.relay_to_captain(text).await
         {
-            tracing::warn!(error = %e, "could not tell Captain about plan comments");
+            tracing::warn!(error = %e, "could not tell Capi about plan comments");
         }
     }
 }

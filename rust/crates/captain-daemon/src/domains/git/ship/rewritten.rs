@@ -108,7 +108,7 @@ impl ShipTrees {
             )
         } else {
             format!(
-                "Captain cannot tell the task's own commits apart here: pick them onto {base} by hand."
+                "Capi cannot tell the task's own commits apart here: pick them onto {base} by hand."
             )
         };
         Ok(Some(format!(

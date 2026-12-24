@@ -197,7 +197,7 @@ impl Worktrees {
         let sha = git(&[
             // The person may have no identity configured, and this commit is never published.
             "-c",
-            "user.name=Captain",
+            "user.name=Capi",
             "-c",
             "user.email=captain@localhost",
             "commit-tree",

@@ -184,7 +184,7 @@ async fn a_silent_checker_runs_once_more_then_the_check_closes() {
         "{n:?}"
     );
     let leader_run = leader.run.unwrap().id;
-    assert!(h.runs.calls().iter().any(|c| matches!(c, RunCall::Send(to, text) if *to == leader_run && text.starts_with("[captain] Plan check of \"root\""))));
+    assert!(h.runs.calls().iter().any(|c| matches!(c, RunCall::Send(to, text) if *to == leader_run && text.starts_with("[capi] Plan check of \"root\""))));
 }
 
 #[tokio::test]

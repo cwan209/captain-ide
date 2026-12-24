@@ -106,7 +106,7 @@ pub(crate) fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result
 /// newest changes.
 fn restore_steps(db: &str, backup: &str) -> String {
     format!(
-        "1. quit the Captain app (it would start the daemon again), then capi daemon stop; \
+        "1. quit the Capi app (it would start the daemon again), then capi daemon stop; \
          2. move \"{db}\", \"{db}-wal\" and \"{db}-shm\" (those that exist) together into a new folder, \
          leaving and deleting none of them; \
          3. copy {backup} to \"{db}\"; \

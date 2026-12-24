@@ -344,7 +344,7 @@ impl Leaders {
                 self.start(
                     root,
                     Some(format!(
-                        "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Captain checks the task again once they are done. {tail}",
+                        "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Capi checks the task again once they are done. {tail}",
                         fc.body
                     )),
                 )
@@ -584,7 +584,7 @@ impl Leaders {
         match res {
             Ok(()) => self.note(
                 root_id,
-                format!("Every subtask of {which} is done or cancelled. Captain set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
+                format!("Every subtask of {which} is done or cancelled. Capi set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
             ),
             Err(err) => {
                 tracing::warn!(task = task.task.id, error = %err, "could not hand a finished tree to verification");

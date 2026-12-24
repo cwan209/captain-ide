@@ -243,7 +243,7 @@ impl Verify {
         }
         if let Some(w) = fixer {
             let text = format!(
-                "[captain] {head}:\n{}\n\nFix this, then set the task to verify again.",
+                "[capi] {head}:\n{}\n\nFix this, then set the task to verify again.",
                 verdict.summary
             );
             if let Err(err) = self

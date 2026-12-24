@@ -117,7 +117,7 @@ impl Verify {
         if let Some(w) = self.worker_of(task_id)?.filter(|w| w.state.is_live()) {
             let id = short_id(task_id);
             let text = format!(
-                "[captain] {why} When you are done, hand it over again: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
+                "[capi] {why} When you are done, hand it over again: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
             );
             if let Err(err) = self
                 .rt

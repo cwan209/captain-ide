@@ -1,4 +1,4 @@
-# Two permission requests: the user allows the first and denies the second in Captain (#25).
+# Two permission requests: the user allows the first and denies the second in Capi (#25).
 - permission: { tool: Bash, input: { command: 'touch approved.txt' } }
 - permission: { tool: Write, input: { file_path: '/etc/hosts', content: 'nope' } }
 - stop: 'Done asking for permissions.'

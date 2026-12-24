@@ -27,7 +27,7 @@ const input = (w: World, text: string) =>
   w.agentLog().find((e) => e.t === 'input' && String(e['text']).includes(text));
 
 describe.skipIf(!realDaemonAvailable())(
-  'a message sent while Captain starts',
+  'a message sent while Capi starts',
   { timeout: 120_000 },
   () => {
     test('reaches Claude typed, as the person, after a daemon restart', async () => {

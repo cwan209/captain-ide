@@ -201,7 +201,7 @@ impl WorkerHandover {
         if told == Told::Nothing {
             self.set_told(&run.id, Told::Reminded);
             let text = format!(
-                "[captain] Your turn ended and \"{}\" is still todo. If the work is done and committed, hand it over: `capi task set {} --intent verify --expect-version {}`. If you are stuck or need a decision, ask: `capi ask create --task-id {} --body \"…\"`. Otherwise carry on.",
+                "[capi] Your turn ended and \"{}\" is still todo. If the work is done and committed, hand it over: `capi task set {} --intent verify --expect-version {}`. If you are stuck or need a decision, ask: `capi ask create --task-id {} --body \"…\"`. Otherwise carry on.",
                 task.title, task.id, task.version, task.id
             );
             rc.send_to_run(&run.id, &text, Origin::System).await?;
@@ -397,7 +397,7 @@ impl WorkerHandover {
     ) -> Result<(), CaptainError> {
         let rc = self.rt.run_control();
         if let Some(l) = self.leader_of(task)? {
-            rc.send_to_run(&l.id, &format!("[captain] {body}"), Origin::System)
+            rc.send_to_run(&l.id, &format!("[capi] {body}"), Origin::System)
                 .await?;
             return Ok(());
         }

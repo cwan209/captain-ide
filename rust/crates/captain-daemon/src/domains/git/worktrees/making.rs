@@ -118,7 +118,7 @@ impl Worktrees {
 /// for that say nothing about what to do (exploratory G38, 12/22).
 fn taken(repo: &Path) -> String {
     format!(
-        "the repository has a branch named captain, and next to it git cannot make Captain's own branches (captain/<task>). Rename it: {} branch -m captain <new name>",
+        "the repository has a branch named captain, and next to it git cannot make Capi's own branches (captain/<task>). Rename it: {} branch -m captain <new name>",
         git_in(repo)
     )
 }

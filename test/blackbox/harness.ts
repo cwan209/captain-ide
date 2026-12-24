@@ -461,9 +461,9 @@ function makeRepo(root: string): { repo: string; remote: string } {
 
 function gitIdentity(): Record<string, string> {
   return {
-    GIT_AUTHOR_NAME: 'Captain Test',
+    GIT_AUTHOR_NAME: 'Capi Test',
     GIT_AUTHOR_EMAIL: 'test@captain.invalid',
-    GIT_COMMITTER_NAME: 'Captain Test',
+    GIT_COMMITTER_NAME: 'Capi Test',
     GIT_COMMITTER_EMAIL: 'test@captain.invalid',
     GIT_CONFIG_NOSYSTEM: '1',
   };
@@ -555,7 +555,7 @@ export async function asCaptain(w: World, sh: string, ms = 30_000): Promise<void
   await w.capJson`captain send ${`RUN ${sh}`}`;
   const end = Date.now() + ms;
   while ((await ran()) <= before) {
-    if (Date.now() > end) throw new Error(`Captain did not run: ${sh}`);
+    if (Date.now() > end) throw new Error(`Capi did not run: ${sh}`);
     await new Promise((r) => setTimeout(r, 200));
   }
 }

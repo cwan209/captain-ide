@@ -26,7 +26,7 @@ pub const TYPED_MARK: &str = "the person typed in the terminal of";
 
 /// Starts the note of a message Captain sent to a task that was reopened: the person's request, in
 /// Captain's words.
-pub const RELAY_MARK: &str = "Captain passed on a request to";
+pub const RELAY_MARK: &str = "Capi passed on a request to";
 
 const MAX_CHARS: usize = 2_000;
 

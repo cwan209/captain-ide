@@ -48,7 +48,7 @@ async function oneCard(w: World, id: string): Promise<Ask> {
   if (!card) throw new Error('no card');
   expect(card.taskId).toBe(id);
   expect(card.routeTo).toBe('user');
-  expect(card.body).toMatch(/^Captain could not verify "Write a file": /);
+  expect(card.body).toMatch(/^Capi could not verify "Write a file": /);
   expect((await node(w, id)).intent).toBe('verify');
   return card;
 }

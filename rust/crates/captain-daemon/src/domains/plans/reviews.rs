@@ -132,7 +132,7 @@ impl PlanReviews {
         })?;
         let body = review_body(&tree.root, p.note.as_deref(), by_person);
         if let Some(open) = open {
-            if open.body == body || p.note.is_none() {
+            if open.text() == body || p.note.is_none() {
                 return Ok(open);
             }
             // A resubmission with a new note replaces the open review, so the card shows what
@@ -305,7 +305,7 @@ impl PlanReviews {
                 text.push_str(&self.comments.hand_over(&task.task.id));
                 self.comments.no_more_waiting(&task.task.id).await;
                 if let Err(err) = self.rt.run_control().notify_captain(&text).await {
-                    tracing::warn!(error = %err, "could not tell Captain a plan was approved");
+                    tracing::warn!(error = %err, "could not tell Capi a plan was approved");
                 }
             } else {
                 let dp = DismissParams {

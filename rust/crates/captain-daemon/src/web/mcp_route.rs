@@ -60,7 +60,7 @@ fn json_response(status: u16, body: &Value) -> Response {
 fn unauthorized() -> Response {
     let mut res = (
         StatusCode::UNAUTHORIZED,
-        "Captain's MCP endpoint needs Authorization: Bearer <token>. The person issues one with \
+        "Capi's MCP endpoint needs Authorization: Bearer <token>. The person issues one with \
          `capi token create <label>` (add --writes --scope <task> to allow changes).\n",
     )
         .into_response();

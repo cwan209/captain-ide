@@ -35,7 +35,7 @@ async function captainTree(w: World) {
   const nodes = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
   const pick = (title: string) => {
     const t = nodes.find((n) => n.title === title);
-    if (t === undefined) throw new Error(`Captain built no ${title}`);
+    if (t === undefined) throw new Error(`Capi built no ${title}`);
     return t;
   };
   return { root: pick('Fix login retries'), a: pick('Add backoff'), b: pick('Load test') };
@@ -82,7 +82,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(human.stdout).toContain('# Fix login retries');
     });
 
-    test("the person comments → Captain revises, replies, resolves; the sent-back plan lists what's open", async () => {
+    test("the person comments → Capi revises, replies, resolves; the sent-back plan lists what's open", async () => {
       const w = await world({
         agents: { captain: 'captain-comments' },
         env: { CAPTAIN_TEST_COMMENT_BATCH_MS: '300' },
@@ -103,7 +103,7 @@ describe.skipIf(!realDaemonAvailable())(
       const msg = await until(async () => {
         const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
         return items.find((m) => m.body.includes('[plan comments]'));
-      }, 'the comments at Captain');
+      }, 'the comments at Capi');
       expect(msg.origin).toBe('system');
       expect(msg.body).toContain('why 3? use 5');
       expect(msg.body).toContain('too vague');
@@ -168,7 +168,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(brief).toContain('and a soak test');
     });
 
-    test('deleting a commented task before its comment goes out keeps the daemon up; approving tells Captain', async () => {
+    test('deleting a commented task before its comment goes out keeps the daemon up; approving tells Capi', async () => {
       const w = await world({
         agents: { captain: 'idle' },
         env: { CAPTAIN_TEST_COMMENT_BATCH_MS: '1500' },
@@ -180,7 +180,7 @@ describe.skipIf(!realDaemonAvailable())(
       const msg = await until(async () => {
         const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
         return items.find((m) => m.body.includes('[plan comments]'));
-      }, 'the comment at Captain');
+      }, 'the comment at Capi');
       expect(msg.body).toContain('deleted task');
       const { task: r } = await w.capJson<{ task: Task }>`task get ${root.id}`;
       await w.capJson`plan submit ${root.id}`;
@@ -188,7 +188,7 @@ describe.skipIf(!realDaemonAvailable())(
       await until(async () => {
         const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
         return items.find((m) => m.body.includes('was approved'));
-      }, 'Captain told of the approval');
+      }, 'Capi told of the approval');
       // Still the same daemon answering.
       expect((await threads(w, root.id)).map((t) => t.state)).toEqual(['orphaned']);
     });

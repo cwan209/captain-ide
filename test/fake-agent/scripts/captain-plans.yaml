@@ -1,6 +1,6 @@
-# Captain asked for a tree: builds a root with two subtasks (one with two of its own) the way a
-# real Captain does, without saying which phase, and reports the root's id.
-reply: 'Captain: {input}'
+# Capi asked for a tree: builds a root with two subtasks (one with two of its own) the way a
+# real Capi does, without saying which phase, and reports the root's id.
+reply: 'Capi: {input}'
 steps:
   - sh: |
       set -e

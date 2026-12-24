@@ -230,12 +230,7 @@ impl NewRepos {
             .is_ok_and(|s| !s.is_empty());
         let mut args = Vec::new();
         if !named {
-            args.extend([
-                "-c",
-                "user.name=Captain",
-                "-c",
-                "user.email=captain@localhost",
-            ]);
+            args.extend(["-c", "user.name=Capi", "-c", "user.email=captain@localhost"]);
         }
         args.extend(["commit", "--quiet", "-m", "Initial commit"]);
         git_ok(path, &args, &o).await?;

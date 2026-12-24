@@ -163,7 +163,7 @@ impl Session {
         self.note_console(
             session,
             "dialog".into(),
-            format!("{} \"{}\": Captain answered {with}", d.kind, d.message),
+            format!("{} \"{}\": Capi answered {with}", d.kind, d.message),
         );
     }
 
@@ -181,7 +181,7 @@ impl Session {
                 ErrorCode::Conflict,
                 format!("the page waits in a dialog ({} \"{}\")", d.kind, d.message),
             )
-            .with_hint("answer it in the browser window, or let Captain: capi browser release")),
+            .with_hint("answer it in the browser window, or let Capi: capi browser release")),
             Some(d) => {
                 self.answer(&at.0, &d);
                 Ok(at)

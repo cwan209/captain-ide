@@ -22,7 +22,7 @@ describe.skipIf(!realDaemonAvailable())('an error of Claude', { timeout: 60_000 
   test('that passes: the agent goes on by itself, with one card meanwhile', async () => {
     const { w, state } = await start('outage');
     const [card] = await open(w);
-    expect(card?.body).toContain('Captain has it go on by itself');
+    expect(card?.body).toContain('Capi has it go on by itself');
     expect(card?.body).toContain('529 Overloaded');
     await until('the work', async () => (await state()) === 'idle', 20_000);
     await until('the card to close', async () => (await open(w)).length === 0);

@@ -42,7 +42,7 @@ pub(super) async fn end(pid_file: &Path, names: &str) -> Result<(), String> {
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(format!(
-                "a git command Captain started earlier (process group {pid}) is still at work there"
+                "a git command Capi started earlier (process group {pid}) is still at work there"
             ));
         }
         tokio::time::sleep(POLL).await;

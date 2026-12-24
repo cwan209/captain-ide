@@ -137,7 +137,7 @@ pub(super) async fn event_loop(
         if ev.method != "Fetch.requestPaused" {
             tracing::debug!(method = %ev.method, session = ?ev.session, "browser event");
         }
-        if ev.method == "Captain.closed" {
+        if ev.method == "Capi.closed" {
             s.changed.notify_waiters();
             break;
         }

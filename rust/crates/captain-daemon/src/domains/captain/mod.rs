@@ -114,10 +114,7 @@ impl Domain for CaptainDomain {
         let c = Arc::clone(&self.captain);
         reg.sync("captain.say", move |p: TextParams, call: &Call| {
             let Some(run) = &call.caller.run else {
-                return Err(CaptainError::new(
-                    ErrorCode::Forbidden,
-                    "only Captain may say",
-                ));
+                return Err(CaptainError::new(ErrorCode::Forbidden, "only Capi may say"));
             };
             c.say(&run.id, &p.text)
         })?;

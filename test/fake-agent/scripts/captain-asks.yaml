@@ -1,11 +1,11 @@
-# Captain that asks the person through Needs you (an ask), and checkpoints when told to.
-reply: 'Captain: {input}'
+# Capi that asks the person through Needs you (an ask), and checkpoints when told to.
+reply: 'Capi: {input}'
 steps:
   - repeat:
       steps:
         - branch:
             cases:
-              - contains: 'continuing from Captain checkpoint'
+              - contains: 'continuing from Capi checkpoint'
                 steps:
                   - stop: 'Fresh session: picked up the checkpoint.'
               - contains: 'Checkpoint time'

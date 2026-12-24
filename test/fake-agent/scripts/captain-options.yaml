@@ -1,7 +1,7 @@
-# Captain asked for complex work with more than one sensible split (#108): a draft root with three
+# Capi asked for complex work with more than one sensible split (#108): a draft root with three
 # first-level options of three subtasks each, every option's one-line trade-off in its brief. In B
 # each subtask waits on the one before.
-reply: 'Captain: {input}'
+reply: 'Capi: {input}'
 steps:
   - sh: |
       set -e

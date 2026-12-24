@@ -40,7 +40,7 @@ struct SavedJudging {
     verdict: Option<Judged>,
 }
 
-const STARTED_OVER: &str = "Captain restarted while an earlier session worked on this, and that session is gone. Look at what it left here first (`git status`, `git log`), then go on from there.";
+const STARTED_OVER: &str = "Capi restarted while an earlier session worked on this, and that session is gone. Look at what it left here first (`git status`, `git log`), then go on from there.";
 
 /// A resumed run that ended before its session was up.
 pub(super) fn session_gone(run: &Run) -> bool {
@@ -249,7 +249,7 @@ impl Trials {
             TrialCommands::None,
             None,
             Some(format!(
-                "Captain restarted while this variant ran, and it could not go on: {why}"
+                "Capi restarted while this variant ran, and it could not go on: {why}"
             )),
         )
         .await

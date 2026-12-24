@@ -72,7 +72,7 @@ impl Runs {
                     run.task_id.clone(),
                     AskKind::Interrupted,
                     format!(
-                        "The Captain daemon stopped before run {} began, and starting it again failed ({}). Start it again.",
+                        "The Capi daemon stopped before run {} began, and starting it again failed ({}). Start it again.",
                         run.id, e.body.message
                     ),
                     None,

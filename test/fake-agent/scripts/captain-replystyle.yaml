@@ -1,4 +1,4 @@
-# Captain for the reply style check (§12): answers in Chinese by default, in English when asked
+# Capi for the reply style check (§12): answers in Chinese by default, in English when asked
 # "english please" ("slowly" leaves time to queue a message meanwhile), and a question with 42.
 # A reminder that comes as an input of its own gets only "ok", as Claude did.
 steps:

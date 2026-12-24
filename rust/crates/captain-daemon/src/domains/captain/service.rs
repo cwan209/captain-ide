@@ -62,7 +62,7 @@ use crate::store::Store;
 pub fn language_nudge(text: &str) -> Option<&'static str> {
     let han = text.chars().filter(|c| is_han(*c)).take(2).count();
     (han >= 2).then_some(
-        "(Captain: write every line of this turn in Chinese, the short notes between commands too. 这一轮所有文字都用中文。)",
+        "(Capi: write every line of this turn in Chinese, the short notes between commands too. 这一轮所有文字都用中文。)",
     )
 }
 
@@ -193,7 +193,7 @@ pub struct Captain {
 
 impl std::fmt::Debug for Captain {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Captain").finish_non_exhaustive()
+        f.debug_struct("Capi").finish_non_exhaustive()
     }
 }
 
@@ -433,10 +433,7 @@ impl Captain {
     pub fn say(&self, caller_run: &str, text: &str) -> Result<Value, CaptainError> {
         let run = self.runs.get(caller_run)?;
         if run.role != RunRole::Captain {
-            return Err(CaptainError::new(
-                ErrorCode::Forbidden,
-                "only Captain may say",
-            ));
+            return Err(CaptainError::new(ErrorCode::Forbidden, "only Capi may say"));
         }
         let turn_id = self.lock().chat.say_turn();
         let message = self.record(
@@ -462,7 +459,7 @@ impl Captain {
         let _g = self.serial.lock().await;
         if self.held_for_person() {
             return Err(
-                CaptainError::new(ErrorCode::Conflict, "Captain is open in a terminal")
+                CaptainError::new(ErrorCode::Conflict, "Capi is open in a terminal")
                     .with_hint("type there, or press Ctrl+` to bring it back to the dock"),
             );
         }
@@ -533,7 +530,7 @@ impl Captain {
             {
                 let p = DismissParams {
                     id: a.id,
-                    reason: Some("Captain is starting again".to_owned()),
+                    reason: Some("Capi is starting again".to_owned()),
                 };
                 if let Err(e) = self
                     .store

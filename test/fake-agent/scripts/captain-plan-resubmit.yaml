@@ -1,6 +1,6 @@
-# Captain submits, fixes the plan check's finding and resubmits (no second check: #194), then the
-# person sends the plan back and Captain resubmits again (checked again, Mac mini 12/21).
-reply: 'Captain: {input}'
+# Capi submits, fixes the plan check's finding and resubmits (no second check: #194), then the
+# person sends the plan back and Capi resubmits again (checked again, Mac mini 12/21).
+reply: 'Capi: {input}'
 steps:
   - sh: |
       set -e

@@ -1,6 +1,6 @@
-# Captain keeps a small draft whole (no subtasks), writes its prose and submits it: no plan check can
+# Capi keeps a small draft whole (no subtasks), writes its prose and submits it: no plan check can
 # run on it, and the person must be able to see that (Mac mini 12/21).
-reply: 'Captain: {input}'
+reply: 'Capi: {input}'
 steps:
   - sh: |
       set -e

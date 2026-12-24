@@ -29,10 +29,10 @@ pub enum Landing {
 
 /// Appended to a worker's prompt in a repository with no `origin` (Luke 12/20): its prompt says
 /// to push, the push fails, and Captain relayed "push 失败" to the person as a worry.
-pub const NO_ORIGIN_REPO: &str = "This repository has no remote (no `origin`): do not run `git push` and do not report a missing push. Commit on your branch; Captain merges it locally and lands the finished work on the repository's main branch.";
+pub const NO_ORIGIN_REPO: &str = "This repository has no remote (no `origin`): do not run `git push` and do not report a missing push. Commit on your branch; Capi merges it locally and lands the finished work on the repository's main branch.";
 
 /// The same with several remotes and nothing that says which one is meant.
-pub const UNCLEAR_REMOTE_REPO: &str = "This repository has several remotes and none is called `origin`, so Captain does not know where work goes: do not run `git push` and do not report a missing push. Commit on your branch; Captain asks the person when the work is finished.";
+pub const UNCLEAR_REMOTE_REPO: &str = "This repository has several remotes and none is called `origin`, so Capi does not know where work goes: do not run `git push` and do not report a missing push. Commit on your branch; Capi asks the person when the work is finished.";
 
 /// What an agent is told about pushing from `repo`.
 pub async fn how_to_push(worktrees: &Worktrees, repo: &Path, leads: bool) -> String {
@@ -56,7 +56,7 @@ pub async fn how_to_push(worktrees: &Worktrees, repo: &Path, leads: bool) -> Str
 pub const ORIGIN_PUSH_WORKER: &str = "Push with `git push origin captain/<your task id>`. A push with a `:` refspec (`HEAD:captain/…`) is refused by a fixed rule, not by anyone’s decision: run that plain form instead, which needs nobody’s approval, also when the brief or a message says otherwise.";
 
 /// The leader's side of [`ORIGIN_PUSH_WORKER`].
-pub const ORIGIN_PUSH_LEADER: &str = "Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>` (a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into this task’s branch, and when the tree passes Captain pushes it and opens its PR (or one per subtask as each passes, where the plan says so). Never ask the person or a worker to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log). A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:captain/…`), not a permission decision: answer it yourself with the plain form and tell it to run that; never ask the person about a push.";
+pub const ORIGIN_PUSH_LEADER: &str = "Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>` (a refspec with `:` is refused, so a worker whose push is refused should use that form), Capi merges finished subtasks into this task’s branch, and when the tree passes Capi pushes it and opens its PR (or one per subtask as each passes, where the plan says so). Never ask the person or a worker to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log). A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:captain/…`), not a permission decision: answer it yourself with the plain form and tell it to run that; never ask the person about a push.";
 
 /// True when there is no remote to push to, or nothing says which of several.
 pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> Result<bool, CaptainError> {
@@ -66,7 +66,7 @@ pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> Result<bool, C
 /// Landing would surprise a person who expects a PR, and a push could go to somebody else's.
 pub(super) fn which_remote(repo: &Path, branch: &str, base: &str, names: &[String]) -> String {
     format!(
-        "This repository has several remotes ({}) and none is called origin, so Captain does not know where to push the work and open its pull request. {} Say which one: {} config remote.pushDefault <name>, then try again. Or merge it into {base} without a pull request: {}",
+        "This repository has several remotes ({}) and none is called origin, so Capi does not know where to push the work and open its pull request. {} Say which one: {} config remote.pushDefault <name>, then try again. Or merge it into {base} without a pull request: {}",
         names.join(", "),
         kept(branch, base),
         git_in(repo),
@@ -75,7 +75,7 @@ pub(super) fn which_remote(repo: &Path, branch: &str, base: &str, names: &[Strin
 }
 
 /// Opens every card about a landing: `ship/cards.rs` and the desktop app know them by it.
-pub(super) const NO_HOST: &str = "There is no PR host, so Captain ";
+pub(super) const NO_HOST: &str = "There is no PR host, so Capi ";
 
 pub(super) fn no_host(base: &str) -> String {
     format!("{NO_HOST}merges finished work into {base} itself, but")
@@ -108,21 +108,21 @@ pub(super) fn kept(branch: &str, base: &str) -> String {
 }
 
 /// On a card about an unfinished landing: `ship/cards.rs` tries it again once the checkout is right.
-pub(super) const RETRIED: &str = "Captain then tries again by itself.";
+pub(super) const RETRIED: &str = "Capi then tries again by itself.";
 
 /// What the person is told while `repo` is not as it was before an unfinished landing.
 fn half_done(repo: &Path, branch: &str, base: &str, left: &Left) -> String {
     let (start, kept, at) = (no_host(base), kept(branch, base), repo.display());
     match left {
         Left::Lock(lock) => format!(
-            "{start} an earlier merge into {at} was cut off, so some files there may be the new version already: do not commit there yet. Git's lock is still there, and Captain does not remove it, as it could be yours. {kept} If no git command of yours is running there, run: rm {}\n{RETRIED}",
+            "{start} an earlier merge into {at} was cut off, so some files there may be the new version already: do not commit there yet. Git's lock is still there, and Capi does not remove it, as it could be yours. {kept} If no git command of yours is running there, run: rm {}\n{RETRIED}",
             quoted(lock)
         ),
         Left::NotYet(why) => format!(
-            "{start} an earlier merge into {at} was cut off, so some files there may be the new version already: do not commit there yet. Captain could not put them back so far: {why}. {kept} Once that is settled, {RETRIED}"
+            "{start} an earlier merge into {at} was cut off, so some files there may be the new version already: do not commit there yet. Capi could not put them back so far: {why}. {kept} Once that is settled, {RETRIED}"
         ),
         Left::Changed(files) => format!(
-            "{start} a merge into {at} did not finish. Captain put back what git had written, but not these files, which are neither the old nor the new version: {}. {kept} Look at them with `{} diff`, and once they are as you want them, commit or stash them and run: {}",
+            "{start} a merge into {at} did not finish. Capi put back what git had written, but not these files, which are neither the old nor the new version: {}. {kept} Look at them with `{} diff`, and once they are as you want them, commit or stash them and run: {}",
             files.join(", "),
             git_in(repo),
             by_hand(repo, branch)
@@ -215,7 +215,7 @@ pub(super) async fn ready(
     if head.code != 0 || on != base {
         let on = if on.is_empty() { "a detached HEAD" } else { on };
         return Err(format!(
-            "{start} {} is on {on}, not {base}, and Captain does not switch branches under you. {kept} To merge it: {} switch {base} && {merge}",
+            "{start} {} is on {on}, not {base}, and Capi does not switch branches under you. {kept} To merge it: {} switch {base} && {merge}",
             repo.display(),
             git_in(repo)
         ));
@@ -241,7 +241,7 @@ pub(super) async fn ready(
     }
     if !status.stdout.trim().is_empty() {
         return Err(format!(
-            "{start} {} has uncommitted changes, which Captain never touches. {kept} Commit or stash your changes, then run: {merge}",
+            "{start} {} has uncommitted changes, which Capi never touches. {kept} Commit or stash your changes, then run: {merge}",
             repo.display()
         ));
     }

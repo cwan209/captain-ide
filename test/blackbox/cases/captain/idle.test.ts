@@ -47,7 +47,7 @@ const idleCaptain = async (w: World, not: string | null) =>
   until(async () => {
     const s = await w.capJson<Status>`captain status`;
     return s.run !== null && s.run.id !== not && s.run.state === 'idle' ? s : false;
-  }, 'idle Captain');
+  }, 'idle Capi');
 
 describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () => {
   test('checkpoints after activity, never while idle', async () => {
@@ -60,7 +60,7 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     const fresh = await idleCaptain(w, first.runId);
     expect(fresh.lastCheckpointAt).not.toBeNull();
     await until(
-      () => Promise.resolve(inputs(w, 'continuing from Captain checkpoint') === 1),
+      () => Promise.resolve(inputs(w, 'continuing from Capi checkpoint') === 1),
       'fresh session',
     );
     expect(inputs(w, 'Checkpoint time')).toBe(1);
@@ -81,7 +81,7 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     expect(inputs(w, 'Checkpoint time')).toBe(2);
   });
 
-  test("Captain's question goes to Needs you and expires unanswered", async () => {
+  test("Capi's question goes to Needs you and expires unanswered", async () => {
     const w = await world({
       agents: { captain: 'captain-asks' },
       env: { CAPTAIN_ASK_TTL_H: '0.0005', CAPTAIN_TEST_CAPTAIN_TICK_MS: '200' },
@@ -90,7 +90,7 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     const [asked] = await until(async () => {
       const a = await captainAsks(w);
       return a.length > 0 ? a : false;
-    }, 'ask from Captain');
+    }, 'ask from Capi');
     expect(asked).toMatchObject({
       kind: 'question',
       routeTo: 'user',
@@ -111,13 +111,13 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     );
   });
 
-  test('an answer reaches Captain after it resumed as a new run', async () => {
+  test('an answer reaches Capi after it resumed as a new run', async () => {
     const w = await world({ agents: { captain: 'captain-asks' } });
     const sent = await w.capJson<{ runId: string }>`captain send ${'need a decision'}`;
     const [asked] = await until(async () => {
       const a = await captainAsks(w);
       return a.length > 0 ? a : false;
-    }, 'ask from Captain');
+    }, 'ask from Capi');
     expect(asked?.state).toBe('open');
     await idleCaptain(w, null);
 
@@ -139,7 +139,7 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     expect(answer).toContain('Tailscale');
   });
 
-  test('words on a card no agent waits on reach Captain', async () => {
+  test('words on a card no agent waits on reach Capi', async () => {
     // Mac mini 12/23: what the person typed on a card of the daemon went nowhere, and the card
     // was gone.
     const ws = mkdtempSync(join(tmpdir(), 'captain-ws-'));
@@ -159,7 +159,7 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     rmSync(repo, { recursive: true, force: true });
     const card = await until(async () => {
       const open = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
-      return open.find((a) => a.body.startsWith('Captain could not start')) ?? false;
+      return open.find((a) => a.body.startsWith('Capi could not start')) ?? false;
     }, 'the card of a task that cannot start');
 
     await w.capJson`ask answer ${card.id} --text ${'Drop it, I deleted that repo'}`;
@@ -169,10 +169,10 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
       .filter((e) => e.t === 'input')
       .map((e) => String(e['text']))
       .find((t) => t.includes('Drop it'));
-    expect(said).toMatch(/> Needs-you card of task t_\w+: Captain could not start .*Rates/);
+    expect(said).toMatch(/> Needs-you card of task t_\w+: Capi could not start .*Rates/);
   });
 
-  test('an answer given while Captain is off starts it and reaches it', async () => {
+  test('an answer given while Capi is off starts it and reaches it', async () => {
     // Desktop acceptance 12/20 (Rust daemon; the TS daemon is frozen): the answer went only to a live Captain run, so one given while
     // Captain was stopped was dropped and Captain never heard it.
     const w = await world({ agents: { captain: 'captain-asks' } });
@@ -180,13 +180,13 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     const [asked] = await until(async () => {
       const a = await captainAsks(w);
       return a.length > 0 ? a : false;
-    }, 'ask from Captain');
+    }, 'ask from Capi');
     await idleCaptain(w, null);
     await w.capJson`run stop ${sent.runId} --yes`;
     await until(async () => {
       const s = await w.capJson<Status>`captain status`;
       return s.run?.id !== sent.runId || s.run.state === 'killed' ? true : false;
-    }, 'Captain off');
+    }, 'Capi off');
 
     await w.capJson`ask answer ${asked?.id ?? ''} --text ${'Tailscale'}`;
     await until(

@@ -374,7 +374,16 @@ impl Ask {
     #[must_use]
     pub fn is_card(&self, reason: captain_protocol::AskReason, old_lead: &str) -> bool {
         self.is_for(reason)
-            || (self.reason.is_none() && self.author == "system" && self.body.starts_with(old_lead))
+            || (self.reason.is_none()
+                && self.author == "system"
+                && self.text().starts_with(old_lead))
+    }
+
+    /// The body as a daemon of today writes it: cards from before the product was renamed stay open
+    /// across the upgrade, and a second one must not join them. For comparing, not for showing.
+    #[must_use]
+    pub fn text(&self) -> std::borrow::Cow<'_, str> {
+        captain_protocol::renamed(&self.body)
     }
 }
 

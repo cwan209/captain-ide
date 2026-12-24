@@ -175,7 +175,7 @@ impl Worktrees {
             }
             if let Some(f) = changed.stdout.lines().find(|l| steers_install(l)) {
                 return Some(format!(
-                    "dependencies not installed: {f} differs from the default branch (this task tree changed it), and Captain installs only what the person's own branch sets up; the worker installs them itself (`{}`).",
+                    "dependencies not installed: {f} differs from the default branch (this task tree changed it), and Capi installs only what the person's own branch sets up; the worker installs them itself (`{}`).",
                     cmd.join(" ")
                 ));
             }

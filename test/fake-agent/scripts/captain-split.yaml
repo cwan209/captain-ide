@@ -1,6 +1,6 @@
-# Captain asked to plan a task the person made (approved, no subtasks): adds two subtasks under it
-# without saying which phase, the way a real Captain does (TUI smoke test 12/17).
-reply: 'Captain: {input}'
+# Capi asked to plan a task the person made (approved, no subtasks): adds two subtasks under it
+# without saying which phase, the way a real Capi does (TUI smoke test 12/17).
+reply: 'Capi: {input}'
 steps:
   - sh: |
       set -e

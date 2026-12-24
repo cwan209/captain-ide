@@ -170,7 +170,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(got(w, next, 'use tabs')).toBe(0);
     });
 
-    test('the run that carries on is stopped too: the words go to Captain', async () => {
+    test('the run that carries on is stopped too: the words go to Capi', async () => {
       const w = await world({ agents: { captain: 'captain', worker: 'busy-queues-input' } });
       const run = await worker(w);
       await inState(w, run.id, 'working');
@@ -181,14 +181,14 @@ describe.skipIf(!realDaemonAvailable())(
       const next = await carriedOn(w, run.id);
       await until('it again', () => Promise.resolve(got(w, next, 'use tabs') === 1));
       await w.capJson`run stop ${next} --yes --force`;
-      await until('Captain told', async () =>
+      await until('Capi told', async () =>
         (await w.capJson<{ items: { body: string }[] }>`captain history`).items.some((m) =>
           m.body.includes('and use tabs'),
         ),
       );
     });
 
-    test("the agent's own process dies: Captain is told what it had not read", async () => {
+    test("the agent's own process dies: Capi is told what it had not read", async () => {
       const w = await world({ agents: { captain: 'captain-exec', worker: 'busy-queues-input' } });
       const run = await worker(w);
       await inState(w, run.id, 'working');
@@ -197,7 +197,7 @@ describe.skipIf(!realDaemonAvailable())(
       await quiet(500);
       const pid = w.agentLog().find((e) => e.t === 'start' && e['runId'] === run.id)?.pid;
       process.kill(pid ?? 0, 'SIGKILL');
-      await until('Captain told', async () =>
+      await until('Capi told', async () =>
         (await w.capJson<{ items: { body: string }[] }>`captain history`).items.some((m) =>
           m.body.includes('This message was sent to the worker of "Tidy notes", but the run ended'),
         ),

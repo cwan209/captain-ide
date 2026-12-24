@@ -31,7 +31,7 @@ const openReview = (w: World, taskId: string) =>
   until(async () => (await reviews(w, taskId)).find((a) => a.state === 'open'), 'an open review');
 
 describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }, () => {
-  test('draft tree → review in Needs you → send back reaches Captain → change re-files → approve closes', async () => {
+  test('draft tree → review in Needs you → send back reaches Capi → change re-files → approve closes', async () => {
     const w = await world({ agents: { captain: 'captain-exec' } });
     // Captain drafts it: a plan the person drafted has no Captain to send it back to.
     await asCaptain(
@@ -41,7 +41,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     const top = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes;
     const root = top.find((t) => t.title === 'Ship login');
     const kid = top.find((t) => t.title === 'API');
-    if (root === undefined || kid === undefined) throw new Error('Captain built no tree');
+    if (root === undefined || kid === undefined) throw new Error('Capi built no tree');
 
     // Captain said when it was ready (building a tree files nothing: plan-reviews unit test).
     const first = await openReview(w, root.id);
@@ -66,7 +66,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
           m.body.includes('[plan sent back]') &&
           m.body.includes('split API into two steps'),
       );
-    }, 'the note at Captain');
+    }, 'the note at Capi');
     // Once, as a send back; not again as a generic answer.
     const { items: told } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
     expect(told.filter((m) => m.body.includes('split API into two steps'))).toHaveLength(1);
@@ -140,19 +140,19 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     expect((await reviews(w, task.id)).filter((a) => a.state === 'open')).toEqual([]);
   });
 
-  test('a Captain turn that ends without submitting files the review as a net', async () => {
+  test('a Capi turn that ends without submitting files the review as a net', async () => {
     const w = await world({ agents: { captain: 'captain-exec' } });
     // Captain's turn builds a draft and ends without `plan submit`.
     await asCaptain(w, 'capi task new "Forgot to submit" --json');
     const task = (await w.capJson<{ nodes: Task[] }>`task tree`).nodes.find(
       (t) => t.title === 'Forgot to submit',
     );
-    if (task === undefined) throw new Error('Captain built no tree');
+    if (task === undefined) throw new Error('Capi built no tree');
     const review = await openReview(w, task.id);
     expect(review.author).toBe('system');
   });
 
-  test("the person's own draft: reviewed when they submit it, approve only, never sent to Captain", async () => {
+  test("the person's own draft: reviewed when they submit it, approve only, never sent to Capi", async () => {
     const w = await world({ agents: { captain: 'idle' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Mine'} --phase draft`;
     await w.capJson`task new ${'Step'} --parent ${task.id} --brief ${'b'} --acceptance ${'a'}`;
@@ -162,7 +162,7 @@ describe.skipIf(!realDaemonAvailable())('asks: plan review', { timeout: 90_000 }
     expect(await reviews(w, task.id)).toEqual([]);
     await w.capJson`plan submit ${task.id}`;
     const review = await openReview(w, task.id);
-    expect(review.body).not.toContain('Send it back to Captain');
+    expect(review.body).not.toContain('Send it back to Capi');
     await w.capJson`ask answer ${review.id} --text ${'meh'}`;
     await new Promise((r) => setTimeout(r, 1500));
     const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;

@@ -152,7 +152,7 @@ async fn captain_asks_before_a_github_copy() {
     let told = h.runs.calls().into_iter().any(
         |c| matches!(c, RunCall::Notify(t) if t.contains("did not allow") && t.contains("site")),
     );
-    assert!(told, "Captain hears the answer");
+    assert!(told, "Capi hears the answer");
     assert_eq!(git_out(&h.ws.join("site"), &["remote"]), "");
 }
 
@@ -166,7 +166,7 @@ async fn nothing_is_made_where_no_task_could_work() {
         .await
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::Validation);
-    assert!(e.message.contains("Captain's home"), "{}", e.message);
+    assert!(e.message.contains("Capi's home"), "{}", e.message);
     assert!(!h.ws.join("x").exists());
 }
 

@@ -21,7 +21,7 @@ struct Reader {
 }
 
 /// All notes Captain types into a session it resumed hold this: they are not the person's.
-const RESUMED: &str = "Captain restarted";
+const RESUMED: &str = "Capi restarted";
 
 impl Reader {
     fn line(&mut self, rec: &Value) {
@@ -82,7 +82,7 @@ impl Reader {
             && !meta
             && let Some(p) = human_prompt(rec).filter(|p| !p.trim().is_empty())
         {
-            self.talk = self.last.is_some() && !p.contains(RESUMED);
+            self.talk = self.last.is_some() && !captain_protocol::renamed(&p).contains(RESUMED);
         }
     }
 }
@@ -197,7 +197,7 @@ mod tests {
         news["isMeta"] = json!(true);
         for next in [
             news,
-            prompt("human", "Captain restarted and your session was resumed."),
+            prompt("human", "Capi restarted and your session was resumed."),
         ] {
             let mut more = lines.clone();
             more.extend([next, said("m7", "All of it works.")]);

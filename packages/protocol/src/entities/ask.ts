@@ -58,7 +58,7 @@ export type AskTree = z.infer<typeof AskTreeSchema>;
  * plan the person drafted has no one to send it back to: its review only approves (or takes comments),
  * and clients offer "send back" only when the body says so.
  */
-export const PLAN_REVIEW_SEND_BACK = 'Send it back to Captain';
+export const PLAN_REVIEW_SEND_BACK = 'Send it back to Capi';
 
 /**
  * Ends a `permission` ask's body when nothing in Captain can carry a decision to the agent: the

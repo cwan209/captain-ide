@@ -23,10 +23,10 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 /// How the cards start: what the desktop app reads, and how a card from before 1.50.0 is known.
-const LOW: &str = "The disk with Captain's data is almost full ";
-const WAS_FULL: &str = "The disk with Captain's data ran full";
+const LOW: &str = "The disk with Capi's data is almost full ";
+const WAS_FULL: &str = "The disk with Capi's data ran full";
 
-const FAILED: &str = "The disk with Captain's data failed for a moment";
+const FAILED: &str = "The disk with Capi's data failed for a moment";
 /// How the system and `SQLite` say that a disk is full or broken. Cards about a start or a check
 /// that failed for it are out of date once the disk works again.
 const TROUBLE: [&str; 4] = [
@@ -83,10 +83,10 @@ impl DiskState {
         let says = |w: &str| e.body.message.contains(w);
         if says("database or disk is full") {
             if !self.ran_full.swap(true, Ordering::Relaxed) {
-                tracing::error!("the disk with Captain's data is full");
+                tracing::error!("the disk with Capi's data is full");
             }
         } else if says("disk I/O error") && !self.failed.swap(true, Ordering::Relaxed) {
-            tracing::error!("the disk with Captain's data fails");
+            tracing::error!("the disk with Capi's data fails");
         }
     }
 }
@@ -264,7 +264,7 @@ impl Disk {
             Next::TellLow => {
                 if open.is_empty() {
                     self.file(AskReason::DiskLow, format!(
-                        "{LOW}({} MB free). Captain starts no new agent until {} MB are free; then it goes on by itself.\nFree some space.",
+                        "{LOW}({} MB free). Capi starts no new agent until {} MB are free; then it goes on by itself.\nFree some space.",
                         free / MB,
                         low.div_ceil(MB)
                     ))?;
@@ -278,12 +278,12 @@ impl Disk {
             Next::Restart => {
                 let body = if self.rt.disk.ran_full.load(Ordering::Relaxed) {
                     format!(
-                        "{WAS_FULL}, and Captain could not record what happened in that time. There is room again ({} MB free): Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now, but it happens again if the disk fills up. Close this card when you have read it.",
+                        "{WAS_FULL}, and Capi could not record what happened in that time. There is room again ({} MB free): Capi restarted itself, looked at every task anew and goes on by itself.\nNothing to do now, but it happens again if the disk fills up. Close this card when you have read it.",
                         free / MB
                     )
                 } else {
                     format!(
-                        "{FAILED} (it is not full), and Captain could not record what happened in that time. Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now. If this card comes again, check the disk. Close this card when you have read it."
+                        "{FAILED} (it is not full), and Capi could not record what happened in that time. Capi restarted itself, looked at every task anew and goes on by itself.\nNothing to do now. If this card comes again, check the disk. Close this card when you have read it."
                     )
                 };
                 self.file(AskReason::DiskWasFull, body)?;

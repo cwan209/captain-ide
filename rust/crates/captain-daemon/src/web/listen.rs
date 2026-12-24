@@ -19,7 +19,7 @@ const START_PAUSE: Duration = Duration::from_millis(250);
 const RETRY_EVERY: Duration = Duration::from_secs(3);
 
 /// How the card starts: how it is found again.
-const LEAD: &str = "Captain could not open its local web port";
+const LEAD: &str = "Capi could not open its local web port";
 
 /// Open the port, or keep trying in the background. `store`: where the person is told.
 pub async fn listen(deps: WebDeps, port: u16, store: Option<Arc<Store>>) {
@@ -92,7 +92,7 @@ fn tell(store: &Store, port: u16, error: &str) -> Result<(), CaptainError> {
     }
     let p = CreateAskParams {
         body: format!(
-            "{LEAD} {port} ({error}). Until it can, agents start without connectors, and the browser version and outside MCP clients cannot connect. Usually another program holds the port: `lsof -nP -iTCP:{port} -sTCP:LISTEN` names it. Quit it and Captain takes the port within seconds; this card closes by itself. Agents started before that need a restart to get their connectors."
+            "{LEAD} {port} ({error}). Until it can, agents start without connectors, and the browser version and outside MCP clients cannot connect. Usually another program holds the port: `lsof -nP -iTCP:{port} -sTCP:LISTEN` names it. Quit it and Capi takes the port within seconds; this card closes by itself. Agents started before that need a restart to get their connectors."
         ),
         kind: Some(AskKind::Stuck),
         reason: Some(AskReason::PortTaken),

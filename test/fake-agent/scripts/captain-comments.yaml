@@ -1,7 +1,7 @@
-# Captain acting on the person's plan comments (#161): for each open thread in the first tree it
+# Capi acting on the person's plan comments (#161): for each open thread in the first tree it
 # rewrites the commented task's brief, answers in the thread and resolves it. "RUN <sh>" runs <sh>
-# as Captain (see asCaptain). Other messages: ok.
-reply: 'Captain: {input}'
+# as Capi (see asCaptain). Other messages: ok.
+reply: 'Capi: {input}'
 steps:
   - repeat:
       steps:

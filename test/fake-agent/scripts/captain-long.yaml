@@ -1,5 +1,5 @@
-# Captain whose answers take a while: a `story` is still being written when a test restarts the
-# daemon or kills Captain, a `note` takes 3 s, and `poison` crashes it each time it reads it. Told
+# Capi whose answers take a while: a `story` is still being written when a test restarts the
+# daemon or kills Capi, a `note` takes 3 s, and `poison` crashes it each time it reads it. Told
 # that the daemon restarted or its process ended, it catches up; the rest it answers at once.
 raw_keys: true
 prompt: "\r\e[2K> "

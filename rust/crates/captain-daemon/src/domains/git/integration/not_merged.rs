@@ -13,7 +13,7 @@ use crate::run_control::short_id;
 
 /// How the card starts and goes on: what the desktop app reads, and how a card from before cards
 /// had a reason is known.
-const LEAD: &str = "Captain could not merge the finished subtasks of \"";
+const LEAD: &str = "Capi could not merge the finished subtasks of \"";
 const AGAIN: &str = " It tries again when another subtask finishes";
 
 impl Integration {
@@ -93,7 +93,7 @@ impl Integration {
             err.body.message.trim().trim_end_matches('.'),
             short_id(&task.id)
         );
-        if open.iter().any(|a| a.body == body) {
+        if open.iter().any(|a| a.text() == body) {
             return Ok(());
         }
         self.close(open, "failed again")?;
@@ -125,7 +125,7 @@ impl Integration {
     fn cards(&self, parent: &str) -> Result<Vec<Ask>, CaptainError> {
         let mut open = self.stuck_cards(Some(parent))?;
         open.retain(|a| {
-            a.is_for(AskReason::MergeFailed) || (a.reason.is_none() && a.body.starts_with(LEAD))
+            a.is_for(AskReason::MergeFailed) || (a.reason.is_none() && a.text().starts_with(LEAD))
         });
         Ok(open)
     }

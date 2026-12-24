@@ -80,7 +80,7 @@ async fn captain_plans_drafts_and_leaders_cannot_approve_their_own() {
         .unwrap();
     assert_eq!(
         t["task"]["phase"], "draft",
-        "Luke 12/16: Captain's tree is a plan"
+        "Luke 12/16: Capi's tree is a plan"
     );
     let root = t["task"]["id"].as_str().unwrap().to_owned();
     let v = t["task"]["version"].as_i64().unwrap();

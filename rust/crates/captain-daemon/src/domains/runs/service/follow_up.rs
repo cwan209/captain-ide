@@ -32,7 +32,7 @@ const fn finished(i: TaskIntent) -> bool {
 const fn author(origin: Origin) -> &'static str {
     match origin {
         Origin::User => "The person",
-        _ => "Captain",
+        _ => "Capi",
     }
 }
 
@@ -43,17 +43,17 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
     if finished(task.intent) {
         let state = task.intent.as_str();
         return format!(
-            "[captain] This task is {state}. {who} has a message about it, below. Answer it here, in the language it is written in. This session is read-only: you cannot change files (the sandbox stops scripts too), commit, push or change the task, and the task stays {state}. If the message asks for changes, do not try to make them: say briefly what you would do, and that sending it with the button \"重新打开并发送\" (Reopen and send) under this terminal lets you do it.\n\n{who} writes:\n{text}"
+            "[capi] This task is {state}. {who} has a message about it, below. Answer it here, in the language it is written in. This session is read-only: you cannot change files (the sandbox stops scripts too), commit, push or change the task, and the task stays {state}. If the message asks for changes, do not try to make them: say briefly what you would do, and that sending it with the button \"重新打开并发送\" (Reopen and send) under this terminal lets you do it.\n\n{who} writes:\n{text}"
         );
     }
     if task.phase == TaskPhase::Draft {
         return format!(
-            "[captain] You plan this task again: it is still a draft, and the person has not approved a plan. Finish the plan, then submit it with `capi plan submit {id}`; `capi plan show {id}` shows what it already holds.\n\n{who} writes:\n{text}"
+            "[capi] You plan this task again: it is still a draft, and the person has not approved a plan. Finish the plan, then submit it with `capi plan submit {id}`; `capi plan show {id}` shows what it already holds.\n\n{who} writes:\n{text}"
         );
     }
     let job = if role == RunRole::Leader {
         format!(
-            "You lead this task again. Add a subtask for each piece of work the message asks for (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new one: this task is approved already); Captain starts them and has the task verified once they are done. If the message needs no work, answer it, then hand the task over as it is: `capi task set {id} --intent verify --expect-version <n>`."
+            "You lead this task again. Add a subtask for each piece of work the message asks for (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new one: this task is approved already); Capi starts them and has the task verified once they are done. If the message needs no work, answer it, then hand the task over as it is: `capi task set {id} --intent verify --expect-version <n>`."
         )
     } else {
         format!(
@@ -61,7 +61,7 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
         )
     };
     format!(
-        "[captain] This task is open again (todo). If this session was read-only before, it no longer is. {job}\n\n{who} writes:\n{text}"
+        "[capi] This task is open again (todo). If this session was read-only before, it no longer is. {job}\n\n{who} writes:\n{text}"
     )
 }
 
@@ -69,7 +69,7 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
 fn caught_up(up: &CatchUp, role: RunRole) -> String {
     match up {
         CatchUp::Merged(base) => format!(
-            "[captain] Other work landed on {base} since this task was done: Captain merged it into this branch."
+            "[capi] Other work landed on {base} since this task was done: Capi merged it into this branch."
         ),
         CatchUp::Conflicts(base, files) => {
             let who = if role == RunRole::Leader {
@@ -83,7 +83,7 @@ fn caught_up(up: &CatchUp, role: RunRole) -> String {
                 format!(" (conflicts in {})", files.join(", "))
             };
             format!(
-                "[captain] Other work landed on {base} since this task was done, and it does not merge into this branch by itself{files}. {who} `git merge refs/heads/{base}`, keep both sides' work and commit: the branch cannot land otherwise."
+                "[capi] Other work landed on {base} since this task was done, and it does not merge into this branch by itself{files}. {who} `git merge refs/heads/{base}`, keep both sides' work and commit: the branch cannot land otherwise."
             )
         }
     }

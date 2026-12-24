@@ -71,7 +71,7 @@ pub fn check_request(url: &str, captain_ports: &[u16]) -> Result<(), Refused> {
         && captain_ports.contains(&port)
     {
         return Err(Refused(format!(
-            "{url}: Captain's own port {port} is blocked in the shared browser"
+            "{url}: Capi's own port {port} is blocked in the shared browser"
         )));
     }
     Ok(())

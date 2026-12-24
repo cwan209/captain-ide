@@ -100,10 +100,10 @@ async fn a_card_the_person_answered_leaves_time_to_act_on_it() {
     ended(&h, "Fix it").await;
     passes(&h, PASSES);
     for _ in 0..2 {
-        let answer = json!({"id": open(&h)[0].id, "text": "Captain, please finish it"});
+        let answer = json!({"id": open(&h)[0].id, "text": "Capi, please finish it"});
         h.ok("ask.answer", answer).await;
         passes(&h, PASSES - 1);
-        assert_eq!(open(&h).len(), 0, "Captain may be at it");
+        assert_eq!(open(&h).len(), 0, "Capi may be at it");
         passes(&h, 1);
         assert_eq!(open(&h).len(), 1, "nothing came of it");
     }

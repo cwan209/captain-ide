@@ -135,7 +135,7 @@ impl Runs {
             .store
             .query(|c| c.ask_open_of_run(run_id))
             .unwrap_or_default();
-        for a in open.iter().filter(|a| a.body == body) {
+        for a in open.iter().filter(|a| a.text() == body) {
             self.dismiss(&a.id, "the message no longer waits");
         }
     }

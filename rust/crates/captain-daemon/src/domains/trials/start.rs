@@ -252,18 +252,18 @@ impl Trials {
         let note = if is_yes(answer) {
             match self.launch(&p.task_id, &p.resolved, &p.actor).await {
                 Ok(t) => format!(
-                    "[captain] The person approved your trial on task {}: {} started.",
+                    "[capi] The person approved your trial on task {}: {} started.",
                     short_id(&p.task_id),
                     t.get("id").and_then(Value::as_str).unwrap_or("it")
                 ),
                 Err(e) => format!(
-                    "[captain] The person approved your trial on task {}, but it could not start: {e}",
+                    "[capi] The person approved your trial on task {}, but it could not start: {e}",
                     short_id(&p.task_id)
                 ),
             }
         } else {
             format!(
-                "[captain] The person declined your trial on task {} ({answer}).",
+                "[capi] The person declined your trial on task {} ({answer}).",
                 short_id(&p.task_id)
             )
         };

@@ -238,7 +238,7 @@ pub fn checker_brief(
     .join("\n\n");
     let parts = [
         format!("# Check the plan: {root_title}"),
-        "This task was split into subtasks, by a person or by Captain. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; the person decides what to do with your findings.".to_owned(),
+        "This task was split into subtasks, by a person or by Capi. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; the person decides what to do with your findings.".to_owned(),
         parent.map_or_else(String::new, |p| {
             format!(
                 "## Context: the task above it\n\n{} {}\n\n{}",

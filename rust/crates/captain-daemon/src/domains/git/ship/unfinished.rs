@@ -28,7 +28,7 @@ use crate::domains::git::land::{by_hand, checkout_on, git_in, has_no_origin, pub
 use crate::domains::workspace_config::PullRequestMode;
 
 /// The note on each task the card names, so that it is named once.
-const NAMED_NOTE: &str = "Not delivered when an earlier Captain stopped:";
+const NAMED_NOTE: &str = "Not delivered when an earlier Capi stopped:";
 /// What `ShipTrees::ask` writes into every card about a verified task.
 pub(super) const CARD_MARK: &str = " passed verification. ";
 
@@ -55,7 +55,7 @@ impl ShipTrees {
         self.not_sent(
             task,
             &format!(
-                "Captain could not deliver it: {why}. Nothing is lost: the work is on the branch {branch}."
+                "Capi could not deliver it: {why}. Nothing is lost: the work is on the branch {branch}."
             ),
         )
     }
@@ -245,7 +245,7 @@ impl ShipTrees {
                     OFF_NOTE,
                 ]
                 .iter()
-                .any(|end| i.text.contains(end));
+                .any(|end| captain_protocol::renamed(&i.text).contains(end));
             }
         })?;
         // Any PR: the next push to it is the person's or the agent's to see to.
@@ -275,7 +275,7 @@ impl ShipTrees {
     }
 
     fn name_left(&self, left: &[(Task, String)]) -> Result<(), CaptainError> {
-        let mut body = "An earlier Captain stopped before it delivered finished work. These tasks passed verification, but their work is only on their own branches: not on the default branch, and in no pull request. To deliver one, run its command.".to_owned();
+        let mut body = "An earlier Capi stopped before it delivered finished work. These tasks passed verification, but their work is only on their own branches: not on the default branch, and in no pull request. To deliver one, run its command.".to_owned();
         for (t, how) in left {
             let _ = write!(body, "\n\n- \"{}\": {how}", t.title);
         }

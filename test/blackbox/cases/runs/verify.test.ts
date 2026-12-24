@@ -325,7 +325,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect(heard.some((t) => t.includes('README 不用改') && t.includes('Rank results'))).toBe(true);
   });
 
-  test('it is checked again too when Captain restarts in the middle of that leader’s turn', async () => {
+  test('it is checked again too when Capi restarts in the middle of that leader’s turn', async () => {
     const w = await world({
       agents: { leader: 'slow-on-failed-check', verifier: 'verify-partial' },
       env: { CAPTAIN_AUTO_VERIFY: '1' },

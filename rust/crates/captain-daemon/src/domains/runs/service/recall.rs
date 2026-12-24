@@ -118,7 +118,7 @@ impl Runs {
         self.press_keys(run, &adapter, keys.stop_turn).await?;
         let stopped = tokio::time::timeout(STOP_WAIT, rx.recv()).await;
         if stopped != Ok(Some(true)) {
-            return Err(conflict("Captain's turn ended before it could be stopped"));
+            return Err(conflict("Capi's turn ended before it could be stopped"));
         }
         let deadline = Instant::now() + BOX_WAIT;
         while Instant::now() < deadline {
@@ -158,7 +158,7 @@ impl Runs {
         match self.sup.deliver(&run.id, &action, &at_prompt).await {
             DeliverResult::Delivered => Ok(()),
             DeliverResult::NotAtPrompt | DeliverResult::Failed => Err(conflict(
-                "Captain's terminal has a question open or text typed in it",
+                "Capi's terminal has a question open or text typed in it",
             )
             .with_hint("finish that in its terminal first")),
         }

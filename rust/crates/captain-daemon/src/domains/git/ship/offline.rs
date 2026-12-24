@@ -145,7 +145,7 @@ impl ShipTrees {
             if n == 1 {
                 self.note(
                     &task.id,
-                    format!("GitHub did not answer, or the network was away: Captain tries again by itself. {why}"),
+                    format!("GitHub did not answer, or the network was away: Capi tries again by itself. {why}"),
                 )?;
             }
             return Ok(());

@@ -174,7 +174,7 @@ impl Tasks {
             "the task in your tree"
         };
         let read = format!(
-            "[captain] The {what} of {whose} {id} changed while you were working. Read it again (`capi task brief {id}`)"
+            "[capi] The {what} of {whose} {id} changed while you were working. Read it again (`capi task brief {id}`)"
         );
         let text = if run.role == RunRole::Worker {
             format!(

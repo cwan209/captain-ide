@@ -29,7 +29,7 @@ pub(super) async fn check_open(dir: &Path) -> Result<(), CaptainError> {
 fn refuse(dir: &Path) -> CaptainError {
     CaptainError::new(
         ErrorCode::Internal,
-        format!("Captain may not read {}", dir.display()),
+        format!("Capi may not read {}", dir.display()),
     )
     .with_hint(if cfg!(target_os = "macos") {
         "allow it in System Settings > Privacy & Security > Files and Folders, then: capi daemon restart"
@@ -68,7 +68,7 @@ mod tests {
             let e = said.unwrap_err();
             assert_eq!(
                 e.body.message,
-                format!("Captain may not read {}", shut.display())
+                format!("Capi may not read {}", shut.display())
             );
         }
     }

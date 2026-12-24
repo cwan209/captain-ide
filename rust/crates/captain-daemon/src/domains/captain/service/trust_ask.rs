@@ -19,7 +19,7 @@ pub(super) const TRUST_ASK_MARK: &str = "Claude has not been trusted in the work
 
 fn body(workspace: &str) -> String {
     format!(
-        "{TRUST_ASK_MARK}{workspace}, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\"."
+        "{TRUST_ASK_MARK}{workspace}, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\"."
     )
 }
 
@@ -49,11 +49,11 @@ impl Captain {
         };
         let yes = list(AskState::Answered)
             .iter()
-            .any(|a| a.body == want && a.answer.as_deref().is_some_and(says_trust));
+            .any(|a| a.text() == want && a.answer.as_deref().is_some_and(says_trust));
         if yes {
             return self.runs.grant_person_trust(&ws).await;
         }
-        if list(AskState::Open).iter().any(|a| a.body == want) {
+        if list(AskState::Open).iter().any(|a| a.text() == want) {
             return false;
         }
         let p = CreateAskParams {
@@ -89,10 +89,10 @@ impl Captain {
                 })
             })
             .unwrap_or_default();
-        for a in open.into_iter().filter(|a| a.body == want) {
+        for a in open.into_iter().filter(|a| a.text() == want) {
             let p = DismissParams {
                 id: a.id,
-                reason: Some("Captain started".to_owned()),
+                reason: Some("Capi started".to_owned()),
             };
             if let Err(e) = self
                 .store
@@ -104,7 +104,7 @@ impl Captain {
     }
 
     pub(super) fn is_trust_card(&self, ask: &Ask) -> bool {
-        ask.body == body(&self.opts.workspace)
+        ask.text() == body(&self.opts.workspace)
     }
 
     /// The person answered an ask. On the workspace trust card with a yes, trust is written and a

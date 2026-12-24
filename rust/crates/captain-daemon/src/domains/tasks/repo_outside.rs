@@ -105,7 +105,7 @@ impl Tasks {
             )
         };
         let text = format!(
-            "[Captain] Your request to work in {} (ask {}): {outcome}",
+            "[Capi] Your request to work in {} (ask {}): {outcome}",
             r.repo,
             short_id(&ask.id)
         );

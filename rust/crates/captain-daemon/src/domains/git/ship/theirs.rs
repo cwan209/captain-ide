@@ -132,7 +132,7 @@ impl ShipTrees {
 fn rewritten(repo: &Path, remote: &str, branch: &str, now: &str) -> String {
     let git = git_in(repo);
     format!(
-        "Could not push {branch} to origin: somebody rewrote that branch there (a force push), so commits Captain had pushed are gone from it, and Captain did not overwrite it. Nothing is lost: the task's version is on {branch} here, theirs is on origin. To keep theirs, dismiss this. To combine the two, reopen the task and say what to keep. To put the task's version in place of theirs: {git} push --force-with-lease={branch}:{now} {remote} {branch}"
+        "Could not push {branch} to origin: somebody rewrote that branch there (a force push), so commits Capi had pushed are gone from it, and Capi did not overwrite it. Nothing is lost: the task's version is on {branch} here, theirs is on origin. To keep theirs, dismiss this. To combine the two, reopen the task and say what to keep. To put the task's version in place of theirs: {git} push --force-with-lease={branch}:{now} {remote} {branch}"
     )
 }
 
@@ -151,7 +151,7 @@ fn agent_note(task: &Task, role: RunRole, theirs: &str, files: &str) -> String {
         )
     };
     format!(
-        "[captain] Task {} \"{}\" was done, but somebody pushed commits to its branch on origin meanwhile, and they conflict with yours in: {files}. The task is open again; resolving this is your job. {job} Captain pushes it when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
+        "[capi] Task {} \"{}\" was done, but somebody pushed commits to its branch on origin meanwhile, and they conflict with yours in: {files}. The task is open again; resolving this is your job. {job} Capi pushes it when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
         short_id(id),
         task.title
     )

@@ -214,10 +214,10 @@ impl Runs {
                 }
                 () = &mut deadline => {
                     if lock(&self.st).asks_only_here.contains(run_id) {
-                        self.dismiss(&ask.id, "Captain stopped waiting for a decision; the agent was refused");
+                        self.dismiss(&ask.id, "Capi stopped waiting for a decision; the agent was refused");
                         break None;
                     }
-                    self.to_terminal(run_id, &ask, request_id, "Captain stopped waiting for a decision.");
+                    self.to_terminal(run_id, &ask, request_id, "Capi stopped waiting for a decision.");
                     break None;
                 }
                 Some(()) = rx.recv() => {

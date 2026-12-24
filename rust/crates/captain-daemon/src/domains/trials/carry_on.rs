@@ -342,7 +342,7 @@ pub fn did_not_carry_on(store: &Store, task_id: &str, trial_id: &str, k: i64, er
 /// Captain stopped in the middle of a pick and the next one could not finish it.
 pub fn pick_cut_off(store: &Store, task_id: &str, trial_id: &str, k: i64, err: &CaptainError) {
     let body = format!(
-        "Captain stopped while variant {k} of trial {} was being picked, and could not finish it now: {}. Nothing was deleted. Pick it again in the trial of task {}.",
+        "Capi stopped while variant {k} of trial {} was being picked, and could not finish it now: {}. Nothing was deleted. Pick it again in the trial of task {}.",
         short_id(trial_id),
         err.body.message,
         short_id(task_id)

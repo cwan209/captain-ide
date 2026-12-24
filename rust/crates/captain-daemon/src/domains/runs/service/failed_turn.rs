@@ -20,7 +20,7 @@ const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
 
 /// Such a card when the error passes; the desktop app reads it too.
-const TRIES_AGAIN: &str = "Captain has it go on by itself once Claude answers again";
+const TRIES_AGAIN: &str = "Capi has it go on by itself once Claude answers again";
 
 /// Offered on the card after the default model.
 const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
@@ -95,7 +95,7 @@ impl Runs {
         let (body, options) = match (kind, restartable) {
             (ErrorKind::Model, true) => (
                 format!(
-                    "{BAD_MODEL}{model}\" for \"{title}\": there is no such model, or your account may not use it. Answer with a model's name: Captain sets it on the task and starts it again.\nClaude says: {said}"
+                    "{BAD_MODEL}{model}\" for \"{title}\": there is no such model, or your account may not use it. Answer with a model's name: Capi sets it on the task and starts it again.\nClaude says: {said}"
                 ),
                 offers(&self.opts.default_model, model),
             ),

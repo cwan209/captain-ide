@@ -72,7 +72,8 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
             } else if let Some(pr) = text.strip_prefix(OPENED_PR).filter(|_| own) {
                 prs.extend(prs_in(pr).into_iter().map(|(_, url)| url));
             } else if let Some(n) = text.strip_prefix("note: ")
-                && (n.starts_with(TYPED_MARK) || n.starts_with(RELAY_MARK))
+                && (n.starts_with(TYPED_MARK)
+                    || captain_protocol::renamed(n).starts_with(RELAY_MARK))
             {
                 person.push(format!("- {on}{n}"));
             }

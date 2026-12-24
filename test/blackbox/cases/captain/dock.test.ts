@@ -32,7 +32,7 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 20_000)
 }
 
 describe.skipIf(!realDaemonAvailable())('captain dock', () => {
-  test('first message starts Captain; it says something through the CLI; kill -9 → resumed, history intact', async () => {
+  test('first message starts Capi; it says something through the CLI; kill -9 → resumed, history intact', async () => {
     const w = await world({ agents: { captain: 'captain', worker: 'complete-task' } });
     expect((await w.capJson<Status>`captain status`).mode).toBe('off');
 
@@ -40,9 +40,7 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     expect(sent.outcome).toBe('delivered');
     await until(
       async () =>
-        (await rows(w)).includes(
-          'user/assistant_text: Hello, I am Captain. Nothing is running yet.',
-        ),
+        (await rows(w)).includes('user/assistant_text: Hello, I am Capi. Nothing is running yet.'),
       'first answer',
     );
     const first = await rows(w);
@@ -64,8 +62,7 @@ describe.skipIf(!realDaemonAvailable())('captain dock', () => {
     await until(
       async () =>
         (await rows(w)).some(
-          (r) =>
-            r.startsWith('agent/assistant_text: Captain: [agent] Task') && r.includes('verify'),
+          (r) => r.startsWith('agent/assistant_text: Capi: [agent] Task') && r.includes('verify'),
         ),
       'agent turn answered',
     );

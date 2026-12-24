@@ -138,7 +138,7 @@ impl Captain {
                 let Some(me) = me.upgrade() else { break };
                 me.nudge_check().await;
                 if let Err(e) = me.expire_asks() {
-                    tracing::warn!(error = %e, "expiring Captain asks failed");
+                    tracing::warn!(error = %e, "expiring Capi asks failed");
                 }
             }
         });

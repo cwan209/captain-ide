@@ -23,7 +23,7 @@ const KINDS: &[(&str, &str)] = &[
     ("工具调用", "tool calls"),
     ("子 agent", "subagent runs"),
     ("空闲", "idle stretches"),
-    ("Captain 步骤", "Captain steps"),
+    ("Capi 步骤", "Capi steps"),
     ("等人", "waits on a person"),
 ];
 

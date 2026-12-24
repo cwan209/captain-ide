@@ -111,7 +111,7 @@ pub(super) fn broken_lead(name: &str) -> String {
 pub fn broken_source_ask(source: &Source, error: &str) -> String {
     let n = &source.name;
     format!(
-        "{}{error}\nCaptain retries with backoff (at most hourly). After fixing it (for github-pr usually `gh auth status`), `capi source poll {n}` checks now; `capi source set {n} --no-enabled` silences it.",
+        "{}{error}\nCapi retries with backoff (at most hourly). After fixing it (for github-pr usually `gh auth status`), `capi source poll {n}` checks now; `capi source set {n} --no-enabled` silences it.",
         broken_lead(n)
     )
 }

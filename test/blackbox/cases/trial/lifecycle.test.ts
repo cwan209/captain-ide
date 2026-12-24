@@ -178,7 +178,7 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test("Captain hears the trial's end, not each run; a known-too-small budget is refused", async () => {
+  test("Capi hears the trial's end, not each run; a known-too-small budget is refused", async () => {
     const w = await world({
       agents: { captain: 'captain', worker_haiku: 'trial-work', verifier: 'verify-pass' },
     });
@@ -475,7 +475,7 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
     expect(two?.diff).toEqual({ files: 1, insertions: 1, deletions: 0 });
     const dir = join(w.home, 'worktrees', `${task.id}-try-2`);
     expect(git(dir, 'status', '--porcelain', '--untracked-files=no')).toBe('');
-    expect(git(dir, 'log', '-1', '--format=%s')).toContain('committed by Captain');
+    expect(git(dir, 'log', '-1', '--format=%s')).toContain('committed by Capi');
     expect(git(dir, 'ls-files')).not.toContain('__pycache__');
     const pair = await w.capJson<{
       files: { path: string }[];

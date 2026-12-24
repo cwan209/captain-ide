@@ -93,7 +93,7 @@ fn refusal(msg: &Value, approved: &[String]) -> Option<String> {
         return None;
     }
     Some(format!(
-        "{method} is not allowed through Captain's connector proxy"
+        "{method} is not allowed through Capi's connector proxy"
     ))
 }
 

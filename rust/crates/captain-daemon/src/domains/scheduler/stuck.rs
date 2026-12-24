@@ -9,7 +9,7 @@ use crate::run_control::{cut_off, stopped_early};
 use crate::store::Store;
 
 /// Every ask this module raises starts so: how one from before 1.50.0 is known.
-const LEAD: &str = "Captain could not start";
+const LEAD: &str = "Capi could not start";
 
 fn start_failures(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
     Ok(c.ask_all(&AskListParams {
@@ -62,7 +62,7 @@ pub fn raise_start_failure(
     };
     let p = CreateAskParams {
         body: format!(
-            "{LEAD} {what}\"{title}\": {}.{hint} Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.",
+            "{LEAD} {what}\"{title}\": {}.{hint} Fix it and change the task (or start it by hand); Capi tries again only then, or after a daemon restart.",
             err.body.message
         ),
         task_id: Some(task_id.to_owned()),

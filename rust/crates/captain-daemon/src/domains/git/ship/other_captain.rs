@@ -35,7 +35,7 @@ async fn turn_at(path: &Path, patience: Duration) -> Option<File> {
             Ok(()) => return Some(file),
             Err(TryLockError::Error(e)) => return without(&e),
             Err(TryLockError::WouldBlock) if tokio::time::Instant::now() >= until => {
-                return without(&"another Captain has held it too long");
+                return without(&"another Capi has held it too long");
             }
             Err(TryLockError::WouldBlock) => tokio::time::sleep(LOOK_AGAIN).await,
         }

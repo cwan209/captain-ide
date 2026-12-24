@@ -66,7 +66,7 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
     expect(enPrompt).toContain("language of your task's title and brief");
   });
 
-  test('Captain’s guesses: task addDep / update run the real commands; a subtask may repeat its tree’s repo', async () => {
+  test('Capi’s guesses: task addDep / update run the real commands; a subtask may repeat its tree’s repo', async () => {
     const w = await world({});
     const { task: a } = await w.capJson<{ task: Task }>`task new ${'A'}`;
     const { task: b } = await w.capJson<{ task: Task }>`task new ${'B'}`;

@@ -110,7 +110,7 @@ pub fn load(home: &Path) -> TrialsConfig {
 pub fn load_to_spend(home: &Path) -> Result<TrialsConfig, CaptainError> {
     read(home).map_err(|e| {
         validation(format!("your settings can't be used: {e}"))
-            .with_hint("correct the file in Captain's folder, then start it again")
+            .with_hint("correct the file in Capi's folder, then start it again")
     })
 }
 

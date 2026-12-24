@@ -309,7 +309,7 @@ impl ShipTrees {
             verification,
             acceptance,
             format!(
-                "_Opened by Captain for task {} {}._",
+                "_Opened by Capi for task {} {}._",
                 short_id(&task.id),
                 if passed {
                     "after its tree passed verification"

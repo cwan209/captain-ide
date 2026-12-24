@@ -47,7 +47,7 @@ Top level: `prompt` (default `> `), `auto_hooks`, `end: idle|exit`, `on_sighup: 
 (the running cost survives `--resume`, as in Claude Code)
 (headless). A bare list is just the steps.
 
-**Headless** (`-p --input-format stream-json --output-format stream-json`, how Captain and
+**Headless** (`-p --input-format stream-json --output-format stream-json`, how Capi and
 verifiers run, spike §3): no terminal output; stdout is one JSON event per line instead.
 
 - Starts with `{"type":"system","subtype":"init",…}`; the steps answer the first stdin message.

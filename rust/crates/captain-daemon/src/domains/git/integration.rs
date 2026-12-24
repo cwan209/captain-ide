@@ -260,7 +260,7 @@ impl Integration {
         };
         let body = match onto {
             Onto::OwnPr => format!(
-                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Capi collects the whole plan's work for the last check, lacks this subtask.",
                 task.title,
                 p.branch,
                 p.into,
@@ -286,7 +286,7 @@ impl Integration {
         // After a restart the daemon meets the same conflict anew: a card more each time, seven of
         // them on a Mac (12/23). One card a subtask, and it says how things are now.
         let open = self.conflict_cards(Some(&p.task_id))?;
-        if open.iter().any(|a| a.body == body) {
+        if open.iter().any(|a| a.text() == body) {
             return Ok(());
         }
         self.close(open, "the conflict changed")?;
@@ -350,7 +350,7 @@ fn conflict_note(task: &Task, p: &MergeProblem, onto: Onto) -> String {
     };
     [
         format!(
-            "[captain] Task {} \"{}\" was done, but its branch {} no longer merges with {} {}: {}. Conflicts in: {}. The task is open again; resolving this is your job.",
+            "[capi] Task {} \"{}\" was done, but its branch {} no longer merges with {} {}: {}. Conflicts in: {}. The task is open again; resolving this is your job.",
             short_id(&task.id),
             task.title,
             p.branch,

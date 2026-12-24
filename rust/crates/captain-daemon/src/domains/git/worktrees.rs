@@ -629,7 +629,7 @@ fn clear_stale_dir(path: &Path) -> Result<(), CaptainError> {
             path.display()
         ),
     )
-    .with_hint("move it away; Captain does not delete directories it cannot account for"))
+    .with_hint("move it away; Capi does not delete directories it cannot account for"))
 }
 
 fn percent_decode(s: &str) -> String {

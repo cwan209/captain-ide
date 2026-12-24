@@ -41,11 +41,11 @@ impl Captain {
         };
         if tries > TRIES {
             self.lock().crashes = 0;
-            self.note(&run.id, "Captain kept stopping; not started again");
+            self.note(&run.id, "Capi kept stopping; not started again");
             self.ask_after_crashes(&unanswered::list(&cut));
             return true;
         }
-        self.note(&run.id, "Captain stopped unexpectedly; starting it again");
+        self.note(&run.id, "Capi stopped unexpectedly; starting it again");
         let text = unanswered::told(unanswered::CRASHED, &cut);
         let list = unanswered::list(&cut);
         let Some(me) = self.me.upgrade() else {
@@ -71,7 +71,7 @@ impl Captain {
     fn ask_after_crashes(&self, list: &str) {
         let p = CreateAskParams {
             body: format!(
-                "Captain stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n{list}"
+                "Capi stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n{list}"
             ),
             kind: Some(AskKind::Stuck),
             route_to: Some("user".into()),

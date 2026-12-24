@@ -43,7 +43,7 @@ describe.skipIf(!realDaemonAvailable())('captain checkpoint', { timeout: 90_000 
     const fresh = await until(async () => {
       const s = await w.capJson<Status>`captain status`;
       return s.run !== null && s.run.id !== first.runId && s.run.state === 'idle' ? s : false;
-    }, 'fresh Captain session');
+    }, 'fresh Capi session');
     // A new session, not a resume of the one that checkpointed.
     expect(fresh.run?.resumedFrom).toBeNull();
     expect(fresh.lastCheckpointAt).not.toBeNull();
@@ -57,7 +57,7 @@ describe.skipIf(!realDaemonAvailable())('captain checkpoint', { timeout: 90_000 
       .agentLog()
       .filter((e) => e.t === 'input')
       .map((e) => String(e['text']));
-    expect(inputs.some((t) => t.includes('continuing from Captain checkpoint'))).toBe(true);
+    expect(inputs.some((t) => t.includes('continuing from Capi checkpoint'))).toBe(true);
     await until(
       async () =>
         (await rows(w)).some((r) => r.includes('Fresh session: picked up the checkpoint.')),

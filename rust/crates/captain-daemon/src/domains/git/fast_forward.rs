@@ -277,7 +277,7 @@ async fn swap_in(
     if clean.code != 0 {
         return Ok(clean);
     }
-    let changed = "files were changed while Captain was merging";
+    let changed = "files were changed while Capi was merging";
     if !clean.stdout.is_empty() {
         return Ok(stopped(changed));
     }
@@ -314,7 +314,7 @@ async fn swap_in(
     }
     swap.save().map_err(why)?;
     if let Some(f) = swap.put_in().await.map_err(why)? {
-        let why = format!("{f} was changed while Captain was merging");
+        let why = format!("{f} was changed while Capi was merging");
         return Ok(stopped(&why));
     }
     let index = ["read-tree", "-i", "-m", &m.prev, &m.sha];
@@ -350,7 +350,7 @@ async fn settle(repo: &Path, stage: &Path, opts: &GitOptions) {
     let _ = slow.run(repo, &args).await;
 }
 
-const SWITCHED: &str = "the branch was switched while Captain was merging";
+const SWITCHED: &str = "the branch was switched while Capi was merging";
 
 /// Whether `repo`'s checkout is on the branch `full`.
 async fn is_on(repo: &Path, full: &str, opts: &GitOptions) -> bool {

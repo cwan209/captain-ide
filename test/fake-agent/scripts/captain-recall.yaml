@@ -1,4 +1,4 @@
-# Captain whose input box takes keys, for taking messages back: `ponder` is a long turn with nothing
+# Capi whose input box takes keys, for taking messages back: `ponder` is a long turn with nothing
 # put out yet, `dig` a long turn after some output, `nap` a short one, anything else is answered at once.
 raw_keys: true
 prompt: "\r\e[2K> "

@@ -97,7 +97,7 @@ fn reply(status: StatusCode, title: &str, inner: &str) -> Response {
 fn closed() -> Response {
     reply(
         StatusCode::GONE,
-        "Captain",
+        "Capi",
         "<h1>This question is closed</h1><p>It was answered or expired.</p>",
     )
 }
@@ -106,11 +106,11 @@ async fn not_found(State(st): State<PageState>, req: Request) -> Response {
     if host_allowed(req.headers(), st.port).is_none() {
         return reply(
             StatusCode::MISDIRECTED_REQUEST,
-            "Captain",
+            "Capi",
             "<h1>Wrong host</h1>",
         );
     }
-    reply(StatusCode::NOT_FOUND, "Captain", "<h1>Not found</h1>")
+    reply(StatusCode::NOT_FOUND, "Capi", "<h1>Not found</h1>")
 }
 
 fn valid_id(id: &str) -> bool {
@@ -128,12 +128,12 @@ async fn confirm_route(
     let Some(host) = host_allowed(req.headers(), st.port) else {
         return reply(
             StatusCode::MISDIRECTED_REQUEST,
-            "Captain",
+            "Capi",
             "<h1>Wrong host</h1>",
         );
     };
     if !valid_id(&id) {
-        return reply(StatusCode::NOT_FOUND, "Captain", "<h1>Not found</h1>");
+        return reply(StatusCode::NOT_FOUND, "Capi", "<h1>Not found</h1>");
     }
     if !st
         .auth
@@ -141,14 +141,14 @@ async fn confirm_route(
     {
         return reply(
             StatusCode::UNAUTHORIZED,
-            "Captain",
+            "Capi",
             "<h1>Not signed in</h1><p>Run <code>capi open</code> first.</p>",
         );
     }
     if req.method() == Method::POST {
         // A form on any other page (the app's own included) is a different origin.
         if origin(req.headers()) != Some(format!("http://{host}").as_str()) {
-            return reply(StatusCode::FORBIDDEN, "Captain", "<h1>Refused</h1>");
+            return reply(StatusCode::FORBIDDEN, "Capi", "<h1>Refused</h1>");
         }
         let form_type = req
             .headers()
@@ -165,7 +165,7 @@ async fn confirm_route(
         let yes = match get("decision") {
             Some("yes") => true,
             Some("no") => false,
-            _ => return reply(StatusCode::BAD_REQUEST, "Captain", "<h1>Bad request</h1>"),
+            _ => return reply(StatusCode::BAD_REQUEST, "Capi", "<h1>Bad request</h1>"),
         };
         if !st.confirm.decide(&id, get("token").unwrap_or(""), yes) {
             return closed();
@@ -178,7 +178,7 @@ async fn confirm_route(
         let text = if yes { "Confirmed" } else { "Cancelled" };
         return reply(
             StatusCode::OK,
-            "Captain",
+            "Capi",
             &format!("<h1>{text}</h1><p>You can close this tab.</p>"),
         );
     }
@@ -203,7 +203,7 @@ async fn confirm_route(
         StatusCode::OK,
         &format!("Confirm {}", p.ask.method),
         &format!(
-            "<h1>Captain asks you to confirm</h1>
+            "<h1>Capi asks you to confirm</h1>
 <p><code>{method}</code></p>
 <p>Exactly this call, once, within 30 seconds:</p>
 <pre>{}</pre>

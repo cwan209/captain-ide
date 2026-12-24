@@ -66,7 +66,7 @@ describe.skipIf(!realDaemonAvailable())('connectors', () => {
     expect(await w.capJson`connector list`).toEqual({ items: [] });
   });
 
-  test('add without --roles offers the connector to the Captain only (#249)', async () => {
+  test('add without --roles offers the connector to the Capi only (#249)', async () => {
     // The help's own example has no --roles; the Rust daemon refused it with "missing field roles".
     const w = await world({ env: { CAPTAIN_WEB_PORT: 'off' } });
     const { connector } = await w.capJson<{ connector: Connector }>`

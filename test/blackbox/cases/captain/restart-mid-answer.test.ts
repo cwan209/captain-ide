@@ -7,7 +7,7 @@ import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../ha
 
 afterEach(closeAllWorlds);
 
-const CUT_OFF = "Captain's daemon restarted";
+const CUT_OFF = "Capi's daemon restarted";
 
 async function until(what: string, fn: () => Promise<boolean>, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
@@ -37,11 +37,11 @@ const captain = () =>
 async function hello(w: World): Promise<void> {
   await w.capJson`captain send ${'hello'}`;
   await until('the first answer', async () => (await answers(w)).includes('Answered.'));
-  await until('an idle Captain', async () => (await run(w))?.state === 'idle');
+  await until('an idle Capi', async () => (await run(w))?.state === 'idle');
 }
 
 describe.skipIf(!realDaemonAvailable())(
-  'the daemon restarts while Captain answers',
+  'the daemon restarts while Capi answers',
   { timeout: 90_000 },
   () => {
     test.each(['stop', 'kill9'] as const)('what was unanswered is not lost (%s)', async (how) => {
@@ -55,7 +55,7 @@ describe.skipIf(!realDaemonAvailable())(
 
       await w.daemon[how]();
       await w.daemon.start();
-      await until('Captain caught up', async () => (await answers(w)).includes('Caught up.'));
+      await until('Capi caught up', async () => (await answers(w)).includes('Caught up.'));
       expect(notes(w)).toHaveLength(1);
       const [note = ''] = notes(w);
       const at = ['write a long story', 'is CI green?', 'and rename the task'].map((t) =>
@@ -66,12 +66,12 @@ describe.skipIf(!realDaemonAvailable())(
       expect(note).not.toContain('hello');
 
       // Answered now: the next restart costs nothing, and Captain still hears the person.
-      await until('an idle Captain', async () => (await run(w))?.state === 'idle');
+      await until('an idle Capi', async () => (await run(w))?.state === 'idle');
       const before = await run(w);
       await w.daemon[how]();
       await w.daemon.start();
-      await until('Captain back', async () => (await run(w))?.resumedFrom === before?.id);
-      await until('an idle Captain', async () => (await run(w))?.state === 'idle');
+      await until('Capi back', async () => (await run(w))?.resumedFrom === before?.id);
+      await until('an idle Capi', async () => (await run(w))?.state === 'idle');
       expect(notes(w)).toHaveLength(1);
       await w.capJson`captain send ${'thanks'}`;
       await until('an answer', async () => {
@@ -92,7 +92,7 @@ describe.skipIf(!realDaemonAvailable())(
 
       await w.daemon.kill9();
       await w.daemon.start();
-      await until('Captain caught up', async () => (await answers(w)).includes('Caught up.'));
+      await until('Capi caught up', async () => (await answers(w)).includes('Caught up.'));
       const [note = ''] = notes(w);
       expect(note).toContain('The person: write a long story');
       expect(note).not.toContain('take a note');
@@ -116,21 +116,21 @@ describe.skipIf(!realDaemonAvailable())(
 
       await w.daemon[how]();
       await w.daemon.start();
-      await until('Captain caught up', async () => (await answers(w)).includes('Caught up.'));
+      await until('Capi caught up', async () => (await answers(w)).includes('Caught up.'));
       const [note = ''] = notes(w);
       expect(note).toContain('The person: write a long story');
       expect(note).toContain('The person: is CI green?');
       expect(note).not.toContain('take a note');
     });
 
-    test('an idle Captain is told nothing', async () => {
+    test('an idle Capi is told nothing', async () => {
       const w = await captain();
       await hello(w);
       const before = await run(w);
       await w.daemon.kill9();
       await w.daemon.start();
-      await until('Captain back', async () => (await run(w))?.resumedFrom === before?.id);
-      await until('an idle Captain', async () => (await run(w))?.state === 'idle');
+      await until('Capi back', async () => (await run(w))?.resumedFrom === before?.id);
+      await until('an idle Capi', async () => (await run(w))?.state === 'idle');
       await new Promise((r) => setTimeout(r, 1000));
       expect(notes(w)).toEqual([]);
     });

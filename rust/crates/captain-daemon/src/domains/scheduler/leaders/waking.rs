@@ -33,7 +33,7 @@ impl Leaders {
             }
         };
         let text = format!(
-            "[captain] News in your tree \"{}\":\n{}\n\n{snapshot}",
+            "[capi] News in your tree \"{}\":\n{}\n\n{snapshot}",
             root.task.title,
             lines
                 .iter()

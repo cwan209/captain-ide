@@ -32,10 +32,10 @@ const IDEMPOTENCY_KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
 /// How often it looks whether the database file is still there.
 const LOOK_EVERY: Duration = Duration::from_secs(60);
 /// How the card about a lost file starts; the desktop app reads it.
-const FILE_GONE: &str = "Captain's database file was moved or deleted while Captain runs: ";
+const FILE_GONE: &str = "Capi's database file was moved or deleted while Capi runs: ";
 
 /// How the card starts; the desktop app reads it.
-const NO_BACKUP: &str = "Captain can no longer back up its database: ";
+const NO_BACKUP: &str = "Capi can no longer back up its database: ";
 /// In the error of a copy that `SQLite` finds faults in.
 const FAILED_CHECK: &str = "integrity_check";
 
@@ -329,7 +329,7 @@ impl Backups {
         };
         let p = CreateAskParams {
             body: format!(
-                "{FILE_GONE}{saved}, and Captain saves once more when it stops. Stop it and start it again soon: if \"{db}\" is still missing then, it says how to put the newest copy back. A crash before that loses what came after this copy."
+                "{FILE_GONE}{saved}, and Capi saves once more when it stops. Stop it and start it again soon: if \"{db}\" is still missing then, it says how to put the newest copy back. A crash before that loses what came after this copy."
             ),
             kind: Some(AskKind::Stuck),
             route_to: Some("user".into()),

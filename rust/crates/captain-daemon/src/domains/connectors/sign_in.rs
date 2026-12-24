@@ -181,7 +181,7 @@ impl Connectors {
         let state = params.get("state").map_or("", String::as_str);
         let Some(p) = lock(&self.logins).pending.remove(state) else {
             tracing::warn!("connector sign-in returned with an unknown state");
-            return page(400, "This sign-in link is unknown. Start again in Captain.");
+            return page(400, "This sign-in link is unknown. Start again in Capi.");
         };
         if p.expires_at_ms < self.clock.now_ms() {
             tracing::warn!(
@@ -195,7 +195,7 @@ impl Connectors {
             return page(
                 400,
                 format!(
-                    "This sign-in link for {} expired. Start again in Captain.",
+                    "This sign-in link for {} expired. Start again in Capi.",
                     p.name
                 ),
             );
