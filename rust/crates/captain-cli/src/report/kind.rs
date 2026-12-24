@@ -20,7 +20,7 @@ pub(super) fn name(k: Kind, lang: Lang) -> &'static str {
         Kind::Tool => lang.t("脚本·工具", "scripts and tools"),
         Kind::Subagent => lang.t("子 agent", "subagents"),
         Kind::WaitPerson => lang.t("等人", "waiting for you"),
-        Kind::Captain => "Capi",
+        Kind::Captain => "Quoll",
         Kind::Idle => lang.t("空闲", "idle"),
     }
 }

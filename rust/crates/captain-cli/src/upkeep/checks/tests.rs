@@ -140,7 +140,7 @@ fn a_workspace_the_daemon_may_not_read_fails() {
     let e = |said: &str| {
         CaptainError::new(captain_protocol::ErrorCode::Internal, said).with_hint("allow it")
     };
-    let c = closed_check(&e("Capi may not read /u/Documents/code")).unwrap();
+    let c = closed_check(&e("Quoll may not read /u/Documents/code")).unwrap();
     assert_eq!(c.status, CheckStatus::Fail);
     assert_eq!(c.fix.as_deref(), Some("allow it"));
     assert!(closed_check(&e("the daemon is not running")).is_none());

@@ -95,7 +95,7 @@ pub fn help_text(table: &CommandTable, local: &[LocalCommandInfo], words: &[Stri
     let cmds = table.under(words);
     let mut lines = vec![
         if words.is_empty() {
-            "capi: drive Capi from the command line. Every UI action is a command here.".into()
+            "capi: drive Quoll from the command line. Every UI action is a command here.".into()
         } else {
             format!("capi {}:", words.join(" "))
         },

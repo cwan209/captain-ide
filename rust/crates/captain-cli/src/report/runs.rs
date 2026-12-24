@@ -53,7 +53,7 @@ fn run(out: &mut Vec<RLine>, x: &Run, lang: Lang, cols: usize) {
     }
     facts.push(money(t.cost_usd, t.cost_is_estimate));
     if x.source == "events" {
-        facts.push(lang.t("只有 Capi 的记录", "only Capi's records").into());
+        facts.push(lang.t("只有 Quoll 的记录", "only Quoll's records").into());
     }
     let id = short(&x.run_id);
     let room = cols.saturating_sub(2 + id.width());

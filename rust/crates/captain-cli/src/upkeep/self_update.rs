@@ -251,7 +251,7 @@ pub fn run(opts: &Opts, d: &mut Deps<'_>) -> Result<Outcome, CaptainError> {
         return Err(CaptainError::new(
             ErrorCode::Usage,
             format!(
-                "no installed Capi under {} (this {CLI_NAME} runs from a checkout)",
+                "no installed Quoll under {} (this {CLI_NAME} runs from a checkout)",
                 layout.home.display()
             ),
         )

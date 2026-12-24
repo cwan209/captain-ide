@@ -14,11 +14,11 @@
 // the unsigned release list: it refuses a build older than the installed one, or for another
 // platform.
 //
-// macOS tarballs also carry Capi.app (the GPUI desktop client, rust/crates/captain-desktop/bundle),
+// macOS tarballs also carry Quoll.app (the GPUI desktop client, rust/crates/captain-desktop/bundle),
 // which install.sh puts in ~/Applications. --no-desktop leaves it out (tests that only install the CLI).
 //
-// --test-app: Capi.app gets its own bundle identifier (package.sh). Use it for every build that is
-// started on a Mac where someone uses Capi; it is no release build, so it goes with no --version.
+// --test-app: Quoll.app gets its own bundle identifier (package.sh). Use it for every build that is
+// started on a Mac where someone uses Quoll; it is no release build, so it goes with no --version.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

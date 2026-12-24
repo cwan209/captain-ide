@@ -1,12 +1,12 @@
 # Real-machine smoke test
 
 The black-box suite (`test/blackbox`) runs against the fake agent. This one does the opposite: it
-installs Capi from scratch on a real Mac with real Claude Code and walks the critical user
+installs Quoll from scratch on a real Mac with real Claude Code and walks the critical user
 journeys the way a person would. TECH_DESIGN §17.9.
 
 Two sets of journeys, all-haiku by default, alone or one after the other on the same install:
 
-- **Desktop app (`--desktop`, the default, macOS)**: the tarball with Capi.app, installed by
+- **Desktop app (`--desktop`, the default, macOS)**: the tarball with Quoll.app, installed by
   install.sh into the run's HOME; checks the app's signature and build hash, then opens a driver
   build of the app (`--features driver`, debug: gpui-kit's driver refuses release builds) and drives
   its real window over the driver socket, a screenshot of the window after every step.
@@ -29,16 +29,16 @@ to the `smoke-test` GitHub issue).
 
 ## What it covers
 
-| Journey                               | Through | Steps                                                                                                                                    |
-| ------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Install from scratch                  | both    | build + sign tarball, `install.sh` into an empty HOME, the daemon starts, `capi status`, `capi doctor`                                   |
-| Desktop app                           | app     | Capi.app is there, signed, same build; the window opens and connects; it reconnects after a daemon restart; it starts a stopped daemon   |
-| New task                              | app     | ⌘N, describe it, no plan → Capi makes the task; its page shows the worker's terminal with real Claude Code                               |
-| Needs you, mark done                  | app     | a question's card is answered on Home; a task is marked done from the sidebar's right-click menu                                         |
-| Capi plans the task into a tree       | capi    | `capi captain send` → Capi runs `capi task new --parent …` three times and replies; `capi task tree` shows the three; one is marked done |
-| Run a task node and talk to its agent | capi    | `capi run start` → real Claude Code answers; `capi run send` → it answers again; `capi run stop`                                         |
-| Capi reports PR state                 | capi    | ask Capi about a merged PR nobody follows → `capi source pr`, no data; add a github-pr source, poll → it says merged                     |
-| Uninstall                             | both    | `capi uninstall --purge --yes`, launchd agent gone, Claude trust entries for the smoke worktrees removed                                 |
+| Journey                               | Through | Steps                                                                                                                                     |
+| ------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Install from scratch                  | both    | build + sign tarball, `install.sh` into an empty HOME, the daemon starts, `capi status`, `capi doctor`                                    |
+| Desktop app                           | app     | Quoll.app is there, signed, same build; the window opens and connects; it reconnects after a daemon restart; it starts a stopped daemon   |
+| New task                              | app     | ⌘N, describe it, no plan → Quoll makes the task; its page shows the worker's terminal with real Claude Code                               |
+| Needs you, mark done                  | app     | a question's card is answered on Home; a task is marked done from the sidebar's right-click menu                                          |
+| Quoll plans the task into a tree      | capi    | `capi captain send` → Quoll runs `capi task new --parent …` three times and replies; `capi task tree` shows the three; one is marked done |
+| Run a task node and talk to its agent | capi    | `capi run start` → real Claude Code answers; `capi run send` → it answers again; `capi run stop`                                          |
+| Quoll reports PR state                | capi    | ask Quoll about a merged PR nobody follows → `capi source pr`, no data; add a github-pr source, poll → it says merged                     |
+| Uninstall                             | both    | `capi uninstall --purge --yes`, launchd agent gone, Claude trust entries for the smoke worktrees removed                                  |
 
 After every step it takes a screenshot. When the script is done, a separate `claude -p` (Read tool
 only, no user settings, hooks or MCP servers) gets each step's action, expected outcome, screenshot
@@ -47,7 +47,7 @@ if every step passed **and** the verifier agrees on every one. `report.md` shows
 
 ## Not covered yet (gaps, not hidden)
 
-- **Plan review and Approve**: "Plan" here means Capi creating subtasks with the CLI.
+- **Plan review and Approve**: "Plan" here means Quoll creating subtasks with the CLI.
 - **Leaders and the scheduler running a tree**: runs are started by hand, one node.
 - **The browser version**: not maintained (Luke 12/20), so not checked.
 - **Connectors (Jira)**: OAuth needs a person in the loop for a fresh home; not automated.
@@ -61,7 +61,7 @@ Each run takes one of six slots (docs/proposals/V2-RUST.md §13, `test/runs/`): 
 runs (smoke or any other acceptance script using `test/runs/cli.ts`) already hold one. Its id names
 everything it touches: `CAPTAIN_HOME=~/.captain-runs/<id>`, its own HOME, workspace and build in
 `~/.captain-runs/<id>.x/`, a web port from 4900 up (two per run: shell and confirm page), worktrees
-and run sockets inside its Capi home, reports in `~/.captain-runs/reports/<id>/` (kept, with the
+and run sockets inside its Quoll home, reports in `~/.captain-runs/reports/<id>/` (kept, with the
 daemon's log). `install.sh` runs with the run's HOME, so the real `~/.local/bin/capi` and
 `~/Library/LaunchAgents` are untouched.
 

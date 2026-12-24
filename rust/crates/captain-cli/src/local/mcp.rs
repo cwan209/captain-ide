@@ -137,12 +137,12 @@ pub fn forward(post: &dyn Post, token: &str, line: &str) -> Option<String> {
         }
         Answer::Status(status, body) => {
             let text = String::from_utf8_lossy(&body);
-            Some(rpc_error(&id, &format!("Capi answered {status}: {}", text.trim())).to_string())
+            Some(rpc_error(&id, &format!("Quoll answered {status}: {}", text.trim())).to_string())
         }
         Answer::Unreachable(why) => Some(
             rpc_error(
                 &id,
-                &format!("Capi's daemon is not reachable ({why}); is it running? `capi doctor`"),
+                &format!("Quoll's daemon is not reachable ({why}); is it running? `capi doctor`"),
             )
             .to_string(),
         ),
@@ -305,7 +305,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         )
         .unwrap();
-        assert!(r.contains("Capi answered 401: needs Authorization"), "{r}");
+        assert!(r.contains("Quoll answered 401: needs Authorization"), "{r}");
 
         let garbage = forward(&denied, "t", "{nope").unwrap();
         assert!(garbage.contains("-32700"));

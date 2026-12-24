@@ -326,7 +326,7 @@ export const browserMethods = defineMethods('browser', {
 
   allow: method({
     summary:
-      "Let agents of the tree act on another host (or stop letting them). Capi's own ports stay blocked.",
+      "Let agents of the tree act on another host (or stop letting them). Quoll's own ports stay blocked.",
     params: z.object({
       taskId: IdRefSchema,
       host: z

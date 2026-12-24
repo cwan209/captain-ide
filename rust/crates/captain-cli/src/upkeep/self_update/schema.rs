@@ -87,7 +87,7 @@ pub fn check(home: &Path, build: Option<i64>) -> Result<(), CaptainError> {
     )
     .with_hint(format!(
         "to go back, an older database has to go in first, and everything done since is lost: \
-         1. quit the Capi app, then {CLI_NAME} daemon stop; \
+         1. quit the Quoll app, then {CLI_NAME} daemon stop; \
          2. move \"{db}\", \"{db}-wal\" and \"{db}-shm\" (those that exist) together into a new folder; \
          3. {copy}; \
          4. run this command again"

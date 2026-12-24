@@ -37,7 +37,7 @@ pub fn refuse(label: &str, other: &Path) -> CaptainError {
     CaptainError::new(
         ErrorCode::Conflict,
         format!(
-            "{NO_SERVICE} of this Capi home: {label} is the one of {}; nothing was changed",
+            "{NO_SERVICE} of this Quoll home: {label} is the one of {}; nothing was changed",
             other.display()
         ),
     )

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Capi.app from this checkout (macOS): builds capi and the desktop app, wraps the app in a bundle
+# Quoll.app from this checkout (macOS): builds capi and the desktop app, wraps the app in a bundle
 # and puts it in ~/Applications. Run it again after every `git pull`.
 #
 #   sh scripts/app.sh [--test-app]
@@ -9,7 +9,7 @@
 # generic icon, and its notifications are shown as Script Editor's.
 #
 # It leaves the daemon alone: restart that the way you started it, when no agent is working.
-# --test-app: another bundle identifier (package.sh), for a Mac where someone uses Capi. Set
+# --test-app: another bundle identifier (package.sh), for a Mac where someone uses Quoll. Set
 # CAPTAIN_APPS_DIR with it.
 
 set -eu
@@ -27,13 +27,13 @@ for arg in "$@"; do
     *) echo "usage: sh scripts/app.sh [--test-app]" >&2; exit 2 ;;
   esac
 done
-[ "$(uname -s)" = Darwin ] || die "Capi.app is for macOS"
+[ "$(uname -s)" = Darwin ] || die "Quoll.app is for macOS"
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
-app="$apps/Capi.app"
+app="$apps/Quoll.app"
 
-# Asked before the build, which takes minutes. Someone else's Capi.app stays, as in install.sh.
+# Asked before the build, which takes minutes. Someone else's Quoll.app stays, as in install.sh.
 if [ -e "$app" ]; then
   has=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null || true)
   [ "$has" = "$bundle_id" ] || die "$app is another app (${has:-no identifier}); move it away, or set CAPTAIN_APPS_DIR"
@@ -48,7 +48,7 @@ hash=$(git rev-parse --short=12 HEAD)
 [ -z "$(git status --porcelain --untracked-files=no)" ] || hash="$hash-dirty"
 
 mkdir -p "$apps"
-new="$apps/.Capi.app.build"
+new="$apps/.Quoll.app.build"
 trap 'rm -rf "$new"' EXIT
 rm -rf "$new"
 mkdir "$new"
@@ -63,18 +63,18 @@ if [ -d "$old" ] && [ ! -L "$old" ]; then
   has=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$old/Contents/Info.plist" 2>/dev/null || true)
   if [ "$has" = "$bundle_id" ]; then
     if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; fi
-    ln -s Capi.app "$old"
+    ln -s Quoll.app "$old"
     chflags -h hidden "$old" 2>/dev/null || true
-    echo "Captain is called Capi now: $old became $app"
+    echo "Captain is called Quoll now: $old became $app"
   fi
 fi
 
 # Two renames, never a half-written app. One that is running keeps its old files until it quits.
 if [ -e "$app" ]; then mv "$app" "$new/old.app"; fi
-mv "$new/Capi.app" "$app"
+mv "$new/Quoll.app" "$app"
 # So Spotlight, the Dock and `open` know it before Finder has looked at the folder.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
   -f "$app" >/dev/null 2>&1 || true
 
 echo "installed $app (build $hash)"
-echo "Quit Capi if it is open, then: open '$app'"
+echo "Quit Quoll if it is open, then: open '$app'"

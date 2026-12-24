@@ -158,9 +158,9 @@ fn global_hooks_and_a_broken_claude_json_warn() {
     let hooks = checks.iter().find(|c| c.id == "claude-hooks").unwrap();
     assert_eq!(hooks.status, CheckStatus::Warn);
     assert!(
-        hooks
-            .summary
-            .starts_with("2 global hook(s) also run in every Capi agent (Stop, PermissionRequest)")
+        hooks.summary.starts_with(
+            "2 global hook(s) also run in every Quoll agent (Stop, PermissionRequest)"
+        )
     );
     let trust = checks.iter().find(|c| c.id == "claude-trust").unwrap();
     assert_eq!(trust.status, CheckStatus::Warn);

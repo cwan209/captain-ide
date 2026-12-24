@@ -41,10 +41,10 @@ fn the_app_goes_in_home_applications_unless_overridden() {
     let e = Env::from_pairs([("HOME", "/Users/x")]);
     assert_eq!(
         app_path(&e),
-        PathBuf::from("/Users/x/Applications/Capi.app")
+        PathBuf::from("/Users/x/Applications/Quoll.app")
     );
     let e = Env::from_pairs([("HOME", "/Users/x"), ("CAPTAIN_APPS_DIR", "/tmp/apps")]);
-    assert_eq!(app_path(&e), PathBuf::from("/tmp/apps/Capi.app"));
+    assert_eq!(app_path(&e), PathBuf::from("/tmp/apps/Quoll.app"));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn ours_needs_the_bundle_id_and_one_of_this_homes_builds() {
     write_app(&app, &plist(TEST_BUNDLE_ID, "abc123"));
     assert!(is_our_app(&app, &l), "a test build is removed too");
     write_app(&app, &plist(BUNDLE_ID, "other9"));
-    assert!(!is_our_app(&app, &l), "another Capi home's build");
+    assert!(!is_our_app(&app, &l), "another Quoll home's build");
     write_app(&app, &plist("com.example.captain", "abc123"));
     assert!(!is_our_app(&app, &l), "someone else's app");
     write_app(&app, &plist(BUNDLE_ID, "../abc123"));
@@ -69,7 +69,7 @@ fn ours_needs_the_bundle_id_and_one_of_this_homes_builds() {
 #[test]
 fn doctor_row_matches_the_daemon_build() {
     let d = tempfile::tempdir().unwrap();
-    let app = d.path().join("Capi.app");
+    let app = d.path().join("Quoll.app");
     assert_eq!(
         app_check(&app, None),
         None,
@@ -104,7 +104,7 @@ fn the_place_of_the_app_before_its_new_name_is_seen_to() {
     let app = app_path(&e);
     let old = old_app_path(&app);
     write_app(&app, &plist(BUNDLE_ID, "abc123"));
-    std::os::unix::fs::symlink("Capi.app", &old).unwrap();
+    std::os::unix::fs::symlink("Quoll.app", &old).unwrap();
     let status = || app_check(&app, Some("abc123")).unwrap().status;
     assert_eq!(status(), CheckStatus::Ok, "a link is no second app");
     let plan = plan_uninstall(&e, false, true);

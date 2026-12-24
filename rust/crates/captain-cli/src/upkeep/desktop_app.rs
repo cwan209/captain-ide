@@ -27,11 +27,11 @@ pub fn app_path(env: &Env) -> PathBuf {
             },
             PathBuf::from,
         );
-    dir.join("Capi.app")
+    dir.join("Quoll.app")
 }
 
 /// Where the app was until 12/24. install.sh leaves a hidden link to the new one there; a real app
-/// is a second Capi (an older version was installed over a newer one).
+/// is a second Quoll (an older version was installed over a newer one).
 #[must_use]
 pub fn old_app_path(app: &Path) -> PathBuf {
     app.with_file_name("Captain.app")
@@ -95,14 +95,14 @@ pub fn is_our_app(app: &Path, l: &InstallLayout) -> bool {
 #[must_use]
 pub fn app_check(app: &Path, installed_hash: Option<&str>) -> Option<Check> {
     let hash = installed_hash?;
-    let fix = "reinstall: sh install.sh (it puts Capi.app in ~/Applications)";
+    let fix = "reinstall: sh install.sh (it puts Quoll.app in ~/Applications)";
     let shown = app.display();
     let Some(info) = read_app(app) else {
         let msg = format!("{shown} is not installed (the desktop app; capi works without it)");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg).fix(fix));
     };
     if !info.is_captain() {
-        let msg = format!("{shown} is not Capi's desktop app");
+        let msg = format!("{shown} is not Quoll's desktop app");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg));
     }
     let old = old_app_path(app);

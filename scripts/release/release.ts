@@ -231,7 +231,7 @@ function publish(files: string[]): void {
       '--target',
       head,
       '--title',
-      `Capi ${tag}`,
+      `Quoll ${tag}`,
       '--notes',
       'Install: see README (sh install.sh).',
       // v0.1.0-pre.2 and the like; install.sh and self-update still find them (newest stable first).

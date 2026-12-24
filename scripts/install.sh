@@ -1,5 +1,5 @@
 #!/bin/sh
-# Capi installer, v2 (docs/proposals/V2-RUST.md; TECH_DESIGN §7.8). One Rust binary, everything
+# Quoll installer, v2 (docs/proposals/V2-RUST.md; TECH_DESIGN §7.8). One Rust binary, everything
 # under your home directory: no sudo, no Node. Safe to run again: that upgrades or repairs.
 #
 #   curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
@@ -12,15 +12,15 @@
 # Options:
 #   --from <tarball>     install this file; <tarball>.sshsig (or .sig, see below) must sit next to it
 #   --version <tag>      a release tag instead of the newest (stable if any, else prerelease)
-#   --workspace <dir>    the repository Capi works in (passed to the daemon)
+#   --workspace <dir>    the repository Quoll works in (passed to the daemon)
 #   --no-launchd         install files only; do not register or start the daemon
-#   --no-desktop         macOS: leave Capi.app out of ~/Applications
+#   --no-desktop         macOS: leave Quoll.app out of ~/Applications
 #
 # What it does: get the tarball and its signature → check the Ed25519 signature with
 # `ssh-keygen -Y verify` (OpenSSH 8.1+, on every current Mac and Linux) → unpack to
 # ~/.captain/daemon/<hash>/ → point ~/.captain/daemon/current at it → ~/.local/bin/capi →
 # `capi daemon install` (a LaunchAgent running `capi daemon run`) → `capi status`. On macOS the
-# tarball also carries Capi.app (the desktop client), which goes to ~/Applications/Capi.app.
+# tarball also carries Quoll.app (the desktop client), which goes to ~/Applications/Quoll.app.
 #
 # The signature: <tarball>.sshsig is the release key's signature in OpenSSH's envelope. Only when
 # that file is missing (an update started by an older capi that fetched only the raw .sig) does it
@@ -79,11 +79,11 @@ captain_install() {
     workspace=$(cd "$workspace" && pwd)
   fi
 
-  # A command of the same name that Capi did not write is the person's own (this is the test
+  # A command of the same name that Quoll did not write is the person's own (this is the test
   # `capi doctor` and `capi uninstall` use for our shim).
   shim="$HOME/.local/bin/capi"
   if [ -e "$shim" ] && ! head -c 4096 "$shim" | grep -aq 'CAPTAIN_HOME=.*/daemon/current/bin/cap'; then
-    die "$shim is there already and is not Capi's: rename or remove it, then run this again (nothing was changed)"
+    die "$shim is there already and is not Quoll's: rename or remove it, then run this again (nothing was changed)"
   fi
 
   home="${CAPTAIN_HOME:-$HOME/.captain}"
@@ -127,7 +127,7 @@ captain_install() {
   fi
 
   no_ssh_keygen="ssh-keygen not found; it checks the signature (OpenSSH 8.1+; Debian and Ubuntu: apt install openssh-client)"
-  # The Capi tarball and its signature(s).
+  # The Quoll tarball and its signature(s).
   if [ -n "$from" ]; then
     [ -f "$from" ] || die "$from not found"
     [ -f "$from.sshsig" ] || [ -f "$from.sig" ] \
@@ -181,41 +181,41 @@ captain_install() {
     mv "$work/$asset.sshsig" "$work/captain.tar.gz.sshsig"
   fi
 
-  # Capi.app → ~/Applications. Moved, not copied: the bundle is large and the build directory
+  # Quoll.app → ~/Applications. Moved, not copied: the bundle is large and the build directory
   # does not need it. curl and gh set no quarantine flag, so Gatekeeper does not ask; the ad-hoc
   # signature from the build is checked and kept.
   install_app() {
     apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
-    app="$apps/Capi.app"
+    app="$apps/Quoll.app"
     mkdir -p "$apps"
-    # Replace only our own app (same bundle id): a Capi.app from somewhere else stays, and so does
+    # Replace only our own app (same bundle id): a Quoll.app from somewhere else stays, and so does
     # the real one when this is a test build (build-rust.ts --test-app).
     bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true; }
     if [ -e "$app" ] && [ "$(bundle_id "$app")" != "$(bundle_id "$1")" ]; then
-      say "warning: $app is not Capi's desktop app; leaving it, not installing the app"
+      say "warning: $app is not Quoll's desktop app; leaving it, not installing the app"
       rm -rf "$1"
       return 0
     fi
-    codesign --verify --strict "$1" 2>/dev/null || die "the signature of Capi.app does not check out"
+    codesign --verify --strict "$1" 2>/dev/null || die "the signature of Quoll.app does not check out"
     # Until 12/24 the app was Captain.app. Its place becomes a link to the new one, so no second app is
     # left, and a Dock icon, an alias and the old app's own "click to reopen" still find one. Hidden:
     # in Finder it would look like another app.
     old="$apps/Captain.app"
     if [ -d "$old" ] && [ ! -L "$old" ] && [ "$(bundle_id "$old")" = "$(bundle_id "$1")" ]; then
       if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; fi
-      ln -s Capi.app "$old"
+      ln -s Quoll.app "$old"
       chflags -h hidden "$old" 2>/dev/null || true
-      say "Captain is called Capi now: $old became $app"
+      say "Captain is called Quoll now: $old became $app"
     fi
-    rm -rf "$apps/.Capi.app.new" "$apps/.Capi.app.old"
-    mv "$1" "$apps/.Capi.app.new"
-    xattr -dr com.apple.quarantine "$apps/.Capi.app.new" 2>/dev/null || true
+    rm -rf "$apps/.Quoll.app.new" "$apps/.Quoll.app.old"
+    mv "$1" "$apps/.Quoll.app.new"
+    xattr -dr com.apple.quarantine "$apps/.Quoll.app.new" 2>/dev/null || true
     # Two renames: the app is missing only between them, never half-written. A running app keeps
     # its old files until it quits.
-    if [ -e "$app" ]; then mv "$app" "$apps/.Capi.app.old"; fi
-    mv "$apps/.Capi.app.new" "$app"
-    rm -rf "$apps/.Capi.app.old"
-    # So Spotlight and `open -a Capi` find it before Finder has looked at the folder.
+    if [ -e "$app" ]; then mv "$app" "$apps/.Quoll.app.old"; fi
+    mv "$apps/.Quoll.app.new" "$app"
+    rm -rf "$apps/.Quoll.app.old"
+    # So Spotlight and `open -a Quoll` find it before Finder has looked at the folder.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
       -f "$app" >/dev/null 2>&1 || true
     say "installed $app (quit and reopen it if it was running)"
@@ -278,7 +278,7 @@ captain_install() {
       || die "this build is older than your data in $home (schema v$has, it knows up to v$knows): it could not start. Install a newer one (nothing was changed)"
   fi
 
-  # Asked now: refused at the end, the install would already have switched capi and Capi.app over.
+  # Asked now: refused at the end, the install would already have switched capi and Quoll.app over.
   # A build from before this question (--from) does not know it.
   check=check
   [ "$launchd" = 1 ] || check=check-home
@@ -323,7 +323,7 @@ captain_install() {
   bindir="$HOME/.local/bin"
   mkdir -p "$bindir"
   if [ -f "$shim" ] && ! grep -qF "CAPTAIN_HOME=\"$home\" exec" "$shim"; then
-    say "note: $shim was for another Capi home; it is now for $home"
+    say "note: $shim was for another Quoll home; it is now for $home"
   fi
   cat >"$bindir/capi.new" <<EOF
 #!/bin/sh
@@ -332,7 +332,7 @@ EOF
   chmod 755 "$bindir/capi.new"
   mv -f "$bindir/capi.new" "$bindir/capi"
   # The CLI was called `cap` until 12/15. Remove our old shim, and only ours: the one that execs
-  # into this Capi home.
+  # into this Quoll home.
   if [ -f "$bindir/cap" ] && grep -q "CAPTAIN_HOME=\"$home\" exec" "$bindir/cap" 2>/dev/null; then
     rm -f "$bindir/cap"
     say "removed the old $bindir/cap shim; the command is now capi"
@@ -340,8 +340,8 @@ EOF
   say "installed build $hash in $dest"
   stopped_at="build $hash is installed"
 
-  if [ "$os" = darwin ] && [ "$desktop" = 1 ] && [ -d "$dest/Capi.app" ]; then
-    install_app "$dest/Capi.app"
+  if [ "$os" = darwin ] && [ "$desktop" = 1 ] && [ -d "$dest/Quoll.app" ]; then
+    install_app "$dest/Quoll.app"
   fi
 
   if [ "$launchd" = 1 ]; then

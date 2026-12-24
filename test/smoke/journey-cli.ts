@@ -14,7 +14,7 @@ import {
 } from './scenario.ts';
 import type { Recorder, StepContext } from './steps.ts';
 
-/** What the CLI journey needs from the installed Capi; run.ts provides it. */
+/** What the CLI journey needs from the installed Quoll; run.ts provides it. */
 export interface InstalledCli {
   capi: (args: readonly string[]) => Promise<string>;
   workerModel: string;
@@ -57,8 +57,8 @@ async function until<T>(
 }
 
 /**
- * Send Capi one message and wait for its reply containing `marker`, then for it to be idle.
- * Returns the rows of that turn: what Capi ran (tool_call) and said (assistant_text).
+ * Send Quoll one message and wait for its reply containing `marker`, then for it to be idle.
+ * Returns the rows of that turn: what Quoll ran (tool_call) and said (assistant_text).
  */
 async function askCaptain(
   app: InstalledCli,
@@ -71,7 +71,7 @@ async function askCaptain(
   ctx.note(`$ capi captain send ${JSON.stringify(text)}`);
   let turn: { kind: string; body: string }[] = [];
   try {
-    await until(`a Capi reply with ${marker}`, timeoutMs, async () => {
+    await until(`a Quoll reply with ${marker}`, timeoutMs, async () => {
       const history = await app.capi(['captain', 'history', '--limit', '50', '--json']);
       const items = HistorySchema.parse(JSON.parse(history)).data.items;
       const start = items.findLastIndex((i) => i.kind === 'user_text' && i.body.includes(marker));
@@ -79,7 +79,7 @@ async function askCaptain(
       const replied = turn.some((i) => i.kind === 'assistant_text' && i.body.includes(marker));
       return replied ? { done: true } : { seen: history.slice(-1500) };
     });
-    await until('Capi idle with no pending turns', 60_000, async () => {
+    await until('Quoll idle with no pending turns', 60_000, async () => {
       const st = CaptainStatusSchema.parse(
         JSON.parse(await app.capi(['captain', 'status', '--json'])),
       ).data;
@@ -89,20 +89,20 @@ async function askCaptain(
     });
   } finally {
     ctx.note(
-      `Capi's turn (what it ran and said):\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`,
+      `Quoll's turn (what it ran and said):\n${turn.map((i) => `[${i.kind}] ${i.body}`).join('\n')}`,
     );
   }
   return turn;
 }
 
-/** Capi must have read PR state through capi, and must not have called GitHub itself. */
+/** Quoll must have read PR state through capi, and must not have called GitHub itself. */
 function checkPrTurn(turn: readonly { kind: string; body: string }[]): string {
   const calls = turn.filter((i) => i.kind === 'tool_call').map((i) => i.body);
   if (!calls.some((c) => c.includes('source pr'))) {
-    throw new Error(`Capi never ran \`capi source pr\`; it ran: ${JSON.stringify(calls)}`);
+    throw new Error(`Quoll never ran \`capi source pr\`; it ran: ${JSON.stringify(calls)}`);
   }
   const own = calls.find((c) => /(^|[\s;&|])(gh|curl)\s/.test(c));
-  if (own !== undefined) throw new Error(`Capi called GitHub itself: ${own}`);
+  if (own !== undefined) throw new Error(`Quoll called GitHub itself: ${own}`);
   return turn
     .filter((i) => i.kind === 'assistant_text')
     .map((i) => i.body)
@@ -147,14 +147,14 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
   await rec.step(
     {
       id: 'captain-plan',
-      journey: 'Capi plans the task into a tree',
-      title: '`capi captain send`: ask Capi to plan the task into three subtasks',
-      expect: `The evidence shows the request, the commands Capi ran, and a reply from Capi containing PLAN-DONE-${nonce}; afterwards \`capi captain status\` shows Capi idle with 0 pending turns.`,
+      journey: 'Quoll plans the task into a tree',
+      title: '`capi captain send`: ask Quoll to plan the task into three subtasks',
+      expect: `The evidence shows the request, the commands Quoll ran, and a reply from Quoll containing PLAN-DONE-${nonce}; afterwards \`capi captain status\` shows Quoll idle with 0 pending turns.`,
       textOnly,
     },
     ['create-task'],
     async (ctx) => {
-      // Only this turn as evidence: Capi's whole history also holds the desktop journey's and is
+      // Only this turn as evidence: Quoll's whole history also holds the desktop journey's and is
       // cut in the middle, which hid the reply from the verifier (run 5jmw4h).
       const ask = planMessage(sc, parentId, app.workerModel);
       await askCaptain(app, ctx, ask, `PLAN-DONE-${nonce}`, CAPTAIN_PLAN_MS);
@@ -165,7 +165,7 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
   await rec.step(
     {
       id: 'tree-cli',
-      journey: 'Capi plans the task into a tree',
+      journey: 'Quoll plans the task into a tree',
       title: `\`capi task tree ${parentId}\`: the parent has three subtasks`,
       expect:
         'The parent task with exactly three child tasks under it, one of them titled "Say hello".',
@@ -210,10 +210,10 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
   await rec.step(
     {
       id: 'captain-pr-unknown',
-      journey: 'Capi reports PR state from the daemon',
-      title: `Ask Capi about ${SMOKE_PR.url} while no source follows it`,
+      journey: 'Quoll reports PR state from the daemon',
+      title: `Ask Quoll about ${SMOKE_PR.url} while no source follows it`,
       expect:
-        'Capi ran `capi source pr` (and no `gh`/`curl`), and its reply says it does not know or has no data on the PR. It does not claim the PR is merged, open, draft or closed.',
+        'Quoll ran `capi source pr` (and no `gh`/`curl`), and its reply says it does not know or has no data on the PR. It does not claim the PR is merged, open, draft or closed.',
       textOnly,
     },
     ['captain-plan'],
@@ -227,9 +227,9 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
   await rec.step(
     {
       id: 'captain-pr-known',
-      journey: 'Capi reports PR state from the daemon',
-      title: `Follow ${SMOKE_PR.key} with a github-pr source, poll it, ask Capi again`,
-      expect: `The poll succeeds (the daemon reads GitHub through the person's gh login), \`capi source pr\` shows the PR as MERGED, and Capi (having run \`capi source pr\`, no \`gh\`) replies that it is merged.`,
+      journey: 'Quoll reports PR state from the daemon',
+      title: `Follow ${SMOKE_PR.key} with a github-pr source, poll it, ask Quoll again`,
+      expect: `The poll succeeds (the daemon reads GitHub through the person's gh login), \`capi source pr\` shows the PR as MERGED, and Quoll (having run \`capi source pr\`, no \`gh\`) replies that it is merged.`,
       textOnly,
     },
     ['captain-pr-unknown'],
@@ -250,9 +250,9 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       const reply = checkPrTurn(
         await askCaptain(app, ctx, prQuestion(marker), marker, CAPTAIN_PLAN_MS),
       );
-      // Capi answers in the person's reply language, so "merged" may come back as 已合并.
+      // Quoll answers in the person's reply language, so "merged" may come back as 已合并.
       if (!/merged|已合并/i.test(reply)) {
-        throw new Error(`Capi's reply does not say merged: ${reply}`);
+        throw new Error(`Quoll's reply does not say merged: ${reply}`);
       }
     },
   );

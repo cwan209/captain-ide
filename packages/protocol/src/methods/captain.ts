@@ -10,7 +10,7 @@ const DOCK_READERS = { user: 'any', captain: 'any' } as const;
 
 export const captainMethods = defineMethods('captain', {
   status: method({
-    summary: 'The Capi run, if any, and whether it is in the dock or a terminal.',
+    summary: 'The Quoll run, if any, and whether it is in the dock or a terminal.',
     params: z.object({}),
     result: z.object({
       run: RunSchema.nullable(),
@@ -26,7 +26,7 @@ export const captainMethods = defineMethods('captain', {
 
   send: method({
     summary:
-      "Talk to Capi from the dock. Starts Capi (or resumes its session) if it isn't running.",
+      "Talk to Quoll from the dock. Starts Quoll (or resumes its session) if it isn't running.",
     params: z.object({ text: z.string().min(1).max(100_000) }),
     result: z.object({
       turnId: z.string(),
@@ -46,7 +46,7 @@ export const captainMethods = defineMethods('captain', {
   /** 1.37. */
   recall: method({
     summary:
-      "Take back the person's newest message Capi has not answered. Its text comes back to edit and resend.",
+      "Take back the person's newest message Quoll has not answered. Its text comes back to edit and resend.",
     params: z.object({
       /** The message meant: refused when a newer one took its place. */
       text: z.string().min(1).max(100_000).optional(),
@@ -68,7 +68,7 @@ export const captainMethods = defineMethods('captain', {
 
   say: method({
     summary:
-      'Capi only: show the person a message in the dock. The way Capi decides to interrupt them; everything else it does stays folded.',
+      'Quoll only: show the person a message in the dock. The way Quoll decides to interrupt them; everything else it does stays folded.',
     params: z.object({ text: z.string().min(1).max(20_000) }),
     result: z.object({ message: CaptainMessageSchema }),
     mutates: true,
@@ -90,7 +90,7 @@ export const captainMethods = defineMethods('captain', {
   }),
 
   raw: method({
-    summary: "Capi's raw stream events from its run logs, newest last (the dock's escape hatch).",
+    summary: "Quoll's raw stream events from its run logs, newest last (the dock's escape hatch).",
     params: z.object({
       runId: RunSchema.shape.id.optional(),
       limit: z.int().min(1).max(2000).optional(),
@@ -108,7 +108,7 @@ export const captainMethods = defineMethods('captain', {
 
   terminal: method({
     summary:
-      'Open Capi in an interactive terminal (`on`), or return it to the dock. Same session either way.',
+      'Open Quoll in an interactive terminal (`on`), or return it to the dock. Same session either way.',
     params: z.object({ on: z.boolean() }),
     result: z.object({ run: RunSchema, mode: CaptainModeSchema }),
     mutates: true,
@@ -141,7 +141,7 @@ export const captainMethods = defineMethods('captain', {
   }),
 
   prime: method({
-    summary: 'The brief a fresh Capi session starts from: the latest checkpoint, or nothing.',
+    summary: 'The brief a fresh Quoll session starts from: the latest checkpoint, or nothing.',
     params: z.object({}),
     result: z.object({ text: z.string(), checkpointId: CheckpointSchema.shape.id.nullable() }),
     mutates: false,
