@@ -21,4 +21,4 @@ mod sequence_view;
 mod view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use view::{Drawing, OnOpen, with_diagrams, with_opening_diagrams};
-mod zoom;
+pub mod zoom;
