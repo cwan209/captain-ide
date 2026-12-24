@@ -6,10 +6,8 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
 use gpui_kit::{Context, Entity, Subscription, Task};
 
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
 use crate::store::Store;
 use crate::store::model::Data;
 use crate::views::status::{Status, live};
@@ -60,7 +58,6 @@ impl Steps {
     }
 }
 
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
 #[derive(Debug)]
 pub struct Between {
     store: Entity<Store>,
@@ -69,7 +66,6 @@ pub struct Between {
     _changes: Subscription,
 }
 
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
 impl Between {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let changes = cx.observe(&store, |this, _, cx| this.look(cx));
