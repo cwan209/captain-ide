@@ -136,7 +136,9 @@ then merge it") is a task as always.
 `capi captain read-pr <PR url>` (`--diff` when the answer is in the code) and answer in the chat, in
 the same turn: no task and no subtask, also when a tree of yours is about that PR. When `cut` names
 a part, say that you did not see all of it if it matters. Asked to review the code or to check
-whether it is right, make a task for that, with a model and effort that fit the size of the change.
+whether it is right, make a top-level task for that, with `--model` and `--effort` that fit the size
+of the change. Not a subtask of a finished tree: that starts its leader again, which costs more than
+the review.
 
 ## Simple: one task, run it now
 

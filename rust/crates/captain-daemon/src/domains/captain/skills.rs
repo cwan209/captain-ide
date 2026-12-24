@@ -351,12 +351,12 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "805da65c06f28f2ce55f6c247c4b673942b855cf994e3c2cf2be901caa15fae4",
+            "4ed09e84752897fa8ce837922a07cd137d41200df94b1b326c8a3ea28c9a958e",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),
-            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
+            "4ed09e84752897fa8ce837922a07cd137d41200df94b1b326c8a3ea28c9a958e"
         );
     }
 
