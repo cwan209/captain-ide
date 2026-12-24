@@ -349,6 +349,9 @@ impl RunsDomain {
         let events = self
             .runs
             .ingest_hook(&run.id, &p.event, p.payload, Some(p.at));
+        if let Some(reply) = self.runs.not_the_persons(&run.id, &events) {
+            return Ok(json!({ "reply": reply }));
+        }
         // A permission request waits here for the person's decision; its hook prints the reply.
         let Some(request_id) = events.iter().find_map(|e| match e {
             AgentEvent::NeedsApproval { request_id, .. } => Some(request_id.clone()),

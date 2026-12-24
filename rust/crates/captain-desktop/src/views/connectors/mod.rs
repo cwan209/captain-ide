@@ -115,7 +115,7 @@ pub fn parse_list(v: &Value) -> Result<Vec<Conn>, CaptainError> {
     struct List {
         items: Vec<Conn>,
     }
-    Api::get()?.check_result("connector.list", v)?;
+    Api::get()?.check_answer("connector.list", v)?;
     serde_json::from_value::<List>(v.clone())
         .map(|l| l.items)
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("connector.list: {e}")))

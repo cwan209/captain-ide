@@ -145,7 +145,7 @@ impl Runs {
                     }
                     tracing::error!(run_id = run.id, error = %e, "start after a daemon restart failed");
                     let what = format!(
-                        "Run {} was {was} when the Captain daemon stopped; starting it failed",
+                        "Run {} was {was} when the Quoll daemon stopped; starting it failed",
                         run.id
                     );
                     // Its process never ran, as when the daemon stops before it starts one.

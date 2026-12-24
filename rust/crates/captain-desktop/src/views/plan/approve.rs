@@ -97,7 +97,7 @@ impl PlanPage {
         {
             return;
         }
-        if self.swapped() > 0 {
+        if self.changes() > 0 {
             self.hand_over_by_key(cx);
         } else {
             self.approve_by_key(b.approve, cx);

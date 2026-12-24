@@ -266,7 +266,12 @@ impl Chat {
 
     pub fn on_event(&mut self, ev: &AgentEvent) -> Vec<ChatRow> {
         match ev {
-            AgentEvent::UserInput { text, mid_turn, .. } => self.user_input(text, *mid_turn),
+            AgentEvent::UserInput {
+                text,
+                mid_turn,
+                origin,
+                ..
+            } => self.user_input(text, *mid_turn, *origin),
             AgentEvent::AssistantText { text } => {
                 let Some((id, origin)) = self.active_key() else {
                     if self.last_answer.as_deref() == Some(text) {
@@ -357,7 +362,13 @@ impl Chat {
         }
     }
 
-    fn user_input(&mut self, text: &str, mid_turn: bool) -> Vec<ChatRow> {
+    /// `from`: whose words the run says these are, `None` for nobody's it knows.
+    fn user_input(
+        &mut self,
+        text: &str,
+        mid_turn: bool,
+        from: Option<captain_adapters::Origin>,
+    ) -> Vec<ChatRow> {
         // A fresh session's first message may carry the checkpoint brief in front of it.
         if let Some(i) = self
             .pending
@@ -379,18 +390,22 @@ impl Chat {
         if !carried.is_empty() {
             return self.started(&carried, mid_turn);
         }
-        // Typed into Captain's terminal, or written by someone else. Only the daemon writes the
+        // Typed into Captain's terminal, or written by someone else (`runs/service/written.rs`). Only the daemon writes the
         // tags, so a tagged prompt is an agent's or the daemon's even when it matches no input.
         let (origin, body) = if let Some(rest) = text.strip_prefix("[agent] ") {
             (Origin::Agent, rest)
         } else if let Some(rest) = text.strip_prefix("[system] ") {
             (Origin::System, rest)
-        } else if text.starts_with("[Captain] ") {
+        } else if captain_protocol::renamed(text).starts_with("[Quoll] ") {
             // What `asks.rs` and others tell any run. It stood in the chat as the person's own
             // words, commands and all, with an "ok" below (real use, 12/23).
             (Origin::System, text)
-        } else {
+        } else if from == Some(captain_adapters::Origin::User) {
             (Origin::User, text)
+        } else {
+            // A scheduled task of the person's own Claude setup fired in Captain's session and
+            // stood in the chat as their words (real use, 12/24).
+            (Origin::System, text)
         };
         let turn = Turn {
             id: new_turn_id(),
@@ -597,10 +612,25 @@ mod tests {
         let rows = c.on_event(&input("[system] from nowhere", false));
         assert_eq!(rows[0].origin, Origin::System);
         assert_eq!(rows[0].body, "from nowhere");
-        let ask = "[Captain] Question a_1 for you from run r_1:\nWhich one?";
+        let ask = "[Quoll] Question a_1 for you from run r_1:\nWhich one?";
         assert_eq!(c.on_event(&input(ask, true))[0].origin, Origin::System);
         // The agent input is still pending.
         assert_eq!(c.unanswered().len(), 1);
+    }
+
+    #[test]
+    fn a_prompt_nobody_here_wrote_is_not_the_persons() {
+        let mut c = Chat::default();
+        let stray = "Scheduled check: clean up and push";
+        let rows = c.on_event(&input(stray, false));
+        assert_eq!(rows[0].origin, Origin::System);
+        assert_eq!(c.made("t_1", None), None, "no task comes from it");
+        c.on_event(&ended(Some("Did nothing.")));
+        let mut typed = input("fix the login", false);
+        if let AgentEvent::UserInput { origin, .. } = &mut typed {
+            *origin = Some(captain_adapters::Origin::User);
+        }
+        assert_eq!(c.on_event(&typed)[0].origin, Origin::User);
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub mod leader_questions;
 pub mod leaderless;
 mod leaders;
 mod next_step;
+mod not_joined;
 mod queue;
 pub mod shadow;
 mod split;
@@ -157,6 +158,12 @@ impl Scheduler {
             tokio::time::sleep(me.config.settle).await;
             if me.pokes.load(Ordering::Relaxed) == n {
                 me.pass().await;
+                // No event says that a merge which brought no card is through.
+                let joining = me.leaders.lock().joining.take();
+                if let Some(id) = joining {
+                    me.rt.joining.over(&id).await;
+                    me.poke();
+                }
                 // No event says that a pause is over.
                 if let Some(at) = me.rt.run_control().next_start() {
                     tokio::time::sleep_until(at.into()).await;
@@ -174,7 +181,7 @@ impl Scheduler {
             tracing::error!(error = %err, "leader pass failed");
         }
         self.settle_splits().await;
-        if let Err(err) = self.settle_merges() {
+        if let Err(err) = self.settle_merges().await {
             tracing::error!(error = %err, "could not look for merges tasks wait for");
         }
         let picked = match self.pick() {

@@ -53,9 +53,8 @@ impl LineBuffer {
             b'\r' | b'\n' => {
                 let line = std::mem::take(&mut self.line);
                 self.partial.clear();
-                if !line.trim().is_empty() {
-                    done.push(line.trim().to_owned());
-                }
+                // Without text it may still send something: an older prompt picked with an arrow.
+                done.push(line.trim().to_owned());
             }
             0x7f | 0x08 => {
                 self.partial.clear();
@@ -191,10 +190,10 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_w_drops_the_last_word_and_empty_lines_are_not_submitted() {
+    fn ctrl_w_drops_the_last_word_and_an_enter_alone_is_an_empty_line() {
         assert_eq!(
             lines(&[b"\r  \rkeep this wrong\x17word\r"]),
-            ["keep this word"]
+            ["", "", "keep this word"]
         );
     }
 }

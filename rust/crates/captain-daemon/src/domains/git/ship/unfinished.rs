@@ -28,12 +28,12 @@ use crate::domains::git::land::{by_hand, checkout_on, git_in, has_no_origin, pub
 use crate::domains::workspace_config::PullRequestMode;
 
 /// The note on each task the card names, so that it is named once.
-const NAMED_NOTE: &str = "Not delivered when an earlier Captain stopped:";
+const NAMED_NOTE: &str = "Not delivered when an earlier Quoll stopped:";
 /// What `ShipTrees::ask` writes into every card about a verified task.
 pub(super) const CARD_MARK: &str = " passed verification. ";
 
 /// How `ShipTrees::failed` starts, for a delivery that broke off outside the push and the PR.
-pub(super) const BROKE_OFF: &str = "Captain could not deliver it: ";
+pub(super) const BROKE_OFF: &str = "Quoll could not deliver it: ";
 
 /// Finished work that went nowhere, and how the person delivers it.
 pub(super) struct Left {
@@ -107,12 +107,10 @@ impl ShipTrees {
         if auto_pr(&self.rt.config) == PullRequestMode::Off {
             return Vec::new();
         }
-        let tree = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                depth: Some(1),
-                ..TaskTreeParams::default()
-            })
-        });
+        // Of those below the top, `undelivered` takes only what has a PR of its own.
+        let tree = self
+            .store
+            .query(|c| c.task_tree(&TaskTreeParams::default()));
         match tree {
             Ok(t) => t
                 .nodes
@@ -246,7 +244,7 @@ impl ShipTrees {
                     OFF_NOTE,
                 ]
                 .iter()
-                .any(|end| i.text.contains(end));
+                .any(|end| captain_protocol::renamed(&i.text).contains(end));
             }
         })?;
         // Any PR: the next push to it is the person's or the agent's to see to.
@@ -276,7 +274,7 @@ impl ShipTrees {
     }
 
     fn name_left(&self, left: &[(Task, String)]) -> Result<(), CaptainError> {
-        let mut body = "An earlier Captain stopped before it delivered finished work. These tasks passed verification, but their work is only on their own branches: not on the default branch, and in no pull request. To deliver one, run its command.".to_owned();
+        let mut body = "An earlier Quoll stopped before it delivered finished work. These tasks passed verification, but their work is only on their own branches: not on the default branch, and in no pull request. To deliver one, run its command.".to_owned();
         for (t, how) in left {
             let _ = write!(body, "\n\n- \"{}\": {how}", t.title);
         }

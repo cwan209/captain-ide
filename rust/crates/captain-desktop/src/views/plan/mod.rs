@@ -14,8 +14,13 @@ pub mod labels;
 pub mod model;
 pub mod parts;
 pub mod pieces;
+pub mod plain;
 pub mod table;
 
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod answers;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod answers_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod approve;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
@@ -41,6 +46,8 @@ mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use page::PlanPage;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod breakdown;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod compare;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod compare_tests;
@@ -55,6 +62,8 @@ mod parts_view;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod parts_view_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod picks;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
@@ -62,6 +71,8 @@ mod popover_tests;
 mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod table_edit;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod table_group_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_place_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
