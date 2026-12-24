@@ -71,7 +71,7 @@ impl Runs {
     pub(super) fn hold(&self, run_id: &str, m: Queued, aside_failed: bool) {
         let watched = {
             let mut st = lock(&self.st);
-            st.queued.entry(run_id.to_owned()).or_default().push(m);
+            put_back(st.queued.entry(run_id.to_owned()).or_default(), m);
             self.save_unread(&st, run_id);
             !st.holding.insert(run_id.to_owned())
         };
@@ -138,5 +138,37 @@ impl Runs {
         for a in open.iter().filter(|a| a.text() == body) {
             self.dismiss(&a.id, "the message no longer waits");
         }
+    }
+}
+
+/// Before what the person sent after it: message ids are in order of time.
+fn put_back(queue: &mut Vec<Queued>, m: Queued) {
+    let later = |q: &Queued| q.origin == Origin::User && q.msg_id > m.msg_id;
+    let at = queue.iter().position(later).unwrap_or(queue.len());
+    queue.insert(at, m);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domains::runs::service::uuid_v4;
+
+    #[test]
+    fn words_that_found_no_prompt_stay_before_later_ones() {
+        let sent: Vec<Queued> = ["one", "two", "three"]
+            .map(|text| {
+                std::thread::sleep(Duration::from_millis(2));
+                Queued {
+                    text: text.to_owned(),
+                    msg_id: uuid_v4(),
+                    origin: Origin::User,
+                }
+            })
+            .to_vec();
+        let mut queue = vec![sent[2].clone()];
+        put_back(&mut queue, sent[0].clone());
+        put_back(&mut queue, sent[1].clone());
+        let texts: Vec<&str> = queue.iter().map(|q| q.text.as_str()).collect();
+        assert_eq!(texts, ["one", "two", "three"]);
     }
 }

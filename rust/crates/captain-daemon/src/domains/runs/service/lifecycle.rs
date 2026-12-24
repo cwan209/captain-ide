@@ -173,9 +173,7 @@ impl Runs {
                 .is_some_and(|p| p.kind == LaunchKind::Headless);
         // While the person has the terminal, automatic messages wait for the hand-back (§6.2);
         // the person's own still go, as anything they type there would.
-        // Behind words of the person's that still wait for the terminal, theirs keep their order.
-        let held = held_for_takeover(run.taken_over, origin)
-            || (origin == Origin::User && lock(&self.st).holding.contains(&run.id));
+        let held = held_for_takeover(run.taken_over, origin);
         if held
             || (matches!(run.state, RunState::Queued | RunState::Starting) && !headless_starting)
         {
@@ -184,7 +182,32 @@ impl Runs {
             self.queue(&run.id, vec![m]);
             return Ok(SendOutcome::Queued);
         }
+        if origin == Origin::User && self.queued_behind(&run.id, &m) {
+            self.spawn_flush(&run.id);
+            return Ok(SendOutcome::Queued);
+        }
         Ok(self.deliver(&run, m).await)
+    }
+
+    /// Whether the person's message now waits behind earlier words of theirs that have not reached
+    /// the agent yet: sent directly, a third message overtook the second while Claude was drawing
+    /// its first prompt (exploratory I105, 12/24).
+    fn queued_behind(&self, run_id: &str, m: &Queued) -> bool {
+        let mut st = lock(&self.st);
+        let waiting = st.holding.contains(run_id)
+            || st.flushing.contains(run_id)
+            || st
+                .queued
+                .get(run_id)
+                .is_some_and(|q| q.iter().any(|m| m.origin == Origin::User));
+        if waiting {
+            st.queued
+                .entry(run_id.to_owned())
+                .or_default()
+                .push(m.clone());
+            self.save_unread(&st, run_id);
+        }
+        waiting
     }
 
     /// Only the person's own messages may reach the agent as the person (#132): the adapter types
@@ -356,9 +379,10 @@ impl Runs {
         }
     }
 
+    /// Give the run what waits for it, also what comes in meanwhile. One flush at a time.
     pub(super) async fn flush_queued(&self, run_id: &str) {
         let typed = {
-            let st = lock(&self.st);
+            let mut st = lock(&self.st);
             let Some(q) = st.queued.get(run_id) else {
                 return;
             };
@@ -369,7 +393,10 @@ impl Runs {
                 .get(run_id)
                 .is_some_and(|p| p.kind != LaunchKind::Headless)
                 && q.iter().any(|m| m.origin == Origin::User);
-            if typed && now.state == RunState::Starting {
+            if typed && (now.state == RunState::Starting || st.holding.contains(run_id)) {
+                return;
+            }
+            if !st.flushing.insert(run_id.to_owned()) {
                 return;
             }
             typed.then_some(now)
@@ -385,31 +412,55 @@ impl Runs {
                 .wait_for_prompt(run_id, &at_prompt, PROMPT_AFTER_START)
                 .await;
         }
-        let q = {
-            let mut st = lock(&self.st);
-            let Ok(now) = self.get(run_id) else { return };
-            let all = st.queued.remove(run_id).unwrap_or_default();
-            let (go, wait) = split_held(all, now.taken_over);
-            if !wait.is_empty() {
-                st.queued.insert(run_id.to_owned(), wait);
+        while let Some(go) = self.next_to_flush(run_id) {
+            if !self.flush_these(run_id, go).await {
+                lock(&self.st).flushing.remove(run_id);
+                return;
             }
-            for m in &go {
-                self.sending(&mut st, run_id, m, false);
-            }
-            self.save_unread(&st, run_id);
-            go
+        }
+    }
+
+    /// `None` when nothing may go now, and then the flush is over: under one lock, so a message
+    /// queued at that moment starts its own.
+    fn next_to_flush(&self, run_id: &str) -> Option<Vec<Queued>> {
+        let mut st = lock(&self.st);
+        let now = self.get(run_id).ok();
+        // Words that found no prompt wait for it in `drafts.rs`, which flushes again.
+        let Some(now) = now.filter(|_| !st.holding.contains(run_id)) else {
+            st.flushing.remove(run_id);
+            return None;
         };
+        let all = st.queued.remove(run_id).unwrap_or_default();
+        let (go, wait) = split_held(all, now.taken_over);
+        if !wait.is_empty() {
+            st.queued.insert(run_id.to_owned(), wait);
+        }
+        if go.is_empty() {
+            st.flushing.remove(run_id);
+        }
+        for m in &go {
+            self.sending(&mut st, run_id, m, false);
+        }
+        self.save_unread(&st, run_id);
+        (!go.is_empty()).then_some(go)
+    }
+
+    /// False when the run is over.
+    async fn flush_these(&self, run_id: &str, q: Vec<Queued>) -> bool {
         let mut q = q.into_iter();
         while let Some(m) = q.next() {
-            let Ok(run) = self.get(run_id) else { return };
+            let Ok(run) = self.get(run_id) else {
+                return false;
+            };
             if !run.state.is_live() {
                 if !self.rt.shutdown.is_cancelled() {
                     self.hand_back(run_id, std::iter::once(m).chain(q).collect());
                 }
-                return;
+                return false;
             }
             self.deliver(&run, m).await;
         }
+        true
     }
 
     /// Interrupt a headless run's turn: Claude ends it with a result that carries the session's
