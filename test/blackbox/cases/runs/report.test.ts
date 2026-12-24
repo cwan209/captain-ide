@@ -151,5 +151,10 @@ describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () =
     const { stdout: text } = await w.cap`task report ${root.id}`;
     expect(text).toContain('Ship the build');
     expect(text).toContain('Build it');
+    // English unless Chinese is asked for (Luke 12/24), the daemon's hints and labels too.
+    expect(text).toContain('wall clock');
+    expect(text).not.toMatch(/\p{Script=Han}/u);
+    const { stdout: zh } = await w.cap`task report ${root.id} --lang zh`;
+    expect(zh).toContain('墙钟');
   });
 });

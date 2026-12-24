@@ -349,7 +349,11 @@ fn call_method(
         return Ok(0);
     }
     let api = Api::get()?;
-    let params = parse_params(cmd, rest, globals, ctx.files)?;
+    let mut params = parse_params(cmd, rest, globals, ctx.files)?;
+    if cmd.method == "task.report" && params["lang"].is_null() {
+        // The protocol's own default is Chinese.
+        params["lang"] = "en".into();
+    }
     validate_params(api, cmd, &params)?;
     if let Some(note) = check_fields(cmd, globals.fields.as_deref().unwrap_or_default())? {
         let _ = writeln!(ctx.err, "{note}");
