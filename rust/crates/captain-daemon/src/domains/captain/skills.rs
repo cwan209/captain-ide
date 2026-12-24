@@ -31,6 +31,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "3125a473bb1ba18b91a5ec08c5b1e06a58444b14d52294c2cce4cebe0db55caa",
     "339cab20b43f7be4cff035d4a70d711bd9d894e2786a3ab134a079ad2457ea2f",
     "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849",
+    "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -175,18 +176,32 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default as shipped until later on 12/24, without the work that starts after a merge.
+    fn old_without_after_merge() -> String {
+        let start = TASK_SIZING_SKILL
+            .find("## Work that starts after a merge")
+            .unwrap();
+        let end = TASK_SIZING_SKILL.find("## Talk it through first").unwrap();
+        format!(
+            "{}{}",
+            &TASK_SIZING_SKILL[..start],
+            &TASK_SIZING_SKILL[end..]
+        )
+    }
+
     /// The default as shipped until 12/24, when Captain listed a plan check's findings to the person
     /// (`testdata/task_sizing_hand_split_1223.md`).
     fn old_with_findings_told() -> String {
-        let start = TASK_SIZING_SKILL
+        let now = old_without_after_merge();
+        let start = now
             .find("If the person made the subtasks and asks what")
             .unwrap();
-        let end = TASK_SIZING_SKILL.find("## Always").unwrap();
+        let end = now.find("## Always").unwrap();
         format!(
             "{}{}{}",
-            &TASK_SIZING_SKILL[..start],
+            &now[..start],
             include_str!("testdata/task_sizing_hand_split_1223.md"),
-            &TASK_SIZING_SKILL[end..]
+            &now[end..]
         )
     }
 
@@ -310,8 +325,12 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf",
+            "1023e6cec2d824a6785182130dd264750aa0ac91446919a7d66d993da671f5a9",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
+        );
+        assert_eq!(
+            sha256_hex(old_without_after_merge().as_bytes()),
+            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
         );
     }
 

@@ -51,7 +51,9 @@ impl Scheduler {
                 && (n.task.parent_id.is_some()
                     || (n.child_count == 0
                         // One the person started counts once its agent ended before it worked.
-                        && (c.approved_from_draft(&n.task.id)? || unsplit::failed_start(c, n)?.is_some())))
+                        && (c.approved_from_draft(&n.task.id)?
+ || c.waited_for_merge(&n.task.id)?
+ || unsplit::failed_start(c, n)?.is_some())))
                 && unsplit::not_taken(c, n)?
                 && failed.get(&n.task.id) != Some(&n.task.version)
                 && !start_blocked(c, &n.task.id, &n.task.updated_at)?
