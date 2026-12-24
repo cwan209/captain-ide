@@ -172,3 +172,34 @@ fn one_dropped_in_a_terminal_leaves_the_list_when_pressed(cx: &mut TestAppContex
         assert_eq!(w.find("sidebar-library").label(), Some("资料 1"));
     });
 }
+
+/// Nobody looked at them before they were given, so a wrong one is found from the task.
+#[gpui_kit::test]
+fn a_task_shows_the_lessons_it_got_and_leads_to_them(cx: &mut TestAppContext) {
+    let items = vec![
+        lesson("l_1", "价格带 A$", "kept"),
+        lesson("l_2", "只用英文提交", "kept"),
+    ];
+    let (app, book) = open(cx, items);
+    assert_eq!(title(&app, cx), "价格带 A$");
+    app.go(cx, Route::task("t_b"));
+    cx.run_until_parked();
+    let asked = cx.update(|cx| app.store.read(cx).fake_calls());
+    assert!(
+        asked
+            .iter()
+            .any(|c| c.method == "lesson.list" && c.params == json!({ "givenTo": "t_b" }))
+    );
+    app.window(cx, |w, cx| w.click(("detail-lesson", 1_usize), cx));
+    cx.run_until_parked();
+    assert_eq!(title(&app, cx), "只用英文提交");
+    click(&app, "lesson-drop", cx);
+    click(&app, "lesson-drop", cx);
+    assert_eq!(book.lock().unwrap().len(), 1);
+    app.go(cx, Route::task("t_b"));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert!(w.try_find(("detail-lesson", 0_usize)).is_some());
+        assert!(w.try_find(("detail-lesson", 1_usize)).is_none(), "dropped");
+    });
+}

@@ -15,7 +15,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::model::{Lesson, parse_list};
-use super::waiting;
+use super::{given, waiting};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
@@ -71,8 +71,11 @@ impl LessonsView {
             }),
             cx.observe(&search, |_, _, cx| cx.notify()),
             // Decided in a terminal meanwhile: read again on the way in.
-            cx.subscribe(&nav::navigator(cx), |_, nav, _: &nav::Moved, cx| {
+            cx.subscribe(&nav::navigator(cx), |this, nav, _: &nav::Moved, cx| {
                 if *nav.read(cx).current() == Route::Lessons {
+                    if let Some(id) = given::wanted(cx) {
+                        this.select(Some(id), cx);
+                    }
                     Self::load(cx);
                 }
             }),
@@ -83,7 +86,7 @@ impl LessonsView {
             scroll: ScrollHandle::new(),
             items: Vec::new(),
             listed: false,
-            open: None,
+            open: given::wanted(cx),
             editing: HashMap::new(),
             dropping: false,
             busy: false,
