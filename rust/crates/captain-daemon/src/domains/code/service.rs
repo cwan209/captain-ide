@@ -28,7 +28,12 @@ pub use dir::{DirOut, DirParams};
 pub const CODE_DEFAULT_MAX_BYTES: usize = 1024 * 1024;
 /// Every diff: git's own output only, never a driver from the repository (§22.5).
 const DIFF: [&str; 5] = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
-const TREE_LIMIT: usize = 20_000;
+/// Files listed of a repository: a big one in full (60,000 files take about 0.1 s), under the
+/// largest answer a client takes.
+const TREE_LIMIT: usize = 100_000;
+const TREE_BYTES: usize = 8_000_000;
+/// Files listed of a plain folder, which is walked while others wait.
+const PLAIN_TREE_LIMIT: usize = 20_000;
 const SEARCH_TEXT_MAX: usize = 400;
 /// Files read per plain search, and the largest one: a scan, not an index.
 const PLAIN_SEARCH_FILES: usize = 5_000;

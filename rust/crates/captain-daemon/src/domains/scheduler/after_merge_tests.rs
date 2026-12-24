@@ -1,0 +1,68 @@
+use captain_core::domains::tasks::{AddDepParams, BlockParams};
+use captain_core::{Task, TaskDep};
+use serde_json::json;
+
+use super::*;
+use crate::testkit;
+
+fn waiting() -> (std::sync::Arc<crate::store::Store>, Task, TaskDep) {
+    let rt = testkit::runtime();
+    let store = testkit::store(&rt);
+    let [first, then] = ["Login", "Logout"]
+        .map(|t| testkit::create(&store, json!({"title": t, "phase": "approved"})));
+    let p = BlockParams {
+        dep: AddDepParams {
+            blocker_id: first.id.clone(),
+            blocked_id: then.id,
+        },
+        until_merged: true,
+    };
+    let dep = store
+        .command_as("user", |c, ctx| c.task_block(ctx, &p))
+        .unwrap()
+        .dep;
+    (store, first, dep)
+}
+
+fn how(store: &crate::store::Store, dep: &TaskDep, now: i64) -> Stand {
+    store.query(|c| stand(c, dep, now)).unwrap()
+}
+
+#[tokio::test]
+async fn done_without_a_repository_has_nothing_to_merge() {
+    let (store, first, dep) = waiting();
+    assert_eq!(how(&store, &dep, 0), Stand::Waits);
+    testkit::set_intent(&store, &first.id, TaskIntent::Done);
+    assert_eq!(how(&store, &dep, 0), Stand::Merged);
+}
+
+#[tokio::test]
+async fn a_cancelled_task_never_merges_and_captain_reads_what_to_do() {
+    let (store, first, dep) = waiting();
+    testkit::set_intent(&store, &first.id, TaskIntent::Cancelled);
+    let Stand::Never(why) = how(&store, &dep, 0) else {
+        panic!("it goes on");
+    };
+    let text = store.query(|c| never(c, &dep, why)).unwrap();
+    assert!(text.contains("\"Logout\"") && text.contains("but it was cancelled"));
+    assert!(text.contains(&format!(
+        "capi task unblock {} {}",
+        first.id, dep.blocked_id
+    )));
+    assert_eq!(news(&json!({"payload": {"text": text}})), Some(&*text));
+    assert_eq!(news(&json!({"payload": {"text": "opened a PR"}})), None);
+}
+
+#[tokio::test]
+async fn a_pr_nobody_has_looked_at_yet_is_not_merged() {
+    let (store, first, dep) = waiting();
+    testkit::set_intent(&store, &first.id, TaskIntent::Done);
+    let p = json!({"taskId": first.id, "kind": "pr", "ref": "https://github.com/acme/app/pull/1"});
+    let p = serde_json::from_value(p).unwrap();
+    store
+        .command_as("system", |c, ctx| c.artifact_add(ctx, &p))
+        .unwrap();
+    assert_eq!(how(&store, &dep, 0), Stand::Waits);
+    let keys = store.query(prs_waited_for).unwrap();
+    assert_eq!(keys.into_iter().collect::<Vec<_>>(), ["acme/app#1"]);
+}

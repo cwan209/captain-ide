@@ -226,14 +226,26 @@ export const taskMethods = defineMethods('task', {
 
   addDep: method({
     summary: 'Record that one task blocks another. Rejects cycles.',
-    params: z.object({ blockerId: IdRefSchema, blockedId: IdRefSchema }),
+    params: z.object({
+      blockerId: IdRefSchema,
+      blockedId: IdRefSchema,
+      untilMerged: z
+        .boolean()
+        .optional()
+        .describe(
+          'Wait until the PR of the first task is merged, not only until it is done; the approved task then starts by itself',
+        ),
+    }),
     result: z.object({ dep: TaskDepSchema }),
     mutates: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
     cli: {
       path: ['task', 'block'],
       positional: ['blockerId', 'blockedId'],
-      examples: ['capi task block t_1111 t_2222   # t_1111 blocks t_2222'],
+      examples: [
+        'capi task block t_1111 t_2222   # t_1111 blocks t_2222',
+        'capi task block t_1111 t_2222 --until-merged   # t_2222 starts once the PR of t_1111 is merged',
+      ],
     },
   }),
 

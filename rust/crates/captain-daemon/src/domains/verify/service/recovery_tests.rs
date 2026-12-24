@@ -179,3 +179,39 @@ async fn a_verifier_without_its_seat_yet_is_told_to_try_again() {
     seats(vec![run.clone()], false);
     answer().unwrap();
 }
+
+/// Its card says what to settle and to restart; the restart then did nothing about it (LD71, 12/24).
+#[tokio::test]
+async fn a_check_no_start_could_finish_is_tried_again_by_the_next() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let id = task(&h).await;
+    h.domains.worktrees.ensure(&id).await.unwrap();
+    let v = &h.domains.verify;
+    Arc::clone(v).stop().await;
+    handed_over(&h, &id, None).await;
+    let open = || {
+        let p = AskListParams {
+            task_id: Some(id.clone()),
+            state: Some(AskState::Open),
+            ..AskListParams::default()
+        };
+        h.store.query(|c| c.ask_all(&p)).unwrap()
+    };
+    v.saved.set(
+        &id,
+        serde_json::from_value(json!({"panel": 1, "models": [], "runs": []})).unwrap(),
+    );
+    let away = h.dir.path().join("moved");
+    std::fs::rename(&h.ws, &away).unwrap();
+    // Twice: one card, not two.
+    for _ in 0..2 {
+        Arc::clone(v).recover(v.saved.load()).await;
+        let cards = open();
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(cards[0].body.contains(CUT_SHORT), "{}", cards[0].body);
+    }
+    std::fs::rename(&away, &h.ws).unwrap();
+    Arc::clone(v).recover(v.saved.load()).await;
+    assert!(open().is_empty(), "{:?}", open());
+    assert_eq!(verifiers(&h), 1);
+}
