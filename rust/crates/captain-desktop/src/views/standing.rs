@@ -4,6 +4,7 @@
 
 use super::asks::card::Kind;
 use super::asks::daemon_text;
+use super::sidebar::rollup::awaits_word;
 use super::status::Status;
 use super::task::rows::still_waits;
 use crate::store::model::{Data, Node};
@@ -39,6 +40,7 @@ pub fn standing(
             Some(what) => format!("{label} · {what}"),
             None => counted(),
         },
+        Status::Idle if awaits_word(d, n) => t!("等你说还缺什么", "Say what is missing").to_owned(),
         Status::Idle => match count {
             Some((done, of)) if done < of => {
                 tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
