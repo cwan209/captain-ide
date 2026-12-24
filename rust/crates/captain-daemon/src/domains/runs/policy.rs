@@ -105,13 +105,16 @@ const EDIT_TOOLS: &[&str] = &["Edit", "Write", "NotebookEdit"];
 
 /// A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
 /// A worker that followed Luke's global CLAUDE.md made a worktree of its own, out of the task's
-/// sight (Mac mini, PR 120 round 2), so workers and verifiers may not.
+/// sight (Mac mini, PR 120 round 2), so workers and verifiers may not. The stash is one for all
+/// worktrees: `git stash` with nothing to put there, then `pop`, took the person's own out of it.
 pub const STAY_ON_TASK_BRANCH: &[&str] = &[
     "Bash(git worktree *)",
     "Bash(git switch *)",
     "Bash(git checkout -b*)",
     "Bash(git checkout -B*)",
     "Bash(git checkout --orphan*)",
+    "Bash(git stash)",
+    "Bash(git stash *)",
 ];
 
 fn owned(list: &[&str]) -> Vec<String> {
@@ -313,8 +316,14 @@ mod tests {
     fn worker_keeps_the_deny_list_and_may_escape() {
         let p = with_role_rules(RunRole::Worker, None);
         let deny = p.deny_rules.unwrap();
-        assert!(deny.contains(&"Bash(git worktree *)".to_owned()));
-        assert!(deny.contains(&"Bash(*--no-verify*)".to_owned()));
+        for r in [
+            "git worktree *",
+            "git stash",
+            "git stash *",
+            "*--no-verify*",
+        ] {
+            assert!(deny.contains(&format!("Bash({r})")), "{r}");
+        }
         // A cache outside the worktree is the person's call, on a card.
         let rm: Vec<_> = deny.iter().filter(|r| r.contains("rm -rf")).collect();
         assert!(
