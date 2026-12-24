@@ -9,14 +9,15 @@ git fetch -q origin main
 git checkout -q --detach origin/main
 for head in "$@"; do
   git fetch -q origin "$head"
-  # merge.ts leaves it out too: GitHub reports the conflict once the ones before it landed.
+  # Left out, it passed untested and broke main (#1653 with #1659, 12/24): in GitHub's eyes it may still
+  # merge, once the others have landed as squashed commits.
   git merge -q --no-ff --no-edit "$head" || {
-    git merge --abort
-    echo "::warning::$head conflicts, left out"
+    echo "::error::$head conflicts with main or a head before it: nothing was tested"
+    exit 1
   }
 done
 if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
-  echo "::error::nothing to test: every head conflicts, or is on main already"
+  echo "::error::nothing to test: every head is on main already"
   exit 1
 fi
 git diff --name-only origin/main HEAD > "$RUNNER_TEMP/changed-files"
