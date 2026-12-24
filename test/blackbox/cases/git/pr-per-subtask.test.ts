@@ -400,8 +400,8 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(got).toBe('changed by B\n');
   });
 
-  /** Subtasks stacked on each other, their PRs squashed bottom up before the daemon looks. */
-  const mergedInARow = async (...titles: string[]) => {
+  /** Subtasks stacked on each other, each with its PR open, and a clone to merge them in. */
+  const stackOf = async (...titles: string[]) => {
     const w = await world({
       github: { viewer: 'luke' },
       agents: { worker: 'commit-task', verifier: 'verify-pass' },
@@ -452,6 +452,12 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
         mergeSha: git('rev-parse', 'HEAD'),
       };
     };
+    return { w, tasks, git, squash };
+  };
+
+  /** The same, their PRs squashed bottom up before the daemon looks. */
+  const mergedInARow = async (...titles: string[]) => {
+    const { w, tasks, git, squash } = await stackOf(...titles);
     const merged = tasks.map((t, i) => {
       const below = tasks[i - 1];
       return squash(t, below === undefined ? 'main' : branchOf(below));
@@ -496,6 +502,48 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(git('diff', '--name-only', 'origin/main', `origin/${branchOf(b)}`).split('\n')).toEqual(
       [`${b.id}.txt`, `${c.id}.txt`].sort(),
     );
+  });
+
+  // The upper one was brought onto main, and the files of the two below dropped out of it as if
+  // they were there (random test, 12/24).
+  test('the middle one of three stacked PRs is merged first: the upper one keeps the work below', async () => {
+    const { w, tasks, git, squash } = await stackOf('A', 'B', 'C');
+    const [a, b, c] = tasks;
+    if (a === undefined || b === undefined || c === undefined) throw new Error('no third task');
+    const pr = (t: Task, number: number, baseRef: string) => ({
+      repo: 'acme/app',
+      number,
+      state: 'OPEN' as const,
+      headRef: branchOf(t),
+      baseRef,
+      headSha: git('rev-parse', `origin/${branchOf(t)}`),
+    });
+    const middle = { ...pr(b, 2, branchOf(a)), state: 'MERGED' as const };
+    const two = { ...middle, ...squash(b, branchOf(a)) };
+    git('fetch', '-q');
+    w.github?.set([pr(a, 1, 'main'), two, pr(c, 3, branchOf(b))]);
+    await w.capJson`source poll gh-mine`;
+    const follows = (into: string) =>
+      until(`C to go against ${into}`, async () =>
+        (await notes(w, c.id)).some((n) => n.includes(`now has ${into} merged in`)),
+      );
+    await follows(branchOf(a));
+    const bases = () =>
+      (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH').map((x) => flag(x, '-f'));
+    expect(bases()).toEqual([`base=${branchOf(a)}`]);
+    const adds = (from: string) => {
+      git('fetch', '-q');
+      return git('diff', '--name-status', from, `origin/${branchOf(c)}`);
+    };
+    expect(adds(`origin/${branchOf(a)}`)).toBe(`A\t${c.id}.txt`);
+
+    // Then the lowest one lands with both, and the upper one follows it to main.
+    const one = { ...pr(a, 1, 'main'), state: 'MERGED' as const, ...squash(a, 'main') };
+    w.github?.set([one, two, pr(c, 3, branchOf(a))]);
+    await w.capJson`source poll gh-mine`;
+    await follows('main');
+    expect(bases().at(-1)).toBe('base=main');
+    expect(adds('origin/main')).toBe(`A\t${c.id}.txt`);
   });
 
   // GitHub says "merged" for it too, and the work reaches nobody (random test, 12/24).

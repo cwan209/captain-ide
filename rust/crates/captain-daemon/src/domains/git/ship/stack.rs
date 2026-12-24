@@ -1,5 +1,5 @@
 //! What happens to a stacked PR when the one below it is merged: it follows it onto the default
-//! branch, without the lower PR's commits showing up in it again (`worktrees/restack.rs`).
+//! branch, or the one it was merged into, without the lower PR's commits showing up in it again (`worktrees/restack.rs`).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use super::landing::STOP_WAIT;
 use super::outgrown::{AT_BASE, BACK_NOTE, MAX_FIXES, MAX_ROUNDS};
 use super::pr_refresh::api_path;
 use super::units::Base;
+use super::went_into::WentInto;
 use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
 use crate::domains::git::integration::asks_for_order;
@@ -23,7 +24,7 @@ use crate::domains::subscriptions::service::Observed;
 use crate::run_control::short_id;
 
 impl ShipTrees {
-    /// A subtask's PR was merged: the finished ones stacked on it follow it onto the default branch.
+    /// A subtask's PR was merged: the finished ones stacked on it follow it.
     /// One still being worked on is brought up to date when it finishes (`push_unit`).
     pub(super) async fn on_merged(&self, o: &Observed) -> Result<(), CaptainError> {
         let head = o.change.data.get("headRef").and_then(|v| v.as_str());
@@ -52,18 +53,44 @@ impl ShipTrees {
                 continue;
             }
             let on = self.worktrees.stacked_on(repo_p, &upper).await?;
-            if !on.iter().any(|t| t.id == lower.id) {
+            let Some((below, went)) = self.stands_on(repo_p, on, lower).await? else {
                 continue;
-            }
+            };
             self.settled(&upper.id).await;
             let branch = self.worktrees.branch_of(&upper.id);
             if let Some(url) = self.pr_of(repo_p, &branch, "open").await?
-                && self.restacked(&upper, lower, repo_p).await?
+                && self.restacked(&upper, &below, repo_p, &went).await?
             {
                 self.retarget(&upper, repo_p, &branch, &url).await?;
             }
         }
         Ok(())
+    }
+
+    /// The one of `on` whose work landed with the PR of `lower`: `lower`, or one whose PR was merged
+    /// into its branch before.
+    async fn stands_on(
+        &self,
+        repo_p: &Path,
+        on: Vec<Task>,
+        lower: &Task,
+    ) -> Result<Option<(Task, WentInto)>, CaptainError> {
+        let landed = self.worktrees.branch_of(&lower.id);
+        for t in on {
+            let below = self.worktrees.branch_of(&t.id);
+            let went = match self.went_into(repo_p, &below).await? {
+                Some(went) if went.through.contains(&landed) => went,
+                // The list of PRs can be behind what the poll saw.
+                None if below == landed => WentInto {
+                    into: self.worktrees.default_branch(repo_p).await,
+                    through: vec![below],
+                    heads: Vec::new(),
+                },
+                _ => continue,
+            };
+            return Ok(Some((t, went)));
+        }
+        Ok(None)
     }
 
     /// Which PR goes first is decided: the others conflict with the default branch now, and that is
@@ -87,26 +114,20 @@ impl ShipTrees {
         Ok(())
     }
 
-    /// Brings the default branch into `upper` after `lower` landed there; `false` when that needs
+    /// Brings the branch that `lower` went into into `upper`; `false` when that needs
     /// its agent, who was told, or the person, who was asked.
     pub(super) async fn restacked(
         &self,
         upper: &Task,
         lower: &Task,
         repo_p: &Path,
+        went: &WentInto,
     ) -> Result<bool, CaptainError> {
-        let below = self.worktrees.branch_of(&lower.id);
-        let landed = self.merged_pr(repo_p, &below).await?;
-        if let Some(pr) = &landed {
-            self.fetch_head(repo_p, pr).await;
-        }
-        let landed = landed.map(|pr| pr.head_ref_oid);
-        let mut done = self
-            .worktrees
-            .restack(repo_p, upper, landed.as_deref())
-            .await?;
+        let into = &went.into;
+        let left = self.left_at(repo_p, upper, went).await;
+        let mut done = self.worktrees.restack(repo_p, upper, left, into).await?;
         if matches!(done, Restacked::Conflicts(_)) {
-            let (_, onto) = self.worktrees.fetch_default(repo_p).await?;
+            let onto = self.worktrees.fetch_branch(repo_p, into).await?;
             if let Some(merged) = self.past_squashes(upper, repo_p, &onto).await? {
                 done = merged;
             }
@@ -114,14 +135,16 @@ impl ShipTrees {
         let why = match done {
             Restacked::Done => return Ok(true),
             Restacked::Conflicts(files) => {
-                if self.told_agent(upper, lower, repo_p, &files).await? {
+                if self
+                    .told_agent(upper, lower, repo_p, (into, &files))
+                    .await?
+                {
                     return Ok(false);
                 }
                 format!("conflicts in {}", files.join(", "))
             }
             Restacked::Busy(why) => format!("git said: {why}"),
         };
-        let default = self.worktrees.default_branch(repo_p).await;
         let id = short_id(&upper.id);
         let remote = self.worktrees.remote_name(repo_p).await;
         let asks = Asks::new(Arc::clone(&self.rt), Arc::clone(&self.store));
@@ -132,7 +155,7 @@ impl ShipTrees {
             route_to: Some(asks.route_for(&upper.id)?),
             task_id: Some(upper.id.clone()),
             body: format!(
-                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Quoll updates the PR when it passes again.",
+                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {into}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{into}` and resolve it; Quoll updates the PR when it passes again.",
                 lower.title, upper.title
             ),
             run_id: None,
@@ -150,13 +173,13 @@ impl ShipTrees {
         upper: &Task,
         lower: &Task,
         repo_p: &Path,
-        files: &[String],
+        (into, files): (&str, &[String]),
     ) -> Result<bool, CaptainError> {
         let now = self.store.query(|c| c.task_get(&upper.id))?.task.task;
         if now.intent != TaskIntent::Done {
             return Ok(true);
         }
-        let (default, onto) = self.worktrees.fetch_default(repo_p).await?;
+        let onto = self.worktrees.fetch_branch(repo_p, into).await?;
         let mark = format!("{BACK_NOTE} conflict:");
         let (failed, all) = self
             .tries(&now, repo_p, &self.worktrees.branch_of(&now.id), &mark)
@@ -168,13 +191,13 @@ impl ShipTrees {
         let at = Box::pin(git_ok(repo_p, &["rev-parse", "--short=12", &onto], &opts)).await?;
         let files = files.join(", ");
         let log = format!(
-            "{mark} the PR below it was merged, and it conflicts with {default} in {files}; sent back to its agent ({} of {MAX_FIXES}){AT_BASE}{at}",
+            "{mark} the PR below it was merged, and it conflicts with {into} in {files}; sent back to its agent ({} of {MAX_FIXES}){AT_BASE}{at}",
             failed + 1
         );
         let id = &now.id;
         let remote = self.worktrees.remote_name(repo_p).await;
         let note = format!(
-            "[capi] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            "[capi] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {into} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {into}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
             short_id(id),
             now.title,
             lower.title

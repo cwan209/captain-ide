@@ -50,7 +50,7 @@ pub enum Theirs {
 }
 
 impl Worktrees {
-    /// Brings origin's default branch into `unit`'s branch after a PR below it was merged there,
+    /// Brings origin's `into` into `unit`'s branch after a PR below it was merged there,
     /// whose last commit was `landed`. Not the lower branch as it is now: worked on since, it can
     /// have `unit`'s own commits in it, and they would count as merged and be dropped without a word
     /// (exploratory LD93, 12/24). Without that commit an ordinary merge, which can only conflict.
@@ -59,15 +59,16 @@ impl Worktrees {
         repo: &Path,
         unit: &Task,
         landed: Option<&str>,
+        into: &str,
     ) -> Result<Restacked, CaptainError> {
+        let onto = self.fetch_branch(repo, into).await?;
         if let Some(landed) = landed {
             let commit = format!("{landed}^{{commit}}");
             if self.raw(repo, &["cat-file", "-e", &commit]).await.code == 0 {
-                return self.follow(repo, unit, landed).await;
+                return self.follow_onto(repo, unit, landed, (into, &onto)).await;
             }
         }
-        let (_, onto) = self.fetch_default(repo).await?;
-        self.follow(repo, unit, &onto).await
+        self.follow_onto(repo, unit, &onto, (into, &onto)).await
     }
 
     /// The same from `left`, which was merged there: the last commit of a PR below it, or of its own
@@ -79,22 +80,31 @@ impl Worktrees {
         left: &str,
     ) -> Result<Restacked, CaptainError> {
         let (default, onto) = self.fetch_default(repo).await?;
-        let branch = self.branch_of(&unit.id);
-        let full = format!("refs/heads/{branch}");
-        if self.is_ancestor(repo, &onto, &full).await {
+        self.follow_onto(repo, unit, left, (&default, &onto)).await
+    }
+
+    async fn follow_onto(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        left: &str,
+        (into, onto): (&str, &str),
+    ) -> Result<Restacked, CaptainError> {
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
+        if self.is_ancestor(repo, onto, &full).await {
             return Ok(Restacked::Done);
         }
         let old = self.g(repo, &["rev-parse", &full]).await?;
         let fork = self.g(repo, &["merge-base", &old, left]).await?;
-        let shared = self.g(repo, &["merge-base", &old, &onto]).await?;
-        // Once restacked, what it shares with the default branch is newer than where it left the
+        let shared = self.g(repo, &["merge-base", &old, onto]).await?;
+        // Once restacked, what it shares with that branch is newer than where it left the
         // lower one: from then on an ordinary merge is right.
         let base = self
             .is_ancestor(repo, &shared, &fork)
             .await
             .then_some(fork.as_str());
         let new = match self
-            .merged_commit(repo, &old, &onto, base, &format!("Merge {default}"))
+            .merged_commit(repo, &old, onto, base, &format!("Merge {into}"))
             .await?
         {
             Ok(sha) => sha,
@@ -375,7 +385,7 @@ mod tests {
             let lower = self.worktrees.branch_of(&self.lower.id);
             let landed = format!("refs/remotes/origin/{lower}");
             self.worktrees
-                .restack(&self.repo, &self.upper, Some(&landed))
+                .restack(&self.repo, &self.upper, Some(&landed), "main")
                 .await
                 .unwrap()
         }
@@ -460,7 +470,7 @@ mod tests {
         // A commit nobody here has: nothing says what landed.
         let unknown = s
             .worktrees
-            .restack(&s.repo, &s.upper, Some(&"1".repeat(40)))
+            .restack(&s.repo, &s.upper, Some(&"1".repeat(40)), "main")
             .await;
         assert_eq!(
             unknown.unwrap(),
