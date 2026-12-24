@@ -1,0 +1,94 @@
+//! What Captain is told beside words the person wrote straight into its session. The app sends them
+//! with `run.send`, and the terminal takes keys, so neither passes `deliver`, which puts these notes
+//! under a message: after an upgrade Captain went on by its old instructions, and it never heard of
+//! the changed task list or of the language the app was set to (a day with real Claude, 12/24).
+//! The prompt's hook brings them, not the message: Claude marks typed text of four lines or more as
+//! pasted, and pasted words are not all the person's own.
+
+use captain_core::Origin;
+
+use super::Captain;
+use super::recall::same_message;
+use crate::domains::app_language::language_nudge;
+use crate::domains::captain::prompt_rev::{captain_prompt, read_note, write_seen};
+
+/// The person's newest words that got notes this way, and whether new instructions were among them.
+#[derive(Debug)]
+pub(super) struct Beside {
+    words: String,
+    instructions: bool,
+}
+
+impl Captain {
+    /// The notes for `text`, which the person wrote to run `run_id`; none when `deliver` sent it,
+    /// with its notes in it.
+    pub(super) async fn beside_words(&self, run_id: &str, text: &str) -> Option<String> {
+        let session = self.live().filter(|l| l.id == run_id)?.session_ref?;
+        // A command of Claude Code's own.
+        if text.trim_start().starts_with('/') {
+            return None;
+        }
+        {
+            let mut st = self.lock();
+            if let Some(i) = st.delivered.iter().position(|d| same_message(d, text)) {
+                st.delivered.drain(..=i);
+                return None;
+            }
+        }
+        let mut notes = Vec::new();
+        let now = captain_prompt(&self.policy().await);
+        self.track_prompt(&session, &now, true).await;
+        let pending = self
+            .lock()
+            .prompt_pending
+            .take_if(|(s, _, _)| *s == session);
+        if let Some((_, hash, _)) = pending {
+            // Claude cuts a hook's note at 10,000 characters, and these are about 40,000.
+            let path = self.opts.home.join("captain").join("instructions.md");
+            match tokio::fs::write(&path, &now).await {
+                Ok(()) => {
+                    write_seen(&self.opts.home, &session, &hash).await;
+                    notes.push(read_note(&path));
+                }
+                Err(e) => tracing::warn!(error = %e, "captain instructions not written"),
+            }
+        }
+        let instructions = !notes.is_empty();
+        if let Some(digest) = self.digest_update(Some(&session)) {
+            self.digest_given(Some(&digest), Some(&session));
+            notes.push(digest.1);
+        }
+        notes.extend(self.take_style_note(Origin::User, Some(run_id)));
+        notes.extend(language_nudge(text, self.reply_language()).map(str::to_owned));
+        if notes.is_empty() {
+            return None;
+        }
+        self.lock().beside = Some(Beside {
+            words: text.to_owned(),
+            instructions,
+        });
+        Some(notes.join("\n\n"))
+    }
+
+    /// The person took `text` back before Captain read it: the notes beside it are due again.
+    pub(super) async fn beside_taken_back(&self, text: &str, session: Option<&str>) {
+        let taken = {
+            let mut st = self.lock();
+            let taken = st.beside.take_if(|b| same_message(&b.words, text));
+            if taken.is_some() {
+                // Not empty, which would read the last one back from its file.
+                "taken back".clone_into(&mut st.digest_seen);
+            }
+            taken
+        };
+        if let (
+            Some(Beside {
+                instructions: true, ..
+            }),
+            Some(session),
+        ) = (taken, session)
+        {
+            write_seen(&self.opts.home, session, "taken back").await;
+        }
+    }
+}

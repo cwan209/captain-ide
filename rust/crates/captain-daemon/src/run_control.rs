@@ -273,6 +273,8 @@ pub trait CaptainInbox: Send + Sync {
     fn relay<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
     /// Agent or daemon input; dropped when Captain is not running.
     fn notify<'a>(&'a self, origin: Origin, text: &'a str) -> BoxFuture<'a, ()>;
+    /// What Captain is to know beside words the person just wrote to its run, if anything.
+    fn beside<'a>(&'a self, run_id: &'a str, text: &'a str) -> BoxFuture<'a, Option<String>>;
     /// A hint that goes under the person's next message instead of being a turn of its own.
     fn style_note(&self, run_id: &str, text: &str);
     /// What stopped Captain's run is over: it gets back what it has not answered. False when there

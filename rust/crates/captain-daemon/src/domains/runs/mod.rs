@@ -352,6 +352,14 @@ impl RunsDomain {
         if let Some(reply) = self.runs.not_the_persons(&run.id, &events) {
             return Ok(json!({ "reply": reply }));
         }
+        if let (Some(words), Some(captain)) = (
+            self.runs.persons_words(&run.id, &events),
+            self.captain.get(),
+        ) && let Some(note) = captain.beside(&run.id, words).await
+            && let Some(reply) = self.runs.prompt_note(&run.id, &note)
+        {
+            return Ok(json!({ "reply": reply }));
+        }
         if let Some(reply) = self.runs.said_during_check(&run.id, &events) {
             return Ok(json!({ "reply": reply }));
         }

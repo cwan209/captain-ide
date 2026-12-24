@@ -3,7 +3,7 @@
 //! that is left, and the result says `stopped` so nobody takes that for undone.
 
 use captain_adapters::InputState;
-use captain_adapters::claude_code::recall::same_message;
+pub(super) use captain_adapters::claude_code::recall::same_message;
 use captain_core::{
     AgentStatus, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run, RunState,
 };
@@ -171,6 +171,8 @@ impl Captain {
         if let Some(m) = row {
             if withdrawn {
                 self.take_note_back(live, &m.turn_id).await;
+                self.beside_taken_back(text, live.session_ref.as_deref())
+                    .await;
             }
             self.record_logged(
                 &live.id,

@@ -75,6 +75,27 @@ impl Runs {
         self.adapter(&run.adapter).ok()?.stray_prompt_reply(text)
     }
 
+    /// The words in a prompt of Captain's that the person wrote.
+    #[must_use]
+    pub fn persons_words<'a>(&self, run_id: &str, events: &'a [AgentEvent]) -> Option<&'a str> {
+        let words = events.iter().find_map(|e| match e {
+            AgentEvent::UserInput {
+                text,
+                origin: Some(captain_adapters::Origin::User),
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })?;
+        (self.get(run_id).ok()?.role == RunRole::Captain).then_some(words)
+    }
+
+    /// The reply that puts `note` beside the prompt whose hook is waiting.
+    #[must_use]
+    pub fn prompt_note(&self, run_id: &str, note: &str) -> Option<String> {
+        let run = self.get(run_id).ok()?;
+        self.adapter(&run.adapter).ok()?.prompt_note_reply(note)
+    }
+
     /// What a worker is told beside a prompt it gets while its task is handed over: a question does
     /// not end the check (Luke 12/24: "done?" set his task back to todo). Whether the words ask for
     /// more work only the worker can tell, so it is the one to take the task back.

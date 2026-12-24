@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 mod answers;
+mod beside;
 mod changes;
 mod connectors;
 mod crashed;
@@ -159,6 +160,9 @@ struct State {
     /// `(turn, note)`: what the daemon last added under a message of the person's. Taken back,
     /// the message takes the note with it, so the next one carries it again.
     last_note: Option<(String, String)>,
+    beside: Option<beside::Beside>,
+    /// Words of the person's that `deliver` sent, until their prompt comes back by the hook.
+    delivered: Vec<String>,
     /// `(run, note)` from the reply style check, for the person's next message (`style_note`).
     style_note: Option<(String, String)>,
 }
@@ -239,6 +243,8 @@ impl Captain {
                 rotate_after: None,
                 nudged: None,
                 last_note: None,
+                beside: None,
+                delivered: Vec::new(),
                 style_note: None,
             }),
             serial: tokio::sync::Mutex::new(()),
@@ -584,6 +590,13 @@ impl Captain {
             &p.text,
             (!extra.is_empty()).then_some(extra.as_str()),
         );
+        if p.origin == Origin::User {
+            let mut st = self.lock();
+            // A prompt without a hook (taken back, a run that died) must not pile up here.
+            let old = st.delivered.len().saturating_sub(7);
+            st.delivered.drain(..old);
+            st.delivered.push(wire.clone());
+        }
         self.lock().last_note = (!extra.is_empty()).then(|| (turn_id.clone(), extra));
         if let Some(live) = live {
             self.record_logged(&live.id, &row);
@@ -676,6 +689,14 @@ impl crate::run_control::CaptainInbox for Captain {
         text: &'a str,
     ) -> crate::domain::BoxFuture<'a, ()> {
         Box::pin(Self::notify(self, core_origin(origin), text))
+    }
+
+    fn beside<'a>(
+        &'a self,
+        run_id: &'a str,
+        text: &'a str,
+    ) -> crate::domain::BoxFuture<'a, Option<String>> {
+        Box::pin(self.beside_words(run_id, text))
     }
 
     fn style_note(&self, run_id: &str, text: &str) {
