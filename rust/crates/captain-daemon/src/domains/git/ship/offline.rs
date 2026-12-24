@@ -241,6 +241,9 @@ impl ShipTrees {
                 if let Err(e) = me.ship(&id).await {
                     tracing::error!(task = id, error = %e, "shipping a finished tree again failed");
                 }
+                if !me.waits.is_waiting(&id) {
+                    me.look_how_it_lands(&id).await;
+                }
                 // Reopened meanwhile: nothing to deliver any more.
                 if !me.waits.is_waiting(&id) && matches!(me.due(&id), Ok(None)) {
                     me.saved.forget(&id);

@@ -98,6 +98,7 @@ impl ShipTrees {
                         if let Err(e) = self.ship(&id).await {
                             tracing::error!(task = id, error = %e, "shipping a finished tree failed");
                         }
+                        self.look_how_it_lands(&id).await;
                     }
                 }
                 Ok(None) if offered.is_some() => {}

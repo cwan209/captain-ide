@@ -75,6 +75,14 @@ impl ShipTrees {
         Ok(())
     }
 
+    /// After every way a finished task's work goes out, not only the first: a PR below it can have
+    /// been squashed while the task was open, or while the network was away (exploratory test, 12/24).
+    pub(super) async fn look_how_it_lands(&self, id: &str) {
+        if let Err(e) = self.lands_right(id).await {
+            tracing::error!(task = id, error = %e, "could not tell how a finished task's PR lands");
+        }
+    }
+
     /// Brings the default branch into the finished task `id` when its open PR has commits that were
     /// squashed below it and would not land as it should. GitHub says so only where that conflicts.
     pub(super) async fn lands_right(&self, id: &str) -> Result<(), CaptainError> {
