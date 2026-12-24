@@ -150,7 +150,8 @@ pub enum What {
     After,
     AfterDrawing,
     Approach,
-    LeftOut,
+    /// One thing left out on purpose.
+    LeftOut(usize),
     Question(usize),
     /// What there is to know before choosing.
     About(usize),
@@ -164,6 +165,9 @@ pub enum What {
     /// The task's own brief and done-when.
     Brief,
 }
+
+/// What core puts between two things left out (`captain-core` `plans/opening.rs`).
+const LEFT_OUT_GAP: &str = " · "; // lang: as-is
 
 /// Walks the prose from part to part.
 struct Finder<'a> {
@@ -241,8 +245,17 @@ impl Finder<'_> {
             }
         }
         self.labelled(What::Approach, "Approach", o.approach.as_ref())?;
-        let left_out = (!o.left_out.is_empty()).then(|| o.left_out.join(" · "));
-        self.labelled(What::LeftOut, "Left out", left_out.as_ref())
+        if o.left_out.is_empty() {
+            return Some(());
+        }
+        let mut from = self
+            .next("\nLeft out: ", &o.left_out.join(LEFT_OUT_GAP), "")?
+            .start;
+        for (i, one) in o.left_out.iter().enumerate() {
+            self.keep(What::LeftOut(i), &(from..from + one.len()));
+            from += one.len() + LEFT_OUT_GAP.len();
+        }
+        Some(())
     }
 
     /// The code with its fence lines, so it reads as code of its language.
