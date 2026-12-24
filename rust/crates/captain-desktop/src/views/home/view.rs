@@ -19,7 +19,7 @@ use super::shell::{self, Dock};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::views::captain::mode;
-use crate::views::captain::view::CaptainPanel;
+use crate::views::captain::view::{CaptainPanel, LinkFollowed};
 
 /// The page for `Route::Home`.
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
@@ -37,7 +37,7 @@ pub struct Home {
     width: f32,
     /// A file lies over the chat: there is no room beside it.
     covered: bool,
-    _subs: [Subscription; 4],
+    _subs: [Subscription; 5],
 }
 
 /// Gives the chat box the keyboard, but not from an open dialog, and nobody has it when the app came
@@ -82,10 +82,18 @@ impl Home {
         let beside = beside::beside(cx);
         let opened = cx.observe_in(&beside, window, |this, _, window, cx| {
             this.place_keys(window, cx);
-            this.type_on(window, cx);
+            if this.beside.read(cx).is_open() {
+                this.type_on(window, cx);
+            }
             cx.notify();
         });
         let captain = cx.new(|cx| CaptainPanel::new(window, cx));
+        // A file that is gone or came up in another app left the keys nowhere: the next words typed
+        // were lost.
+        let followed =
+            cx.subscribe_in(&captain, window, |this, _, _: &LinkFollowed, window, cx| {
+                this.type_on(window, cx);
+            });
         hand_keys(&captain, window, cx);
         Self {
             captain,
@@ -94,7 +102,7 @@ impl Home {
             split: cx.new(|_| ResizableState::default()),
             width: f32::from(window.viewport_size().width),
             covered: false,
-            _subs: [closed, came, opened, wanted],
+            _subs: [closed, came, opened, wanted, followed],
         }
     }
 
@@ -119,7 +127,8 @@ impl Home {
         let beside = self.beside.read(cx);
         let elsewhere = beside.focus_handle(cx).contains_focused(window, cx)
             || self.shell.read(cx).has_keys(window, cx);
-        if beside.is_open() && !self.covered && !elsewhere {
+        let here = *nav::navigator(cx).read(cx).current() == Route::Home;
+        if here && !self.covered && !elsewhere {
             self.captain.update(cx, |c, cx| c.focus(window, cx));
         }
     }
