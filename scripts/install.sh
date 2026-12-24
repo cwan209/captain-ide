@@ -82,9 +82,11 @@ captain_install() {
   # A command of the same name that Quoll did not write is the person's own (this is the test
   # `capi doctor` and `capi uninstall` use for our shim).
   shim="$HOME/.local/bin/capi"
-  if [ -e "$shim" ] && ! head -c 4096 "$shim" | grep -aq 'CAPTAIN_HOME=.*/daemon/current/bin/cap'; then
-    die "$shim is there already and is not Quoll's: rename or remove it, then run this again (nothing was changed)"
-  fi
+  for s in "$HOME/.local/bin/quoll" "$shim"; do
+    if [ -e "$s" ] && ! head -c 4096 "$s" | grep -aq 'CAPTAIN_HOME=.*/daemon/current/bin/cap'; then
+      die "$s is there already and is not Quoll's: rename or remove it, then run this again (nothing was changed)"
+    fi
+  done
 
   home="${CAPTAIN_HOME:-$HOME/.captain}"
   mkdir -p "$home"
@@ -188,6 +190,8 @@ captain_install() {
     apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
     app="$apps/Quoll.app"
     mkdir -p "$apps"
+    # Left empty by an install that was stopped while it filled the folder (below).
+    rmdir "$app" 2>/dev/null || true
     # Replace only our own app (same bundle id): a Quoll.app from somewhere else stays, and so does
     # the real one when this is a test build (build-rust.ts --test-app).
     bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true; }
@@ -198,8 +202,8 @@ captain_install() {
     fi
     codesign --verify --strict "$1" 2>/dev/null || die "the signature of Quoll.app does not check out"
     # Until 12/24 the app was Captain.app. Its place becomes a link to the new one, so no second app is
-    # left, and a Dock icon, an alias and the old app's own "click to reopen" still find one. Hidden:
-    # in Finder it would look like another app.
+    # left, and the old app's own "click to reopen" still finds one. Hidden: in Finder it would look like
+    # another app.
     old="$apps/Captain.app"
     if [ -d "$old" ] && [ ! -L "$old" ] && [ "$(bundle_id "$old")" = "$(bundle_id "$1")" ]; then
       if [ -e "$app" ]; then rm -rf "$old"; else mv "$old" "$app"; fi
@@ -210,11 +214,15 @@ captain_install() {
     rm -rf "$apps/.Quoll.app.new" "$apps/.Quoll.app.old"
     mv "$1" "$apps/.Quoll.app.new"
     xattr -dr com.apple.quarantine "$apps/.Quoll.app.new" 2>/dev/null || true
-    # Two renames: the app is missing only between them, never half-written. A running app keeps
+    # A Dock icon or an alias of Captain.app remembers the folder itself and does not take the link for
+    # it (Mac mini, 12/24). So our folder stays, at every update, and only what is in it is replaced: two
+    # renames, never a half-written file. If that fails, the whole app is replaced. A running app keeps
     # its old files until it quits.
-    if [ -e "$app" ]; then mv "$app" "$apps/.Quoll.app.old"; fi
-    mv "$apps/.Quoll.app.new" "$app"
-    rm -rf "$apps/.Quoll.app.old"
+    if [ ! -d "$app/Contents" ] || ! { mv "$app/Contents" "$apps/.Quoll.app.old" && mv "$apps/.Quoll.app.new/Contents" "$app/Contents"; }; then
+      if [ -e "$app" ]; then rm -rf "$apps/.Quoll.app.old"; mv "$app" "$apps/.Quoll.app.old"; fi
+      mv "$apps/.Quoll.app.new" "$app"
+    fi
+    rm -rf "$apps/.Quoll.app.old" "$apps/.Quoll.app.new"
     # So Spotlight and `open -a Quoll` find it before Finder has looked at the folder.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
       -f "$app" >/dev/null 2>&1 || true
@@ -325,17 +333,20 @@ captain_install() {
   if [ -f "$shim" ] && ! grep -qF "CAPTAIN_HOME=\"$home\" exec" "$shim"; then
     say "note: $shim was for another Quoll home; it is now for $home"
   fi
-  cat >"$bindir/capi.new" <<EOF
+  # `quoll` is the command; `capi`, its name until 12/24, goes on working: agents and scripts call it.
+  for name in quoll capi; do
+    cat >"$bindir/$name.new" <<EOF
 #!/bin/sh
 CAPTAIN_HOME="$home" exec "$cur/bin/capi" "\$@"
 EOF
-  chmod 755 "$bindir/capi.new"
-  mv -f "$bindir/capi.new" "$bindir/capi"
+    chmod 755 "$bindir/$name.new"
+    mv -f "$bindir/$name.new" "$bindir/$name"
+  done
   # The CLI was called `cap` until 12/15. Remove our old shim, and only ours: the one that execs
   # into this Quoll home.
   if [ -f "$bindir/cap" ] && grep -q "CAPTAIN_HOME=\"$home\" exec" "$bindir/cap" 2>/dev/null; then
     rm -f "$bindir/cap"
-    say "removed the old $bindir/cap shim; the command is now capi"
+    say "removed the old $bindir/cap shim; the command is now quoll"
   fi
   say "installed build $hash in $dest"
   stopped_at="build $hash is installed"

@@ -1,0 +1,309 @@
+//! `captain.pr` (1.63): one thing the person asked for in so many words on one PR, done by the
+//! daemon with their `gh` login. No task, no worker, no verifier (Luke 12/24: "Surely you don't
+//! need opus to just approve a pr"). It rests on their own message or on their answer to a card
+//! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
+
+use captain_core::{
+    Ask, AskListParams, AskState, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin,
+    RunRole,
+};
+use captain_protocol::{CaptainError, ErrorCode};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::recall::is_recalled;
+use super::{Captain, language_nudge};
+use crate::clock::ms_from_iso;
+use crate::domains::captain::pr_words::{
+    Action, Said, card_refusal, is_card_of, is_pr, refusal, takes_back,
+};
+use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
+use crate::domains::proc::Output;
+
+/// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
+const DONE: &str = "pr order ";
+/// An older order may have been overtaken by what happened since.
+const FRESH_MS: i64 = 2 * 60 * 60 * 1000;
+/// How many of the person's newest messages can hold the order.
+const NEWEST: usize = 5;
+
+#[derive(Debug, Deserialize)]
+pub struct PrOrder {
+    pub url: String,
+    pub action: Action,
+    /// The person's words, as they wrote them.
+    pub words: String,
+    /// The comment or the label.
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Seen {
+    state: String,
+    title: String,
+    head_ref_oid: String,
+    base_ref_name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repo {
+    default_branch_ref: Branch,
+}
+
+#[derive(Debug, Deserialize)]
+struct Branch {
+    name: String,
+}
+
+fn invalid(msg: &str) -> CaptainError {
+    CaptainError::new(ErrorCode::Validation, msg)
+}
+
+fn conflict(msg: String) -> CaptainError {
+    CaptainError::new(ErrorCode::Conflict, msg)
+}
+
+/// `text` with runs of white space as one space: a shell argument loses the line breaks.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn spoken(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
+    m.origin == Origin::User && m.kind == CaptainMessageKind::UserText && !is_recalled(items, &m.id)
+}
+
+/// The message or card that orders `p`, or why nothing does.
+fn order(
+    items: &[CaptainMessage],
+    cards: &[Ask],
+    p: &PrOrder,
+    now_ms: i64,
+) -> Result<String, String> {
+    let words = squeezed(&p.words);
+    let fresh = |at: &str| ms_from_iso(at).is_some_and(|t| now_ms - t <= FRESH_MS);
+    let text = p.text.as_deref();
+    let mut why = "the person did not say this lately".to_owned();
+    let said: Vec<(usize, &CaptainMessage)> = items
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, m)| spoken(m, items))
+        .take(NEWEST)
+        .collect();
+    let held_since = |at: &str| {
+        // Every later message, not only the newest: a "wait" does not wear off.
+        let message = items
+            .iter()
+            .filter(|m| spoken(m, items) && m.created_at.as_str() > at)
+            .any(|m| takes_back(&m.body, p.action));
+        let card = cards.iter().any(|a| {
+            let later = a.answered_at.as_deref().is_some_and(|t| t > at);
+            let answer = a.answer.as_deref().unwrap_or_default();
+            later && is_card_of(&a.body, &p.url) && takes_back(answer, p.action)
+        });
+        message || card
+    };
+    let used = |id: &str| {
+        let row = format!("{DONE}{} {} {id}", p.action.name(), p.url);
+        items
+            .iter()
+            .any(|m| m.kind == CaptainMessageKind::Event && m.body == row)
+    };
+    let allowed = |id: &str, at: &str, no: Option<String>| {
+        no.or_else(|| {
+            held_since(at).then(|| "the person said something against it afterwards".to_owned())
+        })
+        .or_else(|| used(id).then(|| "this was already done for these words".to_owned()))
+    };
+    for (i, m) in &said {
+        if words.is_empty() || !squeezed(&m.body).contains(&words) || !fresh(&m.created_at) {
+            continue;
+        }
+        let told = items.iter().take(*i).filter(|m| {
+            matches!(
+                m.kind,
+                CaptainMessageKind::UserText | CaptainMessageKind::AssistantText
+            ) && matches!(m.origin, Origin::User | Origin::CaptainSay)
+        });
+        let said = Said {
+            words: &m.body,
+            before: told.map(|m| m.body.as_str()).collect(),
+        };
+        match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
+            None => return Ok(m.id.clone()),
+            Some(no) => why = no,
+        }
+    }
+    for a in cards {
+        let (Some(answer), Some(at)) = (&a.answer, &a.answered_at) else {
+            continue;
+        };
+        let theirs = a.closed_by.as_deref() == Some("user") && fresh(at);
+        if !theirs || !squeezed(answer).contains(&words) {
+            continue;
+        }
+        let no = card_refusal(&a.body, answer, p.action, &p.url, text);
+        match allowed(&a.id, at, no) {
+            None => return Ok(a.id.clone()),
+            Some(no) => why = no,
+        }
+    }
+    Err(why)
+}
+
+/// `text` as a Markdown quote.
+fn quote(text: &str) -> String {
+    let lines = text.lines().map(|l| format!("> {l}"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// How Captain asks for `p` on a card whose answer then counts.
+fn card_hint(p: &PrOrder) -> String {
+    let (verb, url) = (p.action.name(), &p.url);
+    let (question, more) = match p.action {
+        Action::Comment => (format!("Comment on {url}: <the full comment>"), true),
+        Action::Label => (format!("Label {url} <the label>?"), true),
+        _ => (format!("{verb} {url}?"), false),
+    };
+    let text = if more { " and the same --text" } else { "" };
+    format!(
+        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}"
+    )
+}
+
+/// The line in the chat, in the language of `words`.
+fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, words: &str) -> String {
+    let number = url.rsplit('/').next().unwrap_or_default();
+    // Anybody can write a PR's title: it stays plain words inside the link.
+    let title = title.replace(['[', ']', '`', '<', '>', '*', '\n', '\r'], " ");
+    let link = format!("[#{number} {}]({url})", squeezed(&title));
+    let zh = language_nudge(words).is_some();
+    match (action, zh) {
+        (Action::Approve, true) => format!("已 approve {link}"),
+        (Action::Approve, false) => format!("Approved {link}"),
+        (Action::Merge, true) if merged => format!("已合并 {link}"),
+        (Action::Merge, false) if merged => format!("Merged {link}"),
+        (Action::Merge, true) => format!("已让 GitHub 合并 {link}，还没合进去"),
+        (Action::Merge, false) => format!("Asked GitHub to merge {link}; it is not merged yet"),
+        (Action::Close, true) => format!("已关闭 {link}"),
+        (Action::Close, false) => format!("Closed {link}"),
+        (Action::Comment, true) => format!("已在 {link} 留言：\n\n{}", quote(text)),
+        (Action::Comment, false) => format!("Commented on {link}:\n\n{}", quote(text)),
+        (Action::Label, true) => format!("已给 {link} 加标签 `{text}`"),
+        (Action::Label, false) => format!("Labelled {link} `{text}`"),
+    }
+}
+
+async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
+    let out = Box::pin(run_gh(args, &GhOptions::default())).await;
+    if out.code == 0 {
+        Ok(out)
+    } else {
+        Err(failed(&out))
+    }
+}
+
+async fn look(url: &str) -> Result<Seen, CaptainError> {
+    let fields = "state,title,headRefOid,baseRefName";
+    let out = gh(&["pr", "view", url, "--json", fields]).await?;
+    serde_json::from_str(&out.stdout)
+        .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))
+}
+
+/// Merges `url` the way its repository does; whether it is merged now (a merge queue takes longer).
+async fn merge(url: &str, seen: &Seen) -> Result<bool, CaptainError> {
+    let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
+    let fields = "viewerDefaultMergeMethod,defaultBranchRef";
+    let about = gh(&["repo", "view", repo, "--json", fields]).await?.stdout;
+    let (Some(how), Ok(r)) = (How::of(&about), serde_json::from_str::<Repo>(&about)) else {
+        return Err(CaptainError::new(
+            ErrorCode::Internal,
+            "GitHub did not say how this repository merges PRs",
+        ));
+    };
+    if r.default_branch_ref.name != seen.base_ref_name {
+        // It would go into another PR's branch and nowhere else, and still read as merged.
+        return Err(conflict(format!(
+            "this PR would be merged into {}, not into {}: tell the person and leave it to them",
+            seen.base_ref_name, r.default_branch_ref.name
+        )));
+    }
+    let sha = seen.head_ref_oid.as_str();
+    let done = gh(&["pr", "merge", url, how.flag(), "--match-head-commit", sha]).await;
+    // One that timed out may have merged it.
+    let merged = look(url).await.is_ok_and(|s| s.state == "MERGED");
+    if !merged {
+        done?;
+    }
+    Ok(merged)
+}
+
+impl Captain {
+    pub async fn pr(&self, caller: Option<&str>, p: &PrOrder) -> Result<Value, CaptainError> {
+        let run = caller.map(|id| self.runs.get(id)).transpose()?;
+        let run = run.filter(|r| r.role == RunRole::Captain).ok_or_else(|| {
+            CaptainError::new(ErrorCode::Forbidden, "only Quoll may pass on an order")
+        })?;
+        if !is_pr(&p.url) {
+            return Err(invalid("give the PR's full URL, https://…/pull/<number>"));
+        }
+        let text = p.text.as_deref().map(str::trim).unwrap_or_default();
+        let needs_text = matches!(p.action, Action::Comment | Action::Label);
+        if needs_text == text.is_empty() {
+            return Err(invalid(
+                "--text is the comment or the label, and only for those",
+            ));
+        }
+        let _one = self.pr_orders.lock().await;
+        let source = self.ordered(p)?;
+        let seen = look(&p.url).await?;
+        if seen.state != "OPEN" {
+            let state = seen.state.to_lowercase();
+            return Err(conflict(format!("this PR is already {state}")));
+        }
+        let url = p.url.as_str();
+        let mut merged = false;
+        match p.action {
+            Action::Merge => merged = merge(url, &seen).await?,
+            Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
+            Action::Close => drop(gh(&["pr", "close", url]).await?),
+            Action::Comment => {
+                drop(gh(&["pr", "comment", url, &format!("--body={text}")]).await?);
+            }
+            Action::Label => {
+                drop(gh(&["pr", "edit", url, &format!("--add-label={text}")]).await?);
+            }
+        }
+        let action = p.action.name();
+        tracing::info!(action, url, source, "PR order of the person carried out");
+        self.note(&run.id, &format!("{DONE}{action} {url} {source}"));
+        let said = line(p.action, merged, &seen.title, url, text, &p.words);
+        self.say(&run.id, &said)?;
+        Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
+    }
+
+    /// The person's message or card that asks for `p`.
+    fn ordered(&self, p: &PrOrder) -> Result<String, CaptainError> {
+        let page = self.history(&CaptainHistoryParams {
+            cursor: None,
+            limit: Some(200),
+        })?;
+        let answered = AskListParams {
+            state: Some(AskState::Answered),
+            route_to: Some("user".into()),
+            ..AskListParams::default()
+        };
+        let cards = self.store.query(|c| c.ask_all(&answered))?;
+        order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
+            CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))
+                .with_hint(card_hint(p))
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "pr_tests.rs"]
+mod tests;

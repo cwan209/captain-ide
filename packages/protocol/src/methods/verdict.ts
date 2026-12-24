@@ -42,7 +42,7 @@ export const verdictMethods = defineMethods('verdict', {
     cli: { positional: ['taskId'], examples: ['capi verdict list t_9c1d --json'] },
   }),
 
-  /** Since 1.62.0. */
+  /** Since 1.66.0. */
   checks: method({
     summary:
       "The workspace's verify commands and what they print: the ones running for the task now, or with --run-id the ones that ran before that verifier. Empty when there are none.",

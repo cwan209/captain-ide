@@ -141,6 +141,16 @@ impl Adapter for FakeAgent {
     fn only_ends(&self, signal: &str, payload: &serde_json::Value) -> Vec<i32> {
         self.inner.only_ends(signal, payload)
     }
+    fn runs_own_code(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+        folder: &std::path::Path,
+        captain_home: &std::path::Path,
+    ) -> bool {
+        self.inner
+            .runs_own_code(signal, payload, folder, captain_home)
+    }
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)
     }

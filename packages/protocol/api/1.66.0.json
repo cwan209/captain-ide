@@ -1,5 +1,5 @@
 {
-  "version": "1.62.0",
+  "version": "1.66.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -14067,6 +14067,81 @@
         },
         "required": [
           "message"
+        ],
+        "type": "object"
+      }
+    },
+    "captain.pr": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "captain": "own_run"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "action",
+          "url"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "action": {
+            "enum": [
+              "approve",
+              "merge",
+              "close",
+              "comment",
+              "label"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "words": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "url",
+          "words"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "said": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "action",
+          "said",
+          "source"
         ],
         "type": "object"
       }
