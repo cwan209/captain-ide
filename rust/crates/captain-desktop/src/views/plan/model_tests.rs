@@ -113,6 +113,7 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
         author: "captain".into(),
         body: "请审核\n---\n两个子任务".into(),
         created_at: "2026-12-20T11:00:18.656Z".into(),
+        ..ReviewAsk::default()
     }];
     let line = |d: &PlanData| {
         bar(d)
@@ -198,6 +199,7 @@ fn a_leaders_note_is_signed_as_in_its_comments() {
         author: "run:r_1".into(),
         body: "请审核\n---\n拆成三步".into(),
         created_at: String::new(),
+        ..ReviewAsk::default()
     }];
     let lines = bar(&d).unwrap_or_else(|| unreachable!()).lines;
     assert!(lines.iter().any(|l| l == "负责人：拆成三步"), "{lines:?}");
