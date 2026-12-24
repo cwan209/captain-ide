@@ -217,6 +217,8 @@ impl PlanPage {
             _table: on_table,
             _kept: kept,
         };
+        page.pick_up(cx);
+        cx.observe_self(|p, cx| p.keep_picks(cx)).detach();
         page.sync(cx);
         page
     }

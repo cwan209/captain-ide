@@ -178,6 +178,11 @@ fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
         });
     });
     cx.run_until_parked();
+    let again = handle.update(cx, |_, window, cx| {
+        let view = cx.new(|cx| PlanPage::new(plan::ROOT, window, cx));
+        view.read(cx).swaps == page.read(cx).swaps
+    });
+    assert!(again.unwrap(), "a page built again has the pick");
     let show = |id: &str, follows: bool, cx: &mut TestAppContext| {
         let mut ask = ask.clone();
         ask.id = id.into();
