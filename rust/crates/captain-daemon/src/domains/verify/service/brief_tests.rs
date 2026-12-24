@@ -15,6 +15,7 @@ async fn a_verifier_runs_little_and_blames_the_work_for_nothing_else() {
     for told in [
         "by name and never a whole suite, on a copy of",
         "never stop, remove or prune a container",
+        "never measure the old code again",
         "in square brackets: `[2] Run the unit tests`",
         "\"could not be checked here\"",
     ] {
