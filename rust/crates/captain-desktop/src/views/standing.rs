@@ -3,6 +3,7 @@
 //! 12/23), so every state but done is told in words.
 
 use super::asks::card::Kind;
+use super::asks::daemon_text;
 use super::status::Status;
 use super::task::rows::still_waits;
 use crate::store::model::{Data, Node};
@@ -32,6 +33,8 @@ pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -
             _ => label.to_owned(),
         },
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
+        // An agent was at it and was stopped: it did start.
+        Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
         Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
         Status::Running | Status::Paused | Status::Failed => counted(),
@@ -57,11 +60,20 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
         Kind::Permission | Kind::TerminalPermission => t!("要你批准", "permission"),
         Kind::PlanReview => t!("看计划", "review plan"),
         Kind::PickVersion => t!("选版本", "pick a version"),
-        Kind::Question | Kind::TerminalQuestion => t!("回答问题", "question"),
+        // The daemon's trouble with a task asks nothing: its card's heading says what it is.
+        Kind::Question => daemon_text::said(ask)
+            .map(|s| s.label)
+            .filter(|l| *l != Kind::Question.label())
+            .unwrap_or_else(question),
+        Kind::TerminalQuestion => question(),
         Kind::VerifyFail | Kind::Void => t!("验收没过", "check failed"),
         Kind::Blocked => t!("没做完", "not finished"),
         Kind::Handover | Kind::Interrupted | Kind::Note => t!("停下来了", "stopped"),
     })
+}
+
+fn question() -> &'static str {
+    t!("回答问题", "question")
 }
 
 fn waits_for(d: &Data, n: &Node) -> Option<String> {
