@@ -32,20 +32,19 @@ async function say(w: World, text: string): Promise<void> {
 }
 
 /**
- * Captain runs `capi captain pr …` with its own identity; what came out. A loop it started before
+ * Captain runs `command` with its own identity; what came out. A loop it started before
  * runs it: a "RUN …" sent now would itself be a message of the person after their order.
  */
-async function order(w: World, args: string): Promise<string> {
+async function asCaptain(w: World, command: string): Promise<string> {
   const [script, out] = [join(w.home, 'order.sh'), join(w.home, 'order.out')];
   rmSync(out, { force: true });
-  writeFileSync(
-    `${script}.tmp`,
-    `capi captain pr ${args} >${out}.tmp 2>&1; mv ${out}.tmp ${out}\n`,
-  );
+  writeFileSync(`${script}.tmp`, `${command} >${out}.tmp 2>&1; mv ${out}.tmp ${out}\n`);
   renameSync(`${script}.tmp`, script);
   await until('the order', () => existsSync(out));
   return readFileSync(out, 'utf8');
 }
+
+const order = (w: World, args: string) => asCaptain(w, `capi captain pr ${args}`);
 
 async function start(): Promise<World> {
   const w = await world({ github: { viewer: 'luke' }, agents: { captain: 'captain-exec' } });
@@ -92,11 +91,14 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     await say(w, `${PR} can go`);
     const refused = await order(w, `merge ${PR} --words 'can go'`);
     expect(refused).toContain('capi ask create');
-    const { ask } = await w.capJson<{
-      ask: { id: string };
-    }>`ask create ${`Merge ${PR}?`} --route-to user --options Merge --options ${'Leave it'}`;
+    // Quoll's own card: only the answer to one of those is also put into the chat.
+    const card = `ask create 'Merge ${PR}?' --route-to user --options Merge --options 'Leave it'`;
+    const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
     expect(await order(w, `merge ${PR} --words Merge`)).toContain('Not done');
-    await w.capJson`ask answer ${ask.id} --text Merge`;
+    await w.capJson`ask answer ${id} --text Merge`;
+    await until('the answer in the chat', async () =>
+      (await rows(w)).some((m) => m.body.startsWith('Answer to your question')),
+    );
     expect(await order(w, `merge ${PR} --words Merge`)).toContain('Merged');
     expect(writes(w)).toEqual([
       ['pr', 'merge', PR, '--squash', '--match-head-commit', '0000000aaaa'],
@@ -105,6 +107,20 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     // A date makes it no order for now.
     await say(w, `merge ${STACKED} tomorrow`);
     expect(await order(w, `merge ${STACKED} --words merge`)).toContain('more than a plain order');
+
+    // Commits they have not seen do not go in on an older word.
+    w.github?.set([
+      {
+        repo: 'acme/app',
+        number: 42,
+        title: 'Colours',
+        baseRef: 'spacing',
+        headAt: '2999-01-01T00:00:00Z',
+      },
+    ]);
+    await say(w, `approve ${STACKED}`);
+    expect(await order(w, `approve ${STACKED} --words approve`)).toContain('after the person');
+    w.github?.set([{ repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' }]);
 
     // Into another PR's branch it would go nowhere and still read as merged.
     await say(w, `merge ${STACKED}`);

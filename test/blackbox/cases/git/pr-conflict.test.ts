@@ -44,5 +44,45 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`ask dismiss ${card?.id ?? ''}`;
       await until('the tree to be done', async () => (await node(w, root.id)).intent === 'done');
     });
+
+    // Exploratory TQ78 (12/24): the conflict showed on the branches of the parts, which have no PR.
+    test('in two parts of a plan, the question is about the PR, not the part', async () => {
+      const w = await world({
+        github: { viewer: 'luke' },
+        agents: { worker: 'commit-shared', verifier: 'verify-pass', leader: 'idle' },
+        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
+      });
+      const add = async (title: string, parent?: string) => {
+        const { task } = await (parent === undefined
+          ? w.capJson<{ task: Task }>`task new ${title} --phase draft --brief go --acceptance ok`
+          : w.capJson<{
+              task: Task;
+            }>`task new ${title} --parent ${parent} --phase draft --brief go --acceptance ok`);
+        return task;
+      };
+      const split = async (t: Task) =>
+        w.capJson`task set ${t.id} --pr-per-subtask --expect-version ${t.version}`;
+      const root = await add('Tree');
+      await split(root);
+      const tasks: string[] = [];
+      for (const title of ['One', 'Two']) {
+        const part = await add(title, root.id);
+        await split(part);
+        tasks.push((await add(`${title} inside`, part.id)).id);
+      }
+      const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+      await w.capJson`plan approve ${root.id} --expect-version ${now.version}`;
+      const cards = async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.filter(
+          (a) => a.kind === 'stuck',
+        );
+      await until('the question', async () => (await cards()).length > 0, 60_000);
+      await sleep(3000);
+      const open = await cards();
+      expect(open).toHaveLength(1);
+      expect(open[0]?.body).toContain('conflicts with another finished subtask');
+      expect(tasks).toContain(open[0]?.taskId);
+      expect((await node(w, root.id)).intent).toBe('todo');
+    });
   },
 );

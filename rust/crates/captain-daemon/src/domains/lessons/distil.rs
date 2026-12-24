@@ -2,7 +2,7 @@
 //! from reading 65 lessons it made of 82 real trees (12/24): without them it wrote down one-off
 //! approvals, the task tool's own troubles and what the repository's documents say already.
 
-use captain_core::domains::lessons::{Lesson, NewLesson};
+use captain_core::domains::lessons::{Lesson, NewLesson, TreeRecord};
 use captain_protocol::CaptainError;
 use serde::Deserialize;
 
@@ -33,16 +33,23 @@ Write title and body in the language the person writes in. Most tasks teach noth
 
 Answer: {"lessons": [{"kind": "rule|pitfall|fact", "title": "<at most 12 words>", "body": "<at most 2 sentences: what to do, and when>", "evidence": "<short exact quote from the record>"}]}"#;
 
-pub fn prompt(title: &str, record: &str, docs: &str, noted: &[Lesson]) -> String {
+/// For a task that was read before.
+const AGAIN: &str = "The task was read for lessons before, and the person has decided on those, the ones they did not want too. Write down only what the lines below teach, which came since, and give a quote from these lines as evidence for every kind.";
+
+pub fn prompt(title: &str, record: &TreeRecord, docs: &str, noted: &[Lesson]) -> String {
     let noted: Vec<String> = noted
         .iter()
         .map(|l| format!("- {}: {}", l.title, l.body))
         .collect();
     let or_none = |s: String| if s.is_empty() { "(none)".into() } else { s };
+    let fresh = record.fresh.as_ref().map_or_else(String::new, |f| {
+        format!("\n# New since the last time\n{AGAIN}\n\n{f}\n")
+    });
     format!(
-        "{RULES}\n\n# The repository's documents\n{}\n\n# Lessons already noted\n{}\n\n# Record of the task \"{title}\"\n{record}\n",
+        "{RULES}\n\n# The repository's documents\n{}\n\n# Lessons already noted\n{}\n\n# Record of the task \"{title}\"\n{}\n{fresh}",
         or_none(docs.to_owned()),
         or_none(noted.join("\n")),
+        record.text,
     )
 }
 
@@ -69,7 +76,7 @@ fn said(evidence: &str, record: &str) -> bool {
 /// The lessons in the model's answer that can be shown to the person.
 pub fn lessons(
     answer: &str,
-    record: &str,
+    record: &TreeRecord,
     noted: &[Lesson],
 ) -> Result<Vec<NewLesson>, CaptainError> {
     let json = answer
@@ -83,13 +90,17 @@ pub fn lessons(
             format!("the model's answer has no lessons in it: {e}"),
         )
     })?;
-    let record = words(record);
+    let (again, record) = match &record.fresh {
+        Some(fresh) => (true, words(fresh)),
+        None => (false, words(&record.text)),
+    };
     let usable = |l: &NewLesson| {
         ["rule", "pitfall", "fact"].contains(&l.kind.as_str())
             && !l.title.trim().is_empty()
             && !l.body.trim().is_empty()
-            // A rule nobody said would be the worst to pass on.
-            && (l.kind != "rule" || said(&l.evidence, &record))
+            // A rule nobody said would be the worst to pass on; and what the person dropped comes
+            // back from the old part of a record, unless the quote must be new.
+            && ((l.kind != "rule" && !again) || said(&l.evidence, &record))
             && !noted.iter().any(|n| n.title == l.title.trim())
     };
     Ok(all
@@ -112,6 +123,14 @@ mod tests {
 
     use super::*;
 
+    fn first(text: &str) -> TreeRecord {
+        TreeRecord {
+            text: text.into(),
+            fresh: None,
+            telling: true,
+        }
+    }
+
     fn of(kind: &str, title: &str, evidence: &str) -> serde_json::Value {
         json!({ "kind": kind, "title": title, "body": "b", "evidence": evidence })
     }
@@ -127,7 +146,7 @@ mod tests {
             of("fact", "facts may be put in other words", "seen in the log"),
             of("tip", "unknown kind", "x"),
         ]});
-        let got = lessons(&format!("```json\n{answer}\n```"), record, &[]).unwrap();
+        let got = lessons(&format!("```json\n{answer}\n```"), &first(record), &[]).unwrap();
         let titles: Vec<&str> = got.iter().map(|l| l.title.as_str()).collect();
         assert_eq!(titles, ["prices", "cut", "facts may be put in other words"]);
     }
@@ -136,8 +155,31 @@ mod tests {
     fn at_most_three_and_an_answer_without_json_is_a_failure() {
         let many: Vec<_> = (0..5).map(|n| of("fact", &n.to_string(), "")).collect();
         let answer = json!({ "lessons": many }).to_string();
-        assert_eq!(lessons(&answer, "", &[]).unwrap().len(), 3);
-        assert!(lessons(r#"{"lessons": []}"#, "", &[]).unwrap().is_empty());
-        assert!(lessons("I found nothing.", "", &[]).is_err());
+        assert_eq!(lessons(&answer, &first(""), &[]).unwrap().len(), 3);
+        assert!(
+            lessons(r#"{"lessons": []}"#, &first(""), &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(lessons("I found nothing.", &first(""), &[]).is_err());
+    }
+
+    #[test]
+    fn a_task_read_again_teaches_only_what_is_new() {
+        let record = TreeRecord {
+            fresh: Some("- COMMENT: Dates as 24 Dec".into()),
+            ..first("- COMMENT: Prices with A$\n- COMMENT: Dates as 24 Dec")
+        };
+        let answer = json!({ "lessons": [
+            of("rule", "dropped once", "Prices with A$"),
+            of("pitfall", "dropped too", "in other words"),
+            of("rule", "dates", "Dates as 24 Dec"),
+        ]});
+        let got = lessons(&answer.to_string(), &record, &[]).unwrap();
+        let titles: Vec<&str> = got.iter().map(|l| l.title.as_str()).collect();
+        assert_eq!(titles, ["dates"]);
+        let asked = prompt("Menu", &record, "", &[]);
+        assert!(asked.ends_with(&format!("{AGAIN}\n\n- COMMENT: Dates as 24 Dec\n")));
+        assert!(!prompt("Menu", &first("x"), "", &[]).contains(AGAIN));
     }
 }

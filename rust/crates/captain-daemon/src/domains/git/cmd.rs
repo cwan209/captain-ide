@@ -17,6 +17,10 @@ use captain_protocol::{CaptainError, ErrorCode};
 use super::hiccup;
 use crate::domains::proc::{self, Output, Spec};
 
+/// For every fetch in the person's repository: `git pull` reads `FETCH_HEAD` after its own fetch, so a
+/// branch another fetch noted there meanwhile was merged into theirs too.
+pub const NOT_THEIRS: &str = "--no-write-fetch-head";
+
 /// Everything config can make git run, off. Pinning already makes the config the person's own,
 /// which the sandbox keeps agents out of; these hold even when it is not (an unpinned discovery
 /// call, a repository the person keeps somewhere agents can write).

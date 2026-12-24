@@ -18,7 +18,7 @@ async fn home() -> Harness {
         ("CAPTAIN_LESSONS", "1"),
         ("CAPTAIN_LESSONS_SWEEP_S", "0.05"),
         ("CAPTAIN_LESSONS_SETTLE_S", "0.001"),
-        ("CAPTAIN_LESSONS_PAUSE_S", "0.05"),
+        ("CAPTAIN_LESSONS_PAUSE_S", "0.01"),
         ("CAPTAIN_CLAUDE_PATH", claude.to_str().unwrap()),
         ("HOME", dir.to_str().unwrap()),
         ("PATH", &std::env::var("PATH").unwrap()),
@@ -134,7 +134,7 @@ async fn a_finished_task_is_read_and_its_lessons_wait_for_the_person() {
 #[tokio::test]
 async fn it_gives_up_on_a_task_the_model_does_not_answer_for() {
     let h = home().await;
-    let said = r#"{"is_error":true,"result":"You've hit your limit"}"#;
+    let said = r#"{"is_error":true,"result":"Prompt is too long"}"#;
     std::fs::write(there(&h, "answer"), said).unwrap();
     switch(&h, ON);
     finished(&h, "Menu", Some("Prices with A$")).await;
@@ -143,7 +143,48 @@ async fn it_gives_up_on_a_task_the_model_does_not_answer_for() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let log = log(&h);
     assert!(
-        log.contains("could not read this task: You've hit your limit"),
+        log.contains("could not read this task: Prompt is too long"),
         "{log}"
     );
+}
+
+#[tokio::test]
+async fn a_usage_limit_costs_no_task_its_lessons() {
+    let h = home().await;
+    let said = r#"{"is_error":true,"result":"You've hit your limit"}"#;
+    std::fs::write(there(&h, "answer"), said).unwrap();
+    switch(&h, ON);
+    finished(&h, "Menu", Some("Prices with A$")).await;
+    // Longer than a task that cannot be read is tried.
+    until("tried", || calls(&h) > 3).await;
+    assert_eq!(unread(&h), 1);
+    answers(
+        &h,
+        &json!([{ "kind": "rule", "title": "Prices", "body": "Write A$.", "evidence": "Prices with A$" }]),
+    );
+    until("read", || unread(&h) == 0).await;
+    assert_eq!(list(&h).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_dropped_lesson_does_not_come_back_when_the_task_goes_on() {
+    let h = home().await;
+    let prices = json!({ "kind": "rule", "title": "Prices", "body": "Write A$.", "evidence": "Prices with A$" });
+    answers(&h, &json!([prices]));
+    switch(&h, ON);
+    let id = finished(&h, "Menu", Some("Prices with A$")).await;
+    until("read", || unread(&h) == 0).await;
+    let found = list(&h).await;
+    h.ok("lesson.drop", json!({ "id": found[0]["id"] })).await;
+    let dates = json!({ "kind": "rule", "title": "Dates", "body": "Day first.", "evidence": "Dates as 24 Dec" });
+    answers(&h, &json!([prices, dates]));
+    set_intent(&h.store, &id, TaskIntent::Todo);
+    h.rt.clock.advance(1000);
+    let p = json!({ "taskId": id, "field": "brief", "quote": "b", "body": "Dates as 24 Dec" });
+    h.ok("comment.add", p).await;
+    set_intent(&h.store, &id, TaskIntent::Done);
+    h.rt.clock.advance(1000);
+    until("read again", || calls(&h) == 2 && unread(&h) == 0).await;
+    let titles: Vec<Value> = list(&h).await.iter().map(|l| l["title"].clone()).collect();
+    assert_eq!(titles, ["Dates"]);
 }

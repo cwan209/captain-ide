@@ -86,6 +86,19 @@ fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
     Ok(false)
 }
 
+/// Left undone there, it is not done any more: nothing under a cancelled task starts.
+fn in_cancelled_part(c: &Core, task: &Task) -> Result<bool, CaptainError> {
+    let mut at = task.parent_id.clone();
+    while let Some(id) = at {
+        let above = c.task_row(&id)?;
+        if above.intent == TaskIntent::Cancelled {
+            return Ok(true);
+        }
+        at = above.parent_id;
+    }
+    Ok(false)
+}
+
 /// `task` landed without a PR or had nothing for one. Where there is nowhere to open PRs, the whole
 /// tree lands at once.
 fn went_without_pr(c: &Core, task: &str) -> Result<bool, CaptainError> {
@@ -111,6 +124,7 @@ fn without_pr(c: &Core, task: &str) -> Result<Option<Vec<Task>>, CaptainError> {
         }
         any = true;
         if unit.intent != TaskIntent::Cancelled
+            && (unit.intent == TaskIntent::Done || !in_cancelled_part(c, &unit)?)
             && c.worktree_for_task(&unit.id)?.is_some()
             && prs_under(c, &unit.id)?.is_empty()
             && !went_without_pr(c, &unit.id)?
@@ -127,6 +141,9 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
         TaskIntent::Cancelled => return Ok(Stand::Never("it was cancelled")),
         TaskIntent::Done => {}
         _ if first.archived_at.is_some() => return Ok(Stand::Never("it was archived unfinished")),
+        _ if in_cancelled_part(c, &first)? => {
+            return Ok(Stand::Never("the part it is in was cancelled"));
+        }
         _ => return Ok(Stand::Waits),
     }
     let prs = match without_pr(c, &first.id)? {

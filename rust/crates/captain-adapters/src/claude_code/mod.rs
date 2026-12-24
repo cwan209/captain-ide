@@ -3,6 +3,7 @@
 mod activity;
 pub mod approval;
 mod check_call;
+mod check_places;
 pub mod closing_log;
 pub mod context_log;
 mod draft;
@@ -367,7 +368,7 @@ impl Adapter for ClaudeCode {
         Some(question::plan(q))
     }
 
-    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, String> {
+    fn answer(&self, stdout: &str) -> Result<crate::types::Answer, crate::types::NoAnswer> {
         question::answer(stdout)
     }
 
