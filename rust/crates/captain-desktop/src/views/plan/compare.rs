@@ -334,7 +334,7 @@ impl PlanPage {
             || self
                 .talk
                 .iter()
-                .any(|c| !c.resolved && c.range.as_ref().is_some_and(|r| on_code(r.start)))
+                .any(|c| !c.settled() && c.range.as_ref().is_some_and(|r| on_code(r.start)))
     }
 
     /// The few lines that show what an option means, its file above them.

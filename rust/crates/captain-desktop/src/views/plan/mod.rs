@@ -18,6 +18,10 @@ pub mod plain;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod answers;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod answers_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod approve;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod approve_tests;
