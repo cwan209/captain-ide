@@ -26,6 +26,7 @@ mod connectors;
 mod crashed;
 mod digest_note;
 mod done_news;
+mod last_question;
 mod launch;
 mod made;
 mod part_pr;
