@@ -441,6 +441,42 @@ async fn a_plan_sent_back_to_a_leader_comes_again() {
     assert_eq!(turn_ends().await, 1, "then as it is");
 }
 
+/// After a restart Captain is idle before the leader it waits for has started again: the net filed
+/// a plan without a single subtask (a day with real Claude, 12/24).
+#[tokio::test]
+async fn a_leader_that_waits_to_start_is_still_the_planner() {
+    let h = Harness::new(true).await;
+    let (_, root) = captain_plan(&h).await;
+    let mut captain = h.store.query(captain_core::Core::runs_active).unwrap();
+    let captain = captain.remove(0).run;
+    let leader = json!({
+        "taskId": root, "role": "leader", "adapter": "fake", "model": "haiku",
+        "cwd": "/tmp", "runToken": "tok-waits-to-start", "logPath": "/tmp/x.log",
+    });
+    let leader = serde_json::from_value(leader).unwrap();
+    let leader = h
+        .store
+        .command_as("system", |c, ctx| c.run_create(ctx, &leader))
+        .unwrap()
+        .run;
+    assert_eq!(leader.run.state, RunState::Queued);
+    let idle = captain_core::Run {
+        state: RunState::Idle,
+        ..captain
+    };
+    for _ in 0..3 {
+        h.rt.bus.emit(&RunChanged(idle.clone()));
+        settle().await;
+    }
+    let asks = h.ok("ask.list", json!({"taskId": root})).await;
+    assert!(asks["items"].as_array().unwrap().is_empty());
+    let notes = notified(&h);
+    assert!(
+        !notes.iter().any(|t| t.starts_with("[plan not submitted]")),
+        "{notes:?}"
+    );
+}
+
 /// Pausing a tree stops its planner mid-plan: the net then filed the half-written plan for review.
 #[tokio::test]
 async fn the_net_leaves_a_paused_tree_alone_until_it_is_resumed() {
