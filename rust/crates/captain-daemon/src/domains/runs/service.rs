@@ -37,7 +37,7 @@ mod limit;
 mod network;
 mod never_started;
 mod new_tools;
-mod outage;
+pub(crate) mod outage;
 mod own_process;
 mod own_tmp;
 mod popups;

@@ -28,6 +28,7 @@ mod digest_note;
 mod done_news;
 mod launch;
 mod made;
+mod outage;
 mod part_pr;
 mod policy;
 mod raw;
@@ -50,6 +51,7 @@ use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, wri
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domains::runs::Runs;
+use crate::domains::runs::service::outage::Outages;
 use crate::events::{Committed, PublishedEvent};
 use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
@@ -151,6 +153,7 @@ struct State {
     session_up: bool,
     /// The first message the current run was launched with, to retry it on a fresh session.
     launch_brief: String,
+    outages: Outages,
     /// Crashes since a turn last ended (`crashed`).
     crashes: u8,
     /// The connectors the current run was launched with (`connectors`).
@@ -238,6 +241,7 @@ impl Captain {
                 shutting_down: false,
                 session_up: false,
                 launch_brief: String::new(),
+                outages: Outages::default(),
                 crashes: 0,
                 tools: connectors::Tools::new(),
                 prompt_pending: None,
@@ -651,6 +655,7 @@ impl Captain {
         for row in &rows {
             self.record_logged(&m.run_id, row);
         }
+        self.watch_outage(&m.run_id, &m.event);
         if matches!(m.event, captain_adapters::AgentEvent::TurnEnded { .. })
             && self.lock().rotate_after.as_deref() == Some(m.run_id.as_str())
             && let Some(me) = self.me.upgrade()

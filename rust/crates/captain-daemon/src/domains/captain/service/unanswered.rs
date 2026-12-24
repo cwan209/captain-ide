@@ -19,17 +19,24 @@ use super::{Captain, wire_text};
 
 const CUT_OFF: &str = "Captain's daemon restarted";
 pub(super) const CRASHED: &str = "Captain's process ended unexpectedly";
+pub(super) const OUTAGE: &str = "Claude's servers could not be reached";
+
+/// How the chat records a turn that an error ended (`chat.rs`).
+const ERROR: &str = "error (";
 
 /// The daemon's own upkeep: nothing is lost with it (the next checkpoint is asked for again).
-const UPKEEP: [&str; 4] = [
+const UPKEEP: [&str; 5] = [
     CUT_OFF,
     CRASHED,
+    OUTAGE,
     "Checkpoint time",
     "Continue from the checkpoint above",
 ];
 
 fn is_told(body: &str) -> bool {
-    [CUT_OFF, CRASHED].iter().any(|t| body.starts_with(t))
+    [CUT_OFF, CRASHED, OUTAGE]
+        .iter()
+        .any(|t| body.starts_with(t))
 }
 
 /// The messages, oldest first, that may have no answer. `busy`: Captain was in a turn at the end.
@@ -63,6 +70,10 @@ fn unanswered<'a>(
                         && items[i + 1..]
                             .iter()
                             .any(|n| n.turn_id == m.turn_id && n.kind == ToolCall))
+                    // Claude's own words about the error, or what it wrote before it.
+                    && !items[i + 1..].iter().any(|n| {
+                        n.turn_id == m.turn_id && n.kind == Event && n.body.starts_with(ERROR)
+                    })
             }
             Event => m.body == "interrupted",
             _ => false,
@@ -125,7 +136,8 @@ pub(super) fn list(cut: &[CaptainMessage]) -> String {
         .join("\n\n")
 }
 
-/// What Captain is told about them, starting with `why` ([`CUT_OFF`] or [`CRASHED`]).
+/// What Captain is told about them, starting with `why` ([`CUT_OFF`], [`CRASHED`] or
+/// [`OUTAGE`]).
 pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
     let answer = if cut.iter().any(|m| m.origin == Origin::User) {
         " The person reads your reply to this message in the chat: answer them in it, as if they had just written, and do not mention this note."
@@ -142,6 +154,19 @@ impl Captain {
     /// The message for a Captain resumed by a new daemon, or `None` when it had answered everything.
     pub(super) fn cut_off_by_restart(&self, last: &Run) -> Result<Option<String>, CaptainError> {
         Ok(self.unanswered(last)?.map(|cut| told(CUT_OFF, &cut)))
+    }
+
+    /// The message for a Captain that sits at its prompt after an outage, `None` for nothing left.
+    pub(super) fn cut_off_by_outage(&self, run_id: &str) -> Result<Option<String>, CaptainError> {
+        let page = self.history(&CaptainHistoryParams {
+            cursor: None,
+            limit: Some(500),
+        })?;
+        let cut: Vec<_> = unanswered(&page.items, false, &self.runs.maybe_unread(run_id))
+            .into_iter()
+            .cloned()
+            .collect();
+        Ok((!cut.is_empty()).then(|| told(OUTAGE, &cut)))
     }
 
     /// What the ended Captain run `last` may not have answered, `None` for nothing.
@@ -266,9 +291,30 @@ mod tests {
         assert!(left(&rows, true).is_empty());
     }
 
+    /// Real Claude Code 12/24: in the dock its words about the error look like an answer.
+    #[test]
+    fn a_turn_that_an_error_ended_answered_nothing() {
+        let failed = "error (api): API Error: Repeated 529 Overloaded errors";
+        let rows = [
+            ("0", ME, UserText, "zero"),
+            ("0", ME, AssistantText, "answered"),
+            ("1", ME, UserText, "one"),
+            (
+                "1",
+                ME,
+                AssistantText,
+                "API Error: Repeated 529 Overloaded errors",
+            ),
+            ("1", ME, Event, failed),
+            ("2", ME, UserText, "two"),
+            ("2", ME, Event, failed),
+        ];
+        assert_eq!(left(&rows, false), ["one", "two"]);
+    }
+
     #[test]
     fn told_once_it_is_told_again_only_if_that_was_cut_off_too() {
-        for why in [CUT_OFF, CRASHED] {
+        for why in [CUT_OFF, CRASHED, OUTAGE] {
             let note = told(why, &history(&[("1", ME, UserText, "one")]));
             let mut rows = vec![("1", ME, UserText, "one"), ("t", SYS, UserText, &note)];
             assert_eq!(left(&rows, true), ["one"]);
