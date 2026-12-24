@@ -227,10 +227,16 @@ impl Leaders {
                 if task.task.id == root.task.id {
                     continue;
                 }
+                // Read as an accident, the leader started it again after 15 s (real Claude, 12/25).
+                let by = if self.rt.run_control().stopped_by_person(&run.id) {
+                    " The person stopped it themselves: do not start it again, and give its work to no other agent, until they say so. The rest of the tree goes on."
+                } else {
+                    ""
+                };
                 self.note(
                     &root.task.id,
                     format!(
-                        "Worker {} on \"{}\" stopped ({}); the task is {}.",
+                        "Worker {} on \"{}\" stopped ({}); the task is {}.{by}",
                         short_id(&run.id),
                         task.task.title,
                         run.state.as_str(),

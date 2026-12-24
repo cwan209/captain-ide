@@ -351,6 +351,31 @@ fn stopped(h: &Harness, run: &str) {
         .unwrap();
 }
 
+#[tokio::test]
+async fn the_leader_hears_who_stopped_a_worker() {
+    let h = Harness::new(true).await;
+    let (_, a, b) = plan(&h).await;
+    let s = scheduler(&h, 3);
+    s.pass().await;
+    let [by_hand, died] = [&a, &b].map(|id| h.agent(RunRole::Worker, Some(id)).run.unwrap().id);
+    *h.runs.stopped_by_person.lock().unwrap() = Some(by_hand.clone());
+    for run in [&by_hand, &died] {
+        stopped(&h, run);
+    }
+    let events = crate::events::EventLog::read(&*h.store, 0).unwrap();
+    let events: Vec<Arc<Value>> = events.into_iter().map(|e| e.json).collect();
+    s.leaders.observe(&events).unwrap();
+    s.pass().await;
+    let news: Vec<String> = sent(&h).into_iter().map(|(_, t)| t).collect();
+    let line = |title: &str| {
+        let of = format!("on \"{title}\" stopped (killed)");
+        let mut lines = news.iter().flat_map(|t| t.lines());
+        lines.find(|l| l.contains(&of)).unwrap().to_owned()
+    };
+    assert!(line("a").contains("do not start it again"), "{news:?}");
+    assert!(!line("b").contains("The person"), "{news:?}");
+}
+
 /// #663: stopping runs alone did not hold a tree; blocking its root pauses it, todo resumes.
 #[tokio::test]
 async fn blocking_a_tree_pauses_it_and_todo_resumes_it() {
