@@ -91,6 +91,7 @@ impl Verify {
                     kept,
                 ))),
             );
+            let effort = me.verifier_effort(&task_id)?;
             let mut started = Vec::new();
             started.extend(me.seat_leader(&task_id, id, judge, &brief).await?);
             let panel_models: &[String] = if started.is_empty() { &models } else { &[] };
@@ -98,6 +99,7 @@ impl Verify {
                 let mut req =
                     StartRunRequest::new(&task_id, RunRole::Verifier, brief.clone(), m.clone());
                 req.policy = Some(verifier_policy());
+                req.effort.clone_from(&effort);
                 match me.rt.run_control().start_run(req, "system").await {
                     Ok(run) => {
                         started.push(run.id.clone());

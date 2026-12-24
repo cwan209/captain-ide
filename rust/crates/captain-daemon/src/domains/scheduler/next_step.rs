@@ -516,7 +516,8 @@ impl<'a> Look<'a> {
             if !n.ready && self.runs_of(&t.id).is_empty() {
                 return Ok(Next::Wait(Wait::Tasks));
             }
-            let starts_itself = subtask || self.c.approved_from_draft(&t.id)?;
+            let starts_itself =
+                subtask || self.c.approved_from_draft(&t.id)? || self.c.waited_for_merge(&t.id)?;
             // The scheduler would not start it by itself (`startable`).
             return Ok(Next::stuck(Why::NotStarted).or_wait(starts_itself, Wait::Person));
         };
