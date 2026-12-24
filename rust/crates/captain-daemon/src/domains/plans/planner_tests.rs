@@ -411,4 +411,19 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     );
     h.rt.clock.advance(60_000);
     submit(&h, &l, &root).await.unwrap();
+    h.ok("plan.check", json!({"id": root})).await;
+
+    // Its checker knows what they asked for, and does not report it.
+    let briefs: Vec<String> = h
+        .runs
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            RunCall::Start(r) if r.role == RunRole::Verifier => Some(r.brief),
+            _ => None,
+        })
+        .collect();
+    let brief = briefs.last().expect("a plan check");
+    assert!(brief.contains("## What the person asked for"), "{brief}");
+    assert!(brief.ends_with("- no groups"), "{brief}");
 }

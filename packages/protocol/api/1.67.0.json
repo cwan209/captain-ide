@@ -1,5 +1,5 @@
 {
-  "version": "1.64.0",
+  "version": "1.67.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -9019,6 +9019,106 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      }
+    },
+    "verdict.checks": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "taskId"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "runId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "taskId": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "taskId"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "commands": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "anyOf": [
+                    {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "output": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "anyOf": [
+                    {
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "waiting",
+                    "running",
+                    "passed",
+                    "failed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command",
+                "state",
+                "startedAt",
+                "endedAt",
+                "output"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "commands"
         ],
         "type": "object"
       }

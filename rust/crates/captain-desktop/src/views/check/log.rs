@@ -20,9 +20,10 @@ mod tests {
 
     #[test]
     fn only_a_failure_has_words() {
-        let ended = |ok| Step {
-            ok,
-            ..Step::default()
+        let ended = |ok| {
+            let mut step = Step::default();
+            step.ok = ok;
+            step
         };
         assert_eq!(trouble(&ended(Some(false))).as_deref(), Some("出错"));
         assert_eq!(trouble(&ended(Some(true))), None);

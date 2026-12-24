@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::super::next_step::last_worker;
 use super::*;
-use crate::testkit::{Harness, RunCall, live_run};
+use crate::testkit::{Harness, RunCall, live_run, set_intent_as};
 
 async fn ended(h: &Harness, title: &str) -> String {
     let v = h
@@ -61,6 +61,41 @@ async fn one_card_after_several_passes_and_never_a_second() {
         )
     );
     passes(&h, 3 * PASSES);
+    assert_eq!(open(&h).len(), 1);
+}
+
+/// The live one, once there is one.
+async fn verifier(h: &Harness) -> captain_core::Run {
+    for _ in 0..500 {
+        let active = h.store.query(Core::runs_active).unwrap();
+        let mut runs = active.into_iter().map(|r| r.run);
+        if let Some(run) = runs.find(|r| r.role == captain_core::RunRole::Verifier) {
+            return run;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no verifier started");
+}
+
+#[tokio::test]
+async fn a_lost_check_is_started_once_more_and_then_the_person_hears_of_it() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let task = ended(&h, "Fix it").await;
+    set_intent_as(&h.store, "system", &task, captain_core::TaskIntent::Verify);
+    passes(&h, 1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!h.domains.verify.is_checking(&task), "one look is no proof");
+    passes(&h, 1);
+    let run = verifier(&h).await;
+    h.domains.verify.lose(&task);
+    let p = json!({"id": run.id, "to": "exited", "confidence": "certain"});
+    let p = serde_json::from_value(p).unwrap();
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap();
+    passes(&h, 2 * PASSES);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!h.domains.verify.is_checking(&task), "not a third time");
     assert_eq!(open(&h).len(), 1);
 }
 

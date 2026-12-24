@@ -1,6 +1,7 @@
 //! Raises a card for a task that stands still with nothing shown (stalled.rs has the rule). It only
-//! tells: whoever is responsible for the task's next step has the bug, and starting or checking the
-//! task from here as well would hide it and could do the work twice.
+//! tells: whoever is responsible for the task's next step has the bug, and starting the task from
+//! here as well would hide it and could do the work twice. A lost check is the exception: it is
+//! started once more, with a line in the log, because the person would only do the same.
 //!
 //! A false alarm costs the person's attention, so a task must stand still through several passes in
 //! a row without anything happening to it, a tree has one such card at a time, and one the person
@@ -12,12 +13,12 @@
 //! On unless `CAPTAIN_STALL_WATCH=0`; off in test mode unless `=1`. Off without the scheduler: in
 //! manual mode every start is the person's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use captain_core::domains::asks::{DismissParams, RouteParams};
-use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
+use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams, TaskIntent};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
@@ -163,6 +164,8 @@ pub(super) struct State {
     seen: HashMap<String, (String, u32)>,
     /// Per answered card: through how many passes its task has stood still since.
     answered: HashMap<String, u32>,
+    /// Handed-over tasks whose lost check was started once more. A second loss is the person's.
+    checked_again: HashSet<String>,
     /// Why an ended agent, by its run, could not go on when the person asked for it.
     pub(super) not_resumed: HashMap<String, String>,
     timer: Option<tokio::task::JoinHandle<()>>,
@@ -229,6 +232,7 @@ impl Watchdog {
     /// One look at every task: files a card for a tree that stands still, closes those that moved.
     pub fn pass(&self) -> Result<(), CaptainError> {
         let found = self.look()?;
+        self.check_again(&found);
         let due = self.count(&found);
         let mut open = self.cards(AskState::Open)?;
         open.retain(is_ours);
@@ -322,6 +326,32 @@ impl Watchdog {
             }
         }
         due
+    }
+
+    /// A task that was handed over and whose check is gone gets it once more, a pass after it was
+    /// first seen that way: there is nothing for the person to decide.
+    fn check_again(&self, found: &[Still]) {
+        let mut st = self.lock();
+        let waits = |id: &String| {
+            let task = self.store.query(|c| c.task_get(id));
+            task.is_ok_and(|t| t.task.task.intent == TaskIntent::Verify)
+        };
+        st.checked_again.retain(waits);
+        for s in found {
+            let seen = st.seen.get(&s.task).is_some_and(|(at, _)| *at == s.moved);
+            if s.why != Why::NotChecked || s.slow || !seen {
+                continue;
+            }
+            if !st.checked_again.insert(s.task.clone()) {
+                continue;
+            }
+            tracing::warn!(
+                task = s.task,
+                "a task waits for a check that is gone; starting it"
+            );
+            let (verify, task) = (Arc::clone(&self.verify), s.task.clone());
+            tokio::spawn(async move { verify.verify_or_tell(&task, "watchdog").await });
+        }
     }
 
     /// The person's cards, newest first.

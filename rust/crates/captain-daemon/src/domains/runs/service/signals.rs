@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::super::reduce::state_after;
 use super::RESTARTED_AT_TRUST;
 use super::failed_turn::not_started_on;
-use crate::run_control::{AgentEventMsg, CheckSeen};
+use crate::run_control::{AgentEventMsg, CheckSeen, ToolHeard};
 use crate::supervisor;
 
 use super::{
@@ -143,6 +143,11 @@ impl Runs {
         if let Some(step) = adapter.tool_step(raw) {
             self.note_step(&run, step);
         }
+        if run.role == RunRole::Verifier {
+            for talk in adapter.tool_talk(raw) {
+                self.rt.bus.emit(&ToolHeard(run.id.clone(), talk));
+            }
+        }
         if matches!(run.role, RunRole::Worker | RunRole::Verifier)
             && run.trial_id.is_none()
             && let Some(call) = adapter.check_call(raw)
@@ -174,6 +179,10 @@ impl Runs {
             });
             if let AgentEvent::UserInput { text, mid_turn, .. } = event {
                 self.took_input(&id, text, *mid_turn);
+                if !*mid_turn {
+                    // The turn before may have been cut off, which ends without `TurnEnded`.
+                    self.no_activity(&id);
+                }
             }
             if let AgentEvent::TurnEnded {
                 background_work, ..

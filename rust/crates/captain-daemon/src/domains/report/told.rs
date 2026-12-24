@@ -1,4 +1,4 @@
-//! `run.steps` (1.64.0): what an agent said and ran, with how each command ended. Its log was there
+//! `run.steps` (1.67.0): what an agent said and ran, with how each command ended. Its log was there
 //! only as raw bytes, so whoever asked why a check failed had nothing to read (Luke 12/24).
 
 use captain_core::Run;
