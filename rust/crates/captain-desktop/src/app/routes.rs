@@ -71,6 +71,8 @@ pub enum Route {
     /// What every task made: the library's 成品 shelf (C).
     Artifacts,
     Connectors,
+    /// What finished tasks taught: the library's 经验 shelf.
+    Lessons,
     /// Only the Needs-you cards (H).
     NeedsYou,
     /// ⌘N (N).
@@ -124,6 +126,7 @@ impl Route {
             Self::Archive => "archive".into(),
             Self::Artifacts => "artifacts".into(),
             Self::Connectors => "connectors".into(),
+            Self::Lessons => "lessons".into(),
             Self::NeedsYou => "needs-you".into(),
             Self::NewTask => "new-task".into(),
             Self::Problems => "problems".into(),
@@ -180,6 +183,10 @@ impl Route {
             Self::Artifacts => {
                 out.push((library::name().to_owned(), Shelf::Knowledge.route()));
                 fixed(Shelf::Outputs.label(), &mut out);
+            }
+            Self::Lessons => {
+                out.push((library::name().to_owned(), Shelf::Knowledge.route()));
+                fixed(Shelf::Lessons.label(), &mut out);
             }
             Self::Connectors => fixed(t!("连接器", "Connectors"), &mut out),
             Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
@@ -353,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn both_library_shelves_sit_under_one_crumb() {
+    fn the_library_shelves_sit_under_one_crumb() {
         let labels = |r: &Route| -> Vec<String> {
             r.crumbs(&Data::default())
                 .into_iter()
@@ -361,6 +368,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(labels(&Route::Artifacts), ["主页", "资料", "成品"]);
+        assert_eq!(labels(&Route::Lessons), ["主页", "资料", "经验"]);
         assert_eq!(
             labels(&Route::Wiki { slug: None }),
             ["主页", "资料", "知识"]

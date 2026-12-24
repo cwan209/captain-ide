@@ -15,6 +15,8 @@ use std::sync::{Mutex, PoisonError};
 /// In the run directory: the path of the run's temporary directory.
 const RECORD: &str = "tmp-dir";
 const NAME_LEN: usize = 8;
+/// Claude gives a command `<dir>/claude-<uid>` as `$TMPDIR` only up to this length.
+const MAX_TMPDIR: usize = 44;
 
 /// A sweep must not take a directory that a resume is just being given.
 static BUSY: Mutex<()> = Mutex::new(());
@@ -35,6 +37,17 @@ fn base36(mut n: u32) -> String {
 /// short, and `/tmp` is not written out as macOS's `/private/tmp`.
 fn root_of(uid: u32) -> PathBuf {
     PathBuf::from(format!("/tmp/capi-{}", base36(uid)))
+}
+
+/// The `$TMPDIR` that Claude gives the sandboxed commands of a session with `dir`, made if need be;
+/// `None` when the name is too long for it. For the commands outside the sandbox too: what a test
+/// run there wrote to `$TMPDIR` was not to be found inside, so the agent left it again to read a
+/// log, and that asked the person (Luke 12/24).
+#[must_use]
+pub fn of_commands(dir: &Path) -> Option<PathBuf> {
+    let uid = nix::unistd::geteuid().as_raw();
+    let tmp = dir.join(format!("claude-{uid}"));
+    (tmp.as_os_str().len() <= MAX_TMPDIR && existing_or_new(&tmp).is_ok()).then_some(tmp)
 }
 
 /// Where the directories are made. A test's go with its home.
@@ -212,9 +225,25 @@ mod tests {
     fn short_enough_for_claude_whatever_the_user_id() {
         for uid in [0, 501, 99_999, 1_234_567_890, u32::MAX] {
             let tmpdir = format!("{}/12345678/claude-{uid}", root_of(uid).display());
-            assert!(tmpdir.len() <= 44, "{tmpdir}");
+            assert!(tmpdir.len() <= MAX_TMPDIR, "{tmpdir}");
         }
         assert_eq!(root_of(501), Path::new("/tmp/capi-dx"));
+    }
+
+    #[test]
+    fn commands_outside_the_sandbox_get_the_same_directory() {
+        let long = tempfile::tempdir().unwrap();
+        let deep = long
+            .path()
+            .join("a-name-that-is-longer-than-claude-takes-it");
+        fs::create_dir(&deep).unwrap();
+        assert_eq!(of_commands(&deep), None);
+        let short = PathBuf::from(format!("/tmp/capi-t{}", std::process::id()));
+        make(&short).unwrap();
+        let dir = of_commands(&short).unwrap();
+        assert!(dir.is_dir() && dir.starts_with(&short));
+        assert_eq!(of_commands(&short), Some(dir));
+        fs::remove_dir_all(&short).unwrap();
     }
 
     #[test]

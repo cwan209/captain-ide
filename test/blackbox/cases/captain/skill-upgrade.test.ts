@@ -18,16 +18,23 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
+/** Added 12/24 (one command on a PR needs no task); skills.rs takes it out the same way. */
+const WITHOUT_PR_ORDERS = (() => {
+  const start = CURRENT.indexOf('## No task: one thing on a PR');
+  const end = CURRENT.indexOf('## Simple: one task, run it now', start);
+  if (start < 0 || end < 0) throw new Error('task_sizing.md lost the rule for one thing on a PR');
+  return `${CURRENT.slice(0, start)}${CURRENT.slice(end)}`;
+})();
 /** Added 12/24 (model and effort by the size of the work); skills.rs takes it out the same way. */
 const WITHOUT_MODELS = (() => {
-  const start = CURRENT.indexOf('## Model and effort: no more than the work needs');
-  const end = CURRENT.indexOf('## Complex: plan first', start);
+  const start = WITHOUT_PR_ORDERS.indexOf('## Model and effort: no more than the work needs');
+  const end = WITHOUT_PR_ORDERS.indexOf('## Complex: plan first', start);
   const now =
     '--phase approved --model <m> --effort <e> --brief "<what>"\n--acceptance "<how we know>"` (model and effort: see below),\nthen';
-  if (start < 0 || end < 0 || !CURRENT.includes(now)) {
+  if (start < 0 || end < 0 || !WITHOUT_PR_ORDERS.includes(now)) {
     throw new Error('task_sizing.md lost the model rules');
   }
-  return `${CURRENT.slice(0, start)}${CURRENT.slice(end)}`.replace(
+  return `${WITHOUT_PR_ORDERS.slice(0, start)}${WITHOUT_PR_ORDERS.slice(end)}`.replace(
     now,
     '--phase approved --brief "<what>" --acceptance "<how we know>"`,\nthen',
   );

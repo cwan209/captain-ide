@@ -25,6 +25,7 @@ use crate::ui::parts;
 use crate::ui::scroll;
 use crate::ui::tone::Tone;
 use crate::views::problem::was_offline;
+use crate::views::report::model::role_name;
 use crate::views::{Call, failed};
 use crate::{t, tf};
 
@@ -299,7 +300,8 @@ impl ConnectorsPage {
             roles = roles.child(
                 parts::choice(
                     SharedString::from(format!("role-{name}-{role}")),
-                    role,
+                    // The daemon's own word goes to the daemon; the button says it as the app does.
+                    role_name(role),
                     has,
                     cx,
                 )

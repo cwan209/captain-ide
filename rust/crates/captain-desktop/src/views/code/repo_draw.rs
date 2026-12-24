@@ -13,6 +13,7 @@ use gpui_kit::{
     uniform_list,
 };
 
+use super::super::inner_draw::Inner;
 use super::super::jump::Place;
 use super::super::tree::TreeRow;
 use super::jump::Places;
@@ -329,15 +330,20 @@ impl RepoView {
                     .text_color(Tone::Muted.hsla(cx))
                     .child(note),
             )
-            .children(f.filter(|f| f.first_change.is_some()).map(|f| {
+            .children(f.and_then(|f| self.raw_switch(f, cx)))
+            .children(f.and_then(|f| {
+                let inner = f.drawn(self.held).map(Inner::state);
+                let state = inner.or_else(|| f.first_change.map(|_| &f.state))?;
                 let (before, after) = (
                     t!("上一处改动", "Previous change"),
                     t!("下一处改动", "Next change"),
                 );
-                h_flex()
-                    .gap_1()
-                    .child(change(&f.state, "repo-prev", before, false))
-                    .child(change(&f.state, "repo-next", after, true))
+                Some(
+                    h_flex()
+                        .gap_1()
+                        .child(change(state, "repo-prev", before, false))
+                        .child(change(state, "repo-next", after, true)),
+                )
             }))
     }
 
@@ -346,6 +352,13 @@ impl RepoView {
             return t!(
                 "这个文件已经不在了，下面是它之前的内容",
                 "This file is gone: below is what it said before"
+            )
+            .into();
+        }
+        if f.drawn(self.held).is_some() {
+            return t!(
+                "这个文件是一个补丁，下面是它里面的改动",
+                "This file is a patch: below are the changes in it"
             )
             .into();
         }
@@ -405,7 +418,13 @@ impl RepoView {
             Shown::Nothing => say(t!("选一个文件来看", "Pick a file to read").into()),
             Shown::Loading => say(t!("读取中…", "Loading…").into()),
             Shown::Note(n) => say(n.clone()),
-            Shown::File(f) => self.file(f, cx),
+            Shown::File(f) => match f.drawn(self.held) {
+                Some(inner) => {
+                    let diff = div().flex_1().min_h_0().child(inner.draw(|d| d, cx));
+                    diff.into_any_element()
+                }
+                None => self.file(f, cx),
+            },
         };
         // Also over what cannot be shown, such as a picture: the way back is here.
         let header = match &self.shown {

@@ -11,8 +11,8 @@
 // (.github/workflows/retest.yml). It covers clippy, the Rust tests and the desktop app's UI tests, on
 // Linux: not macOS and not the black-box suite.
 //
-// Main moves every few minutes, so a re-test takes along the PRs that other re-tests are about to
-// land, and waits for those. If anything else landed meanwhile, it starts again.
+// Main moves every few minutes, so a re-test takes along the PRs that merges older than this one are
+// about to land, and waits for those. If anything else landed meanwhile, it starts again.
 //
 // A PR that cannot be merged is left out and the others go on; the exit code is 1 then.
 import { execFileSync } from 'node:child_process';
@@ -40,6 +40,9 @@ const RETEST_LIMIT_MS = 20 * 60_000;
 /** How long the PRs of other re-tests get to land. */
 const LAND_LIMIT_MS = 2 * 60_000;
 const RETESTS = 5;
+/** The age of this merge: the oldest one waits for nobody. */
+const SINCE = new Date();
+let attempts = 0;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -103,10 +106,10 @@ function isStale(pr: string, sha: string): boolean {
 
 const reTests = (): unknown => get('actions/workflows/retest.yml/runs?per_page=30');
 
-/** Open PRs that other re-tests are about to land, with their commits. */
+/** Open PRs that older merges are about to land, with their commits. */
 async function aheadOf(own: string[]): Promise<Map<string, string>> {
   const found = new Map<string, string>();
-  for (const pr of ahead(reTests(), own, new Date())) {
+  for (const pr of ahead(reTests(), own, SINCE, new Date())) {
     const pull = await readPull(pr);
     if (refusal(pull, RELEASE_REPO) === undefined) found.set(pr, pull.sha);
   }
@@ -153,11 +156,18 @@ async function runRetest(label: string, heads: string[]): Promise<string | undef
 async function retest(
   prs: Map<string, string>,
 ): Promise<{ since: Date; tested: string[] } | { why: string }> {
-  const own = [...prs.keys()];
   for (let i = 0; i < RETESTS; i++) {
+    // Its owner may have merged one meanwhile.
+    for (const pr of prs.keys()) {
+      if (!(await readPull(pr)).merged) continue;
+      leaveOut(pr, 'it is merged already');
+      prs.delete(pr);
+    }
+    const own = [...prs.keys()];
+    if (own.length === 0) return { since: new Date(), tested: own };
     const first = await aheadOf(own);
     const start = new Date();
-    const label = labelOf(own, [...first.keys()], start);
+    const label = labelOf(own, [...first.keys()], SINCE, ++attempts);
     const conclusion = await runRetest(label, [...first.values(), ...prs.values()]);
     say(`re-test: ${conclusion ?? 'did not end in 20 minutes'}`);
     if (conclusion === undefined) return { why: 'the re-test did not end' };

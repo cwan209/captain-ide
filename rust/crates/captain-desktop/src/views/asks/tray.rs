@@ -8,6 +8,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, px, rems,
 };
 
+use super::card::Kind;
 use super::held;
 use super::review_line::ReviewLine;
 use super::view::Cards;
@@ -64,6 +65,24 @@ impl Tray {
     #[must_use]
     pub fn shows(&self, cx: &App) -> bool {
         self.cards.read(cx).shows(cx)
+    }
+
+    /// The asks of the cards an agent stands still for until the person allows something.
+    #[must_use]
+    pub fn permissions(&self, cx: &App) -> Vec<String> {
+        let mut cards = self.cards.read(cx).cards(cx);
+        cards.retain(|c| {
+            matches!(
+                c.kind,
+                Kind::Permission | Kind::TerminalPermission | Kind::TerminalQuestion
+            )
+        });
+        cards.into_iter().map(|c| c.ask_id).collect()
+    }
+
+    /// The card of ask `id` is the open one. Nobody turned to it: the number keys stay off.
+    pub fn point_at(&self, id: String, cx: &mut Context<Self>) {
+        self.cards.update(cx, |cards, cx| cards.point_at(id, cx));
     }
 
     /// It was put on the screen. By itself, it leaves the keyboard where it is.

@@ -121,21 +121,42 @@ impl Inner {
             .or_else(|| s.top_visible_line(DiffSide::Original))
     }
 
+    /// To a line of the patch file, or the next one that is drawn.
+    pub fn go(&self, line: u32, cx: &mut App) {
+        let at = self.lines.near(line).and_then(|(file, side, n)| {
+            let path = self.rows.get(file)?.path.clone();
+            Some(DiffLinePosition::new(path, diff_side(side), n as usize))
+        });
+        if let Some(at) = at {
+            self.state.update(cx, |s, cx| s.scroll_to_line(at, cx));
+        }
+    }
+
+    #[must_use]
+    pub const fn state(&self) -> &Entity<DiffState> {
+        &self.state
+    }
+
     fn file(&self, path: &str) -> Option<usize> {
         self.rows.iter().position(|r| r.path == path)
+    }
+
+    /// The patch file's line at the top.
+    #[must_use]
+    pub fn top_line(&self, cx: &App) -> Option<u32> {
+        let top = self.top(cx)?;
+        let file = self.file(top.path())?;
+        self.lines.at(file, side_of(top.side()), number(top.line()))
     }
 
     /// The patch file's line that is selected here, else the one at the top.
     #[must_use]
     pub fn line(&self, cx: &App) -> Option<u32> {
-        let picked = self.state.read(cx).selected_lines();
-        let (path, side, n) = if let Some(r) = picked {
-            (r.path().clone(), r.side(), r.start())
-        } else {
-            let top = self.top(cx)?;
-            (top.path().clone(), top.side(), top.line())
+        let Some(r) = self.state.read(cx).selected_lines() else {
+            return self.top_line(cx);
         };
-        self.lines.at(self.file(&path)?, side_of(side), number(n))
+        let file = self.file(r.path())?;
+        self.lines.at(file, side_of(r.side()), number(r.start()))
     }
 
     /// Lines picked here, as lines of the patch file itself (`path`).

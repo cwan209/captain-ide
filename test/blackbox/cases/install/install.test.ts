@@ -100,9 +100,11 @@ describe('install.sh', () => {
       expect(target.endsWith(`/daemon/${hash}`)).toBe(true);
       expect(existsSync(join(current, 'bin/capi'))).toBe(true);
 
-      const cap = spawnSync(join(home, '.local', 'bin', 'capi'), ['--help'], { encoding: 'utf8' });
-      expect(cap.status).toBe(0);
-      expect(cap.stdout).toMatch(/^capi: drive Quoll/);
+      for (const name of ['quoll', 'capi']) {
+        const cap = spawnSync(join(home, '.local', 'bin', name), ['--help'], { encoding: 'utf8' });
+        expect(cap.status).toBe(0);
+        expect(cap.stdout).toMatch(/^capi: drive Quoll/);
+      }
 
       // An install from before the rename left ~/.local/bin/cap; a repair removes ours, not others'.
       const bin = join(home, '.local', 'bin');

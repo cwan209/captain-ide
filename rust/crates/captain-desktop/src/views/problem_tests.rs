@@ -58,6 +58,14 @@ daemon:domains/code/service/browse.rs | has no files yet | task t_1 has no files
 daemon:domains/code/service/browse.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
 daemon:domains/code/paths.rs | no such file: | no such file: a.rs
 daemon:domains/code/paths.rs | path leaves the worktree: | path leaves the worktree: a.rs
+daemon:domains/runs/service/lifecycle.rs | is | run r_01a2 is exited
+daemon:domains/runs/service/start.rs | was stopped before it started | run r_01a2 was stopped before it started
+core:domains/tasks/commands.rs | is not a sibling at the target position | t_1 is not a sibling at the target position
+core:domains/tasks/commands/checks.rs | run(s) in this subtree are still active | 2 run(s) in this subtree are still active
+daemon:domains/trials/budget.rs | the daily trial budget is $ | the daily trial budget is $30.00; $0.00 spent in the last 24 hours leaves $30.00, less than this trial's $40.00
+daemon:domains/trials/budget.rs | past trials on tasks of this size cost $ | past trials on tasks of this size cost $9.00 for these variants, more than its budget of $5.00
+daemon:domains/trials/budget.rs | your settings can't be used: | your settings can't be used: config.json is not JSON: trailing comma at line 1 column 33
+daemon:domains/code/service/browse.rs | search failed: | search failed: timed out
 daemon:domains/code/service/browse.rs | is not a file | libs/sub is not a file
 daemon:domains/code/service/changes.rs | is not in this diff | a.rs is not in this diff
 core:domains/wiki/commands.rs | is taken | slug "x" is taken
@@ -111,6 +119,31 @@ fn a_known_reason_reads_in_the_apps_language_without_ids() {
             }
         }
     }
+}
+
+/// Cards of real runs showed these in English, one with "fix it on the task page" for a full disk.
+#[test]
+fn a_reason_inside_a_card_has_words_too() {
+    let says = |m: &str| in_text(m).unwrap_or_default();
+    for full in [
+        "mkdir /h/runs/r_1: No space left on device (os error 28)",
+        "database or disk is full",
+        "git worktree add -b x /h/worktrees/t_1 failed (128): fatal: could not write to '/h/worktrees/t_1/.git': No space left on device",
+    ] {
+        assert_eq!(says(full), "磁盘满了");
+    }
+    assert_eq!(
+        says(
+            "your settings can't be used: config.json: \"verify\" is wrong, unknown field `comands` (correct the file in Quoll's folder, then try again)"
+        ),
+        "Quoll 文件夹里的 config.json 写错了，改好再试（\"verify\" is wrong, unknown field `comands`）"
+    );
+    assert_eq!(says("disk I/O error"), "磁盘读写出错");
+    assert_eq!(says("the daemon is stopping"), "Quoll 当时正在关闭");
+    assert_eq!(
+        says("run r_1 was stopped before it started"),
+        "它还没启动就被停掉了"
+    );
 }
 
 #[test]
