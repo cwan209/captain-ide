@@ -10,6 +10,7 @@ use captain_adapters::Origin;
 use captain_core::{Run, RunListParams, RunRole, TaskPhase};
 
 use super::{Runs, lock};
+use crate::files::write_private_json;
 use crate::run_control::StartRunRequest;
 use crate::runtime::private_dir;
 
@@ -67,8 +68,10 @@ impl Runs {
         held.push(text.to_owned());
         let written = private_dir(&self.sup.run_dir(run_id))
             .map_err(|e| e.to_string())
-            .and_then(|()| serde_json::to_vec(&held).map_err(|e| e.to_string()))
-            .and_then(|b| std::fs::write(self.held_file(run_id), b).map_err(|e| e.to_string()));
+            // Whole or not at all: a full disk must not take those kept before with it.
+            .and_then(|()| {
+                write_private_json(&self.held_file(run_id), &held).map_err(|e| e.to_string())
+            });
         match written {
             Ok(()) => {
                 tracing::info!(run_id, "a message waits until its leader goes on");

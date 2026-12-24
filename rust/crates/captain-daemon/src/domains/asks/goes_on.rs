@@ -84,11 +84,11 @@ pub(super) fn offered(ask: &Ask) -> String {
 
 /// What the news that a task is finished says of its questions, and of those of its parts, that
 /// still wait for the person. "It can be merged" came while a card about that very PR was open
-/// (real Claude, 12/24).
+/// (real Claude, 12/24). A question its leader left becomes the person's when that leader ends, a
+/// moment after a whole tree is done: it is named too (exploratory round 122, 12/24).
 pub(crate) fn still_asked(c: &Core, task_id: &str) -> Result<String, CaptainError> {
     let open = c.ask_all(&AskListParams {
         state: Some(AskState::Open),
-        route_to: Some("user".into()),
         ..AskListParams::default()
     })?;
     if open.iter().all(|a| a.goes_on_with.is_none()) {
@@ -98,10 +98,12 @@ pub(crate) fn still_asked(c: &Core, task_id: &str) -> Result<String, CaptainErro
         root_id: Some(task_id.to_owned()),
         ..TaskTreeParams::default()
     })?;
+    let task = c.task_row(task_id)?;
+    let leader_ends = task.parent_id.is_none() && task.intent == TaskIntent::Done;
     let of_it = |a: &Ask| {
-        tree.nodes
-            .iter()
-            .any(|n| Some(&n.task.id) == a.task_id.as_ref())
+        let theirs = a.route_to == "user" || (leader_ends && a.route_to.starts_with("leader:"));
+        let mut nodes = tree.nodes.iter();
+        theirs && nodes.any(|n| Some(&n.task.id) == a.task_id.as_ref())
     };
     let asked: Vec<String> = open
         .iter()
@@ -170,6 +172,28 @@ mod tests {
         ask.goes_on_with = None;
         ask.answer = Some("Two".into());
         assert!(!late(&ask), "a question it waited for");
+    }
+
+    #[tokio::test]
+    async fn the_news_of_a_done_tree_names_what_its_leader_left_open() {
+        let h = Harness::new(true).await;
+        let new = json!({"title": "t", "acceptance": "a"});
+        let root = h.ok("task.create", new).await["task"]["id"].clone();
+        let part = json!({"title": "p", "acceptance": "a", "parentId": root});
+        let part = h.ok("task.create", part).await["task"]["id"].clone();
+        let _leader = h.agent(RunRole::Leader, root.as_str());
+        let worker = h.agent(RunRole::Worker, part.as_str());
+        let p = json!({"body": "One PR?", "options": ["One", "Two"], "goesOnWith": "One"});
+        let made = h.call_as(&worker, "ask.create", p, CallOptions::default());
+        let to = made.await.unwrap()["ask"]["routeTo"].clone();
+        assert!(to.as_str().unwrap().starts_with("leader:"));
+        for (id, named) in [(&part, false), (&root, true)] {
+            let v = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+            let done = json!({"id": id, "expectVersion": v, "patch": {"intent": "done"}});
+            h.ok("task.update", done).await;
+            let said = |id: &Value| h.store.query(|c| still_asked(c, id.as_str().unwrap()));
+            assert_eq!(said(id).unwrap().contains("One PR?"), named);
+        }
     }
 
     /// Exploratory TQ101, 12/24: a leader's answer to a part that was done was recorded, and the tree

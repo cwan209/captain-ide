@@ -20,6 +20,7 @@ use crate::domains::git::ship::auto_pr;
 use crate::domains::git::ship::recheck::pending;
 use crate::domains::sources::pr_checks::{has_checks, newest_pr};
 use crate::domains::workspace_config::PullRequestMode;
+use crate::files::keep_json;
 use crate::own_lock::{self, OwnGuard};
 
 const TICK: Duration = Duration::from_secs(5);
@@ -157,11 +158,10 @@ impl Captain {
         });
         let before = map.clone();
         let out = f(map);
-        if *map != before {
-            let text = serde_json::to_string(map).unwrap_or_default();
-            if let Err(e) = std::fs::write(&file, text) {
-                tracing::warn!(error = %e, "could not keep Quoll's waiting news");
-            }
+        if *map != before
+            && let Err(e) = keep_json(&file, map, false)
+        {
+            tracing::warn!(error = %e, "could not keep Quoll's waiting news");
         }
         out
     }
