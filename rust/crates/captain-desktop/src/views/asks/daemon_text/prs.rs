@@ -28,6 +28,8 @@ const IT_CONFLICTS: &str = "it conflicts with ";
 const BROKEN: &str = "Its PR no longer passes with what was merged in";
 const MERGED_BROKEN: &str = "It is merged already, so the default branch fails too";
 const SAY_WHAT: &str = ". Reopen the task and say what to do.";
+/// How a card ends whose news reached no agent.
+const UNHEARD: &str = " ended before it heard this, and nobody is on it.";
 const NO_SIGN: &str = " shows no sign of handling it, and no leader can take it over.";
 const STORM: &str = " changes in one poll. Agents were not woken for them (storm guard)";
 const REPORTED: &str = " reported ";
@@ -150,6 +152,9 @@ pub(super) fn prs(b: &str) -> Option<Said> {
             Next::OpenTask,
         );
     }
+    if let Some((news, _)) = b.split_once(UNHEARD) {
+        return unheard(news);
+    }
     let (label, what) = pr(b)?;
     let rest = b.split_once('\n').map_or("", |(_, r)| r);
     let quote = rest.split_once('\n').map_or("", |(_, q)| q);
@@ -176,6 +181,24 @@ pub(super) fn prs(b: &str) -> Option<Said> {
         label,
         format!("{what}{stop}{checks}{quote}{asked}\n{url}"),
         next,
+    )
+}
+
+/// News whose agent had ended (`subscriptions/service/unheard.rs`), a line each: every one counts.
+fn unheard(news: &str) -> Option<Said> {
+    let all: Vec<_> = news.lines().filter_map(pr).collect();
+    let (label, _) = *all.first()?;
+    let stop = t!("。", ".");
+    let what: Vec<String> = all.iter().map(|(_, w)| format!("{w}{stop}")).collect();
+    let what = what.join("\n");
+    let url = address(news);
+    some(
+        label,
+        tf!(
+            "{what}\n它的 agent 还没听到就结束了，现在没有人在处理。\n{url}",
+            "{what}\nIts agent ended before it heard this, and nobody is on it.\n{url}"
+        ),
+        Next::OpenTask,
     )
 }
 
@@ -356,6 +379,25 @@ mod tests {
         );
     }
 
+    /// Only the first line was shown, without the link; with CI passed first, no card at all.
+    #[test]
+    fn news_nobody_heard_shows_all_of_it() {
+        let b = format!(
+            "PR a/b#1: CI passed on 1a2b3c4 {URL}\nPR a/b#1: changes requested by @ann {URL}\nThe agent of \"Login\"{UNHEARD}"
+        );
+        let a = ask("event", None, &b);
+        assert!(!a.is_note());
+        let good = format!("PR a/b#1: CI passed on 1a2b3c4 {URL}\nThe agent{UNHEARD}");
+        assert!(ask("event", None, &good).is_note());
+        let text = said(&a).unwrap().text;
+        assert_eq!(
+            text,
+            format!(
+                "PR #1 的 CI 过了。\nPR #1 的审查者要求修改，来自 @ann。\n它的 agent 还没听到就结束了，现在没有人在处理。\n{URL}"
+            )
+        );
+    }
+
     #[test]
     fn good_news_is_a_note_and_the_rest_is_not() {
         let note = |what: &str| ask("event", None, &format!("PR a/b#1: {what}\n{URL}")).is_note();
@@ -381,6 +423,7 @@ mod tests {
                 "subscriptions/service.rs",
                 &[NOT_TRUSTED, NO_SIGN, STORM, REPORTED],
             ),
+            ("subscriptions/service/unheard.rs", &[UNHEARD]),
             ("sources/failing.rs", &[CHECKS, " and {n} more"]),
             (
                 "git/ship/outgrown.rs",

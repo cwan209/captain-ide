@@ -100,16 +100,19 @@ pub const WORKER_BLOCKED: &str = " set the task blocked: it could not finish it.
 pub const PR_NEWS: &str = "PR ";
 pub const CI_PASSED: &str = "CI passed on ";
 
-/// Such a card has only good news: nothing is asked of the person.
+/// Such a card has only good news: nothing is asked of the person. One about an agent that had
+/// ended may have several lines of news.
 #[must_use]
 pub fn is_pr_news(body: &str) -> bool {
-    let line = body.lines().next().unwrap_or_default();
-    line.strip_prefix(PR_NEWS)
-        .and_then(|l| l.split_once(": "))
-        .is_some_and(|(key, what)| {
-            key.contains('#')
-                && (what.starts_with(CI_PASSED) || ["merged", "opened"].contains(&what))
-        })
+    let good = |line: &str| {
+        line.strip_prefix(PR_NEWS)
+            .and_then(|l| l.split_once(": "))
+            .is_some_and(|(key, what)| {
+                key.contains('#')
+                    && (what.starts_with(CI_PASSED) || ["merged", "opened"].contains(&what))
+            })
+    };
+    body.starts_with(PR_NEWS) && body.lines().filter(|l| l.starts_with(PR_NEWS)).all(good)
 }
 
 impl Ask {
