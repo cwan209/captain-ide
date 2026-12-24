@@ -7,16 +7,16 @@
 ## 1. 一句话
 
 Quoll 是一个人用的、以任务为单位的 agent IDE。后台进程 `captaind` 持有所有 agent 的终端、唯一的数据库和唯一的写路径；
-`capi`（命令行）、Quoll.app（桌面版）、网页版和 agent 自己都是它的客户端。关掉窗口，agent 继续干活。
+`capi`（命令行）、Quoll.app（桌面版）和 agent 自己都是它的客户端。关掉窗口，agent 继续干活。
 
 ```mermaid
 flowchart LR
   APP["Quoll.app<br/>captain-desktop"] --> SOCK
   CLI["capi<br/>captain-cli"] --> SOCK
-  WEB["网页版<br/>packages/ui"] --> HTTP
+  MCP["外部 MCP 客户端"] --> HTTP
   subgraph D["captaind（captain-daemon，和 capi 是同一个二进制）"]
     SOCK["Unix socket"] --> DISP["dispatch：参数、权限、结果检查"]
-    HTTP["127.0.0.1 HTTP / WebSocket"] --> DISP
+    HTTP["127.0.0.1 HTTP：MCP、连接器登录回调"] --> DISP
     DISP --> DOM["domains"]
     DOM --> CORE["captain-core：SQLite"]
     DOM --> ADP["captain-adapters：Claude Code"]
@@ -39,7 +39,7 @@ flowchart LR
 | `captain-cli` | `capi`；命令由协议的方法表生成 | 从命令行代码里直接调 daemon |
 | `captain-desktop` | Quoll.app（GPUI） | 绕过协议 |
 
-依赖方向在根目录 `CLAUDE.md` 的表里。TypeScript 只剩协议的源头（`packages/protocol`）、网页版（`packages/ui`，不再维护）、黑盒测试和脚本。
+依赖方向在根目录 `CLAUDE.md` 的表里。TypeScript 只剩协议的源头（`packages/protocol`）、黑盒测试和脚本。
 
 ## 3. 一次调用怎么走
 
@@ -99,7 +99,7 @@ daemon 把这棵树的记录交给模型读一次，最多提三条；只有出�
 
 ## 6. 启动、停止、崩溃
 
-启动顺序在 `daemon.rs`：拿 home 锁和 socket（保证只有一个 daemon）→ 开数据库、迁移、epoch 加一 → 起网页端口（agent 的 MCP 配置要用它）→
+启动顺序在 `daemon.rs`：拿 home 锁和 socket（保证只有一个 daemon）→ 开数据库、迁移、epoch 加一 → 起本机 HTTP 端口（agent 的 MCP 配置要用它）→
 按登记顺序启动各 domain。`runs` 排第一，因为要先收回 spool、清理孤儿进程、接回被打断的 run，之后才允许调度新的活。停止时倒序。
 
 daemon 停了，agent 也跟着停；下次启动用 agent 自己的会话恢复接着跑。一分钟内崩溃三次进**安全模式**：不接回、不调度，人仍能查看和修改任务。

@@ -50,7 +50,7 @@ describe.skipIf(!realDaemonAvailable())('what capi says back', { timeout: 120_00
   });
 
   test('--json is one envelope everywhere', async () => {
-    const w = await world({ env: { CAPTAIN_WEB_PORT: '0' } });
+    const w = await world();
     const { task } = await w.capJson<{ task: Task }>`task new ${'A'}`;
     const json = async (...argv: string[]) => {
       const r = await w.capArgv([...argv, '--json'], { CAPTAIN_EDITOR: '/bin/true' });
@@ -58,10 +58,6 @@ describe.skipIf(!realDaemonAvailable())('what capi says back', { timeout: 120_00
       return JSON.parse(r.stdout) as { path?: string; data: { path?: string } };
     };
     expect(await json('daemon', 'status')).toMatchObject({ ok: true, data: { running: true } });
-    expect(await json('open', '--print')).toMatchObject({
-      ok: true,
-      data: { url: expect.stringContaining('/auth?code=') as string, opened: false },
-    });
     const opened = await json('task', 'open', task.id, '--print');
     expect(opened).toMatchObject({ ok: true, data: { taskId: task.id, opened: false } });
     // Scripts from before the envelope read the fields at the top.

@@ -1,15 +1,15 @@
 import { expect, expectTypeOf, test } from 'vitest';
 import {
   CaptainError,
+  isMethodName,
   METHODS,
   newId,
   type MethodName,
   type ParamsOf,
   type ResultOf,
-  type Transport,
 } from '../src/index.ts';
 
-test('Transport.call is typed by the method table', async () => {
+test('a call is typed by the method table', async () => {
   const calls: string[] = [];
   const call = <M extends MethodName>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> => {
     calls.push(method);
@@ -17,11 +17,10 @@ test('Transport.call is typed by the method table', async () => {
     METHODS[method].params.parse(params);
     return Promise.reject(new CaptainError('not_found', 'fake'));
   };
-  const transport: Pick<Transport, 'call'> = { call };
 
-  await expect(transport.call('task.get', { id: 't_7f3a' })).rejects.toThrow(CaptainError);
+  await expect(call('task.get', { id: 't_7f3a' })).rejects.toThrow(CaptainError);
   await expect(
-    transport.call('task.update', {
+    call('task.update', {
       id: newId('task'),
       expectVersion: 3,
       patch: { intent: 'done' },
@@ -33,4 +32,9 @@ test('Transport.call is typed by the method table', async () => {
   expectTypeOf<ResultOf<'run.send'>['outcome']>().toEqualTypeOf<
     'delivered' | 'queued' | 'asked_user'
   >();
+});
+
+test('isMethodName knows the table, not what every object has', () => {
+  expect(isMethodName('task.get')).toBe(true);
+  expect(isMethodName('toString')).toBe(false);
 });

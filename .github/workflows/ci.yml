@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour; only the CLI and the desktop app
-# are maintained, so the web UI e2e suites and the TS daemon's black-box run stopped):
+# are maintained, so the TS daemon's black-box run stopped):
 # - PR: the required checks `checks` (TS lint/types/unit/protocol snapshots; skipped when the change
 #   cannot affect them) and `rust` (the gate over the Linux job). captain-desktop's UI tests are
 #   desktop.yml's, on Linux too.
@@ -51,7 +51,7 @@ concurrency:
 jobs:
   changes:
     # Which jobs this run needs.
-    # - ts: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read nothing under rust/,
+    # - ts: prettier, eslint, tsc, vitest and the TS black-box run read nothing under rust/,
     #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
     # - heavy: the hourly set (see the top of this file).
     # - rust: whether `rust` runs.

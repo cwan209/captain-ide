@@ -169,6 +169,14 @@ impl Dispatcher {
             ));
         }
         let Some(entry) = entry else {
+            // The protocol is frozen, so the browser version's methods are still in it.
+            if method.starts_with("web.") {
+                return Err(CaptainError::new(
+                    ErrorCode::NotFound,
+                    "the browser version was removed",
+                )
+                .with_hint("use the desktop app, or `capi`"));
+            }
             return Err(CaptainError::new(
                 ErrorCode::Internal,
                 format!("{method} is not implemented yet"),

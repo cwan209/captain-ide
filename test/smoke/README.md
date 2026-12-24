@@ -49,7 +49,6 @@ if every step passed **and** the verifier agrees on every one. `report.md` shows
 
 - **Plan review and Approve**: "Plan" here means Quoll creating subtasks with the CLI.
 - **Leaders and the scheduler running a tree**: runs are started by hand, one node.
-- **The browser version**: not maintained (Luke 12/20), so not checked.
 - **Connectors (Jira)**: OAuth needs a person in the loop for a fresh home; not automated.
 - **Needs you** (permission asks) with real Claude: not in the journey.
 - **Node download in install.sh**: checkout mode reuses this machine's Node (test mode); only
