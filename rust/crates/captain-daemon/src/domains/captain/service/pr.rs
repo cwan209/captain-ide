@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Captain;
+use super::pr_begun::went_through;
 use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
@@ -30,7 +31,7 @@ use crate::run_control::short_id;
 /// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
 const DONE: &str = "pr order ";
 /// An older order may have been overtaken by what happened since.
-const FRESH_MS: i64 = 2 * 60 * 60 * 1000;
+pub(super) const FRESH_MS: i64 = 2 * 60 * 60 * 1000;
 /// How many of the person's newest messages can hold the order.
 const NEWEST: usize = 5;
 
@@ -91,7 +92,7 @@ fn conflict(msg: String) -> CaptainError {
 }
 
 /// `text` with runs of white space as one space: a shell argument loses the line breaks.
-fn squeezed(text: &str) -> String {
+pub(super) fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -371,21 +372,28 @@ impl Captain {
                 "--text is the comment or the label, and only for those",
             ));
         }
-        let _one = self.pr_orders.lock().await;
+        let begun = self.pr_orders.lock().await;
         let (source, said_at) = self.ordered(p).await?;
         let seen = look(&p.url).await?;
-        if seen.state != "OPEN" {
+        let (action, url) = (p.action.name(), p.url.as_str());
+        let row = format!("{DONE}{action} {url} {source}");
+        let done = match begun.at(&row) {
+            Some(at) => went_through(p.action, url, &seen.state, text, at).await?,
+            None => false,
+        };
+        if !done && seen.state != "OPEN" {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
-        let url = p.url.as_str();
-        let judged = matches!(p.action, Action::Merge | Action::Approve);
+        let judged = !done && matches!(p.action, Action::Merge | Action::Approve);
         if judged && grew(url, &seen, said_at).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
         }
-        let mut merged = false;
+        begun.begin(&row, self.rt.clock.now_ms());
+        let mut merged = done;
         match p.action {
+            _ if done => {}
             Action::Merge => merged = merge(url, &seen, self.opened(url)?).await?,
             Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
             Action::Close => drop(gh(&["pr", "close", url]).await?),
@@ -396,9 +404,15 @@ impl Captain {
                 drop(gh(&["pr", "edit", url, &format!("--add-label={text}")]).await?);
             }
         }
-        let action = p.action.name();
-        tracing::info!(action, url, source, "PR order of the person carried out");
-        self.note(&run.id, &format!("{DONE}{action} {url} {source}"));
+        tracing::info!(
+            action,
+            url,
+            source,
+            done,
+            "PR order of the person carried out"
+        );
+        self.note(&run.id, &row);
+        begun.over(&row);
         let zh = answer_in(&p.words, self.reply_language()) == ReplyLanguage::Zh;
         let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
