@@ -13,6 +13,7 @@ use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
 use super::Captain;
+use crate::domains::asks::goes_on::still_asked;
 use crate::domains::git::Worktrees;
 use crate::domains::git::repo_guard::repo_dir;
 use crate::domains::git::ship::auto_pr;
@@ -165,6 +166,12 @@ impl Captain {
         out
     }
 
+    pub(super) fn still_asked(&self, task_id: &str) -> String {
+        self.store
+            .query(|c| still_asked(c, task_id))
+            .unwrap_or_default()
+    }
+
     /// Whether the news that a task is done waits for the checks of its PR.
     pub(super) fn hold_done(&self, task_id: &str, text: &str) -> bool {
         if self.opts.done_wait_ms == 0 || auto_pr(&self.rt.config) == PullRequestMode::Off {
@@ -225,6 +232,7 @@ impl Captain {
         }
         let now = self.rt.clock.now_ms();
         for (id, h) in held {
+            let asked = self.still_asked(&id);
             let look = self.store.query(|c| {
                 let done = c.task_get(&id)?.task.task.intent == TaskIntent::Done;
                 // Taken up again, it will be done again.
@@ -270,7 +278,7 @@ impl Captain {
                     text
                 }
             };
-            self.notify(Origin::Agent, &text).await;
+            self.notify(Origin::Agent, &(text + &asked)).await;
         }
     }
 }

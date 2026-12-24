@@ -3,7 +3,7 @@
 //! 12/24). The card stays when the task is done, and an answer that differs reaches somebody who can
 //! still change the work: the asker while it is at it, else the chat agent.
 
-use captain_core::{Ask, Core, TaskIntent};
+use captain_core::{Ask, AskListParams, AskState, Core, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
 /// Whether the answer is what the asker went on with.
@@ -39,6 +39,45 @@ pub(crate) fn too_late(c: &Core, ask: &Ask) -> Result<bool, CaptainError> {
     Ok(finished || gone)
 }
 
+/// What the news that a task is finished says of its questions, and of those of its parts, that
+/// still wait for the person. "It can be merged" came while a card about that very PR was open
+/// (real Claude, 12/24).
+pub(crate) fn still_asked(c: &Core, task_id: &str) -> Result<String, CaptainError> {
+    let open = c.ask_all(&AskListParams {
+        state: Some(AskState::Open),
+        route_to: Some("user".into()),
+        ..AskListParams::default()
+    })?;
+    if open.iter().all(|a| a.goes_on_with.is_none()) {
+        return Ok(String::new());
+    }
+    let tree = c.task_tree(&TaskTreeParams {
+        root_id: Some(task_id.to_owned()),
+        ..TaskTreeParams::default()
+    })?;
+    let of_it = |a: &Ask| {
+        tree.nodes
+            .iter()
+            .any(|n| Some(&n.task.id) == a.task_id.as_ref())
+    };
+    let asked: Vec<String> = open
+        .iter()
+        .filter(|a| of_it(a))
+        .filter_map(|a| {
+            let went = a.goes_on_with.as_deref()?;
+            let question = a.body.lines().next().unwrap_or_default();
+            Some(format!("\"{question}\" (made with \"{went}\")"))
+        })
+        .collect();
+    if asked.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "\nStill open in Needs you: {}. Say so beside its PR: another answer changes the work.",
+        asked.join("; ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use captain_core::{CreateAskParams, RunRole};
@@ -63,12 +102,15 @@ mod tests {
             goes_on_with: Some("One".into()),
             ..CreateAskParams::default()
         };
+        let beside = || h.store.query(|c| still_asked(c, &task)).unwrap();
+        assert_eq!(beside(), "");
         let mut ask = h
             .store
             .command_as(&worker.actor, |c, ctx| c.ask_create(ctx, &p))
             .unwrap()
             .ask;
         let late = |a: &Ask| h.store.query(|c| too_late(c, a)).unwrap();
+        assert!(beside().contains("\"One PR?\" (made with \"One\")"));
         ask.answer = Some("Two".into());
         assert!(!late(&ask), "its worker is at it");
         assert_eq!(

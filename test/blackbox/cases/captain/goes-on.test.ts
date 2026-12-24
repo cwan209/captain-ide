@@ -50,6 +50,9 @@ describe.skipIf(!realDaemonAvailable())(
     test('outlives its task, and another answer reaches Quoll', async () => {
       const { w, task, ask } = await doneAndAsked();
       expect(ask).toMatchObject({ state: 'open', goesOnWith: 'One PR' });
+      const told = () =>
+        w.agentLog().some((e) => String(e['text']).includes('(made with "One PR")'));
+      await until('Quoll to hear that it is still open', () => Promise.resolve(told()));
       await w.capJson`ask answer ${ask.id} --text ${'Two PRs'}`;
       await until('Quoll to hear it', () => Promise.resolve(answers(w).length > 0));
       expect(answers(w)).toHaveLength(1);
