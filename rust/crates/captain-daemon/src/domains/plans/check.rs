@@ -25,7 +25,7 @@ pub use super::check_text::checker_brief;
 use super::check_text::{checked_quote, count, open_findings, retry_note};
 use super::is_live_node;
 use super::reshape::{RESHAPE_LABEL, ReshapeInput, what};
-use super::reviews::{PlanReviews, SubmitParams};
+use super::reviews::{FiledUnsubmitted, PlanReviews, SubmitParams};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
@@ -135,7 +135,7 @@ struct State {
     starting: HashSet<String>,
     /// Leaders that were given findings, and whether they have worked since (`deliver.rs`).
     handling: HashMap<String, bool>,
-    sub: Option<Subscription>,
+    subs: Vec<Subscription>,
 }
 
 #[derive(Debug)]
@@ -641,7 +641,12 @@ impl Domain for PlanCheck {
             me.on_run_changed(run);
             me.on_leader_turn(run);
         });
-        self.lock().sub = Some(sub);
+        let me = Arc::clone(&self);
+        let filed = self.rt.bus.on(move |f: &FiledUnsubmitted| {
+            let (me, f) = (Arc::clone(&me), f.clone());
+            tokio::spawn(async move { me.after_submit(&f.root_id, &f.planner).await });
+        });
+        self.lock().subs = vec![sub, filed];
         let pending = self.saved.load();
         if !pending.is_empty() {
             tokio::spawn(Arc::clone(&self).check_again(pending));
@@ -650,7 +655,7 @@ impl Domain for PlanCheck {
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
-        self.lock().sub = None;
+        self.lock().subs.clear();
         Box::pin(async {})
     }
 }

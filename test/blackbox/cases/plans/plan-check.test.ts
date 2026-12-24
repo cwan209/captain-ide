@@ -282,6 +282,23 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     await until('a second check', () => Promise.resolve(checks() === 2));
   });
 
+  // Real Claude, 12/24: the review filed for a planner that forgot reached the person unchecked.
+  test('a plan filed for a planner that never submits it is checked too', async () => {
+    const w = await world({
+      agents: { captain: 'captain-plan-forgets', verifier: 'plan-check-order' },
+      env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
+    });
+    await w.capJson`captain send ${'plan login'}`;
+    await until('Quoll to hear the check', async () => {
+      const { nodes } = await w.capJson<{ nodes: { id: string }[] }>`task tree`;
+      const id = nodes[0]?.id;
+      return (
+        id !== undefined &&
+        (await notes(w, id)).some((n) => n.text === 'captain heard the plan check')
+      );
+    });
+  });
+
   test('a plan the person submits is not checked on its own', async () => {
     const w = await world({
       agents: { verifier: 'plan-check-order' },

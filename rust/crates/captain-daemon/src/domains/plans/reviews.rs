@@ -62,6 +62,15 @@ pub struct SubmitParams {
     pub note: Option<String>,
 }
 
+/// The net filed a tree's review for a planner that never submitted: its plan is checked like a
+/// submitted one. Without this the person got it unchecked (real Claude, 12/24).
+#[derive(Debug, Clone)]
+pub struct FiledUnsubmitted {
+    pub root_id: String,
+    /// The planner, as the actor of a call.
+    pub planner: String,
+}
+
 #[derive(Debug)]
 pub struct PlanReviews {
     rt: Arc<Runtime>,
@@ -276,6 +285,10 @@ impl PlanReviews {
             };
             self.store
                 .command_as("system", |c, ctx| c.ask_create(ctx, &cp))?;
+            self.rt.bus.emit(&FiledUnsubmitted {
+                root_id: root.task.id,
+                planner: leader.map_or_else(|| "captain".to_owned(), |run| format!("run:{run}")),
+            });
         }
         Ok(reminders)
     }
