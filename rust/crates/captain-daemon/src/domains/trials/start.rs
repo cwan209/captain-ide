@@ -71,12 +71,48 @@ fn hash(text: &str) -> String {
 
 /// Yes, in the words a person types into an ask.
 pub(crate) fn is_yes(answer: &str) -> bool {
-    let a = answer.trim().to_lowercase();
-    [
-        "yes", "y", "ok", "okay", "allow", "approve", "approved", "go", "是", "好", "可以",
-    ]
-    .iter()
-    .any(|w| a == *w || a.starts_with(&format!("{w} ")) || a.starts_with(&format!("{w},")))
+    const YES: [&str; 24] = [
+        "yes",
+        "y",
+        "yep",
+        "ok",
+        "okay",
+        "sure",
+        "allow",
+        "approve",
+        "approved",
+        "go",
+        "start",
+        "是",
+        "是的",
+        "好",
+        "好的",
+        "好吧",
+        "行",
+        "可以",
+        "可以的",
+        "同意",
+        "允许",
+        "批准",
+        "开始",
+        "开始吧",
+    ];
+    const WITH_IT: [&str; 8] = [
+        "it", "this", "that", "ahead", "please", "thanks", "请", "谢谢",
+    ];
+    let a = answer.to_lowercase();
+    if a.contains(['?', '？']) {
+        return false;
+    }
+    let mut words = a
+        .split(|c: char| c.is_whitespace() || ",，.。!！、".contains(c))
+        .filter(|w| !w.is_empty());
+    // One that only goes with a yes is none.
+    let mut yes = false;
+    words.all(|w| {
+        yes |= YES.contains(&w);
+        YES.contains(&w) || WITH_IT.contains(&w)
+    }) && yes
 }
 
 impl Trials {
@@ -526,10 +562,37 @@ mod tests {
 
     #[test]
     fn yes_in_the_words_people_type() {
-        for a in ["yes", "Yes, go", "ok", "y", "allow", "是", "approve it"] {
+        for a in [
+            "yes",
+            "Yes, go",
+            "Yes.",
+            "ok",
+            "y",
+            "allow",
+            "approve it",
+            "go ahead",
+            "是",
+            "好的",
+            "可以，开始吧",
+            "同意。",
+        ] {
             assert!(is_yes(a), "{a}");
         }
-        for a in ["no", "not now", "yesterday", ""] {
+        // More than a yes is a condition as often as not; the agent is told the words.
+        for a in [
+            "no",
+            "not now",
+            "yesterday",
+            "",
+            "please",
+            "yes, but under $5",
+            "ok, not now",
+            "go away",
+            "yes?",
+            "好，先别开始",
+            "可以 但只用 sonnet",
+            "不可以",
+        ] {
             assert!(!is_yes(a), "{a}");
         }
     }
