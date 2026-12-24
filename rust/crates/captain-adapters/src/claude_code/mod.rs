@@ -6,6 +6,7 @@ pub mod context_log;
 mod draft;
 mod gh_read;
 mod home_files;
+mod home_keys;
 mod input;
 mod jq_read;
 pub mod launch;
@@ -17,6 +18,7 @@ pub mod sandbox;
 pub mod screen;
 pub mod session_log;
 pub mod settings;
+mod shell_commit;
 mod shell_kill;
 mod shell_read;
 mod shell_words;
@@ -254,7 +256,13 @@ impl Adapter for ClaudeCode {
         }
         let command = input?.get("command")?.as_str()?;
         let cwd = payload.get("cwd").and_then(|c| c.as_str()).unwrap_or("");
-        Some(format!("{cwd}\0{command}"))
+        // One yes to a commit is for the task's later ones too, whose messages all differ.
+        Some(
+            shell_commit::commits_in(command, std::path::Path::new(cwd)).map_or_else(
+                || format!("{cwd}\0{command}"),
+                |repo| format!("{}\0git commit", repo.display()),
+            ),
+        )
     }
 
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {

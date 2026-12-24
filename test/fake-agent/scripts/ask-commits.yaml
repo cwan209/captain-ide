@@ -1,0 +1,26 @@
+# Two commits outside the sandbox with different messages, then one with a push chained on.
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'git add a.md && git commit -q -m "docs: one"',
+        description: Commit the page,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: "git commit -m \"$(cat <<'EOF'\ndocs: two (don't stop)\n\nWhy: `a`.\nEOF\n)\" && git log --oneline -2",
+        description: Commit the rest,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'git commit -m "docs: three" && git push',
+        description: Commit and push,
+        dangerouslyDisableSandbox: true,
+      }
+- stop: 'Done asking for permissions.'

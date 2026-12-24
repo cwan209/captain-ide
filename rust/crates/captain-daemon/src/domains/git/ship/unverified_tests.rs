@@ -46,8 +46,8 @@ async fn work_nobody_checked_is_named_and_lands_only_when_told_to() {
     let cards = s.open_cards();
     assert_eq!(cards.len(), 1);
     let said = format!(
-        "\"a\" was marked done without passing verification. Its commits are only on the branch captain/{}, not in main.",
-        t.id
+        "\"a\" was marked done without passing verification. Its commits are only on the branch {}, not in main.",
+        s.wt.branch_of(&t.id)
     );
     assert!(cards[0].body.ends_with(&said), "{}", cards[0].body);
     assert_eq!(cards[0].options, [MERGE]);
@@ -90,7 +90,7 @@ async fn the_card_closes_when_the_task_is_reopened_or_the_work_is_in_main() {
     assert_eq!(s.open_cards().len(), 2);
     set_intent(&s.st, &a.id, TaskIntent::Todo);
     // A squash has the work, not the commits.
-    sh_git(&s.ws, &["merge", "--squash", &branch_of(&b.id)]);
+    sh_git(&s.ws, &["merge", "--squash", &s.wt.branch_of(&b.id)]);
     sh_git(&s.ws, &["commit", "-qm", "b by hand"]);
     s.ship.close_settled_cards().await.unwrap();
     assert!(s.open_cards().is_empty(), "{:?}", s.open_cards());
@@ -103,7 +103,7 @@ async fn nothing_is_said_when_there_is_nothing_to_deliver() {
     s.wt.ensure(&none.id).await.unwrap();
     s.done_by_hand(&none).await;
     let merged = s.work("m", "m.txt", "m\n").await;
-    sh_git(&s.ws, &["merge", "-q", &branch_of(&merged.id)]);
+    sh_git(&s.ws, &["merge", "-q", &s.wt.branch_of(&merged.id)]);
     s.done_by_hand(&merged).await;
     assert!(s.asks().is_empty(), "{:?}", s.asks());
 }

@@ -21,5 +21,5 @@ pub use cmd::{
 };
 pub use worktrees::{
     CHINESE_DOCS_REPO, IntegrationMode, MergeProblem, NOT_CHINESE_REPO, RepoOf, RepoWrites,
-    StillShips, SubtreeWorktrees, TaskPlace, Worktrees, branch_of, branch_target,
+    StillShips, SubtreeWorktrees, TaskPlace, Worktrees, branch_target,
 };

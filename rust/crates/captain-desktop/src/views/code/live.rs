@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 
+use super::model::Row;
+use super::notes::Notes;
 use super::view::CodeView;
 use crate::app::nav;
-use crate::app::routes::{Route, TaskTab};
 use crate::store::model::Data;
 use crate::views::task::menu::subtree_live_runs;
 
@@ -24,7 +25,69 @@ fn working(d: &Data, task: &str) -> bool {
         .is_some_and(|n| subtree_live_runs(d, n).iter().any(|r| r.at_work()))
 }
 
+/// How closely the page that holds the code follows the task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    /// Another page or tab is up: nothing is read. Up to eight task pages are kept, each with one.
+    Away,
+    /// Only the number of changed files shows.
+    Count,
+    /// The code itself is on screen.
+    Open,
+}
+
 impl CodeView {
+    /// Files change without any event: whoever comes to the code wants today's list.
+    pub fn watch(&mut self, watch: Watch, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.watch, watch);
+        if before == Watch::Away {
+            self.notes().clone().update(cx, Notes::fetch);
+        }
+        if watch == Watch::Open || (watch == Watch::Count && before == Watch::Away) {
+            self.refresh(true, cx);
+        }
+    }
+
+    /// What this node changed: `None` until its first list is here. Unmerged subtasks count, they
+    /// have rows too.
+    #[must_use]
+    pub fn changes(&self) -> Option<usize> {
+        if self.reading() {
+            return None;
+        }
+        let rows = if self.is_plain() {
+            0
+        } else {
+            self.rows().len()
+        };
+        Some(rows)
+    }
+
+    /// Beside the terminal: the list over the diff, and the first file open without a click.
+    pub fn set_stacked(&mut self, stacked: bool, cx: &mut Context<Self>) {
+        if self.stacked == stacked {
+            return;
+        }
+        self.stacked = stacked;
+        self.mode_again(cx);
+        self.open_first(cx);
+        cx.notify();
+    }
+
+    /// Opens the first changed file when the code is beside the terminal and none is open yet.
+    pub(super) fn open_first(&mut self, cx: &mut Context<Self>) {
+        if !self.stacked || self.open_path().is_some() || self.is_plain() {
+            return;
+        }
+        let first = self.rows().into_iter().find_map(|r| match r {
+            Row::File { path, .. } => Some(path),
+            Row::Pending { .. } => None,
+        });
+        if let Some(path) = first {
+            self.open_file(path, cx);
+        }
+    }
+
     /// The next look starts once the last answer is in: a slow repository is never asked twice.
     /// One more follows the end of the work, for what was written since the last look.
     pub(super) fn keep_current(cx: &mut Context<Self>) {
@@ -34,14 +97,7 @@ impl CodeView {
                 cx.background_executor().timer(WORKING_RELOAD).await;
                 let look = this.update(cx, |this, cx| {
                     let now = working(nav::store(cx).read(cx).data(), this.task());
-                    let seen = matches!(
-                        nav::navigator(cx).read(cx).current(),
-                        Route::Task {
-                            tab: TaskTab::Code,
-                            ..
-                        }
-                    );
-                    if seen && !this.asking() && (now || last) {
+                    if this.watch == Watch::Open && !this.asking() && (now || last) {
                         held = if this.has_selection(cx) && held < HELD {
                             held + 1
                         } else {

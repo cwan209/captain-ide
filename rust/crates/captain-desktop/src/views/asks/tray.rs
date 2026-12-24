@@ -37,6 +37,8 @@ pub struct Tray {
     review: Entity<ReviewLine>,
     /// Counts the times it opened: it comes in each time.
     opened: usize,
+    /// Something else stands at the right of the page: it lies over that (the frame says so).
+    pub over: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -53,6 +55,7 @@ impl Tray {
             cards,
             review: cx.new(ReviewLine::new),
             opened: 0,
+            over: false,
             _subs: subs,
         }
     }
@@ -102,7 +105,7 @@ impl Render for Tray {
         self.review.update(cx, ReviewLine::follow);
         let waiting = held::waiting(self.store.read(cx).data(), cx);
         let label = tf!("等你处理 · {waiting}", "Needs you · {waiting}");
-        let over = window.viewport_size().width < px(NARROW);
+        let over = self.over || window.viewport_size().width < px(NARROW);
         // Said only while it is true: a number typed in a box or a terminal is not an answer.
         let cards = self.cards.read(cx);
         let all = cards.cards(cx);

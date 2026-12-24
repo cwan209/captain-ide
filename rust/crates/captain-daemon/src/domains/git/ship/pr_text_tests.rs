@@ -7,7 +7,6 @@ use super::again::Pr;
 use super::landing::tests::Setup;
 use super::pr_text::{Commit, changes, parse, title};
 use super::units::Base;
-use crate::domains::git::worktrees::branch_of;
 use crate::testkit::{commit_file, create, sh_git};
 
 fn commit(subject: &str, body: &str) -> Commit {
@@ -67,7 +66,7 @@ async fn the_pr_says_what_changed_not_what_the_worker_was_told() {
     };
     let text = s
         .ship
-        .pr_text(&t, &s.ws, &branch_of(&t.id), &base)
+        .pr_text(&t, &s.ws, &s.wt.branch_of(&t.id), &base)
         .await
         .unwrap();
     assert_eq!(text.title, "fix: count overdue from the due date");
@@ -103,10 +102,10 @@ async fn a_subtasks_pr_leaves_out_the_one_it_builds_on() {
     commit(Path::new(&wa.path), "a.txt", "feat: queue");
     let wb = s.wt.ensure(&b.id).await.unwrap();
     let dir = Path::new(&wb.path);
-    sh_git(dir, &["merge", "-q", &branch_of(&a.id)]);
+    sh_git(dir, &["merge", "-q", &s.wt.branch_of(&a.id)]);
     commit(dir, "b.txt", "feat: tell the next in line");
     // Squashed into main, a's own commit is still in b's branch and not in main.
-    sh_git(&s.ws, &["merge", "-q", "--squash", &branch_of(&a.id)]);
+    sh_git(&s.ws, &["merge", "-q", "--squash", &s.wt.branch_of(&a.id)]);
     sh_git(&s.ws, &["commit", "-qm", "feat: queue (#1)"]);
     let base = Base {
         branch: "main".into(),
@@ -114,7 +113,7 @@ async fn a_subtasks_pr_leaves_out_the_one_it_builds_on() {
     };
     let text = s
         .ship
-        .pr_text(&b, &s.ws, &branch_of(&b.id), &base)
+        .pr_text(&b, &s.ws, &s.wt.branch_of(&b.id), &base)
         .await
         .unwrap();
     assert_eq!(text.title, "feat: tell the next in line");
@@ -156,7 +155,7 @@ fn a_tree_of_several_commits_goes_by_its_own_title() {
 async fn reverted_work_is_told_again_only_where_it_is_back() {
     let s = Setup::new();
     let t = s.work("ship", "ship.txt", "cost\nfree\n").await;
-    let branch = branch_of(&t.id);
+    let branch = s.wt.branch_of(&t.id);
     let head = sh_git(&s.ws, &["rev-parse", &branch]);
     sh_git(&s.ws, &["merge", "-q", "--squash", &branch]);
     sh_git(&s.ws, &["commit", "-qm", "ship (#1)"]);

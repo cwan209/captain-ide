@@ -9,7 +9,7 @@ use std::path::Path;
 use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
-use super::{Remote, Worktrees, branch_of};
+use super::{Remote, Worktrees};
 use crate::domains::git::ship::again::delivered;
 
 impl Worktrees {
@@ -31,7 +31,7 @@ impl Worktrees {
                 text,
                 "- \"{}\", on the branch {}",
                 t.title,
-                branch_of(&t.id)
+                self.branch_of(&t.id)
             );
         }
         text.push_str("If your task builds on it, run `git merge --no-edit <that branch>` before anything else, and say so when you hand over. Do not write that work again. If your task does not need it, leave it out.");
@@ -39,7 +39,7 @@ impl Worktrees {
     }
 
     async fn missing(&self, repo: &Path, task_id: &str) -> Result<Vec<Task>, CaptainError> {
-        let mine = branch_of(task_id);
+        let mine = self.branch_of(task_id);
         if !self.branch_exists(repo, &mine).await {
             return Ok(Vec::new());
         }
@@ -53,7 +53,7 @@ impl Worktrees {
         let mut out: Vec<Task> = Vec::new();
         for id in ids {
             let t = self.task(&id)?;
-            let theirs = branch_of(&id);
+            let theirs = self.branch_of(&id);
             if t.intent == TaskIntent::Done
                 && !out.iter().any(|o| o.id == t.id)
                 && self.branch_exists(repo, &theirs).await
@@ -128,11 +128,11 @@ mod tests {
         let part = create(&f.store, json!({"title": "part", "parentId": second.id}));
         for t in [&second, &part] {
             let text = told(&f, t).await.unwrap();
-            let line = format!("- \"first\", on the branch captain/{}\n", first.id);
+            let line = format!("- \"first\", on the branch {}\n", f.wt.branch_of(&first.id));
             assert!(text.contains(&line), "{text}");
         }
         let w = f.wt.ensure(&second.id).await.unwrap();
-        let branch = format!("captain/{}", first.id);
+        let branch = f.wt.branch_of(&first.id);
         sh_git(Path::new(&w.path), &["merge", "-q", "--no-edit", &branch]);
         assert_eq!(told(&f, &second).await, None);
     }
@@ -141,7 +141,7 @@ mod tests {
     async fn squashed_work_is_there() {
         let f = fx();
         let (first, second) = waiting(&f).await;
-        let branch = format!("captain/{}", first.id);
+        let branch = f.wt.branch_of(&first.id);
         sh_git(
             &f.tmp.path().join("ws"),
             &["merge", "-q", "--squash", &branch],

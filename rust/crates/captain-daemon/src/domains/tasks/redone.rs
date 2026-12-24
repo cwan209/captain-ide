@@ -14,7 +14,6 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Tasks;
-use crate::domains::git::worktrees::branch_of;
 use crate::events::Committed;
 use crate::run_control::short_id;
 
@@ -78,7 +77,9 @@ impl Tasks {
             let text = if t.done {
                 format!(
                     "[captain] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
-                    self.place_of(&tree, &theirs).await.where_it_is(&t.task)
+                    self.place_of(&tree, &theirs)
+                        .await
+                        .where_it_is(&t.task, &self.worktrees.branch_of(&t.task))
                 )
             } else {
                 format!(
@@ -127,14 +128,11 @@ enum Place {
 }
 
 impl Place {
-    fn where_it_is(self, task: &str) -> String {
+    fn where_it_is(self, task: &str, branch: &str) -> String {
         match self {
-            Self::Branch => {
-                let branch = branch_of(task);
-                format!(
-                    "Its work is on the branch {branch}: if yours does not have it yet, run `git merge --no-edit {branch}`"
-                )
-            }
+            Self::Branch => format!(
+                "Its work is on the branch {branch}: if yours does not have it yet, run `git merge --no-edit {branch}`"
+            ),
             Self::Folder => "Its files are in the folder you work in: read them again".to_owned(),
             Self::Elsewhere => format!(
                 "Its work is not in the place you work in: see what it made (`capi artifact list --task-id {}`)",

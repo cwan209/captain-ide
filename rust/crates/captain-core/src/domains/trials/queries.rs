@@ -38,14 +38,15 @@ impl Core {
         )
     }
 
-    /// A trial still owns the task (running, or done with nothing picked from it or from a later
-    /// one): the scheduler starts no ordinary worker on it.
+    /// A trial still owns the task (running, or done with nothing picked from any trial of it): the
+    /// scheduler starts no ordinary worker on it. Once one is picked the task has work of its own,
+    /// and a later trial only compares: it used to wait for a pick that was refused.
     pub fn trial_active_for_task(&self, task_id: &str) -> Result<bool> {
         Ok(!scalar(
             &self.conn,
             "SELECT 1 FROM trials t WHERE task_id = ?1 AND (state = 'running' OR (state = 'done'
                AND NOT EXISTS (SELECT 1 FROM trials l
-                               WHERE l.task_id = t.task_id AND l.state = 'picked' AND l.id > t.id)))
+                               WHERE l.task_id = t.task_id AND l.state = 'picked')))
              LIMIT 1",
             &[&task_id],
         )?

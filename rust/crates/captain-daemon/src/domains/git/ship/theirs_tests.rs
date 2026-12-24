@@ -23,7 +23,7 @@ async fn reviewed() -> Reviewed {
     sh_git(&s.ws, &["clone", "-q", "--bare", ".", url]);
     sh_git(&s.ws, &["remote", "add", "origin", url]);
     let t = s.work("a", "a.txt", "one\n").await;
-    let branch = format!("captain/{}", t.id);
+    let branch = s.wt.branch_of(&t.id);
     sh_git(&s.ws, &["push", "-q", "origin", &branch]);
     let reviewer = s.home.join("reviewer");
     let to = reviewer.to_str().unwrap();

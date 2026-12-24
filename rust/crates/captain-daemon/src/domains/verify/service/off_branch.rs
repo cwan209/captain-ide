@@ -5,7 +5,7 @@ use captain_core::{RecordVerdictParams, Run, Task, Verdict, VerdictResult, Verdi
 use captain_protocol::CaptainError;
 
 use super::Verify;
-use crate::domains::git::worktrees::{OnBranch, branch_of};
+use crate::domains::git::worktrees::OnBranch;
 
 impl Verify {
     /// Puts the commits on the task's branch. When that takes a decision the check fails, which
@@ -30,7 +30,7 @@ impl Verify {
             total: None,
             summary: format!(
                 "Nothing was checked: {why}. Only {} is delivered. Finish or abort what is under way, put this task's own work on that branch (nobody else's commits; nothing, if it changed nothing), and leave it checked out.",
-                branch_of(&task.id)
+                self.worktrees.branch_of(&task.id)
             ),
         })?;
         self.lock().in_flight.remove(&task.id);

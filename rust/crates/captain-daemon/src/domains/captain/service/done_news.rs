@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use captain_core::domains::wiki::ArtifactListParams;
@@ -14,6 +14,7 @@ use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
 use super::Captain;
+use crate::domains::git::Worktrees;
 use crate::domains::git::repo_guard::repo_dir;
 use crate::domains::git::ship::auto_pr;
 use crate::domains::sources::pr_status::pr_status_of;
@@ -84,8 +85,9 @@ fn next(held: &Held, age_ms: i64, wait_ms: i64, pr: &Pr) -> Next {
     }
 }
 
-/// How the PR Captain opened for the task stands, as the sources last saw it.
-fn pr_of(c: &Core, task_id: &str) -> Result<Pr, CaptainError> {
+/// How the newest PR Captain opened for the task stands, as the sources last saw it, and the commit
+/// it was at then.
+fn pr_of(c: &Core, task_id: &str) -> Result<(Pr, String), CaptainError> {
     let prs = c.artifact_list(&ArtifactListParams {
         task_id: Some(task_id.to_owned()),
         root_id: None,
@@ -96,7 +98,7 @@ fn pr_of(c: &Core, task_id: &str) -> Result<Pr, CaptainError> {
         .filter(|a| a.created_by == "system")
         .find_map(|a| prs_in(&a.ref_).into_iter().next())
     else {
-        return Ok(Pr::None);
+        return Ok((Pr::None, String::new()));
     };
     let mut newest = None;
     for source in c.source_list()? {
@@ -107,7 +109,8 @@ fn pr_of(c: &Core, task_id: &str) -> Result<Pr, CaptainError> {
             newest = Some((it.polled_at, status));
         }
     }
-    Ok(match newest {
+    let head = newest.as_ref().map(|(_, s)| s.head_sha.clone());
+    let pr = match newest {
         Some((_, s)) if s.state != "OPEN" => Pr::Over,
         Some((_, s)) => match s.checks.as_deref() {
             Some("SUCCESS") => Pr::Passed(url),
@@ -115,7 +118,17 @@ fn pr_of(c: &Core, task_id: &str) -> Result<Pr, CaptainError> {
             _ => Pr::Running(url),
         },
         None => Pr::Running(url),
-    })
+    };
+    Ok((pr, head.unwrap_or_default()))
+}
+
+/// The task has commits since that look: the result is about older work, and a merged PR is not
+/// the one that brings them (real Claude, 12/23: "passed" one second after a push).
+fn outdated(pr: Pr) -> Pr {
+    match pr {
+        Pr::Passed(url) | Pr::Failed(url) | Pr::Running(url) => Pr::Running(url),
+        Pr::Over | Pr::None => Pr::None,
+    }
 }
 
 /// Whether PRs of the repository in `dir` get checks: GitHub says nothing about a new PR's checks
@@ -132,15 +145,22 @@ fn has_checks(dir: &Path) -> bool {
 
 /// News that waits, by task.
 #[derive(Debug, Default)]
-pub(super) struct Waiting(Mutex<Option<BTreeMap<String, Held>>>);
+pub(super) struct Waiting {
+    news: Mutex<Option<BTreeMap<String, Held>>>,
+    worktrees: OnceLock<Arc<Worktrees>>,
+}
 
 impl Waiting {
     fn lock(&self) -> MutexGuard<'_, Option<BTreeMap<String, Held>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.news.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Captain {
+    pub fn plug_worktrees(&self, worktrees: &Arc<Worktrees>) {
+        let _ = self.done_news.worktrees.set(Arc::clone(worktrees));
+    }
+
     fn with_waiting<T>(&self, f: impl FnOnce(&mut BTreeMap<String, Held>) -> T) -> T {
         let file = self.opts.home.join("captain-done-news.json");
         let mut kept = self.done_news.lock();
@@ -167,13 +187,18 @@ impl Captain {
         let found = self.store.query(|c| {
             let task = c.task_get(task_id)?.task.task;
             // Named by the worktree: a task that names no repository works in the only one.
-            let worked_in = c.worktree_for_task(&task.id)?.map(|w| w.repo);
-            Ok((task.id, task.parent_id, worked_in.or(task.repo)))
+            let (worked_in, at) = c
+                .worktree_for_task(&task.id)?
+                .map(|w| (w.repo, w.path))
+                .unzip();
+            Ok((task.id, task.parent_id, worked_in.or(task.repo), at))
         });
-        let Ok((id, None, Some(repo))) = found else {
+        let Ok((id, None, Some(repo), at)) = found else {
             return false;
         };
-        if !has_checks(&repo_dir(Path::new(&self.opts.workspace), &repo)) {
+        // The person's own checkout can be days behind origin; the task's began at the newest.
+        let theirs = repo_dir(Path::new(&self.opts.workspace), &repo);
+        if !has_checks(&theirs) && !at.is_some_and(|p| has_checks(Path::new(&p))) {
             return false;
         }
         let held = Held {
@@ -215,10 +240,24 @@ impl Captain {
             let look = self.store.query(|c| {
                 let done = c.task_get(&id)?.task.task.intent == TaskIntent::Done;
                 // Taken up again, it will be done again.
-                Ok(if done { Some(pr_of(c, &id)?) } else { None })
+                let repo = c.worktree_for_task(&id)?.map(|w| w.repo);
+                Ok(if done {
+                    Some((pr_of(c, &id)?, repo))
+                } else {
+                    None
+                })
             });
             let step = match look {
-                Ok(Some(pr)) => next(&h, now - h.since_ms, self.opts.done_wait_ms, &pr),
+                Ok(Some(((pr, seen_at), repo))) => {
+                    let old = match (self.done_news.worktrees.get(), repo) {
+                        (Some(w), Some(repo)) if !seen_at.is_empty() => {
+                            w.ahead_of_pr(Path::new(&repo), &id, &seen_at).await
+                        }
+                        _ => false,
+                    };
+                    let pr = if old { outdated(pr) } else { pr };
+                    next(&h, now - h.since_ms, self.opts.done_wait_ms, &pr)
+                }
                 Ok(None) => Next::Drop,
                 Err(e) => {
                     tracing::warn!(task = id, error = %e, "news about a finished task dropped");

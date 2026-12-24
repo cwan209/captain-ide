@@ -560,6 +560,7 @@ impl Render for CaptainPanel {
         };
         v_flex()
             .id("captain-panel")
+            .test_support()
             .size_full()
             .bg(Tone::Surface.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))

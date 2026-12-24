@@ -15,7 +15,7 @@ use super::unverified::is_offer;
 use super::{ShipTrees, left_open, sent_by_hand, submodules};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{NO_HOST, RETRIED};
-use crate::domains::git::worktrees::{branch_of, lock_for};
+use crate::domains::git::worktrees::lock_for;
 
 const EVERY: Duration = Duration::from_secs(5);
 /// Why a card about a half updated checkout is closed.
@@ -131,7 +131,10 @@ impl ShipTrees {
             return self.sent_by_hand(ask, &task, repo).await;
         }
         let opts = self.worktrees.git_options(repo);
-        let (branch, base) = (branch_of(id), self.worktrees.default_branch(repo).await);
+        let (branch, base) = (
+            self.worktrees.branch_of(id),
+            self.worktrees.default_branch(repo).await,
+        );
         let (tip, main) = (format!("refs/heads/{branch}"), format!("refs/heads/{base}"));
         let inside = ["merge-base", "--is-ancestor", &tip, &main];
         if Box::pin(git(repo, &inside, &opts)).await.code != 0 {

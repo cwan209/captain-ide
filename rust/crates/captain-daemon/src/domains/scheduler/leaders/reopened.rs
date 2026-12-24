@@ -19,6 +19,13 @@ impl Leaders {
         if intent == "blocked" && actor == "user" {
             return Ok(" The person paused it: leave it, and its subtasks, until they set it back to todo.".to_owned());
         }
+        // The person's word too, said to Captain. The leader cannot undo it (`tasks/decided.rs`).
+        if intent == "blocked" && actor == "captain" {
+            return Ok(
+                " Captain paused it: leave it, and its subtasks, until it is set back to todo."
+                    .to_owned(),
+            );
+        }
         if intent == "todo" && actor == "system" && self.has_conflict(id)? {
             return Ok(" Captain sent it back to a worker to resolve a merge conflict: leave it, that worker hands it over again.".to_owned());
         }

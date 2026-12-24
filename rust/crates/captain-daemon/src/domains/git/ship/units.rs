@@ -11,7 +11,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 
 use super::ShipTrees;
 use crate::domains::git::land::{git_in, has_no_origin};
-use crate::domains::git::worktrees::{NO_DEFAULT, OnBranch, branch_of, describe_left_out};
+use crate::domains::git::worktrees::{NO_DEFAULT, OnBranch, describe_left_out};
 use crate::domains::workspace_config::PullRequestMode;
 
 pub(super) const PARENT_NOTE: &str =
@@ -67,7 +67,10 @@ impl ShipTrees {
         if !left.is_empty() {
             self.ask(
                 task,
-                &format!("Not merged or pushed: {}", describe_left_out(task, &left)),
+                &format!(
+                    "Not merged or pushed: {}",
+                    describe_left_out(task, &self.worktrees.branch_of(&task.id), &left)
+                ),
             )?;
             return Ok(None);
         }
@@ -133,9 +136,9 @@ impl ShipTrees {
         if !self.on_branch(task).await? {
             return Ok(None);
         }
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         for lower in self.worktrees.stacked_on(repo_p, task).await? {
-            let below = branch_of(&lower.id);
+            let below = self.worktrees.branch_of(&lower.id);
             if self.pr_of(repo_p, &below, "merged").await?.is_some()
                 && !self.restacked(task, &lower, repo_p).await?
             {
@@ -166,7 +169,7 @@ impl ShipTrees {
         let mut base = Base::default();
         if self.worktrees.is_pr_unit(task)? {
             for below in self.worktrees.stacked_on(repo_p, task).await? {
-                let branch = branch_of(&below.id);
+                let branch = self.worktrees.branch_of(&below.id);
                 self.settled(&below.id).await;
                 if !self.has_commits(repo_p, &branch, &default).await?
                     || self.pr_of(repo_p, &branch, "merged").await?.is_some()
