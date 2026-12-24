@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_adapters::Origin;
-use captain_adapters::marks::OUTSIDE_SANDBOX;
+use captain_adapters::marks::COMMANDS;
 use captain_core::domains::asks::{
     AnswerParams, DecideParams, Decision, DismissParams, RouteParams, Scope,
 };
@@ -283,11 +283,11 @@ impl Asks {
         if p.scope == Some(Scope::Task)
             && !(p.decision == Decision::Allow
                 && ask.task_id.is_some()
-                && ask.body.starts_with(OUTSIDE_SANDBOX))
+                && COMMANDS.iter().any(|m| ask.body.starts_with(m)))
         {
             return Err(CaptainError::new(
                 ErrorCode::Validation,
-                "scope task is only for allowing a command outside the sandbox, on a task",
+                "scope task is only for allowing a command, on a task",
             )
             .with_hint("decide it without --scope"));
         }
