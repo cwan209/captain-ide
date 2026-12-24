@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use captain_core::domains::asks::DismissParams;
+use captain_core::domains::worktrees::WorktreeRecord;
 use captain_core::{
     AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent, TaskTreeParams,
 };
@@ -36,15 +37,19 @@ impl ShipTrees {
             return Ok(()); // Another home's task.
         };
         let lower = got.task.task;
-        if !self.worktrees.is_pr_unit(&lower)? {
-            return Ok(());
-        }
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&lower.id))? else {
             return Ok(());
         };
+        if self.worktrees.is_pr_unit(&lower)? {
+            self.unit_merged(&lower, &rec).await?;
+        }
+        self.above_landed(&lower, Path::new(&rec.repo)).await
+    }
+
+    async fn unit_merged(&self, lower: &Task, rec: &WorktreeRecord) -> Result<(), CaptainError> {
         self.went_first(&lower.id)?;
         let repo_p = Path::new(&rec.repo);
-        self.catch_up(&lower, repo_p).await?;
+        self.catch_up(lower, repo_p).await?;
         let siblings = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
                 root_id: lower.parent_id.clone(),
@@ -63,7 +68,7 @@ impl ShipTrees {
             self.settled(&upper.id).await;
             let branch = branch_of(&upper.id);
             if let Some(url) = self.pr_of(repo_p, &branch, "open").await?
-                && self.restacked(&upper, &lower, repo_p).await?
+                && self.restacked(&upper, lower, repo_p).await?
             {
                 self.retarget(&upper, repo_p, &branch, &url).await?;
             }
