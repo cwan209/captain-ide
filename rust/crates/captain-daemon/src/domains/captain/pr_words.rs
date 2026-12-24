@@ -50,7 +50,7 @@ static FILLER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:can|could) you|you can|go ahead(?: and)?|for me|thank you|(?:the |this |that )?(?:prs?|pull requests?)|",
         r"please|pls|thanks|thx|ok|okay|yes|yep|as is|only|just|now|again|it|this|that|them|both|and)\b|",
-        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只]|👍",
+        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只都]|👍",
     ))
 });
 /// What a sentence of its own may say about the PR beside the order.
@@ -58,7 +58,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|很好|好的|[好行]",
+        r"没有?问题|没毛病|不错|看起来|很好|好的|我?(?:都|已经)?看过了|[好行]",
     ))
 });
 /// The words around a comment or a label.
@@ -528,6 +528,7 @@ mod tests {
             ("直接合了", Action::Merge),
             ("41 直接合了", Action::Merge),
             ("没问题，合了吧", Action::Merge),
+            ("那个 PR 我看过了，合了吧。", Action::Merge),
             ("关了吧", Action::Close),
             ("批了吧", Action::Approve),
         ] {
@@ -603,6 +604,8 @@ mod tests {
             ("41 合并了", Action::Merge),
             ("它合并了", Action::Merge),
             ("合了吗", Action::Merge),
+            ("我看过了", Action::Merge),
+            ("那个 PR 我还没看过，合了吧", Action::Merge),
             ("合了吧？", Action::Merge),
             ("合了吧?", Action::Merge),
             ("已经合了吧", Action::Merge),
