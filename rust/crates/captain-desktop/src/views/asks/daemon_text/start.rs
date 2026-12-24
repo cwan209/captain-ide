@@ -114,10 +114,10 @@ mod tests {
             "原因：它等的几个子任务改了同样的地方，合不到一起（captain/t_2：a.rs, b.rs）。\n在计划页给这几个子任务排好先后，再重新打开后一个，让它的 agent 合并前一个的分支。\n然后点「重试」。"
         );
         let taken = card(
-            "the repository has a branch named capi, and next to it git cannot make Captain's own branches (capi/<task>). Rename it: git -C /w/app branch -m capi <new name>.",
+            "the repository has a branch named quoll, and next to it git cannot make Captain's own branches (quoll/<task>). Rename it: git -C /w/app branch -m quoll <new name>.",
         );
         assert!(
-            taken.contains("\ngit -C /w/app branch -m capi <new name>\n"),
+            taken.contains("\ngit -C /w/app branch -m quoll <new name>\n"),
             "{taken}"
         );
         let slow = card(

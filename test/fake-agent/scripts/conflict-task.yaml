@@ -8,7 +8,7 @@
     TASK=$(capi whoami --json | $J data.taskId)
     if capi task history "$TASK" --json | grep -q 'merge conflict:'; then
       PARENT=$(capi task get "$TASK" --json | $J data.task.parentId)
-      THEIRS=$(git for-each-ref --format='%(refname:short)' "refs/heads/capi/*-$(printf %s "$PARENT" | tail -c 4)")
+      THEIRS=$(git for-each-ref --format='%(refname:short)' "refs/heads/quoll/*-$(printf %s "$PARENT" | tail -c 4)")
       $G merge "$THEIRS" >/dev/null 2>&1 || true
       git show "$THEIRS:shared.txt" > shared.txt
       echo "$TASK" >> shared.txt

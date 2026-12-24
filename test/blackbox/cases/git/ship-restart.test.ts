@@ -32,7 +32,7 @@ function hangOnce(w: World, tool: 'git' | 'gh'): () => boolean {
     // Before the push: origin has nothing yet when the daemon stops.
     writeFileSync(
       shim,
-      `#!/bin/sh\ncase " $* " in *" push origin refs/heads/capi/"*) ${once} && exec sleep 5 ;; esac\nexec "${real}" "$@"\n`,
+      `#!/bin/sh\ncase " $* " in *" push origin refs/heads/quoll/"*) ${once} && exec sleep 5 ;; esac\nexec "${real}" "$@"\n`,
     );
   } else {
     renameSync(shim, `${shim}-real`);

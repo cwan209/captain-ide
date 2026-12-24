@@ -63,7 +63,7 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     expect(git(join(ws, 'beta'), 'log', '--format=%s', branchOf(child))).toContain(
       `work on ${child.id}`,
     );
-    expect(git(join(ws, 'alpha'), 'branch', '--list', 'capi/*')).toBe('');
+    expect(git(join(ws, 'alpha'), 'branch', '--list', 'quoll/*')).toBe('');
 
     // A tree without a repository, in a workspace that is not one, is refused when made, with the
     // fix (§15.2); before, it failed only when its first run started.

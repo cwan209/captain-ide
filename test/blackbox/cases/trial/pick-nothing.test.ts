@@ -51,7 +51,7 @@ describe.skipIf(!realDaemonAvailable())(
       );
       await w.capJson`trial pick ${trial.id} --variant 1 --reason ${'better'}`;
       expect(first.some((d) => existsSync(d))).toBe(false);
-      const left = git(w.repo, 'branch', '--list', `capi/${task.id}-try-*`);
+      const left = git(w.repo, 'branch', '--list', `quoll/${task.id}-try-*`);
       expect(left).toContain('-try-1');
       expect(left).toContain('-try-2');
     });

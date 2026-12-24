@@ -1,5 +1,5 @@
 // #105 (Luke 12/17: "open it automatically"): a top-level task whose tree passed verification is
-// pushed to origin as capi/<name> and opened as a draft PR; its Links show the PR.
+// pushed to origin as quoll/<name> and opened as a draft PR; its Links show the PR.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

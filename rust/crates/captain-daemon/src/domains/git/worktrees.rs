@@ -126,8 +126,8 @@ pub struct PurgeResult {
     pub error: Option<String>,
 }
 
-/// A trial variant's branch (§21.2): `capi/<task>-try-<k>`, beside the task's own branch rather
-/// than under it, since git cannot hold `capi/<task>` and `capi/<task>/try-1` at once.
+/// A trial variant's branch (§21.2): `quoll/<task>-try-<k>`, beside the task's own branch rather
+/// than under it, since git cannot hold `quoll/<task>` and `quoll/<task>/try-1` at once.
 #[must_use]
 pub fn is_trial_branch(name: &str) -> bool {
     let name = name.strip_prefix("refs/heads/").unwrap_or(name);

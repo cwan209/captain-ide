@@ -116,7 +116,7 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     const commits = await w.capJson<{ branch: string | null }>`task commits ${first.id}`;
     expect(commits.branch).toBeNull();
     for (const name of ['alpha', 'beta']) {
-      expect(git(join(ws, name), 'branch', '--list', 'capi/*')).toBe('');
+      expect(git(join(ws, name), 'branch', '--list', 'quoll/*')).toBe('');
     }
 
     // The second subtask shares the directory: it finds the first one's report.

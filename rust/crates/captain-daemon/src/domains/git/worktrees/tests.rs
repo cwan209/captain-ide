@@ -81,7 +81,7 @@ async fn ensure_creates_once_and_records() {
     let root = create(&f.store, json!({"title": "root"}));
     let a = f.wt.ensure(&root.id).await.unwrap();
     assert!(a.created);
-    assert_eq!(a.branch, format!("capi/root-{}", &root.id[30..]));
+    assert_eq!(a.branch, format!("quoll/root-{}", &root.id[30..]));
     assert!(Path::new(&a.path).join("README.md").exists());
     let b = f.wt.ensure(&root.id).await.unwrap();
     assert!(!b.created);

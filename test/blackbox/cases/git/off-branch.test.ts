@@ -60,7 +60,7 @@ describe.skipIf(!realDaemonAvailable())(
     test.each(['detached', 'own-branch', 'diverged'])('%s: it lands', async (how) => {
       const [w, id] = await begin({ CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' }, how);
       await until('the landing', async () =>
-        (await notes(w, id)).some((t) => t.includes('merged capi/')),
+        (await notes(w, id)).some((t) => t.includes('merged quoll/')),
       );
       expect(git(w.repo, 'ls-tree', '--name-only', 'main')).toContain(`${id}.txt`);
       const log = (await notes(w, id)).join('\n');
@@ -77,7 +77,7 @@ describe.skipIf(!realDaemonAvailable())(
       async (how) => {
         const env = { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' };
         const [w, id] = await begin(env, how, 'visit-branch', othersBranches);
-        const end = how === 'on-top' ? 'merged capi/' : 'Nothing to open a PR for';
+        const end = how === 'on-top' ? 'merged quoll/' : 'Nothing to open a PR for';
         await until('the end', async () => (await notes(w, id)).some((t) => t.includes(end)));
         for (const dir of [w.repo, w.remote]) {
           const files = git(dir, 'ls-tree', '--name-only', 'main').split('\n');
@@ -106,7 +106,7 @@ describe.skipIf(!realDaemonAvailable())(
       }
       await w.capJson`plan approve ${root.id} --expect-version 0`;
       await until('the landing', async () =>
-        (await notes(w, root.id)).some((t) => t.includes('merged capi/')),
+        (await notes(w, root.id)).some((t) => t.includes('merged quoll/')),
       );
       for (const branch of [branchOf(root), 'main']) {
         expect(git(w.repo, 'ls-tree', '--name-only', branch).split('\n')).toEqual([
@@ -141,7 +141,7 @@ describe.skipIf(!realDaemonAvailable())(
         Promise.resolve((await w.capJson<{ state: string }>`trial show ${id}`).state === 'done'),
       );
       await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'first'}`;
-      for (const branch of [branchOf(task), `capi/${task.id}-try-2`]) {
+      for (const branch of [branchOf(task), `quoll/${task.id}-try-2`]) {
         expect(git(w.repo, 'ls-tree', '--name-only', branch)).toContain('work.txt');
       }
     });

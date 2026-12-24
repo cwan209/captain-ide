@@ -34,7 +34,7 @@ async function expectPicked(w: World, task: Task, id: string, variant: number): 
   expect(commits.items.map((c) => c.sha)).toContain(git(own, 'rev-parse', 'HEAD'));
   expect(commits.items.every((c) => c.runId === t.pickedRunId)).toBe(true);
   // The other variant's branch stays for a change of mind; its directory goes.
-  const other = `capi/${task.id}-try-${String(3 - variant)}`;
+  const other = `quoll/${task.id}-try-${String(3 - variant)}`;
   expect(git(w.repo, 'branch', '--list', other)).not.toBe('');
   expect(existsSync(`${own}-try-1`)).toBe(false);
   expect(existsSync(`${own}-try-2`)).toBe(false);
@@ -49,7 +49,7 @@ function firstPick(w: World, task: Task): (() => void)[] {
   const own = join(w.home, 'worktrees', task.id);
   return [
     () => void git(w.repo, 'worktree', 'move', `${own}-try-1`, own),
-    () => void git(w.repo, 'branch', '-m', `capi/${task.id}-try-1`, branchOf(task)),
+    () => void git(w.repo, 'branch', '-m', `quoll/${task.id}-try-1`, branchOf(task)),
   ];
 }
 
@@ -57,10 +57,10 @@ function firstPick(w: World, task: Task): (() => void)[] {
 function secondPick(w: World, task: Task): (() => void)[] {
   const own = join(w.home, 'worktrees', task.id);
   return [
-    () => void git(w.repo, 'branch', '-m', branchOf(task), `capi/${task.id}-try-2`),
+    () => void git(w.repo, 'branch', '-m', branchOf(task), `quoll/${task.id}-try-2`),
     () => void git(w.repo, 'worktree', 'remove', own),
-    () => void git(w.repo, 'worktree', 'add', own, `capi/${task.id}-try-1`),
-    () => void git(w.repo, 'branch', '-m', `capi/${task.id}-try-1`, branchOf(task)),
+    () => void git(w.repo, 'worktree', 'add', own, `quoll/${task.id}-try-1`),
+    () => void git(w.repo, 'branch', '-m', `quoll/${task.id}-try-1`, branchOf(task)),
   ];
 }
 
@@ -131,7 +131,7 @@ describe.skipIf(!realDaemonAvailable())(
       inFlight(w, task.id, id, 1, 'passed');
       const own = join(w.home, 'worktrees', task.id);
       git(w.repo, 'worktree', 'remove', '--force', `${own}-try-1`);
-      git(w.repo, 'branch', '-D', `capi/${task.id}-try-1`);
+      git(w.repo, 'branch', '-D', `quoll/${task.id}-try-1`);
       await w.daemon.start();
       const asks = (await w.capJson<{ items: Ask[] }>`ask list`).items;
       expect(asks.map((a) => a.body).join('\n')).toContain('Captain stopped while variant 1');

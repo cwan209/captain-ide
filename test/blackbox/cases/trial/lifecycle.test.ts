@@ -124,7 +124,7 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
       effort: 'medium',
       outcome: 'finished',
       verify: { commands: 'pass', verdict: 'pass', passed: 2, total: 2 },
-      branch: `capi/${task.id}-try-1`,
+      branch: `quoll/${task.id}-try-1`,
     });
     // work.txt and guard.txt, committed on the variant's own branch.
     expect(a?.diff.files).toBe(2);
@@ -134,7 +134,7 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
       variant: 2,
       model: 'haiku',
       outcome: 'over_budget',
-      branch: `capi/${task.id}-try-2`,
+      branch: `quoll/${task.id}-try-2`,
       capUsd: 1,
       overCap: true,
     });
@@ -156,8 +156,8 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
     expect(worker.cwd.endsWith(`${task.id}-try-1`)).toBe(true);
 
     // A variant may not change its task: the hand-over it tried was refused.
-    expect(git(w.repo, 'show', `capi/${task.id}-try-1:guard.txt`)).toBe('refused');
-    expect(git(w.repo, 'show', `capi/${task.id}-try-1:work.txt`)).toContain(task.id);
+    expect(git(w.repo, 'show', `quoll/${task.id}-try-1:guard.txt`)).toBe('refused');
+    expect(git(w.repo, 'show', `quoll/${task.id}-try-1:work.txt`)).toContain(task.id);
     const after = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
     expect(after.intent).toBe(task.intent);
     // The verifier's verdict is the variant's, not the task's.
@@ -435,7 +435,7 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
       async () => (await show(w, id2)).state === 'done',
       90_000,
     );
-    expect((await show(w, id2)).variants[0]?.branch).toBe(`capi/${task.id}-try-2`);
+    expect((await show(w, id2)).variants[0]?.branch).toBe(`quoll/${task.id}-try-2`);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 

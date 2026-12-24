@@ -113,10 +113,10 @@ describe.skipIf(!realDaemonAvailable())('repo.create', { timeout: 90_000 }, () =
     const solo = await promptOf('solo');
     expect(solo).toContain('has no remote');
     // Telling it how to push as well contradicted that (Mac mini check 12/20).
-    expect(solo).not.toContain('git push origin capi/');
+    expect(solo).not.toContain('git push origin quoll/');
     // The world's own repository pushes to its origin as before.
     const home = await promptOf(null);
     expect(home).not.toContain('has no remote');
-    expect(home).toContain('Push with `git push origin capi/');
+    expect(home).toContain('Push with `git push origin quoll/');
   });
 });

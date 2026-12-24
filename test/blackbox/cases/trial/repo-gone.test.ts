@@ -19,7 +19,7 @@ describe.skipIf(!realDaemonAvailable())(
       const { trial } = await w.capJson<{
         trial: { id: string } | null;
       }>`trial start ${task.id} --variants ${'sonnet'} --budget ${'2'} --verifier ${'opus'}`;
-      const branch = `captain/${task.id}-try-1`;
+      const branch = `quoll/${task.id}-try-1`;
       const committed = () =>
         execFileSync('git', ['-C', w.repo, 'ls-tree', '--name-only', branch]).includes('work.txt');
       await until('the commit', () => Promise.resolve(committed()));

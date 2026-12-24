@@ -14,7 +14,7 @@ steps:
                   TASK=$(capi whoami --json | $J data.taskId)
                   SEEN="$(git rev-parse --absolute-git-dir)/fake-visited"
                   if [ -f "$SEEN" ]; then
-                    git checkout -q "$(git for-each-ref --format='%(refname:short)' "refs/heads/capi/*-$(printf %s "$TASK" | tail -c 4)")"
+                    git checkout -q "$(git for-each-ref --format='%(refname:short)' "refs/heads/quoll/*-$(printf %s "$TASK" | tail -c 4)")"
                     MINE=$(cat "$SEEN")
                     if [ -n "$MINE" ]; then git $C cherry-pick "$MINE"; fi
                   else

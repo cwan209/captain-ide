@@ -52,7 +52,7 @@ fn trial(f: &Fx) -> TrialFull {
     let mut variants = Vec::new();
     for (k, model) in [(1, "opus"), (2, "sonnet")] {
         let path = format!("{}-try-{k}", f.wt.path_for(&t.id));
-        let branch = format!("capi/{}-try-{k}", t.id);
+        let branch = format!("quoll/{}-try-{k}", t.id);
         sh_git(&ws, &["worktree", "add", "-q", "-b", &branch, &path, &base]);
         commit_file(
             Path::new(&path),
@@ -176,7 +176,7 @@ async fn pick_diff_stats_and_the_seven_day_sweep() {
         )
         .await
         .unwrap();
-    assert_eq!(out.branch, format!("capi/t-{}", &task[30..]));
+    assert_eq!(out.branch, format!("quoll/t-{}", &task[30..]));
     assert_eq!(out.trial.state, TrialState::Picked);
     assert!(Path::new(&f.wt.path_for(&task)).join("v1.txt").exists());
     assert!(

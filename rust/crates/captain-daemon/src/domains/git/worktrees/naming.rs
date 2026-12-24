@@ -1,4 +1,4 @@
-//! What a task's branch is called: `capi/ABC-123-latency-report-7f3a`, from its ticket and its
+//! What a task's branch is called: `quoll/ABC-123-latency-report-7f3a`, from its ticket and its
 //! title, so that a branch list or a pull request page says what the work is. It was the task's
 //! whole id before, which told nobody anything, colleagues least of all (Luke, 12/24).
 //!
@@ -18,11 +18,11 @@ use regex::Regex;
 
 use super::{RepoWrites, Worktrees, has_han};
 
-const PREFIX: &str = "capi/";
+const PREFIX: &str = "quoll/";
 /// What it was before the product was renamed (Luke, 12/24). Those branches are still ours.
 const OLD_PREFIX: &str = "captain/";
 /// Where to look for branches of ours.
-pub const HEADS: [&str; 2] = ["refs/heads/capi/", "refs/heads/captain/"];
+pub const HEADS: [&str; 2] = ["refs/heads/quoll/", "refs/heads/captain/"];
 /// Of the words from the title. Enough for the four words Captain gives a title.
 const MAX_WORDS: usize = 40;
 

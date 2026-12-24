@@ -380,7 +380,7 @@ mod tests {
     fn task_branches() {
         let id = format!("t_{}", "a".repeat(32));
         assert_eq!(id_in_branch(&format!("captain/{id}")), Some(id.as_str()));
-        assert_eq!(id_in_branch(&format!("capi/{id}")), Some(id.as_str()));
+        assert_eq!(id_in_branch(&format!("quoll/{id}")), Some(id.as_str()));
         assert_eq!(id_in_branch("captain/t_123"), None);
         assert_eq!(id_in_branch("feature/x"), None);
     }

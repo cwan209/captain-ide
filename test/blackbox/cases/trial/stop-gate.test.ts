@@ -37,7 +37,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(view.variants[0]).toMatchObject({ outcome: 'finished', verify: { verdict: 'pass' } });
       const files = execFileSync(
         'git',
-        ['-C', w.repo, 'ls-tree', '--name-only', `capi/${task.id}-try-1`],
+        ['-C', w.repo, 'ls-tree', '--name-only', `quoll/${task.id}-try-1`],
         { encoding: 'utf8' },
       );
       expect(files).toContain('fixed.txt');

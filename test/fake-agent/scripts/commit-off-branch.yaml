@@ -13,7 +13,7 @@ steps:
                   TASK=$(capi whoami --json | $J data.taskId)
                   KEPT="$(git rev-parse --absolute-git-dir)/fake-stray"
                   if [ -f "$KEPT" ]; then
-                    git checkout -q "$(git for-each-ref --format='%(refname:short)' "refs/heads/capi/*-$(printf %s "$TASK" | tail -c 4)")"
+                    git checkout -q "$(git for-each-ref --format='%(refname:short)' "refs/heads/quoll/*-$(printf %s "$TASK" | tail -c 4)")"
                     git $C merge -q -m "bring the work in" "$(cat "$KEPT")"
                   else
                     case "$(capi task get "$TASK" --json | $J data.task.title)" in

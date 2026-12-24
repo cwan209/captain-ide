@@ -107,7 +107,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(items).toEqual([expect.objectContaining({ kind: 'event', routeTo: 'user' })]);
       const body = items[0]?.body ?? '';
       expect(body).toMatch(/README\.md.*person-notes\.md/);
-      const branch = /capi\/\S+-saved-[0-9a-f]+/.exec(body)?.[0] ?? '';
+      const branch = /quoll\/\S+-saved-[0-9a-f]+/.exec(body)?.[0] ?? '';
       const kept = (f: string) =>
         execFileSync('git', ['show', `${branch}:${f}`], { cwd: w.repo, encoding: 'utf8' });
       expect(kept('README.md')).toBe('my edit\n');
