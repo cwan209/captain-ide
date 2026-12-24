@@ -38,8 +38,8 @@ struct AgentsSection {
 }
 
 /// `agents.workerLimits`: what holds the commands of a worker, a verifier and the person's checks,
-/// those of a trial too. For a leader and Captain see [`AgentConfig::reader_confine`]; a session
-/// about a finished task keeps its sandbox whatever it says.
+/// those of a trial too. For a leader see [`AgentConfig::reader_confine`]; Captain and a session
+/// about a finished task keep their sandbox whatever it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkerLimits {
@@ -179,7 +179,7 @@ impl AgentConfig {
         }
     }
 
-    /// What a leader and Captain keep where the worker has no sandbox: it was in the way of looking
+    /// What a leader keeps where the worker has no sandbox: it was in the way of looking
     /// things up, but only it holds a `>` in a command back from the repository (Luke 12/24).
     #[must_use]
     pub fn reader_confine(&self, policy: &RunPolicy) -> Option<Confine> {

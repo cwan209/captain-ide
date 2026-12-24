@@ -421,7 +421,10 @@ impl Runs {
         }
         if req.follow_up {
             spec.policy = with_follow_up_rules(spec.policy);
-        } else if matches!(req.role, RunRole::Leader | RunRole::Captain) {
+        } else if req.role == RunRole::Captain {
+            // Its Bash runs `capi` and quick looks only (`capi hook PreToolUse --plain-bash`):
+            // hosts and sign-ins would give it nothing.
+        } else if req.role == RunRole::Leader {
             if let Some(confine) = agent_config.reader_confine(&spec.policy) {
                 spec.policy = with_open_reads(spec.policy, confine);
             }

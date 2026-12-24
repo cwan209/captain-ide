@@ -324,7 +324,7 @@ fn open_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> Value
     deny_read.push(TTYS.to_owned());
     deny_write.push(TTYS.to_owned());
     let allow_read = home_keys::open_to_commands(&s.user_home);
-    json!({
+    let mut sandbox = json!({
         "enabled": true,
         "autoAllowBashIfSandboxed": true,
         // A step of a worker's that must touch one of these asks the person, as before.
@@ -345,7 +345,13 @@ fn open_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> Value
             "allowLocalBinding": true,
             "allowedDomains": ["*"],
         },
-    })
+    });
+    if !personal {
+        // Claude hides cloud sign-ins from sandboxed commands by itself: a leader's `make test`
+        // that needs gcloud failed (2.1.358, Mac mini 12/24).
+        sandbox["credentials"] = json!({ "preset": "none" });
+    }
+    sandbox
 }
 
 /// The `sandbox` and `permissions` members of the settings file of a run that works in `own`.

@@ -224,7 +224,7 @@ pub fn with_looser_verifier(policy: RunPolicy, confine: Confine) -> RunPolicy {
     p
 }
 
-/// A leader or Captain that may look anywhere and write nothing of the repository. A yes could not
+/// A leader that may look anywhere and write nothing of the repository. A yes could not
 /// change that, so it cannot ask to leave the sandbox either.
 #[must_use]
 pub fn with_open_reads(policy: RunPolicy, confine: Confine) -> RunPolicy {

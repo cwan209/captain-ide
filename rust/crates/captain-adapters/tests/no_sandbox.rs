@@ -101,6 +101,7 @@ fn a_role_that_hands_work_out_reaches_everything_but_writes_nothing_of_the_repos
     assert_eq!(sb["allowUnsandboxedCommands"], false);
     assert_eq!(sb["network"]["allowedDomains"], json!(["*"]));
     assert_eq!(sb["network"]["allowAllUnixSockets"], true);
+    assert_eq!(sb["credentials"]["preset"], "none");
     let closed = sb["filesystem"]["denyWrite"].as_array().unwrap();
     for f in [
         cwd.as_str(),

@@ -2323,8 +2323,9 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
     卡片还开着，点了没用）。daemon 的 verify 命令只有 `auto` 时不进沙箱。
   - trial 变体和它的 verifier 跟着同一个开关（12/24），不许推送、开 PR 的规则（`TRIAL_DENY`）照旧。
-  - leader 和 Captain：`auto` 时网络、Docker、登录信息全开，只留一条，不能写仓库（`Confine::ReadOnly`；拦住 Bash 里的 `>` 只能靠沙箱），也不能
-    申请离开沙箱，所以不出卡片，提示词让它们把改动交给任务。其他两档时沙箱照旧。follow-up 会话一直用原来的沙箱（§22.2）：它不经
+  - leader：`auto` 时网络、Docker、登录信息全开，只留一条，不能写仓库（`Confine::ReadOnly`；拦住 Bash 里的 `>` 只能靠沙箱），也不能
+    申请离开沙箱，所以不出卡片，提示词让它把改动交给任务。其他两档时沙箱照旧。Captain 的沙箱不变：它的 Bash
+    本来只能跑 `capi` 和几条查看命令（`--plain-bash`），放开也用不上。follow-up 会话一直用原来的沙箱（§22.2）：它不经
     auto mode，没有人判断它的命令。
   - verifier 跟着这个开关走：`auto` 时没有沙箱，`personal` 时用同一个沙箱，只有仓库自己的命令能到外面重跑，`sandbox` 时照旧。它仍然
     没有 Edit/Write，危险命令全部照拒，它的请求从不变成卡片，直接拒绝；动了工作目录，结论作废。
