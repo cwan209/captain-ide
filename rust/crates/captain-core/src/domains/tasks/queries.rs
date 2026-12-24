@@ -440,10 +440,7 @@ impl Core {
             out.push(format!("## Where this sits\n\n{}", place.join("\n\n")));
         }
 
-        if let Some(p) = parent
-            && p.task.parent_id.is_none()
-            && p.task.pr_per_subtask == Some(true)
-        {
+        if self.is_pr_unit(&task.task)? {
             out.push("## Pull request\n\nThis subtask goes out as its own draft PR, which Quoll opens when it passes its check. Its branch holds only this subtask’s work, on top of the subtask it waits for: do not merge other `captain/` branches into it unless you are told to. If you are asked to open the PR yourself, `capi task pr` works for this subtask.".to_owned());
         }
 

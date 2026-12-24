@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::domains::worktrees::WorktreeRecord;
-use captain_core::{
-    AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent, TaskTreeParams,
-};
+use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
@@ -49,15 +47,8 @@ impl ShipTrees {
         self.went_first(&lower.id)?;
         let repo_p = Path::new(&rec.repo);
         self.catch_up(lower, repo_p).await?;
-        let siblings = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                root_id: lower.parent_id.clone(),
-                depth: Some(1),
-                ..TaskTreeParams::default()
-            })
-        })?;
-        for upper in siblings.nodes.into_iter().map(|n| n.task) {
-            if upper.parent_id != lower.parent_id || upper.intent != TaskIntent::Done {
+        for upper in self.worktrees.other_units(lower)? {
+            if upper.intent != TaskIntent::Done {
                 continue;
             }
             let on = self.worktrees.stacked_on(repo_p, &upper).await?;
