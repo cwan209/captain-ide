@@ -4,7 +4,9 @@
 use captain_client::CallOptions;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    App, Context, Entity, Global, SharedString, Subscription, TestSupportExt as _, Window, div,
+};
 use serde_json::json;
 
 use super::model::{Lesson, parse_list};
@@ -31,6 +33,7 @@ pub struct GivenPanel {
     items: Vec<Lesson>,
     /// The new runs and connects the lessons were read at: an agent gets them as it starts.
     read_at: Option<u64>,
+    _moved: Subscription,
 }
 
 impl std::fmt::Debug for GivenPanel {
@@ -43,13 +46,18 @@ impl std::fmt::Debug for GivenPanel {
 }
 
 impl GivenPanel {
-    #[must_use]
-    pub fn new(store: Entity<Store>) -> Self {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        // One may be reworded or dropped in the library, and no event says so: read again on the
+        // way back.
+        let moved = cx.subscribe(&nav::navigator(cx), |this, _, _: &nav::Moved, _| {
+            this.read_at = None;
+        });
         Self {
             store,
             task: String::new(),
             items: Vec::new(),
             read_at: None,
+            _moved: moved,
         }
     }
 
@@ -91,9 +99,7 @@ impl GivenPanel {
         self.items.is_empty()
     }
 
-    fn open(&mut self, id: String, cx: &mut Context<Self>) {
-        // It may be dropped there: read again on the way back.
-        self.read_at = None;
+    fn open(id: String, cx: &mut Context<Self>) {
         cx.set_global(Wanted(Some(id)));
         nav::go(Route::Lessons, cx);
     }
@@ -111,7 +117,7 @@ impl Render for GivenPanel {
                     .id(("detail-lesson", i))
                     .cursor_pointer()
                     .hover(gpui_kit::Styled::underline)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)))
+                    .on_click(cx.listener(move |_, _, _, cx| Self::open(id.clone(), cx)))
                     .test_support()
                     .aria_label(SharedString::from(l.title.clone()))
                     .text_sm()

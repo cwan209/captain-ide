@@ -8,7 +8,7 @@
 //! On unless `CAPTAIN_WORKER_HANDOVER=0`; off in test mode unless `=1`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use captain_adapters::{AgentEvent, Origin};
 use captain_core::domains::asks::DismissParams;
@@ -26,6 +26,7 @@ use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::policies::typed_input::{BY_MESSAGE, TYPED_MARK};
 use crate::domains::tasks::decided::halted_after;
 use crate::domains::text::clip;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -95,8 +96,8 @@ impl WorkerHandover {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     fn told(&self, run_id: &str) -> Told {

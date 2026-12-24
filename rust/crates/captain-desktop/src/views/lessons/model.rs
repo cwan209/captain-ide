@@ -17,8 +17,10 @@ pub struct Lesson {
     pub title: String,
     pub body: String,
     pub evidence: String,
-    /// proposed or kept.
+    /// proposed, kept or removed.
     pub state: String,
+    /// Why the weekly tidy-up removed it.
+    pub removed_why: Option<String>,
     pub task_id: String,
     pub task_title: String,
     pub updated_at: String,
@@ -33,6 +35,12 @@ impl Lesson {
     #[must_use]
     pub fn waits(&self) -> bool {
         self.state == "proposed"
+    }
+
+    /// Taken out by the weekly tidy-up; the person can bring it back.
+    #[must_use]
+    pub fn removed(&self) -> bool {
+        self.state == "removed"
     }
 
     #[must_use]
@@ -56,6 +64,11 @@ impl Lesson {
         let repo = self.repo_name();
         if self.waits() {
             tf!("等你决定 · {repo}", "Up to you · {repo}")
+        } else if self.removed() {
+            tf!(
+                "每周整理时删掉的 · {repo}",
+                "Removed by the weekly tidy-up · {repo}"
+            )
         } else {
             repo.to_owned()
         }

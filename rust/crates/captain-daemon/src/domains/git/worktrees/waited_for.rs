@@ -3,6 +3,7 @@
 //! brief lists it as done, and the agent built on what was not there without a word (exploratory
 //! TQ35, 12/23). It is told what is missing and where it is.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -41,18 +42,27 @@ impl Worktrees {
             "--cherry-pick",
             "--right-only",
             "--no-merges",
-            "--format=%h %s",
+            "--format=%H %h %s",
             &range,
         ];
         let got = self.raw(repo, &args).await;
-        let mut all: Vec<&str> = Vec::new();
-        for line in got.stdout.lines().filter(|_| got.code == 0) {
-            // Taken in before, with the person's word.
-            let sha = line.split(' ').next().unwrap_or_default();
-            if !self.is_ancestor(repo, sha, &mine).await {
-                all.push(line);
-            }
+        if got.code != 0 || got.stdout.is_empty() {
+            return None;
         }
+        // The others were taken in before, with the person's word. Asked once for all: one question
+        // per commit held up each agent for a minute where main is thousands ahead.
+        let not_here = [
+            "rev-list",
+            &format!("refs/heads/{name}"),
+            &format!("^{mine}"),
+        ];
+        let not_here = self.raw(repo, &not_here).await;
+        let not_here: HashSet<&str> = not_here.stdout.lines().collect();
+        let all: Vec<&str> = (got.stdout.lines())
+            .filter_map(|l| l.split_once(' '))
+            .filter(|(sha, _)| not_here.contains(sha))
+            .map(|(_, line)| line)
+            .collect();
         if all.is_empty() {
             return None;
         }
@@ -138,6 +148,30 @@ impl Worktrees {
         let (both, tree) = (self.raw(repo, &both).await, format!("{onto}^{{tree}}"));
         let now = self.raw(repo, &["rev-parse", &tree]).await;
         both.code != 0 || now.code != 0 || both.stdout.trim() != now.stdout.trim()
+    }
+
+    /// Whether the merge that made commit `made` on `branch` came after the PRs of `branch` were
+    /// merged, which ended at `heads`: they did not bring it along. `false` when git cannot tell,
+    /// also because the branch is gone on origin.
+    pub async fn merged_after(
+        &self,
+        repo: &Path,
+        branch: &str,
+        made: &str,
+        heads: &[String],
+    ) -> bool {
+        // The merge is on origin only.
+        if heads.is_empty() || self.fetch_branch(repo, branch).await.is_err() {
+            return false;
+        }
+        for head in heads {
+            let inside = ["merge-base", "--is-ancestor", made, head];
+            // 1 = it is not; anything else is git not knowing one of the two.
+            if self.raw(repo, &inside).await.code != 1 {
+                return false;
+            }
+        }
+        true
     }
 
     /// Whether `mine` is without the work of `theirs`. A squash has it under another commit.

@@ -7,7 +7,7 @@ mod reopened;
 mod waking;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use captain_core::domains::runs::RunListParams;
@@ -29,6 +29,7 @@ use crate::domains::runs::service::early_exit::never_worked;
 use crate::domains::runs::service::overtaken;
 use crate::domains::tasks::inherit::model_and_effort;
 use crate::domains::verify::Verify;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -91,8 +92,8 @@ impl Leaders {
         }
     }
 
-    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(super) fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Its merge conflict just went back to a worker. A leader that handed the task over again took
@@ -657,7 +658,7 @@ impl Leaders {
         root: &TaskNode,
         extra: Option<String>,
     ) -> Result<(), CaptainError> {
-        let brief = giving::hand(&self.rt, &self.store, &root.task.id, RunRole::Leader)?;
+        let brief = giving::hand(&self.rt, &self.store, &root.task.id, RunRole::Leader).await?;
         let mut brief = leader_brief(&brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");

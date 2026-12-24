@@ -335,9 +335,16 @@ impl PlanReviews {
                     task.task.title,
                     short_id(&task.task.id)
                 );
-                text.push_str(&self.comments.hand_over(&task.task.id));
+                let comments = self.comments.hand_over(&task.task.id);
+                text.push_str(&comments);
                 self.comments.no_more_waiting(&task.task.id).await;
-                if let Err(err) = self.rt.run_control().notify_captain(&text).await {
+                let rc = self.rt.run_control();
+                let told = if comments.is_empty() {
+                    rc.mention_to_captain(&text).await
+                } else {
+                    rc.notify_captain(&text).await
+                };
+                if let Err(err) = told {
                     tracing::warn!(error = %err, "could not tell Quoll a plan was approved");
                 }
             } else {

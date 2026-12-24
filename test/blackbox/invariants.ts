@@ -17,6 +17,9 @@ export interface InvariantReport {
   unchecked: string[];
 }
 
+/** How long the process of a run that is over may take to be gone, on a busy machine. */
+const GONE_MS = 5000;
+
 export async function checkInvariants(w: World): Promise<InvariantReport> {
   const violations: string[] = [];
   const unchecked: string[] = [];
@@ -55,8 +58,12 @@ export async function checkInvariants(w: World): Promise<InvariantReport> {
     if (e.t !== 'spawned' || typeof e.pid !== 'number') continue;
     runOfPid.set(e.pid, runOfPid.get(e.pid) ?? null);
   }
+  // A run is recorded as over just before its process is gone; an orphan stays.
+  const end = Date.now() + GONE_MS;
   for (const [pid, runId] of runOfPid) {
-    if (alive(pid) && (runId === null || !live.has(runId as Run['id']))) {
+    if (runId !== null && live.has(runId as Run['id'])) continue;
+    while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    if (alive(pid)) {
       violations.push(`orphan process ${pid} (run ${runId ?? 'unknown'} is not live)`);
     }
   }

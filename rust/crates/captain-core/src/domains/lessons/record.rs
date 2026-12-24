@@ -20,11 +20,12 @@ const MAX_CHAT: usize = 12_000;
 pub const MAX_TRIES: i64 = 3;
 
 /// Notes about branches and pull requests: the task tool's own doings.
-const NOISE: [&str; 6] = [
+const NOISE: [&str; 7] = [
     "plan check started",
     "PR attached",
     "No PR for",
-    "Pushed captain",
+    "Pushed quoll/",
+    "Pushed captain/",
     "The PR below",
     "Lessons:",
 ];

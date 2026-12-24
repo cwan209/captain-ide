@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
@@ -21,6 +21,7 @@ use crate::clock::Clock;
 use crate::domain::{Call, Registry};
 use crate::domains::proc::{Said, said};
 use crate::files::write_private_json;
+use crate::own_lock::lock;
 use crate::supervisor::proc_tree::{ProcRef, ProcRow, collect_tree, kill_recorded, list_processes};
 
 const FILE: &str = "checks.json";
@@ -75,10 +76,6 @@ struct Shown {
 async fn processes() -> Vec<ProcRow> {
     let rows = tokio::task::spawn_blocking(list_processes).await;
     rows.ok().and_then(Result::ok).unwrap_or_default()
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Shown {

@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
@@ -61,6 +61,7 @@ use crate::config::DaemonConfig;
 use crate::domains::app_language::language_nudge;
 use crate::domains::runs::Runs;
 use crate::events::{Committed, PublishedEvent};
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -81,6 +82,7 @@ pub struct CaptainOptions {
     pub done_wait_ms: i64,
     /// The scheduler starts approved trees' leaders and workers.
     pub scheduler_on: bool,
+    pub auto_verify: bool,
     pub tick: Duration,
     /// Captain runs as interactive Claude in a pty from the start (V2-RUST §5): messages reach
     /// its terminal through the inbox, rotation is `/exit` + a primed fresh session. Off: the TS
@@ -106,12 +108,15 @@ impl CaptainOptions {
             state_file: cfg.home.join("captain-resume.json"),
             checkpoint_every_ms: (cfg.seconds("CAPTAIN_CHECKPOINT_EVERY_MIN", 120.0) * 60_000.0)
                 as i64,
+            // Every step reads the whole conversation again: at 70 that was 73% of what the chat
+            // cost in a busy half hour (12/24).
             checkpoint_at_ctx_pct: cfg
-                .seconds("CAPTAIN_CHECKPOINT_AT_CTX_PCT", 70.0)
+                .seconds("CAPTAIN_CHECKPOINT_AT_CTX_PCT", 40.0)
                 .min(100.0),
             ask_ttl_ms: (cfg.seconds("CAPTAIN_ASK_TTL_H", 72.0) * 3_600_000.0) as i64,
             done_wait_ms: (cfg.seconds("CAPTAIN_DONE_WAIT_S", 600.0) * 1000.0) as i64,
             scheduler_on: cfg.flag("CAPTAIN_SCHEDULER"),
+            auto_verify: cfg.flag("CAPTAIN_AUTO_VERIFY"),
             tick: Duration::from_millis(tick),
             terminal_default: cfg.flag("CAPTAIN_CAPTAIN_TERMINAL"),
         }
@@ -160,10 +165,12 @@ struct State {
     nudged: Option<String>,
     /// `(turn, note)`: what the daemon last added under a message of the person's. Taken back,
     /// the message takes the note with it, so the next one carries it again.
-    last_note: Option<(String, String)>,
+    last_note: Option<beside::LastNote>,
     beside: Option<beside::Beside>,
     /// Words of the person's that `deliver` sent, until their prompt comes back by the hook.
     delivered: Vec<String>,
+    /// News that waits for the next message (`mention`).
+    mentions: Vec<String>,
     /// `(run, note)` from the reply style check, for the person's next message (`style_note`).
     style_note: Option<(String, String)>,
 }
@@ -247,6 +254,7 @@ impl Captain {
                 last_note: None,
                 beside: None,
                 delivered: Vec::new(),
+                mentions: Vec::new(),
                 style_note: None,
             }),
             serial: tokio::sync::Mutex::new(()),
@@ -258,8 +266,8 @@ impl Captain {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.st.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.st)
     }
 
     /// Start listening to agent events and committed events. Call once, before the socket serves.
@@ -518,6 +526,16 @@ impl Captain {
 
     /// Call with the serial lock held.
     async fn deliver(&self, p: Pending) -> Result<(String, String, SendOutcome), CaptainError> {
+        let before = self.last_noted();
+        let sent = self.deliver_now(p).await;
+        if sent.is_err() && self.last_noted() != before {
+            let note = self.lock().last_note.take();
+            self.mention_again(note.map(|n| n.mentions).unwrap_or_default());
+        }
+        sent
+    }
+
+    async fn deliver_now(&self, p: Pending) -> Result<(String, String, SendOutcome), CaptainError> {
         let mut live = self.live();
         // Held at Claude's trust dialog (the person must trust the workspace): try again now,
         // the person may have trusted it since. A queued run never starts by itself.
@@ -573,9 +591,12 @@ impl Captain {
             .clone()
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let style = self.take_style_note(p.origin, talk.as_ref().map(|r| r.id.as_str()));
+        let mentions = self.take_mentions();
+        let mentioned = mentions.join("\n\n");
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
             digest.as_ref().map(|(_, note)| note.as_str()),
+            (!mentions.is_empty()).then_some(mentioned.as_str()),
             style.as_deref(),
             if p.origin == Origin::User {
                 language_nudge(&p.text, self.reply_language())
@@ -593,13 +614,9 @@ impl Captain {
             (!extra.is_empty()).then_some(extra.as_str()),
         );
         if p.origin == Origin::User {
-            let mut st = self.lock();
-            // A prompt without a hook (taken back, a run that died) must not pile up here.
-            let old = st.delivered.len().saturating_sub(7);
-            st.delivered.drain(..old);
-            st.delivered.push(wire.clone());
+            self.sent_whole(&wire);
         }
-        self.lock().last_note = (!extra.is_empty()).then(|| (turn_id.clone(), extra));
+        self.noted(&turn_id, extra, mentions);
         if let Some(live) = live {
             self.record_logged(&live.id, &row);
             let outcome = self
@@ -699,6 +716,10 @@ impl crate::run_control::CaptainInbox for Captain {
         text: &'a str,
     ) -> crate::domain::BoxFuture<'a, Option<String>> {
         Box::pin(self.beside_words(run_id, text))
+    }
+
+    fn mention(&self, text: &str) {
+        Self::mention(self, Origin::System, text);
     }
 
     fn style_note(&self, run_id: &str, text: &str) {

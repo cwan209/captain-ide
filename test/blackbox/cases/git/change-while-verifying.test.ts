@@ -3,7 +3,7 @@
 // passed and landed on main without it; a task set back to todo during its check became done and
 // landed. Rust only: the TS daemon is frozen.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -23,6 +23,28 @@ function open(w: World, gate: string): void {
   const gates = join(dirname(w.home), 'gates');
   mkdirSync(gates, { recursive: true });
   writeFileSync(join(gates, gate), '');
+}
+
+/** The daemon's first `git status` for a check waits until `end`; HEAD was read before it. */
+function slowLook(w: World) {
+  const [begun, go] = [join(w.home, 'look-begun'), join(w.home, 'look-go')];
+  const git = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(
+    join((w.env['PATH'] ?? '').split(':')[0] ?? '', 'git'),
+    `#!/bin/sh
+case "$*" in *"status --porcelain --untracked-files=all") if mkdir "${begun}" 2>/dev/null; then
+  i=0; while [ ! -e "${go}" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+fi ;; esac
+exec "${git}" "$@"
+`,
+    { mode: 0o755 },
+  );
+  return {
+    begun: () => existsSync(begun),
+    end: () => {
+      writeFileSync(go, '');
+    },
+  };
 }
 
 const runs = async (w: World, id: string, role: Run['role']) =>
@@ -116,23 +138,31 @@ describe.skipIf(!realDaemonAvailable())(
     });
 
     // Real Claude (12/23): the check was void and the person was asked to press "verify again".
-    test('a worker that commits once more after its handover: checked again, no card', async () => {
-      const w = await start('commit-after');
-      const id = await running(w, 'One more');
-      await checked(w, id);
-      await until('the worker to be done', async () =>
-        (await runs(w, id, 'worker')).every((r) => r.state === 'idle'),
-      );
-      open(w, `verify-${id}`);
-      await until(
-        'it to land',
-        () => Promise.resolve(onMain(w).includes(`${id}-after.txt`)),
-        60_000,
-      );
-      expect(await runs(w, id, 'verifier')).toHaveLength(2);
-      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    });
+    // The same card came when the turn ended while the check was still reading the worktree (12/24).
+    test.each(['after the check began', 'while the check looks at the worktree'])(
+      'a worker that commits once more %s: checked again, no card',
+      async (when) => {
+        const w = await start('commit-after');
+        const look = when.startsWith('while') ? slowLook(w) : undefined;
+        const id = await running(w, 'One more');
+        const stopped = async () => (await runs(w, id, 'worker')).every((r) => r.state === 'idle');
+        if (look) await until('the look to begin', () => Promise.resolve(look.begun()), 60_000);
+        else await checked(w, id);
+        open(w, `after-${id}`);
+        await until('the worker to be done', stopped, 60_000);
+        look?.end();
+        await checked(w, id);
+        open(w, `verify-${id}`);
+        await until(
+          'it to land',
+          () => Promise.resolve(onMain(w).includes(`${id}-after.txt`)),
+          60_000,
+        );
+        expect(await runs(w, id, 'verifier')).toHaveLength(2);
+        expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+        expect((await checkInvariants(w)).violations).toEqual([]);
+      },
+    );
 
     // Exploratory V2 (12/22): the check passed against the old text and the task landed.
     test.each([

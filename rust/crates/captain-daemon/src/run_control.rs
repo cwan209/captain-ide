@@ -250,6 +250,12 @@ pub trait RunControl: Send + Sync {
     /// A system note to Captain (TS `CaptainService.notify('system', …)`).
     fn notify_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
 
+    /// The same for news that needs no answer: it waits and goes along with the next message, since
+    /// every turn reads the whole conversation again. Default: sent at once.
+    fn mention_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
+        self.notify_captain(text)
+    }
+
     /// A hint for that Captain run that is not worth a turn: it goes under the person's next
     /// message. Default: dropped.
     fn style_note_captain(&self, _run_id: &str, _text: &str) {}
@@ -273,6 +279,8 @@ pub trait CaptainInbox: Send + Sync {
     fn relay<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
     /// Agent or daemon input; dropped when Captain is not running.
     fn notify<'a>(&'a self, origin: Origin, text: &'a str) -> BoxFuture<'a, ()>;
+    /// News that needs no answer: goes along with Captain's next message.
+    fn mention(&self, text: &str);
     /// What Captain is to know beside words the person just wrote to its run, if anything.
     fn beside<'a>(&'a self, run_id: &'a str, text: &'a str) -> BoxFuture<'a, Option<String>>;
     /// A hint that goes under the person's next message instead of being a turn of its own.

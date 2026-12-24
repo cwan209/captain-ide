@@ -45,6 +45,7 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     headRefName: pr.headRef,
     baseRefName: pr.baseRef,
     headRefOid: pr.headSha,
+    mergeCommit: pr.mergeSha === null ? null : { oid: pr.mergeSha },
     mergeable: pr.mergeable,
     reviewDecision: pr.reviewDecision,
     author: { login: pr.author ?? viewer },

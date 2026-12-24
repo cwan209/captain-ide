@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use captain_adapters::{PermissionMode, RunPolicy};
@@ -66,6 +66,7 @@ use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::runs::agent_setup::AgentConfig;
 use crate::domains::tasks::input::check_models;
 use crate::events::Committed;
+use crate::own_lock::{self, OwnGuard};
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -278,11 +279,11 @@ impl Verify {
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
         let saved = InFlightFile::new(&rt.config.home);
-        let checks = Checks::new(&rt.config.home);
         let after_turn_of = InFlightFile::named(&rt.config.home, "verify-after-turn.json");
         after_turn_of.load();
         let proven = Proven::new(Arc::clone(&rt), Arc::clone(&worktrees));
         Arc::new(Self {
+            checks: Checks::new(&rt.config.home),
             rt,
             store,
             worktrees,
@@ -295,15 +296,14 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
-            checks,
             proven,
             after_turn_of,
             acting: tokio::sync::RwLock::default(),
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> OwnGuard<'_, State> {
+        own_lock::lock(&self.state)
     }
 
     /// Verification starts on its own when an agent hands a task over (`CAPTAIN_AUTO_VERIFY`).

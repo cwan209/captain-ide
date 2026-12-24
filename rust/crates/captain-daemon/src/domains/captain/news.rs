@@ -51,7 +51,7 @@ pub fn quiet_tree(
 pub fn task_news(what: &str, intent: &str, actor: &str, by: &str) -> String {
     if intent == "blocked" && actor == "user" {
         return format!(
-            "Task {what} was paused by the person (blocked): its runs and its subtasks' stop and nothing in it starts until they set it back to todo. That is their choice: no reply needed, and do not ask them about it."
+            "Task {what} was paused by the person (blocked): its runs and its subtasks' stop and nothing in it starts until they set it back to todo. That is their choice: do not ask them about it. No reply needed."
         );
     }
     if intent == "blocked" && actor.starts_with("run:") {
@@ -60,6 +60,13 @@ pub fn task_news(what: &str, intent: &str, actor: &str, by: &str) -> String {
         );
     }
     format!("Task {what} is now {intent} (by {by}).")
+}
+
+/// News that ends by saying so: a pause by the person, a block with its own card, a deleted task.
+/// One that asks for a word to the person in some case ends otherwise.
+#[must_use]
+pub fn needs_no_answer(news: &str) -> bool {
+    news.ends_with("No reply needed.")
 }
 
 /// Signals of a run killed before it ever ran.
@@ -87,18 +94,20 @@ pub fn routine_end(run: &Run, task_intent: Option<TaskIntent>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::task_news;
+    use super::{needs_no_answer, task_news};
 
     #[test]
     fn the_persons_block_reads_as_a_pause_that_needs_no_reply() {
         let paused = task_news("t_1 \"x\"", "blocked", "user", "user");
         assert!(paused.contains("paused by the person"), "{paused}");
-        assert!(paused.contains("no reply needed"));
+        assert!(needs_no_answer(&paused));
         let agent = task_news("t_1 \"x\"", "blocked", "run:r_1", "run r_1");
+        assert!(needs_no_answer(&agent));
         assert!(agent.contains("is now blocked (by run r_1): it is not done"));
         assert!(agent.contains("do not ask them about it again"));
         assert!(agent.contains("they denied it themselves"), "{agent}");
         let done = task_news("t_1 \"x\"", "done", "run:r_1", "run r_1");
+        assert!(!needs_no_answer(&done));
         assert_eq!(done, "Task t_1 \"x\" is now done (by run r_1).");
     }
 }

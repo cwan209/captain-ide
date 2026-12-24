@@ -1,7 +1,7 @@
 // The person's words when Captain's terminal is not at an empty prompt (exploratory test 12/22,
 // C16): with unsent text left there, a "yes, start" from the chat went through the inbox, and
 // Captain refused it as another session's. Rust daemon only.
-import type { Ask, CaptainMessage, Run } from '@captain/protocol';
+import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -101,6 +101,20 @@ describe.skipIf(!realDaemonAvailable())(
       expect(await waiting(w)).toEqual([]);
       const { items } = await w.capJson<{ items: CaptainMessage[] }>`captain history`;
       expect(items.filter((m) => m.kind === 'user_text').at(-1)?.body).toBe('this one');
+    });
+
+    // News that needs no answer goes along with the next message. Taken back with that one, Quoll
+    // never read it (12/24).
+    test('what went along with a message taken back goes with the next one', async () => {
+      const w = await start();
+      await after(w, 'open menu', 'Select model');
+      const { task } = await w.capJson<{ task: Task }>`task new ${'KV cache'}`;
+      await w.capJson`task delete ${task.id} --yes`;
+      await w.capJson`captain send ${'never mind'}`;
+      expect(await w.capJson`captain recall`).toMatchObject({ outcome: 'withdrawn' });
+      await w.capJson`captain send ${'this one'}`;
+      await until('the next one', () => got(w, 'this one') !== undefined);
+      expect(got(w, 'this one')?.['text']).toContain('"KV cache" was deleted by the person');
     });
   },
 );
