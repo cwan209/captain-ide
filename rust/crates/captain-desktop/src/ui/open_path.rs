@@ -1,7 +1,7 @@
 //! Opens what a click on text means (`ui::paths`): an address in the browser, a file in the
 //! person's editor (`captain_client::editor`), at its line and in its project's window. A Markdown
 //! file is a document: the app shows it itself (`views::reader`, Luke 12/22). On Home it shows any
-//! text, beside Captain's chat (Luke 12/23).
+//! text and picture, beside Captain's chat (Luke 12/23).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use captain_client::{CallOptions, Env};
 use gpui_kit::{App, AppContext as _, Global, Task};
 use serde_json::json;
 
+use super::diagram::page::PictureFile;
 use super::launch::{Job, Launcher, launcher};
 use super::paths::{Found, Made, PathRef, Target, folder, path, resolve};
 use super::tone::Tone;
@@ -76,8 +77,8 @@ enum There {
         readable: bool,
     },
     Folder(PathBuf),
-    /// For the app the system shows it with ([`shown_by_system`]).
-    Page(PathBuf),
+    /// For the app the system shows it with ([`shown_by_system`]), or a picture for the app itself.
+    Page(PathBuf, Option<PictureFile>),
 }
 
 /// Opens it; resolves to the notice to show, none for an address (the browser comes up), a folder
@@ -114,7 +115,8 @@ fn open_as(
                 .ok_or_else(|| missing(&refs));
         };
         if let Some(page) = shown_by_system(&found.file).filter(|_| look && found.line.is_none()) {
-            return Ok(There::Page(page));
+            let picture = PictureFile::read(&page);
+            return Ok(There::Page(page, picture));
         }
         let readable = is_readable(&found.file);
         Ok(There::File { found, readable })
@@ -124,8 +126,12 @@ fn open_as(
             cx.update(|cx| cx.reveal_path(&dir));
             None
         }
-        Ok(There::Page(page)) => {
-            cx.update(|cx| cx.open_with_system(&page));
+        Ok(There::Page(page, picture)) => {
+            cx.update(|cx| {
+                if !beside::show_picture(picture, cx) {
+                    cx.open_with_system(&page);
+                }
+            });
             None
         }
         Ok(There::File { found, readable }) => {

@@ -31,6 +31,7 @@ use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
 use super::still::Still;
+use crate::ui::diagram::page::PictureFile;
 use crate::ui::diagram::with_opening_diagrams;
 use crate::ui::motion;
 use crate::ui::pictures;
@@ -400,7 +401,8 @@ fn message(
         .into_any_element()
 }
 
-/// An image at the end of a message, small enough to read on past it. A click opens it full size.
+/// An image at the end of a message, small enough to read on past it. A click opens it
+/// beside the chat.
 fn picture(id: &str, image: Saved, file: ImageSource) -> AnyElement {
     let shown = match attach::shown_size(&image.path) {
         Some((w, h)) => img(file)
@@ -429,7 +431,11 @@ fn picture(id: &str, image: Saved, file: ImageSource) -> AnyElement {
                 .tooltip(|window, cx| {
                     Tooltip::new(t!("点开看原图", "Open full size")).build(window, cx)
                 })
-                .on_click(move |_, _, cx| cx.open_with_system(&image.path))
+                .on_click(move |_, _, cx| {
+                    if !panel::show_picture(PictureFile::read(&image.path), cx) {
+                        cx.open_with_system(&image.path);
+                    }
+                })
                 .child(shown),
         )
         .into_any_element()
