@@ -51,10 +51,10 @@ fn again(c: &Card) -> Option<(&Button, &Send)> {
 fn sentence(c: &Card) -> String {
     let body = c.body.first().map_or("", |b| b.trim());
     let line = body.lines().next().unwrap_or_default();
-    line.strip_suffix('：')
-        .map(|l| format!("{l}。"))
-        .or_else(|| line.strip_suffix(':').map(|l| format!("{l}.")))
-        .unwrap_or_else(|| line.to_owned())
+    match line.strip_suffix(['：', ':']) {
+        Some(l) => format!("{l}{}", t!("。", ".")),
+        None => line.to_owned(),
+    }
 }
 
 impl PrStrip {
