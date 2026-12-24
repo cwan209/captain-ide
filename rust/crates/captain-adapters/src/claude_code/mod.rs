@@ -1,5 +1,6 @@
 //! The Claude Code adapter (TECH_DESIGN §8.2).
 
+mod activity;
 pub mod approval;
 pub mod closing_log;
 pub mod context_log;
@@ -191,6 +192,10 @@ impl Adapter for ClaudeCode {
 
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<crate::types::AgentEvent> {
         self.translator.translate(raw, ctx)
+    }
+
+    fn tool_step(&self, raw: &RawSignal) -> Option<crate::types::ToolStep> {
+        activity::tool_step(raw)
     }
 
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {

@@ -100,3 +100,28 @@ async fn an_origin_out_of_reach_does_not_stop_a_task() {
     );
     assert_eq!(h.base_of_new("next").await, here);
 }
+
+/// Planned before the PR it waits for was merged: its leader has its branch already.
+#[tokio::test]
+async fn a_tree_planned_earlier_moves_to_what_was_merged_while_it_has_no_commit() {
+    let h = host();
+    let root = create(&h.st, json!({"title": "tree"}));
+    let own = h.wt.ensure(&root.id).await.unwrap();
+    let at = PathBuf::from(&own.path);
+    std::fs::write(at.join("notes.md"), "the leader's\n").unwrap();
+    assert!(!h.wt.start_from_newest(&root.id).await.unwrap());
+
+    let merged = h.merge_there("theirs.txt");
+    assert!(h.wt.start_from_newest(&root.id).await.unwrap());
+    assert_eq!(sh_git(&at, &["rev-parse", "HEAD"]), merged);
+    assert!(at.join("notes.md").exists());
+    let part = create(&h.st, json!({"title": "part", "parentId": root.id}));
+    assert_eq!(h.wt.ensure(&part.id).await.unwrap().base_sha, merged);
+
+    // With work of its own it stays: its agents are told what is missing (`waited_for.rs`).
+    commit_file(&at, "own.txt", "x\n");
+    let own = sh_git(&at, &["rev-parse", "HEAD"]);
+    h.merge_there("more.txt");
+    assert!(!h.wt.start_from_newest(&root.id).await.unwrap());
+    assert_eq!(sh_git(&at, &["rev-parse", "HEAD"]), own);
+}

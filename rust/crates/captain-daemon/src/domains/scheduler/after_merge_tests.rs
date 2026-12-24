@@ -1,4 +1,5 @@
 use captain_core::domains::tasks::{AddDepParams, BlockParams};
+use captain_core::domains::worktrees::{MergedParams, RecordWorktreeParams};
 use captain_core::{Task, TaskDep};
 use serde_json::json;
 
@@ -65,4 +66,44 @@ async fn a_pr_nobody_has_looked_at_yet_is_not_merged() {
     assert_eq!(how(&store, &dep, 0), Stand::Waits);
     let keys = store.query(prs_waited_for).unwrap();
     assert_eq!(keys.into_iter().collect::<Vec<_>>(), ["acme/app#1"]);
+}
+
+/// Its branch went into the one of the task above, which said "merged" with no PR anywhere yet.
+#[tokio::test]
+async fn a_subtask_merged_into_its_tree_waits_for_the_trees_pr() {
+    let (store, root, dep) = waiting();
+    let make = |title: &str| {
+        let kid = json!({"title": title, "phase": "approved", "parentId": root.id});
+        testkit::create(&store, kid).id
+    };
+    let (part, beside) = (make("Form"), make("Tests"));
+    for id in [&root.id, &part] {
+        let p = RecordWorktreeParams {
+            task_id: id.clone(),
+            repo: "/r".into(),
+            path: format!("/w/{id}"),
+            branch: format!("captain/{id}"),
+            base_sha: "a".into(),
+        };
+        store
+            .command_as("system", |c, ctx| c.worktree_record(ctx, &p))
+            .unwrap();
+    }
+    testkit::set_intent(&store, &part, TaskIntent::Done);
+    let p = MergedParams {
+        task_id: part.clone(),
+        merged_sha: "b".into(),
+    };
+    store
+        .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))
+        .unwrap();
+    let after = |blocked: &str| TaskDep {
+        blocker_id: part.clone(),
+        blocked_id: blocked.to_owned(),
+        until_merged: Some(true),
+    };
+    assert_eq!(how(&store, &after(&dep.blocked_id), 0), Stand::Waits);
+    assert_eq!(how(&store, &after(&beside), 0), Stand::Merged);
+    testkit::set_intent(&store, &root.id, TaskIntent::Done);
+    assert_eq!(how(&store, &after(&dep.blocked_id), 0), Stand::Waits);
 }

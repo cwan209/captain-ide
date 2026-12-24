@@ -45,6 +45,8 @@ export const EVENT_TYPES = [
   'run.updated', // fields other than state and usage: takenOver, sessionRef, diffStat
   'run.usage',
   'run.ended',
+  /** Another `Run.activity`, since 1.59. Payload { activity }, null when it is no longer known. */
+  'run.activity_changed',
   'ask.created',
   'ask.answered',
   'ask.dismissed',
