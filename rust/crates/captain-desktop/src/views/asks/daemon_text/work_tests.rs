@@ -64,6 +64,24 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
+                "\"Add login\" (branch captain/t_1) has its own PR, and it conflicts with another finished subtask of this plan: conflicts in src/a.rs, src/b.rs. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> t_1`), reopen this one (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then captain/t_9, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+            ),
+            "- src/a.rs\n- src/b.rs",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "\"Add login\" (branch captain/t_1) is stacked on the PR of captain/t_2, which was changed since, and the two conflict: conflicts in src/a.rs. A worker already tried to resolve it 2 time(s). The order is settled: reopen this one (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to run `git merge captain/t_2` and resolve it. Never merge this one into the one below it.",
+            ),
+            "- src/a.rs\n",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
                 "Trial tr_1 variant 2 was picked, but task t_1 did not carry on from it: version conflict. Its branch holds the picked work; check the task (capi task get t_1) and set its intent yourself, or pick again.",
             ),
             "version conflict",
