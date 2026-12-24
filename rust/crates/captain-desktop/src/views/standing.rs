@@ -5,7 +5,7 @@
 use super::asks::card::Kind;
 use super::asks::daemon_text;
 use super::sidebar::rollup::awaits_word;
-use super::status::Status;
+use super::status::{Status, goes_on_below};
 use super::task::rows::still_waits;
 use crate::store::model::{CheckNow, Data, Dep, Node};
 use crate::ui::activity::Activity;
@@ -42,7 +42,7 @@ pub fn standing(
         },
         Status::Idle if awaits_word(d, n) => t!("等你说还缺什么", "Say what is missing").to_owned(),
         Status::Idle => {
-            let label = waits_in(d, n).unwrap_or_else(|| label.to_owned());
+            let label = no_one_at_it(d, n).unwrap_or_else(|| label.to_owned());
             match count {
                 Some((done, of)) if done < of => {
                     tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
@@ -136,6 +136,14 @@ pub fn held_by(d: &Data, n: &Node) -> Option<String> {
         }
     }
     None
+}
+
+/// Why nobody works on `n`, when nobody has to do anything about it. Between two steps, or while a
+/// model picks the lessons of the next, "Not running" read as if somebody had to (exploratory, 12/24).
+#[must_use]
+pub fn no_one_at_it(d: &Data, n: &Node) -> Option<String> {
+    waits_in(d, n)
+        .or_else(|| goes_on_below(d, n).then(|| t!("等着开始", "About to start").to_owned()))
 }
 
 /// What holds up a task where nobody works: what it waits for, or else the first of its subtasks

@@ -257,7 +257,7 @@ impl LessonsView {
                     when: shelves::when(&l.updated_at),
                     title: l.title.clone().into(),
                     sub: Some(l.sub()),
-                    old: l.removed(),
+                    old: l.removed().then(|| t!("已删掉", "removed")),
                     open: self.open.as_ref() == Some(&l.id),
                 };
                 let id = l.id.clone();

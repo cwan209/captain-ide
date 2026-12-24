@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::store::model::{Data, Node, usd};
 use crate::views::sidebar::rollup::Rollup;
-use crate::views::standing::held_by;
+use crate::views::standing::{held_by, no_one_at_it};
 use crate::views::status::{Status, done_of};
 
 /// One card.
@@ -16,7 +16,7 @@ pub struct Item {
     /// Index of the task it is a part of; parents come first. None only for the main task.
     pub parent: Option<usize>,
     pub status: Status,
-    /// What a waiting one waits for, in words.
+    /// What a waiting one waits for, or that it goes on by itself, in words.
     pub held: Option<String>,
     /// It is something under it that waits for the person, not the task itself.
     pub needs_inside: bool,
@@ -58,9 +58,11 @@ pub fn items<S: std::hash::BuildHasher>(
             title: n.title.clone(),
             parent,
             status,
-            held: (status == Status::Blocked)
-                .then(|| held_by(data, n))
-                .flatten(),
+            held: match status {
+                Status::Blocked => held_by(data, n),
+                Status::Idle => no_one_at_it(data, n),
+                _ => None,
+            },
             needs_inside: status == Status::NeedsYou && Status::of(data, n) != status,
             progress: done_of(data, n),
             kids: u32::try_from(under.len()).unwrap_or(u32::MAX),

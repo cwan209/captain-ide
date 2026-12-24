@@ -225,7 +225,7 @@ impl ArtifactsView {
                     when: shelves::when(&a.created_at),
                     title: a.name().to_owned().into(),
                     sub: Some(task_title(a, data).to_owned()).filter(|t| !t.is_empty()),
-                    old: false,
+                    old: None,
                     open: self.open.as_ref() == Some(&a.id),
                 };
                 let id = a.id.clone();

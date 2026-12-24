@@ -140,3 +140,26 @@ fn a_task_between_two_subtasks_is_under_way() {
     assert_eq!(status("b"), Some(Status::Running));
     assert_eq!(status("a"), Some(Status::Todo));
 }
+
+/// Its leader is there and sits at its prompt, and the first subtasks start in a moment.
+#[test]
+fn a_plan_just_approved_says_that_it_is_about_to_start() {
+    use crate::views::task::fixtures::{tree, with_run};
+    let mut d = tree();
+    with_run(&mut d, "t_1", "r_l", "opus");
+    if let Some(r) = d.runs.get_mut("r_l") {
+        (r.role, r.state) = ("leader".into(), "idle".into());
+    }
+    for n in &mut d.nodes {
+        n.child_count = u32::from(n.id == "t_1" || n.id == "t_2");
+        n.display_state = match n.id.as_str() {
+            "t_1" => "running",
+            "t_2" => "todo",
+            _ => "ready",
+        }
+        .into();
+    }
+    let it = items(&d, "t_1", &open(&[]));
+    assert_eq!(it[0].status, Status::Idle);
+    assert_eq!(it[0].held.as_deref(), Some("等着开始"));
+}
