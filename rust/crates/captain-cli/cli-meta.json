@@ -1,5 +1,5 @@
 {
-  "protocol": "1.61.0",
+  "protocol": "1.63.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -239,6 +239,13 @@
       "summary": "Dock messages, oldest first. Pages go backwards: the cursor gives older messages.",
       "examples": [
         "capi captain history --limit 50 --json"
+      ],
+      "hidden": false
+    },
+    "captain.pr": {
+      "summary": "Quoll only: do the one thing the person asked for on a PR (approve, merge, close, comment, label), without a task. Refused unless their own recent message, or their answer to a card naming the PR, plainly says so. The chat shows a line about it.",
+      "examples": [
+        "capi captain pr approve https://github.com/acme/app/pull/12 --words \"12 looks good, approve it\""
       ],
       "hidden": false
     },
