@@ -130,10 +130,23 @@ pub fn person_text(a: &Ask) -> Option<String> {
         } else {
             t!("写计划的 agent", "The agent that wrote it")
         };
-        return Some(match a.body.split_once(NOTE_MARK) {
-            Some((_, note)) => tf!("{next}\n{who}：{}", "{next}\n{who}: {}", note.trim()),
-            None => next.to_owned(),
-        });
+        let note = a.body.split_once(NOTE_MARK).map_or("", |(_, n)| n.trim());
+        // The daemon's own words under the agent's.
+        let (note, gaps) = match note.strip_suffix(PLAN_GAPS) {
+            Some(said) => (said.trim_end(), true),
+            None => (note, false),
+        };
+        let mut out = next.to_owned();
+        if gaps {
+            out.push_str(t!(
+                "\n这份计划不完整：帮你读懂它的介绍或图没写全。",
+                "\nThe plan is not complete: the introduction or drawings that help you read it are missing."
+            ));
+        }
+        if !note.is_empty() {
+            out.push_str(&tf!("\n{who}：{note}", "\n{who}: {note}"));
+        }
+        return Some(out);
     }
     // The mark is Captain's, the rest is the command and the agent's words for it: left as written.
     if let Some(rest) = b.strip_prefix(super::card::OUTSIDE_SANDBOX) {
@@ -144,6 +157,9 @@ pub fn person_text(a: &Ask) -> Option<String> {
     }
     None
 }
+
+/// How the daemon ends the note of a plan that lacks its introduction (`plans/reviews/gaps.rs`).
+const PLAN_GAPS: &str = "This plan is not complete: its leader left out what helps you to read it.";
 
 /// The daemon could not start the agent after a restart; the reason follows.
 const NOT_STARTED: [&str; 3] = [
@@ -239,6 +255,14 @@ mod tests {
             plan.as_deref(),
             Some("看过、批准后才开始运行。\n写计划的 agent：先看批次 2")
         );
+        // The daemon's warning is not said by the agent.
+        let bare = "Plan draft \"写示例\" waits for your review.\nx\n---\n";
+        let short = "看过、批准后才开始运行。\n这份计划不完整：帮你读懂它的介绍或图没写全。";
+        for (note, more) in [("", ""), ("先看批次 2\n\n", "\n写计划的 agent：先看批次 2")]
+        {
+            let plan = person_text(&ask(&format!("{bare}{note}{PLAN_GAPS}")));
+            assert_eq!(plan, Some(format!("{short}{more}")));
+        }
         assert_eq!(person_text(&ask("用哪个域名？")), None);
         let trust = person_text(&ask(
             "Claude has not been trusted in the workspace /w/x, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",
