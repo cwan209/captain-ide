@@ -9,6 +9,7 @@ const AGENT_ONLY = new Set([
   'run.signal',
   'captain.say',
   'captain.pr',
+  'captain.readPr',
   'verdict.record',
   'plan.finding',
   'plan.checked',

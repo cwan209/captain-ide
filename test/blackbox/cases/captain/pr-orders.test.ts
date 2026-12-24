@@ -12,7 +12,9 @@ const PR = 'https://github.com/acme/app/pull/41';
 const STACKED = 'https://github.com/acme/app/pull/42';
 
 const writes = (w: World) =>
-  (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] !== 'view' && a[1] !== 'list');
+  (w.github?.calls() ?? []).filter(
+    (a) => a[0] === 'pr' && !['view', 'list', 'diff'].includes(a[1] ?? ''),
+  );
 
 const rows = async (w: World) =>
   (await w.capJson<{ items: CaptainMessage[] }>`captain history --limit 200`).items;
@@ -49,7 +51,7 @@ const order = (w: World, args: string) => asCaptain(w, `capi captain pr ${args}`
 async function start(): Promise<World> {
   const w = await world({ github: { viewer: 'luke' }, agents: { captain: 'captain-exec' } });
   w.github?.set([
-    { repo: 'acme/app', number: 41, title: 'Spacing' },
+    { repo: 'acme/app', number: 41, title: 'Spacing', text: 'Wider rows', diff: '+gap: 8px' },
     { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' },
   ]);
   const [loop, script] = [join(w.home, 'loop.sh'), join(w.home, 'order.sh')];
@@ -84,6 +86,16 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     // Only Captain passes an order on, not the person's own shell.
     const mine = await w.cap`captain pr approve ${PR} --words approve`;
     expect(mine.code).not.toBe(0);
+  });
+
+  test('a question about it is answered from the PR itself', async () => {
+    const w = await start();
+    const plain = await asCaptain(w, `capi captain read-pr ${PR} --json`);
+    expect(plain).toContain('Wider rows');
+    expect(plain).not.toContain('8px');
+    expect(await asCaptain(w, `capi captain read-pr ${PR} --diff`)).toContain('+gap: 8px');
+    expect(writes(w)).toEqual([]);
+    expect((await w.cap`captain read-pr ${PR}`).code).not.toBe(0);
   });
 
   test('a merge needs the word: on a card when the message leaves it open', async () => {

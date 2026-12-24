@@ -6,7 +6,7 @@
 use captain_adapters::ReplyLanguage;
 use captain_core::{
     Ask, AskListParams, AskState, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin,
-    RunRole,
+    Run, RunRole,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
@@ -78,7 +78,7 @@ struct Branch {
     name: String,
 }
 
-fn invalid(msg: &str) -> CaptainError {
+pub(super) fn invalid(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, msg)
 }
 
@@ -224,7 +224,7 @@ fn line(action: Action, merged: bool, title: &str, url: &str, text: &str, zh: bo
     }
 }
 
-async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
+pub(super) async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     let out = Box::pin(run_gh(args, &GhOptions::default())).await;
     if out.code == 0 {
         Ok(out)
@@ -306,10 +306,7 @@ async fn merge(url: &str, seen: &Seen) -> Result<bool, CaptainError> {
 
 impl Captain {
     pub async fn pr(&self, caller: Option<&str>, p: &PrOrder) -> Result<Value, CaptainError> {
-        let run = caller.map(|id| self.runs.get(id)).transpose()?;
-        let run = run.filter(|r| r.role == RunRole::Captain).ok_or_else(|| {
-            CaptainError::new(ErrorCode::Forbidden, "only Quoll may pass on an order")
-        })?;
+        let run = self.itself(caller, "only Quoll may pass on an order")?;
         if !is_pr(&p.url) {
             return Err(invalid("give the PR's full URL, https://…/pull/<number>"));
         }
@@ -352,6 +349,13 @@ impl Captain {
         let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
+    }
+
+    /// The chat agent's own run, when it is the caller.
+    pub(super) fn itself(&self, caller: Option<&str>, no: &str) -> Result<Run, CaptainError> {
+        let run = caller.map(|id| self.runs.get(id)).transpose()?;
+        run.filter(|r| r.role == RunRole::Captain)
+            .ok_or_else(|| CaptainError::new(ErrorCode::Forbidden, no))
     }
 
     /// The person's message or card that asks for `p`, and when they wrote it.

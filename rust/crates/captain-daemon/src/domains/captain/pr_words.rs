@@ -45,8 +45,8 @@ static BARE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\d+"));
 static FILLER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:can|could) you|you can|go ahead(?: and)?|for me|thank you|(?:the |this |that )?(?:prs?|pull requests?)|",
-        r"please|pls|thanks|thx|ok|okay|yes|yep|just|now|again|it|this|that|them|both|and)\b|",
-        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和]|👍",
+        r"please|pls|thanks|thx|ok|okay|yes|yep|as is|only|just|now|again|it|this|that|them|both|and)\b|",
+        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只]|👍",
     ))
 });
 /// What a sentence of its own may say about the PR beside the order.
@@ -610,6 +610,8 @@ mod tests {
         let card = |q: &str, a: &str| card_refusal(q, a, Action::Merge, PR, None).is_none();
         let q = format!("Merge [#41]({PR})?");
         assert!(card(&q, "Merge") && card(&q, "合并"));
+        assert!(card(&q, "Merge it as is") && card(&q, "只合并"));
+        assert!(!card(&q, "Merge only if it is green"));
         assert!(!card(&q, "Leave it") && !card(&q, "Don't merge") && !card(&q, "yes"));
         assert!(!card(&q, "Merge once it is green"));
         assert!(!card(&q, "Merge #42") && card(&q, "Merge #41"));

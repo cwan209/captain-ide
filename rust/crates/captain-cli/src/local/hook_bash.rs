@@ -19,7 +19,8 @@ Long text can also go in a file in your drafts directory: `capi task new` takes 
 
 const NOT_YOURS: &str = "Refused: you coordinate; this command is work for a task, so do not try \
 it another way. Your Bash runs capi, ls, cat, head, tail, wc and git status/log/show/diff (Read, \
-Grep and Glob are there too; a PR's state is `capi source pr`). Create the task and start it: \
+Grep and Glob are there too; a PR's state is `capi source pr`, what it says and changes \
+`capi captain read-pr <PR url>`). Create the task and start it: \
 `capi task new '<title>' --phase approved --no-repo --brief '…' --acceptance '…'` (--repo <name> \
 instead of --no-repo when it is about a repository), then `capi run start <id>`. If it changes or \
 deletes something the person has not agreed to, have the task only look and report. Then tell the \
