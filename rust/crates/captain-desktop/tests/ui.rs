@@ -66,10 +66,14 @@ mod home_shell_ui;
 mod home_ui;
 #[path = "launch_ui.rs"]
 mod launch_ui;
+#[path = "lessons_ui.rs"]
+mod lessons_ui;
 #[path = "newtask_ui.rs"]
 mod newtask_ui;
 #[path = "notify_ui.rs"]
 mod notify_ui;
+#[path = "pages_at_rest_ui.rs"]
+mod pages_at_rest_ui;
 #[path = "pr_buttons_ui.rs"]
 mod pr_buttons_ui;
 #[path = "pr_failed_ui.rs"]
@@ -126,6 +130,8 @@ mod term_ime_keys;
 mod term_input;
 #[path = "term_pane.rs"]
 mod term_pane;
+#[path = "term_paste.rs"]
+mod term_paste;
 #[path = "term_select.rs"]
 mod term_select;
 #[path = "term_splits.rs"]

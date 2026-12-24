@@ -106,6 +106,8 @@ export interface World {
   readonly clock: { advance(duration: string): Promise<void> };
   /** Everything every fake agent in this world logged, in order. */
   agentLog(): AgentLogEntry[];
+  /** Removes what the fake agent keeps of session `ref`, as if Claude no longer had it. */
+  forgetSession(ref: string): void;
   /** Present when the world was built with `github`. */
   readonly github: FakeGitHub | null;
   close(): Promise<void>;
@@ -271,6 +273,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
       },
     },
     agentLog: () => readAgentLogs(logs),
+    forgetSession: (ref) => {
+      rmSync(join(logs, 'transcripts', `${ref}.jsonl`));
+    },
     github,
     async close() {
       worlds.delete(w);
@@ -316,12 +321,12 @@ export async function closeAllWorlds(): Promise<void> {
 /** The branch Captain makes for a task whose title is plain English and names no ticket. */
 export function branchOf(task: { id: string; title: string }): string {
   const words = task.title.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  return ['captain/', words.filter((w) => w !== 'try').join('-'), '-', task.id.slice(-4)].join('');
+  return ['quoll/', words.filter((w) => w !== 'try').join('-'), '-', task.id.slice(-4)].join('');
 }
 
 /** The branch `repo` has for the task `id`; empty when it has none. */
 export function branchIn(repo: string, id: string): string {
-  const all = `refs/heads/captain/*-${id.slice(-4)}`;
+  const all = `refs/heads/quoll/*-${id.slice(-4)}`;
   const args = ['for-each-ref', '--format=%(refname:short)', all];
   return execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
 }
@@ -486,6 +491,7 @@ function readAgentLogs(dir: string): AgentLogEntry[] {
   if (!existsSync(dir)) return [];
   const entries: AgentLogEntry[] = [];
   for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.jsonl')) continue; // `transcripts`
     // An agent may be appending while this reads: the text after the last newline can be half a
     // line. Complete lines only; the rest is there on the next read.
     const lines = readFileSync(join(dir, f), 'utf8').split('\n');

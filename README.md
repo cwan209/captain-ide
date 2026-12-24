@@ -34,8 +34,9 @@ You use Quoll in two ways:
 
 - **Quoll.app**, a native macOS desktop app (Rust, [GPUI](https://crates.io/crates/gpui)) with real
   terminals inside it. This is the main UI.
-- **`capi`**, the command line, for macOS and Linux. Every action in the app is also a `capi`
-  command, so scripts and agents can drive Quoll too.
+- **`quoll`**, the command line, for macOS and Linux. Every action in the app is also a command, so
+  scripts and agents can drive Quoll too. Its older name `capi` goes on working, and is the only one in
+  releases up to v0.3.3, so the examples below use it.
 
 Both talk to the same daemon (`capi daemon run`). Everything is one Rust workspace under `rust/`.
 
@@ -50,7 +51,7 @@ less install.sh && sh install.sh --workspace ~/repos
 ```
 
 The installer checks the release signature, then puts everything under `~/.captain`,
-`~/.local/bin/capi` and, on macOS, `~/Applications/Quoll.app` (no sudo, no Node). `--workspace` is
+`~/.local/bin` (`quoll` and `capi`) and, on macOS, `~/Applications/Quoll.app` (no sudo, no Node). `--workspace` is
 the folder your repositories are in, or one repository; it must exist. Open Quoll.app; it starts the
 daemon if it isn't running. Upgrade later with `capi upgrade`.
 
@@ -68,10 +69,10 @@ Agents start like your own Claude Code: your settings, skills, plugins and MCP s
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
 `agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. Quoll works
 through hooks, so your own hooks run in agents too, even with `disableAllHooks` set. A worker may
-use any file and any host its task calls for, with auto mode checking each command; only your own
-settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud sign-ins) stay closed until you
-allow it on a card. `"agents": { "workerLimits": "sandbox" }` brings the strict sandbox back, and
-`"auto"` removes the rest.
+use any file, host and sign-in of yours, with only Claude's auto mode checking each command: there is
+no sandbox around it, and auto mode is a model's judgement, not a wall. `"agents": { "workerLimits":
+"personal" }` closes your own settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud
+sign-ins) until you allow it on a card, and `"sandbox"` is the strict sandbox.
 
 ## How a task goes
 

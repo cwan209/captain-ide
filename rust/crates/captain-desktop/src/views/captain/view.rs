@@ -518,12 +518,13 @@ impl CaptainPanel {
     }
 }
 
-/// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.
+/// `Quoll ◐ 在忙`, only `Quoll` while it has nothing to do; held at Claude's trust check it
+/// says what it waits for instead.
 fn heading(state: State, held: bool) -> String {
     let state = match state {
         _ if held => t!("⚠ 等你信任工作区", "⚠ Needs workspace trust"),
         State::Busy => t!("◐ 在忙", "◐ Busy"),
-        State::Idle => t!("○ 空闲", "○ Idle"),
+        State::Idle => return "Quoll".to_owned(),
         State::Off => t!("· 未启动", "· Not started"),
     };
     format!("Quoll {state}")
@@ -572,7 +573,7 @@ impl Render for CaptainPanel {
             .size_full()
             .bg(Tone::Surface.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
-            .on_drag_move(super::tray::wake_mouse)
+            .on_drag_move(crate::ui::file_drop::wake_mouse)
             .on_drop(cx.listener(Self::drop_files))
             .child(
                 h_flex()

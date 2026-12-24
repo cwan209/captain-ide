@@ -4,6 +4,7 @@
 //! the theme's light or dark palette). An unmerged subtask's row moves the page to that subtask.
 //! The task page (line P) embeds this with [`CodeView::new`] and [`CodeView::set_task`].
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -23,7 +24,7 @@ use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::notes::Notes;
 use super::patches::has_lines;
 use super::state::{CodeState, STALE};
-use super::tree::language;
+use super::tree::{FileTree, language};
 use crate::app::nav;
 use crate::store::Store;
 use crate::t;
@@ -67,6 +68,8 @@ enum Shown {
         body: Body,
         /// Made at the first render, which has the window an editor needs.
         editor: Option<Entity<EditorState>>,
+        /// The diff it holds, if it is a patch.
+        inner: Option<Inner>,
     },
     /// A file with comments that the diff does not list any more.
     Gone(String),
@@ -93,6 +96,8 @@ pub struct CodeView {
     seen: u64,
     /// The file last clicked: a slower reply for an earlier click must not replace it.
     selected: Option<String>,
+    /// The list's folders the person shut; the others are open.
+    shut: HashSet<String>,
     /// Diffs built lately, newest last, so going back to a file is instant.
     built: Vec<Built>,
     /// And patch files drawn lately, by (node, path).
@@ -156,6 +161,7 @@ impl CodeView {
             },
             seen: task_events(store.read(cx)),
             selected: None,
+            shut: HashSet::new(),
             built: Vec::new(),
             inners: Vec::new(),
             prefetching: false,
@@ -190,6 +196,7 @@ impl CodeView {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
             self.selected = None;
+            self.shut.clear();
             self.page = None;
             self.repo = mode::Repo::default();
             self.notes.update(cx, |n, cx| n.set_task(task_id, cx));
@@ -270,6 +277,10 @@ impl CodeView {
     fn select(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.selected.as_deref() != Some(path) {
             self.selected = Some(path.to_owned());
+            // Opened from elsewhere, its row must still be there to see.
+            for dir in FileTree::parents(path) {
+                self.shut.remove(&dir);
+            }
             self.notes.update(cx, |n, cx| {
                 n.put_away(cx);
             });
@@ -290,11 +301,15 @@ impl CodeView {
                     return;
                 }
                 this.shown = match reply.and_then(|v| parse::<ReadResult>("code.read", v)) {
-                    Ok(r) => Shown::Text {
-                        path,
-                        body: r.body(),
-                        editor: None,
-                    },
+                    Ok(r) => {
+                        let body = r.body();
+                        Shown::Text {
+                            inner: this.held(&path, &body, cx),
+                            path,
+                            body,
+                            editor: None,
+                        }
+                    }
                     Err(e) => Shown::Error(crate::views::problem::reason(&e).into()),
                 };
                 this.read_page(cx);
@@ -357,11 +372,11 @@ impl CodeView {
 
     pub(super) fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.mode = mode;
-        if let Shown::Patch { state, inner, .. } = &self.shown {
+        if let Some(inner) = self.held_diff() {
+            inner.set_mode(mode, cx);
+        }
+        if let Shown::Patch { state, .. } = &self.shown {
             state.update(cx, |s, cx| s.set_mode(mode, cx));
-            if let inner::AsPatch::Yes(inner) = inner {
-                inner.set_mode(mode, cx);
-            }
         }
         cx.notify();
     }
@@ -395,6 +410,7 @@ impl CodeView {
                             task_id: self.task_id.clone(),
                             path: p.clone(),
                             label: p.clone(),
+                            old: None,
                             status: super::model::FileStatus::Other,
                             counts: String::new(),
                             overlap: false,
@@ -424,6 +440,7 @@ impl CodeView {
             path,
             body: Body::Text(text),
             editor: editor @ None,
+            ..
         } = &mut self.shown
         {
             grammars::register();
@@ -460,9 +477,14 @@ impl CodeView {
             .child(div().flex_none().child(self.view_switch(cx)))
     }
 
-    fn nothing_open(&self) -> &'static str {
+    fn nothing_open(&self, cx: &App) -> &'static str {
         if self.reading() {
             t!("正在读取改动…", "Loading the changes…")
+        } else if self.top_file(cx).is_none() && self.has_files() {
+            t!(
+                "改动的文件都是测试，现在隐藏着",
+                "Every changed file is a test, and tests are hidden"
+            )
         } else if self.stacked {
             t!("在上面选一个文件", "Pick a file above")
         } else {
@@ -479,7 +501,7 @@ impl CodeView {
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
-                .child(self.nothing_open())
+                .child(self.nothing_open(cx))
                 .into_any_element(),
             Shown::Loading
             | Shown::Patch {
@@ -543,7 +565,9 @@ impl CodeView {
                 }
             })
             .when(
-                markdown || matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
+                markdown
+                    || self.held_diff().is_some()
+                    || matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
                 |d| d.child(self.header(cx)),
             )
             .children(self.cut_line(cx))

@@ -67,3 +67,28 @@ fn a_decision_is_shown_with_the_task_it_names() {
         assert_eq!(about(Some(other)), Section::Overview, "{other}");
     }
 }
+
+/// Run with real Claude 12/24: parts the leader had cancelled stood first, as numbers 1 to 3.
+#[test]
+fn a_cancelled_part_is_not_in_the_plan() {
+    let mut d = plan();
+    d.nodes[1].intent = "cancelled".into();
+    d.nodes[2].intent = "cancelled".into();
+    assert_eq!(
+        sections(&d),
+        [
+            Section::Overview,
+            Section::Part("t_3".into()),
+            Section::Rest
+        ]
+    );
+    let rows = super::super::table::rows::rows(&d);
+    let named: Vec<_> = rows.iter().map(|r| (r.number.as_str(), &*r.id)).collect();
+    let left = [
+        ("1", "t_2"),
+        ("2", "t_3"),
+        ("2.1", "t_31"),
+        ("2.1.1", "t_311"),
+    ];
+    assert_eq!(named, left);
+}

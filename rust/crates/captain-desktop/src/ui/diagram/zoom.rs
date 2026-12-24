@@ -7,6 +7,8 @@ const SMALLEST: f32 = 0.1;
 const LARGEST: f32 = 6.;
 /// Fitted, a small drawing does not grow past this.
 const FITTED: f32 = 1.5;
+/// A picture whose whole is smaller than this, beside what fills one side of the window, is long.
+const STRIP: f32 = 0.4;
 /// Left free around a fitted picture.
 const MARGIN: f32 = 16.;
 /// So much of the picture stays in sight, however far it is dragged.
@@ -19,36 +21,27 @@ pub struct Place {
 }
 
 /// Fitted into its window until the person zooms or drags.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Zoom {
     place: Option<Place>,
-    /// Fitted, it does not grow past this.
-    fitted: f32,
-}
-
-impl Default for Zoom {
-    fn default() -> Self {
-        Self {
-            place: None,
-            fitted: FITTED,
-        }
-    }
+    /// Made of pixels, which blur when they grow.
+    pixels: bool,
 }
 
 impl Zoom {
-    /// For a picture made of pixels, which blurs when it grows.
+    /// For a picture that is a file, not drawn here.
     #[must_use]
     pub const fn of_pixels() -> Self {
         Self {
             place: None,
-            fitted: 1.,
+            pixels: true,
         }
     }
 
     #[must_use]
     pub fn place(self, window: Pair, picture: Pair) -> Place {
         self.place.map_or_else(
-            || fitted(window, picture, self.fitted),
+            || fitted(window, picture, self.pixels),
             |p| Place {
                 at: kept(p, window, picture),
                 ..p
@@ -84,14 +77,23 @@ impl Zoom {
     }
 }
 
-fn fitted(window: Pair, picture: Pair, most: f32) -> Place {
-    let one = |w: f32, p: f32| (w - 2. * MARGIN).max(1.) / p.max(1.);
-    let scale = one(window.0, picture.0)
-        .min(one(window.1, picture.1))
-        .min(most);
-    let mid = |w: f32, p: f32| (w - p * scale) / 2.;
+/// Whole and in the middle. A long picture of pixels would be a strip nobody can read: it fills the
+/// window's other side and stands at its beginning.
+fn fitted(window: Pair, picture: Pair, pixels: bool) -> Place {
+    let most = if pixels { 1. } else { FITTED };
+    let one = |w: f32, p: f32| ((w - 2. * MARGIN).max(1.) / p.max(1.)).min(most);
+    let (across, down) = (one(window.0, picture.0), one(window.1, picture.1));
+    let (whole, filled) = (across.min(down), across.max(down));
+    if pixels && whole < filled * STRIP {
+        let start = |w: f32, p: f32| ((w - p * filled) / 2.).max(MARGIN);
+        return Place {
+            scale: filled,
+            at: (start(window.0, picture.0), start(window.1, picture.1)),
+        };
+    }
+    let mid = |w: f32, p: f32| (w - p * whole) / 2.;
     Place {
-        scale,
+        scale: whole,
         at: (mid(window.0, picture.0), mid(window.1, picture.1)),
     }
 }
@@ -126,6 +128,24 @@ mod tests {
         assert!((p.scale - FITTED).abs() < 0.001 && near(p.at, (141., 91.)));
         let p = Zoom::of_pixels().place(WINDOW, (100., 100.));
         assert!((p.scale - 1.).abs() < 0.001 && near(p.at, (166., 116.)));
+    }
+
+    #[test]
+    fn a_long_picture_of_pixels_starts_at_its_beginning_and_fills_the_other_side() {
+        let p = Zoom::of_pixels().place(WINDOW, (800., 6000.));
+        assert!((p.scale - 0.5).abs() < 0.001 && near(p.at, (16., 16.)));
+        let p = Zoom::of_pixels().place(WINDOW, (6000., 600.));
+        assert!((p.scale - 0.5).abs() < 0.001 && near(p.at, (16., 16.)));
+        // Narrow: at its own size, in the middle across.
+        let p = Zoom::of_pixels().place(WINDOW, (100., 6000.));
+        assert!((p.scale - 1.).abs() < 0.001 && near(p.at, (166., 16.)));
+        // Dragged on from there, it does not jump.
+        let mut z = Zoom::of_pixels();
+        z.drag((0., -40.), WINDOW, (800., 6000.));
+        assert!(near(z.place(WINDOW, (800., 6000.)).at, (16., -24.)));
+        // A drawing is seen whole.
+        let p = Zoom::default().place(WINDOW, (800., 6000.));
+        assert!((p.scale - 0.05).abs() < 0.001);
     }
 
     #[test]

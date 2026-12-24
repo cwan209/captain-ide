@@ -235,9 +235,11 @@ impl PlanData {
             .any(|r| r.trial_id.is_some() && r.task_id.as_deref() == Some(id))
     }
 
-    /// Live (not archived) nodes in tree order.
+    /// The nodes that are part of the plan, in tree order: not the archived ones, nor the cancelled
+    /// ones, which kept their numbers and "can start right away" (run with real Claude 12/24).
     pub fn live(&self) -> impl Iterator<Item = &PlanNode> {
-        self.nodes.iter().filter(|n| n.archived_at.is_none())
+        let root = &self.root_id;
+        self.nodes.iter().filter(move |n| n.live() || n.id == *root)
     }
 
     /// Live nodes as the plan tree lists them: each parent then its children, siblings in batch

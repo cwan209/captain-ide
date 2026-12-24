@@ -138,12 +138,19 @@ pub fn person_text(a: &Ask) -> Option<String> {
     // The mark is Captain's, the rest is the command and the agent's words for it: left as written.
     if let Some(rest) = b.strip_prefix(super::card::OUTSIDE_SANDBOX) {
         return Some(tf!(
-            "⚠ 能改到任务文件夹以外的东西：{rest}",
-            "⚠ Can change things outside the task's folder: {rest}"
+            "⚠ 运行时不受任务的限制：{rest}",
+            "⚠ Runs without the task's limits: {rest}"
         ));
     }
     None
 }
+
+/// The same from an older Captain, whose cards stay open over an update: the reason was in brackets
+/// or left out.
+const NOT_STARTED_OLD: [&str; 2] = [
+    "and starting it again failed (",
+    "; starting it failed. Start it again",
+];
 
 /// The daemon could not start the agent after a restart; the reason follows.
 const NOT_STARTED: [&str; 3] = [
@@ -167,7 +174,10 @@ fn interrupted(b: &str) -> Option<String> {
             "Quoll 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。点窗口顶部的“重启”，它会接着跑。",
             "Quoll's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Click “restart” at the top of the window: the agent carries on then."
         )
-    } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
+    } else if b.contains("resuming it failed")
+        || b.contains("cannot be resumed")
+        || NOT_STARTED_OLD.iter().any(|m| b.contains(m))
+    {
         t!(
             "Quoll 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
             "This task's agent was working when Quoll restarted and could not be resumed. Start it again."

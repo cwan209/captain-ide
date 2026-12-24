@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::editor_line::same_place;
 use super::grammars::with_languages;
+use super::inner_draw::Inner;
 use super::model::{
     Body, DiffResult, FileStatus, ReadResult, TreeResult, diff_call, parse, read_call, tree_call,
 };
@@ -30,6 +31,8 @@ use captain_client::CallOptions;
 
 #[path = "repo_draw.rs"]
 mod draw;
+#[path = "repo_inner.rs"]
+mod inner;
 #[path = "repo_jump.rs"]
 mod jump;
 
@@ -52,6 +55,8 @@ struct File {
     /// Why the changes are not marked, or not all of them.
     note: Option<SharedString>,
     state: Entity<DiffState>,
+    /// The file as the diff it holds, if it is a patch.
+    inner: Option<Inner>,
 }
 
 enum Shown {
@@ -83,6 +88,7 @@ pub struct RepoView {
     /// The open file, once it is no longer among the listed ones.
     gone: Option<String>,
     shown: Shown,
+    held: inner::Held,
     scroll: UniformListScrollHandle,
     places: Option<Places>,
     places_scroll: UniformListScrollHandle,
@@ -119,6 +125,7 @@ impl RepoView {
             selected: None,
             gone: None,
             shown: Shown::Nothing,
+            held: inner::Held::Drawn,
             scroll: UniformListScrollHandle::new(),
             places: None,
             places_scroll: UniformListScrollHandle::new(),
@@ -280,26 +287,39 @@ impl RepoView {
                 }
             };
             if !this.changed.contains_key(&path) {
-                this.draw(path, &text, false, None, cx);
+                this.draw(path, &text, (false, None), cx);
                 return;
             }
             let call = diff_call(&this.task_id, Some(&path));
             Self::send(&call, cx, move |this, reply, cx| {
                 if this.selected.as_ref() == Some(&path) {
                     let got = reply.and_then(|v| parse::<DiffResult>("code.diff", v));
-                    this.draw(path, &text, true, got.ok().and_then(Patch::of), cx);
+                    this.draw(path, &text, (true, got.ok().and_then(Patch::of)), cx);
                 }
             });
         });
     }
 
-    /// `diff`: `None` for a file the task left alone, and when its changes could not be read.
+    /// `diff`: whether the task changed the file, and how, unless that could not be read.
     fn draw(
         &mut self,
         path: String,
         text: &str,
-        changed: bool,
-        diff: Option<Patch>,
+        diff: (bool, Option<Patch>),
+        cx: &mut Context<Self>,
+    ) {
+        let goal = self.goal.take().filter(|(p, _)| *p == path);
+        let goal = goal.map(|(_, goal)| goal);
+        self.draw_file(path, text, diff, goal, cx);
+        self.draw_inner(text, goal.map(Goal::top), cx);
+    }
+
+    fn draw_file(
+        &mut self,
+        path: String,
+        text: &str,
+        (changed, diff): (bool, Option<Patch>),
+        goal: Option<Goal>,
         cx: &mut Context<Self>,
     ) {
         let cut = diff.as_ref().is_some_and(|p| p.cut);
@@ -311,8 +331,6 @@ impl RepoView {
             let files = DiffFile::parse(&hunk).ok()?;
             Some((hunk, files))
         });
-        let goal = self.goal.take().filter(|(p, _)| *p == path);
-        let goal = goal.map(|(_, goal)| goal);
         let note = match &marked {
             Some(_) if cut => Some(t!(
                 "这个文件的改动太长，只标出了前面一部分",
@@ -381,13 +399,14 @@ impl RepoView {
             went_to: goal.and_then(Goal::line),
             note,
             state,
+            inner: None,
         });
     }
 
     /// Lines or words are selected: new text would drop them.
     pub(super) fn has_selection(&self, cx: &App) -> bool {
         matches!(&self.shown, Shown::File(f) if {
-            let s = f.state.read(cx);
+            let s = f.drawn(self.held).map_or(&f.state, Inner::state).read(cx);
             s.selected_lines().is_some() || !s.selected_text(cx).is_empty()
         })
     }
@@ -396,6 +415,7 @@ impl RepoView {
     pub(super) fn editor_target(&self, cx: &App) -> Option<(String, Option<u32>)> {
         let path = self.selected.clone()?;
         let at = match &self.shown {
+            Shown::File(f) if let Some(inner) = f.drawn(self.held) => inner.line(cx),
             Shown::File(f) => {
                 let s = f.state.read(cx);
                 let picked = s

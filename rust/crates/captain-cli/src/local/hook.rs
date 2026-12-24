@@ -107,7 +107,10 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         pre_tool_use(args, &payload, ctx);
         // The hook every command passes also says that it starts: tests may take minutes, and the
         // daemon hears of a call only once it is over. Lost, it is not worth a replay.
-        if args.get(1).is_none_or(|a| a == "--sandbox-locked") {
+        if args
+            .get(1)
+            .is_none_or(|a| a == "--sandbox-locked" || a == "--starts")
+        {
             deliver_signal(&env, run_id, token, &event, &payload, &at, NOTE_BUDGET);
         }
         return Ok(0);
@@ -139,6 +142,9 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
 
 /// Prints what the check named in `args` decides about a call, if anything.
 fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
+    if args.get(1).is_some_and(|a| a == "--starts") {
+        return;
+    }
     if args.get(1).is_some_and(|a| a == "--user-mcp") {
         let own: Vec<&str> = args
             .get(2)

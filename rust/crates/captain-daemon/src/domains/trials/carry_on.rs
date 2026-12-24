@@ -17,6 +17,7 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::baseline::original;
+use crate::domains::git::worktrees::HEADS;
 use crate::domains::git::{Worktrees, git_ok};
 use crate::domains::verify::reworded_since;
 use crate::run_control::short_id;
@@ -97,11 +98,11 @@ pub async fn refuse_moved_on(
     .await
     .unwrap_or_default();
     let own = format!("refs/heads/{}", rec.branch);
-    let variants = format!("refs/heads/captain/{}-try-", full.trial.task_id);
+    let variants = HEADS.map(|ours| format!("{ours}{}-try-", full.trial.task_id));
     if let Some(other) = holders
         .lines()
         .map(str::trim)
-        .find(|r| !r.is_empty() && *r != own && !r.starts_with(&variants))
+        .find(|r| !r.is_empty() && *r != own && !variants.iter().any(|v| r.starts_with(v)))
     {
         let other = other
             .strip_prefix("refs/heads/")

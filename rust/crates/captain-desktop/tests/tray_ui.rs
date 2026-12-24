@@ -108,6 +108,43 @@ fn the_title_bar_and_the_cross_close_it(cx: &mut TestAppContext) {
     assert!(!shows(&app, cx, "tray"));
 }
 
+/// With questions waiting and the tray closed, a permission changed only the number in the bar and
+/// its agent stood still (Luke 12/24).
+#[gpui_kit::test]
+fn a_new_permission_opens_the_closed_tray_at_its_card(cx: &mut TestAppContext) {
+    let app = open(cx, questions());
+    app.window(cx, |w, cx| w.click("tray-close", cx));
+    let ask = |id: &str, kind: &str| Ask {
+        id: id.into(),
+        kind: kind.into(),
+        body: format!("make {id}"),
+        state: "open".into(),
+        ..Ask::default()
+    };
+    let mut d = questions();
+    d.loose_asks.push(ask("a_q", "question"));
+    app.set_data(cx, d.clone());
+    assert!(!shows(&app, cx, "tray"), "a question can wait");
+
+    d.loose_asks.push(ask("a_p", "permission"));
+    app.set_data(cx, d.clone());
+    wait(cx, 600);
+    assert!(shows(&app, cx, "ask-a_p-0"), "its buttons are in sight");
+    assert!(!shows(&app, cx, "ask-a_0-0"));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 0, "nobody turned to it");
+
+    // Closed on that card: it stays closed until the next one.
+    app.window(cx, |w, cx| w.click("tray-close", cx));
+    d.loose_asks.retain(|a| a.id != "a_q");
+    app.set_data(cx, d.clone());
+    assert!(!shows(&app, cx, "tray"));
+    d.loose_asks.push(ask("a_r", "permission"));
+    app.set_data(cx, d);
+    wait(cx, 600);
+    assert!(shows(&app, cx, "ask-a_r-0"));
+}
+
 #[gpui_kit::test]
 fn a_task_keeps_it_open_from_tab_to_tab(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());

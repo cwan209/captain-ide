@@ -222,13 +222,13 @@ impl CodeView {
         };
         let rendered = choice("code-page", t!("排版", "Rendered"), true);
         match &self.shown {
-            Shown::Text { .. } => h_flex()
+            Shown::Text { inner: None, .. } => h_flex()
                 .gap_1()
                 .child(rendered)
                 .child(choice("code-source", t!("源码", "Source"), false))
                 .into_any_element(),
-            Shown::Patch { path, .. } => {
-                let drawn = self.may_be_drawn();
+            Shown::Patch { path, .. } | Shown::Text { path, .. } => {
+                let drawn = self.held_diff().is_some();
                 let raw = drawn && !self.pages.patches;
                 let mode = (!page && !raw).then_some(self.mode);
                 let own = view.clone();

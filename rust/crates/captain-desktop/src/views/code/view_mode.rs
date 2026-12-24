@@ -2,7 +2,7 @@
 
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Div, Entity};
+use gpui_kit::{Div, Entity, div};
 
 use super::super::model::Row;
 use super::super::repo_view::RepoView;
@@ -100,16 +100,20 @@ impl CodeView {
                 .small()
                 .on_click(cx.listener(move |this, _, _, cx| this.show_repo(repo, cx)))
         };
+        // The whole repository is for reading anything, tests too.
+        let tests = (!self.repo.on).then(|| self.tests_switch(cx)).flatten();
         Some(
             h_flex()
                 .flex_none()
+                .flex_wrap()
                 .gap_1()
                 .px_3()
                 .py_1()
                 .border_b_1()
                 .border_color(Tone::Border.hsla(cx))
                 .child(choice("code-mode-changes", t!("改动", "Changes"), false))
-                .child(choice("code-mode-repo", t!("整个仓库", "Whole repo"), true)),
+                .child(choice("code-mode-repo", t!("整个仓库", "Whole repo"), true))
+                .children(tests.map(|b| div().ml_auto().child(b))),
         )
     }
 }

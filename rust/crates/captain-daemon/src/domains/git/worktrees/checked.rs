@@ -26,12 +26,23 @@ impl Worktrees {
         Ok(())
     }
 
-    /// The same for a verdict. Without a branch of its own nothing of the task lands.
-    pub async fn pin_judged(&self, task_id: &str) {
+    /// The same for a verdict about `state` (see `state`, whose first line is HEAD): a commit that
+    /// comes while the verdict is acted on is not in it. Without a branch of its own nothing of the
+    /// task lands.
+    pub async fn pin_judged(&self, task_id: &str, state: &str) {
         let Ok(Some(w)) = self.store().query(|c| c.worktree_for_task(task_id)) else {
             return;
         };
-        if let Err(err) = self.pin_checked(Path::new(&w.repo), task_id).await {
+        let Some(head) = state
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+        else {
+            return;
+        };
+        let pin = ["update-ref", &checked_ref(task_id), head];
+        if let Err(err) = self.g(Path::new(&w.repo), &pin).await {
             tracing::warn!(task = task_id, error = %err, "could not note which commit was checked");
         }
     }
