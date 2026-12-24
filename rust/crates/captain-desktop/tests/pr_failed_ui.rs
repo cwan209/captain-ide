@@ -7,6 +7,7 @@ mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data};
+use captain_desktop::views::asks::held;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
@@ -133,4 +134,26 @@ fn a_reason_the_card_folds_away_is_named_in_a_few_words(cx: &mut TestAppContext)
         said.ends_with("Permission to acme/shop.git denied to luke."),
         "{said}"
     );
+}
+
+/// Pages stay alive once opened. Each strip wrote the one list of cards the strips have, and its
+/// news made the other write again: the app hung at 100% CPU (Luke 12/24).
+#[gpui_kit::test]
+fn pages_opened_before_leave_the_strip_its_cards(cx: &mut TestAppContext) {
+    let app = open(cx, true);
+    app.go(cx, Route::task("t_b"));
+    app.go(cx, Route::task("t_root"));
+    assert!(there(&app, cx, "pr-again-0"));
+    assert!(!there(&app, cx, "ask-a_9"), "said twice");
+    app.window(cx, |w, cx| w.click("pr-details-0", cx));
+    assert!(there(&app, cx, "ask-a_9"));
+}
+
+/// A page left while its strip had a card does not keep it from the other places that show it.
+#[gpui_kit::test]
+fn a_page_that_was_left_gives_its_cards_back(cx: &mut TestAppContext) {
+    let app = open(cx, true);
+    assert!(cx.update(|cx| held::is_in_strip("a_9", cx)));
+    app.go(cx, Route::Home);
+    assert!(!cx.update(|cx| held::is_in_strip("a_9", cx)));
 }

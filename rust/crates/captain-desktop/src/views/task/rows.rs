@@ -13,7 +13,7 @@ pub fn still_waits(d: &Data, x: &Dep) -> bool {
         d.node(id)
             .is_some_and(|n| matches!(n.intent.as_str(), "done" | "cancelled"))
     };
-    !over(&x.blocker_id) && !over(&x.blocked_id)
+    (x.until_merged == Some(true) || !over(&x.blocker_id)) && !over(&x.blocked_id)
 }
 
 /// The terminal's title bar: `任务名 · sonnet · 在跑 · 上下文 42%`. The run is the one the

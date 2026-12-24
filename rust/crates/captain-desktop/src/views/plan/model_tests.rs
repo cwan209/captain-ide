@@ -93,7 +93,8 @@ fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
     assert_eq!(
         b.lines,
         [
-            "计划等你批准 · 4 个子任务",
+            // Four drafts, one of them a group.
+            "计划等你批准 · 3 个子任务",
             "1 个缺说明或完成条件：前端",
             "1 条评论没解决",
             "Captain：先做后端",

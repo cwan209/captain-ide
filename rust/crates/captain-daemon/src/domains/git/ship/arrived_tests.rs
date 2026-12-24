@@ -81,3 +81,28 @@ async fn a_daemon_that_stops_before_the_offer_leaves_it_to_the_next() {
     assert_eq!(s.open_cards().len(), 1);
     assert!(next.saved.load().is_empty());
 }
+
+/// Exploratory C29 (12/24): the daemon was killed before it merged subtasks that had ended, and the
+/// person had ticked the tree off. Nothing merged them later, and no card named them.
+#[tokio::test]
+async fn subtasks_that_were_not_merged_yet_are_part_of_the_offer() {
+    let s = Setup::new();
+    let top = create(&s.st, json!({"title": "top"}));
+    let mid = create(&s.st, json!({"title": "mid", "parentId": top.id}));
+    for t in [&top, &mid] {
+        s.wt.ensure(&t.id).await.unwrap();
+    }
+    let (a, b) = (s.kid(&mid, "a.txt").await, s.kid(&top, "b.txt").await);
+    for t in [&a, &mid, &b] {
+        set_intent(&s.st, &t.id, TaskIntent::Done);
+    }
+    s.done_by_hand(&top).await;
+    assert_eq!(s.open_cards().len(), 1);
+    assert_eq!(s.open_cards()[0].options, [MERGE]);
+    s.answer(MERGE).await;
+    assert_eq!(
+        (s.on_main("a.txt"), s.on_main("b.txt")),
+        ("k".into(), "k".into())
+    );
+    assert!(s.open_cards().is_empty(), "{:?}", s.open_cards());
+}

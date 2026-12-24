@@ -136,7 +136,7 @@ impl PlanPage {
         let action: Option<Action> = self
             .data
             .review()
-            .and_then(|ask| send_back(ask, &self.with_swaps("")));
+            .and_then(|ask| send_back(ask, &self.with_picks("")));
         if let Some(a) = action {
             self.run(a, cx);
         }

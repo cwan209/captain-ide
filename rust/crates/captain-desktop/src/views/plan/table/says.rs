@@ -21,18 +21,53 @@ pub fn says(brief: &str) -> String {
             }
             break;
         }
-        let line = ["- ", "* ", "> "]
+        let line = ["- [ ] ", "- [x] ", "- ", "* ", "> "]
             .iter()
             .find_map(|m| line.strip_prefix(m))
-            .unwrap_or(line)
-            .replace("**", "");
+            .unwrap_or(line);
+        let line = without_links(line).replace("**", "");
+        let line = line.trim();
+        // It held only a picture.
+        if line.is_empty() {
+            continue;
+        }
         // Chinese wrapped over two lines has no space there.
         let spaced = |c: Option<char>| c.is_some_and(|c| c.is_ascii());
         if spaced(out.chars().last()) || !out.is_empty() && spaced(line.chars().next()) {
             out.push(' ');
         }
-        out.push_str(&line);
+        out.push_str(line);
     }
+    out
+}
+
+/// Links as their words, and no pictures: a row has no room for addresses.
+fn without_links(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let found = rest[open + 1..]
+            .split_once("](")
+            .and_then(|(words, after)| {
+                let (_, after) = after.split_once(')')?;
+                // Brackets of their own before a link are words.
+                (!words.contains(['[', ']'])).then_some((words, after))
+            });
+        let before = &rest[..open];
+        let Some((words, after)) = found else {
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
+            continue;
+        };
+        if let Some(before) = before.strip_suffix('!') {
+            out.push_str(before);
+        } else {
+            out.push_str(before);
+            out.push_str(words);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
     out
 }
 
@@ -40,6 +75,11 @@ pub fn says(brief: &str) -> String {
 #[must_use]
 pub fn starts_at_once(d: &PlanData, id: &str) -> bool {
     let mut at = d.node(id);
+    // The tree names only waits within the plan; a wait for a task outside it shows in the batch.
+    // Such a task may be done already, so the row then says nothing at all.
+    if at.and_then(|n| n.wave).is_some_and(|w| w > 0) {
+        return false;
+    }
     // Bad data with a cycle must not hang a render.
     for _ in 0..32 {
         let Some(n) = at else { return true };

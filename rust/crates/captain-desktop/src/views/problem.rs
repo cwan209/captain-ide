@@ -48,6 +48,13 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "{program} was not found: install {what}; if it is installed, run `capi daemon install` in a terminal where {program} works"
         ));
     }
+    let first = e.body.data.as_ref().and_then(|d| d["mergeFirst"].as_str());
+    if let Some((_, n)) = first.and_then(|url| url.rsplit_once('/')) {
+        return Some(tf!(
+            "它叠在 #{n} 上，现在合并只会进 #{n}，不会进主分支；先合并 #{n}",
+            "it is stacked on #{n}, so it would go into #{n} and not into the default branch; merge #{n} first"
+        ));
+    }
     if let Some(why) = no_room(m) {
         return Some(own(why));
     }
@@ -449,6 +456,8 @@ fn pages(m: &str) -> Option<&'static str> {
                 "这是个链接，指到了仓库外面，或者指的文件已经没了，所以不显示",
                 "this is a link that leads out of the repository, or to a file that is gone, so it is not shown"
             )
+        } else if m.ends_with(" is not a file") {
+            t!("这是一个文件夹，不是文件", "this is a folder, not a file")
         } else if m.ends_with(" is not in this diff") {
             t!("这个文件现在没有改动", "this file has no changes any more")
         } else if m.starts_with("slug \"") && m.ends_with("\" is taken") {

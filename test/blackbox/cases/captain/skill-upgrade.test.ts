@@ -18,6 +18,20 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
+/** Added 12/24 (model and effort by the size of the work); skills.rs takes it out the same way. */
+const WITHOUT_MODELS = (() => {
+  const start = CURRENT.indexOf('## Model and effort: no more than the work needs');
+  const end = CURRENT.indexOf('## Complex: plan first', start);
+  const now =
+    '--phase approved --model <m> --effort <e> --brief "<what>"\n--acceptance "<how we know>"` (model and effort: see below),\nthen';
+  if (start < 0 || end < 0 || !CURRENT.includes(now)) {
+    throw new Error('task_sizing.md lost the model rules');
+  }
+  return `${CURRENT.slice(0, start)}${CURRENT.slice(end)}`.replace(
+    now,
+    '--phase approved --brief "<what>" --acceptance "<how we know>"`,\nthen',
+  );
+})();
 /** Changed 12/24 (findings go to the leader, not the person); skills.rs swaps the old block back the same way. */
 const FINDINGS_TOLD = (() => {
   const old = readFileSync(
@@ -27,10 +41,10 @@ const FINDINGS_TOLD = (() => {
     ),
     'utf8',
   );
-  const start = CURRENT.indexOf('If the person made the subtasks and asks what');
-  const end = CURRENT.indexOf('## Always', start);
+  const start = WITHOUT_MODELS.indexOf('If the person made the subtasks and asks what');
+  const end = WITHOUT_MODELS.indexOf('## Always', start);
   if (start < 0 || end < 0) throw new Error('task_sizing.md lost the hand-split section');
-  return `${CURRENT.slice(0, start)}${old}${CURRENT.slice(end)}`;
+  return `${WITHOUT_MODELS.slice(0, start)}${old}${WITHOUT_MODELS.slice(end)}`;
 })();
 /** Added 12/23 (a follow-up goes into the tree it belongs to); taken out next. */
 const WITHOUT_TREES = (() => {

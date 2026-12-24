@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use captain_core::{Core, Task, TaskIntent, VerdictStage};
+use captain_core::{Core, Task, TaskIntent, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -18,6 +18,7 @@ use super::landing::STOP_WAIT;
 use super::late::CheckAgain;
 use crate::domains::git::send_back::SendBack;
 use crate::domains::sources::pr_checks::{checks_seen, has_checks};
+use crate::domains::verify::service::findings::nothing_failed;
 use crate::events::Committed;
 
 /// Ends the note of a merge Captain made in a finished task's branch.
@@ -103,6 +104,25 @@ pub(in crate::domains) fn was_recheck(c: &Core, task_id: &str) -> Result<bool, C
     Ok(since <= 1)
 }
 
+/// What the last of these checks found wrong, when nobody was told.
+fn unheard(c: &Core, task_id: &str) -> Result<Option<String>, CaptainError> {
+    if !was_recheck(c, task_id)? {
+        return Ok(None);
+    }
+    let last = c
+        .verdict_list(task_id)?
+        .into_iter()
+        .find(|v| v.stage == VerdictStage::Verifier);
+    let Some(last) = last.filter(|v| v.result != VerdictResult::Pass && !nothing_failed(v)) else {
+        return Ok(None);
+    };
+    let told = c
+        .task_past(task_id)?
+        .iter()
+        .any(|i| i.ts >= last.created_at && i.text.contains(BROKEN));
+    Ok((!told).then_some(last.summary))
+}
+
 impl ShipTrees {
     /// Bus listener, under the store lock: only notes what to look at.
     pub(super) fn hear_merges(&self, batch: &Committed) {
@@ -161,6 +181,13 @@ impl ShipTrees {
             .store
             .query(|c| Ok((c.task_get(id)?.task.task, unchecked(c, id)?)))?;
         if !open || task.intent != TaskIntent::Done || task.archived_at.is_some() {
+            // Begun by a daemon that stopped between the verdict and what follows from it.
+            if !due.begun
+                && let Some(why) = self.store.query(|c| unheard(c, id))?
+            {
+                let task = id.to_owned();
+                self.on_broke(&Broke { task, why }).await?;
+            }
             self.rechecks.forget(id);
             return Ok(());
         }
@@ -199,8 +226,15 @@ impl ShipTrees {
         if has_checks(repo) || has_checks(Path::new(&rec.path)) {
             return Ok(false);
         }
-        let state = self.pr_state(repo, &task.id).await?;
-        Ok(state.is_some_and(|s| s != "CLOSED"))
+        // The PR was open when the merge went into it. A GitHub that gives no answer now, or not to
+        // this login, is no reason to drop the check: nobody would hear that the two do not fit.
+        Ok(match self.pr_state(repo, &task.id).await {
+            Ok(state) => state.is_none_or(|s| s != "CLOSED"),
+            Err(e) => {
+                tracing::warn!(task = task.id, error = %e, "checking a merged branch without knowing its PR");
+                true
+            }
+        })
     }
 
     async fn pr_state(&self, repo: &Path, id: &str) -> Result<Option<String>, CaptainError> {
@@ -285,5 +319,43 @@ impl ShipTrees {
             .broke_sub
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(sub);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::RecordVerdictParams;
+    use serde_json::json;
+
+    use super::super::landing::tests::Setup;
+    use super::*;
+
+    /// A daemon that died between the verdict and the send-back left the task done, its PR broken
+    /// and nobody told (explored with kills, 12/24).
+    #[tokio::test]
+    async fn a_failed_check_nobody_heard_of_is_found() {
+        let w = Setup::new();
+        let t = w.work("one", "a.txt", "a\n").await;
+        let judged = |result: &str, summary: &str| {
+            let v: RecordVerdictParams = serde_json::from_value(json!({
+                "taskId": t.id, "runId": null, "verifierRunId": null, "stage": "verifier",
+                "result": result, "summary": summary
+            }))
+            .unwrap();
+            w.st.command_as("system", |c, ctx| c.verdict_record(ctx, &v))
+                .unwrap();
+        };
+        let left = || w.st.query(|c| unheard(c, &t.id)).unwrap();
+        w.passed(&t);
+        assert_eq!(left(), None);
+        std::thread::sleep(Duration::from_millis(5));
+        w.ship.note(&t.id, format!("{CHECKING}.")).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        judged("fail", "- [fail] the tests are red");
+        assert_eq!(left().as_deref(), Some("- [fail] the tests are red"));
+        w.ship
+            .note(&t.id, format!("It {BROKEN}; sent back"))
+            .unwrap();
+        assert_eq!(left(), None);
     }
 }

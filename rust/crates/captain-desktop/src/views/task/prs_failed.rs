@@ -80,7 +80,7 @@ impl PrStrip {
                 !self.cards.out.contains(id) && (card || self.cards.trying.contains(id))
             })
             .collect();
-        held::in_strip(ids, cx);
+        held::in_strip(cx.entity_id(), ids, cx);
     }
 
     fn show_card(&mut self, ask: &str, button: Option<Button>, cx: &mut Context<Self>) {

@@ -92,6 +92,9 @@ impl ShipTrees {
         if offered {
             return Ok(());
         }
+        // A subtask that had just ended may not be merged yet: the daemon was killed, or the tree
+        // was ticked off a moment later. Nothing else does it now (exploratory C29, 12/24).
+        self.worktrees.bring_in(&task.id).await?;
         // Work that is not even on the branch has a card of its own.
         if matches!(
             self.worktrees.settle_branch(&task.id).await?,
