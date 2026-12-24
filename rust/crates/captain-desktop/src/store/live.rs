@@ -160,7 +160,10 @@ impl Live {
             .ok_or_else(|| {
                 CaptainError::new(
                     ErrorCode::DaemonUnavailable,
-                    t!("还没连上 Capi 后台", "Not connected to the Capi daemon yet"),
+                    t!(
+                        "还没连上 Quoll 后台",
+                        "Not connected to the Quoll daemon yet"
+                    ),
                 )
             })?;
         conn.start_call(method, params, opts)
@@ -198,7 +201,9 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                 if super::start::should_start(env, &e) && super::start::is_due(env, started) {
                     started = Some(Instant::now());
                     message = match super::start::start_daemon(env) {
-                        Ok(()) => t!("正在启动 Capi 后台…", "Starting the Capi daemon…").to_owned(),
+                        Ok(()) => {
+                            t!("正在启动 Quoll 后台…", "Starting the Quoll daemon…").to_owned()
+                        }
                         Err(why) => {
                             start_failed = Some(why.clone());
                             why
@@ -284,8 +289,8 @@ fn session(
                     CaptainError::new(
                         ErrorCode::DaemonUnavailable,
                         t!(
-                            "和 Capi 后台的连接断了",
-                            "Lost the connection to the Capi daemon"
+                            "和 Quoll 后台的连接断了",
+                            "Lost the connection to the Quoll daemon"
                         ),
                     )
                 }));

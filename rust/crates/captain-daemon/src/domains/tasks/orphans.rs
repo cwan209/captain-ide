@@ -16,7 +16,7 @@ pub struct PathsParam {
     pub paths: Vec<String>,
 }
 
-pub(super) const ORPHAN_ASK: &str = "Capi found files no task or run accounts for";
+pub(super) const ORPHAN_ASK: &str = "Quoll found files no task or run accounts for";
 
 impl Tasks {
     pub fn orphans(&self) -> Result<Value, CaptainError> {

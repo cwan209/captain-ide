@@ -45,7 +45,7 @@ impl Captain {
         if run.role != RunRole::Captain {
             return Err(CaptainError::new(
                 ErrorCode::Validation,
-                format!("{id} is not a Capi run"),
+                format!("{id} is not a Quoll run"),
             ));
         }
         let path = self.runs.run_dir(&run.id).join("output.log");

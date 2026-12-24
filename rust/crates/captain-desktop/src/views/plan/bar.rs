@@ -1,4 +1,4 @@
-//! The red "计划等你批准" bar across the top of the plan tab (TUI review card, #138): the only red
+//! The amber "计划等你批准" bar across the top of the plan tab (TUI review card, #138): the only amber
 //! on the page, because it is the one thing waiting on the person.
 
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
@@ -52,8 +52,8 @@ impl PlanPage {
         Some(
             if crate::views::captain::chat::reports_working(d) {
                 t!(
-                    "Capi 正在工作，会处理你的评论",
-                    "Capi is at work and will take up your comments"
+                    "Quoll 正在工作，会处理你的评论",
+                    "Quoll is at work and will take up your comments"
                 )
             } else {
                 // The daemon gathers them while the plan is under review (`plans/comments.rs`).
@@ -94,7 +94,7 @@ impl PlanPage {
         let approving = self.approving(cx);
         let wait = checking || self.reworking(cx) || approving;
         if checking {
-            // Nothing for the person to do yet, so nothing red asks them to.
+            // Nothing for the person to do yet, so no colour asks them to.
             let head = t!(
                 "计划还在检查，先不用你批准",
                 "The plan is being checked; no need to approve yet"
@@ -103,8 +103,8 @@ impl PlanPage {
             b.lines.insert(
                 1,
                 t!(
-                    "检查完按钮就能点，意见会出现在评论里",
-                    "The button works once the check is done; its findings show as comments"
+                    "检查完按钮就能点；检查出的问题由负责人处理",
+                    "The button works once the check is done; the leader deals with what it finds"
                 )
                 .to_owned(),
             );
@@ -131,7 +131,7 @@ impl PlanPage {
         if asked > 0 && !checking {
             b.lines.insert(1, asked_line(asked, wait));
         }
-        let red = if wait { Tone::Muted } else { Tone::NeedsYou }.hsla(cx);
+        let tone = if wait { Tone::Muted } else { Tone::Waiting }.hsla(cx);
         let ask = b.ask_id.clone();
         let mut lines = b.lines.iter();
         let head = lines.next().cloned().unwrap_or_default();
@@ -147,9 +147,9 @@ impl PlanPage {
                 .px_5()
                 .py_3()
                 .gap_4()
-                .bg(red.opacity(0.08))
+                .bg(tone.opacity(0.08))
                 .border_b_1()
-                .border_color(red)
+                .border_color(tone)
                 .child(
                     v_flex()
                         .id("plan-bar-text")
@@ -161,7 +161,7 @@ impl PlanPage {
                         .gap_1()
                         .child(
                             div()
-                                .text_color(red)
+                                .text_color(tone)
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child(head),
                         )

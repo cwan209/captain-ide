@@ -134,9 +134,9 @@ impl Captain {
             &format!(
                 "{}{} ({}, {})",
                 if resumable.is_none() {
-                    "Capi started"
+                    "Quoll started"
                 } else {
-                    "Capi resumed its session"
+                    "Quoll resumed its session"
                 },
                 if interactive { " in a terminal" } else { "" },
                 short_id(&run.id),
@@ -161,7 +161,7 @@ impl Captain {
                     ErrorCode::Conflict,
                     format!("Claude has not been trusted in {}", self.opts.workspace),
                 )
-                .with_hint("open `claude` there once and trust the folder; Capi stays in the dock")
+                .with_hint("open `claude` there once and trust the folder; Quoll stays in the dock")
             };
             // Check before stopping anything: the dock keeps working when the terminal cannot open.
             // The person can trust the workspace from a Needs-you card (#393).
@@ -190,7 +190,7 @@ impl Captain {
             let Some(live) = live else {
                 return Err(CaptainError::new(
                     ErrorCode::Conflict,
-                    "Capi is not running",
+                    "Quoll is not running",
                 ));
             };
             return Ok(json!({ "run": live, "mode": self.mode() }));
@@ -222,7 +222,7 @@ impl Captain {
             st.chat.unanswered()
         };
         if let Err(e) = self.runs.stop_run(&live.id, StopOptions::default()).await {
-            tracing::warn!(run_id = live.id, error = %e, "stopping Capi for a switch failed");
+            tracing::warn!(run_id = live.id, error = %e, "stopping Quoll for a switch failed");
         }
         {
             let mut st = self.lock();
@@ -238,7 +238,7 @@ impl Captain {
             self.note(
                 &live.id,
                 &format!(
-                    "Capi was interrupted to switch views; {} unanswered message{} carried over",
+                    "Quoll was interrupted to switch views; {} unanswered message{} carried over",
                     cut.len(),
                     if cut.len() == 1 { "" } else { "s" }
                 ),
@@ -351,13 +351,13 @@ impl Captain {
             if self.pick_up_after_crash(run) {
                 return;
             }
-            self.note(&run.id, &format!("Capi stopped ({}{exit})", run.state));
+            self.note(&run.id, &format!("Quoll stopped ({}{exit})", run.state));
             return;
         }
         self.note(
             &run.id,
             &format!(
-                "Could not resume Capi's session ({}{exit}); {}",
+                "Could not resume Quoll's session ({}{exit}); {}",
                 run.state,
                 if brief.is_empty() {
                     "the next message starts a fresh one"

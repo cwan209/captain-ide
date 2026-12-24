@@ -43,7 +43,7 @@ describe.skipIf(!realDaemonAvailable())(
       await until(
         async () =>
           (await rows(w)).includes(
-            'user/assistant_text: Hello, I am Capi. Nothing is running yet.',
+            'user/assistant_text: Hello, I am Quoll. Nothing is running yet.',
           ),
         'first answer',
       );
@@ -53,7 +53,7 @@ describe.skipIf(!realDaemonAvailable())(
       // The daemon may still write to it: nobody took it over.
       expect(status.run?.takenOver).toBe(false);
       const screen = await w.capJson<{ text: string }>`run screen ${sent.runId}`;
-      expect(screen.text).toContain('Hello, I am Capi.');
+      expect(screen.text).toContain('Hello, I am Quoll.');
 
       // An agent's news goes into the terminal, tagged, and its answer comes back to the dock.
       const { task } = await w.capJson<{ task: Task }>`task new ${'Add login'}`;
@@ -69,7 +69,8 @@ describe.skipIf(!realDaemonAvailable())(
       await until(
         async () =>
           (await rows(w)).some(
-            (r) => r.startsWith('agent/assistant_text: Capi: [agent] Task') && r.includes('verify'),
+            (r) =>
+              r.startsWith('agent/assistant_text: Quoll: [agent] Task') && r.includes('verify'),
           ),
         'agent news answered',
       );
@@ -83,7 +84,7 @@ describe.skipIf(!realDaemonAvailable())(
       const fresh = await until(async () => {
         const s = await w.capJson<Status>`captain status`;
         return s.run !== null && s.run.id !== sent.runId ? s : false;
-      }, 'fresh Capi session');
+      }, 'fresh Quoll session');
       expect(fresh.mode).toBe('terminal');
       expect(fresh.run?.resumedFrom).toBeNull();
       const old = await w.capJson<{ run: Run }>`run get ${sent.runId}`;
@@ -96,12 +97,12 @@ describe.skipIf(!realDaemonAvailable())(
       expect(inputs()).toContain('/exit');
       // The fresh session's first prompt is the checkpoint, then the daemon's nudge to go on.
       const primed = (t: string) =>
-        t.includes('continuing from Capi checkpoint') && t.includes('Luke wants small PRs.');
+        t.includes('continuing from Quoll checkpoint') && t.includes('Luke wants small PRs.');
       await until(() => Promise.resolve(inputs().some(primed)), 'primed fresh session');
       await until(
         async () =>
           (await rows(w)).includes(
-            'system/assistant_text: Hello, I am Capi. Nothing is running yet.',
+            'system/assistant_text: Hello, I am Quoll. Nothing is running yet.',
           ),
         'fresh session answer',
       );

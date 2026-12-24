@@ -292,7 +292,7 @@ impl Runs {
                 run,
                 NeedsUser::WorkspaceTrust,
                 format!(
-                    "Claude is showing its workspace trust dialog in {cwd}. Capi does not answer it; take over the terminal and choose, or stop the run."
+                    "Claude is showing its workspace trust dialog in {cwd}. Quoll does not answer it; take over the terminal and choose, or stop the run."
                 ),
                 None,
             );

@@ -57,6 +57,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(23, "plan_parts", "0023_plan_parts.sql"),
     migration!(24, "events_by_type", "0024_events_by_type.sql"),
     migration!(25, "ask_reason", "0025_ask_reason.sql"),
+    migration!(26, "lessons", "0026_lessons.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.
@@ -106,7 +107,7 @@ pub(crate) fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result
 /// newest changes.
 fn restore_steps(db: &str, backup: &str) -> String {
     format!(
-        "1. quit the Capi app (it would start the daemon again), then capi daemon stop; \
+        "1. quit the Quoll app (it would start the daemon again), then capi daemon stop; \
          2. move \"{db}\", \"{db}-wal\" and \"{db}-shm\" (those that exist) together into a new folder, \
          leaving and deleting none of them; \
          3. copy {backup} to \"{db}\"; \

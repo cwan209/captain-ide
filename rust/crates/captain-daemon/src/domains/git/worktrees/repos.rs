@@ -60,7 +60,7 @@ impl Worktrees {
         match std::fs::canonicalize(&dir) {
             Ok(real) if repo_guard::in_home(self.captain_home(), &real) => {
                 Err(validation(format!(
-                    "{} is in Capi's home, not a repository to work in",
+                    "{} is in Quoll's home, not a repository to work in",
                     real.display()
                 ))
                 .with_hint("repo is a directory under the workspace, or a repository of your own"))

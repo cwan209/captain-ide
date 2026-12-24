@@ -157,7 +157,7 @@ async fn a_push_that_failed_is_listed_while_its_card_is_open() {
     );
     card(
         passed,
-        "There is no PR host, so Capi merges finished work into main itself, but",
+        "There is no PR host, so Quoll merges finished work into main itself, but",
     );
     let mut got: Vec<(String, String)> = prs(&h, &task.id).await["failed"]
         .as_array()

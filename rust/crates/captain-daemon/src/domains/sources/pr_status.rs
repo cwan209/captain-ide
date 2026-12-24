@@ -100,7 +100,7 @@ pub fn pr_result(key: &str, seen: &[Sighting], now: &str) -> PrResult {
             source_error: None,
             status: None,
             summary: format!(
-                "No github-pr source follows {key}, so Capi has no data on it. \
+                "No github-pr source follows {key}, so Quoll has no data on it. \
                  Say you do not know its state; do not guess. A source can follow it: \
                  capi source add <name> --kind github-pr --config '{{\"mine\":false,\"prs\":[\"{key}\"]}}', \
                  then capi source poll <name>."

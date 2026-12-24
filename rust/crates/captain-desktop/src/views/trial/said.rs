@@ -16,10 +16,10 @@ pub fn in_our_words(report: &str) -> String {
 }
 
 fn ours(report: &str) -> Option<String> {
-    if let Some(rest) = renamed(report).strip_prefix("Capi restarted while this variant ran") {
+    if let Some(rest) = renamed(report).strip_prefix("Quoll restarted while this variant ran") {
         let said = t!(
-            "做到一半时 Capi 后台重启了，没能接着做",
-            "Capi restarted while this one was working, and it could not go on"
+            "做到一半时 Quoll 后台重启了，没能接着做",
+            "Quoll restarted while this one was working, and it could not go on"
         );
         return Some(match rest.strip_prefix(", and it could not go on: ") {
             Some(why) => tf!("{said}：{why}", "{said}: {why}"),
@@ -72,8 +72,8 @@ mod tests {
     fn the_daemons_reasons_are_said_in_the_apps_language() {
         for (daemon, app) in [
             (
-                "Capi restarted while this variant ran, and it could not go on: its task is archived",
-                "做到一半时 Capi 后台重启了，没能接着做：its task is archived",
+                "Quoll restarted while this variant ran, and it could not go on: its task is archived",
+                "做到一半时 Quoll 后台重启了，没能接着做：its task is archived",
             ),
             (
                 "the variant changed nothing: no commit or file differs from the trial's start",

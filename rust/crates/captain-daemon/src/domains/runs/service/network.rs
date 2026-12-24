@@ -238,11 +238,11 @@ impl Runs {
                 return;
             }
             format!(
-                "[Capi] The person allowed network access to {host} for this run. Run the command that needed it again."
+                "[Quoll] The person allowed network access to {host} for this run. Run the command that needed it again."
             )
         } else {
             format!(
-                "[Capi] The person did not allow network access to {host}. Do without it; if you cannot, ask with `capi ask create`."
+                "[Quoll] The person did not allow network access to {host}. Do without it; if you cannot, ask with `capi ask create`."
             )
         };
         if let Err(e) = self.send_to_run(run_id, &text, Origin::System).await {

@@ -110,7 +110,7 @@ describe.skipIf(!realDaemonAvailable())('the usage limit', { timeout: 120_000 },
 
   // 12/23: there are limits of a single model. Each word to a Captain on another one closed the
   // card and sent every agent into the limit again, for a new card.
-  test('a turn of Capi has one agent try, and the card stays', async () => {
+  test('a turn of Quoll has one agent try, and the card stays', async () => {
     const w = await world({
       agents: { worker: 'at-limit-always', leader: 'idle', captain: 'captain' },
       env: { CAPTAIN_TEST_LIMIT_MS: '600000', CAPTAIN_SCHEDULER: '1' },

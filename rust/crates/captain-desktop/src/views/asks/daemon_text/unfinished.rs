@@ -8,7 +8,7 @@ const ITSELF: &str = "itself, but ";
 const EARLIER: &str = "an earlier merge into ";
 const LOCK: &str = "Git's lock is still there";
 const REMOVE: &str = " run: rm ";
-const NOT_YET: &str = "Capi could not put them back so far: ";
+const NOT_YET: &str = "Quoll could not put them back so far: ";
 const HALF: &str = "a merge into ";
 const NEITHER: &str = "which are neither the old nor the new version: ";
 const UNKNOWN: &str = "git could not tell whether ";
@@ -28,14 +28,14 @@ pub(super) fn unfinished(body: &str) -> Option<String> {
         if b.contains(LOCK) {
             let lock = between(b, REMOVE, "\n")?;
             return Some(tf!(
-                "任务做完了，但上次合并到一半断了，仓库里有些文件可能已经是新版本，先不要在那里提交。git 的锁文件还在，它也可能是你自己的 git 留下的，所以 Capi 不会删。确认你没有 git 命令在那里运行后，执行：\nrm {lock}\n之后 Capi 会把文件恢复好，再自动合并。",
-                "The work is done, but an earlier merge was cut off, so some files in the repository may be the new version already: do not commit there yet. Git's lock file is still there. It could be your own git's, so Capi does not remove it. Once no git command of yours is running there, run:\nrm {lock}\nCapi then puts the files back and merges by itself."
+                "任务做完了，但上次合并到一半断了，仓库里有些文件可能已经是新版本，先不要在那里提交。git 的锁文件还在，它也可能是你自己的 git 留下的，所以 Quoll 不会删。确认你没有 git 命令在那里运行后，执行：\nrm {lock}\n之后 Quoll 会把文件恢复好，再自动合并。",
+                "The work is done, but an earlier merge was cut off, so some files in the repository may be the new version already: do not commit there yet. Git's lock file is still there. It could be your own git's, so Quoll does not remove it. Once no git command of yours is running there, run:\nrm {lock}\nQuoll then puts the files back and merges by itself."
             ));
         }
         let why = reason(between(b, NOT_YET, KEPT)?);
         return Some(tf!(
-            "任务做完了，但上次合并到一半断了，仓库里有些文件可能已经是新版本，先不要在那里提交。Capi 还没能把它们恢复：{why}。解决后 Capi 会自动恢复并合并。",
-            "The work is done, but an earlier merge was cut off, so some files in the repository may be the new version already: do not commit there yet. Capi could not put them back so far: {why}. Once that is settled, Capi puts them back and merges by itself."
+            "任务做完了，但上次合并到一半断了，仓库里有些文件可能已经是新版本，先不要在那里提交。Quoll 还没能把它们恢复：{why}。解决后 Quoll 会自动恢复并合并。",
+            "The work is done, but an earlier merge was cut off, so some files in the repository may be the new version already: do not commit there yet. Quoll could not put them back so far: {why}. Once that is settled, Quoll puts them back and merges by itself."
         ));
     }
     if b.starts_with(HALF) {
@@ -77,7 +77,7 @@ mod tests {
 
     fn card(why: &str) -> String {
         unfinished(&format!(
-            "There is no PR host, so Capi merges finished work into main itself, but {why}"
+            "There is no PR host, so Quoll merges finished work into main itself, but {why}"
         ))
         .unwrap()
     }
@@ -85,18 +85,18 @@ mod tests {
     #[test]
     fn each_says_what_state_the_checkout_is_in() {
         let lock = card(&format!(
-            "an earlier merge into /w/app was cut off, so some files there may be the new version already: do not commit there yet. Git's lock is still there, and Capi does not remove it, as it could be yours. {KEEPS} If no git command of yours is running there, run: rm /w/app/.git/index.lock\nCapi then tries again by itself."
+            "an earlier merge into /w/app was cut off, so some files there may be the new version already: do not commit there yet. Git's lock is still there, and Quoll does not remove it, as it could be yours. {KEEPS} If no git command of yours is running there, run: rm /w/app/.git/index.lock\nQuoll then tries again by itself."
         ));
         assert!(lock.contains("\nrm /w/app/.git/index.lock\n"), "{lock}");
         let not_yet = card(&format!(
-            "an earlier merge into /w/app was cut off, so some files there may be the new version already: do not commit there yet. Capi could not put them back so far: disk full. {KEEPS} Once that is settled, Capi then tries again by itself."
+            "an earlier merge into /w/app was cut off, so some files there may be the new version already: do not commit there yet. Quoll could not put them back so far: disk full. {KEEPS} Once that is settled, Quoll then tries again by itself."
         ));
         assert!(
             not_yet.contains("disk full") && !not_yet.contains("captain/t_1"),
             "{not_yet}"
         );
         let half = card(&format!(
-            "a merge into /w/app did not finish. Capi put back what git had written, but not these files, which are neither the old nor the new version: a.rs, b.rs. {KEEPS} Look at them with `git -C /w/app diff`, and once they are as you want them, commit or stash them and run: {RUN}"
+            "a merge into /w/app did not finish. Quoll put back what git had written, but not these files, which are neither the old nor the new version: a.rs, b.rs. {KEEPS} Look at them with `git -C /w/app diff`, and once they are as you want them, commit or stash them and run: {RUN}"
         ));
         assert!(half.contains("\n- a.rs\n- b.rs\n"), "{half}");
         assert!(half.ends_with(&format!("\n{RUN}")), "{half}");

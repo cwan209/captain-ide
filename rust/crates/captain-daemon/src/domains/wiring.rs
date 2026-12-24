@@ -9,6 +9,7 @@ use super::code_comments::CodeComments;
 use super::git::integration::Integration;
 use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
+use super::lessons::LessonBook;
 use super::limits::Limiter;
 use super::new_repo::NewRepos;
 use super::plans::reshape::Settings as ReshapeSettings;
@@ -56,6 +57,7 @@ pub struct TaskDomains {
     pub typed_input: Arc<TypedInputNotes>,
     pub report: Arc<Report>,
     pub wiki: Arc<Wiki>,
+    pub lessons: Arc<LessonBook>,
     pub new_repos: Arc<NewRepos>,
     pub absent: Arc<AbsentNotices>,
 }
@@ -134,8 +136,8 @@ impl TaskDomains {
             TypedInputNotes::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&verify));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
         connect(&verify, &trials, &trial_picks, &report);
-        let new_repos = NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         Self {
+            new_repos: NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees)),
             worktrees,
             asks,
             tasks,
@@ -160,7 +162,7 @@ impl TaskDomains {
             typed_input,
             report,
             wiki: Wiki::new(Arc::clone(store)),
-            new_repos,
+            lessons: LessonBook::new(Arc::clone(store)),
             absent: AbsentNotices::new(Arc::clone(rt), Arc::clone(store)),
         }
     }
@@ -192,6 +194,7 @@ impl TaskDomains {
             Arc::clone(&self.typed_input) as Arc<dyn Domain>,
             Arc::clone(&self.report) as Arc<dyn Domain>,
             Arc::clone(&self.wiki) as Arc<dyn Domain>,
+            Arc::clone(&self.lessons) as Arc<dyn Domain>,
             Arc::clone(&self.new_repos) as Arc<dyn Domain>,
             Arc::clone(&self.absent) as Arc<dyn Domain>,
         ]

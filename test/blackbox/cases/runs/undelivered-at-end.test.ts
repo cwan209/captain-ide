@@ -23,7 +23,7 @@ describe.skipIf(!realDaemonAvailable())(
   'a message the run ended before taking',
   { timeout: 90_000 },
   () => {
-    test('goes to Capi and leaves no card', async () => {
+    test('goes to Quoll and leaves no card', async () => {
       const w = await world({ agents: { captain: 'captain', worker: 'busy-long' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Tidy notes'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -36,14 +36,14 @@ describe.skipIf(!realDaemonAvailable())(
       await w.cap`run stop ${run.id} --yes --force`;
       await sent;
 
-      await until('Capi told', async () =>
+      await until('Quoll told', async () =>
         (await history(w)).some((b) => b.includes('也把标题改短一点')),
       );
       const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
       expect(asks.filter((a) => a.body.includes('could not be delivered'))).toEqual([]);
     });
 
-    test('a message still in Claude’s own queue when the run stops goes to Capi (#651)', async () => {
+    test('a message still in Claude’s own queue when the run stops goes to Quoll (#651)', async () => {
       const w = await world({ agents: { captain: 'captain', worker: 'busy-queues-input' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Tidy notes'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -54,13 +54,13 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`run send ${run.id} --text ${'再加一行 source: curl'}`;
       await w.cap`run stop ${run.id} --yes --force`;
 
-      await until('Capi told', async () =>
+      await until('Quoll told', async () =>
         (await history(w)).some((b) => b.includes('再加一行 source: curl')),
       );
     });
 
     // 12/23: only the run row said that it was not started, and nobody saw the words again.
-    test('a message for a run that cannot be started again after a restart goes to Capi', async () => {
+    test('a message for a run that cannot be started again after a restart goes to Quoll', async () => {
       const w = await world({ agents: { captain: 'captain', worker: 'busy-queues-input' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Tidy notes'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -73,7 +73,7 @@ describe.skipIf(!realDaemonAvailable())(
       renameSync(run.cwd, `${run.cwd}-moved`);
       await w.daemon.start();
 
-      await until('Capi told', async () =>
+      await until('Quoll told', async () =>
         (await history(w)).some((b) => b.includes('再加一行 source: curl')),
       );
     });

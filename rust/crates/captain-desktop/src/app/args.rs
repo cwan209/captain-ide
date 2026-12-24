@@ -17,7 +17,7 @@ pub enum Launch {
 }
 
 pub const USAGE: &str = "\
-captain-desktop: the Capi desktop app
+captain-desktop: the Quoll desktop app
 
 usage:
   captain-desktop              open the app on $CAPTAIN_HOME (default ~/.captain)
@@ -28,7 +28,7 @@ usage:
   captain-desktop --help | --version
 
 environment:
-  CAPTAIN_HOME                 which Capi to connect to (its captaind socket lives there)
+  CAPTAIN_HOME                 which Quoll to connect to (its captaind socket lives there)
   CAPTAIN_DESKTOP_NO_START=1   do not start captaind when nothing answers
 ";
 

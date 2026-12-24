@@ -19,16 +19,16 @@ const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you c
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
 fn pull_request(prs: &[String], opens_later: bool) -> String {
-    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Capi has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
+    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Quoll has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
     if !prs.is_empty() {
         return format!(
-            "- Capi opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
+            "- Quoll opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
             prs.join(", ")
         );
     }
     if opens_later {
         return format!(
-            "- Capi has opened no pull request from this branch yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, so a criterion that a PR is open does not fail for that. {NO_GH}"
+            "- Quoll has opened no pull request from this branch yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, so a criterion that a PR is open does not fail for that. {NO_GH}"
         );
     }
     String::new()
@@ -37,7 +37,7 @@ fn pull_request(prs: &[String], opens_later: bool) -> String {
 /// Only Captain can push the branch, and it does so after the pass. A check failed finished work
 /// because GitHub had been out of reach for Captain, and nobody in the tree could mend that (Luke
 /// 12/24).
-const CAPTAIN_PUSHES: &str = "- Pushing this branch is Capi's job, not the worker's: it does that after the check (a subtask goes out with its tree) and tries again by itself when the network was away. So a criterion that this work is pushed, on origin or in its pull request holds when it is committed on this branch. A push of this branch that is missing or failed, also when the task's log or a card says so, never lowers the result and is no step that did not run; leave it out of the summary.";
+const CAPTAIN_PUSHES: &str = "- Pushing this branch is Quoll's job, not the worker's: it does that after the check (a subtask goes out with its tree) and tries again by itself when the network was away. So a criterion that this work is pushed, on origin or in its pull request holds when it is committed on this branch. A push of this branch that is missing or failed, also when the task's log or a card says so, never lowers the result and is no step that did not run; leave it out of the summary.";
 
 /// A reopened task whose branch got other tasks' work since: the diff above shows the rest.
 fn landed_before(own: &OwnWork) -> String {
@@ -165,7 +165,7 @@ impl Verify {
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
             "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it under Details as a note if it matters.",
-            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Capi compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
+            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Quoll compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -176,7 +176,7 @@ impl Verify {
             if base_sha.is_none() {
                 "Another agent did this task in this directory: a plain folder (no git) that the task tree shares, so earlier tasks’ files may be here too. Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
             } else {
-                "Another agent did this task in this directory (its git worktree, on the task's own branch). Judge whether the work meets every acceptance criterion. Do not change any file. Capi merges this branch (into its parent task's branch, or the default branch for a top-level task) only after you pass it, so the work is not there yet: a criterion that the work is committed, or lands on the default branch, holds when it is committed on this branch. The default branch, or work this task builds on, may have been merged into it since the task was written, to keep its PR free of conflicts. That is not this task's change: where a criterion compares with a commit or an earlier state, judge what this task itself changed, and what such a merge brought in fails nothing.".to_owned()
+                "Another agent did this task in this directory (its git worktree, on the task's own branch). Judge whether the work meets every acceptance criterion. Do not change any file. Quoll merges this branch (into its parent task's branch, or the default branch for a top-level task) only after you pass it, so the work is not there yet: a criterion that the work is committed, or lands on the default branch, holds when it is committed on this branch. The default branch, or work this task builds on, may have been merged into it since the task was written, to keep its PR free of conflicts. That is not this task's change: where a criterion compares with a commit or an earlier state, judge what this task itself changed, and what such a merge brought in fails nothing.".to_owned()
             },
             format!("## The task as the worker got it\n\n{task_brief}"),
             // Dogfood #302: the person told the worker in its terminal to drop an example; the

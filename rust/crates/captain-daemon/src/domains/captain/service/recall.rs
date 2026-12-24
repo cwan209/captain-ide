@@ -41,15 +41,15 @@ impl Captain {
         let _g = self.serial.lock().await;
         let live = self
             .live()
-            .ok_or_else(|| conflict("Capi is not running: there is nothing to take back"))?;
+            .ok_or_else(|| conflict("Quoll is not running: there is nothing to take back"))?;
         if self.mode() == Mode::Headless {
             return Err(conflict(
-                "a message to a headless Capi cannot be taken back",
+                "a message to a headless Quoll cannot be taken back",
             ));
         }
         if live.state == RunState::Queued {
             return Err(conflict(
-                "Capi has not started: it waits for you to trust its folder",
+                "Quoll has not started: it waits for you to trust its folder",
             ));
         }
         let page = self.history(&CaptainHistoryParams {
@@ -71,7 +71,9 @@ impl Captain {
             .ok_or_else(|| conflict("there is no message to take back"))?;
         let text = row.body.as_str();
         if meant.is_some_and(|m| !same_message(text, m) && !same_message(m, text)) {
-            return Err(conflict("this message has not reached Capi yet: try again"));
+            return Err(conflict(
+                "this message has not reached Quoll yet: try again",
+            ));
         }
         // The message Captain is starting with: Claude has no session yet that could have read it.
         let opening = same_message(&self.lock().launch_brief, text);
@@ -89,13 +91,13 @@ impl Captain {
             state = self.runs.input_state(&live, text).await?;
         }
         let InputState::Working { first } = state else {
-            return Err(conflict("Capi has already answered this message"));
+            return Err(conflict("Quoll has already answered this message"));
         };
         // A message that waited in Claude's queue gets a turn no hook announces: the run still
         // reads idle, and only Claude's own status says it works.
         let now = self.runs.get(&live.id)?;
         if now.state != RunState::Working && now.agent_status != Some(AgentStatus::Working) {
-            return Err(conflict("Capi is not working on this message now"));
+            return Err(conflict("Quoll is not working on this message now"));
         }
         let unread = self.runs.stop_turn(&live).await?;
         // A new session's first message carries the checkpoint in front of it. Dropped together,

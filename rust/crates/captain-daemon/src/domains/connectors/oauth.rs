@@ -272,7 +272,7 @@ impl Remote {
             return Err("the server does not allow dynamic client registration".into());
         };
         let body = serde_json::json!({
-            "client_name": "Capi",
+            "client_name": "Quoll",
             "redirect_uris": [redirect_uri],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],

@@ -1,7 +1,7 @@
-# Capi asked for complex work with more than one sensible split (#108): a draft root with three
+# Quoll asked for complex work with more than one sensible split (#108): a draft root with three
 # first-level options of three subtasks each, every option's one-line trade-off in its brief. In B
 # each subtask waits on the one before.
-reply: 'Capi: {input}'
+reply: 'Quoll: {input}'
 steps:
   - sh: |
       set -e

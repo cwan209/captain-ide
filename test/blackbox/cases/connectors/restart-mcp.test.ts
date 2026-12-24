@@ -70,7 +70,7 @@ interface Status {
 
 describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout: 120_000 }, () => {
   test.each(['SIGTERM', 'SIGKILL'] as const)(
-    'the Capi recovered after a %s restart still gets its connectors',
+    'the Quoll recovered after a %s restart still gets its connectors',
     async (signal) => {
       const w = await world({
         agents: { captain: 'captain' },
@@ -95,7 +95,7 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
     },
   );
 
-  test('a connector signed in while Capi is open is there for the next message', async () => {
+  test('a connector signed in while Quoll is open is there for the next message', async () => {
     const w = await world({
       agents: { captain: 'captain' },
       env: { CAPTAIN_WEB_PORT: '0', CAPTAIN_CAPTAIN_TERMINAL: '1' },
@@ -137,8 +137,8 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
   test.each([
     'a message',
     'the answer to its question',
-    'a message Capi passes on',
-    "Capi's answer to its question",
+    'a message Quoll passes on',
+    "Quoll's answer to its question",
   ])('a worker at rest gets a connector signed in meanwhile with %s', async (how) => {
     const w = await world({
       agents: { worker: 'asks-and-stops', captain: 'captain-exec' },
@@ -161,7 +161,7 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
     signedIn(w);
     if (how === 'a message') {
       await w.capJson`run send ${first.id} --text ${'signed in, go on'}`;
-    } else if (how === 'a message Capi passes on') {
+    } else if (how === 'a message Quoll passes on') {
       await asCaptain(w, `capi run send ${first.id} --text 'signed in, go on'`);
     } else {
       const { items } = await w.capJson<{

@@ -9,8 +9,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, SharedString, Subscription,
-    TestSupportExt as _, Window, div,
+    AnyElement, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable as _, SharedString,
+    Subscription, TestSupportExt as _, Window, div,
 };
 use std::rc::Rc;
 use std::sync::Arc;
@@ -132,6 +132,12 @@ fn attach(run: &str) -> Connect {
     Box::new(move |cols, rows| opts.and_then(|o| Source::attach_direct(&o, &id, cols, rows)))
 }
 
+/// A clicked link was dealt with. The click gave the keyboard to the words around it.
+#[derive(Debug, Clone, Copy)]
+pub struct LinkFollowed;
+
+impl EventEmitter<LinkFollowed> for CaptainPanel {}
+
 impl CaptainPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
@@ -139,7 +145,10 @@ impl CaptainPanel {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
-                .placeholder(t!("发给 Capi，⇧回车换行", "Message Capi, ⇧Enter: new line"))
+                .placeholder(t!(
+                    "发给 Quoll，⇧回车换行",
+                    "Message Quoll, ⇧Enter: new line"
+                ))
         });
         let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
@@ -343,7 +352,7 @@ impl CaptainPanel {
         self.list.sync(&rows, thinking.is_some(), cx);
         if rows.is_empty() {
             let text = if self.pane.is_some() {
-                t!("还没有对话。在下面说一句话；Capi 的全部输出在「Capi 终端」里。", "No conversation yet. Say something below; all of Capi's output is under “Capi's terminal”.").to_owned()
+                t!("还没有对话。在下面说一句话；Quoll 的全部输出在「Quoll 终端」里。", "No conversation yet. Say something below; all of Quoll's output is under “Quoll's terminal”.").to_owned()
             } else {
                 empty
             };
@@ -440,7 +449,7 @@ impl CaptainPanel {
         self.pane = run.map(|run| {
             let connect = attach(&run);
             let pane = cx.new(|cx| {
-                TermPane::new("Capi".into(), connect, cx).with_roots(open_path::captain_roots)
+                TermPane::new("Quoll".into(), connect, cx).with_roots(open_path::captain_roots)
             });
             (run, pane)
         });
@@ -450,7 +459,9 @@ impl CaptainPanel {
     fn open_link(url: &str, cx: &mut Context<Self>) {
         let opened = links::open(url, cx);
         cx.spawn(async move |this, cx| {
-            let Some((text, tone)) = opened.await else {
+            let said = opened.await;
+            let _ = this.update(cx, |_, cx| cx.emit(LinkFollowed));
+            let Some((text, tone)) = said else {
                 return;
             };
             let notice = Some((text, tone == Tone::NeedsYou));
@@ -515,7 +526,7 @@ fn heading(state: State, held: bool) -> String {
         State::Idle => t!("○ 空闲", "○ Idle"),
         State::Off => t!("· 未启动", "· Not started"),
     };
-    format!("Capi {state}")
+    format!("Quoll {state}")
 }
 
 impl Render for CaptainPanel {

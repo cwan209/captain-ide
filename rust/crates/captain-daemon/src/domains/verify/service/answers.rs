@@ -119,7 +119,7 @@ impl Verify {
                 .push(task.id.clone());
         });
         let text = format!(
-            "[capi] The person answered the failed check of \"{}\" ({}):\n{}\n\nAct on it now (add a subtask, or tell its worker what to change). When your turn ends with nobody working on the task, Capi checks it again.",
+            "[capi] The person answered the failed check of \"{}\" ({}):\n{}\n\nAct on it now (add a subtask, or tell its worker what to change). When your turn ends with nobody working on the task, Quoll checks it again.",
             task.title,
             short_id(&task.id),
             ask.answer.unwrap_or_default()

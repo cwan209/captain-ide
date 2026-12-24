@@ -227,7 +227,7 @@ fn packing_makes_one_pdf_and_a_change_throws_it_away(cx: &mut TestAppContext) {
     assert!(pdf.is_file());
     app.window(cx, |w, _| {
         let name = w.find("problems-packed").label().unwrap().to_owned();
-        assert!(name.starts_with("Capi问题报告-20"), "{name}");
+        assert!(name.starts_with("Quoll问题报告-20"), "{name}");
     });
     // Deleting asks once, on the button itself.
     app.window(cx, |w, cx| w.click("problem-delete-0", cx));

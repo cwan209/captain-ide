@@ -72,7 +72,7 @@ pub fn bracketed_paste(text: &str) -> String {
 
 /// Claude frames an inbox message as a peer's and suggests replying with `SendMessage`, which no
 /// one can receive (Mac mini 12/17, #182).
-pub const INBOX_REPLY_NOTE: &str = "(Delivered by the Capi daemon. Nobody can receive a SendMessage reply to this, and none is needed to acknowledge it. To ask a question, use `capi ask create`; to record something on your task, use `capi task log`.)";
+pub const INBOX_REPLY_NOTE: &str = "(Delivered by the Quoll daemon. Nobody can receive a SendMessage reply to this, and none is needed to acknowledge it. To ask a question, use `capi ask create`; to record something on your task, use `capi task log`.)";
 
 /// The message's number makes each one different: Claude drops a message that is identical to the
 /// one before it from the same sender, with a line in its log only (2.1.357). Told to go on a second
@@ -287,7 +287,7 @@ impl Adapter for ClaudeCode {
         } else {
             json!({
                 "behavior": "deny",
-                "message": decision.message.clone().unwrap_or_else(|| "Denied by the user in Capi.".into()),
+                "message": decision.message.clone().unwrap_or_else(|| "Denied by the user in Quoll.".into()),
             })
         };
         Some(

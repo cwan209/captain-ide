@@ -127,7 +127,7 @@ impl LeaderQuestions {
             _ => return Ok(()),
         };
         let text = format!(
-            "[Capi] The person closed your question {} without an answer:\n{}\nSettle it yourself with the choice you think best, say {say_where} what you chose, and do not ask it again.",
+            "[Quoll] The person closed your question {} without an answer:\n{}\nSettle it yourself with the choice you think best, say {say_where} what you chose, and do not ask it again.",
             short_id(&ask.id),
             clip(ask.body.trim(), 400)
         );

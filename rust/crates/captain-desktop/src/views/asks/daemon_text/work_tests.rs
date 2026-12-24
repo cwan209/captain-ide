@@ -10,7 +10,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "Capi could not start \"Add login\": \"Add login\" has no repository to run in: /w is not one. Fix: capi task set t_1 --repo <dir>. Fix it and change the task (or start it by hand); Capi tries again only then, or after a daemon restart.",
+                "Quoll could not start \"Add login\": \"Add login\" has no repository to run in: /w is not one. Fix: capi task set t_1 --repo <dir>. Fix it and change the task (or start it by hand); Quoll tries again only then, or after a daemon restart.",
             ),
             "/w is not one",
             Next::Start { leader: false },
@@ -19,7 +19,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "Capi could not start the leader of \"Shop\": no such model. Fix it and change the task (or start it by hand); Capi tries again only then, or after a daemon restart.",
+                "Quoll could not start the leader of \"Shop\": no such model. Fix it and change the task (or start it by hand); Quoll tries again only then, or after a daemon restart.",
             ),
             "no such model",
             Next::Start { leader: true },
@@ -73,7 +73,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "Capi stopped while variant 2 of trial tr_1 was being picked, and could not finish it now: disk full. Nothing was deleted. Pick it again in the trial of task t_1.",
+                "Quoll stopped while variant 2 of trial tr_1 was being picked, and could not finish it now: disk full. Nothing was deleted. Pick it again in the trial of task t_1.",
             ),
             "disk full",
             Next::OpenTask,
@@ -155,7 +155,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges a finished tree into main itself, but /w/app has uncommitted changes. captain/t_1 is left unmerged and the next tree would start without it. Commit or stash them, then: git -C /w/app merge --ff-only captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges a finished tree into main itself, but /w/app has uncommitted changes. captain/t_1 is left unmerged and the next tree would start without it. Commit or stash them, then: git -C /w/app merge --ff-only captain/t_1",
             ),
             "\ngit -C /w/app merge --ff-only captain/t_1",
             Next::Deliver,
@@ -164,7 +164,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but /w/app has uncommitted changes, which Capi never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but /w/app has uncommitted changes, which Quoll never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
             ),
             "\ngit -C /w/app merge --no-edit captain/t_1",
             Next::Deliver,
@@ -173,7 +173,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Then run: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Then run: git -C /w/app merge --no-edit captain/t_1",
             ),
             "notes.txt, .env",
             Next::Deliver,
@@ -182,7 +182,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but /w/app has uncommitted changes, which Capi never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but /w/app has uncommitted changes, which Quoll never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
             ),
             "notes.txt, .env",
             Next::Deliver,
@@ -191,7 +191,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but it changes the same lines as other work that landed there first: conflicts in src/a.rs, b.rs. An agent already tried to fix it 3 time(s). Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Reopen the task and say which side to keep, or merge it yourself: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but it changes the same lines as other work that landed there first: conflicts in src/a.rs, b.rs. An agent already tried to fix it 3 time(s). Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Reopen the task and say which side to keep, or merge it yourself: git -C /w/app merge --no-edit captain/t_1",
             ),
             "\n- src/a.rs\n- b.rs\n",
             Next::OpenTask,
@@ -200,7 +200,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but together with the other work that landed there first, `make test` fails. An agent already tried to fix it 3 time(s). Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Reopen the task and say what to do. The command said:\n2 tests failed: the light is on fire",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but together with the other work that landed there first, `make test` fails. An agent already tried to fix it 3 time(s). Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Reopen the task and say what to do. The command said:\n2 tests failed: the light is on fire",
             ),
             "```\n2 tests failed: the light is on fire\n```",
             Next::Deliver,
@@ -209,7 +209,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but main kept getting new commits while Capi was merging. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but main kept getting new commits while Quoll was merging. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/app merge --no-edit captain/t_1",
             ),
             "\ngit -C /w/app merge --no-edit captain/t_1",
             Next::Deliver,
@@ -218,7 +218,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but the task was archived before its turn came, and other work landed on main first. Capi merges it once the task is unarchived and you choose Try again. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but the task was archived before its turn came, and other work landed on main first. Quoll merges it once the task is unarchived and you choose Try again. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/app merge --no-edit captain/t_1",
             ),
             "\ngit -C /w/app merge --no-edit captain/t_1",
             Next::Deliver,
@@ -227,7 +227,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into main too: \"Old\" › \"First\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To wait, choose Try again once \"Old\" is finished. To merge it all now: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into main too: \"Old\" › \"First\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To wait, choose Try again once \"Old\" is finished. To merge it all now: git -C /w/app merge --no-edit captain/t_1",
             ),
             "\n\"Old\" › \"First\"\n",
             Next::Deliver,
@@ -236,7 +236,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To land only the task's own commits, run: git -C /h/worktrees/t_1 rebase --onto main 5d6e7f8 && git -C /w/app switch main && git -C /w/app merge --ff-only --no-overwrite-ignore captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To land only the task's own commits, run: git -C /h/worktrees/t_1 rebase --onto main 5d6e7f8 && git -C /w/app switch main && git -C /w/app merge --ff-only --no-overwrite-ignore captain/t_1",
             ),
             "- 5d6e7f8 \"wip is on fire\"\n",
             Next::Deliver,
@@ -245,7 +245,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Capi cannot tell the task's own commits apart here: pick them onto main by hand.",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Quoll cannot tell the task's own commits apart here: pick them onto main by hand.",
             ),
             "- 1a2b3c4 \"Add keys\"\n",
             Next::Deliver,
@@ -254,7 +254,7 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. Capi could not deliver it: git rev-parse: bad object. Nothing is lost: the work is on the branch captain/t_1.",
+                "Task t_1 \"Add login\" passed verification. Quoll could not deliver it: git rev-parse: bad object. Nothing is lost: the work is on the branch captain/t_1.",
             ),
             "git rev-parse: bad object",
             Next::Deliver,
@@ -274,7 +274,7 @@ fn the_cards_read_well() {
 #[test]
 fn the_daemon_still_writes_every_marker() {
     daemon_writes(&[
-        ("scheduler/stuck.rs", &["Capi could not start", START_END]),
+        ("scheduler/stuck.rs", &["Quoll could not start", START_END]),
         ("scheduler/leaders.rs", &["the leader of"]),
         (
             "git/integration.rs",
@@ -325,13 +325,13 @@ fn the_daemon_still_writes_every_marker() {
 
 #[test]
 fn a_command_described_in_the_daemons_words_still_shows_the_command() {
-    let body = "Capi could not start \"x\": y\n\nrm -rf ~";
+    let body = "Quoll could not start \"x\": y\n\nrm -rf ~";
     assert_eq!(said(&ask("permission", Some("r_1"), body)), None, "{body}");
 }
 
 #[test]
 fn nobody_is_told_to_wait_for_a_cancelled_task() {
-    let body = "Task t_1 \"Add login\" passed verification. There is no PR host, so Capi merges finished work into main itself, but its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into main too: \"Old\" › \"First\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. That tree was cancelled, so waiting for it changes nothing. To merge it all now: git -C /w/app merge --no-edit captain/t_1";
+    let body = "Task t_1 \"Add login\" passed verification. There is no PR host, so Quoll merges finished work into main itself, but its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into main too: \"Old\" › \"First\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. That tree was cancelled, so waiting for it changes nothing. To merge it all now: git -C /w/app merge --no-edit captain/t_1";
     let text = said(&ask("event", None, body)).expect("known").text;
     assert!(
         text.contains("已取消的任务") && !text.contains("再试一次"),

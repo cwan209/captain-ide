@@ -15,7 +15,7 @@ use crate::run_control::{cut_off, short_id};
 
 /// How these cards start and go on: what the desktop app reads, and how the daemon finds one from
 /// before cards had a reason.
-const LEAD: &str = "Capi could not ";
+const LEAD: &str = "Quoll could not ";
 const WAITS: &str = " Nobody is checking the task now.";
 
 /// What Captain was doing when it failed.

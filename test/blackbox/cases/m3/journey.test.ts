@@ -71,7 +71,7 @@ describe.skipIf(!realDaemonAvailable())('M3 journey', { timeout: 240_000 }, () =
     // One draft PR for the whole tree, from the root's integration branch.
     const branch = branchOf(root);
     await until('the PR to be noted', async () =>
-      (await notes(w, root.id)).some((t) => t.includes('opened by Capi, draft')),
+      (await notes(w, root.id)).some((t) => t.includes('opened by Quoll, draft')),
     );
     const creates = (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] === 'create');
     expect(creates).toHaveLength(1);

@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 const OLD: &str = "Captain";
-const NEW: &str = "Capi";
+const NEW: &str = "Quoll";
 
 /// `text` with the old name of the product replaced, where it stands for the product: not in quotes
 /// (a task's title), in backticks (a command) or in a path.
@@ -61,10 +61,10 @@ mod tests {
         for (old, new) in [
             (
                 "Captain could not start \"Fix Captain\": Captain's folder",
-                "Capi could not start \"Fix Captain\": Capi's folder",
+                "Quoll could not start \"Fix Captain\": Quoll's folder",
             ),
-            ("[Captain] a [captain] b", "[Capi] a [capi] b"),
-            ("还没连上 Captain 后台", "还没连上 Capi 后台"),
+            ("[Captain] a [captain] b", "[Quoll] a [capi] b"),
+            ("还没连上 Captain 后台", "还没连上 Quoll 后台"),
             (
                 "run `git -C /w/Captain merge` in /w/Captain or Captain/x",
                 "run `git -C /w/Captain merge` in /w/Captain or Captain/x",
@@ -72,9 +72,9 @@ mod tests {
             ("CaptainError, ElCaptain", "CaptainError, ElCaptain"),
             (
                 "a lone \" here\nCaptain stopped",
-                "a lone \" here\nCapi stopped",
+                "a lone \" here\nQuoll stopped",
             ),
-            ("Capi stopped", "Capi stopped"),
+            ("Quoll stopped", "Quoll stopped"),
         ] {
             assert_eq!(renamed(old), new);
         }

@@ -38,13 +38,13 @@ describe.skipIf(!realDaemonAvailable())(
   'a question that is open when its task is done',
   { timeout: 90_000 },
   () => {
-    test('reaches Capi when its card is closed', async () => {
+    test('reaches Quoll when its card is closed', async () => {
       const { w, task, asks, news } = await asked();
       await w.capJson`task verify ${task.id}`;
       await until('the card to be closed', async () =>
         (await asks()).every((a) => a.state === 'dismissed'),
       );
-      await until('Capi to hear it', async () => (await news()).length > 0);
+      await until('Quoll to hear it', async () => (await news()).length > 0);
       expect(await news()).toHaveLength(1);
       expect((await news())[0]).toContain('capi captain say');
     });

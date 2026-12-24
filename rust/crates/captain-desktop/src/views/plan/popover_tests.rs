@@ -131,11 +131,11 @@ fn clicking_highlighted_words_opens_the_thread_with_replies(cx: &mut TestAppCont
         window.render_frame(cx);
         assert!(window.find_by_label("你：五次吧").visible());
         let mine = window.find_by_label("你：五次吧").bounds();
-        let answer = window.find_by_label("Capi：改成五次了，失败时也会写日志");
+        let answer = window.find_by_label("Quoll：改成五次了，失败时也会写日志");
         assert!(answer.visible());
         assert!(
             answer.bounds().top() > mine.top(),
-            "Capi's reply sits under mine"
+            "Quoll's reply sits under mine"
         );
     })
     .unwrap();

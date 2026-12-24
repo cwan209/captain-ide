@@ -49,7 +49,7 @@ async fn a_check_that_cannot_start_is_one_card_until_it_starts() {
     assert_eq!(cards[0].route_to, "user");
     assert!(cards[0].is_for(captain_protocol::AskReason::NotChecked));
     let body = &cards[0].body;
-    assert!(body.starts_with("Capi could not verify \"t\": "), "{body}");
+    assert!(body.starts_with("Quoll could not verify \"t\": "), "{body}");
     assert!(body.contains("capi task verify"), "{body}");
     assert!(body.contains(" is not there."), "{body}");
 

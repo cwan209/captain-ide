@@ -44,7 +44,7 @@ async fn questions(h: &Harness, root: &str) -> Vec<serde_json::Value> {
 }
 
 /// The words Luke photographed (12/22), without the project's names.
-const PLAN_AND_QUESTIONS: &str = "I resubmitted the plan.\n\nThe plan is waiting for your approval in Needs you. Your two questions from before are still open:\n- Move PRs: is it fine to keep the four file moves as four small PRs?\n- Opening the PRs: who opens one PR per subtask branch, Capi or you?";
+const PLAN_AND_QUESTIONS: &str = "I resubmitted the plan.\n\nThe plan is waiting for your approval in Needs you. Your two questions from before are still open:\n- Move PRs: is it fine to keep the four file moves as four small PRs?\n- Opening the PRs: who opens one PR per subtask branch, Quoll or you?";
 
 #[tokio::test]
 async fn a_submitted_plan_does_not_hide_the_leaders_questions() {

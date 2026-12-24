@@ -124,7 +124,7 @@ async fn the_draft_trees_leader_writes_and_submits_its_plan() {
         !to_captain(&h)
             .iter()
             .any(|t| t.contains("which b?") || t.contains("too coarse")),
-        "Capi heard it too"
+        "Quoll heard it too"
     );
 
     // Approved: the same leader leads it, no second one.

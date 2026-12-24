@@ -32,7 +32,7 @@ const fn finished(i: TaskIntent) -> bool {
 const fn author(origin: Origin) -> &'static str {
     match origin {
         Origin::User => "The person",
-        _ => "Capi",
+        _ => "Quoll",
     }
 }
 
@@ -53,7 +53,7 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
     }
     let job = if role == RunRole::Leader {
         format!(
-            "You lead this task again. Add a subtask for each piece of work the message asks for (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new one: this task is approved already); Capi starts them and has the task verified once they are done. If the message needs no work, answer it, then hand the task over as it is: `capi task set {id} --intent verify --expect-version <n>`."
+            "You lead this task again. Add a subtask for each piece of work the message asks for (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new one: this task is approved already); Quoll starts them and has the task verified once they are done. If the message needs no work, answer it, then hand the task over as it is: `capi task set {id} --intent verify --expect-version <n>`."
         )
     } else {
         format!(
@@ -69,7 +69,7 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
 fn caught_up(up: &CatchUp, role: RunRole) -> String {
     match up {
         CatchUp::Merged(base) => format!(
-            "[capi] Other work landed on {base} since this task was done: Capi merged it into this branch."
+            "[capi] Other work landed on {base} since this task was done: Quoll merged it into this branch."
         ),
         CatchUp::Conflicts(base, files) => {
             let who = if role == RunRole::Leader {

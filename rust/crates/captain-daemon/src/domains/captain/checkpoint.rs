@@ -106,9 +106,9 @@ pub fn build_digest(core: &Core, note: &str, now_iso: &str) -> Result<String, Ca
         })
         .collect();
     let mut out = vec![
-        format!("# Capi checkpoint {now_iso}"),
+        format!("# Quoll checkpoint {now_iso}"),
         String::new(),
-        "## Capi's note".to_owned(),
+        "## Quoll's note".to_owned(),
         note.trim().to_owned(),
         String::new(),
         "## Top-level tasks".to_owned(),
@@ -146,11 +146,11 @@ pub fn prime_text(checkpoint: Option<&Checkpoint>, last_from_person: Option<&str
     };
     [
         format!(
-            "[system] You are continuing from Capi checkpoint {} ({}).",
+            "[system] You are continuing from Quoll checkpoint {} ({}).",
             short_id(&cp.id),
             cp.created_at
         ),
-        "An earlier Capi session wrote it before ending; the task tree and asks below were true then.".to_owned(),
+        "An earlier Quoll session wrote it before ending; the task tree and asks below were true then.".to_owned(),
         "Check `capi task tree --json` and `capi ask list --state open --json` for what changed since.".to_owned(),
         // Without a date the note reads as current however old it is: a question from days ago
         // came back in every fresh session.
@@ -314,7 +314,7 @@ mod tests {
             rotate: true,
         };
         let t = prime_text(Some(&cp), None);
-        assert!(t.starts_with("[system] You are continuing from Capi checkpoint ck_89abcdef"));
+        assert!(t.starts_with("[system] You are continuing from Quoll checkpoint ck_89abcdef"));
         assert!(t.contains("The person last wrote to you never."));
         assert!(t.ends_with("# digest"));
     }

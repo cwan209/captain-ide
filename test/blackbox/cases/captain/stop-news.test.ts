@@ -22,8 +22,8 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000)
   }
 }
 
-describe.skipIf(!realDaemonAvailable())('news Capi does not need', { timeout: 90_000 }, () => {
-  test('a run the person stopped is not news for Capi', async () => {
+describe.skipIf(!realDaemonAvailable())('news Quoll does not need', { timeout: 90_000 }, () => {
+  test('a run the person stopped is not news for Quoll', async () => {
     const w = await world({ agents: { captain: 'captain', worker: 'idle' } });
     await w.capJson`captain send ${'hello'}`;
     await until(

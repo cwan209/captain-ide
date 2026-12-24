@@ -29,10 +29,10 @@ const openAsks = async (w: World) =>
   (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
 
 describe.skipIf(!realDaemonAvailable())(
-  'Capi in an untrusted workspace',
+  'Quoll in an untrusted workspace',
   { timeout: 90_000 },
   () => {
-    test('one trust card; answering trust starts Capi', async () => {
+    test('one trust card; answering trust starts Quoll', async () => {
       const ws = realpathSync(mkdtempSync('/tmp/cpt-bb-ws-trust-'));
       made.push(ws);
       const w = await world({ agents: { captain: 'idle' }, env: { CAPTAIN_WORKSPACE: ws } });
@@ -60,7 +60,7 @@ describe.skipIf(!realDaemonAvailable())(
             : undefined,
         ),
       );
-      const run = await waitFor('Capi running', async () => {
+      const run = await waitFor('Quoll running', async () => {
         const s = await w.capJson<{ run: Run | null }>`captain status`;
         return s.run && s.run.id !== sent.runId && s.run.state !== 'queued' ? s.run : undefined;
       });

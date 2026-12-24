@@ -28,7 +28,7 @@ const workers = async (w: World) =>
   (await w.capJson<{ items: Run[] }>`run list`).items.filter((r) => r.role !== 'captain');
 
 describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, () => {
-  test('a tree Capi builds stays a draft and runs only after approval', async () => {
+  test('a tree Quoll builds stays a draft and runs only after approval', async () => {
     const w = await world({
       agents: { captain: 'captain-plans', worker: 'idle', leader: 'idle' },
       env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '200' },
@@ -56,7 +56,7 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
     expect(report.violations).toEqual([]);
   });
 
-  test('subtasks Capi adds under an approved task wait for approval too', async () => {
+  test('subtasks Quoll adds under an approved task wait for approval too', async () => {
     const w = await world({
       agents: { captain: 'captain-split', worker: 'idle', leader: 'idle' },
       env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '200' },
@@ -78,7 +78,7 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
     await until('work to start after approval', async () => (await workers(w)).length > 0);
   });
 
-  test('simple work: one approved task that Capi starts itself', async () => {
+  test('simple work: one approved task that Quoll starts itself', async () => {
     const w = await world({ agents: { captain: 'captain-simple', worker: 'idle' } });
     await w.capJson`captain send ${'raise a test PR'}`;
     await until('the worker to start', async () => (await workers(w)).length === 1);
@@ -102,7 +102,7 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
     expect(report.violations).toEqual([]);
   });
 
-  test('an edited skill reaches Capi with the next message, once per version', async () => {
+  test('an edited skill reaches Quoll with the next message, once per version', async () => {
     const w = await world({ agents: { captain: 'captain' } });
     await w.capJson`captain send ${'first'}`;
     const skill = join(w.home, 'skills', 'task-sizing', 'SKILL.md');

@@ -19,7 +19,7 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("needs-you").label(), Some("Needs you 1"));
         assert_eq!(w.find("tray").label(), Some("Needs you · 1"));
-        assert_eq!(w.find("captain-input").label(), Some("Talk to Capi"));
+        assert_eq!(w.find("captain-input").label(), Some("Talk to Quoll"));
     });
     app.go(
         cx,
@@ -39,7 +39,7 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("connection").label(),
-            Some("Offline: the Capi daemon is not running")
+            Some("Offline: the Quoll daemon is not running")
         );
     });
     set_for_this_thread(None);

@@ -19,7 +19,7 @@ pub(super) const TRUST_ASK_MARK: &str = "Claude has not been trusted in the work
 
 fn body(workspace: &str) -> String {
     format!(
-        "{TRUST_ASK_MARK}{workspace}, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\"."
+        "{TRUST_ASK_MARK}{workspace}, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\"."
     )
 }
 
@@ -92,7 +92,7 @@ impl Captain {
         for a in open.into_iter().filter(|a| a.text() == want) {
             let p = DismissParams {
                 id: a.id,
-                reason: Some("Capi started".to_owned()),
+                reason: Some("Quoll started".to_owned()),
             };
             if let Err(e) = self
                 .store

@@ -67,7 +67,7 @@ pub async fn acquire_socket(path: &Path) -> Result<Acquired, CaptainError> {
         return Err(CaptainError::new(
             ErrorCode::Usage,
             format!(
-                "the path of Capi's folder is too long for the system: {} ({} bytes)",
+                "the path of Quoll's folder is too long for the system: {} ({} bytes)",
                 path.display(),
                 path.as_os_str().len()
             ),

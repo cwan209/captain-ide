@@ -19,12 +19,12 @@ const SAYS: &str = " It says: \"";
 const ANSWER_ONCE: &str =
     "Claude keeps the answer for this repository: later agents do not ask again.";
 pub(super) const TOO_OLD: &str =
-    "This Claude Code is most likely too old for Capi: update it (`claude update`).";
+    "This Claude Code is most likely too old for Quoll: update it (`claude update`).";
 const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
 
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
-const TRIES_AGAIN: &str = "Capi has it go on by itself once Claude answers again";
+const TRIES_AGAIN: &str = "Quoll has it go on by itself once Claude answers again";
 const NO_START_ON: &str = "The task could not start again on the model \"";
 const CLAUDE_SAYS: &str = "\nClaude says: ";
 
@@ -58,8 +58,8 @@ fn failed_turn(b: &str) -> Option<Said> {
             return some(
                 failed,
                 tf!(
-                    "Claude 的服务器连不上或太忙，它停下了。Capi 会隔一会儿让它再试，恢复后自己接着做。想现在就试，给它留句话。\n{said}",
-                    "Claude's servers cannot be reached or are too busy, so it stopped. Capi has it try again every now and then, and it goes on by itself once they answer. To try right now, leave it a note.\n{said}"
+                    "Claude 的服务器连不上或太忙，它停下了。Quoll 会隔一会儿让它再试，恢复后自己接着做。想现在就试，给它留句话。\n{said}",
+                    "Claude's servers cannot be reached or are too busy, so it stopped. Quoll has it try again every now and then, and it goes on by itself once they answer. To try right now, leave it a note.\n{said}"
                 ),
                 Next::OpenTask,
             );
@@ -96,8 +96,8 @@ pub(super) fn runs(b: &str) -> Option<Said> {
         return some(
             t!("换了新会话", "New session"),
             tf!(
-                "Capi 重启后，{n} 个 agent 的会话接不上，已经按任务说明重新开始。之前的对话它们不记得了，说过的要求可能要再说一遍。\n{tasks}",
-                "After Capi restarted, {n} agents could not pick up their sessions and started again from their briefs. They do not remember the earlier conversations; repeat anything you told them there.\n{tasks}"
+                "Quoll 重启后，{n} 个 agent 的会话接不上，已经按任务说明重新开始。之前的对话它们不记得了，说过的要求可能要再说一遍。\n{tasks}",
+                "After Quoll restarted, {n} agents could not pick up their sessions and started again from their briefs. They do not remember the earlier conversations; repeat anything you told them there.\n{tasks}"
             ),
             Next::Read,
         );
@@ -136,12 +136,12 @@ pub(super) fn runs(b: &str) -> Option<Said> {
     }
     if b.starts_with("Source ") && b.contains(SOURCE) {
         let name = b.strip_prefix("Source ")?.split_once(SOURCE)?.0;
-        let why = reason(between(b, SOURCE, "\nCapi retries")?);
+        let why = reason(between(b, SOURCE, "\nQuoll retries")?);
         return some(
             t!("收不到更新", "Updates stopped"),
             tf!(
-                "「{name}」一直查询失败：{why}。\nCapi 会自己再试；和 GitHub 有关的，多半是 gh 需要重新登录。",
-                "“{name}” keeps failing: {why}.\nCapi retries by itself. If it is about GitHub, gh most likely needs you to sign in again."
+                "「{name}」一直查询失败：{why}。\nQuoll 会自己再试；和 GitHub 有关的，多半是 gh 需要重新登录。",
+                "“{name}” keeps failing: {why}.\nQuoll retries by itself. If it is about GitHub, gh most likely needs you to sign in again."
             ),
             Next::OpenTask,
         );

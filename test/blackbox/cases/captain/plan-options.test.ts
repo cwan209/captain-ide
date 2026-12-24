@@ -32,7 +32,7 @@ const tree = async (w: World, archived = false): Promise<Node[]> =>
   ).nodes;
 
 describe.skipIf(!realDaemonAvailable())('plan options', { timeout: 150_000 }, () => {
-  test('Capi offers three splits; the person picks one, the rest stay readable', async () => {
+  test('Quoll offers three splits; the person picks one, the rest stay readable', async () => {
     const w = await world({
       agents: { captain: 'captain-options', worker: 'idle', leader: 'idle' },
       env: { CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '200' },

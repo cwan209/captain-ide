@@ -46,7 +46,7 @@ fn a_closed_window_comes_back_where_it_was(cx: &mut TestAppContext) {
 /// A click only brought the app to the front, on whatever page was open.
 #[gpui_kit::test]
 fn a_click_on_a_notification_opens_its_task(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_app_identity("test", "Capi"));
+    cx.update(|cx| cx.set_app_identity("test", "Quoll"));
     let app = support::open(cx, support::sample());
     cx.update(notify::start);
     let mut quiet = support::sample();
@@ -88,7 +88,7 @@ fn a_click_on_a_notification_opens_its_task(cx: &mut TestAppContext) {
 /// open app, which shows the cards.
 #[gpui_kit::test]
 fn opening_the_app_takes_back_what_was_posted_while_it_was_closed(cx: &mut TestAppContext) {
-    cx.update(|cx| cx.set_app_identity("test", "Capi"));
+    cx.update(|cx| cx.set_app_identity("test", "Quoll"));
     let app = support::open(cx, captain_desktop::store::model::Data::default());
     cx.update(notify::start);
     let mut waits = support::sample();

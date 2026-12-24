@@ -143,7 +143,7 @@ fn stop_own(env: &Env) -> Result<(), String> {
     let asked = Instant::now();
     while file.exists() {
         if asked.elapsed() > STOPS_WITHIN {
-            return Err(t!("无法停下 Capi 后台", "Cannot stop the Capi daemon").to_owned());
+            return Err(t!("无法停下 Quoll 后台", "Cannot stop the Quoll daemon").to_owned());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -204,7 +204,7 @@ pub fn own_bundle(exe: &Path) -> Option<PathBuf> {
 pub fn reopen_after_quit(env: &Env) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let app = own_bundle(&exe)
-        .ok_or_else(|| t!("不是从 Capi.app 运行的", "Not running from Capi.app").to_owned())?;
+        .ok_or_else(|| t!("不是从 Quoll.app 运行的", "Not running from Quoll.app").to_owned())?;
     let home = env
         .get("CAPTAIN_HOME")
         .map(|h| format!("CAPTAIN_HOME={h}"))
@@ -293,10 +293,10 @@ mod tests {
 
     #[test]
     fn finds_its_own_bundle() {
-        let exe = Path::new("/Users/x/Applications/Capi.app/Contents/MacOS/captain-desktop");
+        let exe = Path::new("/Users/x/Applications/Quoll.app/Contents/MacOS/captain-desktop");
         assert_eq!(
             own_bundle(exe),
-            Some(PathBuf::from("/Users/x/Applications/Capi.app"))
+            Some(PathBuf::from("/Users/x/Applications/Quoll.app"))
         );
         assert_eq!(
             own_bundle(Path::new("/repo/target/debug/captain-desktop")),

@@ -35,7 +35,7 @@ fn uncommitted_section(files: &[String]) -> String {
         lines.push(format!("- and {} more", files.len() - MAX_FILES));
     }
     format!(
-        "## Not committed\n\nThe worker left these files uncommitted. Capi merges only commits, so nothing in them reaches the result:\n{}\n\nJudge the work as if these changes were not there. A criterion that holds only because of them does not hold: say which file must be committed. If they are scratch files the result does not need, ignore them; they are no reason to lower the result. When the task itself asks to leave its changes uncommitted, that is not a fault either.",
+        "## Not committed\n\nThe worker left these files uncommitted. Quoll merges only commits, so nothing in them reaches the result:\n{}\n\nJudge the work as if these changes were not there. A criterion that holds only because of them does not hold: say which file must be committed. If they are scratch files the result does not need, ignore them; they are no reason to lower the result. When the task itself asks to leave its changes uncommitted, that is not a fault either.",
         lines.join("\n")
     )
 }

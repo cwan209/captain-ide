@@ -173,7 +173,7 @@ impl Captain {
         if *map != before {
             let text = serde_json::to_string(map).unwrap_or_default();
             if let Err(e) = std::fs::write(&file, text) {
-                tracing::warn!(error = %e, "could not keep Capi's waiting news");
+                tracing::warn!(error = %e, "could not keep Quoll's waiting news");
             }
         }
         out

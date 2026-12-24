@@ -31,10 +31,10 @@ fn note(origin: Origin, text: &str) -> String {
     let who = if origin == Origin::User {
         "The person writes"
     } else {
-        "Capi or your leader writes"
+        "Quoll or your leader writes"
     };
     format!(
-        "[capi] A connector was connected, or more of its tools allowed, since this session started. Capi started the session again, in the same conversation, so that you have them. Nothing else about your task changed.\n\n{who}:\n{text}"
+        "[capi] A connector was connected, or more of its tools allowed, since this session started. Quoll started the session again, in the same conversation, so that you have them. Nothing else about your task changed.\n\n{who}:\n{text}"
     )
 }
 

@@ -23,7 +23,7 @@ pub use reshape::Reshape;
 pub use reviews::PlanReviews;
 
 /// The card text that names a review's "send back" action; the TUI matches it.
-pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Capi";
+pub const PLAN_REVIEW_SEND_BACK: &str = "Send it back to Quoll";
 
 pub(crate) fn is_live_node(n: &TaskNode) -> bool {
     n.task.archived_at.is_none() && n.task.intent != TaskIntent::Cancelled

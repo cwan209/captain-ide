@@ -29,7 +29,7 @@ pub(super) fn check(rec: Option<&WorktreeRecord>, path: &Path) -> Result<(), Cap
     Err(CaptainError::new(
         ErrorCode::Conflict,
         format!(
-            "Capi's folder was moved from {} to {}: this task's work is there, but git knows it at the old place. Nothing is lost",
+            "Quoll's folder was moved from {} to {}: this task's work is there, but git knows it at the old place. Nothing is lost",
             was.display(),
             is.display()
         ),

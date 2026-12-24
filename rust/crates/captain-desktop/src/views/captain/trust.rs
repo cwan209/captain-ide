@@ -24,10 +24,10 @@ pub fn trust_text(a: &Ask) -> String {
     let Some(rest) = body.strip_prefix(TRUST_WS) else {
         return person_text(a).unwrap_or_else(|| a.body.clone());
     };
-    let ws = rest.split(", so Capi cannot start").next().unwrap_or(rest);
+    let ws = rest.split(", so Quoll cannot start").next().unwrap_or(rest);
     tf!(
-        "Claude 还没信任工作区 {ws}，Capi 起不来。点下面的按钮信任这个文件夹，或者在输入框里写「信任」回车；也可以自己在那里开一次 claude，选 Yes, I trust this folder。你已经发的话会在 Capi 起来后交给它。",
-        "Claude has not been trusted in the workspace {ws}, so Capi cannot start. Press the button below to trust this folder, or type trust in the box and press Enter; or open claude there once and choose \"Yes, I trust this folder\". What you already sent goes to Capi once it starts."
+        "Claude 还没信任工作区 {ws}，Quoll 起不来。点下面的按钮信任这个文件夹，或者在输入框里写「信任」回车；也可以自己在那里开一次 claude，选 Yes, I trust this folder。你已经发的话会在 Quoll 起来后交给它。",
+        "Claude has not been trusted in the workspace {ws}, so Quoll cannot start. Press the button below to trust this folder, or type trust in the box and press Enter; or open claude there once and choose \"Yes, I trust this folder\". What you already sent goes to Quoll once it starts."
     )
 }
 
@@ -71,7 +71,7 @@ mod tests {
             loose_asks: vec![Ask {
                 id: "a_t".into(),
                 body: format!(
-                    "{TRUST_WS}/w/repos, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\"."
+                    "{TRUST_WS}/w/repos, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\"."
                 ),
                 state: "open".into(),
                 route_to: "user".into(),

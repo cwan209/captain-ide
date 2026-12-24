@@ -1,6 +1,6 @@
-# Capi that spends $0.10 on its first turn (headless: in its stream-json result; in a terminal:
-# through the statusLine, as Claude does), then echoes. For cost cases in either Capi mode.
-reply: 'Capi: {input}'
+# Quoll that spends $0.10 on its first turn (headless: in its stream-json result; in a terminal:
+# through the statusLine, as Claude does), then echoes. For cost cases in either Quoll mode.
+reply: 'Quoll: {input}'
 steps:
   - spend: 0.1
-  - stop: 'Hello, I am Capi. Nothing is running yet.'
+  - stop: 'Hello, I am Quoll. Nothing is running yet.'

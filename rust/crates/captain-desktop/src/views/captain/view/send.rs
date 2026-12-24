@@ -152,7 +152,7 @@ impl CaptainPanel {
                 }
                 this.notice = reply
                     .err()
-                    .map(|e| (failed(t!("发给 Capi", "Send to Capi"), &e), true));
+                    .map(|e| (failed(t!("发给 Quoll", "Send to Quoll"), &e), true));
                 cx.notify();
             });
         })

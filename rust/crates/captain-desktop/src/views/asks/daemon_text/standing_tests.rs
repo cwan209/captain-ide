@@ -107,7 +107,7 @@ fn what_captain_could_not_do_reads_well() {
             ask(
                 "stuck",
                 None,
-                "Capi could not merge the finished subtasks of \"Shop\" into its branch: disk full. It tries again when another subtask finishes and before the task is verified. Until then subtasks that start now lack that work. Once the cause is fixed, `capi task verify t_1` does both.",
+                "Quoll could not merge the finished subtasks of \"Shop\" into its branch: disk full. It tries again when another subtask finishes and before the task is verified. Until then subtasks that start now lack that work. Once the cause is fixed, `capi task verify t_1` does both.",
             ),
             "disk full",
             Next::Verify,
@@ -116,7 +116,7 @@ fn what_captain_could_not_do_reads_well() {
             ask(
                 "stuck",
                 None,
-                "Capi could not verify \"Shop\": no such model (capi config set verify.model <m>). Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`. If you checked it yourself, set it to done.",
+                "Quoll could not verify \"Shop\": no such model (capi config set verify.model <m>). Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`. If you checked it yourself, set it to done.",
             ),
             "no such model",
             Next::Verify,
@@ -125,7 +125,7 @@ fn what_captain_could_not_do_reads_well() {
             ask(
                 "stuck",
                 None,
-                "Capi could not finish the check of \"Shop\": disk full (os error 28). Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`.",
+                "Quoll could not finish the check of \"Shop\": disk full (os error 28). Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`.",
             ),
             "disk full (os error 28)",
             Next::Verify,
@@ -134,7 +134,7 @@ fn what_captain_could_not_do_reads_well() {
             ask(
                 "stuck",
                 None,
-                "Capi could not verify \"Shop\": git worktree prune failed (127): the folder /x/shop is not there. Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`.",
+                "Quoll could not verify \"Shop\": git worktree prune failed (127): the folder /x/shop is not there. Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`.",
             ),
             "/x/shop",
             Next::Verify,
@@ -148,7 +148,7 @@ fn what_captain_could_not_do_reads_well() {
             ask(
                 "event",
                 None,
-                "Task t_1: `a.rs`, `b.rs` and 2 more changed while the task was being verified. Capi cannot tell whether you or the verifier did it, so it is checking the task again without the change and kept it on branch captain/kept-1. If it is yours: `git show captain/kept-1` shows it, `git cherry-pick captain/kept-1` brings it back.",
+                "Task t_1: `a.rs`, `b.rs` and 2 more changed while the task was being verified. Quoll cannot tell whether you or the verifier did it, so it is checking the task again without the change and kept it on branch captain/kept-1. If it is yours: `git show captain/kept-1` shows it, `git cherry-pick captain/kept-1` brings it back.",
             ),
             "\ngit cherry-pick captain/kept-1",
             Next::OpenTask,
@@ -166,7 +166,7 @@ fn what_captain_could_not_do_reads_well() {
             ask(
                 "stuck",
                 None,
-                "\"Tax\" was merged, and the PR of \"Cart\" stacked on it does not merge into main: conflicts in a.rs, b.rs. Reopen it (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to run `git fetch origin && git merge origin/main` and resolve it; Capi updates the PR when it passes again.",
+                "\"Tax\" was merged, and the PR of \"Cart\" stacked on it does not merge into main: conflicts in a.rs, b.rs. Reopen it (`capi task set t_1 --intent todo --expect-version <v>`) and tell its worker to run `git fetch origin && git merge origin/main` and resolve it; Quoll updates the PR when it passes again.",
             ),
             "- a.rs\n- b.rs\n",
             Next::OpenTask,
@@ -185,7 +185,7 @@ fn what_captain_could_not_do_reads_well() {
 
 #[test]
 fn work_an_older_captain_left_keeps_each_command_on_its_own_line() {
-    let head = "An earlier Capi stopped before it delivered finished work. These tasks passed verification, but their work is only on their own branches: not on the default branch, and in no pull request. To deliver one, run its command.";
+    let head = "An earlier Quoll stopped before it delivered finished work. These tasks passed verification, but their work is only on their own branches: not on the default branch, and in no pull request. To deliver one, run its command.";
     let merge = "\n\n- \"Tax\": git -C /w/app merge --no-edit captain/t_2";
     let push = "\n\n- \"Cart\": git -C /w/app push origin captain/t_3, then open a pull request from captain/t_3";
     let one = ask("event", None, &format!("{head}{push}"));
@@ -221,7 +221,7 @@ fn an_agent_that_ended_at_its_start_says_what_captain_does_next() {
         (
             card(
                 task,
-                "Agents on two tasks in a row ended like this. Capi starts no other agent until one works; now and then it tries one again. Fix it (`capi doctor` checks Claude), then close this card to go on at once.",
+                "Agents on two tasks in a row ended like this. Quoll starts no other agent until one works; now and then it tries one again. Fix it (`capi doctor` checks Claude), then close this card to go on at once.",
             ),
             "error: unknown option",
             Next::GoOn,
@@ -229,7 +229,7 @@ fn an_agent_that_ended_at_its_start_says_what_captain_does_next() {
         (
             card(
                 task,
-                "Capi tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks Claude.",
+                "Quoll tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks Claude.",
             ),
             "1",
             Next::OpenTask,
@@ -250,7 +250,7 @@ fn an_agent_that_ended_at_its_start_says_what_captain_does_next() {
         (
             card(
                 FOR_CAPTAIN,
-                "Fix it (`capi doctor` checks Claude), then send Capi a message.",
+                "Fix it (`capi doctor` checks Claude), then send Quoll a message.",
             ),
             "error: unknown option",
             Next::OpenTask,
@@ -300,7 +300,7 @@ fn the_daemon_still_writes_every_marker() {
         (
             "git/integration/not_merged.rs",
             &[
-                "Capi could not merge the finished subtasks of \\\"",
+                "Quoll could not merge the finished subtasks of \\\"",
                 "\\\" into its branch: ",
                 AGAIN,
             ],
@@ -346,13 +346,13 @@ fn an_agent_that_could_not_go_on_says_why() {
 fn a_merge_left_unfinished_in_the_tasks_folder_is_told_in_the_persons_language() {
     let state = "/w/t_1 is in the middle of a merge with conflicts in: a.rs, b.rs. Solve them and finish it (do not commit the conflict markers), or give it up with `git -C /w/t_1 merge --abort`, which drops what you solved so far";
     let body = format!(
-        "Capi could not merge the finished subtasks of \"Shop\" into its branch: {state}. It tries again when another subtask finishes and before the task is verified."
+        "Quoll could not merge the finished subtasks of \"Shop\" into its branch: {state}. It tries again when another subtask finishes and before the task is verified."
     );
     let said = standing(&body).unwrap();
     assert_eq!(said.next, Next::Verify);
     assert_eq!(
         said.text,
-        "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：/w/t_1\n有冲突的文件：\n- a.rs\n- b.rs\n先把它做完，不要把冲突标记提交进去。不想要了就运行 `git -C /w/t_1 merge --abort`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Capi 会先合并再验收。"
+        "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：/w/t_1\n有冲突的文件：\n- a.rs\n- b.rs\n先把它做完，不要把冲突标记提交进去。不想要了就运行 `git -C /w/t_1 merge --abort`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Quoll 会先合并再验收。"
     );
 }
 

@@ -1,5 +1,5 @@
 # A verifier that, the first time only, leaves a file behind in the worktree it judges (#175: `xxd a b`
-# overwrote b); both times it records a pass. Capi should undo the change and check again.
+# overwrote b); both times it records a pass. Quoll should undo the change and check again.
 - sh: |
     set -e
     MARK="$HOME/.verify-edits-once-$CAPTAIN_TASK_ID"

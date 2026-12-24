@@ -35,7 +35,7 @@ describe.skipIf(!realDaemonAvailable())('upkeep without an install', () => {
     const w = await world();
     const r = await w.cap`self-update`;
     expect(r.code).toBe(2);
-    expect(r.stdout + r.stderr).toContain('no installed Capi');
+    expect(r.stdout + r.stderr).toContain('no installed Quoll');
     const agent = await w.capArgv(['self-update'], {
       CAPTAIN_RUN_ID: 'r_0123456789abcdef0123456789abcdef',
     });

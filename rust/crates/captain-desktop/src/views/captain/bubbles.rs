@@ -146,12 +146,12 @@ impl Marks {
 /// A mark of Captain's on the person's message `i`.
 fn theirs(i: usize, mark: &'static str, cx: &App) -> AnyElement {
     let (id, says) = match mark {
-        EYES => ("captain-seen", t!("Capi 看到了", "Capi has seen this")),
+        EYES => ("captain-seen", t!("Quoll 看到了", "Quoll has seen this")),
         DONE => (
             "captain-done",
             t!("你交代的事做完了", "The work you asked for is done"),
         ),
-        _ => ("captain-liked", t!("Capi 收到了", "Capi says OK")),
+        _ => ("captain-liked", t!("Quoll 收到了", "Quoll says OK")),
     };
     pill(mark, true, cx)
         .id(SharedString::from(format!("{id}-{i}")))
@@ -457,7 +457,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
     div()
         .id("captain-thinking")
         .test_support()
-        .aria_label(t!("Capi 在想", "Capi is thinking"))
+        .aria_label(t!("Quoll 在想", "Quoll is thinking"))
         .w_full()
         .flex()
         .flex_col()

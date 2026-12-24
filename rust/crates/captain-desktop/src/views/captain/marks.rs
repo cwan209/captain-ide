@@ -56,7 +56,7 @@ pub fn given(text: &str) -> Option<(&str, &'static str)> {
 /// What a quote of Captain's message quotes, also one from before the product was renamed.
 fn words(quote: &str) -> Option<&str> {
     let old = || quote.strip_prefix("> Captain: ");
-    quote.strip_prefix("> Capi: ").or_else(old)
+    quote.strip_prefix("> Quoll: ").or_else(old)
 }
 
 const FROM_END: &str = " from the end)";
@@ -120,16 +120,16 @@ pub fn placed(
 /// How the daemon starts the message that gives Captain back what a restart, or the end of its own
 /// process, cut off (`service/unanswered.rs`). A numbered list of the messages follows.
 const GIVEN_BACK: [&str; 2] = [
-    "Capi's daemon restarted",
-    "Capi's process ended unexpectedly",
+    "Quoll's daemon restarted",
+    "Quoll's process ended unexpectedly",
 ];
 
 /// A note of the daemon after which nobody works on what is unanswered until the person writes:
 /// Captain was stopped, died too often in a row or lost its session.
 fn gave_up(note: &str) -> bool {
     let note = &*renamed(note);
-    note.starts_with("Capi stopped (")
-        || note == "Capi kept stopping; not started again"
+    note.starts_with("Quoll stopped (")
+        || note == "Quoll kept stopping; not started again"
         || note.ends_with("; the next message starts a fresh one")
 }
 
@@ -330,7 +330,7 @@ mod tests {
 
     fn on(lines: &[Line]) -> Vec<(usize, (usize, &'static str))> {
         let lines: Vec<&Line> = lines.iter().collect();
-        let mut on: Vec<_> = placed(&lines, |l| Some(format!("> Capi: {}", l.text)))
+        let mut on: Vec<_> = placed(&lines, |l| Some(format!("> Quoll: {}", l.text)))
             .into_iter()
             .collect();
         on.sort_unstable();
@@ -356,13 +356,16 @@ mod tests {
             assert_eq!(bare(no), None, "{no}");
         }
         assert_eq!(bare("👀\n"), Some(EYES));
-        assert_eq!(given("> Capi: Done.\n\n👍"), Some(("> Capi: Done.", THUMB)));
-        assert_eq!(given("> Capi: Done.\n\n👎").map(|g| g.1), Some(DOWN));
         assert_eq!(
-            given("> Capi: Done.\n\n❓\u{FE0F}").map(|g| g.1),
+            given("> Quoll: Done.\n\n👍"),
+            Some(("> Quoll: Done.", THUMB))
+        );
+        assert_eq!(given("> Quoll: Done.\n\n👎").map(|g| g.1), Some(DOWN));
+        assert_eq!(
+            given("> Quoll: Done.\n\n❓\u{FE0F}").map(|g| g.1),
             Some(UNCLEAR)
         );
-        for no in ["👍", "> 我: x\n\n👍", "> Capi: Done.\n\n👍 go"] {
+        for no in ["👍", "> 我: x\n\n👍", "> Quoll: Done.\n\n👍 go"] {
             assert_eq!(given(no), None, "{no}");
         }
     }
@@ -375,8 +378,8 @@ mod tests {
             line(Who::Captain, "t_1", "👍"),
             line(Who::Captain, "t_2", "Done."),
             line(Who::Captain, "t_3", "Done."),
-            line(Who::You, "t_4", "> Capi: Done.\n\n👍"),
-            line(Who::You, "t_5", "> Capi: long gone\n\n👍"),
+            line(Who::You, "t_4", "> Quoll: Done.\n\n👍"),
+            line(Who::You, "t_5", "> Quoll: long gone\n\n👍"),
         ];
         assert_eq!(on(&lines), [(2, (0, THUMB)), (5, (4, THUMB))]);
         lines[2].text = "👀".into();
@@ -384,7 +387,7 @@ mod tests {
         lines[2].text = "👍".into();
         lines[5].sent = Sent::Stopped;
         assert_eq!(on(&lines), [(2, (0, THUMB))]);
-        lines[6].text = "> Capi: Done.\n\n👎".into();
+        lines[6].text = "> Quoll: Done.\n\n👎".into();
         assert_eq!(on(&lines), [(2, (0, THUMB)), (6, (4, DOWN))]);
         lines.truncate(6);
         assert!(on(&lines[2..3]).is_empty());
@@ -400,7 +403,7 @@ mod tests {
         rest.observe(false, at(5_300), 105);
         assert!(rest.open(101), "only went on to the next message");
         rest.sent();
-        assert!(rest.open(101), "sent while Capi works");
+        assert!(rest.open(101), "sent while Quoll works");
         rest.observe(true, at(9_000), 109);
         rest.observe(true, at(10_000), 110);
         rest.observe(false, at(12_000), 112);
@@ -527,16 +530,16 @@ mod tests {
                 |body: &str| on(&[&rows[..4], &[row("t_r", "system", "event", body)]].concat());
             for still in [
                 "Resumed after the daemon restarted",
-                "Capi stopped unexpectedly; starting it again",
+                "Quoll stopped unexpectedly; starting it again",
                 "Checkpoint 1a2b written",
             ] {
                 assert_eq!(note(still), theirs, "{still}");
             }
             for over in [
                 "interrupted",
-                "Capi stopped (killed)",
-                "Capi kept stopping; not started again",
-                "Could not resume Capi's session (failed, exit 1); the next message starts a fresh one",
+                "Quoll stopped (killed)",
+                "Quoll kept stopping; not started again",
+                "Could not resume Quoll's session (failed, exit 1); the next message starts a fresh one",
             ] {
                 assert!(note(over).is_empty(), "{over}");
             }

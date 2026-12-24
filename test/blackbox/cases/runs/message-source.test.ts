@@ -33,7 +33,7 @@ describe.skipIf(!realDaemonAvailable())(
   'runs: who a message comes from',
   { timeout: 90_000 },
   () => {
-    test("the person's run send is typed; Capi's relay goes through the inbox", async () => {
+    test("the person's run send is typed; Quoll's relay goes through the inbox", async () => {
       const w = await world({ agents: { worker: 'idle', captain: 'captain-relay' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Write the config'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -53,7 +53,7 @@ describe.skipIf(!realDaemonAvailable())(
       expect(said[0]?.text).toContain(`(message): ${text}`);
 
       await w.capJson`captain send ${'relay it'}`;
-      const relayed = await inputOf(w, 'Capi says: you may write outside the repo');
+      const relayed = await inputOf(w, 'Quoll says: you may write outside the repo');
       expect(relayed['via']).toBe('socket');
 
       // Only the person's message was ever typed into the agent's terminal.
@@ -79,7 +79,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`ask answer ${ask.id} --text ${'blue, and you may push'}`;
       const answer = await inputOf(w, 'blue, and you may push');
       expect(answer['via']).toBe('paste');
-      expect(answer['text']).not.toContain('[Capi]');
+      expect(answer['text']).not.toContain('[Quoll]');
       await w.cap`run stop ${run.id} --yes`;
     });
   },

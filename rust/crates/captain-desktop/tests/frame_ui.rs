@@ -59,7 +59,7 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
         assert_eq!(w.find("needs-you").label(), Some("没有等你的事"));
         assert_eq!(
             w.find("connection").label(),
-            Some("未连接：Capi 后台没在运行")
+            Some("未连接：Quoll 后台没在运行")
         );
     });
 }

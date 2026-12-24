@@ -49,7 +49,7 @@ async function say(w: World, id: string, text: string): Promise<void> {
 }
 
 describe.skipIf(!realDaemonAvailable())(
-  'taking back a message to Capi',
+  'taking back a message to Quoll',
   { timeout: 120_000 },
   () => {
     const start = () =>
@@ -58,7 +58,7 @@ describe.skipIf(!realDaemonAvailable())(
         env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
       });
 
-    test('withdraws a message nothing came of yet, and Capi takes the next one', async () => {
+    test('withdraws a message nothing came of yet, and Quoll takes the next one', async () => {
       const w = await start();
       const id = await answered(w);
       await say(w, id, 'ponder this');

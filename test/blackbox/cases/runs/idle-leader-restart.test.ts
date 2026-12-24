@@ -76,7 +76,7 @@ describe.skipIf(!realDaemonAvailable())(
       });
       const { child, leader } = await ledTree(w, 'Cache');
       await quiet();
-      const before = inputs(w, 'Capi restarted and your session was resumed');
+      const before = inputs(w, 'Quoll restarted and your session was resumed');
 
       let run = leader;
       for (const how of ['stop', 'kill9', 'stop'] as const) {
@@ -89,7 +89,7 @@ describe.skipIf(!realDaemonAvailable())(
       }
       expect(told(w, run)).toEqual([false]);
       expect(await freshStarts(w)).toEqual([]);
-      expect(inputs(w, 'Capi restarted and your session was resumed')).toBe(before);
+      expect(inputs(w, 'Quoll restarted and your session was resumed')).toBe(before);
 
       // It still leads: a question for it reaches the resumed session.
       await w.capJson`ask create ${'Which store?'} --task-id ${child.id} --route-to ${`leader:${run}`}`;
@@ -174,7 +174,7 @@ describe.skipIf(!realDaemonAvailable())(
         expect(fresh).toMatchObject({ taskId: last.taskId, resumedFrom: null });
       });
 
-      test('it is stopped first: Capi gets the message', async () => {
+      test('it is stopped first: Quoll gets the message', async () => {
         const w = await world({
           agents: { captain: 'captain', leader: 'slow-start', worker: 'busy-long' },
           env: { CAPTAIN_SCHEDULER: '1' },
@@ -182,7 +182,7 @@ describe.skipIf(!realDaemonAvailable())(
         const last = await restarted(w, () => undefined);
         await w.capJson`run send ${last.id} --text ${'use tabs, please'}`;
         await w.capJson`run stop ${last.id} --yes`;
-        await until('Capi told', async () =>
+        await until('Quoll told', async () =>
           (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.some((m) =>
             m.body.includes('use tabs, please'),
           ),
@@ -202,7 +202,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.daemon.start();
       const next = await carriedOn(w, leader);
       await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 30s`;
-      expect(inputs(w, 'Capi restarted and your session was resumed')).toBeGreaterThan(0);
+      expect(inputs(w, 'Quoll restarted and your session was resumed')).toBeGreaterThan(0);
     });
 
     // Mac mini 12/22: recording the resumed leader changed the task, so handing it over failed on
@@ -251,7 +251,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.daemon.stop();
       await w.daemon.start();
       await until('the note', () =>
-        Promise.resolve(inputs(w, 'Your process was interrupted (Capi restarted)') > 0),
+        Promise.resolve(inputs(w, 'Your process was interrupted (Quoll restarted)') > 0),
       );
     });
 

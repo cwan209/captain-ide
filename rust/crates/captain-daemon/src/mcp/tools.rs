@@ -80,7 +80,7 @@ pub fn list(writes: bool) -> Vec<Value> {
             let mut description = summary(method).to_owned();
             if spec.mutates {
                 description.push_str(
-                    " Changes Capi's state; allowed only inside the scope of your token.",
+                    " Changes Quoll's state; allowed only inside the scope of your token.",
                 );
             }
             json!({

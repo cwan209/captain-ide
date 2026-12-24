@@ -149,7 +149,7 @@ impl Runs {
                         run.task_id.clone(),
                         AskKind::Interrupted,
                         format!(
-                            "Run {} was {was} when the Capi daemon stopped; starting it failed. Start it again.",
+                            "Run {} was {was} when the Quoll daemon stopped; starting it failed. Start it again.",
                             run.id
                         ),
                         None,

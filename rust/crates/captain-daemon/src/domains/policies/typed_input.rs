@@ -24,9 +24,12 @@ use crate::store::Store;
 /// Starts every such note, so the verify brief and the leader can pick them out of the history.
 pub const TYPED_MARK: &str = "the person typed in the terminal of";
 
+/// How the words came, in such a note, when the person sent them instead of typing them there.
+pub const BY_MESSAGE: &str = "(message)";
+
 /// Starts the note of a message Captain sent to a task that was reopened: the person's request, in
 /// Captain's words.
-pub const RELAY_MARK: &str = "Capi passed on a request to";
+pub const RELAY_MARK: &str = "Quoll passed on a request to";
 
 const MAX_CHARS: usize = 2_000;
 

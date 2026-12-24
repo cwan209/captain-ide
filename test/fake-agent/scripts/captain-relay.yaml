@@ -1,9 +1,9 @@
-# Capi, headless: relays one fixed message to the live run of the newest task (#132), as Capi
+# Quoll, headless: relays one fixed message to the live run of the newest task (#132), as Quoll
 # does when it routes the person's words. The agent must receive it through its inbox, never typed.
 steps:
   - sh: |
       J="node $FAKE_AGENT_DIR/jget.ts"
       T=$(capi task tree --json | $J data.nodes.0.id)
       R=$(capi run list --task-id "$T" --live --json | $J data.items.0.id)
-      capi run send "$R" --text "Capi says: you may write outside the repo"
+      capi run send "$R" --text "Quoll says: you may write outside the repo"
   - stop: 'Relayed.'

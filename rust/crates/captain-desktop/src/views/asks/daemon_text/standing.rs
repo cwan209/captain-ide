@@ -34,9 +34,9 @@ const DRAFTS: &str = "Drafts: ";
 const NOT_PICKED: &str = "its eval has ended, and nobody picked a result.";
 const NONE_PASSED: &str = "its eval has ended, and no result passed its check.";
 
-const COULD_NOT: &str = "Capi could not ";
+const COULD_NOT: &str = "Quoll could not ";
 const NOBODY_CHECKS: &str = " Nobody is checking the task now.";
-const COLLECT: &str = "Capi could not merge the finished subtasks of \"";
+const COLLECT: &str = "Quoll could not merge the finished subtasks of \"";
 const AGAIN: &str = " It tries again when another subtask finishes";
 const LEFT_OUT: &str = "Not verified: ";
 const WITHOUT: &str = " would go out without finished work: ";
@@ -47,13 +47,13 @@ const MOVED: &str = ", which was already finished: it shows done there, but ";
 const MOVED_BRANCH: &str = " That work is on branch ";
 const STACKED: &str = " stacked on it does not merge into ";
 const REOPEN: &str = ". Reopen it (`capi";
-const UNDELIVERED: &str = "An earlier Capi stopped before it delivered finished work.";
+const UNDELIVERED: &str = "An earlier Quoll stopped before it delivered finished work.";
 const THEN_OPEN: &str = ", then open a pull request from ";
 const DIED: &str = "Claude ended right after it started ";
-const FOR_CAPTAIN: &str = "for Capi itself";
+const FOR_CAPTAIN: &str = "for Quoll itself";
 const LAST_WORDS: &str = "Its last words: ";
-const HELD: &str = "Capi starts no other agent";
-const BY_ITSELF: &str = "Capi tries it again by itself";
+const HELD: &str = "Quoll starts no other agent";
+const BY_ITSELF: &str = "Quoll tries it again by itself";
 const SIGN_IN: &str = "Sign in to the connector \"";
 
 pub(super) fn standing(b: &str) -> Option<Said> {
@@ -70,8 +70,8 @@ pub(super) fn standing(b: &str) -> Option<Said> {
         return some(
             label,
             tf!(
-                "子任务做完了，但代码没能合到这个任务里：{why}。之后开始的子任务会缺这些代码。\n解决后点「重新验收」，Capi 会先合并再验收。",
-                "Subtasks are done, but their code could not be merged into this task: {why}. Subtasks that start now lack it.\nOnce that is settled, click “Verify again”: Capi merges first, then checks."
+                "子任务做完了，但代码没能合到这个任务里：{why}。之后开始的子任务会缺这些代码。\n解决后点「重新验收」，Quoll 会先合并再验收。",
+                "Subtasks are done, but their code could not be merged into this task: {why}. Subtasks that start now lack it.\nOnce that is settled, click “Verify again”: Quoll merges first, then checks."
             ),
             Next::Verify,
         );
@@ -130,8 +130,8 @@ pub(super) fn standing(b: &str) -> Option<Said> {
         return some(
             t!("PR 有冲突", "PR has conflicts"),
             tf!(
-                "它下面的 PR 已经合并，但这个任务的 PR 合不进 {base}：\n{why}\n重新打开任务，让 agent 合入 {base} 并解决冲突，验收通过后 Capi 会更新 PR。",
-                "The PR below it was merged, but this task's PR does not merge into {base}:\n{why}\nReopen the task and have its agent merge {base} and settle the conflicts; Capi updates the PR once it passes again."
+                "它下面的 PR 已经合并，但这个任务的 PR 合不进 {base}：\n{why}\n重新打开任务，让 agent 合入 {base} 并解决冲突，验收通过后 Quoll 会更新 PR。",
+                "The PR below it was merged, but this task's PR does not merge into {base}:\n{why}\nReopen the task and have its agent merge {base} and settle the conflicts; Quoll updates the PR once it passes again."
             ),
             Next::OpenTask,
         );
@@ -316,8 +316,8 @@ fn changed(b: &str) -> Option<Said> {
     some(
         t!("验收时文件被改了", "Files changed during the check"),
         tf!(
-            "验收的时候这些文件变了：{files}。Capi 分不清是你改的还是验收者改的，所以先撤掉改动重新验收，改动存在分支 {branch} 上。\n如果是你改的，在仓库里运行这条命令拿回来：\ngit cherry-pick {branch}",
-            "These files changed during the check: {files}. Capi cannot tell whether you or the verifier did it, so it is checking again without the change, which is kept on the branch {branch}.\nIf it is yours, bring it back by running this in the repository:\ngit cherry-pick {branch}"
+            "验收的时候这些文件变了：{files}。Quoll 分不清是你改的还是验收者改的，所以先撤掉改动重新验收，改动存在分支 {branch} 上。\n如果是你改的，在仓库里运行这条命令拿回来：\ngit cherry-pick {branch}",
+            "These files changed during the check: {files}. Quoll cannot tell whether you or the verifier did it, so it is checking again without the change, which is kept on the branch {branch}.\nIf it is yours, bring it back by running this in the repository:\ngit cherry-pick {branch}"
         ),
         Next::OpenTask,
     )
@@ -344,8 +344,8 @@ fn undelivered(b: &str) -> Option<Said> {
     some(
         t!("没能交付", "Not delivered"),
         tf!(
-            "旧版本的 Capi 停掉时，有做完的任务还没交付。代码只在任务自己的分支上，要交付就运行它的命令。\n\n{left}",
-            "An older Capi stopped before it delivered finished work. The code is only on each task's own branch; to deliver it, run its command.\n\n{left}"
+            "旧版本的 Quoll 停掉时，有做完的任务还没交付。代码只在任务自己的分支上，要交付就运行它的命令。\n\n{left}",
+            "An older Quoll stopped before it delivered finished work. The code is only on each task's own branch; to deliver it, run its command.\n\n{left}"
         ),
         Next::OpenTask,
     )
@@ -375,20 +375,20 @@ fn died(rest: &str) -> Option<Said> {
         .replace("signal", t!("信号", "signal"));
     let (does, next) = if does.contains(HELD) {
         let text = t!(
-            "连着两个任务都这样，所以 Capi 先不启动别的 agent，隔一阵会自己再试一次。先确认 Claude 能正常打开，再点「继续启动」。",
-            "Two tasks in a row ended like this, so Capi starts no other agents for now and tries one again now and then. Make sure Claude opens normally, then click “Go on”."
+            "连着两个任务都这样，所以 Quoll 先不启动别的 agent，隔一阵会自己再试一次。先确认 Claude 能正常打开，再点「继续启动」。",
+            "Two tasks in a row ended like this, so Quoll starts no other agents for now and tries one again now and then. Make sure Claude opens normally, then click “Go on”."
         );
         (text, Next::GoOn)
     } else if does.contains(BY_ITSELF) {
         let text = t!(
-            "Capi 会自己再试，间隔越来越长，别的任务不受影响。",
-            "Capi tries again by itself, less and less often; other tasks go on."
+            "Quoll 会自己再试，间隔越来越长，别的任务不受影响。",
+            "Quoll tries again by itself, less and less often; other tasks go on."
         );
         (text, Next::OpenTask)
     } else if first.starts_with(FOR_CAPTAIN) {
         let text = t!(
-            "先确认 Claude 能正常打开，再给 Capi 发条消息。",
-            "Make sure Claude opens normally, then send Capi a message."
+            "先确认 Claude 能正常打开，再给 Quoll 发条消息。",
+            "Make sure Claude opens normally, then send Quoll a message."
         );
         (text, Next::OpenTask)
     } else {

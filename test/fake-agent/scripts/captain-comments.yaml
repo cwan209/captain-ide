@@ -1,7 +1,7 @@
-# Capi acting on the person's plan comments (#161): for each open thread in the first tree it
+# Quoll acting on the person's plan comments (#161): for each open thread in the first tree it
 # rewrites the commented task's brief, answers in the thread and resolves it. "RUN <sh>" runs <sh>
-# as Capi (see asCaptain). Other messages: ok.
-reply: 'Capi: {input}'
+# as Quoll (see asCaptain). Other messages: ok.
+reply: 'Quoll: {input}'
 steps:
   - repeat:
       steps:

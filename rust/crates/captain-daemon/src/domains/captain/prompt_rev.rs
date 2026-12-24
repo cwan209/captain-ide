@@ -60,7 +60,7 @@ pub async fn write_seen(home: &Path, session: &str, hash: &str) {
 #[must_use]
 pub fn update_note(text: &str) -> String {
     format!(
-        "[system] Your instructions changed since this session started: Capi was updated, or the person edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
+        "[system] Your instructions changed since this session started: Quoll was updated, or the person edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
     )
 }
 
@@ -83,7 +83,7 @@ mod tests {
     fn prompt_follows_the_policy() {
         let mut p = RunPolicy::default();
         let plain = captain_prompt(&p);
-        assert!(plain.starts_with("You are Capi"));
+        assert!(plain.starts_with("You are Quoll"));
         assert!(plain.contains("The chat panel renders Markdown"));
         p.append_prompt = Some("EXTRA".to_owned());
         let with = captain_prompt(&p);

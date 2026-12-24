@@ -205,7 +205,7 @@ impl Worktrees {
         let work = if self.dirty_files(dir).await?.is_empty() {
             self.g(dir, &["rev-parse", "HEAD"]).await?
         } else {
-            let message = "Uncommitted work of the eval run (committed by Capi)";
+            let message = "Uncommitted work of the eval run (committed by Quoll)";
             match self.snapshot(dir, message).await? {
                 Snapshot::Commit(sha) => sha,
                 Snapshot::Unsaveable => return Ok(false),
@@ -491,6 +491,24 @@ impl Worktrees {
         Ok(())
     }
 
+    /// An error when git cannot compare `dir` with `base`. [`Self::diff_size`] then counts no file,
+    /// which reads as "the variant changed nothing" of one whose repository was moved away.
+    pub async fn comparable(&self, dir: &Path, base: &str) -> Result<(), CaptainError> {
+        if !dir.exists() {
+            return Err(validation(format!("{} is gone", dir.display())));
+        }
+        let commit = format!("{base}^{{commit}}");
+        let r = self.raw(dir, &["rev-parse", "--verify", &commit]).await;
+        if r.code == 0 {
+            return Ok(());
+        }
+        let why = r.stderr.trim();
+        Err(validation(format!(
+            "git could not read {}: {why}",
+            dir.display()
+        )))
+    }
+
     /// Files changed, lines added and removed in `dir` since `base`, uncommitted work and new
     /// files included (what a verifier sees with `git diff <base>`).
     pub async fn diff_size(&self, dir: &Path, base: &str) -> (i64, i64, i64) {
@@ -551,13 +569,18 @@ impl Worktrees {
         if tree.trim() == head_tree.trim() {
             return Ok(false);
         }
-        let msg = "Uncommitted work at the end of the eval run (committed by Capi)";
+        let msg = "Uncommitted work at the end of the eval run (committed by Quoll)";
         let args = ["commit-tree", tree.trim(), "-p", "HEAD", "-m", msg];
         let sha = if let Ok(s) = self.g(dir, &args).await {
             s
         } else {
             // No identity configured for the person: the commit still needs one.
-            let mut named = vec!["-c", "user.name=Capi", "-c", "user.email=captain@localhost"];
+            let mut named = vec![
+                "-c",
+                "user.name=Quoll",
+                "-c",
+                "user.email=captain@localhost",
+            ];
             named.extend(args);
             self.g(dir, &named).await?
         };

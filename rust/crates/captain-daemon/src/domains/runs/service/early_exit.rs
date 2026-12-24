@@ -27,12 +27,12 @@ pub const ENDED_AT_START: &str = "process:exit_at_start";
 /// How the card starts: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LEAD: &str = "Claude ended right after it started ";
 /// What only the card says that stops every other start.
-const HELD: &str = "Capi starts no other agent";
+const HELD: &str = "Quoll starts no other agent";
 
 /// Claude Code refuses what it does not know: Captain's arguments before 2.1.200 or so, one of its
 /// hooks before 2.1.339 (exploratory I98, 12/23).
 pub(super) const TOO_OLD: &str =
-    "This Claude Code is most likely too old for Capi: update it (`claude update`).";
+    "This Claude Code is most likely too old for Quoll: update it (`claude update`).";
 
 /// Of the end of the run's log, enough for an error and the screen around it.
 const LOG_TAIL: u64 = 16 * 1024;
@@ -165,7 +165,7 @@ impl Runs {
             let got = self.store.query(|c| c.task_get(id)).ok()?;
             Some(got.task.task.title)
         });
-        let on = title.map_or_else(|| "for Capi itself".to_owned(), |t| format!("on \"{t}\""));
+        let on = title.map_or_else(|| "for Quoll itself".to_owned(), |t| format!("on \"{t}\""));
         let how = match (info.exit_code, info.signal) {
             (_, Some(s)) if s != 0 => format!("signal {s}"),
             (Some(c), _) => format!("exit code {c}"),
@@ -185,12 +185,12 @@ impl Runs {
             _ if tell == Tell::Held => format!(
                 "Agents on two tasks in a row ended like this. {HELD} until one works; now and then it tries one again. Fix it (`capi doctor` checks Claude), then close this card to go on at once."
             ),
-            _ if again => "Capi tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks Claude.".to_owned(),
+            _ if again => "Quoll tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks Claude.".to_owned(),
             Some(id) => format!(
                 "Fix it (`capi doctor` checks Claude), then start the task again (`capi run start {}`).",
                 short_id(id)
             ),
-            None => "Fix it (`capi doctor` checks Claude), then send Capi a message.".to_owned(),
+            None => "Fix it (`capi doctor` checks Claude), then send Quoll a message.".to_owned(),
         };
         let p = CreateAskParams {
             // Not on the run: its cards close when it ends, and it has.
@@ -222,7 +222,7 @@ impl Runs {
     /// A new daemon tries them all again.
     pub(super) fn close_early_exits(&self) {
         for a in self.early_exit_cards().unwrap_or_default() {
-            self.dismiss(&a.id, "Capi restarted: trying again");
+            self.dismiss(&a.id, "Quoll restarted: trying again");
         }
     }
 }

@@ -1,4 +1,4 @@
-# A repository whose own Stop hook runs the tests: Capi's hook for the same Stop comes at once,
+# A repository whose own Stop hook runs the tests: Quoll's hook for the same Stop comes at once,
 # while the agent says that it still works (OSC 7501, Claude Code 2.1.357). The tests are red, so the
 # agent is sent on in the same turn: it fixes them, and hands over again when asked to.
 - print: "\e]7501;state=working:app=claude-code\a"

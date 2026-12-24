@@ -28,7 +28,7 @@ pub fn render(
     div()
         .id("captain-input")
         .test_support()
-        .aria_label(t!("跟 Capi 说", "Talk to Capi"))
+        .aria_label(t!("跟 Quoll 说", "Talk to Quoll"))
         .p_2()
         .child(quote.clone())
         .child(tray.clone())

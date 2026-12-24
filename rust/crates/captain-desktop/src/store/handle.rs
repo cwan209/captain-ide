@@ -256,8 +256,8 @@ impl Store {
                             Err(CaptainError::new(
                                 ErrorCode::DaemonUnavailable,
                                 t!(
-                                    "和 Capi 后台的连接断了",
-                                    "Lost the connection to the Capi daemon"
+                                    "和 Quoll 后台的连接断了",
+                                    "Lost the connection to the Quoll daemon"
                                 ),
                             ))
                         })

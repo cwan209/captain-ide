@@ -53,14 +53,14 @@ const getTask = async (w: World, id: string) =>
   (await w.capJson<{ task: Task }>`task get ${id}`).task;
 
 describe.skipIf(!realDaemonAvailable())('repo outside the workspace', { timeout: 90_000 }, () => {
-  test("Capi's repo outside the workspace waits for the person's Allow", async () => {
+  test("Quoll's repo outside the workspace waits for the person's Allow", async () => {
     const outside = outsideRepo();
     const w = await world({ agents: { captain: 'captain-exec' } });
     await asCaptain(w, 'capi task new "Elsewhere" --json');
     const root = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes.find(
       (t) => t.title === 'Elsewhere',
     );
-    if (root === undefined) throw new Error('Capi made no task');
+    if (root === undefined) throw new Error('Quoll made no task');
     await asCaptain(
       w,
       `capi task set ${root.id} --repo ${outside} --expect-version ${root.version} --json || true`,
@@ -88,7 +88,7 @@ describe.skipIf(!realDaemonAvailable())('repo outside the workspace', { timeout:
     const root = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes.find(
       (t) => t.title === 'Here',
     );
-    if (root === undefined) throw new Error('Capi made no task');
+    if (root === undefined) throw new Error('Quoll made no task');
     await asCaptain(
       w,
       `capi task set ${root.id} --repo ${w.repo} --expect-version ${root.version} --json`,

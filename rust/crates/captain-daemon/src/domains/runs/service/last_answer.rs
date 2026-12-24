@@ -11,7 +11,7 @@ use crate::domains::tasks::decided::last_decision;
 use crate::runtime::Phase;
 
 /// It says what a follow-up is: this session may have been a worker until now.
-const NOTE: &str = "[capi] Capi restarted while you were writing your answer, and the person did not get it. The task is finished and stays so; this session is read-only now: do not go on with the work, and do not change files, commit, push or change the task. Write the whole answer again as your last message, in the language you were writing in, and end your turn.";
+const NOTE: &str = "[capi] Quoll restarted while you were writing your answer, and the person did not get it. The task is finished and stays so; this session is read-only now: do not go on with the work, and do not change files, commit, push or change the task. Write the whole answer again as your last message, in the language you were writing in, and end your turn.";
 
 /// Whether a run `created` then, at work when the daemon stopped, was answering: it began after the task was
 /// finished, or a check finished the task under it. When the person did, that was to stop it.

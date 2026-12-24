@@ -185,12 +185,12 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
                 },
                 l.pick(
                     format!(
-                        "同一条命令跑了 {n} 次，共 {}：`{}`。考虑只跑受影响的部分（增量/过滤测试），或交给 verify.commands 由 Capi 在最后跑一次。",
+                        "同一条命令跑了 {n} 次，共 {}：`{}`。考虑只跑受影响的部分（增量/过滤测试），或交给 verify.commands 由 Quoll 在最后跑一次。",
                         secs(total, l),
                         short(key)
                     ),
                     format!(
-                        "The same command ran {n} times, {} in all: `{}`. Run only what changed (incremental or filtered tests), or leave it to verify.commands so Capi runs it once at the end.",
+                        "The same command ran {n} times, {} in all: `{}`. Run only what changed (incremental or filtered tests), or leave it to verify.commands so Quoll runs it once at the end.",
                         secs(total, l),
                         short(key)
                     ),

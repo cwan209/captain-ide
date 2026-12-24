@@ -13,7 +13,7 @@ use crate::run_control::short_id;
 
 /// How the card starts and goes on: what the desktop app reads, and how a card from before cards
 /// had a reason is known.
-const LEAD: &str = "Capi could not merge the finished subtasks of \"";
+const LEAD: &str = "Quoll could not merge the finished subtasks of \"";
 const AGAIN: &str = " It tries again when another subtask finishes";
 
 impl Integration {

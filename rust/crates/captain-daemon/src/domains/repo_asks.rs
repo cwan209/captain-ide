@@ -29,7 +29,7 @@ fn who(caller: &Caller) -> String {
         .as_ref()
         .map_or_else(String::new, |r| format!(" (run {})", short_id(&r.id)));
     match caller.kind {
-        Role::Captain => "Capi".to_owned(),
+        Role::Captain => "Quoll".to_owned(),
         Role::Leader => format!("A leader{run}"),
         Role::Worker => format!("A worker{run}"),
         Role::Verifier => format!("A verifier{run}"),

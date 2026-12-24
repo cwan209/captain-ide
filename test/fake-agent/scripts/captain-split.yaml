@@ -1,6 +1,6 @@
-# Capi asked to plan a task the person made (approved, no subtasks): adds two subtasks under it
-# without saying which phase, the way a real Capi does (TUI smoke test 12/17).
-reply: 'Capi: {input}'
+# Quoll asked to plan a task the person made (approved, no subtasks): adds two subtasks under it
+# without saying which phase, the way a real Quoll does (TUI smoke test 12/17).
+reply: 'Quoll: {input}'
 steps:
   - sh: |
       set -e

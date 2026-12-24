@@ -83,7 +83,7 @@ pub fn post(env: Env, note: Note, end: impl FnOnce(Result<(), String>) + 'static
                 .spawn(async move { answer.recv_timeout(ANSWERED_WITHIN) })
                 .await;
             if allowed != Ok(true) {
-                end(Err("macOS does not let Capi notify".to_owned()));
+                end(Err("macOS does not let Quoll notify".to_owned()));
                 cx.update(|cx| cx.quit());
                 return;
             }

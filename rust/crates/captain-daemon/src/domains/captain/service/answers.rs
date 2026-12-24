@@ -69,8 +69,8 @@ impl Captain {
             return;
         }
         match self.deliver(p).await {
-            Ok((_, run, _)) => tracing::info!(run, "answer delivered to Capi"),
-            Err(e) => tracing::warn!(error = %e, "answer to Capi not delivered"),
+            Ok((_, run, _)) => tracing::info!(run, "answer delivered to Quoll"),
+            Err(e) => tracing::warn!(error = %e, "answer to Quoll not delivered"),
         }
     }
 }

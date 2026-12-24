@@ -41,7 +41,7 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
     const task = await finish(w);
     const branch = branchOf(task);
     await until('the PR to be noted', async () =>
-      (await notes(w, task.id)).some((t) => t.includes('opened by Capi, draft')),
+      (await notes(w, task.id)).some((t) => t.includes('opened by Quoll, draft')),
     );
     const remote = execFileSync('git', ['ls-remote', '--heads', w.remote, branch], {
       encoding: 'utf8',
@@ -71,7 +71,7 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
     writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
     const task = await finish(w);
     await until('the PR to be noted', async () =>
-      (await notes(w, task.id)).some((t) => t.includes('opened by Capi, draft')),
+      (await notes(w, task.id)).some((t) => t.includes('opened by Quoll, draft')),
     );
     expect(existsSync(ran)).toBe(false);
     const said = (await notes(w, task.id)).filter((t) => t.includes('pre-push hook did not run'));

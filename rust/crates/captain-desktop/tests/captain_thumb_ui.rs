@@ -11,7 +11,7 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
 
-const THUMB: &str = "> Capi: 要我现在开始吗？\n\n👍";
+const THUMB: &str = "> Quoll: 要我现在开始吗？\n\n👍";
 
 /// Sent after the panel opened, whatever the clock says.
 const NOW: &str = "2099-01-01T00:00:00Z";
@@ -192,7 +192,7 @@ fn a_thumbs_down_and_a_question_mark_go_on_captains_message(cx: &mut TestAppCont
         row("t_1", "assistant_text", "要我现在开始吗？"),
     ];
     history(cx, &app, &rows, 1, "done");
-    let said = |mark: &str| format!("> Capi: 要我现在开始吗？\n\n{mark}");
+    let said = |mark: &str| format!("> Quoll: 要我现在开始吗？\n\n{mark}");
     for (id, given, mark) in [
         ("captain-down-1", "captain-downed-1", "👎"),
         ("captain-unclear-1", "captain-uncleared-1", "❓"),
@@ -263,7 +263,7 @@ fn a_double_click_gives_one_mark(cx: &mut TestAppContext) {
         .iter()
         .filter_map(|c| c.params["text"].as_str())
         .collect();
-    assert_eq!(texts, ["> Capi: 要我现在开始吗？\n\n👎"]);
+    assert_eq!(texts, ["> Quoll: 要我现在开始吗？\n\n👎"]);
 }
 
 /// Captain often answers the same words twice: the mark went to the newer one.
@@ -278,7 +278,7 @@ fn a_mark_stays_on_the_older_of_two_equal_answers(cx: &mut TestAppContext) {
     ];
     history(cx, &app, &rows, 1, "done");
     click(&app, "captain-down-1", cx);
-    let older = "> Capi: 好的。 (number 2 from the end)\n\n👎";
+    let older = "> Quoll: 好的。 (number 2 from the end)\n\n👎";
     assert_eq!(app.calls(cx).last().unwrap().params["text"], older);
     assert!(has(&app, "captain-downed-1", cx) && !has(&app, "captain-downed-3", cx));
     // Also once it is in the history and the same words came again.

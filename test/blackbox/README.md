@@ -1,6 +1,6 @@
 # Black-box tests
 
-`pnpm test:blackbox`. Tests drive Capi only through `capi` (and, when needed, the socket) and
+`pnpm test:blackbox`. Tests drive Quoll only through `capi` (and, when needed, the socket) and
 assert only on what is visible from outside (docs/TECH_DESIGN.md §17.2). dependency-cruiser keeps
 `test/**` off every package but `protocol`.
 

@@ -189,7 +189,7 @@ impl Cdp {
             let _ = tx.send(Err("the browser has exited".to_owned()));
         }
         let _ = self.events.send(CdpEvent {
-            method: "Capi.closed".into(),
+            method: "Quoll.closed".into(),
             params: Arc::new(Value::Null),
             session: None,
         });

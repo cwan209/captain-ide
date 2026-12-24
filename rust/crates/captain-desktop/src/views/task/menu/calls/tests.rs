@@ -130,7 +130,7 @@ fn archive_says_that_open_questions_are_closed() {
     let says = |d: &Data, id: &str| confirm(d, get(d, id), Item::Archive).unwrap().text;
     assert!(says(&d, "t_1").contains("还没回答的 1 个问题会关掉"));
     d.loose_asks.remove(0);
-    assert!(!says(&d, "t_1").contains("问题"), "a card of Capi's own");
+    assert!(!says(&d, "t_1").contains("问题"), "a card of Quoll's own");
 }
 
 #[test]

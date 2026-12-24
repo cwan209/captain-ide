@@ -101,7 +101,7 @@ fn says_when_github_cannot_be_read_and_when_only_the_merge_is_left() {
         &doing("you", &json!("approved")),
     );
     let rows = rows_of(&[stale, approved], &json!([]));
-    assert_eq!(rows[0].doing, Some(("等你合并".into(), Tone::NeedsYou)));
+    assert_eq!(rows[0].doing, Some(("等你合并".into(), Tone::Waiting)));
     assert_eq!(
         rows[1].doing,
         Some(("没读到最新的，这是 3 分钟前的状态".into(), Tone::Caution))

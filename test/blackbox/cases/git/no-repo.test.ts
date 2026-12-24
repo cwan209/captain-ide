@@ -185,7 +185,7 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
 
     const stuck = async () =>
       (await w.capJson<{ items: Ask[] }>`ask list --state open --limit 100`).items.filter(
-        (a) => a.kind === 'stuck' && a.body.startsWith('Capi could not start'),
+        (a) => a.kind === 'stuck' && a.body.startsWith('Quoll could not start'),
       );
     const attempts = (): number =>
       w.daemon

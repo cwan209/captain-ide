@@ -180,6 +180,7 @@ impl PlanPage {
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
                 TableEvent::Talk(id, at) => p.open_talk(id, *at, window, cx),
                 TableEvent::Form(id) => p.open_form(id, window, cx),
+                TableEvent::Link(url) => p.follow_link(url, cx),
                 TableEvent::Left => window.focus(&p.focus, cx),
             },
         );
@@ -421,8 +422,8 @@ impl PlanPage {
     fn not_read(&self, cx: &App) -> impl IntoElement + use<> {
         let words = if !self.store.read(cx).data().connected {
             t!(
-                "还没读到计划：没连上 Capi 后台，连上后会显示。",
-                "The plan has not been read: not connected to the Capi daemon. It shows once connected."
+                "还没读到计划：没连上 Quoll 后台，连上后会显示。",
+                "The plan has not been read: not connected to the Quoll daemon. It shows once connected."
             )
             .to_owned()
         } else if let Some(why) = self.data.error.as_ref().filter(|_| self.reading == 0) {

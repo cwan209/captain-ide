@@ -23,10 +23,10 @@ const seen = (w: World, text: string) =>
   until(async () => (await bodies(w)).some((b) => b.includes(text)) || false, text);
 
 describe.skipIf(!realDaemonAvailable())(
-  'changes to the task list are news for Capi',
+  'changes to the task list are news for Quoll',
   { timeout: 90_000 },
   () => {
-    test("the person's create, rename, cancel, archive and delete reach Capi", async () => {
+    test("the person's create, rename, cancel, archive and delete reach Quoll", async () => {
       const w = await world({ agents: { captain: 'captain' } });
       await w.capJson`captain send ${'hello'}`;
       await until(async () => (await bodies(w)).length >= 2 || false, 'first answer');

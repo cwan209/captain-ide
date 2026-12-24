@@ -305,7 +305,7 @@ impl PlanReviews {
                 text.push_str(&self.comments.hand_over(&task.task.id));
                 self.comments.no_more_waiting(&task.task.id).await;
                 if let Err(err) = self.rt.run_control().notify_captain(&text).await {
-                    tracing::warn!(error = %err, "could not tell Capi a plan was approved");
+                    tracing::warn!(error = %err, "could not tell Quoll a plan was approved");
                 }
             } else {
                 let dp = DismissParams {

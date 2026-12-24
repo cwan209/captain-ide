@@ -69,7 +69,7 @@ pub async fn take(home: &Path, socket: &Path, patience: Duration) -> Result<Take
             let pid = std::fs::read_to_string(&path).unwrap_or_default();
             return Err(CaptainError::new(
                 ErrorCode::DaemonUnavailable,
-                format!("another Capi daemon (pid {pid}) is running but does not answer"),
+                format!("another Quoll daemon (pid {pid}) is running but does not answer"),
             )
             .with_hint(format!(
                 "it may still be upgrading a large database: wait and try again; if it hangs, end it with `kill -9 {pid}`, then `capi daemon start`"

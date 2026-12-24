@@ -18,8 +18,8 @@ pub(super) fn rewritten(rest: &str) -> Option<String> {
         .1;
     // Not on a line of its own: that would give the one command that overwrites a copy button.
     Some(tf!(
-        "任务做完了，但有人在 GitHub 上强推改写了这个任务的分支，所以 Capi 没有推送，也没有覆盖它。两边的代码都还在：任务的在本地分支上，对方的在 GitHub 上。\n留对方的：不用做什么。\n两边合起来：重新打开任务，写清楚保留什么。\n用任务的版本换掉对方的：运行 `{force}`。",
-        "The work is done, but somebody force-pushed this task's branch on GitHub, so Capi did not push and did not overwrite it. Both versions are still there: the task's on the local branch, theirs on GitHub.\nTo keep theirs: nothing to do.\nTo combine the two: reopen the task and say what to keep.\nTo replace theirs with the task's version: run `{force}`."
+        "任务做完了，但有人在 GitHub 上强推改写了这个任务的分支，所以 Quoll 没有推送，也没有覆盖它。两边的代码都还在：任务的在本地分支上，对方的在 GitHub 上。\n留对方的：不用做什么。\n两边合起来：重新打开任务，写清楚保留什么。\n用任务的版本换掉对方的：运行 `{force}`。",
+        "The work is done, but somebody force-pushed this task's branch on GitHub, so Quoll did not push and did not overwrite it. Both versions are still there: the task's on the local branch, theirs on GitHub.\nTo keep theirs: nothing to do.\nTo combine the two: reopen the task and say what to keep.\nTo replace theirs with the task's version: run `{force}`."
     ))
 }
 

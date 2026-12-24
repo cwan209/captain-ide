@@ -126,11 +126,11 @@ fn set_menus(cx: &mut App) {
     let lang = language::current(cx);
     let size = text_size::current(cx);
     cx.set_menus([
-        Menu::new("Capi").items([
+        Menu::new("Quoll").items([
             MenuItem::action(t!("设置…", "Settings…"), Settings),
             MenuItem::action(t!("报告问题…", "Report a Problem…"), ReportProblem),
             MenuItem::separator(),
-            MenuItem::action(t!("退出 Capi", "Quit Capi"), Quit),
+            MenuItem::action(t!("退出 Quoll", "Quit Quoll"), Quit),
         ]),
         Menu::new(t!("编辑", "Edit")).items([
             MenuItem::os_action(t!("撤销", "Undo"), Undo, OsAction::Undo),
@@ -154,7 +154,7 @@ fn set_menus(cx: &mut App) {
         ]),
         Menu::new(t!("显示", "View")).items([
             MenuItem::action(
-                t!("切换 Capi 对话 / 终端", "Switch Capi Chat / Terminal"),
+                t!("切换 Quoll 对话 / 终端", "Switch Quoll Chat / Terminal"),
                 SwitchTerminal,
             ),
             MenuItem::action(

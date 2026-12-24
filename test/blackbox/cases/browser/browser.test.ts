@@ -250,7 +250,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         // Captain's own port: refused to goto, and blocked for a page's own requests.
         const captain = await sh(`browser goto ${b} http://127.0.0.1:${String(webPort)}/`);
         expect(captain.code).toBe(5);
-        expect(captain.env.error?.message).toContain("Capi's own port");
+        expect(captain.env.error?.message).toContain("Quoll's own port");
         // `allow` can't open Captain's ports, so the refusal doesn't suggest it.
         expect(captain.env.error?.hint ?? '').not.toContain('browser allow');
         await sh(`browser goto ${b} ${site}/sneaky`);
@@ -494,7 +494,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect(await page()).toContain('sure: false');
         expect(Date.now() - began).toBeLessThan(15_000);
         const logs = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);
-        expect(JSON.stringify(logs.env.data)).toContain('Capi answered Cancel');
+        expect(JSON.stringify(logs.env.data)).toContain('Quoll answered Cancel');
 
         // OK to the one question a click opens, when asked; a second one is cancelled again.
         const sure = await act('click', '"Ask"', '--dialog accept');

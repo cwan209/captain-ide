@@ -36,7 +36,7 @@ fn visibility(public: bool) -> &'static str {
 #[must_use]
 pub fn body(caller: &Caller, name: &str, public: bool, path: &Path) -> String {
     let who = if caller.actor == "captain" {
-        "Capi".to_owned()
+        "Quoll".to_owned()
     } else {
         caller.actor.clone()
     };
@@ -224,7 +224,7 @@ impl NewRepos {
             )
         };
         let text = format!(
-            "[Capi] Your request for a GitHub copy of {} (ask {}): {outcome}",
+            "[Quoll] Your request for a GitHub copy of {} (ask {}): {outcome}",
             g.name,
             short_id(&ask.id)
         );

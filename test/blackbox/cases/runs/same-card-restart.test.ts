@@ -75,6 +75,22 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
+    // The check failed, its worker was told and stopped.
+    test('a failed check nobody mends keeps its one card', async () => {
+      const w = await world({
+        agents: { worker: 'complete-task', verifier: 'verify-partial' },
+        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_WORKER_HANDOVER: '1' },
+      });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Count lines'} --brief ${'b'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await until('the card', async () => (await cards(w, task.id, 'verify_fail')).length === 1);
+
+      await restarts(w, run.id);
+      const [card, more] = await cards(w, task.id, 'verify_fail');
+      expect([card?.body.includes('Its last words'), more]).toEqual([true, undefined]);
+      expect(await cards(w, task.id, 'stuck')).toEqual([]);
+    });
+
     test('its leader is told once', async () => {
       const w = await world({
         agents: { leader: 'answers-each', worker: 'says-done' },

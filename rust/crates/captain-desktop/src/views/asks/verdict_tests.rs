@@ -107,6 +107,22 @@ fn a_long_question_keeps_its_start_and_its_last_sentence() {
     assert!(s.chars().count() < 500, "{s}");
 }
 
+/// In use, 12/24: the mark stood alone under the list, and the last sentence was drawn as part of
+/// the list's last point.
+#[test]
+fn a_folded_list_ends_before_the_last_sentence() {
+    let more = "Later ones follow. ".repeat(40);
+    let long = format!(
+        "Three start at once:\n\n- lint\n- unit tests\n- docs\n- release\n- site\n\n{more}Merge by hand."
+    );
+    let s = squeeze(&long).unwrap_or_default();
+    assert!(s.contains("- unit tests\n- docs"), "{s}");
+    assert!(s.ends_with(" …\n\nMerge by hand."), "{s}");
+    let code = format!("Run:\n```\na\nb\nc\nd\ne\nf\n```\n{more}Merge by hand.");
+    let s = squeeze(&code).unwrap_or_default();
+    assert!(s.ends_with("\n…\n```\n\nMerge by hand."), "{s}");
+}
+
 /// Real app, 12/22 (exploratory G35): English in the Chinese app, cut before the reason.
 #[test]
 fn work_on_another_branch_says_so_first() {
@@ -140,4 +156,29 @@ fn a_line_that_could_not_be_checked_keeps_its_end() {
     assert_eq!(r.checks[0].text, long);
     // One that holds needs no more than its name.
     assert!(r.checks[1].text.ends_with('…'));
+}
+
+/// Folded under the click, in English, a worker's question went unseen.
+#[test]
+fn a_worker_that_stopped_instead_of_mending_it_says_so_first() {
+    let body = |found: &str, last: &str| {
+        read(&format!(
+            "Verification of \"t\" partial (1/2):\n{found}\n\n{STOPPED}\n{last}"
+        ))
+    };
+    let lines = "A test fails.\n- [pass] builds\n- [fail] tests: one fails";
+    let r = body(lines, "Which linter\ndo you want?");
+    assert_eq!(
+        r.lead,
+        "2 条里有 1 条没过。\n执行者没有改好就停了，它最后说：Which linter do you want?"
+    );
+    assert_eq!(r.checks.len(), 2);
+    assert!(!r.details.contains("Its worker"), "{}", r.details);
+    assert!(body(lines, "").lead.ends_with("没有改好就停了。"));
+    let long = "word ".repeat(80);
+    assert!(body("One fails.", &long).details.ends_with(long.trim()));
+    crate::views::asks::daemon_text::testkit::daemon_writes(&[(
+        "scheduler/still_failing.rs",
+        &[STOPPED],
+    )]);
 }

@@ -48,7 +48,7 @@ pub fn state_name(s: &str) -> &str {
 #[must_use]
 pub fn role_name(s: &str) -> &str {
     match s {
-        "captain" => "Capi",
+        "captain" => "Quoll",
         "leader" => t!("负责人", "Leader"),
         "worker" => t!("执行", "Worker"),
         "verifier" => t!("验收", "Verifier"),

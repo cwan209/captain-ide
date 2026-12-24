@@ -312,7 +312,7 @@ fn edit_claude_config(
         };
     }
     refused(format!(
-        "{shown} kept changing while Capi tried to update it"
+        "{shown} kept changing while Quoll tried to update it"
     ))
 }
 

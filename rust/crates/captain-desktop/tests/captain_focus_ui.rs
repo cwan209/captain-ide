@@ -37,7 +37,7 @@ fn trust_ask() -> Ask {
     Ask {
             id: "a_trust".into(),
             kind: "stuck".into(),
-            body: "Claude has not been trusted in the workspace /w/repos, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
+            body: "Claude has not been trusted in the workspace /w/repos, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
             state: "open".into(),
             route_to: "user".into(),
             ..Ask::default()
@@ -66,7 +66,7 @@ impl Panel {
             size(px(900.), px(600.)),
             |window, cx: &mut Context<Root>| {
                 let connect: Connect = Box::new(move |_, _| Ok(Source::fed_recording(sink)));
-                let pane = cx.new(|cx| TermPane::new("Capi".into(), connect, cx));
+                let pane = cx.new(|cx| TermPane::new("Quoll".into(), connect, cx));
                 let panel = cx.new(|cx| {
                     let mut p = CaptainPanel::new(window, cx);
                     p.put_pane("r_cap".into(), pane, cx);
@@ -258,7 +258,7 @@ fn a_draft_waits_for_the_next_start(cx: &mut TestAppContext) {
         .join("captain/images");
     let draft = |words: &str| {
         format!(
-            "> Capi: 做完了\n\n{words}\n\n![a.png]({})",
+            "> Quoll: 做完了\n\n{words}\n\n![a.png]({})",
             images.join("a.png").display()
         )
     };

@@ -169,7 +169,7 @@ describe.skipIf(!realDaemonAvailable())(
 );
 
 describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_000 }, () => {
-  test('a plan Capi submits is checked once; the order in its prose missing from deps is found, Capi hears it', async () => {
+  test('a plan Quoll submits is checked once; the order in its prose missing from deps is found, Quoll hears it', async () => {
     const w = await world({
       agents: { captain: 'captain-plan-order', verifier: 'plan-check-order' },
       env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
@@ -179,7 +179,7 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
       (await w.capJson<{ nodes: { id: string; title: string }[] }>`task tree`).nodes.find(
         (n) => n.title === 'Login',
       );
-    await until('Capi to hear the check', async () => {
+    await until('Quoll to hear the check', async () => {
       const r = await root();
       return (
         r !== undefined &&
@@ -266,7 +266,7 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
         .agentLog()
         .filter((e) => e.t === 'input')
         .filter((e) => String(e['text']).startsWith('# Check the plan: Login')).length;
-    await until('Capi to resubmit after the check', () => noted('resubmitted after check'));
+    await until('Quoll to resubmit after the check', () => noted('resubmitted after check'));
     await new Promise((r) => setTimeout(r, 1_500));
     // Its own fixes after a check are not checked again (#194: Haiku looped eight times).
     expect(checks()).toBe(1);
@@ -276,7 +276,9 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     }>`ask list --task-id ${r?.id ?? ''}`;
     const open = asks.items.find((a) => a.kind === 'plan_review' && a.state === 'open');
     await w.capJson`ask answer ${open?.id ?? ''} --text ${'split the page into form and errors'}`;
-    await until('Capi to resubmit after the send-back', () => noted('resubmitted after send-back'));
+    await until('Quoll to resubmit after the send-back', () =>
+      noted('resubmitted after send-back'),
+    );
     await until('a second check', () => Promise.resolve(checks() === 2));
   });
 

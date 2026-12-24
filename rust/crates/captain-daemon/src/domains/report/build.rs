@@ -328,7 +328,7 @@ fn absorb(into: &mut Seg, s: &Seg) {
             SegmentKind::Tool => "工具调用".to_owned(),
             SegmentKind::Subagent => "子 agent".to_owned(),
             SegmentKind::Idle => "空闲".to_owned(),
-            SegmentKind::Captain => "Capi 步骤".to_owned(),
+            SegmentKind::Captain => "Quoll 步骤".to_owned(),
             SegmentKind::WaitPerson => "等人".to_owned(),
         },
         str::to_owned,

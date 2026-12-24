@@ -222,9 +222,14 @@ impl Worktrees {
         if ident.code == 0 {
             return Vec::new();
         }
-        ["-c", "user.name=Capi", "-c", "user.email=captain@localhost"]
-            .map(str::to_owned)
-            .to_vec()
+        [
+            "-c",
+            "user.name=Quoll",
+            "-c",
+            "user.email=captain@localhost",
+        ]
+        .map(str::to_owned)
+        .to_vec()
     }
 
     /// A finished subtask into its parent's branch. A subtask with its own PR may start from, or

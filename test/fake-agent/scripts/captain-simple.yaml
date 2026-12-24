@@ -1,5 +1,5 @@
-# Capi judges the work simple: one approved top-level task, started right away.
-reply: 'Capi: {input}'
+# Quoll judges the work simple: one approved top-level task, started right away.
+reply: 'Quoll: {input}'
 steps:
   - sh: |
       set -e

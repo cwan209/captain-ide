@@ -34,7 +34,7 @@ async function shipped(): Promise<{ w: World; task: Task; branch: string }> {
   }>`task new Greeting --phase approved --brief hi --acceptance ok`;
   await w.capJson`run start ${task.id}`;
   await until('the first PR', async () =>
-    (await notes(w, task.id)).some((t) => t.includes('opened by Capi, draft')),
+    (await notes(w, task.id)).some((t) => t.includes('opened by Quoll, draft')),
   );
   return { w, task, branch: branchOf(task) };
 }

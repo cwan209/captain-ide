@@ -262,18 +262,13 @@ impl Page {
                     )
                 }
             }
-            Act::ToggleRole(name, _) => {
-                let roles = r
+            Act::ToggleRole(name, role) => {
+                let roles: Vec<&str> = r
                     .pointer("/connector/roles")
                     .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
-                (tf!("{name}：给 {roles}", "{name}: for {roles}"), None)
+                (given(&name, role, &roles), None)
             }
             Act::Add { name, url } => {
                 // So the next sign-in is for the one just added.
@@ -290,6 +285,25 @@ impl Page {
         };
         self.notice = Some((msg, false));
         open
+    }
+}
+
+/// Who has `name` after `role` was switched. Claude reads its connectors once, when it
+/// starts: Captain, and an agent at rest, starts again for a new one with the person's next message.
+fn given(name: &str, role: &str, roles: &[&str]) -> String {
+    let list = roles.join(", ");
+    if roles.is_empty() {
+        tf!(
+            "{name}：现在没有 agent 能用",
+            "{name}: no agent can use it now"
+        )
+    } else if role != "captain" && roles.contains(&role) {
+        tf!(
+            "{name}：给 {list}。正在跑的 {role} 停下后，你再给它发消息时才用得上",
+            "{name}: for {list}. A {role} already running gets it with your next message once it has stopped working"
+        )
+    } else {
+        tf!("{name}：给 {list}", "{name}: for {list}")
     }
 }
 

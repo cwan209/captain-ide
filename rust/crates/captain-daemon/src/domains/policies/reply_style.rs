@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn chinese_with_english_names_passes() {
         let t =
-            "我已经把 PR 合并了，Capi 现在会把 sendToRun 的结果发给你，测试都通过了，请看一下。";
+            "我已经把 PR 合并了，Quoll 现在会把 sendToRun 的结果发给你，测试都通过了，请看一下。";
         assert!(check(t, &rules()).is_empty());
     }
 

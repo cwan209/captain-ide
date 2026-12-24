@@ -100,7 +100,7 @@ impl Core {
         self.command("captain.addMessage", ctx, p, |tx| {
             let run = load_run(tx.conn, &resolve_id(tx.conn, IdKind::Run, &p.run_id)?)?;
             if run.run.role != RunRole::Captain {
-                return Err(validation(format!("run {} is not a Capi run", run.run.id)));
+                return Err(validation(format!("run {} is not a Quoll run", run.run.id)));
             }
             let message = CaptainMessage {
                 id: tx.new_id(IdKind::CaptainMessage)?,

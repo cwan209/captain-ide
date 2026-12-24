@@ -102,7 +102,7 @@ describe.skipIf(!realDaemonAvailable())('captain reply style', { timeout: 90_000
     await w.capJson`captain send ${'english please, slowly'}`;
     await until(
       () => Promise.resolve(inputs(w).some((t) => t.includes('slowly'))),
-      'Capi working on the first message',
+      'Quoll working on the first message',
     );
     await w.capJson`captain send ${'what is six times seven'}`;
     await until(

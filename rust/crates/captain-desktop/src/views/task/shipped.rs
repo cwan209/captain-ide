@@ -138,11 +138,11 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
             Some(branch.to_owned()),
         ));
     }
-    if renamed(note).starts_with("There is no PR host, so Capi") {
+    if renamed(note).starts_with("There is no PR host, so Quoll") {
         return Some((
             t!(
-                "没有 PR 托管，Capi 没能自己合入（详情见「等你处理」）",
-                "No PR host, and Capi could not land it itself (see Needs you)"
+                "没有 PR 托管，Quoll 没能自己合入（详情见「等你处理」）",
+                "No PR host, and Quoll could not land it itself (see Needs you)"
             )
             .to_owned(),
             Tone::NeedsYou,
@@ -235,7 +235,7 @@ pub fn read(items: &[Item]) -> Shipped {
         {
             out.prs.push(NotedPr {
                 url,
-                draft: renamed(note).starts_with("PR attached (opened by Capi, draft)")
+                draft: renamed(note).starts_with("PR attached (opened by Quoll, draft)")
                     || note.starts_with("PR attached (opened by its worker, draft)"),
             });
         }

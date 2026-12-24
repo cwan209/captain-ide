@@ -42,7 +42,7 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
     await approve(w, root);
     await sleep(2000);
     expect(await cards(w)).toEqual([
-      expect.stringMatching(/^The disk with Capi's data is almost full \(90 MB free\)/),
+      expect.stringMatching(/^The disk with Quoll's data is almost full \(90 MB free\)/),
     ]);
     expect(await runs(w)).toEqual([]);
 
@@ -70,7 +70,7 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
     );
     for (const id of ids) release(w, id);
     await until('done', async () => (await node(w, root.id)).intent === 'done', 60_000);
-    expect(await cards(w)).toEqual([expect.stringMatching(/^The disk with Capi's data ran full/)]);
+    expect(await cards(w)).toEqual([expect.stringMatching(/^The disk with Quoll's data ran full/)]);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

@@ -135,6 +135,19 @@ impl Thread {
     pub fn resolved(&self) -> bool {
         self.state == "resolved"
     }
+
+    /// A finding of the plan check (or a reshape suggestion). The leader deals with those, and the
+    /// person does not want to see them (Luke 12/24: "这些不用给我看，让leader处理"). One they wrote
+    /// on is their talk now.
+    #[must_use]
+    pub fn for_the_leader(&self) -> bool {
+        self.label.is_some()
+            && self
+                .comments
+                .first()
+                .is_some_and(|c| c.author.starts_with("run:"))
+            && self.comments.iter().all(|c| c.author != "user")
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -368,7 +381,7 @@ impl PlanData {
             return t!("你", "You").into();
         }
         if author == "captain" {
-            return "Capi".into();
+            return "Quoll".into();
         }
         if let Some(run) = author.strip_prefix("run:") {
             return self.runs.get(run).map_or_else(
@@ -549,7 +562,7 @@ mod tests {
         assert_eq!(d.author("user"), "你");
         assert_eq!(d.author("run:r_1"), "计划检查");
         assert_eq!(d.author("run:r_2"), "agent");
-        assert_eq!(d.author("captain"), "Capi");
+        assert_eq!(d.author("captain"), "Quoll");
     }
 
     #[test]

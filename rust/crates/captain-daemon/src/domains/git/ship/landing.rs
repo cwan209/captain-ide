@@ -153,7 +153,7 @@ impl ShipTrees {
         self.ask(
             task,
             &format!(
-                "{} {base} kept getting new commits while Capi was merging. {} To merge it: {}",
+                "{} {base} kept getting new commits while Quoll was merging. {} To merge it: {}",
                 no_host(base),
                 kept(branch, base),
                 by_hand(repo, branch)
@@ -179,7 +179,7 @@ impl ShipTrees {
         self.ask(
             task,
             &format!(
-                "{} the task was archived before its turn came, and other work landed on {base} first. Capi merges it once the task is unarchived and you choose Try again. {} To merge it: {}",
+                "{} the task was archived before its turn came, and other work landed on {base} first. Quoll merges it once the task is unarchived and you choose Try again. {} To merge it: {}",
                 no_host(base),
                 kept(branch, base),
                 by_hand(repo, branch)
@@ -345,7 +345,7 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
         ),
         Problem::Failed(r) => (
             format!(
-                "other work landed on {base} first, and with it merged into this branch (Capi did that already) `{}` fails:\n{}\n",
+                "other work landed on {base} first, and with it merged into this branch (Quoll did that already) `{}` fails:\n{}\n",
                 r.command, r.output
             ),
             format!(
@@ -357,7 +357,7 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
     let id = &task.id;
     let job = if role == RunRole::Leader {
         format!(
-            "Add one subtask for it (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` the new one: this task is approved already) with this brief: \"{fix}\" Capi starts it and has the task verified once it is done."
+            "Add one subtask for it (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` the new one: this task is approved already) with this brief: \"{fix}\" Quoll starts it and has the task verified once it is done."
         )
     } else {
         format!(

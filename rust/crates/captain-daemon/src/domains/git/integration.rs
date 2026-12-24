@@ -260,7 +260,7 @@ impl Integration {
         };
         let body = match onto {
             Onto::OwnPr => format!(
-                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Capi collects the whole plan's work for the last check, lacks this subtask.",
+                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Quoll collects the whole plan's work for the last check, lacks this subtask.",
                 task.title,
                 p.branch,
                 p.into,

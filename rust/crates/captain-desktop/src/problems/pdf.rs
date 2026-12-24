@@ -42,7 +42,7 @@ fn font() -> Option<Font> {
 pub fn pack(all: &Problems, list: &[Problem], day: &str) -> Result<PathBuf, String> {
     let to = all
         .dir()
-        .join(tf!("Capi问题报告-{}.pdf", "Capi-problems-{}.pdf", day));
+        .join(tf!("Quoll问题报告-{}.pdf", "Quoll-problems-{}.pdf", day));
     let bytes = render(all, list)?;
     write_private(&to, &bytes).map_err(|e| failed(&e.to_string()))?;
     Ok(to)
@@ -164,7 +164,7 @@ mod tests {
                 text: text.into(),
                 page: "主页".into(),
                 at: "2026-12-22 09:41".into(),
-                about: "Capi v0.3.2".into(),
+                about: "Quoll v0.3.2".into(),
                 ..Problem::default()
             };
             let white = RgbaImage::from_pixel(1280, h, Rgba([240, 240, 240, 255]));

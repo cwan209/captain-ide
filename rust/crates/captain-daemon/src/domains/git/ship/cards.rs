@@ -19,7 +19,7 @@ use crate::domains::git::worktrees::lock_for;
 
 const EVERY: Duration = Duration::from_secs(5);
 /// Why a card about a half updated checkout is closed.
-const RETRYING: &str = "the checkout is in order again, so Capi tries again";
+const RETRYING: &str = "the checkout is in order again, so Quoll tries again";
 
 impl ShipTrees {
     pub(super) fn watch_cards(self: &Arc<Self>) {

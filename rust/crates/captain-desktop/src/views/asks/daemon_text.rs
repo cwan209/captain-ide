@@ -153,7 +153,7 @@ mod tests {
         let old = "Captain could not verify \"Fix Captain\": disk full. Nobody is checking the task now. Once that is fixed, verify it again.";
         assert_eq!(
             said(&ask(old)),
-            said(&ask(&old.replacen("Captain", "Capi", 1)))
+            said(&ask(&old.replacen("Captain", "Quoll", 1)))
         );
         assert!(said(&ask(old)).is_some());
         // The person's own words stay theirs.

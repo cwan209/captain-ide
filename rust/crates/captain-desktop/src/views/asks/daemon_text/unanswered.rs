@@ -4,7 +4,7 @@
 use super::{Next, Said, some};
 use crate::{t, tf};
 
-const STOPPED: &str = "Capi stopped unexpectedly and could not go on.";
+const STOPPED: &str = "Quoll stopped unexpectedly and could not go on.";
 const LIST: &str = " It may not have answered or handled:\n\n";
 const PERSON: &str = "The person: ";
 
@@ -44,7 +44,7 @@ pub(super) fn unanswered(b: &str) -> Option<Said> {
     if !captain_protocol::renamed(b).starts_with(STOPPED) {
         return None;
     }
-    let label = t!("Capi 停了", "Capi stopped");
+    let label = t!("Quoll 停了", "Quoll stopped");
     let all = messages(b);
     let mine: Vec<String> = all
         .iter()
@@ -58,8 +58,8 @@ pub(super) fn unanswered(b: &str) -> Option<Said> {
         return some(
             label,
             t!(
-                "Capi 意外停了，没能重新启动。给它发条消息，它就会重新开始。",
-                "Capi stopped unexpectedly and could not start again. Send it a message to start it."
+                "Quoll 意外停了，没能重新启动。给它发条消息，它就会重新开始。",
+                "Quoll stopped unexpectedly and could not start again. Send it a message to start it."
             )
             .to_owned(),
             Next::SendAgain,
@@ -70,8 +70,8 @@ pub(super) fn unanswered(b: &str) -> Option<Said> {
     some(
         label,
         tf!(
-            "Capi 意外停了，没能重新启动。你的这 {n} 条消息它可能没有回答。它们不会自动补发，请重新发一遍，Capi 会随之启动：\n\n{mine}",
-            "Capi stopped unexpectedly and could not start again. It may not have answered these messages of yours ({n}) and they are not sent again by themselves. Send them once more; that also starts Capi:\n\n{mine}"
+            "Quoll 意外停了，没能重新启动。你的这 {n} 条消息它可能没有回答。它们不会自动补发，请重新发一遍，Quoll 会随之启动：\n\n{mine}",
+            "Quoll stopped unexpectedly and could not start again. It may not have answered these messages of yours ({n}) and they are not sent again by themselves. Send them once more; that also starts Quoll:\n\n{mine}"
         ),
         Next::SendAgain,
     )
@@ -82,7 +82,7 @@ mod tests {
     use super::super::testkit::{ask, daemon_writes, reads_well};
     use super::*;
 
-    const HEAD: &str = "Capi stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n";
+    const HEAD: &str = "Quoll stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n";
 
     #[test]
     fn it_says_to_send_the_messages_again() {

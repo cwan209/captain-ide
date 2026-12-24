@@ -1,6 +1,6 @@
-# Capi plans "first the API, then the page" in prose but adds no dependency (Mac mini 12/17),
+# Quoll plans "first the API, then the page" in prose but adds no dependency (Mac mini 12/17),
 # submits, then waits for the automatic plan check's result and fixes the finding on its own draft.
-reply: 'Capi: {input}'
+reply: 'Quoll: {input}'
 steps:
   - sh: |
       set -e
@@ -10,7 +10,7 @@ steps:
       capi task new "Login page" --parent "$ROOT" --brief "form calling /login" --acceptance "form logs in" --json
       capi plan prose "$ROOT" --prose "First the API, then the login page on top of it." --expect-version 0 --json
       capi plan submit "$ROOT" --note "two steps" --json
-  # On its own draft Capi fixes what it agrees with, replies and resolves (M4 acceptance 12/17).
+  # On its own draft Quoll fixes what it agrees with, replies and resolves (M4 acceptance 12/17).
   - wait_input: { contains: 'The findings are yours to deal with', timeout: 60s }
   - sh: |
       set -e

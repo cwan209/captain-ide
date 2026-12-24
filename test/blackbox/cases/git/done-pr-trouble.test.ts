@@ -47,7 +47,7 @@ async function delivered(worker = 'commit-more') {
   }>`task new Greeting --phase approved --brief hi --acceptance ok`;
   await w.capJson`run start ${task.id}`;
   await until('the PR', async () =>
-    (await notes(w, task.id)).some((t) => t.includes('opened by Capi, draft')),
+    (await notes(w, task.id)).some((t) => t.includes('opened by Quoll, draft')),
   );
   const branch = branchOf(task);
   const pr: FakePr = { repo: 'acme/app', number: 1, headRef: branch, checks: 'SUCCESS' };
@@ -121,7 +121,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`run start ${second.task.id}`;
       const upper = branchOf(second.task);
       await until('the second PR', async () =>
-        (await notes(w, second.task.id)).some((t) => t.includes('opened by Capi, draft')),
+        (await notes(w, second.task.id)).some((t) => t.includes('opened by Quoll, draft')),
       );
       const last = changed ?? 'top\n\nonce\n\nmore\n';
       const as = ['-c', 'user.name=w', '-c', 'user.email=w@example.com'];

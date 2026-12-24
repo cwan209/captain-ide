@@ -43,7 +43,7 @@ fn refuse(message: impl Into<String>, hint: &str) -> CaptainError {
 /// What a worker can do about a push that failed: nothing, when only the network was away.
 fn push_hint(why: &str) -> &'static str {
     if is_offline(why) {
-        "the network was away, which is not yours to fix and no reason to stop or ask: commit and hand the task over; Capi pushes the branch and opens the PR itself once the task passes"
+        "the network was away, which is not yours to fix and no reason to stop or ask: commit and hand the task over; Quoll pushes the branch and opens the PR itself once the task passes"
     } else {
         "if origin has commits you lack, `git fetch origin` and merge them; never force"
     }
@@ -66,7 +66,7 @@ impl ShipTrees {
         if matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled) {
             return Err(refuse(
                 format!("{} is finished", short_id(&task.id)),
-                "Capi opens a finished task's PR itself; reopen the task to change it",
+                "Quoll opens a finished task's PR itself; reopen the task to change it",
             ));
         }
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&task.id))? else {
@@ -107,13 +107,13 @@ impl ShipTrees {
                     "this repository has several remotes ({}) and none is called origin, so nothing says where the PR goes",
                     names.join(", ")
                 ),
-                "commit and hand the task over: Capi asks the person once it passes",
+                "commit and hand the task over: Quoll asks the person once it passes",
             ));
         }
         if has_no_origin(&self.worktrees, repo_p).await? {
             return Err(refuse(
                 "this repository has no origin, so there is nowhere to open a PR",
-                "commit and hand the task over: Capi lands it on the default branch once it passes",
+                "commit and hand the task over: Quoll lands it on the default branch once it passes",
             ));
         }
         let on = self.base_of(task, repo_p).await?;

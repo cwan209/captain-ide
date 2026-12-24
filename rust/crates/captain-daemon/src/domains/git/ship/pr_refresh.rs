@@ -18,7 +18,7 @@ use crate::domains::git::cmd::run_gh;
 const MARK: &str = "<!-- captain-pr-text ";
 /// Between a worker's words and what the check found.
 const CHECKED: &str = "<!-- captain-checked -->";
-const KEPT: &str = "What somebody changed of the PR's title and text on GitHub stays as it is, and so does a PR from before Capi updated them.";
+const KEPT: &str = "What somebody changed of the PR's title and text on GitHub stays as it is, and so does a PR from before Quoll updated them.";
 
 /// Who worded a PR. A worker may replace Captain's words, Captain never a worker's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,7 +264,7 @@ mod tests {
         let both = pr("mine", &body.replace("Two", "Three"));
         assert_eq!(captains(&both), None);
         let worker = pr("fix: a", &signed(By::Worker, "fix: a", "One."));
-        assert_eq!(captains(&worker), None, "Capi leaves a worker's words");
+        assert_eq!(captains(&worker), None, "Quoll leaves a worker's words");
         let (now, kept) = rewritten(&worker, By::Worker, None, Some("Two.")).unwrap();
         assert_eq!((now.title.as_str(), kept), ("fix: a", false));
         assert_eq!(now.body, signed(By::Worker, "fix: a", "Two."));

@@ -19,7 +19,7 @@ impl SkippedHook {
     /// After the PR's address in the task's history.
     pub fn in_history(&self) -> &'static str {
         if self.0 {
-            " (the repository's pre-push hook did not run: Capi runs no hooks when it pushes)"
+            " (the repository's pre-push hook did not run: Quoll runs no hooks when it pushes)"
         } else {
             ""
         }
@@ -28,7 +28,7 @@ impl SkippedHook {
     /// At the end of the PR's text.
     pub fn in_pr(&self) -> &'static str {
         if self.0 {
-            "\n\n_Pushed by Capi, without the repository's `pre-push` hook._"
+            "\n\n_Pushed by Quoll, without the repository's `pre-push` hook._"
         } else {
             ""
         }

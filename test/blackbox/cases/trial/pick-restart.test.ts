@@ -134,7 +134,7 @@ describe.skipIf(!realDaemonAvailable())(
       git(w.repo, 'branch', '-D', `captain/${task.id}-try-1`);
       await w.daemon.start();
       const asks = (await w.capJson<{ items: Ask[] }>`ask list`).items;
-      expect(asks.map((a) => a.body).join('\n')).toContain('Capi stopped while variant 1');
+      expect(asks.map((a) => a.body).join('\n')).toContain('Quoll stopped while variant 1');
       expect((await w.capJson<{ state: string }>`trial show ${id}`).state).toBe('done');
       await w.capJson`trial pick ${id} --variant ${'2'} --reason ${'the other one'}`;
     });

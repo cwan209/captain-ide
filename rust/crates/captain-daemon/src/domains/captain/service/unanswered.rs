@@ -17,8 +17,8 @@ use captain_protocol::{CaptainError, renamed};
 use super::recall::RECALLED;
 use super::{Captain, wire_text};
 
-const CUT_OFF: &str = "Capi's daemon restarted";
-pub(super) const CRASHED: &str = "Capi's process ended unexpectedly";
+const CUT_OFF: &str = "Quoll's daemon restarted";
+pub(super) const CRASHED: &str = "Quoll's process ended unexpectedly";
 
 /// The daemon's own upkeep: nothing is lost with it (the next checkpoint is asked for again).
 const UPKEEP: [&str; 4] = [
@@ -45,7 +45,7 @@ fn unanswered<'a>(
     // Stopped on purpose, or with nothing left to answer: nothing before it comes back.
     let stopped = items
         .iter()
-        .rposition(|m| m.kind == Event && renamed(&m.body).starts_with("Capi stopped ("));
+        .rposition(|m| m.kind == Event && renamed(&m.body).starts_with("Quoll stopped ("));
     let items = &items[stopped.map_or(0, |i| i + 1)..];
     let told: HashSet<&str> = items
         .iter()
@@ -256,8 +256,8 @@ mod tests {
     #[test]
     fn what_was_taken_back_stopped_or_upkeep_stays_away() {
         let rows = [
-            ("0", ME, UserText, "before Capi stopped"),
-            ("n", SYS, Event, "Capi stopped (killed)"),
+            ("0", ME, UserText, "before Quoll stopped"),
+            ("n", SYS, Event, "Quoll stopped (killed)"),
             ("1", ME, UserText, "taken back"),
             ("1", ME, Event, "recalled m_2 withdrawn"),
             ("2", ME, UserText, "escaped"),

@@ -229,7 +229,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         task_id: a.task_id.clone(),
         kind,
         label: asker(d, a, kind).unwrap_or(label),
-        title: node.map_or_else(|| "Capi".to_owned(), |n| n.title.clone()),
+        title: node.map_or_else(|| "Quoll".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
         version: quiet::version(d, a),
         body: shown,
@@ -248,7 +248,7 @@ fn asker(d: &Data, a: &Ask, kind: Kind) -> Option<&'static str> {
         return None;
     }
     if a.author == "captain" {
-        return Some(t!("Capi 问你", "Capi asks you"));
+        return Some(t!("Quoll 问你", "Quoll asks you"));
     }
     let run = d.runs.get(a.run_id.as_ref()?)?;
     (run.role == "leader").then(|| t!("负责人问你", "The leader asks you"))
@@ -435,9 +435,9 @@ fn terminal_why(line: &str) -> String {
     let why = line.trim_end_matches(ANSWER_IN_TERMINAL).trim();
     let now = captain_protocol::renamed(why);
     let why = match &*now {
-        "Capi stopped waiting for a decision." => t!(
-            "等了太久没人处理，Capi 不再替你等了。",
-            "Nobody answered for too long; Capi stopped waiting for you. "
+        "Quoll stopped waiting for a decision." => t!(
+            "等了太久没人处理，Quoll 不再替你等了。",
+            "Nobody answered for too long; Quoll stopped waiting for you. "
         ),
         "Claude Code asks in its own dialog." => t!(
             "Claude Code 在它自己的对话框里问。",

@@ -88,7 +88,7 @@ impl Verify {
 fn leader_brief(task_id: &str, title: &str, dir: &str, brief: &str) -> String {
     let id = short_id(task_id);
     format!(
-        "[capi] Check the subtask \"{title}\" ({id}) before it counts as done: this time you are its verifier, instead of a separate agent. The work is in `{dir}`, not in your own directory: run every command there (`git -C {dir} …`, `cd {dir} && …`) and change nothing in it. Judge it against its acceptance criteria as they are written, not against what you meant when you wrote them. Record exactly one verdict with `capi verdict record --task-id {id} …` before this turn ends and do nothing else in it: Capi tells the worker the result.\n\n{brief}",
+        "[capi] Check the subtask \"{title}\" ({id}) before it counts as done: this time you are its verifier, instead of a separate agent. The work is in `{dir}`, not in your own directory: run every command there (`git -C {dir} …`, `cd {dir} && …`) and change nothing in it. Judge it against its acceptance criteria as they are written, not against what you meant when you wrote them. Record exactly one verdict with `capi verdict record --task-id {id} …` before this turn ends and do nothing else in it: Quoll tells the worker the result.\n\n{brief}",
     )
 }
 

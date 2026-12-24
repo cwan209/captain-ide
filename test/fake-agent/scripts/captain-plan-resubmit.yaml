@@ -1,6 +1,6 @@
-# Capi submits, fixes the plan check's finding and resubmits (no second check: #194), then the
-# person sends the plan back and Capi resubmits again (checked again, Mac mini 12/21).
-reply: 'Capi: {input}'
+# Quoll submits, fixes the plan check's finding and resubmits (no second check: #194), then the
+# person sends the plan back and Quoll resubmits again (checked again, Mac mini 12/21).
+reply: 'Quoll: {input}'
 steps:
   - sh: |
       set -e

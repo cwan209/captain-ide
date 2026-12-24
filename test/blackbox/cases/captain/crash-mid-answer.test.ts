@@ -7,7 +7,7 @@ import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../ha
 
 afterEach(closeAllWorlds);
 
-const CRASHED = "Capi's process ended unexpectedly";
+const CRASHED = "Quoll's process ended unexpectedly";
 
 async function until(what: string, fn: () => Promise<boolean>, ms = 30_000): Promise<void> {
   const end = Date.now() + ms;
@@ -34,7 +34,7 @@ const cards = async (w: World) =>
 /** Kills the fake Captain of this test that started last, by its pid. */
 function crash(w: World): void {
   const pid = w.agentLog().findLast((e) => e.t === 'start')?.pid;
-  if (pid === undefined) throw new Error('no Capi started');
+  if (pid === undefined) throw new Error('no Quoll started');
   process.kill(pid, 'SIGKILL');
 }
 
@@ -45,12 +45,12 @@ async function hello(): Promise<World> {
   });
   await w.capJson`captain send ${'hello'}`;
   await until('the first answer', () => answered(w, 'Answered.'));
-  await until('an idle Capi', async () => (await run(w))?.state === 'idle');
+  await until('an idle Quoll', async () => (await run(w))?.state === 'idle');
   return w;
 }
 
 describe.skipIf(!realDaemonAvailable())(
-  "Capi's process dies while the daemon stays up",
+  "Quoll's process dies while the daemon stays up",
   { timeout: 90_000 },
   () => {
     test('in the middle of an answer: it starts again and nothing is lost', async () => {
@@ -62,7 +62,7 @@ describe.skipIf(!realDaemonAvailable())(
       await until('it queued', () => Promise.resolve(inputs(w).includes('is CI green?')));
 
       crash(w);
-      await until('Capi caught up', () => answered(w, 'Caught up.'));
+      await until('Quoll caught up', () => answered(w, 'Caught up.'));
       expect((await run(w))?.resumedFrom).toBe(before?.id);
       expect(notes(w)).toHaveLength(1);
       const [note = ''] = notes(w);
@@ -74,7 +74,7 @@ describe.skipIf(!realDaemonAvailable())(
     test('while idle: it stays closed and costs nothing until the next message', async () => {
       const w = await hello();
       crash(w);
-      await until('no Capi', async () => {
+      await until('no Quoll', async () => {
         const r = await run(w);
         return r === null || r.state === 'exited';
       });
@@ -99,7 +99,7 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`captain send ${'poison'}`;
       await until('the card', async () => (await cards(w)).length > 0);
       const [card = ''] = await cards(w);
-      expect(card).toContain('Capi stopped unexpectedly');
+      expect(card).toContain('Quoll stopped unexpectedly');
       expect(card).toContain('The person: poison');
       const starts = () => w.agentLog().filter((e) => e.t === 'start').length;
       const n = starts();

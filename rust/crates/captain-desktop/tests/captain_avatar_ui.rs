@@ -70,7 +70,7 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
         let of = |id: &'static str| w.find(id).bounds();
         let (mine, captains) = (of("captain-avatar-0"), of("captain-avatar-1"));
         assert_eq!(w.find("captain-avatar-0").label(), Some("你"));
-        assert_eq!(w.find("captain-avatar-1").label(), Some("Capi"));
+        assert_eq!(w.find("captain-avatar-1").label(), Some("Quoll"));
         // Two messages of Captain's in a row share one.
         assert!(w.try_find("captain-avatar-2").is_none());
 
@@ -90,7 +90,7 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
     rows.push(row("t_3", "user_text", "行"));
     chat(cx, &app, &rows, 2, "working");
     app.window(cx, |w, _| {
-        assert_eq!(w.find("captain-avatar-3").label(), Some("Capi"));
+        assert_eq!(w.find("captain-avatar-3").label(), Some("Quoll"));
         let bubble = w.find("captain-thinking").bounds();
         assert_eq!(
             w.find("captain-avatar-3").bounds().top(),

@@ -228,7 +228,7 @@ impl Reader {
             "Claude Code system prompt".into(),
             whole - role,
         ));
-        raw.push((ContextKind::Role, "Capi role prompt".into(), role));
+        raw.push((ContextKind::Role, "Quoll role prompt".into(), role));
         let mut added = 0.0;
         for (name, est) in &self.atts {
             added += est;
@@ -333,7 +333,7 @@ mod tests {
                 "Bash",
                 "Grep",
                 "Claude Code system prompt",
-                "Capi role prompt",
+                "Quoll role prompt",
                 "skill list",
                 "brief",
                 "other reminders"

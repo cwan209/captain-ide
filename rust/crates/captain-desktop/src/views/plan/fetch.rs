@@ -100,7 +100,10 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
             super::table::rows::prose_only(&mut doc, &d.root_id);
             d.doc = Some(doc);
         }
-        Part::Threads => d.threads = parse::<Threads>("comment.list", plan_threads(v))?.threads,
+        Part::Threads => {
+            d.threads = parse::<Threads>("comment.list", plan_threads(v))?.threads;
+            d.threads.retain(|t| !t.for_the_leader());
+        }
         Part::Asks => d.all_reviews = parse::<Asks>("ask.list", v)?.items,
         Part::Runs => {
             d.runs = parse::<Runs>("run.list", v)?
@@ -141,11 +144,44 @@ mod tests {
             Part::Doc,
             Err(CaptainError::new(ErrorCode::Internal, "gone")),
         );
-        assert_eq!(d.error.as_deref(), Some("Capi 内部出错：gone"));
+        assert_eq!(d.error.as_deref(), Some("Quoll 内部出错：gone"));
         assert!(d.doc.is_some());
         // Not the snapshot's shape: refused, not half-parsed.
         apply(&mut d, Part::Threads, Ok(json!({"nope": 1})));
         assert!(d.error.is_some());
+    }
+
+    /// Luke 12/24: "you need not show me these, let the leader handle them".
+    #[test]
+    fn what_the_plan_check_found_is_not_the_persons_to_read() {
+        const RUN: &str = "run:r_00000000000000000000000000000001";
+        let thread = |n: usize, label: Option<&str>, authors: &[&str]| {
+            let id = format!("ct_{n:032x}");
+            let at = "2026-12-24T01:00:00.000Z";
+            let comment = |(i, who): (usize, &&str)| {
+                json!({"id": format!("c_{n:016x}{i:016x}"), "threadId": id, "author": who,
+                       "body": "x", "createdAt": at})
+            };
+            json!({
+                "id": id, "taskId": "t_00000000000000000000000000000001",
+                "rootId": "t_00000000000000000000000000000001", "field": "node", "quote": "",
+                "prefix": "", "suffix": "", "state": "open", "label": label, "anchor": null,
+                "createdAt": at, "updatedAt": at,
+                "comments": authors.iter().enumerate().map(comment).collect::<Vec<_>>(),
+            })
+        };
+        let mut d = PlanData::default();
+        let all = [
+            thread(1, None, &["user", RUN]),
+            thread(2, Some("order"), &[RUN, "captain"]),
+            thread(3, Some("reshape:granularity"), &[RUN]),
+            // The person answered this one: it is their talk now.
+            thread(4, Some("unclear"), &[RUN, "user"]),
+        ];
+        apply(&mut d, Part::Threads, Ok(json!({"threads": all})));
+        assert_eq!(d.error, None);
+        let left: Vec<&str> = d.threads.iter().map(|t| &t.id[t.id.len() - 1..]).collect();
+        assert_eq!(left, ["1", "4"]);
     }
 
     #[test]

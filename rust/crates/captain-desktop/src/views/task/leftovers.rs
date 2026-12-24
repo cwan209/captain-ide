@@ -85,8 +85,8 @@ pub fn words(call: &Call) -> Words {
                 "Some changes can't be kept in the archive"
             ),
             text: t!(
-                "这些文件没提交，而且里面另有一个 git 仓库，Capi 存不了。现在归档，它们就没了。",
-                "These files are not committed, and they contain another git repository, which Capi can't save. Archiving now loses them."
+                "这些文件没提交，而且里面另有一个 git 仓库，Quoll 存不了。现在归档，它们就没了。",
+                "These files are not committed, and they contain another git repository, which Quoll can't save. Archiving now loses them."
             ),
             discard: t!("丢弃并归档", "Discard and archive"),
         }

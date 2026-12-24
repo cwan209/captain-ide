@@ -50,7 +50,7 @@ impl Verify {
     pub(super) fn tell_undone(&self, task_id: &str, kept: &Kept) -> Result<(), CaptainError> {
         let (files, branch) = (names(&kept.files), &kept.branch);
         let text = format!(
-            "{files} changed while the task was being verified. Capi cannot tell whether you or the verifier did it, so it is checking the task again without the change and kept it on branch {branch}. If it is yours: `git show {branch}` shows it, `git cherry-pick {branch}` brings it back."
+            "{files} changed while the task was being verified. Quoll cannot tell whether you or the verifier did it, so it is checking the task again without the change and kept it on branch {branch}. If it is yours: `git show {branch}` shows it, `git cherry-pick {branch}` brings it back."
         );
         let log = LogParams {
             id: task_id.to_owned(),
@@ -79,7 +79,7 @@ impl Verify {
             || "Nothing there was undone.".to_owned(),
             |k| {
                 format!(
-                    "Capi could not put it all back; {} as changed are on branch {}.",
+                    "Quoll could not put it all back; {} as changed are on branch {}.",
                     names(&k.files),
                     k.branch
                 )

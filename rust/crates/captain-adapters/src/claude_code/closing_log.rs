@@ -21,7 +21,7 @@ struct Reader {
 }
 
 /// All notes Captain types into a session it resumed hold this: they are not the person's.
-const RESUMED: &str = "Capi restarted";
+const RESUMED: &str = "Quoll restarted";
 
 impl Reader {
     fn line(&mut self, rec: &Value) {
@@ -197,7 +197,7 @@ mod tests {
         news["isMeta"] = json!(true);
         for next in [
             news,
-            prompt("human", "Capi restarted and your session was resumed."),
+            prompt("human", "Quoll restarted and your session was resumed."),
         ] {
             let mut more = lines.clone();
             more.extend([next, said("m7", "All of it works.")]);

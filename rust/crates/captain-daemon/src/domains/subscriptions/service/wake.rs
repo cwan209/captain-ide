@@ -200,10 +200,10 @@ impl Subscriptions {
             }
         });
         let text = if let [one] = lines.as_slice() {
-            format!("[Capi] {one}")
+            format!("[Quoll] {one}")
         } else {
             let list: Vec<String> = lines.iter().map(|l| format!("- {l}")).collect();
-            format!("[Capi] Updates from watched sources:\n{}", list.join("\n"))
+            format!("[Quoll] Updates from watched sources:\n{}", list.join("\n"))
         };
         let target = target.to_owned();
         let me = Arc::clone(&self);

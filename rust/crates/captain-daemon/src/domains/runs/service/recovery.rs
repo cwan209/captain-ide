@@ -135,7 +135,7 @@ impl Runs {
                 .query(|c| c.ask_open_stuck_of_run(&run.id))
                 .unwrap_or_default();
             for a in &stuck {
-                self.dismiss(&a.id, "its run was interrupted by a Capi restart");
+                self.dismiss(&a.id, "its run was interrupted by a Quoll restart");
             }
             if self.set_variant_aside(&item) {
                 continue;
@@ -187,7 +187,7 @@ impl Runs {
                 .is_some_and(|a| a.capabilities().resume);
             if run.session_ref.is_none() || !resumable {
                 ask(format!(
-                    "Run {} was {was} when the Capi daemon stopped and cannot be resumed. Start it again.",
+                    "Run {} was {was} when the Quoll daemon stopped and cannot be resumed. Start it again.",
                     run.id
                 ));
                 report.asked.push(run.id.clone());
@@ -308,7 +308,7 @@ impl Runs {
                 }
                 Err(e) => {
                     ask(format!(
-                        "Run {} was {was} when the Capi daemon stopped; resuming it failed. Start it again.",
+                        "Run {} was {was} when the Quoll daemon stopped; resuming it failed. Start it again.",
                         run.id
                     ));
                     report.asked.push(run.id.clone());
@@ -324,7 +324,7 @@ impl Runs {
     /// The process that asked is gone, so nobody can act on an answer to its permission requests
     /// (Mac mini 12/16) or to what blocked it in its terminal (#678).
     pub(super) fn close_dead_dialogs(&self, run_id: &str) {
-        self.close_stale_permissions(run_id, "its run was interrupted by a Capi restart", None);
+        self.close_stale_permissions(run_id, "its run was interrupted by a Quoll restart", None);
         self.close_blocked_asks(run_id);
     }
 
@@ -337,7 +337,7 @@ impl Runs {
             id,
             kind: "note".into(),
             text: format!(
-                "Run {} was {was} when the Capi daemon stopped. Its session went on as {next}, told to check the step it was in.",
+                "Run {} was {was} when the Quoll daemon stopped. Its session went on as {next}, told to check the step it was in.",
                 run.id
             ),
         };
@@ -567,8 +567,8 @@ impl Runs {
         (reaped.iter().flatten().count(), with_children)
     }
 
-    /// Ends what is left of one recorded run. Whether more than its root was still alive; `None`
-    /// when it is not this home's.
+    /// Ends what is left of one recorded run. Whether work of its own was still alive, beside its
+    /// root and our hooks; `None` when it is not this home's.
     async fn reap_orphan(
         &self,
         rec: &supervisor::proc_tree::ProcRecord,
@@ -594,11 +594,18 @@ impl Runs {
         refs.extend(rec.tree.iter().cloned());
         let (id, home) = (&rec.run_id, &self.opts.home);
         let killed = supervisor::left_behind::end(id, home, &refs, self.opts.grace).await;
-        if !killed.is_empty() {
-            tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
+        if !killed.pids.is_empty() {
+            tracing::warn!(
+                run_id = rec.run_id,
+                ?killed,
+                "killed orphaned run processes"
+            );
         }
         let _ = std::fs::remove_file(path);
-        Some(killed.iter().any(|p| *p != rec.root.pid))
+        // An agent whose terminal went with the daemon says so in a hook, and its status line runs
+        // on its own: an idle one was told its background work was lost, and spent a turn on that.
+        let work = |p: &&i32| **p != rec.root.pid && !killed.hooks.contains(p);
+        Some(killed.pids.iter().any(|p| work(&p)))
     }
 
     /// Startup (§7.2 step 4): spooled hooks, then orphans, then runs the DB still calls live.

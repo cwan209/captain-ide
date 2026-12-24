@@ -1,5 +1,5 @@
 # A leader started by the scheduler (#101): tries to touch another tree (must be refused), answers
-# the worker's question, and records that Capi told it about the worker's progress.
+# the worker's question, and records that Quoll told it about the worker's progress.
 - sh: |
     J="node $FAKE_AGENT_DIR/jget.ts"
     ME=$(capi whoami --json | $J data.taskId)

@@ -240,7 +240,7 @@ impl Asks {
                 self.tell_run(
                     target,
                     format!(
-                        "[Capi] Answer to your question {} from {}:\n{}",
+                        "[Quoll] Answer to your question {} from {}:\n{}",
                         short_id(&ask.id),
                         call.caller.actor,
                         p.text
@@ -369,7 +369,7 @@ impl Asks {
         self.tell_run(
             target,
             [
-                format!("[Capi] {what} {id} for you from {from}{task}:"),
+                format!("[Quoll] {what} {id} for you from {from}{task}:"),
                 ask.body.clone(),
                 String::new(),
                 format!("{how}: capi ask answer {id} --text \"...\""),

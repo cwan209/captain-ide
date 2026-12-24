@@ -412,7 +412,7 @@ fn a_pr_named_only_in_history_is_a_plain_link(cx: &mut TestAppContext) {
                          "text": "note: No PR host: merged captain/t_root into main by fast-forward, \
                                   2c51dea → 77f8b9b. Previous main was 2c51dea1; to undo: …"},
                         {"seq": 2, "ts": "x", "actor": "system", "type": "task.logged",
-                         "text": "note: PR attached (opened by Capi, draft): https://github.com/o/r/pull/7"}
+                         "text": "note: PR attached (opened by Quoll, draft): https://github.com/o/r/pull/7"}
                     ], "nextCursor": null}),
                     _ => serde_json::json!({"items": []}),
                 })

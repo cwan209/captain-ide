@@ -1,5 +1,5 @@
 # A worker whose first start finds its worktree's trust entry gone (another Claude wrote back a stale
-# ~/.claude.json, #173): Capi should restart it, not leave it at the dialog.
+# ~/.claude.json, #173): Quoll should restart it, not leave it at the dialog.
 trust_lost_first_start: true
 steps:
   - stop: 'Done.'

@@ -13,23 +13,23 @@ const CANNOT: &str = "无法"; // lang: as-is
 pub fn offline(error: Option<&str>) -> (String, Option<String>) {
     let Some(e) = error else {
         return (
-            t!("正在连接 Capi 后台…", "Connecting to the Capi daemon…").to_owned(),
+            t!("正在连接 Quoll 后台…", "Connecting to the Quoll daemon…").to_owned(),
             None,
         );
     };
-    let short = if e.starts_with(STARTING) || e.starts_with("Starting the Capi daemon") {
+    let short = if e.starts_with(STARTING) || e.starts_with("Starting the Quoll daemon") {
         return (e.to_owned(), None);
     } else if e.starts_with("capi daemon") || e.starts_with(CANNOT) || e.starts_with("Cannot") {
         t!(
-            "未连接：Capi 后台启动失败",
-            "Offline: the Capi daemon failed to start"
+            "未连接：Quoll 后台启动失败",
+            "Offline: the Quoll daemon failed to start"
         )
     } else if e.contains("daemon is starting") {
         // It resumes one agent after the other, which takes seconds for each.
         return (
             t!(
-                "Capi 后台正在启动，在接回 agent…",
-                "The Capi daemon is starting and resuming agents…"
+                "Quoll 后台正在启动，在接回 agent…",
+                "The Quoll daemon is starting and resuming agents…"
             )
             .to_owned(),
             None,
@@ -41,8 +41,8 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
         )
     } else if e.contains("not running") {
         t!(
-            "未连接：Capi 后台没在运行",
-            "Offline: the Capi daemon is not running"
+            "未连接：Quoll 后台没在运行",
+            "Offline: the Quoll daemon is not running"
         )
     } else if e.contains("protocol")
         || e.contains("version")
@@ -50,18 +50,18 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
         || (e.starts_with("invalid ") && e.contains(" result: "))
     {
         t!(
-            "未连接：后台版本不一致，请更新 Capi",
-            "Offline: daemon version mismatch, update Capi"
+            "未连接：后台版本不一致，请更新 Quoll",
+            "Offline: daemon version mismatch, update Quoll"
         )
     } else if e.contains("permission") || e.contains("EACCES") {
         t!(
-            "未连接：没有权限连 Capi 后台",
-            "Offline: no permission to reach the Capi daemon"
+            "未连接：没有权限连 Quoll 后台",
+            "Offline: no permission to reach the Quoll daemon"
         )
     } else {
         t!(
-            "未连接：和 Capi 后台的连接断了",
-            "Offline: lost the connection to the Capi daemon"
+            "未连接：和 Quoll 后台的连接断了",
+            "Offline: lost the connection to the Quoll daemon"
         )
     };
     (short.to_owned(), Some(e.to_owned()))
@@ -72,8 +72,8 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
 pub fn silent() -> (String, Option<String>) {
     (
         t!(
-            "Capi 后台没有回应",
-            "The Capi daemon is not answering"
+            "Quoll 后台没有回应",
+            "The Quoll daemon is not answering"
         )
         .to_owned(),
         Some(
@@ -94,8 +94,8 @@ pub fn outdated(app: &str, daemon: Option<&str>) -> Option<&'static str> {
     let daemon = daemon.filter(|d| !d.is_empty())?;
     (app != "dev" && daemon != app).then(|| {
         t!(
-            "Capi 已更新：点这里重新打开",
-            "Capi was updated: click to reopen"
+            "Quoll 已更新：点这里重新打开",
+            "Quoll was updated: click to reopen"
         )
     })
 }
@@ -115,26 +115,26 @@ mod tests {
 
     #[test]
     fn says_what_it_means_without_paths() {
-        assert_eq!(offline(None).0, "正在连接 Capi 后台…");
+        assert_eq!(offline(None).0, "正在连接 Quoll 后台…");
         let (s, d) = offline(Some(
             "captaind is not running (ENOENT at /Users/x/.captain/captaind.sock)",
         ));
-        assert_eq!(s, "未连接：Capi 后台没在运行");
+        assert_eq!(s, "未连接：Quoll 后台没在运行");
         assert!(d.is_some_and(|d| d.contains("ENOENT")));
         assert_eq!(
-            offline(Some("正在启动 Capi 后台…")).0,
-            "正在启动 Capi 后台…"
+            offline(Some("正在启动 Quoll 后台…")).0,
+            "正在启动 Quoll 后台…"
         );
         assert_eq!(
             offline(Some(
                 "capi daemon start 失败：Bootstrap failed（captaind is not running …）"
             ))
             .0,
-            "未连接：Capi 后台启动失败"
+            "未连接：Quoll 后台启动失败"
         );
         assert_eq!(
             offline(Some("captaind closed the connection")).0,
-            "未连接：和 Capi 后台的连接断了"
+            "未连接：和 Quoll 后台的连接断了"
         );
         let (s, d) = offline(Some(
             "the answer to task.tree is too large to send: frame of 17000000 bytes exceeds 16777216",
@@ -146,11 +146,11 @@ mod tests {
                 "invalid task.tree result: nodes.0.task: \"id\" is a required property"
             ))
             .0,
-            "未连接：后台版本不一致，请更新 Capi"
+            "未连接：后台版本不一致，请更新 Quoll"
         );
         assert_eq!(
             offline(Some("daemon is starting")).0,
-            "Capi 后台正在启动，在接回 agent…"
+            "Quoll 后台正在启动，在接回 agent…"
         );
         assert!(!offline(Some("anything at /Users/x/y")).0.contains("/Users"));
     }

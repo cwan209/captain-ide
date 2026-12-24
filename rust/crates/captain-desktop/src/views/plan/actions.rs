@@ -13,7 +13,7 @@ use crate::{t, tf};
 
 /// A plan Captain submitted carries this in its ask body (protocol `PLAN_REVIEW_SEND_BACK`); the
 /// person's own plan does not, and has nobody to send it back to.
-pub const SEND_BACK: &str = "Send it back to Capi";
+pub const SEND_BACK: &str = "Send it back to Quoll";
 
 /// A control's daemon call with the words around it: `label` names it in a refusal, `ok` is the
 /// notice on success, and a `confirm` item asks once more before `call` goes out (confirmed).
@@ -94,8 +94,8 @@ pub fn check(root: &PlanNode) -> Action {
     action(
         t!("计划检查", "Plan check"),
         t!(
-            "计划检查开始了，意见会写成评论",
-            "Plan check started; findings arrive as comments"
+            "计划检查开始了，查出的问题由负责人处理",
+            "Plan check started; the leader deals with what it finds"
         ),
         "plan.check",
         json!({"id": root.id}),

@@ -37,7 +37,7 @@ impl Base {
         let mut out = String::new();
         if let Some(below) = &self.below {
             out.push_str(&format_note(&format!(
-                "Stacked on {below}: this PR shows only its own changes. Merge that one first; Capi then points this one at the default branch."
+                "Stacked on {below}: this PR shows only its own changes. Merge that one first; Quoll then points this one at the default branch."
             )));
         }
         if !self.also.is_empty() {
@@ -100,7 +100,7 @@ impl ShipTrees {
         Err(CaptainError::new(
             ErrorCode::Conflict,
             format!(
-                "{} has no main or master, and more than one other branch, so Capi can't tell which one finished work goes into. Name it with `{} config init.defaultBranch <branch>`, then try again",
+                "{} has no main or master, and more than one other branch, so Quoll can't tell which one finished work goes into. Name it with `{} config init.defaultBranch <branch>`, then try again",
                 repo.display(),
                 git_in(repo)
             ),

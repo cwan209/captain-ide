@@ -59,7 +59,7 @@ fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("captain-title").label(),
-            Some("Capi ○ 空闲 opus · 上下文 12%")
+            Some("Quoll ○ 空闲 opus · 上下文 12%")
         );
         // Captain is in the middle; the cards are in the column to its right.
         let captain = w.find("captain-input").bounds();
@@ -78,7 +78,7 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
     };
     let page = serde_json::json!({"nextCursor": null, "items": [
         item("user", "user_text", "你好"),
-        item("user", "assistant_text", "我是 **Capi**。"),
+        item("user", "assistant_text", "我是 **Quoll**。"),
         item("agent", "user_text", "Another Claude session sent a message: … permission laundering."),
     ]});
     cx.update(|cx| {
@@ -101,7 +101,7 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         assert_eq!(w.find("captain-msg-0").label(), Some("你：你好"));
         assert_eq!(
             w.find("captain-msg-1").label(),
-            Some("Capi：我是 **Capi**。")
+            Some("Quoll：我是 **Quoll**。")
         );
         assert!(w.try_find("captain-msg-2").is_none());
         assert!(w.try_find("captain-thinking").is_none());
@@ -111,7 +111,7 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
     captain_status(cx, &app.store, "working");
     cx.run_until_parked();
     app.window(cx, |w, _| {
-        assert_eq!(w.find("captain-thinking").label(), Some("Capi 在想"));
+        assert_eq!(w.find("captain-thinking").label(), Some("Quoll 在想"));
         let mark = w.find("captain-thinking").bounds();
         let newest = w.find("captain-msg-1").bounds();
         assert!(mark.origin.y >= newest.origin.y + newest.size.height);
@@ -161,7 +161,7 @@ fn captain_held_at_the_trust_check_shows_the_card_in_its_panel(cx: &mut TestAppC
     data.loose_asks.push(Ask {
         id: "a_trust".into(),
         kind: "stuck".into(),
-        body: "Claude has not been trusted in the workspace /w/repos, so Capi cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
+        body: "Claude has not been trusted in the workspace /w/repos, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
         state: "open".into(),
         route_to: "user".into(),
         ..Ask::default()
@@ -173,7 +173,7 @@ fn captain_held_at_the_trust_check_shows_the_card_in_its_panel(cx: &mut TestAppC
             .label()
             .unwrap_or_default()
             .to_owned();
-        assert!(title.starts_with("Capi ⚠ 等你信任工作区"), "{title}");
+        assert!(title.starts_with("Quoll ⚠ 等你信任工作区"), "{title}");
         let card = w
             .find("captain-trust")
             .label()
@@ -306,7 +306,7 @@ fn captain_news_during_a_history_read_is_read_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(history(cx), 2, "the news during the read is read again");
     app.window(cx, |w, _| {
-        assert_eq!(w.find("captain-msg-1").label(), Some("Capi：在，刚看完。"));
+        assert_eq!(w.find("captain-msg-1").label(), Some("Quoll：在，刚看完。"));
         // Every message says when; another day than today names the day.
         for id in ["captain-time-0", "captain-time-1"] {
             let stamp = w.find(id).label().unwrap_or_default().to_owned();
@@ -423,12 +423,12 @@ fn the_switch_key_shows_the_terminal_and_back(cx: &mut TestAppContext) {
     let mode = |cx: &mut TestAppContext| {
         app.window(cx, |w, _| w.find("captain-mode").label().map(str::to_owned))
     };
-    assert_eq!(mode(cx).as_deref(), Some("Capi 终端"));
+    assert_eq!(mode(cx).as_deref(), Some("Quoll 终端"));
     app.window(cx, |w, cx| w.press(KEYS[4], cx));
     assert_eq!(mode(cx).as_deref(), Some("对话"));
     // Back in the chat the keys go to the input box: typing and Enter sends.
     app.window(cx, |w, cx| w.press(KEYS[4], cx));
-    assert_eq!(mode(cx).as_deref(), Some("Capi 终端"));
+    assert_eq!(mode(cx).as_deref(), Some("Quoll 终端"));
     app.window(cx, |w, cx| w.input("你好", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     let calls = app.calls(cx);

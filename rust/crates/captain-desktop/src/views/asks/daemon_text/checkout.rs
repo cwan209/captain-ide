@@ -34,8 +34,8 @@ pub(super) fn half_merged(why: &str) -> Option<String> {
         tf!("有冲突的文件：\n{f}\n", "Files with conflicts:\n{f}\n")
     });
     Some(tf!(
-        "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：{place}\n{files}先把它做完，不要把冲突标记提交进去。不想要了就运行 `{abort}`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Capi 会先合并再验收。",
-        "Subtasks are done, but not merged into this task: a merge or rebase in its folder is not finished.\nFolder: {place}\n{files}Finish it, without committing conflict markers. Or give it up with `{abort}`, which also drops what is solved so far.\nThen click “Verify again”: Capi merges first, then checks."
+        "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：{place}\n{files}先把它做完，不要把冲突标记提交进去。不想要了就运行 `{abort}`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Quoll 会先合并再验收。",
+        "Subtasks are done, but not merged into this task: a merge or rebase in its folder is not finished.\nFolder: {place}\n{files}Finish it, without committing conflict markers. Or give it up with `{abort}`, which also drops what is solved so far.\nThen click “Verify again”: Quoll merges first, then checks."
     ))
 }
 

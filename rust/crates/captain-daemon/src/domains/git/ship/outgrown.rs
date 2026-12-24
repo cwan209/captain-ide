@@ -432,7 +432,7 @@ pub(super) fn agent_note(
         )
     };
     format!(
-        "[capi] Task {} \"{}\" was done and verified, but its PR is not ready to merge: {what}. {} The task is open again; resolving this is your job. {job} Capi updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+        "[capi] Task {} \"{}\" was done and verified, but its PR is not ready to merge: {what}. {} The task is open again; resolving this is your job. {job} Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
         short_id(id),
         task.title,
         o.url()

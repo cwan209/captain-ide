@@ -1,7 +1,7 @@
-# Capi, headless: looks at the tree, tells the person it is up through `capi captain say`, answers.
+# Quoll, headless: looks at the tree, tells the person it is up through `capi captain say`, answers.
 # Afterwards every message gets an echo, so tests can match answers to inputs.
-reply: 'Capi: {input}'
+reply: 'Quoll: {input}'
 steps:
   - sh: capi task tree --json >/dev/null && echo tree ok
   - sh: capi captain say "I am up and watching the task tree."
-  - stop: 'Hello, I am Capi. Nothing is running yet.'
+  - stop: 'Hello, I am Quoll. Nothing is running yet.'
