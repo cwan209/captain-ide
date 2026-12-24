@@ -7,9 +7,11 @@ pub(super) mod decided;
 use super::{Verify, findings, lessons, person, proven, told};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
+use crate::domains::sources::pr_checks::last_seen;
+use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::verify::uncommitted::sections;
 use crate::domains::workspace_config::PullRequestMode;
-use captain_core::Task;
+use captain_core::{Core, Task};
 use captain_protocol::CaptainError;
 
 /// The one judgement beyond the criteria: a task that did none of what it was for never passes.
@@ -43,9 +45,31 @@ fn running() -> String {
 /// the criterion came back as a third card (real Claude, 12/24, round 8).
 const ALLOWED: &str = "- The person allowed the worker to run the commands below (one marked OUTSIDE SANDBOX, outside it), so the worker running them is approved, not a way around a limit. That does not hold for you: run again only what is one of the repository's own checks, as your instructions say, and nothing that changes or deletes something. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
 
+fn gets_pr(c: &Core, task: &Task) -> Result<bool, CaptainError> {
+    Ok(task.parent_id.is_none() || c.is_pr_unit(task)?)
+}
+
+/// Those of `prs` that were neither merged nor closed: one that was does not hold this work.
+fn still_open(c: &Core, prs: &[String]) -> Result<Vec<String>, CaptainError> {
+    let mut open = Vec::new();
+    for url in prs {
+        let key = prs_in(url).into_iter().next().map(|(key, _)| key);
+        let seen = match key {
+            Some(key) => last_seen(c, &key)?,
+            None => None,
+        };
+        if seen.is_none_or(|s| s.state == "OPEN") {
+            open.push(url.clone());
+        }
+    }
+    Ok(open)
+}
+
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
-/// task's PR once it passes.
+/// task's PR once it passes. That holds for a part with a PR of its own, and for new work on a task
+/// whose PR is merged: no check could see that PR, and its card had no other way out than to accept
+/// it as it was (real Claude, 12/25).
 fn pull_request(prs: &[String], opens_later: bool) -> String {
     const NO_GH: &str = "`gh` may not work for you (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Quoll has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
     if !prs.is_empty() {
@@ -56,7 +80,7 @@ fn pull_request(prs: &[String], opens_later: bool) -> String {
     }
     if opens_later {
         return format!(
-            "- Quoll has opened no pull request from this branch yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, so a criterion that a PR is open does not fail for that. {NO_GH}"
+            "- Quoll has opened no pull request for this work yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, which nobody can see before that: a criterion that a PR is open for this work is [pass], with \"opens after this check\" on its line. {NO_GH}"
         );
     }
     String::new()
@@ -120,8 +144,10 @@ impl Verify {
     /// The notes, the brief as the worker got it, and what a plan the person approved decided.
     fn stored(&self, id: &str) -> Result<(person::Notes, String, String), CaptainError> {
         self.store.query(|c| {
+            let mut notes = person::notes(c, id)?;
+            notes.prs = still_open(c, &notes.prs)?;
             Ok((
-                person::notes(c, id)?,
+                notes,
                 c.task_brief(id)?.brief,
                 decided::section(&c.plan_decided(id)?),
             ))
@@ -194,7 +220,7 @@ impl Verify {
             } else {
                 format!("{ALLOWED}\n{}", allowed.join("\n"))
             },
-            pull_request(&prs, delivers && task.parent_id.is_none()),
+            pull_request(&prs, delivers && self.store.query(|c| gets_pr(c, task))?),
             if delivers { CAPTAIN_PUSHES.to_owned() } else { String::new() },
         ]
         .into_iter()
