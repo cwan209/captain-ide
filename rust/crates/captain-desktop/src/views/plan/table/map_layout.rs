@@ -60,12 +60,15 @@ pub fn place(g: &Graph, sizes: &[(f32, f32)]) -> Placed {
         .enumerate()
         .map(|(i, &(top, end))| frame(g, i, top, end, &nodes))
         .collect();
+    let routes = routes(g, &columns, &nodes, &left, &widths, bottom);
+    // Only an arrow that goes round below the last row needs room there.
+    let lowest = routes.iter().flatten().map(|p| p.1).fold(bottom, f32::max);
     Placed {
-        routes: routes(g, &columns, &nodes, &left, &widths, bottom),
+        routes,
         labels: vec![None; g.edges.len()],
         groups,
         width: x - GUTTER + PAD * f(deepest) + 1.,
-        height: bottom + GAP,
+        height: lowest + 1.,
         nodes,
     }
 }
@@ -75,7 +78,7 @@ fn f(n: usize) -> f32 {
 }
 
 /// The number of steps before each node.
-fn columns(g: &Graph) -> Vec<usize> {
+pub(super) fn columns(g: &Graph) -> Vec<usize> {
     let mut out = vec![0; g.nodes.len()];
     // As many rounds as the longest chain; bad data with a circle stops there too.
     for _ in 0..g.nodes.len() {

@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use super::super::data::PlanData;
+use super::map_layout::columns;
 use super::rows::{TaskRow, children};
 use crate::ui::diagram::parse::{Dir, Edge, Graph, Group, Node, Shape, Stroke};
 
@@ -12,6 +13,11 @@ use crate::ui::diagram::parse::{Dir, Edge, Graph, Group, Node, Shape, Stroke};
 const MOST: usize = 60;
 /// Half-width characters in a line of a box.
 const LINE: usize = 22;
+/// The same where the picture has room to the side: most titles then need one line, and the tasks
+/// below stay in sight.
+const LONG_LINE: usize = 36;
+/// Steps that leave that room.
+const FEW: usize = 3;
 
 /// The graph, and the task of each of its nodes. `None` when no task waits for another.
 #[must_use]
@@ -51,7 +57,7 @@ pub fn graph(d: &PlanData, rows: &[TaskRow]) -> Option<(Graph, Vec<String>)> {
     (!edges.is_empty()).then(|| {
         let nodes = leaves.iter().map(|r| Node {
             id: r.id.clone(),
-            label: label(&r.number, &r.title),
+            label: Vec::new(),
             shape: Shape::Round,
             group: in_group(&r.parent_id),
         });
@@ -59,12 +65,17 @@ pub fn graph(d: &PlanData, rows: &[TaskRow]) -> Option<(Graph, Vec<String>)> {
             title: format!("{} {}", g.number, g.title),
             parent: in_group(&g.parent_id),
         });
-        let graph = Graph {
+        let mut graph = Graph {
             dir: Dir::Right,
             nodes: nodes.collect(),
             edges,
             groups: frames.collect(),
         };
+        let steps = columns(&graph).into_iter().max().map_or(0, |c| c + 1);
+        let line = if steps <= FEW { LONG_LINE } else { LINE };
+        for (n, r) in graph.nodes.iter_mut().zip(&leaves) {
+            n.label = label(&r.number, &r.title, line);
+        }
         (graph, leaves.iter().map(|r| r.id.clone()).collect())
     })
 }
@@ -116,14 +127,14 @@ fn reaches(pairs: &[(usize, usize)], a: usize, b: usize) -> bool {
 }
 
 /// Number and title in at most two lines, cut with "…".
-fn label(number: &str, title: &str) -> Vec<String> {
+fn label(number: &str, title: &str, line: usize) -> Vec<String> {
     let wide = |c: char| if c.is_ascii() { 1 } else { 2 };
     let mut lines = vec![String::new()];
     let mut used = 0;
     let text = format!("{number} {title}");
     for word in words(&text) {
         let w: usize = word.chars().map(wide).sum();
-        if used > 0 && used + w > LINE {
+        if used > 0 && used + w > line {
             if lines.len() == 2 {
                 if let Some(l) = lines.last_mut() {
                     l.truncate(l.trim_end().len());

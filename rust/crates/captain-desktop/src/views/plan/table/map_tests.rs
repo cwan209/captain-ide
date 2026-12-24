@@ -68,11 +68,25 @@ fn members_stand_in_their_groups_frame() {
 }
 
 #[test]
+fn a_picture_with_few_steps_is_wide_rather_than_high() {
+    let title = "重试日志接进 capi doctor";
+    let lines = |deps: &[(&str, &str)]| {
+        let mut d = with(deps);
+        d.nodes.iter_mut().find(|n| n.id == "t_0006").unwrap().title = title.into();
+        let (g, ids) = graph(&d, &rows(&d)).unwrap();
+        let at = ids.iter().position(|i| i == "t_0006").unwrap();
+        g.nodes[at].label.len()
+    };
+    assert_eq!(lines(&[("3", "4"), ("4", "6")]), 1);
+    assert_eq!(lines(&[("5", "3"), ("3", "4"), ("4", "6")]), 2);
+}
+
+#[test]
 fn a_long_title_takes_two_lines() {
-    assert_eq!(label("1", "接口"), ["1 接口"]);
+    assert_eq!(label("1", "接口", LINE), ["1 接口"]);
     assert_eq!(
-        label("2.1", "Write the stock reservation endpoint and more"),
+        label("2.1", "Write the stock reservation endpoint and more", LINE),
         ["2.1 Write the stock", "reservation endpoint…"]
     );
-    assert_eq!(label("1", &"字".repeat(40)).len(), 2);
+    assert_eq!(label("1", &"字".repeat(40), LINE).len(), 2);
 }
