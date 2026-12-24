@@ -105,10 +105,11 @@ describe.skipIf(!realDaemonAvailable())(
     });
 
     test('what breaks goes back to its agent, without a card', async () => {
-      const { w, land, count, verifiers, intent, cards, git, task } = await finished();
+      const { w, heard, land, count, verifiers, intent, cards, git, task } = await finished();
       await land('broken');
       await w.clock.advance('61s');
       await until('the agent to get it', async () => (await count('no longer passes with')) === 1);
+      await until('Captain to hear it', async () => (await heard('not to merge this PR')) === 1);
       await until('it to be mended', async () => (await verifiers()) === 3);
       await until('it to be done', async () => (await intent()) === 'done');
       await until('it to be pushed', () => {

@@ -34,6 +34,7 @@ mod part_pr;
 mod policy;
 mod raw;
 mod recall;
+mod recheck_news;
 mod structure;
 mod style_note;
 mod trust_ask;
