@@ -159,6 +159,28 @@ fn words_that_changed_with_a_task_are_told_too(cx: &mut TestAppContext) {
     );
 }
 
+/// The things left out stand on one line, and it came once for each of them (a real leader, 12/24).
+#[gpui_kit::test]
+fn a_line_of_several_things_is_shown_once(cx: &mut TestAppContext) {
+    let (_, page, _) = open_demo(1200., 3600., cx);
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let doc = p.data.doc.as_mut().unwrap();
+            let plan = doc.plan.as_mut().unwrap();
+            let opening = plan.parts.as_mut().unwrap().opening.as_mut().unwrap();
+            opening.left_out[0] = "下载文件时的重试".into();
+            for text in [&mut doc.markdown, &mut plan.prose] {
+                *text = text.replace("上传文件时的重试", "下载文件时的重试");
+            }
+            plan.version += 1;
+            p.landed(cx);
+        });
+    });
+    let spots = spots(&page, cx);
+    assert_eq!(spots.len(), 1);
+    assert_eq!(spots[0].was, ["这次故意不做：上传文件时的重试 ·…"]);
+}
+
 /// Nothing stands as it was: marks everywhere would say nothing.
 #[gpui_kit::test]
 fn another_plan_has_no_marks_on_everything(cx: &mut TestAppContext) {

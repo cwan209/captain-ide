@@ -143,5 +143,5 @@ fn not_changed_is_said_only_when_it_is_known(cx: &mut TestAppContext) {
     let head = |cx: &mut TestAppContext| page.read_with(cx, |p, _| p.news_head()).unwrap();
     assert_eq!(head(cx), "你的评论有了回答，等你批准");
     cx.update(|cx| page.update(cx, PlanPage::looked));
-    assert_eq!(head(cx), "你的评论有了回答，计划没有改，等你批准");
+    assert_eq!(head(cx), "你的评论有了回答，计划这次没有改，等你批准");
 }

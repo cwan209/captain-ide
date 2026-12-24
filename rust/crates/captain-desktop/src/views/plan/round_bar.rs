@@ -57,8 +57,13 @@ impl PlanPage {
     pub(super) fn round(&self, cx: &Context<Self>) -> Option<Round> {
         let now = now();
         let writer = Writer::of(self.store.read(cx).data(), &self.data.root_id);
-        round(&self.data, writer, now)
-            .filter(|r| r.stage != Stage::Stopped || now - self.watch.told_at >= TOLD)
+        let mut round = round(&self.data, writer, now)?;
+        // Told to go on, it takes a while to begin. Without a round the bar offered the old plan for
+        // approval meanwhile, and said that the comments had answers (real leader, 12/24).
+        if round.stage == Stage::Stopped && now - self.watch.told_at < TOLD {
+            round.stage = Stage::Handing;
+        }
+        Some(round)
     }
 
     pub(super) fn round_lines(&self, r: &Round, cx: &Context<Self>) -> Vec<String> {

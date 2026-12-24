@@ -180,7 +180,12 @@ fn a_leader_that_stopped_can_be_told_to_go_on(cx: &mut TestAppContext) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].params["id"], "r_1");
     // It takes a moment to begin: no second press meanwhile.
-    assert!(!p.bar(cx).1.contains(&"plan-go-on"));
+    let (said, buttons) = p.bar(cx);
+    assert!(!buttons.contains(&"plan-go-on"));
+    assert!(said.starts_with("正在把你的 1 条评论交给负责人"), "{said}");
+    // Nor an approval of a plan it is about to change.
+    p.click("plan-approve", cx);
+    assert!(calls(cx, &p.store, "plan.approve").is_empty());
 }
 
 #[gpui_kit::test]

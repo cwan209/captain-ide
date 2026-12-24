@@ -99,11 +99,8 @@ impl PlanPage {
         // While its writer is at work there is more to come.
         let stopped = stage == Some(Stage::Stopped);
         let news = if wait { None } else { self.news(cx) };
-        if let Some(head) = self.news_head().filter(|_| !wait && round.is_none()) {
-            b.lines[0] = head;
-        }
         // What it said when it handed the plan in is about the plan before these changes.
-        if at_work && !checking {
+        if (at_work || on_its_way) && !checking {
             b.note = None;
             b.moved = None;
         }
@@ -111,6 +108,19 @@ impl PlanPage {
         let moved = b.moved.take().filter(|_| news.is_none());
         // Else the round says it.
         let unmet = self.held().filter(|_| !wait);
+        if !wait && round.is_none() {
+            // "Awaits your approval" over a pick that holds it back said two things at once.
+            let picked = unmet.is_some().then(|| {
+                t!(
+                    "你选的还没写进计划，先不能批准",
+                    "What you picked is not in the plan yet, so it cannot be approved"
+                )
+                .to_owned()
+            });
+            if let Some(head) = picked.or_else(|| self.news_head()) {
+                b.lines[0] = head;
+            }
+        }
         let no = wait || unmet.is_some();
         if let Some(why) = unmet {
             b.lines.insert(1, why);

@@ -65,7 +65,7 @@ fn a_regrouped_plan_says_so_in_numbers() {
         [
             "PR：3 个 → 1 个",
             "任务：加了 1 个，换了位置 1 个，改了 1 个",
-            "决定：存哪里？ 现在是「文件」；新加了 1 个",
+            "决定：存哪里？ 现在写的是「文件」；新加了 1 个",
         ]
     );
 }
@@ -101,14 +101,19 @@ fn a_decision_that_is_gone_is_named() {
 #[test]
 fn an_option_in_other_words_is_not_another_choice() {
     let of = |choice: &str| plan(choice, vec![decision("过期的怎么标？", choice)]);
+    let with = |choice: &str, other: &str| {
+        let mut d = decision("过期的怎么标？", choice);
+        d.alternative = Some(other.into());
+        plan(choice, vec![d])
+    };
     let was = of("大写文字，并排到最前");
     assert_eq!(
         said(&was, &of("写「已过期」，并排到最前")),
-        ["决定：过期的怎么标？ 的选项改写作「写「已过期」，并排到最前」"]
+        ["决定：过期的怎么标？ 现在写的是「写「已过期」，并排到最前」"]
     );
     assert_eq!(
-        said(&was, &of("整行红色")),
-        ["决定：过期的怎么标？ 现在是「整行红色」"]
+        said(&with("大写", "变红"), &with("变红", "大写")),
+        ["决定：过期的怎么标？ 现在是「变红」"]
     );
 }
 

@@ -3,7 +3,7 @@
 
 use super::changed::{Change, Kind, Read};
 use super::data::{PlanData, PlanNode};
-use super::marks::{Place, blocks, reworded, spots};
+use super::marks::{Place, blocks, spots, switched};
 use super::parts::Decision;
 use crate::{t, tf};
 
@@ -109,12 +109,8 @@ fn decisions(read: &Read, now: &PlanData) -> Option<String> {
             let (old, new) = (was(&d.question).map(names).unwrap_or_default(), names(d));
             let old: Vec<&str> = old.iter().map(String::as_str).collect();
             let new: Vec<&str> = new.iter().map(String::as_str).collect();
-            if reworded(&old, &new) {
-                return tf!(
-                    "{q} 的选项改写作「{}」",
-                    "{q} the option now reads “{}”",
-                    d.choice
-                );
+            if !switched(&old, &new) {
+                return tf!("{q} 现在写的是「{}」", "{q} now reads “{}”", d.choice);
             }
             tf!("{q} 现在是「{}」", "{q} now “{}”", d.choice)
         })
