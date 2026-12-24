@@ -126,6 +126,32 @@ pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     }
 }
 
+/// A verdict without its account of Quoll's lessons ("Lesson 1, …: does not apply"), which says
+/// nothing to who reads the PR (real Claude, 12/24).
+pub(super) fn for_reviewers(summary: &str) -> String {
+    const DETAILS: &str = "Details:";
+    let lesson = |s: &str| {
+        s.trim_start_matches([' ', '-', '*'])
+            .strip_prefix("Lesson ")
+            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let mut lines: Vec<&str> = summary
+        .lines()
+        .filter(|l| !lesson(l))
+        .map(|l| match l.strip_prefix(DETAILS) {
+            Some(rest) if lesson(rest) => DETAILS,
+            _ => l,
+        })
+        .collect();
+    while lines
+        .last()
+        .is_some_and(|l| l.trim().is_empty() || l.trim() == DETAILS)
+    {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
 /// The line `PR title: …` of a brief, which the leader's guide asks for. A part that brought member
 /// login was called "Keep the bookings in an SQLite database (and 4 more)" (real Claude, 12/24).
 fn named(brief: &str) -> Option<String> {
@@ -329,7 +355,7 @@ impl ShipTrees {
             None => String::new(),
         };
         let verification = verdict.map_or_else(String::new, |v| {
-            format!("## Verification\n\n{}{at}", v.summary)
+            format!("## Verification\n\n{}{at}", for_reviewers(&v.summary))
         });
         let acceptance = if task.acceptance.is_empty() {
             String::new()

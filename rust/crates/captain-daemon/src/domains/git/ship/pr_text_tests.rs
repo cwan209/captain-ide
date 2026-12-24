@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::again::Pr;
 use super::landing::tests::Setup;
-use super::pr_text::{Commit, changes, parse, title};
+use super::pr_text::{Commit, changes, for_reviewers, parse, title};
 use super::units::Base;
 use crate::testkit::{commit_file, create, sh_git};
 
@@ -60,6 +60,18 @@ fn one_commit_gives_its_body_and_several_a_list() {
     let many = vec![commit("fix: a", ""); 32];
     let text = changes(&many).unwrap();
     assert!(text.ends_with("- … and 2 more commits"), "{text}");
+}
+
+#[test]
+fn a_reviewer_does_not_read_about_lessons() {
+    let mixed = "all 2 criteria hold\n\nDetails: Lesson 1, Ports: does not apply, no server\n\
+                 - Lesson 2, Dates: followed\nran `make test`\nLessons learned: none";
+    assert_eq!(
+        for_reviewers(mixed),
+        "all 2 criteria hold\n\nDetails:\nran `make test`\nLessons learned: none"
+    );
+    let only = "all 2 criteria hold\n\nDetails:\nLesson 1, Ports: does not apply";
+    assert_eq!(for_reviewers(only), "all 2 criteria hold");
 }
 
 #[tokio::test]

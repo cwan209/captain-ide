@@ -13,11 +13,13 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription,
     TestSupportExt as _, Window, div, relative,
 };
+use serde_json::json;
 
 use super::card::{self, Act, Button, Card, Kind, TextKind};
 use super::held::{self, answers};
 use super::in_view::{FOLDS, InView};
 use super::keys::{self, Press};
+use super::pr_names;
 use super::texts::Texts;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -26,6 +28,7 @@ use crate::store::Store;
 use crate::t;
 use crate::ui::kept;
 use crate::ui::typing::{in_box, sends};
+use crate::views::captain::mention::{self, Target};
 use crate::views::failed;
 
 /// The box for words under one card.
@@ -86,6 +89,9 @@ pub struct Cards {
     wants: usize,
     reopen: Option<(Card, TextKind)>,
     pub(super) texts: Texts,
+    /// The PRs the app knows, for their names, and the news they were read at.
+    prs: Vec<Target>,
+    prs_at: Option<u64>,
     pub(super) in_view: InView,
     _subs: Vec<Subscription>,
 }
@@ -181,6 +187,8 @@ impl Cards {
             wants,
             reopen: None,
             texts: Texts::default(),
+            prs: Vec::new(),
+            prs_at: None,
             in_view: InView::default(),
             _subs: subs,
         };
@@ -201,6 +209,10 @@ impl Cards {
         card::cards(self.store.read(cx).data())
             .into_iter()
             .filter(|c| !held::is_away(&c.ask_id, cx) && self.mine(c, cx))
+            .map(|mut c| {
+                pr_names::name(&mut c, &self.prs);
+                c
+            })
             .collect()
     }
 
@@ -219,6 +231,27 @@ impl Cards {
         };
         let above = was.iter().take_while(|id| **id != cards[open].ask_id);
         !above.eq(&self.order[..open])
+    }
+
+    /// Reads the PRs for a card that has the address of one, again when there is news of them.
+    pub(super) fn read_prs(&mut self, cards: &[Card], cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let at = store.data().artifact_news();
+        if self.prs_at == Some(at) || !cards.iter().any(pr_names::wants) {
+            return;
+        }
+        self.prs_at = Some(at);
+        let params = json!({"kind": "pr"});
+        let all = store.call("artifact.list", &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            // Without an answer the addresses stay.
+            let Ok(all) = all.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.prs = mention::prs(&all, this.store.read(cx).data());
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Card `c` is one of those this list is about.

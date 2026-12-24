@@ -112,6 +112,29 @@ describe.skipIf(!realDaemonAvailable())(
       expect(note).not.toContain('take a note');
     });
 
+    // The app sends with `run.send`. While Quoll runs a command the words wait in the daemon, and
+    // no prompt hook has told the chat of them.
+    test.each(['stop', 'kill9'] as const)(
+      'what the app sent to a busy Quoll is not lost (%s)',
+      async (how) => {
+        const w = await world({
+          agents: { captain: 'captain-slow-checkpoint' },
+          env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
+        });
+        const { runId } = await w.capJson<{ runId: string }>`captain send ${'please checkpoint'}`;
+        await until('its command', async () => (await run(w))?.state === 'working');
+        await w.capJson`run send ${runId} --text ${'a second thought'}`;
+        await w.capJson`run send ${runId} --text ${'is CI green?'}`;
+        await w.daemon[how]();
+        await w.daemon.start();
+        await until('Quoll told', () => Promise.resolve(notes(w).length > 0));
+        expect(notes(w)[0]).toContain('The person: a second thought');
+        expect(notes(w)[0]).toContain('The person: is CI green?');
+        const said = (await history(w)).filter((m) => m.body === 'is CI green?');
+        expect(said).toHaveLength(1);
+      },
+    );
+
     // Real app 12/22: stopped 0.7 s after the first of three answers, the other two never came. The
     // run read as idle, for no hook says that Claude goes on with its queue.
     test.each([
