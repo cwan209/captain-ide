@@ -110,7 +110,8 @@ impl Worktrees {
             Ok(sha) => sha,
             Err(files) => return Ok(Restacked::Conflicts(files)),
         };
-        self.advance(repo, unit, &full, &old, &new).await
+        let done = self.advance(repo, unit, &full, &old, &new).await?;
+        self.note_brought_in(repo, (&old, onto, &new), done).await
     }
 
     /// The same for a branch whose merged work was taken out of the default branch again: compared

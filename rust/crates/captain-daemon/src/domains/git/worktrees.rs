@@ -188,6 +188,8 @@ pub struct Worktrees {
     reported: Mutex<HashSet<String>>,
     /// How a new worktree is prepared (config.json `setup`), set at startup.
     setup: OnceLock<SetupOf>,
+    /// Commits that only brought the default branch into a PR's branch.
+    brought_in: brought_in::BroughtIn,
 }
 
 impl std::fmt::Debug for Worktrees {
@@ -238,6 +240,7 @@ impl Worktrees {
     #[must_use]
     pub fn new(deps: WorktreeDeps) -> Arc<Self> {
         Arc::new(Self {
+            brought_in: brought_in::record(&deps.worktrees_dir),
             d: deps,
             ensuring: Mutex::default(),
             merging: Mutex::default(),
@@ -654,6 +657,7 @@ fn percent_decode(s: &str) -> String {
 
 mod artifacts;
 mod aside;
+mod brought_in;
 mod build_output;
 mod checked;
 mod cleanup;
@@ -688,6 +692,7 @@ pub use restack::{Restacked, Theirs};
 mod saved;
 mod scan;
 mod squashed;
+pub use brought_in::before_main_came_in;
 pub use squashed::Landed;
 mod state;
 mod still_ships;

@@ -4,6 +4,7 @@
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use captain_adapters::ReplyLanguage;
 use captain_core::domains::wiki::ArtifactListParams;
@@ -25,6 +26,7 @@ use crate::domains::captain::pr_words::{
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
+use crate::domains::git::worktrees::before_main_came_in;
 use crate::domains::proc::Output;
 use crate::run_control::short_id;
 
@@ -269,34 +271,35 @@ pub(super) async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     }
 }
 
-/// Whether the PR's newest commit came after `since_ms`: the person has not seen it then.
-async fn grew(url: &str, seen: &Seen, since_ms: i64) -> Result<bool, CaptainError> {
+/// Whether the PR's newest commit came after `since_ms`: the person has not seen it then. The
+/// daemon's own merges of the default branch change nothing of what they saw.
+async fn grew(home: &Path, url: &str, head: &Seen, since_ms: i64) -> Result<bool, CaptainError> {
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     // `host/o/r` where it is not github.com.
     let (host, repo) = match repo.split_once('/') {
         Some((host, rest)) if rest.contains('/') => (host, rest),
         _ => ("github.com", repo),
     };
-    let sha = &seen.head_ref_oid;
+    let sha = &before_main_came_in(home, &head.head_ref_oid, since_ms);
+    let passed_over = *sha != head.head_ref_oid;
     let path = format!("repos/{repo}/commits/{sha}");
     let date = ".commit.committer.date";
     let out = gh(&["api", &path, "--hostname", host, "--jq", date]).await?;
     let made_later = ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms);
-    Ok(made_later || pushed(host, seen).await.is_some_and(|t| t > since_ms))
+    let pushed = pushed(host, head, sha).await;
+    // Under such a merge, one GitHub never had as the newest went out along with it.
+    Ok(made_later || pushed.map_or(passed_over, |t| t > since_ms))
 }
 
-/// When the PR's newest commit was pushed. An agent commits, tests and only then pushes, so a
+/// When `sha` was pushed as the PR's newest commit. An agent commits, tests and only then pushes, so a
 /// commit older than the person's words may still be one they never saw. None where GitHub does not
 /// tell: the commit's own date has to do, or no order for such a PR would ever be carried out.
-async fn pushed(host: &str, seen: &Seen) -> Option<i64> {
+async fn pushed(host: &str, seen: &Seen, sha: &str) -> Option<i64> {
     let (owner, repo) = (&seen.head_repository_owner, &seen.head_repository);
     let (owner, repo) = (&owner.as_ref()?.login, &repo.as_ref()?.name);
     let path = format!("repos/{owner}/{repo}/activity");
     let branch = format!("ref=refs/heads/{}", seen.head_ref_name);
-    let of_it = format!(
-        ".[] | select(.after == \"{}\") | .timestamp",
-        seen.head_ref_oid
-    );
+    let of_it = format!(".[] | select(.after == \"{sha}\") | .timestamp");
     let get = ["api", "--method", "GET", &path, "--hostname", host];
     let what = ["-f", &branch, "-f", "per_page=100", "--jq", &of_it];
     let out = gh(&[&get[..], &what[..]].concat()).await.ok()?;
@@ -394,7 +397,7 @@ impl Captain {
             return Err(conflict(format!("this PR is already {state}")));
         }
         let judged = !done && matches!(p.action, Action::Merge | Action::Approve);
-        if judged && grew(url, &seen, said_at).await? {
+        if judged && grew(&self.opts.home, url, &seen, said_at).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
         }
