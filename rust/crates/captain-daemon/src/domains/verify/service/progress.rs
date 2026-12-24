@@ -35,6 +35,8 @@ pub(super) struct Doing {
     seen: HashSet<u64>,
     open: HashMap<String, (String, Instant)>,
     last: Option<String>,
+    /// Its process had ended when it was last looked at, and nobody had acted on that.
+    gone: bool,
 }
 
 impl Doing {
@@ -45,6 +47,7 @@ impl Doing {
             seen: HashSet::new(),
             open: HashMap::new(),
             last: None,
+            gone: false,
         }
     }
 
@@ -149,28 +152,46 @@ impl Verify {
                     .entry(run.clone())
                     .or_insert_with(|| Doing::new(now));
                 // Queued, or held up by a usage limit or an outage: it starts to count afterwards.
+                let ended = self.has_ended(&run);
+                if ended && doing.gone {
+                    found.push((task, run, None));
+                    continue;
+                }
+                doing.gone = ended;
                 if !self.works(&run) {
                     doing.news = now;
                     continue;
                 }
                 if doing.stands_still(now, limit) {
-                    found.push((task, run, doing.last.clone()));
+                    found.push((task, run, Some(doing.last.clone().unwrap_or_default())));
                 }
             }
             let mut stopped = Vec::new();
             for (task, run, last) in found {
                 if let Some(Flight::Panel(p)) = st.in_flight.get_mut(&task) {
                     p.silent.insert(run.clone());
-                    p.stood_still = Some(last.unwrap_or_default());
+                    if last.is_some() {
+                        p.stood_still = last;
+                    }
                     stopped.push((task, p.id, run));
                 }
             }
             stopped
         };
         for (task, panel, run) in found {
-            tracing::warn!(task, run, "a verifier gets nowhere; stopping it");
+            tracing::warn!(
+                task,
+                run,
+                "a verifier gets nowhere or is gone; its check goes on without it"
+            );
             self.settle(&task, panel, &run);
         }
+    }
+
+    /// Its end went unheard: the task would be "being checked" for good, by nobody.
+    fn has_ended(&self, run: &str) -> bool {
+        let read = self.store.query(|c| c.run_get(run));
+        read.is_ok_and(|r| r.run.state.is_terminal())
     }
 
     /// A judging leader is not a verifier: it may have other things to do first.

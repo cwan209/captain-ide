@@ -77,11 +77,16 @@ pub(super) fn still(c: &Core, out: &Outside<'_>) -> Result<Vec<Still>, CaptainEr
     let look = Look::new(c, out)?;
     let mut found = Vec::new();
     for n in look.nodes.values() {
-        let Some((why, slow)) = due(look.next(n)?) else {
+        let next = look.next(n)?;
+        let busy = match next {
+            Next::Check { by_person: false } => look.in_a_turn(n),
+            _ => look.busy(n),
+        };
+        let Some((why, slow)) = due(next) else {
             continue;
         };
         // A step may be late while somebody works or the person has a card to answer.
-        if !look.busy(n) && !look.has_card(n) {
+        if !busy && !look.has_card(n) {
             found.push(Still {
                 task: n.task.id.clone(),
                 root: look.root(n).task.id.clone(),
