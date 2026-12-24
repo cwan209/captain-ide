@@ -82,6 +82,48 @@ pub(super) fn findings_hint(task_id: &str) -> String {
     )
 }
 
+/// What whoever deals with the findings does. Told only to read them, Haiku Captain listed six to
+/// the person, asked "shall I?" and changed nothing; the plan was approved with five open and an
+/// empty top-level acceptance (M4 acceptance, 12/17). Told to leave open what it disagreed with, a
+/// leader left it for a person who does not want to read findings (Luke 12/24), so none stays open.
+/// That is only the default: when the person already said how to treat these findings ("only report
+/// them, don't touch the tree"), an order to fix them pushed Captain against the person's words
+/// (#256), so their words come first.
+pub(super) fn handle_steps(
+    task_id: &str,
+    open: usize,
+    done: bool,
+    draft: bool,
+    by_leader: bool,
+) -> String {
+    if open == 0 && !done {
+        return "The check did not finish, so having no findings does not mean the plan is fine. Tell the person that.".to_owned();
+    }
+    if open == 0 {
+        return "No findings: nothing to change, and no need to reply.".to_owned();
+    }
+    let mut steps = vec![
+        "The findings are yours to deal with: the person does not see them. If the person already told you how to handle check findings on this plan (for example: only report them, do not change the tree or submit again), do what they said instead of the steps below. Otherwise act on the findings now, without asking them first:".to_owned(),
+        format!("1. {}", findings_hint(task_id)),
+        "2. Each finding you agree with: fix the tree now (`capi task set <id> --expect-version <v> --acceptance/--brief …`, <v> from `capi task get <id> --json`; `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body \"<what you changed>\"` and `capi comment resolve <thread>`.".to_owned(),
+        "3. Each one you disagree with: `capi comment reply <thread> --body \"<your reason>\"`, then `capi comment resolve <thread>`.".to_owned(),
+        format!("4. Only when the person alone can decide it: put it to them as a question that makes sense without the finding, on a card with the answers they can choose from (`capi ask create \"<question>\" --task-id {task_id} --route-to user --options \"<answer>\" --options \"<answer>\"`), then reply that you asked and resolve the thread. Leave none open: nobody looks at an open one."),
+    ];
+    if draft {
+        // Told never to submit again, a leader split a task in three and the card still described
+        // the plan before that (real Claude, 12/23). Its own fixes start no second check.
+        steps.push(format!("5. The person reads the note you submitted above the plan. If your fixes made it wrong or incomplete (tasks added, split, dropped or reordered, a decision changed), submit once more with a note that describes the plan as it is now, not only the fixes: `capi plan submit {task_id} --note \"…\"`; that starts no new check. If the note still holds, do not submit again: the plan stays in their Needs you."));
+    } else {
+        steps.push("5. This plan is approved and may be running: change only subtasks that have not started. For one that has, tell its worker (`capi run send`) or add a subtask.".to_owned());
+    }
+    steps.push(if by_leader {
+        "6. End your turn with one or two lines on what changed in the plan. Do not go through the findings.".to_owned()
+    } else {
+        "6. Then tell the person in one or two lines what changed in the plan, if anything did. Do not go through the findings.".to_owned()
+    });
+    steps.join("\n")
+}
+
 pub(super) fn count(n: u32) -> String {
     if n == 1 {
         "1 finding".into()
@@ -238,7 +280,7 @@ pub fn checker_brief(
     .join("\n\n");
     let parts = [
         format!("# Check the plan: {root_title}"),
-        "This task was split into subtasks, by a person or by Captain. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; the person decides what to do with your findings.".to_owned(),
+        "This task was split into subtasks, by a person or by Captain. Agents will run each leaf on its own, in dependency order, knowing only its own brief and acceptance (and a short summary of its parent). Review the split before it runs and leave findings where they apply. You do not change the plan; its leader gets your findings and fixes what it agrees with, so write them for an agent: name each task by its title, and say what to change.".to_owned(),
         parent.map_or_else(String::new, |p| {
             format!(
                 "## Context: the task above it\n\n{} {}\n\n{}",
@@ -264,7 +306,7 @@ pub fn checker_brief(
             String::new()
         } else {
             format!(
-                "## Already reported\n\nEarlier checks left these findings, still open (the person has not dealt with them yet). Do not report them again, even in other words; report only what they miss. If one no longer holds because the plan changed, say so in your summary.\n\n{}",
+                "## Already reported\n\nEarlier checks left these findings, still open (nobody has dealt with them yet). Do not report them again, even in other words; report only what they miss. If one no longer holds because the plan changed, say so in your summary.\n\n{}",
                 earlier
                     .iter()
                     .map(|f| format!("- {} [{}] {}", short_id(&f.task_id), f.kind, squash_ws(&f.body)))

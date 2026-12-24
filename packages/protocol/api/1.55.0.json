@@ -4755,6 +4755,11 @@
                   "parts": {
                     "additionalProperties": false,
                     "properties": {
+                      "background": {
+                        "maxLength": 600,
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "decisions": {
                         "items": {
                           "additionalProperties": false,
@@ -4787,7 +4792,114 @@
                               ],
                               "type": "object"
                             },
+                            "alternatives": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "changes": {
+                                    "maxLength": 200,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "choice": {
+                                    "maxLength": 120,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "cons": {
+                                    "maxLength": 300,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "does": {
+                                    "maxLength": 300,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "effort": {
+                                    "maxLength": 120,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "pros": {
+                                    "maxLength": 300,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "snippet": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "code": {
+                                        "maxLength": 3000,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "lang": {
+                                        "maxLength": 20,
+                                        "type": "string"
+                                      },
+                                      "path": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "code"
+                                    ],
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "choice"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 3,
+                              "type": "array"
+                            },
+                            "background": {
+                              "maxLength": 400,
+                              "minLength": 1,
+                              "type": "string"
+                            },
                             "choice": {
+                              "maxLength": 120,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "details": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "changes": {
+                                  "maxLength": 200,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "cons": {
+                                  "maxLength": 300,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "does": {
+                                  "maxLength": 300,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "effort": {
+                                  "maxLength": 120,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "pros": {
+                                  "maxLength": 300,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "question": {
                               "maxLength": 120,
                               "minLength": 1,
                               "type": "string"
@@ -5054,6 +5166,11 @@
               "parts": {
                 "additionalProperties": false,
                 "properties": {
+                  "background": {
+                    "maxLength": 600,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "decisions": {
                     "items": {
                       "additionalProperties": false,
@@ -5086,7 +5203,114 @@
                           ],
                           "type": "object"
                         },
+                        "alternatives": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "changes": {
+                                "maxLength": 200,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "choice": {
+                                "maxLength": 120,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "cons": {
+                                "maxLength": 300,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "does": {
+                                "maxLength": 300,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "effort": {
+                                "maxLength": 120,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "pros": {
+                                "maxLength": 300,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "snippet": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "code": {
+                                    "maxLength": 3000,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "lang": {
+                                    "maxLength": 20,
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "maxLength": 200,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "code"
+                                ],
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "choice"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 3,
+                          "type": "array"
+                        },
+                        "background": {
+                          "maxLength": 400,
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "choice": {
+                          "maxLength": 120,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "changes": {
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "cons": {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "does": {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "effort": {
+                              "maxLength": 120,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "pros": {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "question": {
                           "maxLength": 120,
                           "minLength": 1,
                           "type": "string"
@@ -5245,6 +5469,11 @@
           },
           "parts": {
             "properties": {
+              "background": {
+                "maxLength": 600,
+                "minLength": 1,
+                "type": "string"
+              },
               "decisions": {
                 "items": {
                   "properties": {
@@ -5275,7 +5504,111 @@
                       ],
                       "type": "object"
                     },
+                    "alternatives": {
+                      "items": {
+                        "properties": {
+                          "changes": {
+                            "maxLength": 200,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "choice": {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "cons": {
+                            "maxLength": 300,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "does": {
+                            "maxLength": 300,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "effort": {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "pros": {
+                            "maxLength": 300,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "snippet": {
+                            "properties": {
+                              "code": {
+                                "maxLength": 3000,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "lang": {
+                                "maxLength": 20,
+                                "type": "string"
+                              },
+                              "path": {
+                                "maxLength": 200,
+                                "minLength": 1,
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "code"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "choice"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 3,
+                      "type": "array"
+                    },
+                    "background": {
+                      "maxLength": 400,
+                      "minLength": 1,
+                      "type": "string"
+                    },
                     "choice": {
+                      "maxLength": 120,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "details": {
+                      "properties": {
+                        "changes": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "cons": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "does": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "effort": {
+                          "maxLength": 120,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "pros": {
+                          "maxLength": 300,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "question": {
                       "maxLength": 120,
                       "minLength": 1,
                       "type": "string"
@@ -5430,6 +5763,11 @@
               "parts": {
                 "additionalProperties": false,
                 "properties": {
+                  "background": {
+                    "maxLength": 600,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "decisions": {
                     "items": {
                       "additionalProperties": false,
@@ -5462,7 +5800,114 @@
                           ],
                           "type": "object"
                         },
+                        "alternatives": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "changes": {
+                                "maxLength": 200,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "choice": {
+                                "maxLength": 120,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "cons": {
+                                "maxLength": 300,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "does": {
+                                "maxLength": 300,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "effort": {
+                                "maxLength": 120,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "pros": {
+                                "maxLength": 300,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "snippet": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "code": {
+                                    "maxLength": 3000,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "lang": {
+                                    "maxLength": 20,
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "maxLength": 200,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "code"
+                                ],
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "choice"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 3,
+                          "type": "array"
+                        },
+                        "background": {
+                          "maxLength": 400,
+                          "minLength": 1,
+                          "type": "string"
+                        },
                         "choice": {
+                          "maxLength": 120,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "changes": {
+                              "maxLength": 200,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "cons": {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "does": {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "effort": {
+                              "maxLength": 120,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "pros": {
+                              "maxLength": 300,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "question": {
                           "maxLength": 120,
                           "minLength": 1,
                           "type": "string"

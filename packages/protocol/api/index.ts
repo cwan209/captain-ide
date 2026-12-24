@@ -51,6 +51,7 @@ import v1_50_0 from './1.50.0.json' with { type: 'json' };
 import v1_51_0 from './1.51.0.json' with { type: 'json' };
 import v1_52_0 from './1.52.0.json' with { type: 'json' };
 import v1_53_0 from './1.53.0.json' with { type: 'json' };
+import v1_54_0 from './1.54.0.json' with { type: 'json' };
 import v1_55_0 from './1.55.0.json' with { type: 'json' };
 
 export const SNAPSHOTS: readonly unknown[] = [
@@ -106,5 +107,6 @@ export const SNAPSHOTS: readonly unknown[] = [
   v1_51_0,
   v1_52_0,
   v1_53_0,
+  v1_54_0,
   v1_55_0,
 ];
