@@ -52,9 +52,23 @@ pub(super) async fn ask(rt: &Runtime, asked: Asked<'_>) -> Result<Answer, NoAnsw
         if !said.is_empty() {
             no.why = format!("{}: {said}", no.why);
         }
-        no.passes |= out.code == proc::NOT_STARTED;
+        no.passes |= out.code == proc::NOT_STARTED
+            || (out.stdout.trim().is_empty() && machine_fault(&out.stderr));
         no
     })
+}
+
+/// The agent ended at a file or folder the system refused it, before it asked anything. That says
+/// nothing about the question: counted against a task, a closed temporary folder made its lessons
+/// be passed over for good (12/24).
+fn machine_fault(stderr: &str) -> bool {
+    const REFUSED: [&str; 10] = [
+        "EACCES", "EEXIST", "EIO", "EMFILE", "ENFILE", "ENOENT", "ENOMEM", "ENOSPC", "EPERM",
+        "EROFS",
+    ];
+    stderr
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| REFUSED.contains(&word))
 }
 
 /// The JSON object in a model's answer, whatever it wrote around it.
@@ -64,4 +78,19 @@ pub(super) fn json(answer: &str) -> &str {
         .zip(answer.rfind('}'))
         .and_then(|(from, to)| answer.get(from..=to))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::machine_fault;
+
+    #[test]
+    fn a_refusal_of_the_system_is_told_from_a_crash() {
+        assert!(machine_fault(
+            "Error: EEXIST: file already exists, mkdir '/tmp/x'"
+        ));
+        assert!(machine_fault("ENOSPC: no space left on device, write"));
+        assert!(!machine_fault("Segmentation fault"));
+        assert!(!machine_fault(""));
+    }
 }
