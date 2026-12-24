@@ -354,6 +354,17 @@ pub struct Data {
     pub daemon_build: Option<String>,
     /// Why the daemon has to be restarted, if it has to.
     pub restart: Option<Restart>,
+    /// The checks going on, by task (`views::check::watch`).
+    pub checking: HashMap<String, CheckNow>,
+}
+
+/// How far a check is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckNow {
+    /// Since its first command began.
+    pub minutes: i64,
+    /// What it is at when that takes long, and for how many minutes.
+    pub at: Option<(String, i64)>,
 }
 
 impl Data {
