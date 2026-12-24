@@ -14,6 +14,7 @@ pub mod labels;
 pub mod model;
 pub mod parts;
 pub mod pieces;
+pub mod plain;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
