@@ -33,7 +33,9 @@ describe.skipIf(!realDaemonAvailable())(
       await until('the trial', async () => (await show()).state === 'done', 30_000);
       const [variant] = (await show()).variants;
       expect(variant?.verify.verdict).toBeNull();
-      expect(variant?.verify.summary).toMatch(/^Nothing was checked: git could not read /);
+      expect(variant?.verify.summary).toBe(
+        `Nothing was checked: the repository ${w.repo} was moved away or deleted`,
+      );
     });
   },
 );
