@@ -68,6 +68,7 @@ impl Runs {
                 st.finishing.remove(run_id),
             )
         };
+        lock(&self.activities).remove(run_id);
         if let Ok(run) = self.get(run_id)
             && let Ok(a) = self.adapter(&run.adapter)
         {
@@ -344,7 +345,7 @@ impl Runs {
             run.role.as_str()
         );
         if let Err(e) = self.rt.run_control().relay_to_captain(&note).await {
-            tracing::warn!(run_id = run.id, error = %e, "could not pass an undelivered message to Captain");
+            tracing::warn!(run_id = run.id, error = %e, "could not pass an undelivered message to Quoll");
         }
     }
 

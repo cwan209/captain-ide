@@ -244,7 +244,13 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         d.deps
             .iter()
             .filter(|x| x.blocked_id == n.id && still_waits(d, x) == waiting)
-            .map(|x| refer(&x.blocker_id))
+            .map(|x| {
+                let mut first = refer(&x.blocker_id);
+                if waiting && x.until_merged == Some(true) {
+                    first.title += t!("（合并后开始）", " (starts once merged)");
+                }
+                first
+            })
             .collect()
     };
     let blocked = |waiting: bool| {

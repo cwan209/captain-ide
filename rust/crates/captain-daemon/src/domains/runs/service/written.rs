@@ -41,7 +41,8 @@ fn push<T>(list: &mut VecDeque<T>, item: T) {
     list.push_back(item);
 }
 
-/// The answer to a dialog, a command or a shell line: no prompt looks different from what was typed.
+/// The answer to a dialog, a command or a shell line: no prompt looks different from what was typed,
+/// but for a command picked from Claude's menu.
 fn only_as_typed(line: &str) -> bool {
     line.starts_with(['/', '!'])
         || (!line.is_empty() && line.chars().all(|c| c.is_ascii_digit()))
@@ -104,7 +105,13 @@ impl Written {
         }
         // An older prompt picked with the arrow keys, or an edit in the middle of a line, does not
         // read like its keys. The person did press Enter, and no other prompt accounts for it.
-        let at = s.typed.iter().position(|l| !only_as_typed(&l.text))?;
+        // A command picked from the menu after its first letters (or any of its letters) is longer
+        // than its keys, too: "/dep" and Enter send "/deploy".
+        let command = prompt.whole.starts_with('/');
+        let at = s
+            .typed
+            .iter()
+            .position(|l| !only_as_typed(&l.text) || (command && l.text.starts_with('/')))?;
         s.typed.remove(at);
         Some(Origin::User)
     }
@@ -174,6 +181,17 @@ mod tests {
         w.typed(R, "");
         assert_eq!(w.who(R, "an older prompt"), Some(Origin::User));
         assert_eq!(w.who(R, CRON), None);
+    }
+
+    #[test]
+    fn a_command_picked_from_the_menu_is_theirs() {
+        let mut w = Written::default();
+        for typed in ["/dep", "/dep to staging", "/"] {
+            w.typed(R, typed);
+            assert_eq!(w.who(R, CRON), None, "{typed}");
+            assert_eq!(w.who(R, "/deploy to staging"), Some(Origin::User));
+            assert_eq!(w.who(R, "/deploy to staging"), None, "once");
+        }
     }
 
     #[test]

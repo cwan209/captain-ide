@@ -14,8 +14,13 @@ pub mod labels;
 pub mod model;
 pub mod parts;
 pub mod pieces;
+pub mod plain;
 pub mod table;
 
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod answers;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod answers_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod approve;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
@@ -56,6 +61,8 @@ mod page_tests;
 mod parts_view;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod parts_view_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod picks;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

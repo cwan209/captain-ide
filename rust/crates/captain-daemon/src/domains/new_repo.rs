@@ -232,7 +232,7 @@ impl NewRepos {
         if !named {
             args.extend([
                 "-c",
-                "user.name=Captain",
+                "user.name=Quoll",
                 "-c",
                 "user.email=captain@localhost",
             ]);

@@ -54,7 +54,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       if (live === null) await w.cap`run start ${t.id}`;
     }
     const done = async (t: Task) =>
-      (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft'));
+      (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft'));
     await until('the first two PRs', async () => (await done(a)) && (await done(b)));
     await w.cap`run start ${c.id}`;
     await until('the stacked PR', () => done(c));
@@ -178,7 +178,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     await w.capJson`task block ${a.id} ${b.id}`;
     await w.capJson`task block ${a.id} ${c.id}`;
     const opened = async (t: Task) =>
-      (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft'));
+      (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft'));
     for (const t of [a, b, c]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, () => opened(t));
@@ -231,7 +231,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const [a, b] = [await sub('A'), await sub('B')];
     await w.capJson`task block ${a.id} ${b.id}`;
     const opened = async (t: Task) =>
-      (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft'));
+      (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft'));
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, () => opened(t));
@@ -285,7 +285,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     }
     await w.capJson`source add gh-mine --kind github-pr`;
@@ -360,7 +360,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       );
     const opened = (t: Task) =>
       until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     await w.cap`run start ${a.id}`;
     await opened(a);
@@ -421,7 +421,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     }
     await w.capJson`source add gh-mine --kind github-pr`;

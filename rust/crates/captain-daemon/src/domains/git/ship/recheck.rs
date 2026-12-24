@@ -272,13 +272,13 @@ impl ShipTrees {
                 tries + 1
             );
             let note = format!(
-                "[captain] Task {id} \"{}\" was done and verified. Then Captain merged other work into its branch, without a conflict, and the two together fail:\n{}\n\nThe task is open again; mending this is your job. See what came in with `git log -m --first-parent`, keep what both sides meant, run the task's checks, commit, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. {}\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
+                "[capi] Task {id} \"{}\" was done and verified. Then Quoll merged other work into its branch, without a conflict, and the two together fail:\n{}\n\nThe task is open again; mending this is your job. See what came in with `git log -m --first-parent`, keep what both sides meant, run the task's checks, commit, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. {}\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
                 task.title,
                 b.why,
                 if merged {
-                    "Its PR is merged already, so the default branch fails the same way: Captain opens a new PR when you are done."
+                    "Its PR is merged already, so the default branch fails the same way: Quoll opens a new PR when you are done."
                 } else {
-                    "Captain updates the PR when it is done."
+                    "Quoll updates the PR when it is done."
                 }
             );
             match back.send(&task, log, &note).await {
