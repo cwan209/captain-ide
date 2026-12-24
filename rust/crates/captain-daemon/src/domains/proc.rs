@@ -51,6 +51,8 @@ pub struct Spec<'a> {
     pub linger: Option<Duration>,
     /// Gets the child's pid once it runs, for a later daemon to find what this one left running.
     pub pid_file: Option<&'a Path>,
+    /// Collects the output here, for others to read while the program runs.
+    pub said: Option<&'a Said>,
 }
 
 /// Asks a group to end when the call is dropped (the daemon stops) before its child ended.
@@ -157,8 +159,9 @@ pub async fn run(spec: Spec<'_>) -> Output {
         });
     }
     let tail = spec.tail;
-    let (out, err) = (Said::default(), Said::default());
-    let mut ended = Box::pin(until_ended(&mut child, &spec, &out, &err));
+    let (own, err) = (Said::default(), Said::default());
+    let out = spec.said.unwrap_or(&own);
+    let mut ended = Box::pin(until_ended(&mut child, &spec, out, &err));
     let waited = tokio::time::timeout(spec.timeout, &mut ended).await;
     if let Ok((status, left_running)) = waited {
         end.0 = None;
@@ -168,7 +171,7 @@ pub async fn run(spec: Spec<'_>) -> Output {
         }
         return Output {
             code: status.ok().map_or(1, exit_code),
-            stdout: said(&out, tail),
+            stdout: said(out, tail),
             stderr: said(&err, tail),
             timed_out: false,
             left_running,
@@ -190,7 +193,7 @@ pub async fn run(spec: Spec<'_>) -> Output {
     Output {
         code: TIMED_OUT,
         // What it said until then is all that shows where it hung.
-        stdout: said(&out, tail),
+        stdout: said(out, tail),
         stderr: format!("timed out after {} s", spec.timeout.as_secs()),
         timed_out: true,
         left_running: false,
@@ -236,9 +239,10 @@ fn exit_code(s: ExitStatus) -> i32 {
 }
 
 /// What a stream said so far: kept outside the reader, which may be given up on.
-type Said = Mutex<Vec<u8>>;
+pub type Said = Mutex<Vec<u8>>;
 
-fn said(said: &Said, tail: usize) -> String {
+#[must_use]
+pub fn said(said: &Said, tail: usize) -> String {
     let buf = said.lock().unwrap_or_else(PoisonError::into_inner);
     let from = if tail == 0 {
         0

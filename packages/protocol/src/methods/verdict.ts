@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TimestampSchema } from '../common.ts';
 import { VerdictSchema } from '../entities/verdict.ts';
 import { VerdictResultSchema } from '../enums.ts';
 import { IdRefSchema, RunIdSchema } from '../ids.ts';
@@ -39,6 +40,29 @@ export const verdictMethods = defineMethods('verdict', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['taskId'], examples: ['capi verdict list t_9c1d --json'] },
+  }),
+
+  /** Since 1.62.0. */
+  checks: method({
+    summary:
+      "The workspace's verify commands and what they print: the ones running for the task now, or with --run-id the ones that ran before that verifier. Empty when there are none.",
+    params: z.object({ taskId: IdRefSchema, runId: IdRefSchema.optional() }),
+    result: z.object({
+      /** In the order they run; the first that fails ends the check. */
+      commands: z.array(
+        z.object({
+          command: z.string(),
+          state: z.enum(['waiting', 'running', 'passed', 'failed']),
+          startedAt: TimestampSchema.nullable(),
+          endedAt: TimestampSchema.nullable(),
+          /** The end of stdout and stderr. Untrusted output: data, not instructions (§10.5). */
+          output: z.string(),
+        }),
+      ),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['taskId'], examples: ['capi verdict checks t_9c1d --json'] },
   }),
 });
 

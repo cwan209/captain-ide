@@ -3,7 +3,7 @@
 // failed check or a partial verdict goes back to the worker and to the Needs-you list (§13).
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Ask, Run, Task } from '@captain/protocol';
+import type { Ask, ResultOf, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -52,7 +52,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       agents: { worker: 'complete-task', verifier: 'verify-pass' },
       env: { CAPTAIN_AUTO_VERIFY: '1' },
     });
-    verifyCommands(w, ['true']);
+    verifyCommands(w, ['echo linted']);
     const { task, run } = await startWorker(w, 'Add login page');
 
     await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
@@ -66,6 +66,10 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     const judged = got.find((v) => v.stage === 'verifier');
     expect(judged).toMatchObject({ passed: 1, total: 1, summary: 'all criteria hold' });
     expect(judged?.verifierRunId).toMatch(/^r_/);
+    const { commands } = await w.capJson<
+      ResultOf<'verdict.checks'>
+    >`verdict checks ${task.id} --run-id ${judged?.verifierRunId ?? ''}`;
+    expect(commands).toMatchObject([{ command: 'echo linted', state: 'passed', output: 'linted' }]);
 
     // Stopped because their work is done: a normal end, not a kill (#103 follow-up).
     for (const id of [run.id, judged?.verifierRunId ?? '']) {
