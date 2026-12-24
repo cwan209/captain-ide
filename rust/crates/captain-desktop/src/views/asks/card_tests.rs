@@ -434,12 +434,18 @@ fn a_worker_that_set_its_task_blocked_reads_as_not_done_with_its_reason() {
 }
 
 #[test]
-fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
+fn only_a_command_can_be_allowed_for_the_task() {
     let body = "⚠ OUTSIDE SANDBOX · Clear the cache\n\nuv cache clean";
     let d = data(vec![
         ask("a_1", Some("t_2"), "permission", body),
         ask("a_2", Some("t_2"), "permission", "Write: /etc/hosts\n\nx"),
         ask("a_3", None, "permission", body),
+        ask(
+            "a_4",
+            Some("t_2"),
+            "permission",
+            "⚠ NEEDS YOUR YES · Bash\n\nrm -rf x",
+        ),
     ]);
     let of = |id: &str| {
         let a = d.loose_asks.iter().find(|a| a.id == id).unwrap();
@@ -461,6 +467,10 @@ fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
     assert_eq!(send.call.params["scope"], "task");
     assert_eq!(labels(&of("a_2")), "允许 · 拒绝…");
     assert_eq!(labels(&of("a_3")), "允许 · 拒绝…");
+    // Without a sandbox no command leaves one (real Claude, 12/24).
+    let c = of("a_4");
+    assert_eq!(labels(&c), "允许这一次 · 这个任务里都允许 · 拒绝…");
+    assert_eq!((c.command.as_str(), c.outside), ("rm -rf x", false));
 }
 
 #[test]

@@ -142,7 +142,7 @@ pub fn person_text(a: &Ask) -> Option<String> {
             "⚠ Runs without the task's limits: {rest}"
         ));
     }
-    None
+    b.strip_prefix(super::card::STOPPED).map(str::to_owned)
 }
 
 /// The daemon could not start the agent after a restart; the reason follows.

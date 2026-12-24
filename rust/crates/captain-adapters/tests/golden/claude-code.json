@@ -1251,7 +1251,7 @@
           "t": "needs_approval",
           "requestId": "r_0123456789abcdef0123456789abcdef:Bash:7142bcaf",
           "tool": "Bash",
-          "detail": "clean\n\nrm -rf build"
+          "detail": "⚠ NEEDS YOUR YES · clean\n\nrm -rf build"
         }
       ]
     },
