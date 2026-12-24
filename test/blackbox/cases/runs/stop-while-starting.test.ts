@@ -2,9 +2,18 @@
 // cancelled) while it waited its turn got its process all the same: shown as killed, it worked on
 // unseen, and it held the start queue for 15 s. A daemon stopping at such a moment could hang for good
 // behind an agent let out after the stop began. Rust only: the TS daemon is frozen.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import {
+  closeAllWorlds,
+  FAKE_AGENT,
+  realDaemonAvailable,
+  world,
+  type World,
+} from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 
 afterEach(closeAllWorlds);
@@ -32,6 +41,26 @@ const runOf = async (w: World, task: string): Promise<Run | undefined> =>
 const processOf = (w: World, run: string) =>
   w.agentLog().filter((e) => e.t === 'start' && e['runId'] === run);
 
+/** An agent program whose sessions come up only once `open` was called. */
+function heldBack() {
+  const dir = mkdtempSync(join(tmpdir(), 'held-'));
+  const gate = join(dir, 'open');
+  const entry = join(dir, 'main.ts');
+  writeFileSync(
+    entry,
+    `import { existsSync } from 'node:fs';
+while (!existsSync(${JSON.stringify(gate)})) await new Promise((r) => setTimeout(r, 50));
+await import(${JSON.stringify(FAKE_AGENT)});
+`,
+  );
+  return {
+    entry,
+    open: () => {
+      writeFileSync(gate, '');
+    },
+  };
+}
+
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -48,8 +77,12 @@ describe.skipIf(!realDaemonAvailable())(
     test.each(['stop', 'cancel', 'delete'] as const)(
       '%s while queued: no process, and the next run is not held up',
       async (how) => {
-        // Its session takes 3 s to come up; the others wait for it.
-        const w = await world({ agents: { worker: 'slow-start' } });
+        // The first one's session does not come up yet; the others wait for it.
+        const held = heldBack();
+        const w = await world({
+          agents: { worker: 'answers-each' },
+          env: { CAPTAIN_TEST_FAKE_AGENT: held.entry },
+        });
         const ids = [
           await newTask(w, 'First'),
           await newTask(w, 'Halted'),
@@ -72,9 +105,10 @@ describe.skipIf(!realDaemonAvailable())(
           await w.capJson`task set ${halted} --intent cancelled --expect-version ${task.version}`;
           await until('its run to end', async () => (await runOf(w, halted))?.state === 'killed');
         }
+        held.open();
         const since = Date.now();
         await Promise.all(starts);
-        // Two sessions of 3 s each; a stopped run that still held the queue added 15 s.
+        // A stopped run that still held the queue added 15 s.
         await until(
           'the next run to be up',
           async () => (await runOf(w, next))?.state === 'idle',

@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use captain_adapters::{CheckCall, CheckEnd};
 use captain_core::{Run, RunRole};
@@ -7,7 +8,7 @@ use serde_json::json;
 use super::super::tests::{started, task, until};
 use super::end_of;
 use crate::run_control::CheckSeen;
-use crate::testkit::{Harness, commit_file, live_run, settle};
+use crate::testkit::{Harness, commit_file, live_run};
 
 struct Seen {
     h: Harness,
@@ -54,11 +55,11 @@ impl Seen {
         until(looked).await;
         during(&self.worker.cwd);
         let output = "41 tests\nall fine\n".to_owned();
+        // What takes in the end of a check holds on to it, for as long as git takes.
+        let holders = || Arc::strong_count(&self.h.domains.verify.proven);
+        let before = holders();
         self.emit(command, Some(CheckEnd { ok, sure, output }));
-        for _ in 0..20 {
-            settle().await;
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        until(|| holders() <= before).await;
     }
 
     async fn brief(&self) -> String {
