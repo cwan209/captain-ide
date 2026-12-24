@@ -274,6 +274,17 @@ async fn a_stopped_pty_run_marks_where_its_exit_begins() {
 /// under a small terminal had the last few rows only (Mac mini 12/23).
 #[tokio::test]
 async fn a_stopped_full_screen_run_keeps_its_whole_conversation() {
+    full_screen_run_stopped("0").await;
+}
+
+/// On a busy machine it answers the new size late, and kept its last screen only (Mac mini 12/24).
+#[tokio::test]
+async fn a_full_screen_run_that_draws_late_keeps_its_whole_conversation_too() {
+    full_screen_run_stopped("0.8").await;
+}
+
+/// `late`: how many seconds the program takes before it draws for a new size.
+async fn full_screen_run_stopped(late: &str) {
     let dir = tempfile::tempdir().unwrap();
     let (sup, _) = supervisor(dir.path());
     // The terminal ends each `read` after 0.1 s, for the trap to run: macOS's bash 3.2 refuses
@@ -294,11 +305,12 @@ printf '\033[?1049h'; draw
 stty -icanon min 0 time 1
 for ((t = 0; t < 100; t++)); do
   read -r l && break
-  if [ $again = 1 ]; then again=0; draw; fi
+  if [ $again = 1 ]; then again=0; sleep $LATE; draw; fi
 done
 printf '\033[?1049lResume this session with'
 ";
-    let mut p = plan(script, "s1");
+    let script = format!("LATE={late}\n{script}");
+    let mut p = plan(&script, "s1");
     p.kind = LaunchKind::Pty;
     p.file = "/bin/bash".into();
     p.stdin_lines = None;
