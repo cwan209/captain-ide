@@ -61,6 +61,12 @@ impl Host {
         sh_git(&other, &["rev-parse", "HEAD"])
     }
 
+    /// As with a real host: only pushes to it are looked at to tell it from a remote on this disk.
+    fn push_goes_to_a_host(&self) {
+        let url = "git@github.com:acme/app.git";
+        sh_git(&self.repo, &["remote", "set-url", "--push", "origin", url]);
+    }
+
     async fn base_of_new(&self, title: &str) -> String {
         let t = create(&self.st, json!({ "title": title }));
         self.wt.ensure(&t.id).await.unwrap().base_sha
@@ -81,13 +87,44 @@ async fn a_new_task_starts_from_what_was_merged_on_origin() {
     assert_eq!(h.wt.default_branch(&h.repo).await, "main");
 }
 
+/// Real Claude, 12/24: "person: note 9" went to GitHub inside a task's PR.
 #[tokio::test]
-async fn commits_only_the_person_has_are_built_on() {
+async fn commits_the_person_did_not_push_stay_out_of_a_pull_request() {
+    let h = host();
+    h.push_goes_to_a_host();
+    let pushed = sh_git(&h.repo, &["rev-parse", "main"]);
+    commit_file(&h.repo, "mine.txt", "x\n");
+    let t = create(&h.st, json!({"title": "next"}));
+    assert_eq!(h.wt.ensure(&t.id).await.unwrap().base_sha, pushed);
+    let told = h.wt.persons_commits(&h.repo, &t.id).await.unwrap();
+    assert!(told.contains("mine.txt"), "{told}");
+
+    // Both sides moved: what was merged there is in it, too.
+    let merged = h.merge_there("theirs.txt");
+    let t = create(&h.st, json!({"title": "after"}));
+    assert_eq!(h.wt.ensure(&t.id).await.unwrap().base_sha, merged);
+    assert!(h.wt.persons_commits(&h.repo, &t.id).await.is_some());
+
+    // The person's change was merged there as another commit.
+    let mine = sh_git(&h.repo, &["rev-parse", "main"]);
+    let other = h.dir.path().join("other");
+    sh_git(&other, &["fetch", "-q", h.repo.to_str().unwrap(), "main"]);
+    sh_git(&other, &["cherry-pick", &mine]);
+    sh_git(&other, &["push", "-q", "origin", "main"]);
+    let t = create(&h.st, json!({"title": "last"}));
+    h.wt.ensure(&t.id).await.unwrap();
+    assert_eq!(h.wt.persons_commits(&h.repo, &t.id).await, None);
+}
+
+#[tokio::test]
+async fn without_a_pull_request_host_the_persons_commits_are_built_on() {
     let h = host();
     h.merge_there("theirs.txt");
     commit_file(&h.repo, "mine.txt", "x\n");
     let mine = sh_git(&h.repo, &["rev-parse", "main"]);
-    assert_eq!(h.base_of_new("next").await, mine);
+    let t = create(&h.st, json!({"title": "next"}));
+    assert_eq!(h.wt.ensure(&t.id).await.unwrap().base_sha, mine);
+    assert_eq!(h.wt.persons_commits(&h.repo, &t.id).await, None);
 }
 
 #[tokio::test]
