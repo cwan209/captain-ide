@@ -33,6 +33,18 @@ fn agents_get_the_moved_config_and_its_sign_in() {
 }
 
 #[test]
+fn no_agent_runs_the_persons_scheduled_tasks() {
+    let g: Value = serde_json::from_str(include_str!("golden/claude-code.json")).unwrap();
+    for (name, spec) in g["specs"].as_object().unwrap() {
+        let mut spec: SpawnSpec = serde_json::from_value(spec.clone()).unwrap();
+        spec.host_env
+            .insert("CLAUDE_CODE_DISABLE_CRON".into(), "0".into());
+        let env = ClaudeCode::new().plan(&spec).unwrap().env;
+        assert_eq!(env["CLAUDE_CODE_DISABLE_CRON"], "1", "{name}");
+    }
+}
+
+#[test]
 fn agents_go_through_the_proxy_the_daemon_was_given() {
     let mut spec = worker_spec();
     for (k, v) in [

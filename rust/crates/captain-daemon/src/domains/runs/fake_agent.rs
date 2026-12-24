@@ -141,6 +141,9 @@ impl Adapter for FakeAgent {
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)
     }
+    fn stray_prompt_reply(&self, prompt: &str) -> Option<String> {
+        self.inner.stray_prompt_reply(prompt)
+    }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)
     }

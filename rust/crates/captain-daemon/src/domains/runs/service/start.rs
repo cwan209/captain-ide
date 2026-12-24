@@ -477,6 +477,14 @@ impl Runs {
         {
             let mut st = lock(&self.st);
             st.plans.insert(id.clone(), plan.clone());
+            if req.role == RunRole::Captain {
+                let note = req.resume.as_ref().and_then(|r| r.note.as_deref());
+                st.written.given(
+                    &id,
+                    captain_adapters::Origin::System,
+                    note.unwrap_or(&req.brief),
+                );
+            }
             if req.resume.is_none() {
                 st.requests.insert(
                     id.clone(),
@@ -658,6 +666,7 @@ impl Runs {
         let mut st = lock(&self.st);
         st.plans.remove(id);
         st.requests.remove(id);
+        st.written.forget(id);
         st.queued.remove(id);
         self.save_unread(&st, id);
         st.early_exits.remove(id);
