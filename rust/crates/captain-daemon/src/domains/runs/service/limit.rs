@@ -143,11 +143,9 @@ impl Runs {
     }
 
     pub(super) fn on_limit(&self, run: &Run, said: &str) {
-        // Captain's own message is the person's to send again, a trial's variant is over.
-        let goes_on = run.role != RunRole::Captain
-            && run.task_id.is_some()
-            && run.trial_id.is_none()
-            && !self.is_follow_up(&run.id);
+        // Captain's own message is the person's to send again.
+        let goes_on =
+            run.role != RunRole::Captain && run.task_id.is_some() && !self.is_follow_up(&run.id);
         let news = lock(&self.limit).hit(
             goes_on.then_some(run.id.as_str()),
             self.first_pause(),
@@ -310,6 +308,13 @@ impl Runs {
                 }
             }
         }
+    }
+
+    pub fn waits_for_limit(&self, run_id: &str) -> bool {
+        let st = lock(&self.limit);
+        st.limit
+            .as_ref()
+            .is_some_and(|l| l.waiting.iter().any(|w| w == run_id))
     }
 
     fn forget_waiting(&self, id: &str) {

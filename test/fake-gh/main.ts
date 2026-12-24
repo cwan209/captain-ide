@@ -67,6 +67,10 @@ function main(): number {
     return 4;
   }
   if (args[0] === 'pr') return pr(args, stateFile, state);
+  if (args[0] === 'repo' && args[1] === 'view') {
+    process.stdout.write(JSON.stringify({ viewerDefaultMergeMethod: 'SQUASH' }));
+    return 0;
+  }
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
   if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return patch(args, stateFile);
   const access = /^repos\/(.+)\/collaborators\/([^/]+)\/permission$/.exec(args[1] ?? '');
@@ -172,9 +176,11 @@ function pr(
       process.stderr.write('no pull requests found\n');
       return 1;
     }
-    process.stdout.write(JSON.stringify({ title: seen.title ?? '', body: seen.text }));
+    const { title = '', text: body, state: at } = seen;
+    process.stdout.write(JSON.stringify({ title, body, state: at }));
     return 0;
   }
+  if (args[1] === 'merge' || args[1] === 'ready') return change(args, stateFile, url);
   if (args[1] === 'create' && head !== undefined) {
     // As GitHub does; a `gh` that outlived a killed daemon can meet the next daemon's PR.
     const open = state.prs.find((p) => p.repo === repo && p.headRef === head && p.state === 'OPEN');
@@ -201,6 +207,29 @@ function pr(
   }
   process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
   return 1;
+}
+
+/** `gh pr merge` and `gh pr ready`, refusing what GitHub refuses. */
+function change(args: readonly string[], stateFile: string, url: (n: number) => string): number {
+  const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: Record<string, unknown>[] };
+  const pr = raw.prs.find((p) => url(Number(p['number'])) === args[2]);
+  const fail = (why: string) => {
+    process.stderr.write(`${why}\n`);
+    return 1;
+  };
+  if (pr === undefined) return fail('no pull requests found');
+  if (args[1] === 'ready') pr['draft'] = false;
+  else {
+    const seen = flag(args, '--match-head-commit');
+    if (pr['draft'] === true) return fail('GraphQL: Pull Request is still a draft');
+    if (pr['mergeable'] === 'CONFLICTING') return fail('Pull request is not mergeable');
+    if (seen !== undefined && seen !== (pr['headSha'] ?? '0000000aaaa')) {
+      return fail('GraphQL: Head branch was modified. Review and try the merge again.');
+    }
+    pr['state'] = 'MERGED';
+  }
+  writeFileSync(stateFile, JSON.stringify(raw));
+  return 0;
 }
 
 /** A changed base is only recorded in the calls; a changed title or text is kept too. */

@@ -130,7 +130,7 @@ fn an_agent_at_work_never_reads_idle_or_draft() {
 }
 
 #[test]
-fn red_green_and_blue_each_mean_one_thing() {
+fn each_colour_means_one_thing() {
     use Status::*;
     let all = [
         NeedsYou, Running, Idle, Verifying, PlanCheck, Planning, Failed, Blocked, Paused, Draft,
@@ -138,9 +138,9 @@ fn red_green_and_blue_each_mean_one_thing() {
     ];
     for s in all {
         let want = match s {
-            NeedsYou => Tone::NeedsYou,
+            NeedsYou => Tone::Waiting,
             Done => Tone::Success,
-            Failed => Tone::Caution,
+            Failed => Tone::NeedsYou,
             Running | Verifying | PlanCheck | Planning => Tone::Running,
             _ => Tone::Text,
         };

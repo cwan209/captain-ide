@@ -173,7 +173,11 @@ pub fn store() -> Store {
 
 fn answer(method: &str, params: &Value, threads: &RefCell<Vec<Value>>) -> Value {
     match method {
-        "task.tree" => json!({"nodes": nodes(), "deps": []}),
+        "task.tree" => json!({
+            "nodes": nodes(),
+            // The log is written by the retry of the first task.
+            "deps": [{"blockerId": CHILDREN[0].0, "blockedId": CHILDREN[2].0}],
+        }),
         "plan.get" => doc(),
         "comment.list" => json!({"threads": *threads.borrow()}),
         "ask.list" => json!({"items": [review()], "nextCursor": null}),

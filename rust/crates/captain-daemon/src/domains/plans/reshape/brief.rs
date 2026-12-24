@@ -78,7 +78,10 @@ impl ReshapeInput {
                     .signals
                     .get(&n.task.id)
                     .map_or("nothing recorded", String::as_str);
-                format!("{}\n\nSo far: {so_far}", node_block(n, d, deps, &title))
+                format!(
+                    "{}\n\nSo far: {so_far}",
+                    node_block(n, d, nodes, deps, &title)
+                )
             })
             .collect();
         let root_title = title
