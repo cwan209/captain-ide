@@ -22,6 +22,7 @@ use crate::app::routes::Route;
 use crate::ui::kept;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
+use crate::ui::scroll;
 use crate::ui::tone::Tone;
 use crate::views::problem::was_offline;
 use crate::views::{Call, failed};
@@ -532,33 +533,34 @@ impl Render for ConnectorsPage {
                 cx,
             )
         });
-        v_flex()
-            .id("connectors")
-            .test_support()
-            .size_full()
-            .overflow_y_scroll()
-            .p_6()
-            .gap_3()
-            .child(div().text_xl().text_color(Tone::Text.hsla(cx)).child(t!("连接器", "Connectors")))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(t!("agent 通过 Captain 用这些 MCP 服务器。读取都可以；写操作只允许列出的工具，其他一律拒绝。右键一行看全部操作。", "Agents use these MCP servers through Captain. Reading is always allowed; of the tools that change something, only the listed ones are. Right-click a row for all actions.")),
-            )
-            .child(list)
-            .children(notice)
-            .child(self.detail(cx))
-            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!("添加连接器", "Add connector")))
-            .child(self.add_form(cx))
-            .children(self.page.add_error.clone().map(|why| {
-                div()
-                    .id("add-error")
-                    .test_support()
-                    .aria_label(SharedString::from(why.clone()))
-                    .text_sm()
-                    .text_color(Tone::NeedsYou.hsla(cx))
-                    .child(why)
-            }))
+        scroll::page(
+            "connectors-scroll",
+            v_flex()
+                .id("connectors")
+                .test_support()
+                .p_6()
+                .gap_3()
+                .child(div().text_xl().text_color(Tone::Text.hsla(cx)).child(t!("连接器", "Connectors")))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(t!("agent 通过 Captain 用这些 MCP 服务器。读取都可以；写操作只允许列出的工具，其他一律拒绝。右键一行看全部操作。", "Agents use these MCP servers through Captain. Reading is always allowed; of the tools that change something, only the listed ones are. Right-click a row for all actions.")),
+                )
+                .child(list)
+                .children(notice)
+                .child(self.detail(cx))
+                .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!("添加连接器", "Add connector")))
+                .child(self.add_form(cx))
+                .children(self.page.add_error.clone().map(|why| {
+                    div()
+                        .id("add-error")
+                        .test_support()
+                        .aria_label(SharedString::from(why.clone()))
+                        .text_sm()
+                        .text_color(Tone::NeedsYou.hsla(cx))
+                        .child(why)
+                })),
+        )
     }
 }

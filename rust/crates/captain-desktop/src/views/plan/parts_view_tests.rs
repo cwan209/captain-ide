@@ -290,3 +290,23 @@ fn a_brief_with_a_comment_can_be_closed(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(brief(cx), (false, 0));
 }
+
+/// Luke 12/24: a plan longer than the window showed no bar, so nothing said that it went on.
+#[gpui_kit::test]
+fn a_long_plan_has_a_bar_that_scrolls_it(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(1200., 600., cx);
+    let at = |cx: &mut TestAppContext| {
+        page.read_with(cx, |p, _| p.doc.list.scroll_px_offset_for_scrollbar().y)
+    };
+    assert_eq!(at(cx), px(0.));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let doc = window.find("plan-doc").bounds();
+        let track = gpui_kit::point(doc.right() - px(4.), doc.bottom() - px(20.));
+        window.drag(track, track, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(at(cx) < px(-100.), "{:?}", at(cx));
+}

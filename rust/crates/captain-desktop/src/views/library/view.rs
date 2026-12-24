@@ -17,7 +17,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
 use crate::ui::tone::Tone;
-use crate::ui::{motion, parts};
+use crate::ui::{motion, parts, scroll};
 use crate::views::status::Status;
 use crate::views::status_mark::StatusMark;
 use crate::views::wiki::model::Item;
@@ -91,15 +91,14 @@ pub fn shelf(
         )
         .child(
             div()
-                .id("library-article")
                 .flex_1()
                 // Without it the column takes the title's width and a long title is cut.
                 .min_w_0()
                 .h_full()
-                .overflow_y_scroll()
-                .px_8()
-                .py_6()
-                .child(article),
+                .child(scroll::page(
+                    "library-article-scroll",
+                    div().id("library-article").px_8().py_6().child(article),
+                )),
         )
 }
 
