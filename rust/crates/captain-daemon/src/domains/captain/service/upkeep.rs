@@ -175,7 +175,8 @@ impl Captain {
         let full = live
             .ctx_pct
             .is_some_and(|p| p >= self.opts.checkpoint_at_ctx_pct);
-        if age < self.opts.checkpoint_every_ms && !full {
+        let cooling = self.cooling(&live);
+        if age < self.opts.checkpoint_every_ms && !full && !cooling {
             return;
         }
         // Idle since the last checkpoint (nothing from the person or an agent): a checkpoint would
@@ -194,6 +195,8 @@ impl Captain {
                 "your context is {}% full",
                 live.ctx_pct.unwrap_or(0.0).round()
             )
+        } else if cooling {
+            "nobody wrote for a while".to_owned()
         } else {
             "it has been a while".to_owned()
         };

@@ -56,6 +56,8 @@ describe.skipIf(!realDaemonAvailable())('the language of the app', { timeout: 90
     const second = await input(w, 'and now');
     expect(second).toContain(CHANGED);
     expect(second).toContain('The person reads you in Chinese');
+    // Not all of the instructions again: that cost a long reading at every switch.
+    expect(second).not.toContain('You are Quoll');
   });
 
   test('a worker writes to the person in it, whatever its brief quotes', async () => {

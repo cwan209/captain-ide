@@ -24,6 +24,7 @@ mod answers;
 mod beside;
 mod changes;
 mod connectors;
+mod cooling;
 mod crashed;
 mod digest_note;
 mod done_news;
@@ -54,7 +55,7 @@ use changes::{actor_label, creator_label};
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::prime_text;
-use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, write_seen};
+use super::prompt_rev::{changed_note, prompt_mark, read_seen, write_seen};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domains::app_language::language_nudge;
@@ -76,6 +77,9 @@ pub struct CaptainOptions {
     pub checkpoint_every_ms: i64,
     pub checkpoint_at_ctx_pct: f64,
     /// Captain's questions to the person close unanswered after this.
+    /// Quiet for this long, a long conversation is replaced (`cooling`).
+    pub checkpoint_idle_ms: i64,
+    pub checkpoint_idle_ctx_pct: f64,
     pub ask_ttl_ms: i64,
     /// The news that a task is done waits this long for the checks of its PR.
     pub done_wait_ms: i64,
@@ -112,6 +116,10 @@ impl CaptainOptions {
             checkpoint_at_ctx_pct: cfg
                 .seconds("CAPTAIN_CHECKPOINT_AT_CTX_PCT", 40.0)
                 .min(100.0),
+            checkpoint_idle_ms: (cfg.seconds("CAPTAIN_CHECKPOINT_IDLE_MIN", 50.0) * 60_000.0)
+                as i64,
+            // Below this the fresh session, which reads its instructions anew, saves next to nothing.
+            checkpoint_idle_ctx_pct: cfg.seconds("CAPTAIN_CHECKPOINT_IDLE_CTX_PCT", 15.0),
             ask_ttl_ms: (cfg.seconds("CAPTAIN_ASK_TTL_H", 72.0) * 3_600_000.0) as i64,
             done_wait_ms: (cfg.seconds("CAPTAIN_DONE_WAIT_S", 600.0) * 1000.0) as i64,
             scheduler_on: cfg.flag("CAPTAIN_SCHEDULER"),
@@ -580,7 +588,7 @@ impl Captain {
         if p.origin == Origin::User
             && let Some(s) = &live_session
         {
-            let now = captain_prompt(&self.policy().await);
+            let now = self.policy().await;
             self.track_prompt(s, &now, true).await;
         }
         let prompt = self
@@ -642,17 +650,26 @@ impl Captain {
 
     /// A fresh session starts with the current instructions; a resumed one keeps those it started
     /// with, so it is handed the current text with its next input when they differ.
-    async fn track_prompt(&self, session: &str, text: &str, resumed: bool) {
-        let hash = prompt_hash(text);
+    async fn track_prompt(
+        &self,
+        session: &str,
+        policy: &captain_adapters::RunPolicy,
+        resumed: bool,
+    ) {
+        let mark = prompt_mark(policy);
         if !resumed {
-            write_seen(&self.opts.home, session, &hash).await;
+            write_seen(&self.opts.home, session, &mark).await;
             self.lock().prompt_pending = None;
             return;
         }
-        let up_to_date =
-            read_seen(&self.opts.home).await == Some((session.to_owned(), hash.clone()));
-        self.lock().prompt_pending =
-            (!up_to_date).then(|| (session.to_owned(), hash, update_note(text)));
+        let seen = read_seen(&self.opts.home)
+            .await
+            .and_then(|(of, had)| (of == session).then_some(had));
+        let pending = (seen.as_ref() != Some(&mark)).then(|| {
+            let note = changed_note(policy, seen.as_deref());
+            (session.to_owned(), mark, note)
+        });
+        self.lock().prompt_pending = pending;
     }
 
     // ---- lifecycle ---------------------------------------------------------------------------

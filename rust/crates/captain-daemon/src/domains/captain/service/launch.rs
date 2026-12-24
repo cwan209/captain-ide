@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use super::{Captain, Mode, captain_policy, drafts_dir, drafts_pointer, with_drafts};
 use crate::domains::app_language::app_language;
 use crate::domains::captain::chat::{Pending, wire_text};
-use crate::domains::captain::prompt_rev::captain_prompt;
 use crate::domains::captain::skills::{ensure_task_sizing_skill, task_sizing_block};
 use crate::domains::policies::reply_style::Language;
 use crate::domains::policies::service::captain_reply_language;
@@ -89,7 +88,6 @@ impl Captain {
             format!("{prime}\n\n{brief}")
         };
         let policy = self.policy().await;
-        let instructions = captain_prompt(&policy);
         let req = StartRunRequest {
             task_id: None,
             role: RunRole::Captain,
@@ -100,7 +98,7 @@ impl Captain {
                 .map_or_else(|| self.opts.model.clone(), |r| r.model.clone()),
             effort: None,
             cwd: Some(self.opts.workspace.clone()),
-            policy: Some(policy),
+            policy: Some(policy.clone()),
             adapter: None,
             resume: resumable.as_ref().map(|r| Resume {
                 from: r.id.clone(),
@@ -127,7 +125,7 @@ impl Captain {
             brief.clone_into(&mut st.launch_brief);
         }
         if let Some(session) = run.session_ref.as_deref() {
-            self.track_prompt(session, &instructions, resumable.is_some())
+            self.track_prompt(session, &policy, resumable.is_some())
                 .await;
         }
         // A resume that fails at once can end before run_id was set.
