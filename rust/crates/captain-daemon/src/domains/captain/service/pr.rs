@@ -22,6 +22,7 @@ use crate::domains::captain::pr_words::{
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
+use crate::run_control::short_id;
 
 /// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
 const DONE: &str = "pr order ";
@@ -95,11 +96,19 @@ fn order(
         .filter(|(_, m)| spoken(m, items))
         .take(NEWEST)
         .collect();
+    // The person's click on a card also stands in the chat, a moment later and with the question
+    // around it, which is no plain order: the card is judged below, by the answer alone.
+    let of_card = |m: &CaptainMessage| {
+        cards.iter().any(|a| {
+            let start = format!("Answer to your question {}:", short_id(&a.id));
+            is_card_of(&a.body, &p.url) && m.body.starts_with(&start)
+        })
+    };
     let held_since = |at: &str| {
         // Every later message, not only the newest: a "wait" does not wear off.
         let message = items
             .iter()
-            .filter(|m| spoken(m, items) && m.created_at.as_str() > at)
+            .filter(|m| spoken(m, items) && m.created_at.as_str() > at && !of_card(m))
             .any(|m| takes_back(&m.body, p.action));
         let card = cards.iter().any(|a| {
             let later = a.answered_at.as_deref().is_some_and(|t| t > at);
