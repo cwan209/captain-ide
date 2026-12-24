@@ -1,14 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-  <defs>
-    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2b4170"/>
-      <stop offset="1" stop-color="#16213a"/>
-    </linearGradient>
-  </defs>
-  <rect width="96" height="96" fill="url(#sea)"/>
-  <g stroke="#ecf0f7" stroke-width="6" stroke-linecap="round" fill="none">
-    <circle cx="48" cy="48" r="22"/>
-    <path d="M48 14V82M14 48H82M23.96 23.96L72.04 72.04M72.04 23.96L23.96 72.04"/>
+  <rect width="96" height="96" fill="#14555A"/>
+  <path d="M58 60C66 65 72 72 86 75C90 76 90 82 86 82C72 84 60 78 50 68Z" fill="#9C6140"/>
+  <circle cx="50" cy="42" r="23" fill="none" stroke="#B5764C" stroke-width="20"/>
+  <g fill="#fff">
+    <circle cx="33" cy="27" r="3.6"/>
+    <circle cx="48" cy="18" r="3.6"/>
+    <circle cx="64" cy="24" r="3.6"/>
+    <circle cx="73" cy="38" r="3.6"/>
+    <circle cx="70" cy="54" r="3.2"/>
   </g>
-  <circle cx="48" cy="48" r="10" fill="#f2b24a"/>
+  <circle cx="23" cy="46" r="8.5" fill="#9C6140"/>
+  <circle cx="23" cy="47" r="4.6" fill="#F59AA6"/>
+  <circle cx="40" cy="44" r="9.5" fill="#C4845A"/>
+  <circle cx="40" cy="45" r="5.4" fill="#F59AA6"/>
+  <path d="M11 65C10 52 20 46 32 47C46 48 54 60 67 67C70 69 69 74 65 74C53 77 41 82 29 81C18 80 12 74 11 65Z" fill="#C4845A"/>
+  <path d="M17 77C28 71 46 73 67 67C70 69 69 74 65 74C53 77 41 82 29 81C24 80.5 20 79 17 77Z" fill="#FFF3E3"/>
+  <path d="M34 62Q40 68.5 46 64" stroke="#17141C" stroke-width="3.6" stroke-linecap="round" fill="none"/>
+  <circle cx="67" cy="70" r="4.8" fill="#F59AA6"/>
 </svg>

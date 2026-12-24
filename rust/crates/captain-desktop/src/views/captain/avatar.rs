@@ -1,6 +1,6 @@
 //! Who is speaking, as a round picture beside their messages (Luke 12/22: "这个消息栏的 Captain
-//! 和你能不能做成头像那种？"): Captain is the app icon's ship's wheel, the person the first letter
-//! of their account name on the blue of their bubbles.
+//! 和你能不能做成头像那种？"): Captain is the app icon's sleeping quoll (Luke 12/24), the person the
+//! first letter of their account name on the blue of their bubbles.
 
 use std::sync::{Arc, LazyLock};
 
@@ -20,8 +20,8 @@ const SIZE: f32 = 30.;
 /// From the bubble's top, which puts it at the middle of a bubble of one line.
 const DROP: f32 = 5.;
 
-/// The app icon redrawn for this size: its thin spokes and their handles blur into grey at 30 px.
-static WHEEL: LazyLock<Arc<Image>> = LazyLock::new(|| {
+/// The app icon redrawn for this size: its small spots and the closed eye blur away at 30 px.
+static QUOLL: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
         ImageFormat::Svg,
         include_bytes!("avatar.svg").to_vec(),
@@ -53,7 +53,7 @@ pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx));
     match who {
         Who::Captain => circle
-            .child(img(Arc::clone(&WHEEL)).size_full().rounded_full())
+            .child(img(Arc::clone(&QUOLL)).size_full().rounded_full())
             .into_any_element(),
         Who::You => circle
             .flex()
