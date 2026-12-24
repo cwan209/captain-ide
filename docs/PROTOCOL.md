@@ -1,6 +1,6 @@
 # 协议 v1：冻结与兼容规则
 
-`packages/protocol` 定义 daemon 和客户端（`capi`、桌面版、浏览器版、hook）之间的线上协议。
+`packages/protocol` 定义 daemon 和客户端（`capi`、桌面版、hook）之间的线上协议。
 2026-12-15 起冻结为 **1.0.0**（issue #10，tag `protocol-v1`）。之后只加不改。
 1.1.0（12/16）：加 `source.pr`。
 1.11.0（12/17）：加 `run.keyframes`、`run.keyframe`（回放关键帧，TECH_DESIGN §5.3），`db.backup`、`db.backups`（DB 备份，§5.7）。
@@ -68,8 +68,9 @@ daemon 接受**同一 major** 的客户端（`isCompatibleProtocol`，`src/versi
 完全相等会被拒，信号丢掉（hook 对被拒的不写 spool）。同一 major 只加不改，所以：
 
 - 旧客户端连新 daemon：它调用的方法都还在，参数照旧有效。
+  例外：浏览器版 12/24 删除，`web.*` 还列在快照里，调用一律返回 `not_found`。
 - 新客户端连旧 daemon：调到旧 daemon 没有的方法时得到 `usage`（unknown method），其余照常。
-- 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版和浏览器版遇到解析不了的帧
+- 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版遇到解析不了的帧
   和事件直接忽略；`capi` 不订阅事件。方法结果里多出不认识的字段，桌面版也忽略
   （`Api::check_answer`）。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
   这种情况由 buildHash 不同触发的“重启 daemon / 刷新页面”解决（§7.7 原有机制，没变）。

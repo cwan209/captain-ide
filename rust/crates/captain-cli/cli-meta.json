@@ -1028,39 +1028,39 @@
       "hidden": false
     },
     "web.confirmStart": {
-      "summary": "Browser only: put a destructive call in front of the person on the confirm page, a second origin the page cannot script (§22.6).",
+      "summary": "Removed with the browser version; always answers not_found.",
       "examples": [
         "capi web confirm-start"
       ],
       "hidden": true
     },
     "web.confirmStatus": {
-      "summary": "Browser only: the answer on a confirm page so far. Pending ones expire after 2 min.",
+      "summary": "Removed with the browser version; always answers not_found.",
       "examples": [
         "capi web confirm-status"
       ],
       "hidden": true
     },
     "web.login": {
-      "summary": "A one-time login link for the browser version: valid 60 s, usable once. `capi open` opens it.",
+      "summary": "Removed with the browser version; always answers not_found.",
       "examples": [
         "capi web login --json"
       ],
-      "hidden": false
+      "hidden": true
     },
     "web.logout": {
-      "summary": "Sign every browser session out. Open tabs are disconnected at once.",
+      "summary": "Removed with the browser version; always answers not_found.",
       "examples": [
         "capi web logout"
       ],
-      "hidden": false
+      "hidden": true
     },
     "web.sessions": {
-      "summary": "Browser sessions that are signed in.",
+      "summary": "Removed with the browser version; always answers not_found.",
       "examples": [
         "capi web sessions"
       ],
-      "hidden": false
+      "hidden": true
     },
     "wiki.create": {
       "summary": "Write a new page. With --task-id it is linked as made from that task and listed among its artifacts.",

@@ -1,10 +1,8 @@
 node_modules/
 dist/
-dist-web/
 coverage/
 *.tsbuildinfo
 .DS_Store
 .captain-dev/
 test-results/
-playwright-report/
 rust/target

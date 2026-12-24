@@ -17,7 +17,6 @@ The product is the Rust workspace under `rust/`. TypeScript, a pnpm workspace, h
 | path                | what                                                | may depend on                |
 | ------------------- | --------------------------------------------------- | ---------------------------- |
 | `packages/protocol` | the wire protocol as zod schemas, and its snapshots | zod only, no `node:` modules |
-| `packages/ui`       | the browser UI (unmaintained, still shipped)        | protocol (never node)        |
 | `test/`             | black-box suite, fake agent, smoke test             | protocol                     |
 | `scripts/`          | release, Mac mini checks, protocol snapshot         | protocol                     |
 
@@ -56,8 +55,8 @@ CLI and TUI it replaced were deleted 12/23 (Luke). New work goes in the Cargo wo
 
 Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux, `mac-mini` on Luke's Mac):
 
-Only the CLI and the desktop app are maintained (Luke 12/20): the web UI gets no end-to-end CI,
-and the Rust TUI was removed (Luke 12/22). On a PR, GitHub runs `checks` (TS), `rust` and, for captain-desktop, its UI tests, all on Linux.
+Only the CLI and the desktop app are maintained (Luke 12/20): the Rust TUI was removed
+(Luke 12/22) and so was the web UI (Luke 12/24). On a PR, GitHub runs `checks` (TS), `rust` and, for captain-desktop, its UI tests, all on Linux.
 macOS runs on Luke's Mac mini, never on GitHub (Luke 12/22): a PR that touches captain-desktop, a
 `target_os = "macos"` file, a Cargo manifest or the lockfile shows the status `mac-mini` as pending, and
 is merged only after `node scripts/mac/check.ts <PR>` there made it green: branch protection requires it.

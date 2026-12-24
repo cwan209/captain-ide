@@ -2,7 +2,7 @@
 // daemon is `capi daemon run`), the browser UI next to it,
 // install.sh, and BUILD_HASH. No Node and no native modules: the tarball runs on its own.
 //
-//   node scripts/release/build-rust.ts [--out dist/release] [--target <rust triple>] [--no-ui]
+//   node scripts/release/build-rust.ts [--out dist/release] [--target <rust triple>]
 //                                      [--no-desktop] [--version <tag> | --test-app]
 //
 // Output: <out>/captain-<hash>-<os>-<arch>.tar.gz and its .sha256. Sign it separately with
@@ -41,7 +41,6 @@ const { values } = parseArgs({
     out: { type: 'string', default: join(root, 'dist', 'release') },
     target: { type: 'string' },
     // The black-box install test does not need the UI and should not wait for a Vite build.
-    'no-ui': { type: 'boolean', default: false },
     // GPUI builds only on macOS and takes minutes; the CLI install tests do not need the app.
     'no-desktop': { type: 'boolean', default: false },
     version: { type: 'string' },
@@ -120,15 +119,6 @@ if (desktop) {
   if (values.version !== undefined) args.push('--version', values.version);
   if (values['test-app']) args.push('--test-app');
   execFileSync('sh', [bundle, ...args], { stdio: ['ignore', 'inherit', 'inherit'] });
-}
-
-// The browser version (§9.4): the daemon serves `ui/` beside `bin/` (captain-daemon config.rs).
-if (!values['no-ui']) {
-  execFileSync('corepack', ['pnpm', '--filter', '@captain/ui', 'build:web'], {
-    cwd: root,
-    stdio: ['ignore', 'inherit', 'inherit'],
-  });
-  cpSync(join(root, 'packages', 'ui', 'dist-web'), join(stage, 'ui'), { recursive: true });
 }
 
 writeFileSync(join(stage, 'BUILD_HASH'), `${hash}\n`);

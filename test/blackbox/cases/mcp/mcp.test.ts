@@ -12,6 +12,7 @@ import {
   world,
   type World,
 } from '../../harness.ts';
+import { freePort } from '../../ports.ts';
 
 afterEach(closeAllWorlds);
 
@@ -32,10 +33,10 @@ interface Rpc {
   error?: { code: number; message: string };
 }
 
-async function endpoint(w: World): Promise<string> {
-  const r = await w.cap`open --print`;
-  const url = new URL(r.stdout.trim());
-  return `http://127.0.0.1:${url.port}/captain/mcp`;
+async function mcpWorld(): Promise<{ w: World; url: string }> {
+  const port = String(await freePort());
+  const w = await world({ env: { CAPTAIN_WEB_PORT: port } });
+  return { w, url: `http://127.0.0.1:${port}/captain/mcp` };
 }
 
 async function rpc(url: string, bearer: string | null, body: unknown, extra = {}) {
@@ -56,8 +57,7 @@ const call = (id: number, name: string, args: Record<string, unknown>) => ({
 
 describe.skipIf(!realDaemonAvailable())('MCP server', { timeout: 60_000 }, () => {
   test('a read-only token reads over HTTP; no token or a web page is refused', async () => {
-    const w = await world({ env: { CAPTAIN_WEB_PORT: '0' } });
-    const url = await endpoint(w);
+    const { w, url } = await mcpWorld();
     const task = await w.capJson<{ task: Task }>`task create ${'Outside view'} --no-repo`;
     const t = await w.capJson<Issued>`token create ${'desktop'}`;
     expect(t.token.writes).toBe(false);
@@ -102,8 +102,7 @@ describe.skipIf(!realDaemonAvailable())('MCP server', { timeout: 60_000 }, () =>
   });
 
   test('a scoped write token changes its subtree only, and capi mcp speaks stdio', async () => {
-    const w = await world({ env: { CAPTAIN_WEB_PORT: '0' } });
-    const url = await endpoint(w);
+    const { w, url } = await mcpWorld();
     const mine = await w.capJson<{ task: Task }>`task create ${'Mine'} --no-repo`;
     const other = await w.capJson<{ task: Task }>`task create ${'Other'} --no-repo`;
     const t =

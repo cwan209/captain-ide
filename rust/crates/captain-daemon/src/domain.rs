@@ -184,9 +184,9 @@ impl Registry {
         Ok(())
     }
 
-    /// HTTP routes on the browser shell's port (the OAuth redirect, the agents' MCP proxy).
+    /// HTTP routes on the daemon's local port (the OAuth redirect, the agents' MCP proxy).
     /// They sit behind its Host check, and `/mcp/*` refuses any request with an Origin; every
-    /// other check (auth, methods) is the route's own. Unused when the browser shell is off.
+    /// other check (auth, methods) is the route's own. Unused when the port is off.
     pub fn http(&mut self, router: axum::Router) {
         self.http.push(router);
     }
