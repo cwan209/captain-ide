@@ -1,4 +1,4 @@
-# captain-ide
+# Quoll
 
 Run a dozen coding agents at once and you become their dispatcher: a dozen terminals to watch, each
 with its own progress, questions and half-finished work, and most of it is noise. Quoll is there to
