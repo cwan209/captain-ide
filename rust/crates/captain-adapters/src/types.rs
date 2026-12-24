@@ -21,6 +21,7 @@ mod check_call;
 mod question;
 mod session;
 mod step;
+mod tool_talk;
 
 pub use check_call::{CheckCall, CheckEnd};
 pub use question::{Answer, Question, QuestionPlan};
@@ -29,6 +30,7 @@ pub use session::{
     StepKind, StepTokens,
 };
 pub use step::ToolStep;
+pub use tool_talk::ToolTalk;
 
 /// An agent role. The protocol's `Role` adds the non-agent callers (user, external).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -610,6 +612,10 @@ pub trait Adapter: Send + Sync {
     /// What `raw` shows of the kind of work the agent does; `None` when it is about something else.
     fn tool_step(&self, _raw: &RawSignal) -> Option<ToolStep> {
         None
+    }
+    /// The tool calls that start or end in a line of a headless run's stream.
+    fn tool_talk(&self, _raw: &RawSignal) -> Vec<ToolTalk> {
+        Vec::new()
     }
     /// A command that checks the code, as it starts or ends; `None` for anything else.
     fn check_call(&self, _raw: &RawSignal) -> Option<CheckCall> {

@@ -6,15 +6,18 @@ use std::rc::Rc;
 
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, MouseButton, SharedString, TestSupportExt as _, canvas, div,
     px,
 };
 
-use super::super::breakdown::can_break_down;
+use super::super::breakdown::{can_break_down, is_asked};
 use super::super::edits::{Setting, set};
+use super::super::marked::{old_words, tag};
+use super::super::marks::Place;
+use super::head::chip;
 use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
 use super::shape::split;
@@ -55,6 +58,14 @@ impl TaskTable {
             .text_sm()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
+            // The part the page is about, in its colour over the whole width.
+            .when_some(r.part.filter(|_| self.heads(r)), |d, part| {
+                let own = Tone::Part(part).hsla(cx);
+                d.rounded_lg()
+                    .py_3()
+                    .bg(own.opacity(0.16))
+                    .border_color(own)
+            })
             .when(self.menu_row.as_deref() == Some(r.id.as_str()), |d| {
                 d.bg(Tone::Selected.hsla(cx))
             })
@@ -80,7 +91,8 @@ impl TaskTable {
                             .gap_1()
                             .child(self.title(r, cx))
                             .children(self.what(r, cx))
-                            .children(self.waits(r, cx)),
+                            .children(self.waits(r, cx))
+                            .children(self.mark(r, cx)),
                     )
                     .child(Self::wait_handle(r, cx))
                     .child(self.fold(r, cx))
@@ -242,12 +254,28 @@ impl TaskTable {
             .child(cell("effort", &r.effort, Setting::Effort, &EFFORTS))
     }
 
+    /// "New" or "changed", and what the task said before.
+    fn mark(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let place = Place::Task(r.id.clone());
+        let (spot, open) = self.marks.at(&place)?;
+        let has_old = !spot.was.is_empty();
+        let tag = tag(id("mark", &r.id), spot, open, cx).when(has_old, |d| {
+            d.on_click(cx.listener(move |t, _, _, cx| {
+                t.marks.toggle(&place);
+                cx.notify();
+            }))
+        });
+        let old = open.then(|| old_words(&id("mark", &r.id), spot, cx));
+        let mark = v_flex().w_full().items_start().gap_1();
+        Some(mark.child(tag).children(old).into_any_element())
+    }
+
     /// The tasks that have to finish first, by name.
     fn waits(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let muted = Tone::Muted.hsla(cx);
         let waits = !r.after.is_empty();
         let ready = r.leaf && r.ready;
-        let down = self.down.contains(&r.id);
+        let down = is_asked(&self.data, &r.id);
         let with = Self::waits_with(r, cx);
         if !waits && !ready && !down && with.is_none() {
             return None;
@@ -260,36 +288,25 @@ impl TaskTable {
             .children(waits.then(|| t!("等", "After")))
             .children(r.after.iter().map(|a| {
                 let (waiting, first) = (r.id.clone(), a.id.clone());
-                h_flex()
-                    .gap_1()
-                    .px_1p5()
-                    .rounded_md()
-                    .bg(Tone::Surface.hsla(cx))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_color(Tone::Text.hsla(cx))
-                            .child(format!("{} {}", a.number, a.title)),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "table-unwait-{}-{}",
-                                r.id, a.id
-                            )))
-                            .test_support()
-                            .aria_label(SharedString::from(format!(
-                                "{} {}",
-                                t!("不再等", "Stop waiting for"),
-                                a.title
-                            )))
-                            .cursor_pointer()
-                            .child("×")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(TableEvent::Edit(stop_waiting(&waiting, &first).into()));
-                            })),
-                    )
+                chip(&a.number, &a.title, a.part, cx).child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "table-unwait-{}-{}",
+                            r.id, a.id
+                        )))
+                        .test_support()
+                        .aria_label(SharedString::from(format!(
+                            "{} {}",
+                            t!("不再等", "Stop waiting for"),
+                            a.title
+                        )))
+                        .cursor_pointer()
+                        .text_color(muted)
+                        .child("×")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(TableEvent::Edit(stop_waiting(&waiting, &first).into()));
+                        })),
+                )
             }))
             .children(waits.then(|| t!("做完", "")).filter(|w| !w.is_empty()))
             .children(with)
@@ -418,11 +435,12 @@ impl TaskTable {
         }
     }
 
-    /// 继续拆分, and back.
+    /// 继续拆分.
     fn down_button(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.data.node(&r.id)?;
-        let label = if self.down.contains(&r.id) {
-            t!("不拆了", "Leave it whole")
+        let asked = is_asked(&self.data, &r.id);
+        let label = if asked {
+            t!("已交给负责人拆", "The leader has it")
         } else {
             t!("继续拆分", "Break down")
         };
@@ -430,6 +448,7 @@ impl TaskTable {
         can_break_down(&self.data, n).then(|| {
             parts::secondary(id("down", &r.id), label, cx)
                 .xsmall()
+                .disabled(asked)
                 .flex_none()
                 .tooltip(t!(
                     "让负责人把它拆成几个子任务",

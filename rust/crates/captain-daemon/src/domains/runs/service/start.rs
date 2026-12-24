@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use captain_adapters::role_prompt::{TaskLanguage, task_language};
-use captain_adapters::{LaunchKind, LaunchPlan, Origin, Place, SandboxSpec, SpawnSpec};
+use captain_adapters::{
+    LaunchKind, LaunchPlan, Origin, Place, ReplyLanguage, SandboxSpec, SpawnSpec,
+};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
@@ -14,6 +16,7 @@ use super::super::policy::{
     with_follow_up_rules, with_looser_verifier, with_open_reads, with_role_rules, with_trial_rules,
     without_worker_limits,
 };
+use crate::domains::app_language::app_language;
 use crate::domains::git::land::how_to_push;
 use crate::domains::git::{CHINESE_DOCS_REPO, NOT_CHINESE_REPO, RepoWrites};
 use crate::domains::run_tmp;
@@ -438,10 +441,15 @@ impl Runs {
                 self.start_gpg_agent().await;
             }
         }
+        if spec.policy.reply_language.is_none() {
+            spec.policy.reply_language = app_language(&self.opts.home);
+        }
+        let writes_chinese = spec.policy.reply_language == Some(ReplyLanguage::Zh)
+            || task_language(&req.brief) == TaskLanguage::Zh;
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
         if req.role == RunRole::Worker
             && !plain_place
-            && task_language(&req.brief) == TaskLanguage::Zh
+            && writes_chinese
             && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
             && let Some(text) = match w.repo_writes(t).await {
                 Some(RepoWrites::NoChinese) => Some(NOT_CHINESE_REPO),

@@ -3,11 +3,12 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, TestSupportExt as _, div};
 
 use super::document::Row;
 use super::page::PlanPage;
 use super::parts::{Parts, What};
+use super::sections::{Section, of_decision};
 use super::table::rows::children;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -39,10 +40,58 @@ impl PlanPage {
         self.data.doc.as_ref()?.plan.as_ref()?.parts.as_ref()
     }
 
+    /// The rows of one section of a plan with several parts.
+    fn section_rows(&self, p: &Parts, section: &Section) -> Vec<Row> {
+        let here: Vec<Row> = (0..p.decisions.len())
+            .filter(|i| of_decision(&self.data, p, *i) == *section)
+            .map(Row::Decision)
+            .collect();
+        let mut rows = Vec::new();
+        if *section == Section::Overview {
+            rows.push(Row::Goal);
+            if p.opening.as_ref().is_some_and(super::opening::has_more) {
+                rows.push(Row::Opening);
+            }
+            rows.push(Row::TasksHead);
+        } else {
+            rows.push(Row::Tasks);
+        }
+        if !here.is_empty() {
+            rows.push(Row::Decisions);
+            rows.extend(here);
+        }
+        if *section == Section::Overview {
+            rows.extend(self.after_decisions(p));
+            rows.extend(self.brief_rows());
+        }
+        rows
+    }
+
+    /// The risks and the notes.
+    fn after_decisions(&self, p: &Parts) -> Vec<Row> {
+        let mut rows = Vec::new();
+        if !p.risks.is_empty() {
+            rows.push(Row::Risks);
+            rows.extend((0..p.risks.len()).map(Row::Risk));
+        }
+        if self.doc.find(What::Notes).is_some() {
+            rows.push(Row::Notes);
+            rows.extend(self.doc.all(What::Notes).map(Row::Piece));
+        }
+        rows
+    }
+
     pub(super) fn part_rows(&self, p: &Parts) -> Vec<Row> {
+        if let Some(section) = self.section() {
+            return self.section_rows(p, &section);
+        }
         // What there is to do comes before what to choose: a decision about work the person has not
         // read of yet made no sense (Luke 12/24).
-        let mut rows = vec![Row::Goal, Row::TasksHead, Row::Tasks];
+        let mut rows = vec![Row::Goal];
+        if p.opening.as_ref().is_some_and(super::opening::has_more) {
+            rows.push(Row::Opening);
+        }
+        rows.extend([Row::TasksHead, Row::Tasks]);
         // One agent does it all: its brief and done-when are the work, so they stand here.
         let whole = self.is_whole();
         if whole {
@@ -52,14 +101,7 @@ impl PlanPage {
             rows.push(Row::Decisions);
             rows.extend((0..p.decisions.len()).map(Row::Decision));
         }
-        if !p.risks.is_empty() {
-            rows.push(Row::Risks);
-            rows.extend((0..p.risks.len()).map(Row::Risk));
-        }
-        if self.doc.find(What::Notes).is_some() {
-            rows.push(Row::Notes);
-            rows.extend(self.doc.all(What::Notes).map(Row::Piece));
-        }
+        rows.extend(self.after_decisions(p));
         if !whole {
             rows.extend(self.brief_rows());
         }
@@ -123,6 +165,10 @@ impl PlanPage {
                     .map(|b| div().text_sm().child(b)),
             )
             .children(
+                self.part(What::Problem, cx)
+                    .map(|p| div().max_w(super::opening::READABLE).child(p)),
+            )
+            .children(
                 self.part(What::Facts, cx)
                     .map(|f| div().text_sm().text_color(muted).child(f)),
             )
@@ -153,8 +199,7 @@ impl PlanPage {
                             "Decisions you can change: {n} ↓"
                         ))
                         .on_click(cx.listener(|p, _, _, cx| {
-                            p.doc.go_to(&Row::Decisions, px(0.));
-                            cx.notify();
+                            p.go_to_decision(None, cx);
                         })),
                 )
                 .into_any_element()

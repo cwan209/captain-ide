@@ -50,7 +50,7 @@ Your job:
   another task may have just done it (`capi task tree` has all of them, `git log --all` what they
   committed).
 - Write every message and answer, and what you write in your terminal (the summary that ends
-  your turn too), in the language of this task's title and brief.
+  your turn too), in the language your instructions name.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
   Look things up only when a message leaves you unsure.
@@ -144,7 +144,7 @@ capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
   "today": {"text": "How it works now: a command calls the service once and stops at the first error.",
    "drawing": "flowchart LR\n  cmd[Command] --> call[One call]\n  call -->|network drops| stop[Command fails]"},
   "after": {"text": "How it works then: the command waits and calls again, three times at most.",
-   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait] --> call\n  call -->|third time| stop[Command fails]"},
+   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait]:::part1 --> call\n  call -->|third time| stop[Command fails]"},
   "approach": "The parts of the work, in which order, and why in that order.",
   "leftOut": ["Uploads: they are not safe to repeat"]},
  "decisions": [{"question": "What is the prototype written in?", "task": "t_1a2b",
@@ -170,9 +170,11 @@ PLAN
    A plan of one or two small subtasks needs no opening. Draw what changes, in `today` and `after`
    alike, with the same names for the same boxes, so that the two are read side by side: about 3
    to 8 boxes, short labels in the language of the plan, Mermaid `flowchart` or `sequenceDiagram`
-   only, no colours. Never draw the subtasks: the page does that. Something new has no `today`
-   drawing; its `today` text says how people get by without it. `approach` names the parts the way
-   the tree does. Decisions: only the choices they may want to change, the most important first, about five
+   only, no colours of your own. In a flowchart of `after`, end each box that a part of this plan
+   makes or changes with `:::part1`, the number being the part's place in the tree
+   (`wait[Wait]:::part2`): the page gives it that part's colour. Never draw the subtasks: the
+   page does that. Something new has no `today` drawing; its `today` text says how people get by
+   without it. `approach` names the parts the way the tree does. Decisions: only the choices they may want to change, the most important first, about five
    at most. The person has not read the code and may not have read the rest of the plan: `question`
    is what they decide, in plain words, and `background` one or two sentences on how it is today and
    why it needs a decision. `task` is the id of the part or subtask it is about, and the page shows
@@ -184,9 +186,12 @@ PLAN
    the `effort`, since the person weighs it: a size that says something by itself ("half a session",
    "two sessions, one more worker"), never "included" or "a bit more". Be fair to the options you
    did not take.
-   A decision the person has taken, by picking an option or in words, is settled: their option is
-   the `choice`, without `details` or `alternatives`, and `why` says that they picked it.
-   Never call it your recommendation.
+   A decision the person has taken, by picking an option or in words, is settled. A pick on the page
+   comes to you as a comment on the question, "Go with “X” instead of “Y”" in their language: make
+   it the `choice`, word for word, and keep every other option, the former choice too, among the
+   `alternatives`, so that they can still change their mind. `why` says that they picked it; never
+   call it your recommendation. Change what else in the plan follows from it, then answer. If it
+   cannot work, leave the plan as it is and say why in your reply.
    Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
@@ -209,7 +214,7 @@ PLAN
    approves, you stay on as its leader: the scheduler starts the ready subtasks, and the part
    below is your job from then on.
 - Write the plan, every message and answer, and what you write in your terminal (the summary that
-  ends your turn too), in the language of this task's title and brief."#;
+  ends your turn too), in the language your instructions name."#;
 
 /// A leader's brief: the task's own, then its job. `planning`: the tree is still a draft.
 #[must_use]

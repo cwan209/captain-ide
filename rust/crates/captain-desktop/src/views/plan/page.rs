@@ -15,12 +15,14 @@ use gpui_kit::{
 };
 
 use super::actions::{Action, refusal};
-use super::comments::{COLUMN_W, Draft};
+use super::comments::Draft;
 use super::data::PlanData;
 use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::popover::Pop;
+use super::round_bar::Watch;
+use super::side::{LIST_W, RAIL_W, TEXT_W};
 use super::table::TaskTable;
 use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
@@ -47,12 +49,7 @@ pub struct PlanPage {
     pub(super) highlights_stale: bool,
     /// The last selection, kept while the person clicks into the comment box.
     pub(super) pending: Option<Range<usize>>,
-    pub(super) draft: Entity<TextareaState>,
     pub(super) drafting: Draft,
-    /// What the words in the column's box are for, also while the box is away.
-    pub(super) draft_for: Option<Draft>,
-    /// Words written for another task and not sent, back in the box when its 💬 is clicked.
-    pub(super) put_by: Vec<(Draft, String)>,
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
@@ -85,20 +82,34 @@ pub struct PlanPage {
     pub(super) code_open: HashMap<usize, bool>,
     /// How many options of a decision fit next to each other (`compare.rs`).
     pub(super) abreast: usize,
-    /// Decisions the person wants another way, each with the option picked (`swaps.rs`).
-    pub(super) swaps: Vec<super::swaps::Pick>,
-    /// Tasks the person wants broken down further (`breakdown.rs`).
-    pub(super) down: Vec<String>,
-    /// The review the picks went out with: they stay on the page until the writer submits again.
-    pub(super) handed: Option<String>,
+    /// Options picked that the comments do not have yet (`swaps.rs`).
+    pub(super) picks: Vec<super::swaps::Pick>,
     /// What someone else changed since the person read the plan (`unread.rs`).
     pub(super) unread: Unread,
+    /// Where those changes are (`marked.rs`).
+    pub(super) marks: super::marked::Marks,
+    /// The writer's note in the bar shows whole.
+    pub(super) note_open: bool,
+    /// Where the writer is with the person's words (`round_bar.rs`).
+    pub(super) watch: Watch,
     /// Reads of the plan not answered yet.
     reading: usize,
     /// The comments as last read, in the order of the text.
     pub(super) talk: Vec<Card>,
-    /// Too narrow for a comment column beside the text.
+    /// The section of the plan that the person reads (`toc.rs`).
+    pub(super) chosen: super::sections::Section,
+    /// The task that the page goes with once it is a part: the person just gave it a subtask, or it
+    /// was the part that showed.
+    pub(super) split: Option<String>,
+    /// The contents have room for every task's name.
+    pub(super) wide_contents: bool,
+    /// Too narrow for the comments beside the text.
     pub(super) narrow: bool,
+    /// They are open over it.
+    pub(super) list_over: bool,
+    pub(super) list_scroll: ScrollHandle,
+    /// The settled ones show too.
+    pub(super) settled_open: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -107,10 +118,9 @@ pub struct PlanPage {
     /// The questions its writer still has for the person.
     pub(super) asks: Entity<Cards>,
     _store: Subscription,
-    _enter: Subscription,
     _pop_enter: Subscription,
     _table: Subscription,
-    _kept: [Subscription; 2],
+    _kept: Subscription,
 }
 
 /// A box that grows with its text: a pasted list or code keeps its lines (12/22).
@@ -129,26 +139,18 @@ impl std::fmt::Debug for PlanPage {
     }
 }
 
-/// The least width for the comments beside the text: their column, and the table's columns with some
-/// room for the titles.
-const BESIDE: Pixels = px(1000.);
+/// The least width for the comments beside the text.
+const BESIDE: Pixels = px(LIST_W + TEXT_W);
+
+/// Whether the contents have room to name every task, beside the text and the list's rail.
+fn roomy(room: Pixels) -> bool {
+    room >= px(super::toc::WIDE + TEXT_W + RAIL_W)
+}
 
 impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
-        let draft = cx.new(|cx| {
-            several_lines(window, cx).placeholder(t!(
-                "选中计划里的文字，写评论",
-                "Select plan text to comment"
-            ))
-        });
-        // #658: Enter in the comment box did nothing; only the 发送 button sent.
-        let enter = cx.subscribe_in(&draft, window, |p, input, ev: &InputEvent, window, cx| {
-            if sends(ev, input, window, cx) {
-                p.submit(window, cx);
-            }
-        });
         let pop_input = cx.new(|cx| {
             several_lines(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
         });
@@ -162,10 +164,7 @@ impl PlanPage {
             },
         );
         let task = task.into();
-        let kept = [
-            kept::keep(format!("plan {task} box"), &draft, window, cx),
-            kept::keep(format!("plan {task} comment"), &pop_input, window, cx),
-        ];
+        let kept = kept::keep(format!("plan {task} comment"), &pop_input, window, cx);
         let table = cx.new(|cx| TaskTable::new(&task, window, cx));
         let on_table = cx.subscribe_in(&table, window, |p, _, ev, window, cx| {
             p.on_table(ev, window, cx);
@@ -179,10 +178,7 @@ impl PlanPage {
             shown: String::new(),
             highlights_stale: false,
             pending: None,
-            draft,
             drafting: Draft::Comment,
-            draft_for: None,
-            put_by: Vec::new(),
             pop: None,
             pop_at: None,
             last_thread: None,
@@ -201,18 +197,24 @@ impl PlanPage {
             bare: false,
             code_open: HashMap::new(),
             abreast: 1,
-            swaps: Vec::new(),
-            down: Vec::new(),
-            handed: None,
+            picks: Vec::new(),
             unread: Unread::default(),
+            marks: super::marked::Marks::default(),
+            note_open: false,
+            watch: Watch::new(cx),
             reading: 0,
             talk: Vec::new(),
+            chosen: super::sections::Section::default(),
+            split: None,
+            wide_contents: true,
             narrow: false,
+            list_over: false,
+            list_scroll: ScrollHandle::new(),
+            settled_open: false,
             focus: cx.focus_handle(),
             store,
             table,
             _store: sub,
-            _enter: enter,
             _pop_enter: pop_enter,
             _table: on_table,
             _kept: kept,
@@ -239,10 +241,9 @@ impl PlanPage {
     /// What the person wrote here and did not send yet: a cell, a new task's title or a comment.
     #[must_use]
     pub fn unsent_words(&self, cx: &App) -> Option<String> {
-        let draft = self.draft.read(cx).value();
         let words = self.table.read(cx).unsent_text(cx);
         words
-            .or_else(|| Some(draft.to_string()))
+            .or_else(|| Some(self.pop_input.read(cx).value().to_string()))
             .filter(|w| !w.trim().is_empty())
     }
 
@@ -300,27 +301,15 @@ impl PlanPage {
 
     /// Something was read: the page shows it.
     pub(super) fn landed(&mut self, cx: &mut Context<Self>) {
-        // The plan was answered some other way: an empty 要求修改 box has nothing left to ask.
-        if let Draft::SendBack(ask) = &self.drafting
-            && !self.data.reviews.iter().any(|r| r.id == *ask)
-            && self.draft.read(cx).value().trim().is_empty()
-        {
-            self.drafting = Draft::Comment;
-        }
-        if let (Some(old), Some(now)) = (&self.handed, self.data.review())
-            && *old != now.id
-        {
-            self.handed = None;
-            self.came_back();
-            self.down.clear();
-            self.show_down(cx);
-        }
         self.compare(self.reading == 0, cx);
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.show_talk(cx);
         self.highlights_stale = true;
         self.follow_thread(cx);
+        if self.reading == 0 {
+            self.send_picks(cx);
+        }
         cx.notify();
     }
 
@@ -329,13 +318,9 @@ impl PlanPage {
         let mut talk = cards(&self.data);
         self.mark_new(&mut talk, cx);
         self.talk = talk;
+        self.stay_with_tasks(cx);
         self.lay_out(cx);
-        if self.comments_inline() {
-            // A comment more or less changes the height of its row, also off screen. The list's own
-            // `remeasure` keeps how far through the row the page is, not where: every task added
-            // under it slid the table along (12/23).
-            self.doc.list.remeasure_items(0..self.doc.rows.len());
-        }
+        self.sort_talk();
     }
 
     /// Shows a notice. One that says something worked fades after a few seconds, so it never
@@ -380,10 +365,10 @@ impl PlanPage {
     /// Says how an action went and reads the page again.
     pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
         if a.call.method == "ask.answer" && r.is_ok() {
-            self.handed = a.call.params["id"].as_str().map(ToOwned::to_owned);
+            self.spoke(cx);
             // Until the page reads again: that review can't be answered twice.
-            let gone = self.handed.clone();
-            self.data.reviews.retain(|r| Some(&r.id) != gone.as_ref());
+            let gone = a.call.params["id"].as_str();
+            self.data.reviews.retain(|r| Some(r.id.as_str()) != gone);
         }
         self.say(
             match r {
@@ -400,13 +385,22 @@ impl PlanPage {
 
     /// What the sidebar and other panels leave for this page. Counted from the window alone, the
     /// column cut the table's last ones off at 1100 px (12/23).
-    fn room(&self, window: &Window) -> Pixels {
+    fn room(&self, window: &Window, cx: &App) -> Pixels {
         let text = self.doc.width();
         if text == px(0.) {
             return window.viewport_size().width - px(sidebar_width::DEFAULT);
         }
-        let column = if self.comments_inline() { 0. } else { COLUMN_W };
-        text + px(column)
+        text + px(self.list_takes(cx) + self.contents_take())
+    }
+
+    /// No room for the comments beside the text: they go before the contents do.
+    fn crowded(&self, room: Pixels) -> bool {
+        let contents = if self.section().is_some() {
+            super::toc::WIDE
+        } else {
+            0.
+        };
+        room < BESIDE + px(contents)
     }
 
     /// Reads the tree again though the store did not move: a slow store may not have yet.
@@ -443,13 +437,17 @@ impl PlanPage {
 impl Render for PlanPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
-        let room = self.room(window);
+        let room = self.room(window, cx);
         cx.on_next_frame(window, move |p, window, cx| {
-            if (p.room(window) < BESIDE) != (room < BESIDE) || p.fits(window) != p.abreast {
+            if p.crowded(p.room(window, cx)) != p.crowded(room)
+                || p.fits(window) != p.abreast
+                || roomy(p.room(window, cx)) != p.wide_contents
+            {
                 cx.notify();
             }
         });
-        let narrow = room < BESIDE;
+        self.wide_contents = roomy(room);
+        let narrow = self.crowded(room);
         if std::mem::replace(&mut self.narrow, narrow) != narrow {
             self.lay_out(cx);
         }
@@ -458,7 +456,6 @@ impl Render for PlanPage {
             // Another height for every decision, also off screen.
             self.doc.list.remeasure_items(0..self.doc.rows.len());
         }
-        let inline = self.comments_inline();
         if self.table.update(cx, |t, cx| t.pushed_add(window, cx)) {
             cx.on_next_frame(window, |p, _, cx| p.reveal_add(cx));
         }
@@ -486,7 +483,6 @@ impl Render for PlanPage {
                     .then(|| Cards::section(&self.asks, cx))
                     .flatten(),
             )
-            .children(inline.then(|| self.strip(cx)).flatten())
             .child(
                 h_flex()
                     .relative()
@@ -497,11 +493,11 @@ impl Render for PlanPage {
                         if unread {
                             row.child(self.not_read(cx))
                         } else {
-                            row.child(self.document(cx))
+                            row.children(self.contents(cx)).child(self.document(cx))
                         }
                     })
-                    .children((!inline).then(|| self.column(cx)))
-                    .children(inline.then(|| self.toast(cx)).flatten()),
+                    .children(self.side(cx))
+                    .children(self.toast(cx)),
             )
             .children(self.popover(cx))
     }

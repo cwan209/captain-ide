@@ -135,3 +135,54 @@ async fn a_subtask_with_a_pr_of_its_own_waits_for_that_one() {
     assert_eq!(how(&store, &dep, 0), Stand::Waits);
     assert!(matches!(how(&store, &dep, i64::MAX), Stand::Never(_)));
 }
+
+/// The PR of one subtask was merged before that of the other could be opened (GitHub was away),
+/// and the next task started without the other's work (exploratory, 12/24).
+#[tokio::test]
+async fn a_tree_with_a_pr_per_subtask_waits_until_each_has_one() {
+    let (store, root, dep) = waiting();
+    let p = json!({"id": root.id, "expectVersion": root.version, "patch": {"prPerSubtask": true}});
+    let p = serde_json::from_value(p).unwrap();
+    store
+        .command_as("user", |c, ctx| c.task_update(ctx, &p))
+        .unwrap();
+    let [form, tests, dropped] = ["Form", "Tests", "Extra"].map(|title| {
+        let kid = json!({"title": title, "phase": "approved", "parentId": root.id});
+        testkit::create(&store, kid).id
+    });
+    merged_into_its_tree(&store, &root, &form);
+    merged_into_its_tree(&store, &root, &tests);
+    testkit::set_intent(&store, &dropped, TaskIntent::Cancelled);
+    testkit::set_intent(&store, &root.id, TaskIntent::Done);
+    let p = json!({"taskId": form, "kind": "pr", "ref": "https://github.com/acme/app/pull/1"});
+    let p = serde_json::from_value(p).unwrap();
+    store
+        .command_as("system", |c, ctx| c.artifact_add(ctx, &p))
+        .unwrap();
+    let missing = |task: &str| {
+        let units = store.query(|c| without_pr(c, task)).unwrap();
+        units.map(|u| u.into_iter().map(|t| t.title).collect::<Vec<_>>())
+    };
+    assert_eq!(missing(&root.id), Some(vec!["Tests".to_owned()]));
+    assert_eq!(how(&store, &dep, 0), Stand::Waits);
+    assert_eq!(
+        how(&store, &dep, i64::MAX),
+        Stand::Never("a subtask of it has no PR")
+    );
+    let log = |text: &str| {
+        let p = LogParams {
+            id: tests.clone(),
+            kind: "note".into(),
+            text: text.into(),
+        };
+        store
+            .command_as("system", |c, ctx| c.task_log(ctx, &p))
+            .unwrap();
+    };
+    log("Tests are written.");
+    assert_eq!(missing(&root.id), Some(vec!["Tests".to_owned()]));
+    // It changed nothing, so there is no PR to wait for.
+    log("Nothing to open a PR for: captain/tests has no commits beyond main.");
+    assert_eq!(missing(&root.id), Some(Vec::new()));
+    assert_eq!(missing(&dep.blocked_id), None);
+}

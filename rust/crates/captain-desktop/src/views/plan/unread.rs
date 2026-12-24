@@ -1,22 +1,25 @@
-//! The plan page and a plan that changed after the person read it (`changed.rs`): the bar shows what
-//! changed, and nothing approves before the person has said they saw it.
+//! The plan page and a plan that changed after the person read it (`changed.rs`): the bar says in a few
+//! lines what changed (`facts.rs`) and how their comments were answered. No click says "seen": that
+//! led nowhere (Luke 12/24). An approval counts for the plan as it has stood for a moment.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Global, SharedString, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, Context, Global, SharedString, TestSupportExt as _, div, relative};
 
-use super::changed::{Change, Mark, Read};
+use super::changed::{Change, Read};
+use super::comments::in_one;
+use super::facts::facts;
 use super::page::PlanPage;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
-/// The button that says "seen" takes the place of the one that approves: a click already on its way
-/// to that one must not count.
+/// A click on its way when the plan changed was meant for the plan before that.
 const SETTLES: Duration = Duration::from_secs(1);
+/// Answered comments shown in the bar; more are counted.
+const ANSWERS: usize = 3;
 
 /// The plans as last read, by top-level task. They belong to the app: the page is made anew each
 /// time the person comes back to it, and what changed while they were away is news too.
@@ -29,6 +32,10 @@ impl Global for ReadPlans {}
 #[derive(Debug, Default)]
 pub(super) struct Unread {
     pub changes: Vec<Change>,
+    /// The changes in a few words.
+    facts: Vec<String>,
+    /// They came with a plan handed in again, not under the person's eyes.
+    again: bool,
     /// The changes have stood on the page long enough to be what a click means.
     settled: bool,
     /// Counts the sets of changes shown, so that an older one's timer settles nothing.
@@ -44,21 +51,29 @@ impl PlanPage {
         let before = cx
             .try_global::<ReadPlans>()
             .and_then(|r| r.0.get(&self.data.root_id))
-            .filter(|r| r.is_for(&self.data));
+            .filter(|_| self.data.review().is_some());
         let changes = before.map_or_else(Vec::new, |r| r.changes(&self.data, hands));
+        let facts = before.map_or_else(Vec::new, |r| facts(r, &self.data, &changes));
         let first = before.is_none();
+        let kept = before.cloned();
+        // What a plan sent back came back with is news as well: the page showed it like any new plan,
+        // and nothing said what had become of the person's words (Luke 12/24).
+        let again = before.is_some_and(|r| !r.is_for(&self.data));
         let settled = before.is_some_and(|r| whole && changes.is_empty() && !r.expects_more());
         if (first || settled)
             && let Some(now) = now
         {
             self.keep_read(now, cx);
         }
+        self.mark_changes(kept.as_ref(), &changes, cx);
         if changes == self.unread.changes {
             return;
         }
+        self.unread.again = again;
         self.unread.turn += 1;
         self.unread.settled = false;
         self.unread.changes = changes;
+        self.unread.facts = facts;
         let turn = self.unread.turn;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLES).await;
@@ -77,80 +92,130 @@ impl PlanPage {
         cx.default_global::<ReadPlans>().0.insert(root, now);
     }
 
-    /// The person saw the changes: the plan as it stands is the one they read.
-    fn looked(&mut self, cx: &mut Context<Self>) {
+    /// The person answered the plan as it stands, by approving it or with something to change: what
+    /// comes next is news against this one.
+    pub(super) fn looked(&mut self, cx: &mut Context<Self>) {
         if let Some(now) = Read::of(&self.data, &self.store.read(cx).data().hands) {
             self.keep_read(now, cx);
         }
-        self.unread.changes.clear();
+        self.unread = Unread {
+            turn: self.unread.turn,
+            ..Unread::default()
+        };
         // "Not approved: look first" is done with.
         self.notice.take_if(|(_, bad)| *bad);
         cx.notify();
     }
 
+    /// The person wrote about the plan. While its writer is at work on earlier words, what it does is
+    /// still an answer to those.
+    pub(super) fn spoke(&mut self, cx: &mut Context<Self>) {
+        if self.round(cx).is_none() {
+            self.looked(cx);
+        }
+    }
+
+    /// The plan changed this very moment.
+    pub(super) fn just_changed(&self) -> bool {
+        !self.unread.changes.is_empty() && !self.unread.settled
+    }
+
     /// Why nothing approves now: the plan is not the one that was read.
     pub(super) fn unread(&self) -> Option<&'static str> {
-        (!self.unread.changes.is_empty()).then_some(t!(
-            "没有批准：你看过以后计划又改过。看一下上面的改动，点「看过改动了」",
-            "Not approved: the plan changed after you read it. Look at the changes above and press “I’ve seen the changes”"
+        self.just_changed().then_some(t!(
+            "没有批准：计划刚刚又改过，看一眼上面改了什么再批准",
+            "Not approved: the plan has just changed. See above what changed, then approve"
         ))
     }
 
-    pub(super) fn unread_head(&self) -> String {
-        tf!(
-            "你看过以后，计划又改了 {} 处。看过再批准",
-            "The plan changed after you read it ({} places). Look before you approve",
-            self.unread.changes.len()
-        )
+    /// The bar's first line when there is news about the plan.
+    pub(super) fn news_head(&self) -> Option<String> {
+        let changed = !self.unread.changes.is_empty();
+        if self.new_answers() > 0 && !changed {
+            return Some(
+                t!(
+                    "你的评论有了回答，计划没有改，等你批准",
+                    "Your comments have answers; the plan did not change and awaits your approval"
+                )
+                .to_owned(),
+            );
+        }
+        changed.then(|| {
+            if self.unread.again || self.new_answers() > 0 {
+                t!(
+                    "新计划写好了，等你批准",
+                    "The new plan is ready and awaits your approval"
+                )
+            } else {
+                t!(
+                    "你看过以后计划又改过，等你批准",
+                    "The plan changed after you read it and awaits your approval"
+                )
+            }
+            .to_owned()
+        })
     }
 
-    pub(super) fn seen_button(&self, cx: &Context<Self>) -> AnyElement {
-        parts::primary("plan-seen", t!("看过改动了", "I’ve seen the changes"))
-            .disabled(!self.unread.settled)
-            .on_click(cx.listener(|p, _, _, cx| p.looked(cx)))
-            .into_any_element()
-    }
-
-    /// The changes, under the bar's own lines.
-    pub(super) fn unread_list(&self, cx: &Context<Self>) -> AnyElement {
-        let words: Vec<String> = self
-            .unread
-            .changes
+    /// What changed, then each comment that was answered, with the start of the answer.
+    pub(super) fn news(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let answered: Vec<(String, String, String)> = self
+            .talk
             .iter()
-            .flat_map(|c| {
-                let lines = c.lines.iter().map(|(m, l)| format!("{}{l}", sign(*m)));
-                std::iter::once(c.what.clone()).chain(lines)
+            .filter(|c| c.new_answer)
+            .filter_map(|c| {
+                let you = self.data.author("user");
+                let asked = c.comments.iter().rev().find(|(who, _)| *who == you)?;
+                let (_, answer) = c.comments.last()?;
+                Some((c.id.clone(), in_one(&asked.1), in_one(answer)))
             })
             .collect();
-        v_flex()
-            .id("plan-changed")
-            .test_support()
-            .aria_label(SharedString::from(words.join("\n")))
-            .gap_2()
-            .pt_1()
-            .text_sm()
-            .children(self.unread.changes.iter().map(|c| {
-                v_flex()
-                    .gap_0p5()
+        if self.unread.facts.is_empty() && answered.is_empty() {
+            return None;
+        }
+        let more = answered.len().saturating_sub(ANSWERS);
+        let more =
+            (more > 0).then(|| tf!("还回答了 {more} 条评论", "{more} more comments answered"));
+        let words = self.unread.facts.iter().cloned();
+        let said = answered
+            .iter()
+            .take(ANSWERS)
+            .map(|(_, asked, answer)| tf!("「{asked}」：{answer}", "“{asked}”: {answer}"));
+        let label: Vec<String> = words.chain(said).chain(more.clone()).collect();
+        let muted = Tone::Muted.hsla(cx);
+        let answered = answered
+            .into_iter()
+            .take(ANSWERS)
+            .map(|(id, asked, answer)| {
+                h_flex()
+                    .id(SharedString::from(format!("plan-news-{id}")))
+                    .test_support()
+                    .gap_2()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |p, _, window, cx| {
+                        p.open_thread(id.clone(), None, window, cx);
+                    }))
                     .child(
                         div()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(c.what.clone()),
+                            .flex_none()
+                            .max_w(relative(0.4))
+                            .truncate()
+                            .text_color(muted)
+                            .child(tf!("你说「{asked}」", "You: “{asked}”")),
                     )
-                    .children(c.lines.iter().map(|(m, l)| {
-                        let line = h_flex()
-                            .items_start()
-                            .px_1()
-                            .child(div().w_4().flex_none().child(sign(*m)))
-                            .child(div().flex_1().min_w_0().child(l.clone()));
-                        match m {
-                            Mark::Added => line.bg(Tone::DiffAdd.hsla(cx)),
-                            Mark::Removed => line.bg(Tone::DiffDelete.hsla(cx)),
-                            Mark::Note => line,
-                        }
-                    }))
-            }))
-            .into_any_element()
+                    .child(div().flex_1().min_w_0().truncate().child(answer))
+            });
+        Some(
+            v_flex()
+                .id("plan-changed")
+                .test_support()
+                .aria_label(SharedString::from(label.join("\n")))
+                .gap_1()
+                .text_sm()
+                .children(self.unread.facts.iter().map(|f| div().child(f.clone())))
+                .children(answered)
+                .children(more.map(|m| div().text_color(muted).child(m)))
+                .into_any_element(),
+        )
     }
 
     /// The daemon refused an approval because the plan had changed.
@@ -169,13 +234,6 @@ impl PlanPage {
     pub(super) fn forget_read(&mut self, cx: &mut Context<Self>) {
         cx.default_global::<ReadPlans>().0.clear();
         self.unread = Unread::default();
-    }
-}
-
-const fn sign(m: Mark) -> &'static str {
-    match m {
-        Mark::Added => "+",
-        Mark::Removed => "−",
-        Mark::Note => "",
+        self.marks = super::marked::Marks::default();
     }
 }

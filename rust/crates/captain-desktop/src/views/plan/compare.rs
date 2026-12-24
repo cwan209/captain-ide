@@ -13,10 +13,10 @@ use super::page::PlanPage;
 use super::parts::{Cell, Decision, What};
 use super::parts_view::{card, heading};
 use crate::app::sidebar_width;
+use crate::t;
 use crate::ui::parts;
 use crate::ui::text_size::scale;
 use crate::ui::tone::Tone;
-use crate::{t, tf};
 
 /// The column that names the rows.
 const LABEL: f32 = 100.;
@@ -86,13 +86,13 @@ impl PlanPage {
         let choices = self
             .parts()
             .is_some_and(|p| p.decisions.iter().any(|d| d.sides().len() > 1));
-        let note = (choices && self.can_swap(cx)).then(|| {
+        let note = (choices && self.can_pick()).then(|| {
             div()
                 .text_sm()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!(
-                    "直接批准，就按推荐的做。选了别的，计划会先交给负责人改，改好再请你批准。",
-                    "Approve and the recommended options are used. Pick another and the leader changes the plan first, then asks you again."
+                    "直接批准，就按推荐的做。选了别的，马上交给负责人改，改好再请你批准。",
+                    "Approve and the recommended options are used. Pick another and the leader changes the plan at once, then asks you again."
                 ))
         });
         v_flex()
@@ -108,7 +108,6 @@ impl PlanPage {
             return div().into_any_element();
         };
         let options = d.sides().len();
-        let on = self.picked(&d);
         let question = self.part(What::Question(i), cx);
         let about = self.part(What::About(i), cx);
         let why = self.part(What::Why(i), cx).map(|why| {
@@ -136,26 +135,7 @@ impl PlanPage {
                 .child(div().font_weight(FontWeight::SEMIBOLD).children(name))
                 .children(self.code(i, 0, &d, cx))
         };
-        let picked = d.sides().get(on).filter(|_| on > 0).map(|s| {
-            let line = if self.handed.is_some() {
-                tf!(
-                    "你选了「{}」，已交给负责人改。",
-                    "You picked “{}”. The leader is changing the plan.",
-                    s.name
-                )
-            } else if self.unmet(&d) {
-                tf!(
-                    "你选了「{}」，但交回来的计划没有按它改。可以再交一次，或者改选推荐的。",
-                    "You picked “{}”, but the plan came back without it. Send it again, or pick the recommended one.",
-                    s.name
-                )
-            } else {
-                tf!(
-                    "你选了「{}」。点上面的「交给负责人改」，计划会按它改好再请你批准。",
-                    "You picked “{}”. Press “Send the leader changes to make” above: the plan is changed to it and comes back to you.",
-                    s.name
-                )
-            };
+        let picked = self.pick_line(&d).map(|line| {
             div()
                 .id(SharedString::from(format!("plan-picked-{i}")))
                 .test_support()
@@ -252,9 +232,9 @@ impl PlanPage {
                 .border_1()
                 .border_color(Tone::Muted.hsla(cx))
                 .text_xs()
-                .child(t!("推荐", "Recommended"))
+                .child(self.own_mark(d))
         });
-        let button = self.can_swap(cx).then(|| {
+        let button = self.can_pick().then(|| {
             let label = if on {
                 t!("✓ 已选", "✓ Picked")
             } else {

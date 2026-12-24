@@ -40,8 +40,12 @@ fn the_whole_plan_can_be_commented_on(cx: &mut TestAppContext) {
             assert_eq!(card.quote, "整份计划");
             assert!(!card.loose && !card.orphaned);
         });
-        // It shows on the page itself, not only in a count.
+        // It shows in the list, first of all, and with no room beside the text the list opens over it.
         let id = page.read_with(cx, |p, _| p.data.threads.last().unwrap().id.clone());
+        if width < 1000. {
+            run(cx, &|w, cx| w.click("plan-list-open", cx));
+        }
+        page.read_with(cx, |p, _| assert_eq!(p.talk[0].id, id));
         run(cx, &|w, _| {
             let card = w.find(gpui_kit::SharedString::from(format!("plan-card-{id}")));
             assert_eq!(card.label(), Some("整份计划：分成几层再给我看"));

@@ -22,6 +22,7 @@ mod deliver;
 mod restart;
 
 pub use super::check_text::checker_brief;
+use super::check_text::with_what_was_asked;
 use super::check_text::{checked_quote, count, open_findings, retry_note};
 use super::is_live_node;
 use super::reshape::{RESHAPE_LABEL, ReshapeInput, what};
@@ -308,9 +309,12 @@ impl PlanCheck {
         let place = self.worktrees.place(&task.task.id).await?;
         let plain = matches!(place, TaskPlace::Plain { .. });
         let used = model.unwrap_or_else(|| verifier_model(&self.rt.config));
-        let brief = match reshape {
-            Some(r) => r.brief(&task.task.id, live, deps, plain, earlier, prose),
-            None => checker_brief(&task.task.id, live, deps, parent, plain, earlier, prose),
+        let brief = if let Some(r) = reshape {
+            r.brief(&task.task.id, live, deps, plain, earlier, prose)
+        } else {
+            let said = self.reviews.sent_back_with(&task.task.id)?;
+            let brief = checker_brief(&task.task.id, live, deps, parent, plain, earlier, prose);
+            with_what_was_asked(brief, &said)
         };
         let mut req = StartRunRequest::new(
             &task.task.id,

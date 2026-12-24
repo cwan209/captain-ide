@@ -17,6 +17,7 @@ use super::anchor::highlights;
 use super::document::Row;
 use super::page::PlanPage;
 use super::popover::Pop;
+use super::sections::of_task;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -53,6 +54,8 @@ impl PlanPage {
             // The words a new comment is about may have moved; a thread finds its words again.
             self.follow_words(&before, cx);
         }
+        let section = self.section();
+        self.table.update(cx, |t, cx| t.show_only(section, cx));
         self.doc.set_rows(self.rows(), &changed);
     }
 
@@ -67,19 +70,10 @@ impl PlanPage {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let mut rows = match self.parts().filter(|_| !self.source) {
+        match self.parts().filter(|_| !self.source) {
             Some(parts) => self.part_rows(parts),
             None => self.text_rows(),
-        };
-        if self.comments_inline() && self.talk.iter().any(|c| c.loose) {
-            rows.push(Row::Talk);
         }
-        rows
-    }
-
-    /// Whether comments sit under their words instead of in a column beside the text.
-    pub(super) fn comments_inline(&self) -> bool {
-        self.narrow || self.parts().is_some()
     }
 
     fn text_rows(&self) -> Vec<Row> {
@@ -143,6 +137,7 @@ impl PlanPage {
             Row::Brief => self.fold_button(cx),
             Row::Piece(i) => self.piece(*i, cx),
             Row::Goal => self.goal(cx),
+            Row::Opening => self.opening(cx),
             Row::Decisions => self.decisions(cx),
             Row::Decision(i) => self.decision(*i, cx),
             Row::Risks => super::parts_view::heading(t!("风险", "Risks")),
@@ -153,13 +148,13 @@ impl PlanPage {
                 .text_sm()
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element(),
-            Row::Talk => super::parts_view::heading(t!("其他评论", "Other comments")),
             Row::TasksHead => self.tasks_head(window, cx),
             Row::Tasks => div()
                 .track_focus(&self.doc.in_table)
                 .child(self.table.clone())
                 .into_any_element(),
         };
+        let mark = self.row_mark(at, row, cx);
         div()
             .w_full()
             .px_5()
@@ -167,14 +162,15 @@ impl PlanPage {
             // The heading belongs to the table under it.
             .pb(px(if *row == Row::TasksHead { 4. } else { 16. }))
             .when(at + 1 == self.doc.rows.len(), Styled::pb_5)
+            .children(mark)
             .child(body)
-            .children(self.comments_under(at, row, cx))
             .into_any_element()
     }
 
     /// Scrolls to a task's row; `false` when the table was not drawn yet and only its top is known:
     /// then it is there to ask again on the next frame.
-    pub(super) fn go_to_task(&self, id: &str, cx: &mut Context<Self>) -> bool {
+    pub(super) fn go_to_task(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        self.choose(of_task(&self.data, id), cx);
         let down = self.table.update(cx, |t, cx| t.point_at(id, cx));
         self.doc.go_to_task(down.unwrap_or_default());
         cx.notify();
@@ -185,32 +181,12 @@ impl PlanPage {
         let this = cx.entity().downgrade();
         let go = Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |p, cx| {
-                if !p.go_to_task(id, cx) {
-                    let id = id.to_owned();
-                    cx.on_next_frame(window, move |p, _, cx| {
-                        p.go_to_task(&id, cx);
-                    });
-                }
+                p.go_to_task_soon(id, window, cx);
             });
         });
         let table = self.table.clone();
         let head = table.update(cx, |t, cx| t.head(go, window, cx));
         div().pt_2().child(head).into_any_element()
-    }
-
-    /// The open comments on what a row shows, in the same place as the words.
-    fn comments_under(&self, at: usize, row: &Row, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.comments_inline() {
-            return None;
-        }
-        self.under(
-            |c| match (&c.range, row) {
-                _ if c.loose => *row == Row::Talk,
-                (Some(r), _) => self.doc.row_at(r.start) == Some(at),
-                (None, _) => *row == Row::Tasks,
-            },
-            cx,
-        )
     }
 
     /// Opens and closes the task's own brief.
