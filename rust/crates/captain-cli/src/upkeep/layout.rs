@@ -17,6 +17,8 @@ use super::Env;
 
 /// The command name on PATH. `cap` was the old one; uninstall and doctor still look for its shim.
 pub const CLI_NAME: &str = "capi";
+/// The same command under the product's name of today: `install.sh` writes both.
+pub const PRODUCT_CLI_NAME: &str = "quoll";
 pub const LEGACY_CLI_NAMES: [&str; 1] = ["cap"];
 
 pub const REPO: &str = "cwan209/captain-ide";

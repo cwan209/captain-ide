@@ -22,6 +22,7 @@ use crate::app::routes::Route;
 use crate::store::Store;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::lessons::waiting;
 use crate::views::library::{self, Shelf};
 use crate::views::problem::was_offline;
 use crate::views::settings::browser;
@@ -58,6 +59,8 @@ pub struct Sidebar {
     nav: Entity<Nav>,
     rows: Rows,
     unseen: Unseen,
+    /// The news the number of waiting lessons was last read for.
+    lessons_at: Option<u64>,
     /// How the last menu pick went: the text, and whether it failed.
     notice: Option<(String, bool)>,
     /// The task a failure is about: once it is archived or deleted, the failure is over.
@@ -94,6 +97,12 @@ impl Sidebar {
                 }
                 if data.connected {
                     this.notice.take_if(|(text, _)| was_offline(text));
+                    // Lessons have no topic: the daemon notes on the task that it read it.
+                    let news = Some(data.news("task.logged"));
+                    if news != this.lessons_at {
+                        this.lessons_at = news;
+                        waiting::load(cx);
+                    }
                 }
                 cx.notify();
             }),
@@ -103,6 +112,7 @@ impl Sidebar {
                 }
                 cx.notify();
             }),
+            cx.observe_global::<waiting::Waiting>(|_, cx| cx.notify()),
             cx.subscribe(&nav, |this, _, nav::Gone { title, words }, cx| {
                 if let Some(w) = words {
                     // Stays until it is closed: the only place that still has the words.
@@ -132,6 +142,7 @@ impl Sidebar {
             nav,
             rows: Rows::default(),
             unseen,
+            lessons_at: None,
             notice: None,
             notice_about: None,
             hovered: None,
@@ -267,11 +278,11 @@ impl Sidebar {
 
     /// The fixed pages under the task list, side by side; a second line only where they don't fit.
     fn pages(route: &Route, cx: &App) -> impl IntoElement {
-        let page = |id: &'static str, label: &'static str, chosen: bool, to: Route| {
+        let page = |id: &'static str, label: SharedString, chosen: bool, to: Route| {
             h_flex()
                 .id(id)
                 .test_support()
-                .aria_label(label)
+                .aria_label(label.clone())
                 .flex_grow(1.)
                 .flex_shrink_0()
                 .justify_center()
@@ -288,6 +299,11 @@ impl Sidebar {
                 .on_click(move |_, _, cx| nav::go(to.clone(), cx))
                 .child(label)
         };
+        let (library, shelf) = match waiting::count(cx) {
+            0 => (library::name().into(), Shelf::Knowledge),
+            // Straight to what waits.
+            n => (format!("{} {n}", library::name()).into(), Shelf::Lessons),
+        };
         h_flex()
             .flex_none()
             .flex_wrap()
@@ -296,25 +312,25 @@ impl Sidebar {
             .pt_1()
             .child(page(
                 "sidebar-library",
-                library::name(),
+                library,
                 Shelf::of(route).is_some(),
-                Shelf::Knowledge.route(),
+                shelf.route(),
             ))
             .child(page(
                 "sidebar-connectors",
-                t!("连接器", "Connectors"),
+                t!("连接器", "Connectors").into(),
                 *route == Route::Connectors,
                 Route::Connectors,
             ))
             .child(page(
                 "sidebar-archive",
-                t!("归档", "Archive"),
+                t!("归档", "Archive").into(),
                 *route == Route::Archive,
                 Route::Archive,
             ))
             .child(page(
                 "sidebar-settings",
-                t!("设置", "Settings"),
+                t!("设置", "Settings").into(),
                 *route == Route::Settings,
                 Route::Settings,
             ))

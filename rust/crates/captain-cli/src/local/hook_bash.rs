@@ -116,8 +116,8 @@ fn refusal(part: &str) -> Option<&'static str> {
     let name = words.next()?;
     let mut args = words.filter(|w| !w.starts_with('-'));
     let ok = match name.rsplit('/').next().unwrap_or(name) {
-        "capi" if args.next() == Some("wait") => return Some(NO_WAIT),
-        "capi" => true,
+        "capi" | "quoll" if args.next() == Some("wait") => return Some(NO_WAIT),
+        "capi" | "quoll" => true,
         "git" => {
             // `git -C <dir> log`: the directory is not the subcommand.
             let dir = part.split_whitespace().nth(1) == Some("-C");
@@ -179,6 +179,7 @@ mod tests {
     fn waiting_inside_a_turn_is_refused() {
         let out = output(&bash("capi wait --any t_1:done --timeout 90s"));
         assert!(out.is_some_and(|o| o.contains("End your turn")));
+        assert!(output(&bash("quoll wait --any t_1:done")).is_some());
         assert_eq!(output(&bash("capi task new 'wait for CI'")), None);
     }
 
@@ -192,6 +193,7 @@ mod tests {
             "git -C repo log --oneline -5",
             "cd repo && git diff | head -50",
             "capi repos &> /dev/null",
+            "quoll task list",
         ] {
             assert_eq!(output(&bash(cmd)), None, "{cmd}");
         }

@@ -351,6 +351,15 @@ impl Cards {
         cx.notify();
     }
 
+    /// Card `id` came by itself: it is the open one, and takes no key until the person turns to it.
+    pub(super) fn point_at(&mut self, id: String, cx: &mut Context<Self>) {
+        self.current = Some(id);
+        self.turned = None;
+        self.shut = false;
+        self.keep_in_view();
+        cx.notify();
+    }
+
     pub(super) fn copy(text: String, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         strip::say(t!("已复制", "Copied"), cx);

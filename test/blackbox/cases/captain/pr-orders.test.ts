@@ -1,0 +1,120 @@
+// Luke 12/24: "Surely you don't need opus to just approve a pr". One thing the person asks for on a
+// PR is done by Captain through the daemon, which checks the person's own words itself.
+import type { CaptainMessage } from '@captain/protocol';
+import { writeFileSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+const PR = 'https://github.com/acme/app/pull/41';
+const STACKED = 'https://github.com/acme/app/pull/42';
+
+const writes = (w: World) =>
+  (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] !== 'view' && a[1] !== 'list');
+
+const rows = async (w: World) =>
+  (await w.capJson<{ items: CaptainMessage[] }>`captain history --limit 200`).items;
+
+async function until(what: string, fn: () => Promise<boolean> | boolean): Promise<void> {
+  const end = Date.now() + 30_000;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** Says something to Captain and waits until Captain has read it. */
+async function say(w: World, text: string): Promise<void> {
+  await w.capJson`captain send ${text}`;
+  await until(`"${text}" in the chat`, async () => (await rows(w)).some((m) => m.body === text));
+}
+
+/**
+ * Captain runs `capi captain pr …` with its own identity; what came out. A loop it started before
+ * runs it: a "RUN …" sent now would itself be a message of the person after their order.
+ */
+async function order(w: World, args: string): Promise<string> {
+  const [script, out] = [join(w.home, 'order.sh'), join(w.home, 'order.out')];
+  rmSync(out, { force: true });
+  writeFileSync(
+    `${script}.tmp`,
+    `capi captain pr ${args} >${out}.tmp 2>&1; mv ${out}.tmp ${out}\n`,
+  );
+  renameSync(`${script}.tmp`, script);
+  await until('the order', () => existsSync(out));
+  return readFileSync(out, 'utf8');
+}
+
+async function start(): Promise<World> {
+  const w = await world({ github: { viewer: 'luke' }, agents: { captain: 'captain-exec' } });
+  w.github?.set([
+    { repo: 'acme/app', number: 41, title: 'Spacing' },
+    { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' },
+  ]);
+  const [loop, script] = [join(w.home, 'loop.sh'), join(w.home, 'order.sh')];
+  // It ends with the world, whose home goes away.
+  writeFileSync(
+    loop,
+    `while [ -e ${loop} ]; do\n  if [ -e ${script} ]; then mv ${script} ${script}.now; sh ${script}.now; fi\n  sleep 0.1\ndone\n`,
+  );
+  await say(w, `RUN nohup sh ${loop} >/dev/null 2>&1 &`);
+  return w;
+}
+
+describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 }, () => {
+  test('is done on the plain words of the person, once, and stands in the chat', async () => {
+    const w = await start();
+    await say(w, `41 looks good, approve it ${PR}`);
+    const words = `--words '41 looks good, approve it'`;
+
+    // What they did not say is refused, whatever Captain claims.
+    expect(await order(w, `merge ${PR} ${words}`)).toContain('do not ask for this');
+    expect(await order(w, `approve ${STACKED} ${words}`)).toContain('named another PR');
+    expect(writes(w)).toEqual([]);
+
+    expect(await order(w, `approve ${PR} ${words}`)).toContain('Approved');
+    expect(writes(w)).toEqual([['pr', 'review', PR, '--approve']]);
+    const told = (await rows(w)).filter((m) => m.origin === 'captain_say').map((m) => m.body);
+    expect(told).toEqual([`Approved [#41 Spacing](${PR})`]);
+
+    expect(await order(w, `approve ${PR} ${words}`)).toContain('already done');
+    expect(writes(w)).toHaveLength(1);
+
+    // Only Captain passes an order on, not the person's own shell.
+    const mine = await w.cap`captain pr approve ${PR} --words approve`;
+    expect(mine.code).not.toBe(0);
+  });
+
+  test('a merge needs the word: on a card when the message leaves it open', async () => {
+    const w = await start();
+    await say(w, `${PR} can go`);
+    const refused = await order(w, `merge ${PR} --words 'can go'`);
+    expect(refused).toContain('capi ask create');
+    const { ask } = await w.capJson<{
+      ask: { id: string };
+    }>`ask create ${`Merge ${PR}?`} --route-to user --options Merge --options ${'Leave it'}`;
+    expect(await order(w, `merge ${PR} --words Merge`)).toContain('Not done');
+    await w.capJson`ask answer ${ask.id} --text Merge`;
+    expect(await order(w, `merge ${PR} --words Merge`)).toContain('Merged');
+    expect(writes(w)).toEqual([
+      ['pr', 'merge', PR, '--squash', '--match-head-commit', '0000000aaaa'],
+    ]);
+
+    // A date makes it no order for now.
+    await say(w, `merge ${STACKED} tomorrow`);
+    expect(await order(w, `merge ${STACKED} --words merge`)).toContain('more than a plain order');
+
+    // Into another PR's branch it would go nowhere and still read as merged.
+    await say(w, `merge ${STACKED}`);
+    expect(await order(w, `merge ${STACKED} --words merge`)).toContain('not into main');
+    // Said and taken back.
+    await say(w, `close ${STACKED}`);
+    await say(w, '算了');
+    expect(await order(w, `close ${STACKED} --words close`)).toContain('against it');
+    await say(w, `comment on ${STACKED}: Colours are too dark`);
+    await order(w, `comment ${STACKED} --words 'comment on' --text 'Colours are too dark'`);
+    expect(writes(w).at(-1)).toEqual(['pr', 'comment', STACKED, '--body=Colours are too dark']);
+  });
+});
