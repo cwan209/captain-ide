@@ -17,10 +17,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod check_call;
 mod question;
 mod session;
 mod step;
 
+pub use check_call::{CheckCall, CheckEnd};
 pub use question::{Answer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
@@ -604,6 +606,10 @@ pub trait Adapter: Send + Sync {
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent>;
     /// What `raw` shows of the kind of work the agent does; `None` when it is about something else.
     fn tool_step(&self, _raw: &RawSignal) -> Option<ToolStep> {
+        None
+    }
+    /// A command that checks the code, as it starts or ends; `None` for anything else.
+    fn check_call(&self, _raw: &RawSignal) -> Option<CheckCall> {
         None
     }
     /// pty delivery only happens at an empty input prompt (§6.2).

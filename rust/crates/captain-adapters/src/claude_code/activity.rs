@@ -28,6 +28,10 @@ static TESTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// Prose: who writes it is not writing code.
 const PROSE: [&str; 5] = [".md", ".mdx", ".txt", ".rst", ".adoc"];
 
+pub(super) fn is_test_command(command: &str) -> bool {
+    TESTS.as_ref().is_some_and(|re| re.is_match(command))
+}
+
 #[must_use]
 pub fn tool_step(raw: &RawSignal) -> Option<ToolStep> {
     let RawSignal::Hook { name, data } = raw else {
@@ -41,10 +45,7 @@ pub fn tool_step(raw: &RawSignal) -> Option<ToolStep> {
     };
     let input = data.get("tool_input");
     let tool = text(Some(data), "tool_name");
-    let tests = tool == "Bash"
-        && TESTS
-            .as_ref()
-            .is_some_and(|re| re.is_match(&text(input, "command")));
+    let tests = tool == "Bash" && is_test_command(&text(input, "command"));
     Some(match name.as_str() {
         "PreToolUse" => return tests.then_some(ToolStep::TestsStart),
         "PostToolUse" if tests => ToolStep::TestsPass,
