@@ -3,13 +3,18 @@
 use super::super::in_flight::Saved;
 use super::died::Died;
 use super::{Panel, Seen, Verify};
+use crate::domains::asks::with_fix;
 use crate::domains::disk::WORKS_AGAIN;
 use crate::run_control::short_id;
-use captain_core::{AskKind, AskListParams, Core, ReadEventsParams, TaskIntent, Verdict};
+use captain_core::domains::asks::DismissParams;
+use captain_core::{AskKind, AskListParams, AskState, Core, ReadEventsParams, TaskIntent, Verdict};
 use captain_protocol::CaptainError;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
+
+/// What such a card says; the desktop app reads it too.
+const CUT_SHORT: &str = " was cut short by a daemon restart";
 
 impl Verify {
     /// Tasks an agent handed over whose check the last daemon had not saved yet when it stopped
@@ -49,16 +54,42 @@ impl Verify {
     /// is judged on those verdicts; anything less starts over.
     pub(super) async fn recover(self: Arc<Self>, pending: HashMap<String, Saved>) {
         for (task_id, saved) in pending {
-            if let Err(err) = self.recover_one(&task_id, saved).await {
+            self.close_cut_short(&task_id);
+            if let Err(err) = self.recover_one(&task_id, saved.clone()).await {
                 tracing::warn!(task = task_id, error = %err, "could not finish a verification cut short by a restart");
                 let id = short_id(&task_id);
                 let _ = self.stuck(
                     &task_id,
                     format!(
-                        "Verification of {id} was cut short by a daemon restart and could not be finished or started again ({}). Verify it again: `capi task verify {id}`.",
-                        err.body.message
+                        "Verification of {id}{CUT_SHORT} and could not be finished or started again: {} Verify it again: `capi task verify {id}`.",
+                        with_fix(&err)
                     ),
                 );
+                // The next start tries again: the person may have settled it by then (LD71).
+                if !self.is_checking(&task_id) {
+                    self.saved.set(&task_id, saved);
+                }
+            }
+        }
+    }
+
+    /// The card of the start before, which could not check the task: it is tried again now.
+    fn close_cut_short(&self, task_id: &str) {
+        let p = AskListParams {
+            task_id: Some(task_id.to_owned()),
+            state: Some(AskState::Open),
+            ..AskListParams::default()
+        };
+        let open = self.store.query(|c| c.ask_all(&p)).unwrap_or_default();
+        for a in open {
+            if a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(CUT_SHORT) {
+                let p = DismissParams {
+                    id: a.id,
+                    reason: Some("Captain restarted and tries again".into()),
+                };
+                let _ = self
+                    .store
+                    .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p));
             }
         }
     }

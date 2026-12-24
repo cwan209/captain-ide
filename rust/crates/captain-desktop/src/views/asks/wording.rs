@@ -3,6 +3,7 @@
 //! matches the TS daemon, so the daemon keeps it and the clients word it in Chinese, with what the
 //! person can do here. An ask this file does not know shows as written.
 
+use super::daemon_text;
 use crate::store::model::{Ask, Data, WORKER_BLOCKED};
 use crate::{t, tf};
 
@@ -117,7 +118,7 @@ pub fn person_text(a: &Ask) -> Option<String> {
     if a.kind == "interrupted"
         || (b.starts_with("Run ") && b.contains("Captain") && b.contains(" stopped"))
     {
-        return Some(interrupted(b).into());
+        return interrupted(b);
     }
     if b.starts_with("Plan draft \"") {
         // The heading already says a plan waits, and the task's name stands beside it.
@@ -146,9 +147,24 @@ pub fn person_text(a: &Ask) -> Option<String> {
     None
 }
 
+/// The daemon could not start the agent after a restart; the reason follows.
+const NOT_STARTED: [&str; 3] = [
+    "; resuming it failed: ",
+    "; starting it failed: ",
+    ", and starting it again failed: ",
+];
+
 /// What became of a run that was going when Captain stopped (`runs/service.rs` recovery).
-fn interrupted(b: &str) -> &'static str {
-    if b.contains("safe mode") {
+fn interrupted(b: &str) -> Option<String> {
+    if let Some((_, why)) = NOT_STARTED.iter().find_map(|m| b.split_once(m)) {
+        let (why, how) = daemon_text::cause(why.split(" Start it again").next().unwrap_or(why));
+        let how = how.map_or_else(String::new, |h| format!("\n{h}"));
+        return Some(tf!(
+            "Captain 重启后，这个任务的 agent 没能再启动：{why}。{how}\n解决后重新启动它，或者重启 Captain 后台，它会再试一次。",
+            "After Captain restarted, this task's agent could not be started: {why}.{how}\nOnce that is settled, start it again, or restart Captain's daemon: it tries once more then."
+        ));
+    }
+    let text = if b.contains("safe mode") {
         t!(
             "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。点窗口顶部的“重启”，它会接着跑。",
             "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Click “restart” at the top of the window: the agent carries on then."
@@ -163,17 +179,32 @@ fn interrupted(b: &str) -> &'static str {
             "Captain 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
             "This task's agent was running something in the background when Captain restarted. The session is back, but the background processes are gone; check whether they need to run again."
         )
-    } else {
+    } else if b.contains(" was resumed as ") {
         t!(
             "Captain 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
             "This task's agent was working when Captain restarted. The session is back and running, but that step may not have finished; check the result."
         )
-    }
+    } else {
+        // Never a guess that it goes on: the daemon's own words.
+        return None;
+    };
+    Some(text.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_daemon_still_says_so_when_an_agent_did_not_start() {
+        // The reason comes after the ": ", from `not_started.rs`.
+        let [resumed, started, never] = NOT_STARTED.map(|m| m.trim_end_matches(": "));
+        daemon_text::testkit::daemon_writes(&[
+            ("runs/service/recovery.rs", &[resumed]),
+            ("runs/service/quiet_resume.rs", &[started]),
+            ("runs/service/never_started.rs", &[never]),
+        ]);
+    }
 
     fn ask(body: &str) -> Ask {
         Ask {

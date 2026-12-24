@@ -24,6 +24,15 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+/// A failure as a sentence for a card, with what fixes it: the hint is all that says how.
+pub(crate) fn with_fix(e: &CaptainError) -> String {
+    let hint = e.body.hint.as_deref();
+    let hint = hint.map_or_else(String::new, |h| {
+        format!(" Fix: {}.", h.trim_end_matches('.'))
+    });
+    format!("{}.{hint}", e.body.message.trim_end_matches('.'))
+}
+
 mod route;
 
 #[derive(Debug)]

@@ -460,7 +460,7 @@ impl Leaders {
             return Ok(true);
         }
         self.store
-            .query(|c| start_blocked(c, &root.task.id, &root.task.updated_at))
+            .query(|c| start_blocked(c, &root.task.id, &root.task.updated_at, &self.rt.started_at))
     }
 
     pub(super) fn runs_of(&self, task_id: &str) -> Result<Vec<Run>, CaptainError> {

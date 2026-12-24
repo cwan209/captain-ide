@@ -244,13 +244,15 @@ impl Runs {
         });
     }
 
-    fn file_ask(&self, p: &CreateAskParams) {
-        if let Err(e) = self
-            .store
+    /// The new card's id.
+    pub(super) fn file_ask(&self, p: &CreateAskParams) -> Option<String> {
+        self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, p))
-        {
-            tracing::error!(run_id = p.run_id.as_deref(), error = %e, "could not file an ask");
-        }
+            .inspect_err(|e| {
+                tracing::error!(run_id = p.run_id.as_deref(), error = %e, "could not file an ask");
+            })
+            .ok()
+            .map(|a| a.ask.id)
     }
 
     pub(super) fn get_ask(&self, id: &str) -> Option<Ask> {

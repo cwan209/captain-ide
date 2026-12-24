@@ -17,7 +17,7 @@ const TRIED: &str = " A worker already tried to resolve it ";
 const SILENT_VERIFIER: &str = " stopped without a verdict.";
 const OTHERS: &str = "The others said:\n";
 const CUT_SHORT: &str = " was cut short by a daemon restart";
-const CUT_SHORT_WHY: &str = " and could not be finished or started again (";
+const CUT_SHORT_WHY: &str = " and could not be finished or started again: ";
 const PICK: &str = " did not carry on from it: ";
 const PICK_END: &str = " Its branch holds the picked work";
 const PICK_CUT: &str = "Captain stopped while variant ";
@@ -91,12 +91,13 @@ pub(super) fn work(b: &str) -> Option<Said> {
         );
     }
     if b.starts_with("Verification of ") && b.contains(CUT_SHORT) {
-        let why = between(b, CUT_SHORT_WHY, "). Verify it again").map_or_else(String::new, reason);
+        let (why, how) = cause(between(b, CUT_SHORT_WHY, " Verify it again")?);
+        let how = how.map_or_else(String::new, |h| format!("\n{h}"));
         return some(
             t!("验收没有结论", "No verdict"),
             tf!(
-                "Captain 重启打断了验收，没能接着验：{why}。",
-                "A Captain restart cut the check short and it could not go on: {why}."
+                "Captain 重启打断了验收，没能接着验：{why}。{how}",
+                "A Captain restart cut the check short and it could not go on: {why}.{how}"
             ),
             Next::Verify,
         );

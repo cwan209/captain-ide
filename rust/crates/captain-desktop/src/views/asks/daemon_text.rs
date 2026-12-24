@@ -22,6 +22,7 @@ mod unfinished;
 mod work;
 
 pub use standing::GO_ON;
+pub(super) use start::cause;
 pub use stray::stray;
 pub use unanswered::to_send_again;
 pub use work::{RETRY, command, deliver};

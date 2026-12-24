@@ -2,7 +2,7 @@
 //! (exploratory D3, 12/22). The scheduler starts a task once, so with its run marked killed the
 //! task waited in todo for good, and nobody was told.
 
-use captain_core::{AskKind, Run, RunRole, RunState, Task};
+use captain_core::{Run, RunRole, RunState, Task};
 
 use super::quiet_resume::Later;
 use super::resume_again::Again;
@@ -67,16 +67,11 @@ impl Runs {
             }
             Err(e) => {
                 tracing::error!(run_id = run.id, error = %e, "could not start a run again");
-                self.ask(
-                    &run.id,
-                    run.task_id.clone(),
-                    AskKind::Interrupted,
-                    format!(
-                        "The Captain daemon stopped before run {} began, and starting it again failed ({}). Start it again.",
-                        run.id, e.body.message
-                    ),
-                    None,
+                let what = format!(
+                    "The Captain daemon stopped before run {} began, and starting it again failed",
+                    run.id
                 );
+                self.could_not_start(run, item.was, false, &what, &e);
                 report.asked.push(run.id.clone());
                 self.hand_back(&run.id, left);
             }

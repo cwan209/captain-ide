@@ -37,7 +37,7 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
-                "Verification of t_1 was cut short by a daemon restart and could not be finished or started again (no such model). Verify it again: `capi task verify t_1`.",
+                "Verification of t_1 was cut short by a daemon restart and could not be finished or started again: no such model. Verify it again: `capi task verify t_1`.",
             ),
             "no such model",
             Next::Verify,

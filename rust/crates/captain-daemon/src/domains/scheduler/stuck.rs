@@ -1,5 +1,5 @@
-//! "Captain could not start" asks: told once per failure, and what keeps a task that can never
-//! start from being retried on every daemon restart.
+//! "Captain could not start" asks: told once per failure, and what keeps a task that cannot
+//! start from being retried before somebody changed it or restarted the daemon.
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
@@ -36,19 +36,6 @@ pub fn raise_start_failure(
     if stopped_early(err) || cut_off(err) {
         return Ok(());
     }
-    let open = store.query(|c| start_failures(c, task_id))?;
-    if open.iter().any(|a| a.created_at.as_str() >= updated_at) {
-        return Ok(());
-    }
-    // An ask from before the task last changed describes an earlier attempt; replace it, so that
-    // its date says the failure is current (start_blocked).
-    for a in open {
-        let p = DismissParams {
-            id: a.id,
-            reason: Some("failed again".into()),
-        };
-        store.command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
-    }
     // The hint is how to fix it (`capi task set … --repo …`); the ask is where the person reads it.
     let hint = err
         .body
@@ -60,11 +47,28 @@ pub fn raise_start_failure(
     } else {
         format!("{what} ")
     };
+    let body = format!(
+        "{LEAD} {what}\"{title}\": {}.{hint} Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.",
+        err.body.message
+    );
+    let open = store.query(|c| start_failures(c, task_id))?;
+    if open
+        .iter()
+        .any(|a| a.created_at.as_str() >= updated_at && a.body == body)
+    {
+        return Ok(());
+    }
+    // An ask from before the task last changed, or before a restart after which something else is
+    // in the way, describes an earlier attempt: this one replaces it.
+    for a in open {
+        let p = DismissParams {
+            id: a.id,
+            reason: Some("failed again".into()),
+        };
+        store.command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+    }
     let p = CreateAskParams {
-        body: format!(
-            "{LEAD} {what}\"{title}\": {}.{hint} Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.",
-            err.body.message
-        ),
+        body,
         task_id: Some(task_id.to_owned()),
         kind: Some(AskKind::Stuck),
         reason: Some(AskReason::StartFailed),
@@ -76,13 +80,19 @@ pub fn raise_start_failure(
 }
 
 /// The task failed to start and nobody changed it since: its open start-failure ask is newer than
-/// its last change. The scheduler's own memory of failures is lost on restart, so without this a
-/// task that can never start (no repository on Luke's install, 12/17) was tried again on every
-/// daemon restart, for good.
-pub fn start_blocked(c: &Core, task_id: &str, updated_at: &str) -> Result<bool, CaptainError> {
+/// its last change. Not one from before this daemon, `started_at`: the ask says that a restart
+/// tries again, and what was in the way often lies outside the task (LD73, 12/24). One that fails
+/// the same way leaves the ask as it is.
+pub fn start_blocked(
+    c: &Core,
+    task_id: &str,
+    updated_at: &str,
+    started_at: &str,
+) -> Result<bool, CaptainError> {
+    let since = updated_at.max(started_at);
     Ok(start_failures(c, task_id)?
         .iter()
-        .any(|a| a.created_at.as_str() >= updated_at))
+        .any(|a| a.created_at.as_str() >= since))
 }
 
 /// It started after all (fixed, or a restart retried it): its old start-failure ask is moot.

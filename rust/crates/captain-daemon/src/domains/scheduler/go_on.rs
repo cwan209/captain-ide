@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::next_step::{last_planner, last_worker};
 use super::stalled::Why;
 use super::watchdog::{Watchdog, is_ours};
+use crate::domains::asks::with_fix;
 use crate::events::Committed;
 
 /// The answer the card offers. The desktop card shows it in the person's language and sends these
@@ -25,15 +26,6 @@ const PLAN_NOTE: &str = "Your process ended while you were writing this plan: no
 
 /// The desktop card finds the reason by these words.
 const COULD_NOT: &str = " It could not go on: ";
-
-/// The reason as a sentence, with what fixes it.
-fn said(e: &CaptainError) -> String {
-    let hint = e.body.hint.as_deref();
-    let hint = hint.map_or_else(String::new, |h| {
-        format!(" Fix: {}.", h.trim_end_matches('.'))
-    });
-    format!("{}.{hint}", e.body.message.trim_end_matches('.'))
-}
 
 /// The cards of a batch that were answered.
 pub(super) fn answered(batch: &Committed) -> Vec<String> {
@@ -77,7 +69,7 @@ impl Watchdog {
             .map(drop);
         match &sent {
             Ok(()) => self.lock().not_resumed.remove(&run.id),
-            Err(e) => self.lock().not_resumed.insert(run.id, said(e)),
+            Err(e) => self.lock().not_resumed.insert(run.id, with_fix(e)),
         };
         sent
     }

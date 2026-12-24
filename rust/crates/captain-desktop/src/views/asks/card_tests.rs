@@ -310,6 +310,38 @@ fn an_ask_user_question_is_known_by_its_tool_and_shows_each_question_even_when_c
     );
 }
 
+/// The card said that the agent goes on, while none ran, and left out what helps (LD71, 12/24).
+#[test]
+fn an_agent_that_did_not_start_after_a_restart_is_not_said_to_go_on() {
+    let moved = "Captain's folder was moved from /a/old to /a/new: this task's work is there, but git knows it at the old place. Nothing is lost. Fix: make a link at the old place, then restart the daemon: ln -s '/a/new' '/a/old'.";
+    let d = data(vec![
+        ask(
+            "a_1",
+            Some("t_2"),
+            "interrupted",
+            &format!(
+                "Run r_01a2932009 was idle when the Captain daemon stopped; starting it failed: {moved} Start it again."
+            ),
+        ),
+        ask(
+            "a_2",
+            Some("t_2"),
+            "interrupted",
+            &format!(
+                "The Captain daemon stopped before run r_01a2932009 began, and starting it again failed: {moved} Start it again."
+            ),
+        ),
+    ]);
+    let cs = cards(&d);
+    assert_eq!(cs.len(), 2);
+    for c in &cs {
+        let text = c.body.concat();
+        assert!(text.contains("没能再启动"), "{text}");
+        assert!(text.contains("ln -s '/a/new' '/a/old'"), "{text}");
+        assert!(!text.contains("r_01"), "{text}");
+    }
+}
+
 #[test]
 fn a_run_that_carried_on_after_a_restart_is_a_quiet_note_without_ids() {
     let resumed = "Run r_01a2932009 was working when the Captain daemon stopped. Its session was resumed as r_01a2932081, but the step in progress may not have finished.";

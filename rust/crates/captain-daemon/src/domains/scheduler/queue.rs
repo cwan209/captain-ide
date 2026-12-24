@@ -54,7 +54,7 @@ impl Scheduler {
                         && (c.approved_from_draft(&n.task.id)? || unsplit::failed_start(c, n)?.is_some())))
                 && unsplit::not_taken(c, n)?
                 && failed.get(&n.task.id) != Some(&n.task.version)
-                && !start_blocked(c, &n.task.id, &n.task.updated_at)?
+                && !start_blocked(c, &n.task.id, &n.task.updated_at, &self.rt.started_at)?
                 // Its variants compete for it until one is picked (§21.2).
                 && !c.trial_active_for_task(&n.task.id)?;
             if eligible {
