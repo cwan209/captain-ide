@@ -80,6 +80,37 @@ pub fn is_trust_dialog(screen: &ScreenProbe) -> bool {
         .is_some_and(|re| re.is_match(&screen.lines.join("\n")))
 }
 
+/// The questions about a repository's own files that Claude Code (2.1.357) asks before it starts: no
+/// hook runs until the person answers. Matched as the dialog's heading, a line of its own.
+static START_QUESTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"^(New MCP server found in this project: .+|\d+ new MCP servers found in this project|Allow external CLAUDE\.md file imports\?)$").ok()
+});
+
+/// What such a dialog asks, or what it says of a settings file it cannot read.
+#[must_use]
+pub fn start_dialog(screen: &ScreenProbe) -> Option<String> {
+    // The question comes first; its choices are drawn in the same write or the next.
+    let choices = |l: &String| l.to_lowercase().contains("esc to reject");
+    if !dialog_in(&screen.lines) && !screen.lines.iter().any(choices) {
+        return None;
+    }
+    let mut lines = screen.lines.iter().map(|l| l.trim());
+    while let Some(line) = lines.next() {
+        if START_QUESTION.as_ref().is_some_and(|re| re.is_match(line)) {
+            return Some(line.to_owned());
+        }
+        if line == "Settings Error" {
+            let said: Vec<&str> = lines
+                .filter(|l| !l.is_empty())
+                .take_while(|l| l.starts_with(['/', '├', '└']))
+                .map(|l| l.trim_start_matches(['├', '└', ' ']))
+                .collect();
+            return Some(format!("{line}: {}", said.join(" ")));
+        }
+    }
+    None
+}
+
 /// At an empty input prompt: the cursor's line holds only the prompt marker before the cursor
 /// (placeholder hints after it are fine) and no dialog is open (see [`live_lines`]).
 #[must_use]
@@ -159,5 +190,42 @@ mod tests {
             0,
             0
         )));
+    }
+
+    /// As Claude Code 2.1.357 draws them.
+    #[test]
+    fn what_claude_asks_before_it_starts() {
+        let asks = |lines: &[&str]| start_dialog(&probe(lines, 0, 0));
+        let servers = [
+            "  2 new MCP servers found in this project",
+            "  Select any you wish to enable.",
+            "  ❯ [✔] db",
+            "  Space to select · Esc to reject all",
+        ];
+        assert_eq!(
+            asks(&servers).as_deref(),
+            Some("2 new MCP servers found in this project")
+        );
+        // Half drawn, or words in a brief: not yet a question.
+        assert_eq!(asks(&servers[..2]), None);
+        let imports = ["Allow external CLAUDE.md file imports?", "Enter to confirm"];
+        assert_eq!(asks(&imports).as_deref(), Some(imports[0]));
+        let broken = [
+            " Settings Error",
+            "",
+            " /w/.claude/settings.json",
+            "  ├ hooks: \"hooks\" must be an object",
+            "  └ permissions: Expected object",
+            " Files with errors are skipped entirely",
+            " ❯ 1. Fix with Claude",
+            " Enter to confirm · Esc to cancel",
+        ];
+        assert_eq!(
+            asks(&broken).as_deref(),
+            Some(
+                "Settings Error: /w/.claude/settings.json hooks: \"hooks\" must be an object permissions: Expected object"
+            )
+        );
+        assert_eq!(asks(&["Welcome", "Enter to confirm"]), None);
     }
 }

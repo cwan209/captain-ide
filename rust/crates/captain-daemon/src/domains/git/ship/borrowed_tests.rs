@@ -71,6 +71,28 @@ async fn work_of_an_unfinished_tree_is_not_landed_by_another() {
     assert_eq!(s.asks().len(), 1);
 }
 
+/// The other task went on after "second" was cut from its branch.
+#[tokio::test]
+async fn work_begun_in_a_branch_that_went_on_is_still_that_of_its_tree() {
+    let s = Setup::new();
+    let old = create(&s.st, json!({"title": "old"}));
+    let first = create(&s.st, json!({"title": "first", "parentId": old.id}));
+    let w = s.wt.ensure(&first.id).await.unwrap();
+    commit_file(Path::new(&w.path), "first.txt", "x\n");
+    let second = create(&s.st, json!({"title": "second", "parentId": first.id}));
+    let kid = s.wt.ensure(&second.id).await.unwrap();
+    commit_file(Path::new(&kid.path), "second.txt", "x\n");
+    commit_file(Path::new(&w.path), "more.txt", "x\n");
+    set_intent(&s.st, &second.id, TaskIntent::Done);
+    let new = create(&s.st, json!({"title": "new"}));
+    moved(&s, &second, &new);
+    s.wt.integrate(&new.id).await.unwrap();
+    s.pass(&new).await;
+    let asks = s.asks();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(asks[0].contains("too: \"old\" › \"first\"."), "{}", asks[0]);
+}
+
 #[tokio::test]
 async fn a_pr_is_not_named_after_the_work_it_started_from() {
     let s = Setup::new();

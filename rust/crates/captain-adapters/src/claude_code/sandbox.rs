@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::home_files::{all_but_own, not_its_own};
-use super::same_file;
+use super::{home_keys, same_file};
 use crate::types::{Confine, SandboxSpec};
 
 /// Top-level entries of the Captain home an agent may never write (worktrees/ is the exception).
@@ -87,29 +87,19 @@ const HOME_WRITE_DENY: [&str; 13] = [
 
 /// Sign-in and start files a command had no way to write while it was held to its own directory.
 /// Readable: `npm`, `gh`, `docker`, `cargo` and `git` need theirs for ordinary work.
-const PERSONAL_WRITE_DENY: [&str; 6] = [
+/// The `.gnupg` ones: `gpg` reads the rest and keeps its locks there, but its settings name programs
+/// that the person's own `gpg` would run.
+const PERSONAL_WRITE_DENY: [&str; 9] = [
     ".netrc",
     ".npmrc",
     ".config/gh",
     ".docker/config.json",
     ".cargo/credentials.toml",
     ".config/fish",
+    ".gnupg/gpg.conf",
+    ".gnupg/gpg-agent.conf",
+    ".gnupg/private-keys-v1.d",
 ];
-
-/// Sign-ins Claude's sandbox hides from commands by itself (2.1.341), but no longer once the
-/// command may write everywhere ([`Confine::Personal`]).
-const HOME_READ_DENY: [&str; 7] = [
-    ".ssh",
-    ".aws",
-    ".config/gcloud",
-    ".azure",
-    ".okta",
-    ".vault-token",
-    ".gnupg",
-];
-
-/// What `git` over ssh reads there besides the keys, which the agent socket stands in for.
-const SSH_READ_ALLOW: [&str; 3] = ["known_hosts", "config", "allowed_signers"];
 
 /// Bash network for an ordinary coding agent: GitHub and the common package registries.
 pub const DEFAULT_ALLOWED_DOMAINS: [&str; 8] = [
@@ -313,12 +303,14 @@ fn personal_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> V
     {
         deny_write.extend(all_but_own(all, &name.to_string_lossy()));
     }
-    deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
+    // Claude's sandbox hides these by itself (2.1.341), but no longer once the command may write
+    // everywhere.
+    deny_read.extend(home_keys::closed_to_commands(&s.user_home));
     // As for the daemon's own verify commands ([`OTHER_TTYS`]): what the person types in another
     // terminal can be a password. A pty of the command's own fails in Claude's sandbox either way.
     deny_read.push(TTYS.to_owned());
     deny_write.push(TTYS.to_owned());
-    let allow_read = SSH_READ_ALLOW.map(|f| join(&s.user_home, &[".ssh", f]));
+    let allow_read = home_keys::open_to_commands(&s.user_home);
     json!({
         "enabled": true,
         "autoAllowBashIfSandboxed": true,
@@ -391,16 +383,7 @@ pub fn build_sandbox(s: &SandboxSpec, own: &str) -> Map<String, Value> {
     }
 
     if s.confine == Some(Confine::Personal) {
-        for f in HOME_READ_DENY {
-            // Of `.ssh` only the keys: a rule also closes what it names to the sandbox, and `git`
-            // reads its other files.
-            let what = match f {
-                ".ssh" => "/id_*",
-                ".vault-token" => "",
-                _ => "/**",
-            };
-            deny.push(format!("Read(/{}{what})", join(&s.user_home, &[f])));
-        }
+        deny.extend(home_keys::read_rules(&s.user_home));
     }
 
     let mut out = Map::new();
