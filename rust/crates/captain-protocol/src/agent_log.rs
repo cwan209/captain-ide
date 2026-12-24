@@ -105,14 +105,18 @@ pub struct Log {
     rest: Vec<u8>,
     /// Lines from before then, in seconds since 1970, are passed over.
     since: i64,
+    /// Lines from after then too.
+    until: Option<i64>,
 }
 
 impl Log {
-    /// A log that also holds what an earlier run of the same session did.
+    /// A log that also holds what earlier and later runs of the same session did. `until`: `None`
+    /// for a run that is not over.
     #[must_use]
-    pub fn since(since: i64) -> Self {
+    pub fn between(since: i64, until: Option<i64>) -> Self {
         Self {
             since,
+            until,
             ..Self::default()
         }
     }
@@ -152,7 +156,7 @@ impl Log {
         let parts = v.pointer("/message/content").and_then(Value::as_array);
         // What an agent of its own does is that agent's story.
         let inner = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
-        if at.is_some_and(|at| at < self.since) {
+        if at.is_some_and(|at| at < self.since || self.until.is_some_and(|until| at > until)) {
             return false;
         }
         if inner || text(v, "parent_tool_use_id").is_some() {

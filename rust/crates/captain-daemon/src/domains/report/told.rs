@@ -74,18 +74,20 @@ impl Report {
     /// Claude deletes session files after a while.
     fn told_by(&self, run: &Run) -> Option<Vec<RunStep>> {
         let since = ms_from_iso(&run.created_at).unwrap_or_default() / 1000;
-        self.read_session(run, |_, log| Some(told(log.as_bytes(), since)))
+        let ended = run.ended_at.as_deref().and_then(ms_from_iso);
+        let until = ended.map(|ms| ms / 1000);
+        self.read_session(run, |_, log| Some(told(log.as_bytes(), since, until)))
             .filter(|steps| !steps.is_empty())
             .or_else(|| {
                 let log = self.rt.config.runs_dir.join(&run.id).join("output.log");
-                Some(told(&std::fs::read(log).ok()?, since))
+                Some(told(&std::fs::read(log).ok()?, since, None))
             })
     }
 }
 
-/// `since`: a session that was taken up again holds what earlier runs did too.
-fn told(log: &[u8], since: i64) -> Vec<RunStep> {
-    let mut read = Log::since(since);
+/// `since`, `until`: a session that was taken up again holds what the runs before and after did too.
+fn told(log: &[u8], since: i64, until: Option<i64>) -> Vec<RunStep> {
+    let mut read = Log::between(since, until);
     read.push(log);
     // The last line may have no end yet.
     read.push(b"\n");
@@ -174,7 +176,7 @@ mod tests {
         ]
         .concat();
         let since = ms_from_iso("2026-12-24T06:05:00.000Z").unwrap() / 1000;
-        let steps = told(log.trim_end().as_bytes(), since);
+        let steps = told(log.trim_end().as_bytes(), since, None);
         assert_eq!(steps.len(), 2);
         let s = &steps[0];
         assert_eq!((s.ok, s.exit_code), (Some(false), Some(2)));
@@ -184,6 +186,10 @@ mod tests {
         assert!(out.ends_with("last words") && out.chars().count() == MAX_CHARS);
         assert_eq!(s.out_cut, Some(true));
         assert_eq!((steps[1].ok, &steps[1].ended_at), (None, &None));
-        assert_eq!(told(log.as_bytes(), 0).len(), 3);
+        assert_eq!(told(log.as_bytes(), 0, None).len(), 3);
+        // The run before it, which ended when this one took the session up.
+        let before = told(log.as_bytes(), 0, Some(since));
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].what.as_deref(), Some("make old"));
     }
 }
