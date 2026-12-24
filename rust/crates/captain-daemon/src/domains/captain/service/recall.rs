@@ -3,7 +3,7 @@
 //! that is left, and the result says `stopped` so nobody takes that for undone.
 
 use captain_adapters::InputState;
-use captain_adapters::claude_code::recall::same_message;
+pub(super) use captain_adapters::claude_code::recall::same_message;
 use captain_core::{
     AgentStatus, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run, RunState,
 };

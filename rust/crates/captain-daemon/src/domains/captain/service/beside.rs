@@ -5,10 +5,10 @@
 //! The prompt's hook brings them, not the message: Claude marks typed text of four lines or more as
 //! pasted, and pasted words are not all the person's own.
 
-use captain_adapters::claude_code::recall::same_message;
 use captain_core::Origin;
 
 use super::Captain;
+use super::recall::same_message;
 use crate::domains::app_language::language_nudge;
 use crate::domains::captain::prompt_rev::{captain_prompt, read_note, write_seen};
 
