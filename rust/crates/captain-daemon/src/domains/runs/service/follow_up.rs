@@ -162,7 +162,7 @@ impl Runs {
             .with_hint(format!("send it to {}", busy.id)));
         }
         let note = note(&task, last.role, origin, text);
-        self.revive(&last, &task, note).await?;
+        self.revive(&last, &task, note, origin).await?;
         // The note of what the person said stays on the run they wrote to: said to the new one,
         // it would read as the person directing a session at work, which is never reminded to
         // hand its task over.
@@ -226,6 +226,7 @@ impl Runs {
         prev: &Run,
         task: &Task,
         mut note: String,
+        origin: Origin,
     ) -> Result<(), CaptainError> {
         if self.opts.safe_mode {
             return Err(crate::dispatch::safe_mode(&self.rt().config));
@@ -235,7 +236,7 @@ impl Runs {
         {
             note = format!("{}\n\n{note}", caught_up(&up, prev.role));
         }
-        self.go_on_as_new(prev, task, note).await
+        self.go_on_as_new(prev, task, note, origin).await
     }
 
     /// Its conversation can go on in a new process.
@@ -254,6 +255,7 @@ impl Runs {
         prev: &Run,
         task: &Task,
         note: String,
+        origin: Origin,
     ) -> Result<(), CaptainError> {
         let brief = fresh_brief(task, &note);
         let resumable = self.resumable(prev);
@@ -264,7 +266,9 @@ impl Runs {
             from: prev.id.clone(),
             note: Some(note.clone()),
         });
-        let next = self.start_run(req, "system").await?;
+        let next = self
+            .start_run_as(req, "system", None, Some((&note, origin)))
+            .await?;
         tracing::info!(
             from = prev.id,
             to = next.id,

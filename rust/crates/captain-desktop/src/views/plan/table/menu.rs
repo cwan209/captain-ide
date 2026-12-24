@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::super::actions::{approve, check, pick};
-use super::super::breakdown::can_break_down;
+use super::super::breakdown::{can_break_down, is_asked};
 use super::super::data::PlanNode;
 use super::super::edits::{Setting, set, starts_alone};
 use super::links::{take_out, take_out_question};
@@ -79,7 +79,11 @@ impl TaskTable {
                     .child("⠿")
                     .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone())),
             )
-            .child(r.number.clone())
+            .child(
+                div()
+                    .when_some(r.part, |d, p| d.text_color(Tone::Part(p).hsla(cx)))
+                    .child(r.number.clone()),
+            )
     }
 
     pub(super) fn wait_handle(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
@@ -101,6 +105,27 @@ impl TaskTable {
             )))
             .child("⇢")
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+    }
+
+    /// A row dropped on a task elsewhere on the page.
+    pub(in crate::views::plan) fn moved_onto(
+        &self,
+        d: &RowDrag,
+        onto: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let ev = self.dropped(&d.id, onto, place_at);
+        cx.emit(ev);
+    }
+
+    pub(in crate::views::plan) fn waits_for(
+        &self,
+        d: &WaitDrag,
+        onto: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let ev = self.dropped(&d.id, onto, wait_for);
+        cx.emit(ev);
     }
 
     /// Both drags land on whole rows.
@@ -178,14 +203,10 @@ impl TaskTable {
             .item("child", t!("加子任务", "Add a subtask"), Some('s'))
             .item(
                 "breakdown",
-                if self.down.contains(&n.id) {
-                    t!("不继续拆分", "Leave it whole")
-                } else {
-                    t!("让负责人继续拆分", "Have the leader break it down")
-                },
+                t!("让负责人继续拆分", "Have the leader break it down"),
                 Some('b'),
             )
-            .disabled(!can_break_down(&self.data, &n))
+            .disabled(!can_break_down(&self.data, &n) || is_asked(&self.data, &n.id))
             .separator()
             .item(
                 "merge",

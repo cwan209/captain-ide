@@ -4,9 +4,6 @@
 // ready; one that was working, or has news, is still told. And an answer to a question it asked before
 // reaches the run that carries it on.
 import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
-import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -161,7 +158,7 @@ describe.skipIf(!realDaemonAvailable())(
           env: { CAPTAIN_SCHEDULER: '1' },
         });
         const last = await restarted(w, (l) => {
-          rmSync(join(tmpdir(), 'fake-agent-transcripts', `${l.sessionRef ?? ''}.jsonl`));
+          w.forgetSession(l.sessionRef ?? '');
         });
         await w.capJson`run send ${last.id} --text ${'use tabs, please'}`;
         await until('the message', () => Promise.resolve(inputs(w, 'use tabs, please') === 1));

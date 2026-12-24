@@ -41,6 +41,8 @@ pub struct Alternative {
 #[serde(rename_all = "camelCase", default)]
 pub struct Decision {
     pub question: Option<String>,
+    /// The part or subtask it is about, as its author wrote it. Looked for in this tree only.
+    pub task: Option<String>,
     pub background: Option<String>,
     pub choice: String,
     pub why: String,
@@ -90,11 +92,31 @@ pub struct Risk {
     pub guard: Option<String>,
 }
 
+/// How something works, in words and as a Mermaid drawing.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Picture {
+    pub text: String,
+    pub drawing: Option<String>,
+}
+
+/// The introduction (protocol 1.61).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Opening {
+    pub problem: String,
+    pub today: Option<Picture>,
+    pub after: Option<Picture>,
+    pub approach: Option<String>,
+    pub left_out: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Parts {
     pub goal: String,
     pub background: Option<String>,
+    pub opening: Option<Opening>,
     pub facts: Vec<String>,
     pub decisions: Vec<Decision>,
     pub risks: Vec<Risk>,
@@ -122,6 +144,13 @@ pub enum What {
     Goal,
     Background,
     Facts,
+    Problem,
+    Today,
+    TodayDrawing,
+    After,
+    AfterDrawing,
+    Approach,
+    LeftOut,
     Question(usize),
     /// What there is to know before choosing.
     About(usize),
@@ -199,12 +228,33 @@ impl Finder<'_> {
         Some(())
     }
 
+    fn opening(&mut self, o: &Opening) -> Option<()> {
+        // lang: as-is, as `captain-core` `plans/opening.rs` writes them.
+        self.labelled(What::Problem, "Problem", Some(&o.problem))?;
+        for (what, drawing, label, p) in [
+            (What::Today, What::TodayDrawing, "Today", &o.today),
+            (What::After, What::AfterDrawing, "After", &o.after),
+        ] {
+            if let Some(p) = p {
+                self.labelled(what, label, Some(&p.text))?;
+                self.fenced(drawing, p.drawing.as_deref())?;
+            }
+        }
+        self.labelled(What::Approach, "Approach", o.approach.as_ref())?;
+        let left_out = (!o.left_out.is_empty()).then(|| o.left_out.join(" · "));
+        self.labelled(What::LeftOut, "Left out", left_out.as_ref())
+    }
+
     /// The code with its fence lines, so it reads as code of its language.
     fn code(&mut self, what: What, s: Option<&Snippet>) -> Option<()> {
-        let Some(s) = s.filter(|s| !s.code.trim().is_empty()) else {
+        self.fenced(what, s.map(|s| s.code.as_str()))
+    }
+
+    fn fenced(&mut self, what: What, code: Option<&str>) -> Option<()> {
+        let Some(code) = code.filter(|c| !c.trim().is_empty()) else {
             return Some(());
         };
-        let r = self.next("\n", &s.code, "")?;
+        let r = self.next("\n", code, "")?;
         let from = self.prose[..r.start - 1].rfind('\n').map_or(0, |i| i + 1);
         let close = self.prose.get(r.end + 1..)?;
         self.at = r.end + 1 + close.find('\n').unwrap_or(close.len());
@@ -228,6 +278,9 @@ fn find(parts: &Parts, prose: &str, base: usize) -> Option<Vec<(What, Range<usiz
     f.labelled(What::Background, "Background", parts.background.as_ref())?;
     if !parts.facts.is_empty() {
         f.line(What::Facts, &parts.facts.join(" · "))?;
+    }
+    if let Some(o) = &parts.opening {
+        f.opening(o)?;
     }
     for (i, d) in parts.decisions.iter().enumerate() {
         f.labelled(What::Question(i), "To decide", d.question.as_ref())?;
