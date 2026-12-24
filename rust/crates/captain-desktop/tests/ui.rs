@@ -68,6 +68,8 @@ mod launch_ui;
 mod newtask_ui;
 #[path = "notify_ui.rs"]
 mod notify_ui;
+#[path = "pages_at_rest_ui.rs"]
+mod pages_at_rest_ui;
 #[path = "pr_buttons_ui.rs"]
 mod pr_buttons_ui;
 #[path = "pr_failed_ui.rs"]
