@@ -19,7 +19,7 @@ const NOT_THEIRS: &str = "- The agent was told not to push, not to open a pull r
 
 /// As for the verifier of an ordinary task. Without it one version loses a point for what its
 /// verifier could not look at, and another does not.
-const CANNOT_LOOK: &str = "- Your commands run in a sandbox. A check it cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand; judge that criterion from the rest of what you read, and say in the summary that the check was not run here.\n- A criterion about how a page looks or behaves: a Chrome you start fails in your sandbox, so do not try; use `curl` on a server and stop every server you start. If that does not show it, the criterion does not count as met, and the summary says that it could not be checked, not that the work is wrong.";
+const CANNOT_LOOK: &str = "- A check that cannot run here (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand; judge that criterion from the rest of what you read, and say in the summary that the check was not run here.\n- A criterion about how a page looks or behaves: do not start a Chrome of your own; use `curl` on a server and stop every server you start. If that does not show it, the criterion does not count as met, and the summary says that it could not be checked, not that the work is wrong.";
 
 impl Trials {
     pub(super) fn version_brief(

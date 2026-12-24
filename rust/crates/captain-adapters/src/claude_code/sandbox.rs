@@ -280,16 +280,20 @@ pub fn personal_files(s: &SandboxSpec) -> Vec<String> {
 /// The person's terminals, as a path pattern of Claude's sandbox on macOS.
 const TTYS: &str = "/dev/ttys*";
 
-/// [`Confine::Personal`]: the same sandbox turned round, everything open but a short list.
-fn personal_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> Value {
+/// [`Confine::Personal`] and [`Confine::ReadOnly`]: the same sandbox turned round, everything open
+/// but a short list.
+fn open_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> Value {
+    let personal = s.confine == Some(Confine::Personal);
     let mut deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
         // Closing a file in a folder that does not exist closes the whole folder: without a
         // `~/.cargo`, cargo could not make its cache (Mac mini 12/23).
         .chain(
-            personal_files(s)
+            personal
+                .then(|| personal_files(s))
                 .into_iter()
+                .flatten()
                 .filter(|p| Path::new(p).parent().is_some_and(Path::is_dir)),
         )
         .chain(not_its_own(
@@ -303,9 +307,18 @@ fn personal_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> V
     {
         deny_write.extend(all_but_own(all, &name.to_string_lossy()));
     }
-    // Claude's sandbox hides these by itself (2.1.341), but no longer once the command may write
-    // everywhere.
-    deny_read.extend(home_keys::closed_to_commands(&s.user_home));
+    if personal {
+        // Claude's sandbox hides these by itself (2.1.341), but no longer once the command may
+        // write everywhere.
+        deny_read.extend(home_keys::closed_to_commands(&s.user_home));
+    } else {
+        deny_write.extend(s.read_only_dirs.iter().flatten().cloned());
+        if let Some(git) = s.git_common_dir.as_deref() {
+            // The person's own checkout stands around it.
+            let checkout = git.strip_suffix("/.git").unwrap_or(git);
+            deny_write.extend([git.to_owned(), checkout.to_owned()]);
+        }
+    }
     // As for the daemon's own verify commands ([`OTHER_TTYS`]): what the person types in another
     // terminal can be a password. A pty of the command's own fails in Claude's sandbox either way.
     deny_read.push(TTYS.to_owned());
@@ -391,7 +404,7 @@ pub fn build_sandbox(s: &SandboxSpec, own: &str) -> Map<String, Value> {
         // Written out: the person's own settings may turn a sandbox on, which the worker's
         // instructions would not match.
         Some(Confine::Nothing) => json!({ "enabled": false }),
-        Some(Confine::Personal) => personal_sandbox(s, own, deny_read),
+        Some(Confine::Personal | Confine::ReadOnly) => open_sandbox(s, own, deny_read),
         None => json!({
             "enabled": true,
             // Inside the sandbox Bash needs no prompt; a retry outside it is a permission request

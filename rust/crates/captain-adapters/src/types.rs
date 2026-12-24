@@ -148,12 +148,15 @@ pub struct RunPolicy {
     pub max_turns: Option<u32>,
 }
 
-/// What is left of a worker's sandbox. In both, Captain's own secrets stay closed to the file tools.
+/// What is left of the sandbox. In all of them, Captain's own secrets stay closed to the file tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confine {
     /// Any file and any host, but for the person's own settings, their keys and Captain's files.
     Personal,
+    /// Any file, host and sign-in, but no writes to the run's directory and its repository: a role
+    /// that gives the work to others.
+    ReadOnly,
     /// Nothing: no sandbox.
     Nothing,
 }

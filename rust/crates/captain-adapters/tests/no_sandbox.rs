@@ -86,6 +86,35 @@ fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
 }
 
 #[test]
+fn a_role_that_hands_work_out_reaches_everything_but_writes_nothing_of_the_repository() {
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::ReadOnly);
+    spec.policy.sandbox_escape = Some(false);
+    spec.policy.read_only_cwd = Some(true);
+    let cwd = spec.cwd.clone();
+    let sandbox = spec.sandbox.as_mut().unwrap();
+    sandbox.git_common_dir = Some("/Users/l/repos/app/.git".into());
+    let user = sandbox.user_home.clone();
+    let s = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    let sb = &s["sandbox"];
+    assert_eq!(sb["enabled"], true);
+    assert_eq!(sb["allowUnsandboxedCommands"], false);
+    assert_eq!(sb["network"]["allowedDomains"], json!(["*"]));
+    assert_eq!(sb["network"]["allowAllUnixSockets"], true);
+    let closed = sb["filesystem"]["denyWrite"].as_array().unwrap();
+    for f in [
+        cwd.as_str(),
+        "/Users/l/repos/app/.git",
+        "/Users/l/repos/app",
+    ] {
+        assert!(closed.contains(&json!(f)), "{f}");
+    }
+    let unread = sb["filesystem"]["denyRead"].as_array().unwrap();
+    assert!(!unread.contains(&json!(format!("{user}/.aws"))));
+    assert_eq!(bash_hooks(&s), 0, "nothing of it becomes a card");
+}
+
+#[test]
 fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
     let dir = std::env::temp_dir().join(format!("captain-no-sandbox-{}", std::process::id()));
     std::fs::create_dir_all(dir.join(".docker")).unwrap();

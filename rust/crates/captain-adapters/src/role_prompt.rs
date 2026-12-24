@@ -146,6 +146,9 @@ const PERSONAL_STOPS: &str = r#"A command the sandbox stops (changing the person
 /// Nothing but these words keeps them out where there is no sandbox.
 const PERSONAL_ALONE: &str = r#"Leave the person’s own settings (shell start files, ~/.ssh, ~/.gitconfig, ~/.claude, login items), their keys and Quoll’s files alone unless the task itself names them; that a tool you run uses the sign-in it always uses is fine."#;
 
+/// For the roles that hand the work out ([`Confine::ReadOnly`]).
+const READ_ONLY: &str = r#"Your commands may look anywhere: any host, Docker, the person’s own sign-ins. Claude Code’s auto mode checks each one. Files of the repository stay as they are: a command that writes there fails (“Operation not permitted”). That is no fault to work around or to ask the person about: give the change to a task. Use what you can reach to look things up, not to change anything outside this machine or the person’s own settings."#;
+
 const VERIFIER_FREE: &str = r#"Your commands run on the person’s own machine with their access; Claude Code’s auto mode checks each one, and nobody is asked for you. Run what checks the work (the repository’s own build and tests, which may use Docker or the person’s sign-ins, and commands that only read), and nothing that changes or deletes anything outside this directory, deploys or publishes. Stop only processes you started. When a command is blocked, never dress it up so that it gets through: judge from the rest."#;
 
 const VERIFIER_OUTSIDE: &str = r#"Your commands run in a sandbox that keeps out the person’s keys and cloud sign-ins. Docker works inside it. The worker could run the repository’s own commands (`make test`, `go test ./...`, `npm test`) outside it. So when one of them fails in the sandbox, whatever the error looks like, run that same command again before you judge, with `dangerouslyDisableSandbox: true`: that needs nobody’s yes when nothing but looking at its output is chained to it. Anything else outside the sandbox is refused. Judge only by that second result: a failure inside the sandbox alone says nothing about the work."#;
@@ -153,13 +156,16 @@ const VERIFIER_OUTSIDE: &str = r#"Your commands run in a sandbox that keeps out 
 /// The instructions for a worker's or verifier's run with less than the full sandbox (`agents.workerLimits`).
 #[must_use]
 pub fn with_less_sandbox(prompt: &str, confine: Confine) -> String {
+    if confine == Confine::ReadOnly {
+        return format!("{prompt}\n\n{READ_ONLY}");
+    }
     let stops = match confine {
-        Confine::Nothing => format!("{AUTO_BLOCKS} {PERSONAL_ALONE}"),
+        Confine::ReadOnly | Confine::Nothing => format!("{AUTO_BLOCKS} {PERSONAL_ALONE}"),
         Confine::Personal => format!("{AUTO_BLOCKS} {PERSONAL_STOPS}"),
     };
     let verifier = match confine {
         Confine::Personal => format!("{VERIFIER} {VERIFIER_OUTSIDE}"),
-        Confine::Nothing => format!("{VERIFIER} {VERIFIER_FREE}"),
+        Confine::ReadOnly | Confine::Nothing => format!("{VERIFIER} {VERIFIER_FREE}"),
     };
     prompt
         .replace(VERIFIER, &verifier)
