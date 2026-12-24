@@ -16,6 +16,7 @@ use crate::meta::TEST_ONLY_METHODS;
 use crate::output::{
     check_fields, exit_code_for_result, next_step, print_error, print_result, printable,
 };
+use crate::steps::instead_of;
 
 /// Everything a run of `capi` touches. Tests pass buffers and a fake environment.
 pub struct Ctx<'a> {
@@ -349,6 +350,7 @@ fn call_method(
         return Ok(0);
     }
     let api = Api::get()?;
+    let cmd = &instead_of(api, cmd, rest, globals)?;
     let params = parse_params(cmd, rest, globals, ctx.files)?;
     validate_params(api, cmd, &params)?;
     if let Some(note) = check_fields(cmd, globals.fields.as_deref().unwrap_or_default())? {
@@ -393,6 +395,7 @@ fn call_method(
         &globals.fields,
         crate::wiki::render(&cmd.method, &result)
             .or_else(|| crate::result::render(&cmd.method, &result))
+            .or_else(|| crate::steps::render(&cmd.method, &result))
             .or_else(|| {
                 let person = std::io::IsTerminal::is_terminal(&std::io::stdout());
                 person.then(|| {
