@@ -6,8 +6,8 @@ import { BubbleText } from '../src/features/captain-dock/Bubble.tsx';
 const html = (who: 'you' | 'captain', text: string) =>
   renderToStaticMarkup(createElement(BubbleText, { who, text, said: false }));
 
-describe("the dock renders Captain's Markdown, never the person's", () => {
-  test('Captain: bold, code, lists and fences become elements, not asterisks', () => {
+describe("the dock renders Capi's Markdown, never the person's", () => {
+  test('Capi: bold, code, lists and fences become elements, not asterisks', () => {
     const out = html(
       'captain',
       'Done: side panel is **blocked** until `adapters` lands.\n\n- one\n- two\n\n```\ncapi task tree\n```',
@@ -25,7 +25,7 @@ describe("the dock renders Captain's Markdown, never the person's", () => {
     expect(out).toBe('<div class="dock-bubble you">make it **bold** and `x`</div>');
   });
 
-  test('raw HTML and script links in Captain text stay inert text', () => {
+  test('raw HTML and script links in Capi text stay inert text', () => {
     const out = html(
       'captain',
       '<img src=x onerror=alert(1)> **<b>hi</b>** [click](javascript:alert(1)) [ok](https://example.com)',

@@ -33,7 +33,7 @@ export function ConnectorsPage() {
     <section className="connectors">
       <h2>Connectors</h2>
       <p className="muted">
-        MCP servers Captain signs in to for your agents, such as Jira and Confluence through{' '}
+        MCP servers Capi signs in to for your agents, such as Jira and Confluence through{' '}
         <span className="mono">https://mcp.atlassian.com/v2/mcp</span>. Agents reach them through
         the daemon and never see a token. What an agent may do there is what the account you sign in
         with may do.

@@ -619,7 +619,7 @@ export function createMockTransport(options: MockOptions = {}): MockTransport {
       setTimeout(
         () => {
           addCaptain(run, turnId, 'user', 'tool_call', 'Bash: capi task tree --json');
-          addCaptain(run, turnId, 'user', 'assistant_text', `Noted: "${p.text}". (mock Captain)`);
+          addCaptain(run, turnId, 'user', 'assistant_text', `Noted: "${p.text}". (mock Capi)`);
         },
         Math.max(latency, 1) * 4,
       );

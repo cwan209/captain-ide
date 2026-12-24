@@ -263,7 +263,7 @@ export function createWebSocketTransport(opts: WebSocketTransportOptions): Trans
       // 4401: signed out (`capi web logout`); 1008/401 at handshake surface as 1006.
       if (e.code === 4401) {
         // Signed out: no reconnect will come, so nothing that waits for one should keep waiting.
-        failWaiting('signed out of Captain');
+        failWaiting('signed out of Capi');
         setStatus({ state: 'disconnected', retryInMs: 0 });
         return;
       }

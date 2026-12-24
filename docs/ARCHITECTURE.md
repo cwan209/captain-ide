@@ -1,17 +1,17 @@
-# Captain 架构（现在的样子）
+# Capi 架构（现在的样子）
 
-这份文档说 Captain **现在**怎么搭的，改代码前先读它。细节在每个模块开头的 `//!` 注释里，这里只说从单个文件里看不出来的东西。
+这份文档说 Capi **现在**怎么搭的，改代码前先读它。细节在每个模块开头的 `//!` 注释里，这里只说从单个文件里看不出来的东西。
 [`TECH_DESIGN.md`](TECH_DESIGN.md) 是 2026-12-14 起的设计记录：代码注释里的 `§x.y` 指它的章节，"为什么这样定"去那里查；
 两边不一致时，以代码和这份文档为准。线上协议看 [`PROTOCOL.md`](PROTOCOL.md)。
 
 ## 1. 一句话
 
-Captain 是一个人用的、以任务为单位的 agent IDE。后台进程 `captaind` 持有所有 agent 的终端、唯一的数据库和唯一的写路径；
-`capi`（命令行）、Captain.app（桌面版）、网页版和 agent 自己都是它的客户端。关掉窗口，agent 继续干活。
+Capi 是一个人用的、以任务为单位的 agent IDE。后台进程 `captaind` 持有所有 agent 的终端、唯一的数据库和唯一的写路径；
+`capi`（命令行）、Capi.app（桌面版）、网页版和 agent 自己都是它的客户端。关掉窗口，agent 继续干活。
 
 ```mermaid
 flowchart LR
-  APP["Captain.app<br/>captain-desktop"] --> SOCK
+  APP["Capi.app<br/>captain-desktop"] --> SOCK
   CLI["capi<br/>captain-cli"] --> SOCK
   WEB["网页版<br/>packages/ui"] --> HTTP
   subgraph D["captaind（captain-daemon，和 capi 是同一个二进制）"]
@@ -32,12 +32,12 @@ flowchart LR
 |---|---|---|
 | `captain-protocol` | 协议的帧、错误码、id；内嵌 `packages/protocol/api/` 的快照，按它检查参数和结果 | 做 IO |
 | `captain-core` | 数据库、迁移（`migrations/`）、所有写命令和查询 | 碰数据库和备份以外的 IO；写命令里 `await` |
-| `captain-adapters` | 把 Captain 的意思翻译成某个 agent 程序的启动参数、按键、hook，再翻译回来 | 起进程（那是 supervisor 的事） |
+| `captain-adapters` | 把 Capi 的意思翻译成某个 agent 程序的启动参数、按键、hook，再翻译回来 | 起进程（那是 supervisor 的事） |
 | `captain-mux` | 一个 pty、它的终端模拟、程序上报的状态 | 知道"任务"是什么 |
 | `captain-daemon` | 把上面几个接起来：服务端、权限、所有业务 domain | |
 | `captain-client` | 连 daemon 的客户端库（阻塞式，每条连接一个读线程） | |
 | `captain-cli` | `capi`；命令由协议的方法表生成 | 从命令行代码里直接调 daemon |
-| `captain-desktop` | Captain.app（GPUI） | 绕过协议 |
+| `captain-desktop` | Capi.app（GPUI） | 绕过协议 |
 
 依赖方向在根目录 `CLAUDE.md` 的表里。TypeScript 只剩协议的源头（`packages/protocol`）、网页版（`packages/ui`，不再维护）、黑盒测试和脚本。
 

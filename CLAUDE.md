@@ -3,6 +3,13 @@
 Architecture: `docs/ARCHITECTURE.md` (read first). `docs/TECH_DESIGN.md` is the design history that `§x.y` in
 code comments points to; where they differ, the code and ARCHITECTURE.md win. UI mockups: `design/`.
 
+## Name
+
+The product is called **Capi** since 12/24 (Luke), the coordinating agent too. Every text a person or an
+agent reads says Capi (`rust/scripts/product-name.sh` checks the Rust strings). What tools depend on keeps
+the old name: crates, types, `captaind`, `~/.captain`, `CAPTAIN_*`, bundle ids, release files, and code
+comments. Compare stored daemon text through `captain_protocol::renamed`: old cards still say Captain.
+
 ## Layout
 
 The product is the Rust workspace under `rust/`. TypeScript, a pnpm workspace, holds what is left around it:
@@ -31,7 +38,7 @@ The product is the Rust workspace under `rust/`. TypeScript, a pnpm workspace, h
 `PROTOCOL_VERSION` and run `pnpm protocol:api`. A breaking change is a new major version in its own PR,
 for Luke to approve. Never edit a snapshot in `packages/protocol/api/`.
 
-## Captain v2 (Rust, `rust/`)
+## Capi v2 (Rust, `rust/`)
 
 Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS daemon, core, adapters,
 CLI and TUI it replaced were deleted 12/23 (Luke). New work goes in the Cargo workspace under `rust/`.

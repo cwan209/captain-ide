@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>capi: the Captain command line</title>
+    <title>Capi: a task-first agent IDE</title>
     <meta
       name="description"
-      content="capi drives Captain, a task-first agent IDE, from the command line. Every action in the app is a capi command, so scripts and agents can drive it too."
+      content="Capi is a task-first agent IDE. Every action in the app is also a capi command, so scripts and agents can drive it too."
     />
     <style>
       :root {
@@ -273,11 +273,11 @@
 
     <main class="wrap">
       <div class="hero">
-        <h1><code>capi</code> drives Captain from your terminal.</h1>
+        <h1>Capi runs your coding agents.</h1>
         <p class="lead">
-          Run a dozen coding agents and you end up watching a dozen terminals. Captain keeps that
-          noise away: agents settle what they can among themselves, and you are called when a
-          decision is yours. <code>capi</code> is its command line: every action in the app is a
+          Run a dozen coding agents and you end up watching a dozen terminals. Capi keeps that noise
+          away: agents settle what they can among themselves, and you are called when a decision is
+          yours. <code>capi</code> is its command line: every action in the app is a
           <code>capi</code> command, so you, your scripts and your agents all drive the same thing.
         </p>
         <div class="buttons">
@@ -292,8 +292,8 @@
       <section id="why">
         <h2>What you get</h2>
         <p class="sub">
-          You say what you want, Captain splits it into a task tree, you review the plan, and agents
-          do the work. A background daemon owns every agent, so closing a window never stops it.
+          You say what you want, Capi splits it into a task tree, you review the plan, and agents do
+          the work. A background daemon owns every agent, so closing a window never stops it.
           <code>capi</code> talks to that daemon.
         </p>
         <div class="grid">
@@ -334,12 +334,12 @@
         <figure>
           <img
             src="images/desktop-01-home.png"
-            alt="Captain.app home: tasks on the left, Captain in the middle, what needs you on the right"
+            alt="Capi.app home: tasks on the left, Capi in the middle, what needs you on the right"
             loading="lazy"
           />
           <figcaption>
-            The same daemon behind Captain.app, the macOS desktop app. Agents are Claude Code; the
-            UI is in Chinese or English.
+            The same daemon behind Capi.app, the macOS desktop app. Agents are Claude Code; the UI
+            is in Chinese or English.
           </figcaption>
         </figure>
       </section>
@@ -356,15 +356,15 @@
         <p>
           The installer checks the release signature, then puts everything under
           <code>~/.captain</code> and <code>~/.local/bin/capi</code>. No sudo, no Node.
-          <code>--workspace</code> is the folder that holds the repositories Captain works in.
+          <code>--workspace</code> is the folder that holds the repositories Capi works in.
         </p>
         <pre><button class="copy" type="button">copy</button><code><span class="p">$ </span>capi doctor        <span class="c"># check the install, with a fix for each problem</span>
 <span class="p">$ </span>capi status        <span class="c"># is the daemon up, which runs are live</span>
 <span class="p">$ </span>capi self-update   <span class="c"># move to the newest signed release</span></code></pre>
         <p class="note">
-          The latest release installs the CLI and the daemon. The desktop app, Captain.app, is not
-          in a published release yet: build it from source as the
-          <a href="https://github.com/cwan209/captain-ide#install">README</a> describes.
+          On macOS it installs the desktop app too, in <code>~/Applications</code>. Releases up to
+          v0.3.4 call it Captain.app, the name Capi had until December 2026. More in the
+          <a href="https://github.com/cwan209/captain-ide#install">README</a>.
         </p>
       </section>
 
@@ -373,8 +373,8 @@
         <p class="sub">The same steps you would take in the app, from the shell.</p>
         <ol class="steps">
           <li>
-            <strong>Ask Captain.</strong> Captain is the coordinating agent. Tell it what you want;
-            for anything non-trivial it drafts a task tree.
+            <strong>Ask Capi.</strong> Capi is the coordinating agent. Tell it what you want; for
+            anything non-trivial it drafts a task tree.
             <pre><code><span class="p">$ </span>capi captain send "Add CSV export to the report page"</code></pre>
           </li>
           <li>
@@ -435,7 +435,7 @@
           </tr>
           <tr>
             <td><code>captain</code></td>
-            <td>talk to Captain, its status and history, checkpoints</td>
+            <td>talk to Capi, its status and history, checkpoints</td>
           </tr>
           <tr>
             <td><code>code</code></td>
@@ -482,8 +482,8 @@
       <section id="agents">
         <h2>Made for scripts and agents</h2>
         <p class="sub">
-          Captain's own agents use <code>capi</code> to do their work, so it is built to be called
-          by a program.
+          Capi's own agents use <code>capi</code> to do their work, so it is built to be called by a
+          program.
         </p>
         <div class="grid">
           <div class="card">
@@ -520,7 +520,7 @@
 <span class="p">$ </span>capi events tail --since &lt;seq&gt;  <span class="c"># every change, by sequence number</span></code></pre>
         <h3>MCP server for other AI clients</h3>
         <p>
-          Captain is also an MCP server. Issue a scoped token with
+          Capi is also an MCP server. Issue a scoped token with
           <code>capi token create</code>, then point a client at the daemon, or at
           <code>capi mcp</code> over stdio. See
           <a href="https://github.com/cwan209/captain-ide/blob/main/docs/MCP.md">docs/MCP.md</a>.
@@ -531,8 +531,8 @@
         <h2>Status</h2>
         <p>
           Early. A personal tool in daily use by its author. Agents are Claude Code. The main UI is
-          Captain.app on macOS; <code>capi</code> runs on macOS and Linux and is maintained along
-          with it. The older <code>capi open</code> (a browser UI) still ships but gets no new work.
+          Capi.app on macOS; <code>capi</code> runs on macOS and Linux and is maintained along with
+          it. The older <code>capi open</code> (a browser UI) still ships but gets no new work.
         </p>
       </section>
     </main>

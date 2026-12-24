@@ -202,15 +202,15 @@ export function CaptainDock() {
     }
     const sent = await send.mutate({ text: parsed.text });
     if (sent?.outcome === 'asked_user') {
-      say(local('Not delivered: Captain could not take the message. See Needs you.', 'bad'));
+      say(local('Not delivered: Capi could not take the message. See Needs you.', 'bad'));
     }
   };
 
   return (
-    <section className="dock" aria-label="Captain chat">
+    <section className="dock" aria-label="Capi chat">
       <header className="dock-head">
         <span className={`dot ${run === null ? 'muted' : runStateTone(run)}`} />
-        <span className="dock-title">Captain</span>
+        <span className="dock-title">Capi</span>
         <DockStatus run={run} mode={mode} pending={status.data?.pendingTurns ?? 0} />
         <span className="push" />
         <button
@@ -248,7 +248,7 @@ export function CaptainDock() {
           <XtermView key={run.id} runId={run.id} inputEnabled={run.takenOver} />
           {resident ? (
             <p className="muted dock-hint">
-              Captain&apos;s own terminal, the one the TUI shows. Messages from the dock and from
+              Capi&apos;s own terminal, the one the TUI shows. Messages from the dock and from
               agents are typed into it; <Kbd>⌃`</Kbd> returns to the chat.
             </p>
           ) : (
@@ -265,7 +265,7 @@ export function CaptainDock() {
               <p className="muted dock-empty">
                 {history.loading
                   ? 'Loading…'
-                  : 'No conversation yet. Your first message starts Captain.'}
+                  : 'No conversation yet. Your first message starts Capi.'}
               </p>
             ) : null}
             {interleave(items, lines).map((e) =>
@@ -311,9 +311,9 @@ export function CaptainDock() {
             </ul>
           ) : null}
           <textarea
-            aria-label="Message Captain"
+            aria-label="Message Capi"
             rows={2}
-            placeholder="Message Captain… (/ for commands)"
+            placeholder="Message Capi… (/ for commands)"
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -376,7 +376,7 @@ function Item(props: { item: DockItem }) {
       return (
         <div className={`dock-msg ${item.who}`}>
           <span className="dock-meta">
-            {item.who === 'you' ? 'You' : 'Captain'} · {clock(item.at)}
+            {item.who === 'you' ? 'You' : 'Capi'} · {clock(item.at)}
             {item.said ? <span className="badge live">says</span> : null}
           </span>
           <BubbleText who={item.who} text={item.text} said={item.said} />
@@ -394,7 +394,7 @@ function Item(props: { item: DockItem }) {
           >
             {open ? '▾' : '▸'} Ran {item.rows.length} command{item.rows.length === 1 ? '' : 's'}
             {item.failed > 0 ? <span className="tone-bad"> · {item.failed} failed</span> : null}
-            {/* The newest call, so a working Captain shows what it is doing without a click. */}
+            {/* The newest call, so a working Capi shows what it is doing without a click. */}
             {open ? null : <span className="muted dock-fold-last"> · {lastCall(item.rows)}</span>}
           </button>
           {open ? <Rows rows={item.rows} /> : null}

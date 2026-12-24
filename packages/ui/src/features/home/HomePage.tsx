@@ -10,7 +10,7 @@ import { TaskList } from './TaskList.tsx';
 export function HomePage() {
   return (
     <div className="home">
-      <aside className="home-left" aria-label="Captain and Needs you">
+      <aside className="home-left" aria-label="Capi and Needs you">
         <CaptainStatus />
         <NeedsYou />
       </aside>
