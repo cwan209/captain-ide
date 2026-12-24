@@ -12,7 +12,7 @@ use captain_protocol::CaptainError;
 use crate::store::{Store, model::Data};
 
 pub const ROOT: &str = "t_00000000000000000000000000000001";
-const AT: &str = "2026-12-20T00:00:00Z";
+pub(super) const AT: &str = "2026-12-20T00:00:00Z";
 
 /// `(id, title, brief, acceptance, model, size, wave)` of the root's children, in order.
 type Child = (
@@ -58,9 +58,33 @@ const CHILDREN: [Child; 3] = [
 /// The plan in parts, and the text core makes of it (`plans/parts.rs`).
 pub const PROSE: &str = r#"网络抖动时 capi 不再直接失败：最多重试 3 次；写操作不重试。
 
-Background: 现在断网一两秒，任何命令都直接报错，得自己再敲一遍。
-
 改 2 个文件 · 做完开一个草稿 PR
+
+Problem: 网络断一两秒，正在跑的命令就直接报错，得自己再敲一遍。上周 214 条命令里有 11 条是这样失败的。
+
+Today: 每条命令只问后台一次，没有回答就停下来报错。
+
+```mermaid
+flowchart LR
+  cmd[敲一条命令] --> ask[问后台一次]
+  ask -->|有回答| ok[显示结果]
+  ask -->|断网| fail[报错，自己再敲]
+```
+
+After: 只读取内容的命令会等一下再问，最多三次；会改东西的命令还是只问一次。
+
+```mermaid
+flowchart LR
+  cmd[敲一条命令] --> ask[问后台]
+  ask -->|有回答| ok[显示结果]
+  ask -->|断网| wait[等一下]
+  wait -->|三次以内| ask
+  wait -->|三次都不行| fail[报错]
+```
+
+Approach: 先做重试本身，同时列出哪些命令可以重试；重试能用了，再把每次重试记进日志，方便以后查。
+
+Left out: 上传文件时的重试 · 改协议
 
 ### Decisions
 
@@ -167,7 +191,19 @@ fn parts() -> Value {
     };
     json!({
         "goal": "网络抖动时 capi 不再直接失败：最多重试 3 次；写操作不重试。",
-        "background": "现在断网一两秒，任何命令都直接报错，得自己再敲一遍。",
+        "opening": {
+            "problem": "网络断一两秒，正在跑的命令就直接报错，得自己再敲一遍。上周 214 条命令里有 11 条是这样失败的。",
+            "today": {
+                "text": "每条命令只问后台一次，没有回答就停下来报错。",
+                "drawing": block("自己再敲"),
+            },
+            "after": {
+                "text": "只读取内容的命令会等一下再问，最多三次；会改东西的命令还是只问一次。",
+                "drawing": block("等一下"),
+            },
+            "approach": "先做重试本身，同时列出哪些命令可以重试；重试能用了，再把每次重试记进日志，方便以后查。",
+            "leftOut": ["上传文件时的重试", "改协议"],
+        },
         "facts": ["改 2 个文件", "做完开一个草稿 PR"],
         "decisions": [
             {
@@ -295,7 +331,7 @@ fn answer(method: &str, params: &Value, threads: &RefCell<Vec<Value>>) -> Value 
     }
 }
 
-fn node(id: &str, parent: Option<&str>, title: &str) -> Value {
+pub(super) fn node(id: &str, parent: Option<&str>, title: &str) -> Value {
     json!({
         "id": id, "parentId": parent, "ord": 0, "title": title, "brief": "", "acceptance": "",
         "phase": "draft", "intent": "todo", "archivedAt": null, "model": null, "effort": null,
@@ -360,7 +396,7 @@ fn doc() -> Value {
     })
 }
 
-fn section(task: &str, field: &str, line: usize, col: usize) -> Value {
+pub(super) fn section(task: &str, field: &str, line: usize, col: usize) -> Value {
     json!({"taskId": task, "field": field, "line": line, "col": col})
 }
 
@@ -376,7 +412,13 @@ fn field_text(task: &str, field: &str) -> String {
 }
 
 /// A thread whose anchor (UTF-16, as core stores it) is the quote's first place in its field.
-fn thread(n: usize, task: &str, field: &str, quote: &str, comments: &[(&str, &str)]) -> Value {
+pub(super) fn thread(
+    n: usize,
+    task: &str,
+    field: &str,
+    quote: &str,
+    comments: &[(&str, &str)],
+) -> Value {
     let id = format!("ct_{n:032x}");
     let text = field_text(task, field);
     let anchor = (!quote.is_empty())
@@ -397,7 +439,7 @@ fn thread(n: usize, task: &str, field: &str, quote: &str, comments: &[(&str, &st
     })
 }
 
-fn review() -> Value {
+pub(super) fn review() -> Value {
     json!({
         "id": "a_00000000000000000000000000000001", "taskId": ROOT, "runId": null,
         "kind": "plan_review", "routeTo": "user", "author": "captain",

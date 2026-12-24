@@ -68,7 +68,9 @@ function main(): number {
   }
   if (args[0] === 'pr') return pr(args, stateFile, state);
   if (args[0] === 'repo' && args[1] === 'view') {
-    process.stdout.write(JSON.stringify({ viewerDefaultMergeMethod: 'SQUASH' }));
+    process.stdout.write(
+      JSON.stringify({ viewerDefaultMergeMethod: 'SQUASH', defaultBranchRef: { name: 'main' } }),
+    );
     return 0;
   }
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
@@ -176,11 +178,12 @@ function pr(
       process.stderr.write('no pull requests found\n');
       return 1;
     }
-    const { title = '', text: body, state: at } = seen;
-    process.stdout.write(JSON.stringify({ title, body, state: at, baseRefName: seen.baseRef }));
+    const { title = '', text: body, state: at, headSha: headRefOid, baseRef: baseRefName } = seen;
+    process.stdout.write(JSON.stringify({ title, body, state: at, headRefOid, baseRefName }));
     return 0;
   }
-  if (args[1] === 'merge' || args[1] === 'ready') return change(args, stateFile, url);
+  const changes = ['merge', 'ready', 'close', 'review', 'comment', 'edit'];
+  if (changes.includes(args[1] ?? '')) return change(args, stateFile, url);
   if (args[1] === 'create' && head !== undefined) {
     // As GitHub does; a `gh` that outlived a killed daemon can meet the next daemon's PR.
     const open = state.prs.find((p) => p.repo === repo && p.headRef === head && p.state === 'OPEN');
@@ -209,7 +212,7 @@ function pr(
   return 1;
 }
 
-/** `gh pr merge` and `gh pr ready`, refusing what GitHub refuses. */
+/** What changes a PR, refusing what GitHub refuses; a review, comment or label is only in the calls. */
 function change(args: readonly string[], stateFile: string, url: (n: number) => string): number {
   const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: Record<string, unknown>[] };
   const pr = raw.prs.find((p) => url(Number(p['number'])) === args[2]);
@@ -219,7 +222,8 @@ function change(args: readonly string[], stateFile: string, url: (n: number) => 
   };
   if (pr === undefined) return fail('no pull requests found');
   if (args[1] === 'ready') pr['draft'] = false;
-  else {
+  else if (args[1] === 'close') pr['state'] = 'CLOSED';
+  else if (args[1] === 'merge') {
     const seen = flag(args, '--match-head-commit');
     if (pr['draft'] === true) return fail('GraphQL: Pull Request is still a draft');
     if (pr['mergeable'] === 'CONFLICTING') return fail('Pull request is not mergeable');

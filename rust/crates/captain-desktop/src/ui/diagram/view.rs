@@ -170,14 +170,14 @@ fn painted(graph: &Graph, placed: &Placed, pick: Option<(&str, &Pick)>, cx: &App
         .groups
         .iter()
         .zip(&placed.groups)
-        .map(|(g, r)| frame(&g.title, *r, &colours).into_any_element());
+        .map(|(g, r)| frame(&g.title, *r, &colours.of_part(g.part, cx)).into_any_element());
     let boxes = graph
         .nodes
         .iter()
         .zip(&placed.nodes)
         .enumerate()
         .map(|(i, (n, r))| {
-            let b = node_box(n.shape, &n.label, *r, &colours);
+            let b = node_box(n.shape, &n.label, *r, &colours.of_part(n.part, cx));
             let Some((id, pick)) = pick else {
                 return b.into_any_element();
             };
@@ -193,7 +193,7 @@ fn painted(graph: &Graph, placed: &Placed, pick: Option<(&str, &Pick)>, cx: &App
         graph.edges.iter().zip(&placed.labels).filter_map(|(e, r)| {
             Some(tag(e.label.as_deref()?, (*r)?, &colours).into_any_element())
         });
-    let lines = lines(graph, placed, &colours).into_any_element();
+    let lines = lines(graph, placed, &colours, cx).into_any_element();
     Picture {
         width: placed.width,
         height: placed.height,
@@ -218,6 +218,19 @@ impl Colours {
             border: Tone::Muted.hsla(cx).opacity(0.6),
             surface: Tone::Surface.hsla(cx),
             background: Tone::Background.hsla(cx),
+        }
+    }
+
+    /// The same for what belongs to a part of the plan: a tint of its colour, words as before.
+    fn of_part(self, part: Option<u8>, cx: &App) -> Self {
+        let Some(part) = part else {
+            return self;
+        };
+        let own = Tone::Part(part).hsla(cx);
+        Self {
+            border: own,
+            surface: own.opacity(0.16),
+            ..self
         }
     }
 }
@@ -334,18 +347,18 @@ fn tag(text: &str, r: Rect, c: &Colours) -> impl IntoElement {
 }
 
 /// Edges, arrowheads and the outlines of diamonds and hexagons, in one canvas under the boxes.
-fn lines(graph: &Graph, placed: &Placed, c: &Colours) -> impl IntoElement {
+fn lines(graph: &Graph, placed: &Placed, c: &Colours, cx: &App) -> impl IntoElement {
     let edges: Vec<(Edge, Vec<(f32, f32)>)> = graph
         .edges
         .iter()
         .cloned()
         .zip(placed.routes.iter().cloned())
         .collect();
-    let polygons: Vec<Vec<(f32, f32)>> = graph
+    let polygons: Vec<(Vec<(f32, f32)>, Colours)> = graph
         .nodes
         .iter()
         .zip(&placed.nodes)
-        .filter_map(|(n, r)| polygon(n.shape, *r))
+        .filter_map(|(n, r)| Some((polygon(n.shape, *r)?, c.of_part(n.part, cx))))
         .collect();
     let c = *c;
     canvas(
@@ -356,7 +369,7 @@ fn lines(graph: &Graph, placed: &Placed, c: &Colours) -> impl IntoElement {
             for (e, pts) in &edges {
                 paint_edge(e, pts, &at, c.muted, window);
             }
-            for poly in &polygons {
+            for (poly, c) in &polygons {
                 let pts: Vec<Point<Pixels>> = poly.iter().map(|p| at(*p)).collect();
                 let mut fill = PathBuilder::fill();
                 fill.add_polygon(&pts, true);

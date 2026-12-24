@@ -40,6 +40,7 @@ use tokio::sync::mpsc;
 pub use finished::FinishedTasks;
 pub use leader_questions::LeaderQuestions;
 pub use leaders::Leaders;
+pub(in crate::domains) use next_step::last_planner;
 pub use watchdog::Watchdog;
 pub use worker_handover::WorkerHandover;
 

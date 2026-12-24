@@ -194,6 +194,7 @@ fn no_page_redraws_for_a_running_task(cx: &mut TestAppContext) {
     let mut pages = vec![
         Route::Archive,
         Route::Artifacts,
+        Route::Lessons,
         Route::Connectors,
         Route::NeedsYou,
         Route::NewTask,

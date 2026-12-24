@@ -3,13 +3,15 @@
 use std::path::Path;
 
 use captain_adapters::{AgentEvent, Approvals, BlockedKind, RawSignal, RunContext};
-use captain_core::{AskKind, Confidence, Run, RunRole, RunState, UpdateRunParams, UsageParams};
+use captain_core::{
+    AskKind, Confidence, Run, RunRole, RunState, TaskIntent, UpdateRunParams, UsageParams,
+};
 use serde_json::Value;
 
 use super::super::reduce::state_after;
 use super::RESTARTED_AT_TRUST;
 use super::failed_turn::not_started_on;
-use crate::run_control::AgentEventMsg;
+use crate::run_control::{AgentEventMsg, CheckSeen};
 use crate::supervisor;
 
 use super::{
@@ -73,6 +75,33 @@ impl Runs {
         self.adapter(&run.adapter).ok()?.stray_prompt_reply(text)
     }
 
+    /// What a worker is told beside a prompt it gets while its task is handed over: a question does
+    /// not end the check (Luke 12/24: "done?" set his task back to todo). Whether the words ask for
+    /// more work only the worker can tell, so it is the one to take the task back.
+    #[must_use]
+    pub fn said_during_check(&self, run_id: &str, events: &[AgentEvent]) -> Option<String> {
+        if !events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::UserInput { .. }))
+        {
+            return None;
+        }
+        let run = self.get(run_id).ok()?;
+        if run.role != RunRole::Worker || run.trial_id.is_some() {
+            return None;
+        }
+        let id = run.task_id.as_deref()?;
+        let task = self.store.query(|c| c.task_get(id)).ok()?.task.task;
+        if task.intent != TaskIntent::Verify {
+            return None;
+        }
+        let note = format!(
+            "[system] You handed this task over and its check goes on while you answer. If the message is a question or a remark, answer it and nothing else: change no file, commit nothing and leave the task's status alone. If it asks for more work, or the work turns out not to be finished, first take the task back with `capi task set {id} --intent todo --expect-version {}`, which ends the check; then do the work, commit it and hand the task over again.",
+            task.version
+        );
+        self.adapter(&run.adapter).ok()?.prompt_note_reply(&note)
+    }
+
     /// `capi run heartbeat`: liveness for the reaper, no state change.
     pub fn heartbeat(&self, run_id: &str, note: Option<&str>) {
         let signal = note.map_or_else(
@@ -113,6 +142,13 @@ impl Runs {
         }
         if let Some(step) = adapter.tool_step(raw) {
             self.note_step(&run, step);
+        }
+        if matches!(run.role, RunRole::Worker | RunRole::Verifier)
+            && run.trial_id.is_none()
+            && let Some(call) = adapter.check_call(raw)
+        {
+            let run = run.clone();
+            self.rt.bus.emit(&CheckSeen { run, call });
         }
         let mut events = adapter.translate(raw, &ctx);
         if run.role == RunRole::Captain {
@@ -413,7 +449,7 @@ impl Runs {
             of: run.id.clone(),
             carry: queued,
         };
-        match Box::pin(self.start_run_as(start.req, "system", Some(restart))).await {
+        match Box::pin(self.start_run_as(start.req, "system", Some(restart), None)).await {
             Ok(fresh) => {
                 tracing::info!(
                     from = run.id,

@@ -77,7 +77,8 @@ impl Runs {
             ..StopOptions::default()
         };
         let ended = self.stop_run(&run.id, opts).await?;
-        self.go_on_as_new(&ended, &task, note(origin, text)).await?;
+        self.go_on_as_new(&ended, &task, note(origin, text), origin)
+            .await?;
         Ok(SendOutcome::Queued)
     }
 

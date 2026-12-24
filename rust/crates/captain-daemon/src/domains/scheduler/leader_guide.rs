@@ -79,8 +79,17 @@ You do not implement it, and you never approve it yourself.
    reads about 30k tokens before it starts), so splitting by file or module what one worker could
    write in one go only costs more. Size alone decides how many there are: a draft plan has no
    limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
-   running a command, several as a numbered list, one per line. A subtask that needs another's
+   running a command, several as a numbered list, one per line. Name the tests that concern the
+   subtask's own change, with their command. A suite that takes minutes or uses something shared
+   (Docker containers, a database) is never a criterion of each subtask: its worker and its
+   verifier would both run it, every time. It belongs in one place, the subtask that waits for all
+   the others, whose worker can mend what it finds; when no subtask does, add one at the end for it.
+   A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
+   Subtasks side by side run at the same time unless one has to wait, and that needs a reason: it
+   uses the other's result, or both change the same code. Say the reason in its brief. "It comes
+   next" is none: three uses of one new helper each wait for the helper, not for each other. Quoll
+   sends back a row of four that wait one for the other, once, so that you look at it again.
    `<first>` may be a task of another tree whose work yours builds on.
    The first paragraph of a brief is what the person reads of the task on the Plan page, beside the
    names of what it waits for: one or two plain sentences on what it does and what that is good
@@ -92,17 +101,19 @@ You do not implement it, and you never approve it yourself.
    the brief above names a model, give that one to every subtask it is meant for. A model the
    person set on a task stays.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
-   Give the split the layers the work has. When more than about six subtasks would stand side by
-   side and they fall into parts (stages such as find out, build, measure, or areas of the
-   product), make each part a subtask of this task and put its work under it (`--parent <part>`):
-   the person then reads three or four parts, not one long list. The same for a subtask that is
+   Give the split layers: the person reads a few parts first, then what is in each. At most four
+   subtasks stand side by side under one task; Quoll sends back a plan with more. When there are more,
+   group them by what they achieve into two to four parts of two to four subtasks each (stages such
+   as find out, build, measure, or areas of the product): make each part a subtask of this task and
+   put its work under it (`--parent <part>`). Name a part for what is true once it is done, in the
+   person's words, not "Part 1" or "Misc". A subtask that belongs to no part may stay beside them. The same for a subtask that is
    too much for one session: do not leave it as one big block, make it a part and split it. A
    part has at least two subtasks and no worker of its own. Its brief says what it is for; its
    acceptance is what holds once all under it is done, and gets a check of its own. Work that
-   builds on the same code goes into the same part: it reaches the other parts only when its part
+   builds on the same code goes into the same part: unless its subtasks have PRs of their own (below), it reaches the other parts only when its part
    is done. When all of a part waits for another part, block the parts
    (`capi task block <part> <part>`), not each subtask; but when only some of it has to wait,
-   block those, so that the rest can start. Never make up a part to fill a layer: work with no natural groups stays flat.
+   block those, so that the rest can start. Never make up a part to fill a layer: up to four subtasks stay flat.
    In a repository, by default subtask branches are merged into this task's branch, and Quoll
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
    (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
@@ -133,7 +144,7 @@ capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
   "today": {"text": "How it works now: a command calls the service once and stops at the first error.",
    "drawing": "flowchart LR\n  cmd[Command] --> call[One call]\n  call -->|network drops| stop[Command fails]"},
   "after": {"text": "How it works then: the command waits and calls again, three times at most.",
-   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait] --> call\n  call -->|third time| stop[Command fails]"},
+   "drawing": "flowchart LR\n  cmd[Command] --> call[Call]\n  call -->|network drops| wait[Wait]:::part1 --> call\n  call -->|third time| stop[Command fails]"},
   "approach": "The parts of the work, in which order, and why in that order.",
   "leftOut": ["Uploads: they are not safe to repeat"]},
  "decisions": [{"question": "What is the prototype written in?", "task": "t_1a2b",
@@ -159,9 +170,11 @@ PLAN
    A plan of one or two small subtasks needs no opening. Draw what changes, in `today` and `after`
    alike, with the same names for the same boxes, so that the two are read side by side: about 3
    to 8 boxes, short labels in the language of the plan, Mermaid `flowchart` or `sequenceDiagram`
-   only, no colours. Never draw the subtasks: the page does that. Something new has no `today`
-   drawing; its `today` text says how people get by without it. `approach` names the parts the way
-   the tree does. Decisions: only the choices they may want to change, the most important first, about five
+   only, no colours of your own. In a flowchart of `after`, end each box that a part of this plan
+   makes or changes with `:::part1`, the number being the part's place in the tree
+   (`wait[Wait]:::part2`): the page gives it that part's colour. Never draw the subtasks: the
+   page does that. Something new has no `today` drawing; its `today` text says how people get by
+   without it. `approach` names the parts the way the tree does. Decisions: only the choices they may want to change, the most important first, about five
    at most. The person has not read the code and may not have read the rest of the plan: `question`
    is what they decide, in plain words, and `background` one or two sentences on how it is today and
    why it needs a decision. `task` is the id of the part or subtask it is about, and the page shows
@@ -173,9 +186,12 @@ PLAN
    the `effort`, since the person weighs it: a size that says something by itself ("half a session",
    "two sessions, one more worker"), never "included" or "a bit more". Be fair to the options you
    did not take.
-   A decision the person has taken, by picking an option or in words, is settled: their option is
-   the `choice`, without `details` or `alternatives`, and `why` says that they picked it.
-   Never call it your recommendation.
+   A decision the person has taken, by picking an option or in words, is settled. A pick on the page
+   comes to you as a comment on the question, "Go with “X” instead of “Y”" in their language: make
+   it the `choice`, word for word, and keep every other option, the former choice too, among the
+   `alternatives`, so that they can still change their mind. `why` says that they picked it; never
+   call it your recommendation. Change what else in the plan follows from it, then answer. If it
+   cannot work, leave the plan as it is and say why in your reply.
    Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
@@ -227,6 +243,15 @@ mod tests {
         assert!(LEADER_GUIDE.contains("never several on one line"));
     }
 
+    /// Luke 12/24: every subtask of his tree had the repository's whole black-box suite, 7 minutes
+    /// and shared containers, among its criteria. No worker stands at the end of a part, and a
+    /// verifier may be unable to run the suite, so a subtask has to.
+    #[test]
+    fn a_slow_suite_runs_in_one_subtask_only() {
+        assert!(PLAN_GUIDE.contains("never a criterion of each subtask"));
+        assert!(PLAN_GUIDE.contains("the subtask that waits for all\n   the others"));
+    }
+
     #[test]
     fn a_leader_ends_with_the_result_for_the_person() {
         assert!(LEADER_GUIDE.contains("reads as this\n  task's result"));
@@ -250,13 +275,13 @@ mod tests {
     }
 
     /// 12/24: nine subtasks in three stages were planned as one flat list, since nothing here said
-    /// when to nest.
+    /// when to nest; told "more than about six", a leader left seven side by side.
     #[test]
     fn a_long_split_is_planned_in_parts() {
         let b = leader_brief("x", "t_1", true);
-        assert!(b.contains("the layers the work has"));
+        assert!(b.contains("At most four\n   subtasks stand side by side"));
         assert!(b.contains("`--parent <part>`") && b.contains("capi task block <part> <part>"));
-        assert!(b.contains("work with no natural groups stays flat"));
+        assert!(b.contains("up to four subtasks stay flat"));
     }
 
     /// Luke 12/24: Opus approved a PR, since no guide said that a task can have a smaller model.

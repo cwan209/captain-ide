@@ -144,13 +144,15 @@ pub(crate) fn check_version_total(
 }
 
 /// A criterion nobody could check is not a pass, and not the work's failure either.
-pub(super) const UNCHECKED: &str = "[unchecked] is only for a criterion that neither a check nor reading the work and its evidence can settle. It does not count as met, so the result is partial, and the person decides. It is never for an instruction of the brief.";
+/// Its second part: a suite that failed for want of credentials and of containers another run held was
+/// counted against finished work, and its worker sent off to mend nothing (Luke 12/24).
+pub(super) const UNCHECKED: &str = "[unchecked] is only for a criterion that neither a check nor reading the work and its evidence can settle. It does not count as met, so the result is partial, and the person decides. It is never for an instruction of the brief.\n\nA check that fails because something is missing or taken where you run it (credentials, Docker, the network, a service, a port or container another run holds) says nothing about the work, so it is never [fail]. Judge that criterion from the rest: the code, the narrower tests that do run, the output the worker recorded. When that does not settle it, it is [unchecked], and its line says \"could not be checked here\" and what was missing.";
 
 /// When a failing check is not the work's failure (Luke 12/22: a repository-wide formatter check
 /// named five files the branch never touched). It must be shown, so a real failure stays one.
 pub(crate) fn older_failures(base: &str) -> String {
     format!(
-        "A failing check is the work's failure unless you show that it fails the same way without this change. There are two ways to show it: a tool that judges each file by itself (a formatter, a linter) complains only about files that `git diff --name-only {base}` does not list, and the change does not touch that tool's settings or version; or you ran the same check on a copy of {base} (`git archive`, into your temporary directory) and the same cases fail there. Then judge the criterion on what the check says about this change: it can be [pass], with \"already failed before this change\" and how you know on its line. A test can fail in an untouched file because of this change, so an untouched file alone proves nothing for tests. When you did not show it, or when the task is to fix that very failure, it is [fail]."
+        "A failing check is the work's failure unless you show that it fails the same way without this change. There are two ways to show it: a tool that judges each file by itself (a formatter, a linter) complains only about files that `git diff --name-only {base}` does not list, and the change does not touch that tool's settings or version; or you ran the cases that fail, by name and never a whole suite, on a copy of {base} (`git archive`, into your temporary directory) and they fail there too. A copy on which more fails than here cannot run them, so it shows nothing: do not try again. Then judge the criterion on what the check says about this change: it can be [pass], with \"already failed before this change\" and how you know on its line. A test can fail in an untouched file because of this change, so an untouched file alone proves nothing for tests. When you did not show it, though nothing the check needs was missing here, or when the task is to fix that very failure, it is [fail]."
     )
 }
 

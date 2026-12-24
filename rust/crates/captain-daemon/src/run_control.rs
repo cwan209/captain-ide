@@ -330,6 +330,13 @@ pub struct PersonTyped {
     pub sent: bool,
 }
 
+/// A worker or verifier started or ended a command that checks the code of its task.
+#[derive(Debug, Clone)]
+pub struct CheckSeen {
+    pub run: captain_core::Run,
+    pub call: captain_adapters::CheckCall,
+}
+
 /// A neutral agent event of a run (TS `run.agent_event`).
 #[derive(Debug, Clone)]
 pub struct AgentEventMsg {

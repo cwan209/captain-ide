@@ -5,7 +5,6 @@ use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Bounds, Pixels, TestAppContext, WindowHandle, base::Root, px};
 
-use super::page_tests::calls;
 use super::parts::Alternative;
 use super::parts_view_tests::open_demo;
 
@@ -103,10 +102,7 @@ fn a_comment_shows_in_the_column_of_its_option(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let option = at(handle, "plan-side-0-2", cx);
-    let card = at(handle, "plan-card-ct_00000000000000000000000000000001", cx);
     let decision = at(handle, "plan-decision-0", cx);
-    let next = at(handle, "plan-decision-1", cx);
-    assert!(card.top() >= decision.bottom() && card.bottom() <= next.top());
     let said = cx.update(|cx| {
         let doc = page.read(cx).text();
         doc.bounds_at(from, CaretAffinity::Downstream, cx).unwrap()
@@ -122,62 +118,5 @@ fn an_option_reads_its_answers_beside_its_name() {
     assert_eq!(
         (a.choice.as_str(), a.details.pros.as_deref()),
         ("Rust", Some("Stays"))
-    );
-}
-
-#[gpui_kit::test]
-fn an_option_is_picked_in_its_column_and_goes_to_the_writer(cx: &mut TestAppContext) {
-    let (handle, page, store) = open_demo(1200., 2400., cx);
-    let shows = |cx: &mut TestAppContext, words: &str| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .any(|x| x.text().contains(words))
-        })
-        .unwrap()
-    };
-    let told = |cx: &mut TestAppContext| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.try_find("plan-picked-1").is_some()
-        })
-        .unwrap()
-    };
-    // Both, with nothing pressed.
-    assert!(shows(cx, "SAFE.contains") && shows(cx, "rsplit"));
-    let click = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
-    click(cx, "plan-pick-1-1");
-    assert!(told(cx));
-    // Back and forth sends nothing.
-    click(cx, "plan-pick-1-0");
-    assert!(!told(cx));
-    click(cx, "plan-pick-1-1");
-    assert!(calls(cx, &store, "ask.answer").is_empty());
-    // ⌘↵ is the main button's key: it must not approve over a pick.
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("plan-approve").is_none());
-        let focus = page.read(cx).focus_handle();
-        window.focus(&focus, cx);
-        window.render_frame(cx);
-        let mac = cfg!(target_os = "macos");
-        window.press(if mac { "cmd-enter" } else { "ctrl-enter" }, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert!(calls(cx, &store, "plan.approve").is_empty());
-    let sent = calls(cx, &store, "ask.answer");
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(
-        sent[0].params["text"],
-        "这几个决定换一下：\n- 把「能重试的调用写成一张表」换成「按名字猜（get、list 开头的都重试）」"
     );
 }

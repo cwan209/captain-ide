@@ -26,6 +26,8 @@ const TO_MERGE: &str = " To merge it: ";
 const MERGED_INTO: &str = " was merged into ";
 const BEFORE: &str = ", whose own PR was merged before, so its work is not on ";
 const ANOTHER: &str = ". It needs another PR.";
+const CLOSED: &str = ", whose own PR was closed, so its work is not on ";
+const REOPEN: &str = ". To bring both there, reopen that PR and merge it: ";
 
 pub(super) fn undelivered(rest: &str) -> Option<Said> {
     let label = t!("没能交付", "Not delivered");
@@ -116,6 +118,15 @@ fn elsewhere(rest: &str) -> Option<Said> {
             "任务做完了，但 git 没能把它和先合入主分支的改动合到一起，也没说哪里冲突。多半是任务自己的文件夹里还有没提交的文件。先把它们提交，再点「再试一次」，或者自己合并：\n{by_hand}",
             "The work is done, but git could not combine it with what landed first, and named no conflict. Most likely the task's own folder still has uncommitted files. Commit them and click “Try again”, or merge it yourself:\n{by_hand}"
         )
+    } else if rest.contains(CLOSED) {
+        let (url, what) = rest.split_once(MERGED_INTO)?;
+        let (into, what) = what.split_once(CLOSED)?;
+        let (base, below) = what.split_once(REOPEN)?;
+        next = Next::OpenTask;
+        tf!(
+            "它的 PR 合进了 {into}，但 {into} 自己的 PR 已经关掉了，所以这些代码不在 {base} 里。\n{url}\n要让两边都进 {base}，重新打开下面这个 PR 并合并：\n{below}\n只要这一个任务的代码，就告诉 Captain。",
+            "Its PR was merged into {into}, but the PR of {into} was closed, so this work is not in {base}.\n{url}\nTo bring both into {base}, reopen this PR and merge it:\n{below}\nIf you want only this task's work, tell Captain."
+        )
     } else {
         let (url, what) = rest.split_once(MERGED_INTO)?;
         let (into, base) = what.strip_suffix(ANOTHER)?.split_once(BEFORE)?;
@@ -203,6 +214,13 @@ mod tests {
                 "\nhttps://github.com/o/r/pull/8",
                 Next::OpenTask,
             ),
+            (
+                card(
+                    "https://github.com/o/r/pull/8 was merged into captain/t_9, whose own PR was closed, so its work is not on main. To bring both there, reopen that PR and merge it: https://github.com/o/r/pull/7",
+                ),
+                "\nhttps://github.com/o/r/pull/7\n",
+                Next::OpenTask,
+            ),
         ]);
     }
 
@@ -227,7 +245,10 @@ mod tests {
                 &[REMOTES, REMOTES_END, SAY_WHICH, THEN_AGAIN, BARE, TO_MOVE],
             ),
             ("git/ship/landing.rs", &[NO_CONFLICT, TO_MERGE]),
-            ("git/ship/missed.rs", &[MERGED_INTO, BEFORE, ANOTHER]),
+            (
+                "git/ship/missed.rs",
+                &[MERGED_INTO, BEFORE, ANOTHER, CLOSED, REOPEN],
+            ),
         ]);
     }
 }

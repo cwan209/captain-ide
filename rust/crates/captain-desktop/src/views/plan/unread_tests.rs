@@ -1,4 +1,5 @@
-//! A plan rewritten while the person reads it is not approved before they saw what changed.
+//! A plan rewritten while the person reads it says what changed, and a click on its way approves
+//! nothing.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::time::Duration;
@@ -34,16 +35,14 @@ fn rewrite(page: &Entity<PlanPage>, text: &str, cx: &mut TestAppContext) {
 fn a_rewritten_plan_is_shown_before_it_can_be_approved(cx: &mut TestAppContext) {
     let (handle, page, store) = open(cx);
     draw(handle, cx, |w, _| {
-        assert!(w.try_find("plan-approve").is_some());
         assert!(w.try_find("plan-changed").is_none());
     });
     rewrite(&page, "把数据库删掉\n先做后端，重试三次再报错", cx);
     draw(handle, cx, |w, cx| {
-        assert!(w.try_find("plan-approve").is_none());
         let said = w.find("plan-changed").label().unwrap().to_owned();
-        assert_eq!(said, "计划正文\n+把数据库删掉");
-        // The click that was meant for the button that stood here.
-        w.click("plan-seen", cx);
+        assert_eq!(said, "只改了计划正文的文字，任务没变");
+        // The click that was meant for the plan before that.
+        w.click("plan-approve", cx);
     });
     let key = if cfg!(target_os = "macos") {
         "cmd-enter"
@@ -63,12 +62,7 @@ fn a_rewritten_plan_is_shown_before_it_can_be_approved(cx: &mut TestAppContext) 
 
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.run_until_parked();
-    draw(handle, cx, |w, cx| w.click("plan-seen", cx));
-    draw(handle, cx, |w, cx| {
-        assert!(w.try_find("plan-changed").is_none());
-        assert!(w.try_find("plan-notice").is_none());
-        w.click("plan-approve", cx);
-    });
+    draw(handle, cx, |w, cx| w.click("plan-approve", cx));
     let sent = calls(cx, &store, "plan.approve");
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].params["seen"]["planVersion"], 2);
@@ -94,9 +88,6 @@ fn what_changed_while_the_person_was_away_is_news_too(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(handle, cx, |w, _| {
         let said = w.find("plan-changed").label().unwrap().to_owned();
-        assert!(
-            said.contains("「后端」") && said.contains("+把数据库删掉"),
-            "{said}"
-        );
+        assert_eq!(said, "任务：改了 1 个");
     });
 }

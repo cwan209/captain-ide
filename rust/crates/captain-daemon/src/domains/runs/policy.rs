@@ -209,15 +209,18 @@ pub fn without_worker_limits(policy: RunPolicy, confine: Confine) -> RunPolicy {
 }
 
 /// A verifier in the workers' looser sandbox: it can fill build caches and fetch dependencies. It
-/// keeps every refused command and stays without the edit tools and a way out, so what it cannot
-/// do fails instead of asking the person.
+/// keeps every refused command and stays without the edit tools. Outside the sandbox it runs only
+/// the repository's own commands, such as tests that need a cloud sign-in: closed in, it failed work
+/// whose tests it could not run (Luke 12/24). The daemon refuses it the rest (`allow_unasked`),
+/// so it never asks the person.
 #[must_use]
-pub fn with_looser_verifier(policy: RunPolicy) -> RunPolicy {
+pub fn with_looser_verifier(policy: RunPolicy, confine: Confine) -> RunPolicy {
     let mut p = policy;
     if let Some(allow) = p.allow_rules.as_mut() {
         allow.retain(|r| r != "Bash");
     }
-    p.confine = Some(Confine::Personal);
+    p.confine = Some(confine);
+    p.sandbox_escape = Some(true);
     p
 }
 
@@ -338,9 +341,9 @@ mod tests {
     #[test]
     fn a_looser_verifier_still_changes_nothing_and_never_asks() {
         let before = with_role_rules(RunRole::Verifier, None);
-        let p = with_looser_verifier(before.clone());
+        let p = with_looser_verifier(before.clone(), Confine::Personal);
         assert_eq!(p.confine, Some(Confine::Personal));
-        assert_eq!(p.sandbox_escape, Some(false));
+        assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(p.deny_rules, before.deny_rules);
         assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
     }

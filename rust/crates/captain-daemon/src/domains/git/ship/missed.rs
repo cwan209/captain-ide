@@ -43,6 +43,34 @@ impl ShipTrees {
         Ok(Box::pin(git(repo, &inside, &opts)).await.code == 1)
     }
 
+    /// `pr` was merged into a branch whose own PR the person had closed. GitHub says "merged", and the
+    /// work goes nowhere (random test, 12/24). Another PR would bring what they closed along, so they
+    /// say what becomes of it.
+    async fn merged_into_closed(
+        &self,
+        task: &Task,
+        repo: &Path,
+        pr: &Pr,
+    ) -> Result<(), CaptainError> {
+        let base = &pr.base_ref_name;
+        if pr.state != "MERGED" || !is_task_branch(base) {
+            return Ok(());
+        }
+        let Some(below) = self.last_pr(repo, base).await? else {
+            return Ok(());
+        };
+        let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
+        if below.state != "CLOSED" || now.archived_at.is_some() {
+            return Ok(());
+        }
+        let default = self.worktrees.default_branch(repo).await;
+        let text = format!(
+            "{} was merged into {base}, whose own PR was closed, so its work is not on {default}. To bring both there, reopen that PR and merge it: {}",
+            pr.url, below.url
+        );
+        self.ask_offering(&now, &text, &[])
+    }
+
     /// Opens another PR for the work of `task` when its merged one missed the default branch.
     pub(super) async fn catch_up(&self, task: &Task, repo: &Path) -> Result<(), CaptainError> {
         let branch = self.worktrees.branch_of(&task.id);
@@ -50,7 +78,7 @@ impl ShipTrees {
             return Ok(());
         };
         if !self.missed_main(repo, &pr).await? {
-            return Ok(());
+            return self.merged_into_closed(task, repo, &pr).await;
         }
         let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
         if now.intent != TaskIntent::Done || now.archived_at.is_some() {

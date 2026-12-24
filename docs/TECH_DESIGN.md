@@ -1889,6 +1889,13 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   变了结论作废并发 `stuck`。一组 verifier 都没给结论时自动重来一次，第二次还没有才 `stuck`。顶层任务 PASS 也自动 done（Luke 12/16 定）。
   验收中有人改了任务的完成条件或 brief（探索 V2，12/22）：停掉正在验收的 verifier，它的结论不算，按新内容重新验收一次；
   还在跑 verify 命令时改的，命令跑完后 verifier 直接拿新内容。同时改了状态的，按状态走，不自动重验。
+  验收中人对 worker 说话（在终端里打字或发消息，Luke 12/24）：验收照常进行，状态不变；结论等 worker 答完这一轮才生效。prompt hook 会告诉 worker：
+  是提问就只回答；要加活就先自己把任务设回 todo（验收随之作废），做完再交。worker 没说就改了代码的，结论不算，退回 worker 重新交。
+  verify 命令运行期间有新提交，就在新提交上重跑命令。
+  brief 要求 verifier 用最小的命令判断、每条只跑一次；不在旧提交的副本上跑整套测试；环境里缺东西（凭据、Docker、网络、被别的 run 占用的容器）造成的失败
+  记 `[unchecked]`，不算任务失败；不停、不删不是自己启动的容器和进程（Luke 12/24）。
+  daemon 从命令前后的 hook 记下 worker 和 verifier 跑过的检查（测试、lint、构建）：命令、提交、有没有未提交的改动、结果、耗时、输出结尾，存 `checks-seen.json`。
+  命令前后和开始验收时文件内容都一致才算（先测后提交也算），写进 brief 和任务历史，verifier 不再重跑；管道或 `;` 盖住退出码的，由它自己读输出。worker 口头说的不算证据。
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
@@ -2298,21 +2305,23 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
   `capi hook PreToolUse --writes-only <drafts>` 限在 drafts 目录。没批准的 connector 工具仍由代理拒。`"acceptEdits"`
   恢复旧的分法（worker 问人，这几个角色 dontAsk）。`/auto-mode-setup` 在 agent 里关掉（它的对话框没人答，还会写
   `~/.claude`）。
-- `agents.workerLimits`（12/23，Luke："Remove the restrictions on workers , rely on auto mode for checking"，之后在卡片上选了
-  "只保护个人配置和密钥"；`"personal"` 默认 | `"auto"` | `"sandbox"`）：worker 的命令由 Claude 的 auto mode 判断。
+- `agents.workerLimits`（`"auto"` 默认 | `"personal"` | `"sandbox"`）：worker、verifier 的命令由 Claude 的 auto mode 判断。12/23 到
+  12/24 的默认是 `personal`（Luke 在卡片上选了"只保护个人配置和密钥"）；真实仓库的测试要用 Docker 和云登录，它拦下的几乎都是正常命令，
+  Luke 12/24 定："我想把sandbox取消了""就靠cc的auto mode自己判断吧"。
   - `personal`：沙箱反过来用，文件和网络全开，只关一张短名单：不能写 shell 配置、`~/.ssh`、`~/.gitconfig`、`~/.claude`、
     LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件（整个 `~/.captain`，只留自己的工作目录和 socket；其他任务的 worktree 按名字的模式挡，启动后新建的也算），碰不到用户的其他终端（`/dev/ttys*`，那里可能正在输密码），不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
     Edit/Write 由 `--keep-out` hook 对同一张名单问人（沙箱管不住它们；不用 deny 规则，因为 Claude 会把它也用在 `>>` 上，点了允许
     也过不去）。真要碰时出一张卡片：Bash 用 `dangerouslyDisableSandbox` 重跑，Edit/Write 自己就会问。私钥和云登录信息另有 Read deny
     规则。`kill`、`ps`、`pgrep`、`lsof` 不进沙箱（沙箱看不到别的进程，worker 停不掉自己起的服务），由 auto mode 判断。
     起因：测试里 auto mode 让 worker 直接改了真实的 `~/.zshrc`。`enableWeakerNetworkIsolation` 要开，否则 `go`、`gh` 校验不了证书。
-  - `auto`：没有沙箱，只剩 auto mode。
+  - `auto`：没有沙箱，只剩 auto mode。它是模型的判断，不是墙：agent 能读到用户的密钥和云登录，测试里 worker 改过真实的 `~/.zshrc`，
+    提示词要求别碰这些，但没有东西强制。用户配置的 verify 命令这时也不进沙箱（`worker_jail`），否则同一条命令 worker 能过、检查过不了。
   - `sandbox`：12/23 之前的限制。没有 `permissionMode: "auto"`、或 `agents` 读不出来时也是它。
   - 前两种都保留和"活怎么落地"有关的规则（`LANDING_BASH`、`STAY_ON_TASK_BRANCH`：不合并 PR、不推默认分支、不换分支、不动
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
-    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话和 daemon 的 verify 命令沙箱照旧（§22.2）。
-  - verifier 跟着这个开关走：`personal` 和 `auto` 时都用 `personal` 的沙箱（能写构建缓存、能下载依赖），`sandbox` 时照旧。它仍然
-    没有 Edit/Write，危险命令全部照拒，也不能申请离开沙箱；动了工作目录，结论作废。
+    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话沙箱照旧（§22.2），daemon 的 verify 命令只有 `auto` 时不进沙箱。
+  - verifier 跟着这个开关走：`auto` 时没有沙箱，`personal` 时用同一个沙箱，只有仓库自己的命令能到外面重跑，`sandbox` 时照旧。它仍然
+    没有 Edit/Write，危险命令全部照拒，它的请求从不变成卡片，直接拒绝；动了工作目录，结论作废。
 - 每个 run 有自己的临时目录（12/23，所有角色）：`/tmp/capi-<uid 的 36 进制>/<8 位>`，用 `CLAUDE_CODE_TMPDIR` 交给 Claude。Claude 默认的
   `/tmp/claude-<uid>` 是这个用户所有会话共用的，一个 worker 在那里改掉过别的会话的文件。路径必须短：
   `<目录>/claude-<uid>` 超过 44 个字符，Claude 会不声不响退回共用目录（2.1.357 实测）。目录名记在 `runs/<id>/tmp-dir`：恢复会话沿用
@@ -2353,7 +2362,10 @@ secret / password / token、连接串、cookie、浏览器存储、API key 或�
 Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
 只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。
 重定向、命令替换、没列出的参数一律照旧弹卡。沙箱外打印文件（`cat`）和 `git` 也照旧弹卡：前者只可能多读到 Captain 自己的密钥，
-后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。Captain 自己的文件另外再按解析后的真实路径查一次，碰到就照常弹卡。
+后者会执行目录配置里写的程序。
+任务自己仓库的命令（make 目标、包脚本、测试和构建、`docker compose`、提交）在沙箱外也不弹卡（Luke 12/24："本repo的命令不用block啊"，`shell_own.rs`），
+只要整行没有写明任务文件夹以外的路径，也不是发布、部署或安装到系统。这不是一道墙：这些命令跑的是 agent 可能改过的代码，能做本人能做的一切；
+沙箱内能连 Docker 也一样，容器可以挂载任意文件夹。`workerLimits: sandbox` 时照旧弹卡。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。Captain 自己的文件另外再按解析后的真实路径查一次，碰到就照常弹卡。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 
@@ -2753,8 +2765,8 @@ main ──●──────────────────────
               captain/t_c ──────────────────┘
 ```
 
-- 本文里的 `captain/<task>` 指任务自己的分支。12/24 起新分支叫 `captain/<单号>-<标题>-<id 末 4 位>`（如
-  `captain/ABC-123-latency-report-7f3a`），规则见 `git/worktrees/naming.rs`；名字建好就不变，以 worktree 记录为准，旧分支保留旧名。
+- 本文里的 `captain/<task>` 指任务自己的分支。12/24 起新分支叫 `quoll/<单号>-<标题>-<id 末 4 位>`（如
+  `quoll/ABC-123-latency-report-7f3a`），规则见 `git/worktrees/naming.rs`；名字建好就不变，以 worktree 记录为准，旧分支保留旧名，`captain/` 开头的照样认得。
 - 顶层任务批准时，从 `main` 建集成分支 `captain/<task>`，记下 `base_sha`。
 - 每个子任务从父分支切出自己的分支 `captain/<task>`，在自己的 git worktree 里跑（worker 的 `cwd` 就是它）。
   子任务的 PR 指向**父分支**，合并方式用 merge commit（或 squash，但每个子任务在父分支上留下恰好一个提交）。
@@ -3138,7 +3150,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 
 实测结果见 `docs/spikes/M2-sandbox.md`（2026-12-15，Claude Code 2.1.347）。
 
-- 12/23 起普通 worker 和 verifier 默认只有一个很松的沙箱，见 §15 的 `agents.workerLimits`；下面说的是其他角色，和 `"sandbox"` 时的它们。
+- 12/24 起普通 worker 和 verifier 默认没有沙箱，见 §15 的 `agents.workerLimits`；下面说的是其他角色，和 `"sandbox"` 时的它们。
 - 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开。"沙箱外重试"保留
   （`allowUnsandboxedCommands: true`），但重试是一次权限请求，经 PermissionRequest hook 进 Needs you，由 Luke 决定；
   原先关掉它会让越界命令直接 EPERM、悄悄失败（Luke 12/16：越界的要问，不能静默拒）。

@@ -278,9 +278,12 @@ pub fn checker_brief(
         "- missing_work: something the top task needs that no subtask covers (tests, migrations, docs, wiring the pieces together, cleanup).",
         "- dependency: a subtask that needs another one’s output but could start before it; or a dependency that is not needed and only slows the plan.",
         "- granularity: a subtask far bigger than its siblings (should be split), or several small ones one worker could do together in one session (each subtask starts a new worker and verifier), or a split at all when one worker could do the whole task in one session.",
-        "- granularity, too: more than about six subtasks side by side under one task that fall into clear parts (stages, or areas of the product). Report it once, on the task above them: name the parts and which subtasks go under each. Work with no natural groups is fine flat, and a part with only one subtask is one layer too many.",
+        "- granularity, too: more than four subtasks side by side under one task. Report it once, on the task above them: name two to four parts, each for what it achieves, and which subtasks go under each. Up to four are fine flat, and a part with only one subtask is one layer too many.",
         "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
-        "- parallel: subtasks chained by dependencies that could run at the same time.",
+        // Real Claude, 12/24: four findings in one plan said that a part waits for nothing.
+        "A task with subtasks counts as done only when all of them are, so what waits for a part waits for everything in it: no gap.",
+        "- parallel: subtasks chained by dependencies that could run at the same time. Look at each \"depends on\": it needs a reason, the other one’s result or the same code to change. Several that use one new piece each wait for that piece, not for each other.",
+        "- granularity, last: the same slow suite (minutes long, or on shared Docker containers or a shared database) in the acceptance of several subtasks. Report it once, on the task above them: each names the tests of its own change, and the whole suite is a criterion only of the subtask that waits for all the others.",
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",
         "- unclear, too: several numbered acceptance criteria on one line (\"1. … 2. … 3. …\"); ask for each on its own line.",
         "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" or \"waits with its parent for\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",
@@ -289,6 +292,7 @@ pub fn checker_brief(
         } else {
             "You start in the repository the work will happen in. Read code to check the plan against it (what exists, what would also have to change); you cannot change anything here."
         },
+        "Who opens the PRs, when and against which branch is not a gap: Quoll does that, and its leader need not write it down.",
         "Report only real problems, most important first; at most about ten. A sound split may get none.",
     ]
     .join("\n");

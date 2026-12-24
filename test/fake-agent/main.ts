@@ -203,7 +203,10 @@ class FakeAgent {
   }
 
   private transcriptPath(): string {
-    return join(tmpdir(), 'fake-agent-transcripts', `${this.sessionId}.jsonl`);
+    // Each run has a temporary directory of its own, and a resumed session is another run.
+    const logs = process.env['FAKE_AGENT_LOG_DIR'];
+    const dir = logs ? join(logs, 'transcripts') : join(tmpdir(), 'fake-agent-transcripts');
+    return join(dir, `${this.sessionId}.jsonl`);
   }
 
   /**
@@ -337,7 +340,16 @@ class FakeAgent {
         },
         logTo: this.logPath,
       });
-      this.log({ t: 'hook', event, command, exitCode: r.exitCode, timedOut: r.timedOut, payload });
+      this.log({
+        t: 'hook',
+        event,
+        command,
+        exitCode: r.exitCode,
+        timedOut: r.timedOut,
+        payload,
+        // What the agent reads: a decision, or context beside a prompt.
+        ...(r.stdout.trim() === '' ? {} : { stdout: r.stdout }),
+      });
       outs.push(r.stdout);
     }
     if (commandsFor(this.settings, event, toolName).length === 0)

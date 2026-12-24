@@ -284,11 +284,14 @@ try {
     }
   }
   if (values.bless) {
-    const patch = execFileSync(
-      'git',
-      ['-C', dir, 'diff', '--binary', '--', 'rust/crates/captain-desktop/tests/screens/macos'],
-      { env, maxBuffer: 256 * 1024 * 1024 },
-    );
+    const pictures = 'rust/crates/captain-desktop/tests/screens/macos';
+    // A diff leaves out files that git does not know yet: a new picture was missing (12/24).
+    git('add', '--intent-to-add', '--', pictures);
+    const patch = execFileSync('git', ['-C', dir, 'diff', '--binary', '--', pictures], {
+      env,
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    git('reset', '--quiet');
     writeFileSync(join(report, 'baselines.patch'), patch);
     say(`look at the images, then git apply ${join(report, 'baselines.patch')} in your branch`);
   }

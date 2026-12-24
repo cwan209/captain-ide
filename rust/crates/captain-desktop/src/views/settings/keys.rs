@@ -12,6 +12,7 @@ pub fn rows() -> Vec<Row> {
     out.extend(code());
     out.extend(browser());
     out.extend(evals());
+    out.extend(lessons());
     out.extend(notifications());
     out
 }
@@ -56,12 +57,12 @@ fn agents() -> Vec<Row> {
             [
                 t!("worker 的限制", "Worker limits"),
                 t!(
-                    "personal：只保护你的个人配置和密钥；auto：全由 auto mode 判断；sandbox：只能写任务目录，其他先问你",
-                    "personal: only your own settings and keys are closed; auto: auto mode judges everything; sandbox: outside the task's folder it asks you"
+                    "auto：没有沙箱，全由 Claude 的 auto mode 判断；personal：另外关上你的个人配置和密钥；sandbox：只能写任务目录，其他先问你",
+                    "auto: no sandbox, Claude's auto mode judges everything; personal: your own settings and keys are closed too; sandbox: outside the task's folder it asks you"
                 ),
             ],
-            "personal",
-            r#""agents": { "workerLimits": "personal" }"#,
+            "auto",
+            r#""agents": { "workerLimits": "auto" }"#,
         ),
         row(
             g,
@@ -236,6 +237,22 @@ fn browser() -> Vec<Row> {
             r#""browser": { "idleMinutes": 10 }"#,
         ),
     ]
+}
+
+fn lessons() -> Vec<Row> {
+    vec![row(
+        t!("经验", "Lessons"),
+        "lessons.enabled",
+        [
+            t!("从做完的任务里记经验", "Learn from finished tasks"),
+            t!(
+                "每个任务最多提三条，你在资料里留下的才给同仓库以后的任务；每次读记录花几美分",
+                "At most three a task; later tasks in the same repo get those you keep in the Library. Each reading costs a few cents"
+            ),
+        ],
+        t!("否", "No"),
+        r#""lessons": { "enabled": true }"#,
+    )]
 }
 
 fn notifications() -> Vec<Row> {

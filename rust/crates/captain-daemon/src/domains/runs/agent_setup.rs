@@ -37,19 +37,19 @@ struct AgentsSection {
     worker_limits: Option<WorkerLimits>,
 }
 
-/// `agents.workerLimits`: what holds a worker's commands, and a verifier's
-/// ([`AgentConfig::loosens_verifier`]). Other roles, trial variants and sessions about a finished
+/// `agents.workerLimits`: what holds the commands of a worker, a verifier and the person's checks. Other roles, trial variants and sessions about a finished
 /// task keep their sandbox whatever it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkerLimits {
-    /// Claude's auto mode, and a sandbox that closes only the person's own settings, their keys and
-    /// Captain's files: auto mode let a worker change `~/.zshrc` without asking (Mac mini 12/23).
-    /// Like `auto`, only with `permissionMode: auto`.
+    /// Claude's auto mode alone, for a verifier too (Luke 12/24: the looser sandbox stopped mostly
+    /// what a task needed). It lets a worker change `~/.zshrc` without asking (Mac mini 12/23),
+    /// which Luke accepts. Only with `permissionMode: auto`.
     #[default]
-    Personal,
-    /// Claude's auto mode alone.
     Auto,
+    /// Claude's auto mode, and a sandbox that closes only the person's own settings, their keys and
+    /// Captain's files. Like `auto`, only with `permissionMode: auto`.
+    Personal,
     /// Also Captain's sandbox and its list of refused commands, as before 12/23.
     Sandbox,
 }
@@ -178,11 +178,10 @@ impl AgentConfig {
         }
     }
 
-    /// Whether a verifier with `policy` gets the `personal` sandbox. For `auto` too: it never needs
-    /// the person's own files or terminals, so it is never left without any.
+    /// The person's check commands run as freely as the worker's own.
     #[must_use]
-    pub fn loosens_verifier(&self, policy: &RunPolicy) -> bool {
-        self.worker_confine(policy).is_some()
+    pub fn frees_checks(&self) -> bool {
+        self.mode == AgentMode::Auto && self.worker_limits == WorkerLimits::Auto
     }
 
     fn checked(&mut self, m: McpSection) -> Option<McpSection> {
@@ -642,11 +641,13 @@ mod tests {
                 false,
             ))
         };
-        assert_eq!(confine(None), Some(Confine::Personal));
+        assert_eq!(confine(None), Some(Confine::Nothing));
+        assert!(AgentConfig::load(home.path()).frees_checks());
         assert_eq!(
-            confine(Some(r#"{"agents":{"workerLimits":"auto"}}"#)),
-            Some(Confine::Nothing)
+            confine(Some(r#"{"agents":{"workerLimits":"personal"}}"#)),
+            Some(Confine::Personal)
         );
+        assert!(!AgentConfig::load(home.path()).frees_checks());
         for kept in [
             r#"{"agents":{"workerLimits":"sandbox"}}"#,
             r#"{"agents":{"permissionMode":"acceptEdits"}}"#,
@@ -654,6 +655,7 @@ mod tests {
             r#"{"agents":{"workerLimits":"auto"},}"#,
         ] {
             assert_eq!(confine(Some(kept)), None, "{kept}");
+            assert!(!AgentConfig::load(home.path()).frees_checks(), "{kept}");
         }
     }
 }

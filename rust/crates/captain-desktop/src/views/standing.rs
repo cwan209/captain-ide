@@ -48,10 +48,18 @@ pub fn standing(
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
         Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
+        // The person has it before them already: they wrote on it, or its check found something.
+        Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
         Status::Running | Status::Paused | Status::Failed => counted(),
         _ => label.to_owned(),
     })
+}
+
+/// Its plan was handed in and still waits for the person.
+fn handed_in(d: &Data, n: &Node) -> bool {
+    let mut all = d.all_asks();
+    all.any(|a| a.kind == "plan_review" && a.task_id.as_deref() == Some(n.id.as_str()))
 }
 
 /// The colour of a state's words. Those of a task that does not move are as quiet as its mark.

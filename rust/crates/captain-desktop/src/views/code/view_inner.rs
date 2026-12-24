@@ -1,6 +1,7 @@
 //! A patch file in the code tab: drawn as the diff it holds, its own text one click away. Part of
 //! [`super::CodeView`].
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
@@ -12,6 +13,7 @@ use super::super::model::{Body, FileStatus, ReadResult, parse, read_call};
 use super::super::repo::whole;
 use super::super::review::Side;
 use super::{BUILT_MAX, CodeView, Shown};
+use crate::views::reader::file::is_markdown;
 
 /// What is known of the open file as a patch.
 #[derive(Default)]
@@ -28,23 +30,37 @@ impl CodeView {
     /// The open file as the diff it holds, when it is one and that is how it is to be shown.
     #[must_use]
     pub fn inner(&self) -> Option<&Inner> {
+        self.held_diff().filter(|_| self.pages.patches)
+    }
+
+    /// The same, also while its text is shown.
+    pub(super) const fn held_diff(&self) -> Option<&Inner> {
         match &self.shown {
             Shown::Patch {
                 inner: AsPatch::Yes(inner),
                 ..
-            } if self.pages.patches => Some(inner),
+            }
+            | Shown::Text {
+                inner: Some(inner), ..
+            } => Some(inner),
             _ => None,
         }
     }
 
-    pub(super) fn may_be_drawn(&self) -> bool {
-        matches!(
-            &self.shown,
-            Shown::Patch {
-                inner: AsPatch::Yes(_),
-                ..
-            }
-        )
+    /// The diff in a file of a task without a repository, which is compared to nothing.
+    pub(super) fn held(&self, path: &str, body: &Body, cx: &mut App) -> Option<Inner> {
+        let Body::Text(text) = body else {
+            return None;
+        };
+        if is_markdown(Path::new(path)) || !is_patch(path, text) {
+            return None;
+        }
+        let was = match &self.shown {
+            Shown::Text { path: p, inner, .. } if p == path => inner.as_ref(),
+            _ => None,
+        };
+        let place = (Arc::from(""), Side::New);
+        Inner::read(text, place, (false, self.mode), was, cx)
     }
 
     pub(super) fn set_as_patch(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -161,6 +177,9 @@ impl CodeView {
     }
 
     pub(super) fn inner_body(&self, inner: &Inner, cx: &App) -> AnyElement {
+        if matches!(self.shown, Shown::Text { .. }) {
+            return inner.draw(|d| d, cx); // nothing to comment on
+        }
         let marks: Vec<_> = self.marks.2.iter().map(|m| inner.mark(m)).collect();
         let (cards, notes) = (self.notes.clone(), self.notes.clone());
         let (path, on) = (self.selected.clone().unwrap_or_default(), inner.clone());
