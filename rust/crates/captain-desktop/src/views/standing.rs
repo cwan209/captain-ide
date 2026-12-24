@@ -7,6 +7,7 @@ use super::asks::daemon_text;
 use super::status::Status;
 use super::task::rows::still_waits;
 use crate::store::model::{Data, Node};
+use crate::ui::activity::Activity;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -14,8 +15,20 @@ use crate::{t, tf};
 /// `status` is the one its mark shows; `count`, how many of its subtasks are done of how many, is
 /// left out where that stands beside it anyway.
 #[must_use]
-pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -> Option<String> {
-    let label = status.label();
+pub fn standing(
+    d: &Data,
+    n: &Node,
+    status: Status,
+    doing: Option<Activity>,
+    count: Option<(u32, u32)>,
+) -> Option<String> {
+    let label = match doing.filter(|_| status == Status::Running) {
+        Some(Activity::Coding) => t!("正在写代码", "Writing code"),
+        Some(Activity::Testing) => t!("正在测试", "Running tests"),
+        Some(Activity::Debugging) => t!("正在排查问题", "Debugging"),
+        Some(Activity::Reading) => t!("正在看代码", "Reading"),
+        _ => status.label(),
+    };
     let counted = || match count {
         Some((done, of)) => format!("{label} · {done}/{of}"),
         None => label.to_owned(),
@@ -35,7 +48,6 @@ pub fn standing(d: &Data, n: &Node, status: Status, count: Option<(u32, u32)>) -
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
         Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
-        Status::Verifying => t!("正在验收", "Checking the result").to_owned(),
         // The person has it before them already: they wrote on it, or its check found something.
         Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),

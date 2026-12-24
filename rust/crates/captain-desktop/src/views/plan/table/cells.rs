@@ -15,6 +15,8 @@ use gpui_kit::{
 
 use super::super::breakdown::{can_break_down, is_asked};
 use super::super::edits::{Setting, set};
+use super::super::marked::{old_words, tag};
+use super::super::marks::Place;
 use super::head::chip;
 use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
@@ -89,7 +91,8 @@ impl TaskTable {
                             .gap_1()
                             .child(self.title(r, cx))
                             .children(self.what(r, cx))
-                            .children(self.waits(r, cx)),
+                            .children(self.waits(r, cx))
+                            .children(self.mark(r, cx)),
                     )
                     .child(Self::wait_handle(r, cx))
                     .child(if self.alone(&r.id) {
@@ -255,6 +258,22 @@ impl TaskTable {
             .child(cell("model", &r.model, Setting::Model, &MODELS))
             .child(label(t!("· 思考力度", "· Effort")))
             .child(cell("effort", &r.effort, Setting::Effort, &EFFORTS))
+    }
+
+    /// "New" or "changed", and what the task said before.
+    fn mark(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let place = Place::Task(r.id.clone());
+        let (spot, open) = self.marks.at(&place)?;
+        let has_old = !spot.was.is_empty();
+        let tag = tag(id("mark", &r.id), spot, open, cx).when(has_old, |d| {
+            d.on_click(cx.listener(move |t, _, _, cx| {
+                t.marks.toggle(&place);
+                cx.notify();
+            }))
+        });
+        let old = open.then(|| old_words(&id("mark", &r.id), spot, cx));
+        let mark = v_flex().w_full().items_start().gap_1();
+        Some(mark.child(tag).children(old).into_any_element())
     }
 
     /// The tasks that have to finish first, by name.
