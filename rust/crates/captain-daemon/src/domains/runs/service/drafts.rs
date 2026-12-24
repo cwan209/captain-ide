@@ -66,6 +66,14 @@ impl Runs {
         self.sup.deliver(run_id, &action, when).await == DeliverResult::Delivered
     }
 
+    /// Whether something the person sent before `m` still waits for the prompt. Typed all the same,
+    /// `m` would overtake it: the prompt may be back by now.
+    pub(super) fn earlier_waits(&self, run_id: &str, m: &Queued) -> bool {
+        let st = lock(&self.st);
+        let mut waiting = st.queued.get(run_id).into_iter().flatten();
+        waiting.any(|q| q.origin == Origin::User && q.msg_id < m.msg_id)
+    }
+
     /// `aside_failed`: the box did not empty when its text was set aside, so that is not tried
     /// again; the words then wait for the prompt.
     pub(super) fn hold(&self, run_id: &str, m: Queued, aside_failed: bool) {

@@ -75,6 +75,18 @@ describe.skipIf(!realDaemonAvailable())(
       await until('no card', async () => (await waiting(w)).length === 0);
     });
 
+    test('many words in a row, while each takes a turn, arrive in the order they were sent', async () => {
+      const w = await world({
+        agents: { captain: 'captain-slow-turns' },
+        env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
+      });
+      const sent = Array.from({ length: 8 }, (_, i) => `word ${String(i)}.`);
+      for (const text of sent) await w.capJson`captain send ${text}`;
+      const arrived = () => inputs(w).flatMap((e) => String(e['text']).match(/word \d+\./g) ?? []);
+      await until('all of them', () => arrived().length >= sent.length, 60_000);
+      expect(arrived()).toEqual(sent);
+    });
+
     test('a waiting message can be taken back', async () => {
       const w = await start();
       await after(w, 'open menu', 'Select model');
