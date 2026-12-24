@@ -143,14 +143,21 @@ const ALWAYS_REFUSED: &str = "A few are always refused: merging PRs with `gh pr 
 const AUTO_BLOCKS: &str = r#"Change or delete things outside this directory only when the task calls for it, and only what it names. When auto mode blocks a command, read its reason. If the task can be done well another way, do that; never dress the same command up so that it gets through. If the task needs exactly that command, the person decides: ask with `capi ask create "<the exact command, what it changes or deletes and where>" --route-to user --options "Yes, run it" --options "No"`, and run it again only after they said yes."#;
 const PERSONAL_STOPS: &str = r#"A command the sandbox stops (changing the person’s own settings, such as shell start files, ~/.ssh, ~/.gitconfig, ~/.claude or login items, or Quoll’s files, or reading keys and cloud sign-ins) may be retried outside it only with the person’s approval. You ask by running it again with `dangerouslyDisableSandbox: true`, not with `capi ask` as well: Quoll then shows the person a card with the command, and it runs only if they allow it (Edit and Write on such a file show that card by themselves). Do that for every blocked command the task needs, even when the brief says to skip what is blocked or not to work around it: asking is not a workaround, and it is their decision. Do it only when the task truly needs it, one command per request and exactly the command the task calls for, never a chain or a script, with a description that says what it changes or deletes and where (“deletes the Go module cache, ~/go/pkg/mod, about 64 GB; Go downloads it again when needed”). An approval covers that one command: ask again for the next. Docker and tests or builds that use it work inside the sandbox: run them there first, without `dangerouslyDisableSandbox`. If they fail there for want of access (a cloud sign-in such as gcloud’s, a registry token, a kube config), run the same command of the repository’s own (`make test`, `go test ./...`, `npm test`) again outside: that needs no card when nothing but looking at its output is chained to it. `kill`, `ps`, `pgrep` and `lsof` need no card when each is the whole command: no pipe, redirect, `;`, `&&` or `echo` with it (`kill 123`, not `kill 123; echo done`; `pgrep -fl name`, then `ps -p 123`, never a `ps` that lists every process: it shows the person's other programs)."#;
 
-/// A worker's instructions for a run with less than the full sandbox (`agents.workerLimits`).
+const VERIFIER_OUTSIDE: &str = r#"Your commands run in a sandbox that keeps out the person’s keys and cloud sign-ins. Docker works inside it. When a test fails there only for want of access (a cloud sign-in such as gcloud’s, a registry token, a kube config), run that same command of the repository’s own (`make test`, `go test ./...`, `npm test`) again with `dangerouslyDisableSandbox: true`: that needs nobody’s yes when nothing but looking at its output is chained to it. Anything else outside the sandbox is refused. A failure that comes from the sandbox says nothing about the work: never judge by it."#;
+
+/// The instructions for a worker's or verifier's run with less than the full sandbox (`agents.workerLimits`).
 #[must_use]
 pub fn with_less_sandbox(prompt: &str, confine: Confine) -> String {
     let stops = match confine {
         Confine::Nothing => AUTO_BLOCKS.to_owned(),
         Confine::Personal => format!("{AUTO_BLOCKS} {PERSONAL_STOPS}"),
     };
+    let verifier = match confine {
+        Confine::Personal => format!("{VERIFIER} {VERIFIER_OUTSIDE}"),
+        Confine::Nothing => VERIFIER.to_owned(),
+    };
     prompt
+        .replace(VERIFIER, &verifier)
         .replace(GH_TLS, "(Quoll follows the PR that `capi` opens)")
         .replace(IN_SANDBOX, &format!("{AUTO_CHECKS} {ALWAYS_REFUSED}"))
         .replace(IN_SANDBOX_PLAIN, AUTO_CHECKS)
@@ -184,6 +191,13 @@ mod tests {
             assert!(!p.contains("your sandbox"), "{place:?}");
             assert!(p.contains("When auto mode blocks a command"), "{place:?}");
         }
+    }
+
+    #[test]
+    fn a_verifier_is_told_how_to_run_tests_that_need_a_sign_in() {
+        let p = role_prompt(AgentRole::Verifier, None, TaskLanguage::Other, None);
+        assert!(!p.contains("dangerouslyDisableSandbox"));
+        assert!(with_less_sandbox(&p, Confine::Personal).contains(VERIFIER_OUTSIDE));
     }
 
     #[test]

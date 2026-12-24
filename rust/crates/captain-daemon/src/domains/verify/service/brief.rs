@@ -17,7 +17,7 @@ const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you c
 
 /// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
 /// the criterion came back as a third card (real Claude, 12/24, round 8).
-const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you: where your sandbox stops such a command, do not ask for it again. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you, except where your instructions let you run the repository's own commands outside: where your sandbox stops any other such command, do not ask for it again. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
 
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
