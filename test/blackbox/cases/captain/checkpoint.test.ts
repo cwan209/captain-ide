@@ -114,6 +114,43 @@ describe.skipIf(!realDaemonAvailable())('captain checkpoint', { timeout: 90_000 
     expect(all.filter((r) => r.endsWith(': Thought about it.'))).toHaveLength(1);
   });
 
+  // The app writes to the live run with `run.send`, which the chat hears of only from the prompt's
+  // hook: these lay in the ended session's directory, and the fresh one heard of nothing new.
+  test.each([
+    ['dock', {}],
+    ['terminal', { CAPTAIN_CAPTAIN_TERMINAL: '1' }],
+  ])('what the app sends while Quoll checkpoints is answered, in order (%s)', async (_, env) => {
+    const w = await world({ agents: { captain: 'captain-slow-checkpoint' }, env });
+    const last = await w.capJson<{ runId: string }>`captain send ${'please checkpoint'}`;
+    await until(
+      async () => (await w.capJson<Status>`captain status`).lastCheckpointAt !== null,
+      'the checkpoint',
+    );
+    await w.capJson`run send ${last.runId} --text ${'a second thought'}`;
+    await w.capJson`run send ${last.runId} --text ${'Tailscale then'}`;
+    await until(
+      async () => (await rows(w)).includes('user/assistant_text: Tailscale it is.'),
+      'the answer to the later message',
+    );
+    const now = await idle(w);
+    expect(now.run?.id).not.toBe(last.runId);
+    const all = await rows(w);
+    const at = (row: string): number => all.indexOf(row);
+    for (const row of [
+      'user/user_text: a second thought',
+      'user/user_text: Tailscale then',
+      'user/assistant_text: Thought about it.',
+      'user/assistant_text: Tailscale it is.',
+    ])
+      expect(all.filter((r) => r === row)).toHaveLength(1);
+    expect(at('user/user_text: a second thought')).toBeLessThan(
+      at('user/user_text: Tailscale then'),
+    );
+    expect(at('user/assistant_text: Thought about it.')).toBeLessThan(
+      at('user/assistant_text: Tailscale it is.'),
+    );
+  });
+
   // The TS daemon (frozen) never wrote these.
   test("the snapshot has each tree's PLAN.md, PLAN.tree.json and PLAN.comments.json (§5.7)", async () => {
     const w = await world();

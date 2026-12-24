@@ -25,3 +25,28 @@ async fn a_verifier_runs_little_and_blames_the_work_for_nothing_else() {
         cfg!(target_os = "macos")
     );
 }
+
+/// Real Claude, 12/24: work passed 8 of 8 that broke a promise of the plan the person approved.
+#[tokio::test]
+async fn work_that_goes_against_the_approved_plan_does_not_pass() {
+    const RULE: &str = "- [fail] decided in the plan:";
+    let h = Harness::new(true).await;
+    let plain = task(&h).await;
+    h.domains.worktrees.ensure(&plain).await.unwrap();
+    h.ok("task.verify", json!({"id": plain})).await;
+    assert!(!started(&h).pop().unwrap().brief.contains(RULE));
+
+    let id = task(&h).await;
+    h.ok(
+        "plan.setParts",
+        json!({"id": id, "expectVersion": 0, "parts": {"goal": "g", "decisions": [
+            {"question": "In which order?", "choice": "As they happened", "why": "w"}
+        ]}}),
+    )
+    .await;
+    h.domains.worktrees.ensure(&id).await.unwrap();
+    h.ok("task.verify", json!({"id": id})).await;
+    let brief = started(&h).pop().unwrap().brief;
+    assert!(brief.contains(RULE), "{brief}");
+    assert!(brief.contains("- In which order? → As they happened"));
+}

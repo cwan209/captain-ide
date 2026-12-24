@@ -55,6 +55,18 @@ struct Kept {
     queued: Vec<Queued>,
 }
 
+impl Sent {
+    /// Its prompt hook came, also when Claude only put it in its queue.
+    fn taken(&self) -> bool {
+        matches!(self.stage, Stage::InQueue | Stage::Used)
+    }
+}
+
+fn persons(messages: impl IntoIterator<Item = Queued>) -> impl Iterator<Item = String> {
+    let theirs = messages.into_iter().filter(|m| m.origin == Origin::User);
+    theirs.map(|m| m.text)
+}
+
 impl State {
     /// Forgets the messages `gone` picks.
     fn drop_sent(&mut self, run_id: &str, gone: impl Fn(&Sent) -> bool) {
@@ -353,11 +365,32 @@ impl Runs {
         sent.chain(kept.queued).map(|m| m.text).collect()
     }
 
+    /// The person's words that Captain's ended run never had as a prompt, oldest first: no hook
+    /// told the chat of them.
+    pub fn never_taken(&self, run_id: &str) -> Vec<String> {
+        let kept = self.kept(run_id).unwrap_or_default();
+        let sent = kept.sent.into_iter().filter(|s| !s.taken());
+        persons(sent.map(|s| s.message).chain(kept.queued)).collect()
+    }
+
+    /// The person's words that Captain's ended run took into its queue and had not read when it
+    /// ended, oldest first.
+    pub async fn left_in_queue(&self, run: &Run) -> Vec<String> {
+        let mut kept = self.kept(&run.id).unwrap_or_default();
+        kept.sent.retain(Sent::taken);
+        kept.queued.clear();
+        persons(self.not_read(run, kept, true).await).collect()
+    }
+
     /// What `run`, which an earlier daemon ran, had not read when that daemon stopped.
     pub(super) async fn left_unread(&self, run: &Run, idle: bool) -> Vec<Queued> {
-        let Some(kept) = self.kept(&run.id) else {
-            return Vec::new();
-        };
+        match self.kept(&run.id) {
+            Some(kept) => self.not_read(run, kept, idle).await,
+            None => Vec::new(),
+        }
+    }
+
+    async fn not_read(&self, run: &Run, kept: Kept, idle: bool) -> Vec<Queued> {
         let (log, _) = self.log_tail(run, None).await;
         let states = self.states_of(run, &log, &kept.sent);
         let state = |s: &Sent| {

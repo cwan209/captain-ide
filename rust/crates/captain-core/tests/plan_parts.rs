@@ -3,8 +3,8 @@
 
 use captain_core::domains::comments::AddCommentParams;
 use captain_core::domains::plans::{SetPartsParams, SetProseParams};
-use captain_core::domains::tasks::TaskCreateParams;
-use captain_core::{CommentField, Core, Ctx};
+use captain_core::domains::tasks::{ApproveParams, TaskCreateParams};
+use captain_core::{CommentField, Core, Ctx, TaskPhase};
 use serde_json::json;
 
 fn ctx() -> Ctx {
@@ -77,4 +77,62 @@ fn prose_replaces_the_parts() {
     let plan = core.plan_get(&id).unwrap().plan.unwrap();
     assert_eq!((plan.prose.as_str(), plan.parts), ("by hand", None));
     assert_eq!(core.check_state().unwrap().replay, Vec::<String>::new());
+}
+
+/// Real Claude, 12/24: a subtask was built and checked against a decision of its plan that neither
+/// its worker nor its verifier had been told.
+#[test]
+fn an_approved_decision_stands_in_every_brief_below_it() {
+    let mut core = Core::open_in_memory().unwrap();
+    let draft = TaskCreateParams {
+        title: "shipments".into(),
+        acceptance: Some("a".into()),
+        phase: Some(TaskPhase::Draft),
+        ..TaskCreateParams::default()
+    };
+    let root = core.task_create(&ctx(), &draft).unwrap().result.task.id;
+    let child = |core: &mut Core, parent: &str| {
+        let p = TaskCreateParams {
+            title: "resend".into(),
+            brief: Some("Send the old status again.".into()),
+            acceptance: Some("it is sent".into()),
+            parent_id: Some(parent.into()),
+            phase: Some(TaskPhase::Draft),
+            ..TaskCreateParams::default()
+        };
+        core.task_create(&ctx(), &p).unwrap().result.task.id
+    };
+    let part = child(&mut core, &root);
+    let leaf = child(&mut core, &part);
+    let decided: SetPartsParams = serde_json::from_value(json!({
+        "id": root, "expectVersion": 0,
+        "parts": {"goal": "g", "decisions": [
+            {"question": "In which order?", "choice": "The order\nthey happened in", "why": "w"},
+            {"choice": "One table", "why": "w"}
+        ]}
+    }))
+    .unwrap();
+    core.plan_set_parts(&ctx(), &decided).unwrap();
+    assert!(
+        core.plan_decided(&leaf).unwrap().is_empty(),
+        "still a draft"
+    );
+    assert!(!core.task_brief(&leaf).unwrap().brief.contains("## Decided"));
+
+    let p = ApproveParams {
+        id: root.clone(),
+        expect_version: core.task_row(&root).unwrap().version,
+        seen: None,
+    };
+    core.plan_approve(&ctx(), &p).unwrap();
+    let lines = [
+        "- In which order? → The order they happened in",
+        "- One table",
+    ];
+    for id in [&root, &part, &leaf] {
+        assert_eq!(core.plan_decided(id).unwrap(), lines);
+        let brief = core.task_brief(id).unwrap().brief;
+        assert!(brief.contains("## Decided with the person"), "{brief}");
+        assert!(brief.contains(&lines.join("\n")), "{brief}");
+    }
 }

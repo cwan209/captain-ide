@@ -277,8 +277,13 @@ impl Runs {
         if self.rt.shutdown.is_cancelled() {
             return SendOutcome::Queued;
         }
+        let ending = self.ending(&run.id);
+        // Captain's domain finds it in the run's directory, and gives it to the next session.
+        if ending && run.role == RunRole::Captain && origin == Origin::User {
+            return SendOutcome::Queued;
+        }
         self.sent(&run.id, msg_id, false);
-        if self.ending(&run.id) {
+        if ending {
             drop(last_typed);
             return self.undelivered_at_end(run, text, origin).await;
         }

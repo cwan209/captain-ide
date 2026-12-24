@@ -36,6 +36,18 @@ impl Waiting {
         self
     }
 
+    /// The person's `text`, which is in the chat as turn `id` already.
+    pub fn add(&mut self, id: &str, text: &str) {
+        self.0.push(Turn {
+            id: id.to_owned(),
+            origin: Origin::User,
+            wire: text.to_owned(),
+            text: Some(text.to_owned()),
+            texts: HashSet::new(),
+            shared: false,
+        });
+    }
+
     /// Turn id, sender and wire text of each, oldest first.
     pub fn each(&self) -> impl Iterator<Item = (&str, Origin, &str)> {
         self.0
@@ -57,6 +69,15 @@ struct Turn {
     /// Another message of the person's went into this turn, so which of them its work is for is
     /// not known.
     shared: bool,
+}
+
+impl ChatRow {
+    /// The person's words that no turn stands for yet.
+    #[must_use]
+    pub fn persons(text: &str) -> Self {
+        let id = new_turn_id();
+        row(&id, Origin::User, CaptainMessageKind::UserText, text, None)
+    }
 }
 
 /// An input written through the dock that Captain has not answered.

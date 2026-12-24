@@ -11,7 +11,7 @@ use captain_core::{
 };
 use captain_protocol::renamed;
 
-use super::unanswered::{is_upkeep, list, recalled};
+use super::unanswered::{is_upkeep, list, open_row, recalled};
 use super::{Captain, adapter_origin};
 use crate::domains::captain::chat::{Pending, Waiting};
 use crate::run_control::{SendOutcome, short_id};
@@ -127,7 +127,7 @@ impl Captain {
         if target.as_deref() != Some(live.id.as_str()) || !self.daemon_driven() {
             return;
         }
-        let waiting = {
+        let mut waiting = {
             let mut st = self.lock();
             st.afresh = Some((None, None));
             st.chat.waiting().sent()
@@ -145,6 +145,7 @@ impl Captain {
                     Vec::new()
                 }
             };
+            self.add_unread(&live, &items, &mut waiting).await;
             let (heard, said) = since_checkpoint(&items, &live.id, &waiting);
             brief(&heard, said, waiting.each().count())
         };
@@ -170,6 +171,25 @@ impl Captain {
                 if waiting.each().next().is_some() {
                     self.ask_after_crashes(&numbered(&waiting));
                 }
+            }
+        }
+    }
+
+    /// Adds what the person wrote straight into the ended session, as the app does, and it did not
+    /// read. Unless Claude took it as a prompt it is not in the chat, nor among its turns.
+    async fn add_unread(&self, last: &Run, items: &[CaptainMessage], waiting: &mut Waiting) {
+        let known = |waiting: &Waiting, text: &str| waiting.each().any(|(_, _, w)| w == text);
+        for text in self.runs.left_in_queue(last).await {
+            if !known(waiting, &text)
+                && let Some(row) = open_row(items, &text)
+            {
+                waiting.add(&row.turn_id, &text);
+            }
+        }
+        let sent: Vec<String> = waiting.each().map(|(_, _, w)| w.to_owned()).collect();
+        for text in self.runs.never_taken(&last.id) {
+            if !sent.contains(&text) {
+                waiting.add(&self.record_unheard(&last.id, &text), &text);
             }
         }
     }
