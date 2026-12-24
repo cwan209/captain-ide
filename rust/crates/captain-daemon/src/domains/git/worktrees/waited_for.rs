@@ -84,6 +84,30 @@ impl Worktrees {
         both.code != 0 || now.code != 0 || both.stdout.trim() != now.stdout.trim()
     }
 
+    /// Whether the merge that made commit `made` on `branch` came after the PRs of `branch` were
+    /// merged, which ended at `heads`: they did not bring it along. `false` when git cannot tell,
+    /// also because the branch is gone on origin.
+    pub async fn merged_after(
+        &self,
+        repo: &Path,
+        branch: &str,
+        made: &str,
+        heads: &[String],
+    ) -> bool {
+        // The merge is on origin only.
+        if heads.is_empty() || self.fetch_branch(repo, branch).await.is_err() {
+            return false;
+        }
+        for head in heads {
+            let inside = ["merge-base", "--is-ancestor", made, head];
+            // 1 = it is not; anything else is git not knowing one of the two.
+            if self.raw(repo, &inside).await.code != 1 {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Whether `mine` is without the work of `theirs`. A squash has it under another commit.
     async fn lacks(&self, repo: &Path, mine: &str, theirs: &str) -> Result<bool, CaptainError> {
         let (m, t) = (format!("refs/heads/{mine}"), format!("refs/heads/{theirs}"));
