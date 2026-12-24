@@ -7,6 +7,8 @@ use crate::{t, tf};
 const NO_VERDICT: &str = "the verifier ended without a verdict";
 const CHANGED: &str = "the worktree changed while it was judged; the verdict was thrown away";
 const NOT_LOOKED_AT: &str = "Nothing was checked: ";
+const REPO: &str = "the repository ";
+const GONE: &str = " was moved away or deleted";
 const KEPT: &str = "; what was undone is on branch ";
 
 /// The report as this app says it; a verifier's own words stay as they are.
@@ -52,7 +54,17 @@ fn ours(report: &str) -> Option<String> {
     }
     if let Some(why) = report.strip_prefix(NOT_LOOKED_AT) {
         let known = why.split_once(". ").map_or(why, |(first, _)| first);
-        let why = stray(known).unwrap_or_else(|| why.to_owned());
+        let why = why
+            .strip_prefix(REPO)
+            .and_then(|r| r.strip_suffix(GONE))
+            .map(|repo| {
+                tf!(
+                    "仓库 {repo} 被移走或删掉了",
+                    "the repository {repo} was moved away or deleted"
+                )
+            })
+            .or_else(|| stray(known))
+            .unwrap_or_else(|| why.to_owned());
         return Some(tf!("没有验收：{why}", "Not checked: {why}"));
     }
     let rest = report.strip_prefix(CHANGED)?;
@@ -96,6 +108,10 @@ mod tests {
             (
                 "Nothing was checked: git could not read /w/t_1-try-1: fatal: not a git repository",
                 "没有验收：git could not read /w/t_1-try-1: fatal: not a git repository",
+            ),
+            (
+                "Nothing was checked: the repository /w/shop was moved away or deleted",
+                "没有验收：仓库 /w/shop 被移走或删掉了",
             ),
             (
                 "Nothing was checked: /w/t_1-try-1 is on branch fix, not on captain/t_1-try-1",
