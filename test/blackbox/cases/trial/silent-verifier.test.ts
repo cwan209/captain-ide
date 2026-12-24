@@ -20,9 +20,11 @@ async function judgedBy(verifier: string) {
       variants: { outcome: string; verify: { verdict: string | null; summary: string } }[];
     }>`trial show ${trial?.id ?? ''}`;
   await until('the trial', async () => (await show()).state === 'done', 60_000);
+  const { groups } = await w.capJson<{ groups: unknown[] }>`trial stats`;
   const { items } = await w.capJson<{ items: Run[] }>`run list --limit 50`;
   return {
     variant: (await show()).variants[0],
+    groups,
     verifiers: items.filter((r) => r.role === 'verifier').length,
   };
 }
@@ -32,16 +34,19 @@ describe.skipIf(!realDaemonAvailable())(
   { timeout: 90_000 },
   () => {
     test('has a second one look', async () => {
-      const { variant, verifiers } = await judgedBy('verify-silent-first');
+      const { variant, verifiers, groups } = await judgedBy('verify-silent-first');
       expect(variant).toMatchObject({ outcome: 'finished', verify: { verdict: 'pass' } });
       expect(verifiers).toBe(2);
+      expect(groups).toHaveLength(1);
     });
 
     test('says so after the second, and starts no third', async () => {
-      const { variant, verifiers } = await judgedBy('verify-silent');
+      const { variant, verifiers, groups } = await judgedBy('verify-silent');
       expect(variant).toMatchObject({ outcome: 'finished', verify: { verdict: null } });
       expect(variant?.verify.summary).toContain('ended without a verdict');
       expect(verifiers).toBe(2);
+      // Nobody judged it, so it says nothing about its model (HS117).
+      expect(groups).toEqual([]);
     });
   },
 );

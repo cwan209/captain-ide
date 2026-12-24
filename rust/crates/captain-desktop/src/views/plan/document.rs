@@ -16,7 +16,7 @@ use super::anchor::spans;
 use super::data::{Field, PlanData};
 use super::labels::{Shown, plan_heading, shown_plain};
 use super::page::PlanPage;
-use super::parts::{What, diff_lines, pieces};
+use super::parts::{Cell, What, diff_lines, pieces};
 use crate::ui::tone::Tone;
 
 /// Laid out beyond the window's edges, so a scroll step finds the next lines ready.
@@ -176,10 +176,14 @@ impl Document {
         self.row_of(self.holding(at)?)
     }
 
+    /// What the file's offset is a part of.
+    pub(super) fn what_at(&self, at: usize) -> Option<What> {
+        Some(self.pieces.get(self.holding(at)?)?.what)
+    }
+
     /// Whether the file's offset is in the person's own brief.
     pub(super) fn in_brief(&self, at: usize) -> bool {
-        let piece = self.holding(at).and_then(|i| self.pieces.get(i));
-        piece.is_some_and(|p| p.what == What::Brief)
+        self.what_at(at) == Some(What::Brief)
     }
 
     /// The row that shows piece `i`.
@@ -187,12 +191,10 @@ impl Document {
         let what = self.pieces.get(i)?.what;
         let holds = |r: &Row| match what {
             What::Text | What::Notes | What::Brief => *r == Row::Piece(i),
-            What::Title | What::Goal | What::Facts => *r == Row::Goal,
-            What::Choice(n)
-            | What::Why(n)
-            | What::Code(n)
-            | What::Alternative(n)
-            | What::OtherCode(n) => *r == Row::Decision(n),
+            What::Title | What::Goal | What::Background | What::Facts => *r == Row::Goal,
+            What::Question(n) | What::About(n) | What::Why(n) | What::Side(n, ..) => {
+                *r == Row::Decision(n)
+            }
             What::Risk(n) | What::Consequence(n) | What::Guard(n) => *r == Row::Risk(n),
         };
         self.rows.iter().position(holds)
@@ -329,7 +331,7 @@ impl Document {
                     (p.shown.range_to_shown(&r), *c)
                 })
                 .collect();
-            if matches!(p.what, What::Code(_) | What::OtherCode(_)) {
+            if matches!(p.what, What::Side(_, _, Cell::Code)) {
                 let diff = diff_lines(&p.shown.text).into_iter().map(|(r, added)| {
                     let tone = if added {
                         Tone::DiffAdd
