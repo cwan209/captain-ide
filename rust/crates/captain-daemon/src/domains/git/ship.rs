@@ -224,6 +224,9 @@ impl ShipTrees {
         };
         if !self.waits.is_waiting(&task.id) && told {
             self.saved.forget(&task.id);
+            if let Err(e) = self.close_offline_cards(&task) {
+                tracing::warn!(task = task.id, error = %e, "a card about the network stays open");
+            }
         }
         self.in_flight
             .lock()

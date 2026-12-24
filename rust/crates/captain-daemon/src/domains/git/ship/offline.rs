@@ -1,16 +1,20 @@
 //! Work that could not go out because the network was away (a VPN that is off, a laptop that just
-//! woke up) is not the person's to solve: Captain tries again by itself, and only asks when that
-//! has not helped for about half an hour. Anything else, such as a refused push or a missing
-//! login, raises its card at once.
+//! woke up) is not the person's to solve: Captain tries again by itself, and says so on a card when
+//! that has not helped for about half an hour. It goes on trying behind the card, which closes once
+//! the work is out: a network that came back needed the person's click (Luke, 12/24). Anything else,
+//! such as a refused push or a missing login, raises its card at once.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use captain_core::Task;
+use captain_core::domains::asks::DismissParams;
+use captain_core::{Ask, AskState, Task};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
+use super::sent_by_hand::is_card;
+use super::unfinished::BROKE_OFF;
 
 /// How long to wait before each new try. After the last one comes the card.
 const PAUSES: [Duration; 7] = [
@@ -22,6 +26,8 @@ const PAUSES: [Duration; 7] = [
     Duration::from_secs(10 * 60),
     Duration::from_secs(10 * 60),
 ];
+/// Between two tries once the card is there.
+const BEHIND_THE_CARD: Duration = Duration::from_secs(5 * 60);
 
 /// How git, ssh and gh say that they did not get through to the other side, or that it is down or
 /// wants to be left alone for a while, in lower case.
@@ -66,6 +72,31 @@ pub(crate) fn is_offline(why: &str) -> bool {
     OFFLINE.iter().any(|w| why.contains(w)) && !ANSWERED.iter().any(|w| why.contains(w))
 }
 
+/// The last line of such a card. The desktop app reads it (`views/asks/quiet.rs`).
+const KEEPS_TRYING: &str =
+    "Captain keeps trying by itself, and this card closes once the work is out.";
+
+/// The card says that the network was away, and nothing else is in the way.
+fn is_offline_card(ask: &Ask) -> bool {
+    is_card(ask)
+        && [
+            "Could not push ",
+            ", but gh could not open a PR: ",
+            BROKE_OFF,
+        ]
+        .iter()
+        .filter_map(|w| ask.body.split_once(w))
+        .any(|(_, why)| is_offline(why))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// The number of the try to come; nobody is bothered yet.
+    Quiet(usize),
+    /// Time for the card, with more tries behind it.
+    Card,
+}
+
 #[derive(Debug, Default)]
 struct Wait {
     tries: usize,
@@ -98,13 +129,20 @@ impl Waits {
         self.lock().insert(task.to_owned(), last);
     }
 
-    /// Plans the next try and gives its number, or `None` when there have been enough.
-    fn plan(&self, task: &str, now: Instant) -> Option<usize> {
+    fn plan(&self, task: &str, now: Instant) -> Next {
         let mut all = self.lock();
         let w = all.entry(task.to_owned()).or_default();
-        w.at = Some(now + *PAUSES.get(w.tries)?);
+        let Some(pause) = PAUSES.get(w.tries) else {
+            w.at = Some(now + BEHIND_THE_CARD);
+            return Next::Card;
+        };
+        w.at = Some(now + *pause);
         w.tries += 1;
-        Some(w.tries)
+        Next::Quiet(w.tries)
+    }
+
+    fn stop(&self, task: &str) {
+        self.lock().remove(task);
     }
 
     /// Whether another try is planned; if not, the task's count is over.
@@ -133,24 +171,64 @@ impl Waits {
 impl ShipTrees {
     /// A push or a PR that failed: later again when only the network was away, else a card.
     pub(super) fn not_sent(&self, task: &Task, why: &str) -> Result<(), CaptainError> {
-        if is_offline(why)
-            && let Some(n) = self.waits.plan(&task.id, Instant::now())
-        {
-            tracing::info!(
-                task = task.id,
-                tries = n,
-                why,
-                "no network to deliver a task"
-            );
-            if n == 1 {
-                self.note(
-                    &task.id,
-                    format!("GitHub did not answer, or the network was away: Captain tries again by itself. {why}"),
-                )?;
-            }
-            return Ok(());
+        if !is_offline(why) {
+            return self.ask(task, why);
         }
-        self.ask(task, why)
+        match self.waits.plan(&task.id, Instant::now()) {
+            Next::Quiet(n) => {
+                tracing::info!(
+                    task = task.id,
+                    tries = n,
+                    why,
+                    "no network to deliver a task"
+                );
+                if n == 1 {
+                    self.note(
+                        &task.id,
+                        format!("GitHub did not answer, or the network was away: Captain tries again by itself. {why}"),
+                    )?;
+                }
+                Ok(())
+            }
+            // Put away with its card; out of the archive it is delivered again (`restored.rs`).
+            Next::Card if task.archived_at.is_some() => {
+                self.waits.stop(&task.id);
+                Ok(())
+            }
+            // One card for one outage, also when git words the next failure differently.
+            Next::Card if self.knows_of_outage(task)? => Ok(()),
+            Next::Card => self.ask(task, &format!("{why}\n{KEEPS_TRYING}")),
+        }
+    }
+
+    /// The person has the card, or closed it since the task was done. After "Try again" they do not
+    /// know how that went.
+    fn knows_of_outage(&self, task: &Task) -> Result<bool, CaptainError> {
+        let since = self.done_since(task)?;
+        let knows = |a: &Ask| match a.state {
+            AskState::Open => true,
+            AskState::Dismissed => a.closed_by.as_deref() == Some("user") && a.created_at >= since,
+            AskState::Answered => false,
+        };
+        let asks = self.asks_of(task)?;
+        Ok(asks.iter().any(|a| is_offline_card(a) && knows(a)))
+    }
+
+    /// Nothing waits for the network any more: the work is out, or another card says what is in the
+    /// way now.
+    pub(super) fn close_offline_cards(&self, task: &Task) -> Result<(), CaptainError> {
+        for ask in self.asks_of(task)? {
+            if ask.state != AskState::Open || !is_offline_card(&ask) {
+                continue;
+            }
+            let p = DismissParams {
+                id: ask.id,
+                reason: Some("the network is back".into()),
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+        }
+        Ok(())
     }
 
     /// Tries again whatever has waited long enough at `now`.
