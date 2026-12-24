@@ -14,6 +14,26 @@ const KeyframeMetaSchema = z.object({
   takenAt: TimestampSchema,
 });
 
+/** One thing an agent said or did, from its own log. Untrusted agent output (§10.5). */
+const RunStepSchema = z.object({
+  /** `failed`: the agent itself ended on an error, which `text` says. */
+  kind: z.enum(['said', 'ran', 'failed']),
+  text: z.string().optional(),
+  /** Of `ran`: `Bash`, `Read`… */
+  tool: z.string().optional(),
+  /** The command, path or pattern. */
+  what: z.string().optional(),
+  why: z.string().optional(),
+  /** Absent while it runs, or when it never ended. */
+  ok: z.boolean().optional(),
+  exitCode: z.int().optional(),
+  startedAt: TimestampSchema.optional(),
+  endedAt: TimestampSchema.optional(),
+  /** The end of what it printed. */
+  out: z.string().optional(),
+  outCut: z.boolean().optional(),
+});
+
 export const runMethods = defineMethods('run', {
   start: method({
     summary: 'Start a run on a task. Model and effort default to the task, then config.',
@@ -138,7 +158,7 @@ export const runMethods = defineMethods('run', {
 
   log: method({
     summary:
-      "A run's raw terminal output from its log file, in byte ranges: finished runs replay from it.",
+      'What a run said and ran, as text, like `capi run steps`. With --offset, --limit or --json: the raw bytes of its log file.',
     params: z.object({
       id: IdRefSchema,
       offset: z.int().min(0).optional(),
@@ -161,6 +181,27 @@ export const runMethods = defineMethods('run', {
     mutates: false,
     perm: READ_ANY,
     cli: { positional: ['id'], examples: ['capi run log r_42ab --offset 0 --limit 65536 --json'] },
+  }),
+
+  steps: method({
+    summary:
+      'What an agent said and ran: each command with how long it took, how it ended and the end of its output.',
+    params: z.object({
+      id: IdRefSchema,
+      /** How many of the last steps; 100 when absent. */
+      limit: z.int().min(1).max(1000).optional(),
+    }),
+    result: z.object({
+      steps: z.array(RunStepSchema),
+      /** Earlier steps left out by `limit`. */
+      earlier: z.int().min(0),
+    }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      positional: ['id'],
+      examples: ['capi run steps r_42ab', 'capi run steps r_42ab --json'],
+    },
   }),
 
   keyframes: method({

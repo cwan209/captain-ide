@@ -211,7 +211,7 @@ impl Document {
             | What::After
             | What::AfterDrawing
             | What::Approach
-            | What::LeftOut => *r == Row::Opening,
+            | What::LeftOut(_) => *r == Row::Opening,
             What::Question(n) | What::About(n) | What::Why(n) | What::Side(n, ..) => {
                 *r == Row::Decision(n)
             }

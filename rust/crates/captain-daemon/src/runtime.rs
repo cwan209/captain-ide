@@ -22,7 +22,6 @@ use crate::permissions::{ScopeLookup, TaskRef};
 use crate::run_control::{NoRuns, RunControl};
 use crate::terminal::{NoTerminals, TerminalHost};
 use crate::tokens::ExternalTokens;
-use crate::web::WebPorts;
 
 /// The startup phase (TECH_DESIGN §7.2), as `system.status` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -61,7 +60,7 @@ pub struct Runtime {
     scope: OnceLock<Arc<dyn ScopeLookup>>,
     runs: OnceLock<Arc<dyn RunRegistry>>,
     terminals: OnceLock<Arc<dyn TerminalHost>>,
-    web: OnceLock<WebPorts>,
+    web: OnceLock<u16>,
     run_control: OnceLock<Arc<dyn RunControl>>,
 }
 
@@ -169,21 +168,15 @@ impl Runtime {
         self.epoch.store(epoch, Ordering::SeqCst);
     }
 
-    /// The browser shell's ports once it listens; `None` while starting, when off, or when its
-    /// port was taken.
+    /// The local HTTP port once it listens, for OAuth redirects and the MCP proxy; `None` while
+    /// starting, when off, or when another program holds it.
     #[must_use]
-    pub fn web_ports(&self) -> Option<WebPorts> {
+    pub fn web_port(&self) -> Option<u16> {
         self.web.get().copied()
     }
 
-    /// The browser shell's port, for links and OAuth redirects.
-    #[must_use]
-    pub fn web_port(&self) -> Option<u16> {
-        self.web_ports().map(|p| p.port)
-    }
-
-    pub(crate) fn set_web_ports(&self, ports: WebPorts) {
-        let _ = self.web.set(ports);
+    pub(crate) fn set_web_port(&self, port: u16) {
+        let _ = self.web.set(port);
     }
 
     // Plugs: each is set once, before the daemon serves. Setting one twice is a wiring bug.

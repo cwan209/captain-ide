@@ -1,6 +1,6 @@
 // Exploratory D8 (12/22): the disk with Captain's data was full for seconds, and nothing went on
 // afterwards, with no card. The free space is told to the daemon through a file here. Rust only.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ask, Run } from '@captain/protocol';
@@ -52,6 +52,33 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
       release(w, t.id);
     }
     await until('done', async () => (await node(w, root.id)).intent === 'done', 60_000);
+    expect(await cards(w)).toEqual([]);
+  });
+
+  // #581: every finished Rust task kept about 11 GB of build output until it was archived.
+  test('getting full: the build output of a finished task goes, an open one keeps its own', async () => {
+    const { w, free } = await worldOnDisk(9000);
+    const { root, kids } = await approvedTree(w, ['A', 'B']);
+    const [a, b] = Object.values(kids);
+    if (!a || !b) throw new Error('no subtasks');
+    await approve(w, root);
+    const built = (id: string) => join(w.home, 'worktrees', id, 'target');
+    for (const t of [a, b]) {
+      await until('its worker', () => working(w, t.id));
+      writeFileSync(join(w.home, 'worktrees', t.id, '.gitignore'), 'target/\n');
+      mkdirSync(built(t.id));
+      writeFileSync(
+        join(built(t.id), 'CACHEDIR.TAG'),
+        'Signature: 8a477f597d28d172789f06886806bc55\n',
+      );
+    }
+    release(w, a.id);
+    await until('done', async () => (await node(w, a.id)).intent === 'done', 60_000);
+    expect(existsSync(built(a.id))).toBe(true);
+    free(4000);
+    await until('it to go', () => Promise.resolve(!existsSync(built(a.id))));
+    expect(existsSync(built(b.id))).toBe(true);
+    // Far from low: nobody is asked for anything.
     expect(await cards(w)).toEqual([]);
   });
 

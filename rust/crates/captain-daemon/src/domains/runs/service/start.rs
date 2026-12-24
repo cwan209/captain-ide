@@ -13,7 +13,7 @@ use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
 use super::super::policy::{
-    with_follow_up_rules, with_looser_verifier, with_role_rules, with_trial_rules,
+    with_follow_up_rules, with_looser_verifier, with_open_reads, with_role_rules, with_trial_rules,
     without_worker_limits,
 };
 use crate::domains::app_language::app_language;
@@ -421,16 +421,19 @@ impl Runs {
         }
         if req.follow_up {
             spec.policy = with_follow_up_rules(spec.policy);
-        } else if req.role == RunRole::Worker
-            && req.trial.is_none()
-            && let Some(confine) = agent_config.worker_confine(&spec.policy)
-        {
-            spec.policy = without_worker_limits(spec.policy, confine);
-        } else if req.role == RunRole::Verifier
-            && req.trial.is_none()
-            && let Some(confine) = agent_config.worker_confine(&spec.policy)
-        {
-            spec.policy = with_looser_verifier(spec.policy, confine);
+        } else if req.role == RunRole::Captain {
+            // Its Bash runs `capi` and quick looks only (`capi hook PreToolUse --plain-bash`):
+            // hosts and sign-ins would give it nothing.
+        } else if req.role == RunRole::Leader {
+            if let Some(confine) = agent_config.reader_confine(&spec.policy) {
+                spec.policy = with_open_reads(spec.policy, confine);
+            }
+        } else if let Some(confine) = agent_config.worker_confine(&spec.policy) {
+            spec.policy = if req.role == RunRole::Verifier {
+                with_looser_verifier(spec.policy, confine)
+            } else {
+                without_worker_limits(spec.policy, confine)
+            };
         }
         if spec.policy.confine.is_some() {
             lock(&self.st).own_code_free.insert(id.clone());

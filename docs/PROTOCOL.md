@@ -1,6 +1,6 @@
 # 协议 v1：冻结与兼容规则
 
-`packages/protocol` 定义 daemon 和客户端（`capi`、桌面版、浏览器版、hook）之间的线上协议。
+`packages/protocol` 定义 daemon 和客户端（`capi`、桌面版、hook）之间的线上协议。
 2026-12-15 起冻结为 **1.0.0**（issue #10，tag `protocol-v1`）。之后只加不改。
 1.1.0（12/16）：加 `source.pr`。
 1.11.0（12/17）：加 `run.keyframes`、`run.keyframe`（回放关键帧，TECH_DESIGN §5.3），`db.backup`、`db.backups`（DB 备份，§5.7）。
@@ -10,6 +10,7 @@
 1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
+1.67.0（12/24）：加 `run.steps`（agent 说了什么、跑了什么：每条命令的起止时间、退出码和输出的结尾，verifier 和 worker 都一样）。`capi run log` 不带 `--offset`、`--limit`、`--json` 时把它印成文字。
 1.66.0（12/24）：加 `verdict.checks`（验收命令和它们打印的内容：正在跑的，或带 `runId` 时某个验收 agent 之前跑过的；输出只留末尾），只读。
 1.63.0（12/24）：加 `captain.pr`（人在聊天里明确要求的一件 PR 小事：approve、merge、close、留言、加标签，Captain 直接做，不建任务）。只有 Captain 能调用；`words` 是人说的原话，daemon 自己核对那句话是人最近说的（或人在点名这个 PR 的卡片上的回答），说的就是这个动作和这个 PR，否则拒绝。每句话只算一次，做了什么在聊天里有一行。
 1.56.0（12/24）：加 `lesson.list`、`lesson.keep`、`lesson.drop`（做完的任务里得出的经验，只有人能留下或丢掉，留下的才给同仓库后来的任务），实体 `lesson` 和它的三个事件；`task.delete` 加可选 `dropLessons`，结果加可选 `lessons`（留下的经验有几条）。
@@ -68,8 +69,9 @@ daemon 接受**同一 major** 的客户端（`isCompatibleProtocol`，`src/versi
 完全相等会被拒，信号丢掉（hook 对被拒的不写 spool）。同一 major 只加不改，所以：
 
 - 旧客户端连新 daemon：它调用的方法都还在，参数照旧有效。
+  例外：浏览器版 12/24 删除，`web.*` 还列在快照里，调用一律返回 `not_found`。
 - 新客户端连旧 daemon：调到旧 daemon 没有的方法时得到 `usage`（unknown method），其余照常。
-- 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版和浏览器版遇到解析不了的帧
+- 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版遇到解析不了的帧
   和事件直接忽略；`capi` 不订阅事件。方法结果里多出不认识的字段，桌面版也忽略
   （`Api::check_answer`）。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
   这种情况由 buildHash 不同触发的“重启 daemon / 刷新页面”解决（§7.7 原有机制，没变）。

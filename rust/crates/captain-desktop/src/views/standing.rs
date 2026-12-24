@@ -4,9 +4,10 @@
 
 use super::asks::card::Kind;
 use super::asks::daemon_text;
+use super::sidebar::rollup::awaits_word;
 use super::status::Status;
 use super::task::rows::still_waits;
-use crate::store::model::{Data, Node};
+use crate::store::model::{CheckNow, Data, Node};
 use crate::ui::activity::Activity;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -39,6 +40,7 @@ pub fn standing(
             Some(what) => format!("{label} · {what}"),
             None => counted(),
         },
+        Status::Idle if awaits_word(d, n) => t!("等你说还缺什么", "Say what is missing").to_owned(),
         Status::Idle => match count {
             Some((done, of)) if done < of => {
                 tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
@@ -48,12 +50,27 @@ pub fn standing(
         Status::Blocked => waits_for(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
         Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
+        Status::Verifying => checking(label, d.checking.get(&n.id)),
         // The person has it before them already: they wrote on it, or its check found something.
         Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),
         Status::Planning => t!("正在写计划", "Writing the plan").to_owned(),
         Status::Running | Status::Paused | Status::Failed => counted(),
         _ => label.to_owned(),
     })
+}
+
+/// `验收中 · 21 分钟 · make test（6 分钟）`.
+fn checking(label: &str, now: Option<&CheckNow>) -> String {
+    let mut words = vec![label.to_owned()];
+    let minutes = |n: i64| tf!("{n} 分钟", "{n} min");
+    if let Some(now) = now {
+        words.extend((now.minutes > 0).then(|| minutes(now.minutes)));
+        words.extend(now.at.as_ref().map(|(what, n)| match n {
+            0 => what.clone(),
+            n => tf!("{what}（{}）", "{what} ({})", minutes(*n)),
+        }));
+    }
+    words.join(" · ")
 }
 
 /// Its plan was handed in and still waits for the person.

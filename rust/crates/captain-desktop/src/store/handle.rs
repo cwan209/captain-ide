@@ -13,7 +13,7 @@ use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
 use serde_json::{Value, json};
 
 use super::live::{Live, RUNS_PAGE, Reply};
-use super::model::{Data, Node, Run};
+use super::model::{CheckNow, Data, Node, Run};
 use crate::t;
 
 /// Emitted after `data` changed (also notifies observers).
@@ -50,6 +50,7 @@ pub struct Store {
     /// ([`Store::load_text`]).
     texts_read: HashMap<String, u64>,
     texts: HashMap<String, Node>,
+    checking: HashMap<String, CheckNow>,
     backend: Backend,
     /// The daemon is there but answers nothing.
     silent: bool,
@@ -92,6 +93,7 @@ impl Store {
             runs_read: HashMap::new(),
             texts_read: HashMap::new(),
             texts: HashMap::new(),
+            checking: HashMap::new(),
             backend: Backend::Live(live),
             silent: false,
             _pump: pump,
@@ -108,6 +110,7 @@ impl Store {
             runs_read: HashMap::new(),
             texts_read: HashMap::new(),
             texts: HashMap::new(),
+            checking: HashMap::new(),
             backend: Backend::Fake(Rc::default()),
             silent: false,
             _pump: Task::ready(()),
@@ -217,9 +220,18 @@ impl Store {
         .detach();
     }
 
+    /// What the checks going on are at. The daemon's news says nothing about it.
+    pub fn set_checking(&mut self, checking: HashMap<String, CheckNow>, cx: &mut Context<Self>) {
+        if checking != self.checking {
+            self.checking = checking;
+            self.set_data(self.data.clone(), cx);
+        }
+    }
+
     pub fn set_data(&mut self, mut data: Data, cx: &mut Context<Self>) {
         data.keep_runs(&self.data, &self.runs_read);
         data.fill_texts(&self.texts);
+        data.checking.clone_from(&self.checking);
         if data != self.data {
             self.data = data;
             cx.emit(Changed);

@@ -10,6 +10,7 @@
 //   no run token or from a browser page (#81, #94 kept the proxy from crashing the daemon).
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { freePort } from '../../ports.ts';
 
 afterEach(closeAllWorlds);
 
@@ -75,10 +76,10 @@ describe.skipIf(!realDaemonAvailable())('connectors', () => {
   });
 
   test('web port: an unknown sign-in return and callers without a run token are refused', async () => {
-    const w = await world({ env: { CAPTAIN_WEB_PORT: '0' } });
+    const port = String(await freePort());
+    const w = await world({ env: { CAPTAIN_WEB_PORT: port } });
     await w.capJson`connector add atl https://mcp.atlassian.com/v1/sse --roles captain`;
-    const { url } = await w.capJson<{ url: string }>`web login`;
-    const origin = new URL(url).origin;
+    const origin = `http://127.0.0.1:${port}`;
 
     const cb = await fetch(`${origin}/oauth/callback?state=nope&code=x`);
     expect(cb.status).toBe(400);

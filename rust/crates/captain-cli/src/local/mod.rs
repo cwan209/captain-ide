@@ -10,7 +10,6 @@ pub mod hook_keep_out;
 mod hook_mcp;
 pub mod hook_writes;
 pub mod mcp;
-pub mod open;
 pub mod task_open;
 
 use captain_protocol::CaptainError;
@@ -52,12 +51,6 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         summary: "Quoll's MCP server on stdio for outside AI clients; forwards to the daemon with CAPTAIN_TOKEN.",
         usage: mcp::USAGE,
         run: mcp::run,
-    },
-    LocalCommand {
-        path: &["open"],
-        summary: "Open the browser version with a one-time login link (--print only prints it).",
-        usage: open::USAGE,
-        run: open::run,
     },
     LocalCommand {
         path: &["task", "open"],
