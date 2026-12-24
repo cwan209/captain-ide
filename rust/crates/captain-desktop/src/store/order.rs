@@ -4,17 +4,33 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::model::{Dep, Node};
+use super::model::Node;
+
+/// A task of a tree, as the app or the plan page keeps it.
+pub trait InTree {
+    fn id(&self) -> &str;
+    fn parent(&self) -> Option<&str>;
+}
+
+impl InTree for Node {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn parent(&self) -> Option<&str> {
+        self.parent_id.as_deref()
+    }
+}
 
 /// Puts the subtasks of every task into the order they can be done in. Main tasks stay as they are.
-pub fn subtasks(nodes: &mut Vec<Node>, deps: &[Dep]) {
+/// `deps`: (first, then).
+pub fn subtasks<T: InTree>(nodes: &mut Vec<T>, deps: &[(&str, &str)]) {
     let waits = waits(nodes, deps);
     if waits.iter().all(|(a, b)| a < b) {
         return;
     }
     let mut kids: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, n) in nodes.iter().enumerate() {
-        if let Some(p) = n.parent_id.as_deref() {
+        if let Some(p) = n.parent() {
             kids.entry(p).or_default().push(i);
         }
     }
@@ -25,15 +41,15 @@ pub fn subtasks(nodes: &mut Vec<Node>, deps: &[Dep]) {
             from[place] = task;
         }
     }
-    let mut old: Vec<Option<Node>> = nodes.drain(..).map(Some).collect();
+    let mut old: Vec<Option<T>> = nodes.drain(..).map(Some).collect();
     nodes.extend(from.into_iter().filter_map(|i| old[i].take()));
 }
 
 /// Who waits for whom among the subtasks of one task, as (first, then) indices. A wait between
 /// tasks further down in two of them is one between those two.
-fn waits(nodes: &[Node], deps: &[Dep]) -> Vec<(usize, usize)> {
+fn waits<T: InTree>(nodes: &[T], deps: &[(&str, &str)]) -> Vec<(usize, usize)> {
     let at: HashMap<&str, usize> = (nodes.iter().enumerate())
-        .map(|(i, n)| (n.id.as_str(), i))
+        .map(|(i, n)| (n.id(), i))
         .collect();
     // From the main task down to the task itself.
     let line = |id: &str| {
@@ -42,17 +58,17 @@ fn waits(nodes: &[Node], deps: &[Dep]) -> Vec<(usize, usize)> {
         // A loop in bad data must end.
         while let Some(i) = up.filter(|_| out.len() < 64) {
             out.push(i);
-            let parent = nodes[i].parent_id.as_deref();
+            let parent = nodes[i].parent();
             up = parent.and_then(|p| at.get(p)).copied();
         }
         out.reverse();
         out
     };
     (deps.iter())
-        .filter_map(|d| {
-            let (a, b) = (line(&d.blocker_id), line(&d.blocked_id));
+        .filter_map(|(first, then)| {
+            let (a, b) = (line(first), line(then));
             let (&x, &y) = a.iter().zip(&b).find(|(x, y)| x != y)?;
-            let same = nodes[x].parent_id.is_some() && nodes[x].parent_id == nodes[y].parent_id;
+            let same = nodes[x].parent().is_some() && nodes[x].parent() == nodes[y].parent();
             same.then_some((x, y))
         })
         .collect()
@@ -97,11 +113,7 @@ mod tests {
             .map(|(id, parent)| serde_json::from_value(json!({"id": id, "parentId": parent})))
             .collect::<Result<_, _>>()
             .unwrap();
-        let deps: Vec<Dep> = (deps.iter())
-            .map(|(a, b)| serde_json::from_value(json!({"blockerId": a, "blockedId": b})))
-            .collect::<Result<_, _>>()
-            .unwrap();
-        subtasks(&mut nodes, &deps);
+        subtasks(&mut nodes, deps);
         let ids: Vec<_> = nodes.iter().map(|n| n.id.as_str()).collect();
         ids.join(" ")
     }

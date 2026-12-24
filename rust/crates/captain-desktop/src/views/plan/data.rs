@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::store::order::InTree;
 use crate::{t, tf};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +31,15 @@ pub struct PlanNode {
     pub version: u64,
     /// RFC 3339 UTC, as the daemon writes every timestamp: compares as text.
     pub updated_at: String,
+}
+
+impl InTree for PlanNode {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn parent(&self) -> Option<&str> {
+        self.parent_id.as_deref()
+    }
 }
 
 impl PlanNode {

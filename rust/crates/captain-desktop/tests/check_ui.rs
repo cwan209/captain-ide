@@ -13,6 +13,7 @@ use base64::engine::general_purpose::STANDARD;
 use captain_desktop::app::routes::Route;
 use captain_desktop::store::model::{Data, Run};
 use captain_desktop::views::check::watch::Watch;
+use captain_desktop::views::status::Status;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
@@ -303,6 +304,46 @@ fn the_status_says_how_long_the_check_has_run_and_what_it_is_at(cx: &mut TestApp
     app.set_data(cx, d);
     support::wait(cx, 3100);
     assert_eq!(at(cx), None);
+    drop(watch);
+}
+
+/// The person has a failed check run again: the task stays "to do" and no agent is at work.
+#[gpui_kit::test]
+fn a_failed_check_that_runs_again_says_so(cx: &mut TestAppContext) {
+    let mut d = data(&[]);
+    if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_a") {
+        n.intent = "todo".into();
+        n.display_state = "failed".into();
+        n.verdict = serde_json::from_value(json!({"stage": "commands", "result": "fail"})).unwrap();
+    }
+    // Its card went when the check began again.
+    d.ask_trees.clear();
+    d.loose_asks.clear();
+    let app = support::open(cx, d);
+    let state = Rc::new(Cell::new("failed"));
+    let now = Rc::clone(&state);
+    let watch =
+        cx.update(|cx| {
+            app.store.update(cx, |s, _| {
+                s.answer_with(move |_, _| {
+                Ok(json!({"commands": [{"command": "make test", "state": now.get(), "output": "",
+                    "startedAt": "2026-12-24T06:00:00Z", "endedAt": null}]}))
+            });
+            });
+            cx.new(|cx| Watch::new(app.store.clone(), cx))
+        });
+    let status = |cx: &mut TestAppContext| {
+        support::wait(cx, 3100);
+        cx.update(|cx| {
+            let d = app.store.read(cx).data();
+            Status::of(d, d.node("t_a").unwrap())
+        })
+    };
+    assert_ne!(status(cx), Status::Verifying);
+    state.set("running");
+    assert_eq!(status(cx), Status::Verifying);
+    state.set("failed");
+    assert_ne!(status(cx), Status::Verifying);
     drop(watch);
 }
 
