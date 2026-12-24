@@ -35,6 +35,7 @@ impl Panel {
             retried: kept.retried,
             pauses: kept.pauses,
             died: Died::No,
+            stood_still: None,
             started: Instant::now(),
             seq,
             since: kept.since,
