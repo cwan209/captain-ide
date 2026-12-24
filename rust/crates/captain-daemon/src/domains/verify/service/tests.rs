@@ -4,7 +4,7 @@ use crate::caller::{Caller, CallerRun};
 use crate::domain::CallOptions;
 use crate::run_control::StartRunRequest;
 use crate::testkit::{Harness, RunCall, settle};
-use captain_core::TaskIntent;
+use captain_core::{Run, RunRole, RunState, TaskIntent};
 use serde_json::json;
 
 pub(super) async fn task(h: &Harness) -> String {
