@@ -116,7 +116,7 @@ async fn commits_the_person_did_not_push_stay_out_of_a_pull_request() {
     let mine = sh_git(&h.repo, &["rev-parse", "main"]);
     let other = h.dir.path().join("other");
     sh_git(&other, &["fetch", "-q", h.repo.to_str().unwrap(), "main"]);
-    sh_git(&other, &["cherry-pick", &mine]);
+    sh_git(&other, &["cherry-pick", &format!("{mine}~2..{mine}")]);
     sh_git(&other, &["push", "-q", "origin", "main"]);
     let t = create(&h.st, json!({"title": "last"}));
     h.wt.ensure(&t.id).await.unwrap();
