@@ -19,7 +19,7 @@ use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 
 use crate::clock::{Clock, iso_from_ms};
-use crate::files::write_private_json;
+use crate::files::keep_json;
 
 pub use domain::Tokens;
 
@@ -249,8 +249,9 @@ impl ExternalTokens {
         let file = StoredFile {
             tokens: tokens.to_vec(),
         };
-        if let Err(e) = write_private_json(&self.path, &file) {
-            // Tokens still work until the daemon restarts; only persistence is lost.
+        if let Err(e) = keep_json(&self.path, &file, true) {
+            // Right in this daemon at once; `keep` makes up for the file, or a restart would bring a
+            // revoked token back and lose a new one (exploratory round 122, 12/24).
             tracing::warn!(error = %e, path = %self.path.display(), "could not save external tokens");
         }
     }
