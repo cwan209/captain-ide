@@ -12,7 +12,9 @@ const PR = 'https://github.com/acme/app/pull/41';
 const STACKED = 'https://github.com/acme/app/pull/42';
 
 const writes = (w: World) =>
-  (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] !== 'view' && a[1] !== 'list');
+  (w.github?.calls() ?? []).filter(
+    (a) => a[0] === 'pr' && !['view', 'list', 'diff'].includes(a[1] ?? ''),
+  );
 
 const rows = async (w: World) =>
   (await w.capJson<{ items: CaptainMessage[] }>`captain history --limit 200`).items;
@@ -32,16 +34,15 @@ async function say(w: World, text: string): Promise<void> {
 }
 
 /**
- * Captain runs `capi captain pr …` with its own identity; what came out. A loop it started before
+ * Captain runs `capi captain …` with its own identity; what came out. A loop it started before
  * runs it: a "RUN …" sent now would itself be a message of the person after their order.
  */
-async function order(w: World, args: string): Promise<string> {
+const order = (w: World, args: string) => captain(w, `pr ${args}`);
+
+async function captain(w: World, args: string): Promise<string> {
   const [script, out] = [join(w.home, 'order.sh'), join(w.home, 'order.out')];
   rmSync(out, { force: true });
-  writeFileSync(
-    `${script}.tmp`,
-    `capi captain pr ${args} >${out}.tmp 2>&1; mv ${out}.tmp ${out}\n`,
-  );
+  writeFileSync(`${script}.tmp`, `capi captain ${args} >${out}.tmp 2>&1; mv ${out}.tmp ${out}\n`);
   renameSync(`${script}.tmp`, script);
   await until('the order', () => existsSync(out));
   return readFileSync(out, 'utf8');
@@ -50,7 +51,7 @@ async function order(w: World, args: string): Promise<string> {
 async function start(): Promise<World> {
   const w = await world({ github: { viewer: 'luke' }, agents: { captain: 'captain-exec' } });
   w.github?.set([
-    { repo: 'acme/app', number: 41, title: 'Spacing' },
+    { repo: 'acme/app', number: 41, title: 'Spacing', text: 'Wider rows', diff: '+gap: 8px' },
     { repo: 'acme/app', number: 42, title: 'Colours', baseRef: 'spacing' },
   ]);
   const [loop, script] = [join(w.home, 'loop.sh'), join(w.home, 'order.sh')];
@@ -85,6 +86,16 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     // Only Captain passes an order on, not the person's own shell.
     const mine = await w.cap`captain pr approve ${PR} --words approve`;
     expect(mine.code).not.toBe(0);
+  });
+
+  test('a question about it is answered from the PR itself', async () => {
+    const w = await start();
+    const plain = await captain(w, `read-pr ${PR} --json`);
+    expect(plain).toContain('Wider rows');
+    expect(plain).not.toContain('8px');
+    expect(await captain(w, `read-pr ${PR} --diff`)).toContain('+gap: 8px');
+    expect(writes(w)).toEqual([]);
+    expect((await w.cap`captain read-pr ${PR}`).code).not.toBe(0);
   });
 
   test('a merge needs the word: on a card when the message leaves it open', async () => {

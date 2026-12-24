@@ -179,8 +179,30 @@ function pr(
       return 1;
     }
     const { title = '', text: body, state: at, headSha: headRefOid, baseRef: baseRefName } = seen;
-    process.stdout.write(JSON.stringify({ title, body, state: at, headRefOid, baseRefName }));
+    const about = {
+      isDraft: seen.draft,
+      author: { login: seen.author ?? state.viewer },
+      headRefName: seen.headRef,
+      additions: 0,
+      deletions: 0,
+      changedFiles: 0,
+      files: [],
+      comments: seen.comments.map((c) => ({
+        author: { login: c.author },
+        body: c.body,
+        createdAt: c.at ?? null,
+      })),
+      reviews: [],
+    };
+    process.stdout.write(
+      JSON.stringify({ ...about, title, body, state: at, headRefOid, baseRefName }),
+    );
     return 0;
+  }
+  if (args[1] === 'diff') {
+    const seen = state.prs.find((p) => p.repo === repo && url(p.number) === args[2]);
+    process.stdout.write(seen?.diff ?? '');
+    return seen === undefined ? 1 : 0;
   }
   const changes = ['merge', 'ready', 'close', 'review', 'comment', 'edit'];
   if (changes.includes(args[1] ?? '')) return change(args, stateFile, url);

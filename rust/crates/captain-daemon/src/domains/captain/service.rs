@@ -33,6 +33,7 @@ mod outage;
 mod part_pr;
 mod policy;
 mod pr;
+mod pr_read;
 mod raw;
 mod recall;
 mod recheck_news;
@@ -44,6 +45,7 @@ mod upkeep;
 
 pub use policy::{captain_policy, drafts_dir};
 pub use pr::PrOrder;
+pub use pr_read::ReadPr;
 
 use policy::{drafts_pointer, with_drafts};
 

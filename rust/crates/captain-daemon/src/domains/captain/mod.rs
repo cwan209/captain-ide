@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub use service::{
-    Captain, CaptainOptions, Mode, PrOrder, captain_policy, drafts_dir, language_nudge,
+    Captain, CaptainOptions, Mode, PrOrder, ReadPr, captain_policy, drafts_dir, language_nudge,
 };
 
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -124,6 +124,10 @@ impl Domain for CaptainDomain {
             };
             c.say(&run.id, &p.text)
         })?;
+        handler!(reg, self, "captain.readPr", |c, p: ReadPr, call| {
+            c.read_pr(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
+                .await
+        });
         handler!(reg, self, "captain.pr", |c, p: PrOrder, call| {
             c.pr(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
                 .await

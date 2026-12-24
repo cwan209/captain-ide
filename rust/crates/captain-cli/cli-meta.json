@@ -1,5 +1,5 @@
 {
-  "protocol": "1.63.0",
+  "protocol": "1.65.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -260,6 +260,14 @@
       "summary": "Quoll's raw stream events from its run logs, newest last (the dock's escape hatch).",
       "examples": [
         "capi captain raw --limit 200 --json"
+      ],
+      "hidden": false
+    },
+    "captain.readPr": {
+      "summary": "Quoll only: what a PR says and changes, read from GitHub now with the person's `gh` login: title, description, files, comments and, with --diff, the code. Long parts are cut, and say so. To answer a question about a PR; changes nothing.",
+      "examples": [
+        "capi captain read-pr https://github.com/acme/app/pull/12",
+        "capi captain read-pr https://github.com/acme/app/pull/12 --diff"
       ],
       "hidden": false
     },

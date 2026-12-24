@@ -110,6 +110,53 @@ export const captainMethods = defineMethods('captain', {
     },
   }),
 
+  /** 1.65. */
+  readPr: method({
+    summary:
+      "Quoll only: what a PR says and changes, read from GitHub now with the person's `gh` login: title, description, files, comments and, with --diff, the code. Long parts are cut, and say so. To answer a question about a PR; changes nothing.",
+    params: z.object({
+      url: z.url({ protocol: /^https$/ }).max(500),
+      /** The changed lines too. */
+      diff: z.boolean().optional(),
+    }),
+    result: z.object({
+      url: z.string(),
+      title: z.string(),
+      /** `open`, `draft`, `merged` or `closed`. */
+      state: z.string(),
+      author: z.string(),
+      base: z.string(),
+      head: z.string(),
+      body: z.string(),
+      additions: z.number().int(),
+      deletions: z.number().int(),
+      /** How many files it changes; `files` may name fewer. */
+      changedFiles: z.number().int(),
+      files: z.array(
+        z.object({
+          path: z.string(),
+          additions: z.number().int(),
+          deletions: z.number().int(),
+        }),
+      ),
+      /** Comments and reviews with words, oldest first. */
+      comments: z.array(z.object({ author: z.string(), at: z.string(), body: z.string() })),
+      diff: z.string().optional(),
+      /** Which of `body`, `files`, `comments` and `diff` are not whole. */
+      cut: z.array(z.string()),
+    }),
+    mutates: false,
+    perm: { captain: 'own_run' },
+    cli: {
+      path: ['captain', 'read-pr'],
+      positional: ['url'],
+      examples: [
+        'capi captain read-pr https://github.com/acme/app/pull/12',
+        'capi captain read-pr https://github.com/acme/app/pull/12 --diff',
+      ],
+    },
+  }),
+
   history: method({
     summary: 'Dock messages, oldest first. Pages go backwards: the cursor gives older messages.',
     params: PageParamsSchema,

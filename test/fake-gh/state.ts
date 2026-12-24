@@ -33,6 +33,8 @@ export const FakePrSchema = z.object({
   draft: z.boolean().default(false),
   title: z.string().optional(),
   text: z.string().default(''),
+  /** What `gh pr diff` prints. */
+  diff: z.string().default(''),
   checks: z.string().nullable().default(null),
   mergeable: z.string().default('MERGEABLE'),
   reviewDecision: z.string().nullable().default(null),

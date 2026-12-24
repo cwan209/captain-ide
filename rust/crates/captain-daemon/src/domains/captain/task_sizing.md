@@ -130,6 +130,14 @@ of them, ask on a card that names the PR, as the refusal says, and run it again 
 A comment they leave to you to word goes on such a card first. Work that comes before it ("fix 41,
 then merge it") is a task as always.
 
+### A question about a PR
+
+"What does 41 do?", "这个 PR 写了什么", "did anyone object?": read it yourself with
+`capi captain read-pr <PR url>` (`--diff` when the answer is in the code) and answer in the chat, in
+the same turn: no task and no subtask, also when a tree of yours is about that PR. When `cut` names
+a part, say that you did not see all of it if it matters. Asked to review the code or to check
+whether it is right, make a task for that, with a model and effort that fit the size of the change.
+
 ## Simple: one task, run it now
 
 Size the work, not the spec. All of these hold:

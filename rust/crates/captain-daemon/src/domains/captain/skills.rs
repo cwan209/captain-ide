@@ -34,6 +34,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf",
     "1023e6cec2d824a6785182130dd264750aa0ac91446919a7d66d993da671f5a9",
     "36f21090e4ee71db1b1c9b825dd3f2836fb0eefc7ff07806898d04b61ced3c56",
+    "b9b18a3ddaa57b16a1d97e12538f62ef01c7ca517318bad6a3faf34bd72bf7b4",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -350,13 +351,22 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "b9b18a3ddaa57b16a1d97e12538f62ef01c7ca517318bad6a3faf34bd72bf7b4",
+            "805da65c06f28f2ce55f6c247c4b673942b855cf994e3c2cf2be901caa15fae4",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),
             "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
         );
+    }
+
+    #[test]
+    fn the_default_before_pr_questions_is_an_earlier_one() {
+        let now = TASK_SIZING_SKILL;
+        let start = now.find("### A question about a PR").unwrap();
+        let end = now.find("## Simple: one task").unwrap();
+        let hash = sha256_hex(format!("{}{}", &now[..start], &now[end..]).as_bytes());
+        assert!(EARLIER_DEFAULTS.contains(&hash.as_str()), "{hash}");
     }
 
     #[test]
