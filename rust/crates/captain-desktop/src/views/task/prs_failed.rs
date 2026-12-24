@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, EventEmitter, FontWeight, SharedString,
@@ -69,21 +69,17 @@ impl PrStrip {
     pub(super) fn take_cards(&mut self, cx: &mut Context<Self>) {
         let away = |id: &String, cx: &App| held::is_away(id, cx);
         self.cards.trying.retain(|id| away(id, cx));
-        let ids: HashSet<String> = if self.here {
-            let rows = self.rows(cx);
-            let up = self.up(&rows);
-            rows[..up]
-                .iter()
-                .filter_map(|r| r.ask.clone())
-                .filter(|id| {
-                    let written = kept::has(&kept_as(id, TextKind::Answer), cx);
-                    let card = !away(id, cx) && !written && self.card_of(id, cx).is_some();
-                    !self.cards.out.contains(id) && (card || self.cards.trying.contains(id))
-                })
-                .collect()
-        } else {
-            HashSet::new()
-        };
+        let rows = if self.here { self.rows(cx) } else { Vec::new() };
+        let up = self.up(&rows);
+        let ids: Vec<String> = rows[..up]
+            .iter()
+            .filter_map(|r| r.ask.clone())
+            .filter(|id| {
+                let written = kept::has(&kept_as(id, TextKind::Answer), cx);
+                let card = !away(id, cx) && !written && self.card_of(id, cx).is_some();
+                !self.cards.out.contains(id) && (card || self.cards.trying.contains(id))
+            })
+            .collect();
         held::in_strip(ids, cx);
     }
 
@@ -180,8 +176,8 @@ impl PrStrip {
                         .flex_none()
                         .gap_2()
                         .child(details.xsmall())
-                        .children(tell.map(|b| b.xsmall()))
-                        .children(first.map(|b| b.xsmall())),
+                        .children(tell.map(Sizable::xsmall))
+                        .children(first.map(Sizable::xsmall)),
                 )
                 .into_any_element(),
         )
