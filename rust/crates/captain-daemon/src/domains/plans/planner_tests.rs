@@ -170,9 +170,10 @@ async fn a_plan_its_leader_kept_whole_is_sent_back_to_it() {
 }
 
 /// Exploratory test 12/23: with the leader gone, the root the person created was the only draft, so
-/// the plan passed for the person's own and their note went to nobody.
+/// the plan passed for the person's own and their note went to nobody. Sent to Captain it was no
+/// better: Captain did nothing with it (12/24). The leader is resumed.
 #[tokio::test]
-async fn a_note_on_a_plan_whose_leader_is_gone_goes_to_captain() {
+async fn a_note_on_a_plan_whose_leader_is_gone_wakes_it() {
     let h = Harness::new(true).await;
     let root = h
         .ok(
@@ -197,7 +198,7 @@ async fn a_note_on_a_plan_whose_leader_is_gone_goes_to_captain() {
     )
     .await;
     settle().await;
-    let heard = to_captain(&h).join("\n");
+    let heard = sent_to(&h, &run).join("\n");
     assert!(heard.contains("say which file"), "{heard}");
 }
 
