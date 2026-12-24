@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use captain_core::domains::tasks::LogParams;
+use captain_protocol::CaptainError;
 
 use super::Worktrees;
 use crate::domains::proc::{self, Spec};
@@ -152,6 +153,34 @@ impl Worktrees {
         }
     }
 
+    /// A file that steers an install and that this task tree changed. Counted from where `base` left
+    /// the default branch, the person's or origin's: compared with that branch as it is now, a
+    /// `package.json` that others merged since was called the tree's, and nothing was installed
+    /// (exploratory HS158, 12/24).
+    pub(super) async fn steered_by_tree(
+        &self,
+        repo: &Path,
+        base: &str,
+    ) -> Result<Option<String>, CaptainError> {
+        let name = self.default_branch(repo).await;
+        let mut from = vec![self.default_ref(repo).await];
+        if self.on_origin(repo, &name).await {
+            from.push(self.remote_ref(repo, &name).await);
+        }
+        let mut out = Ok(None);
+        for default in from {
+            let range = format!("{default}...{base}");
+            out = self
+                .g(repo, &["diff", "--name-only", &range, "--"])
+                .await
+                .map(|d| d.lines().find(|l| steers_install(l)).map(str::to_owned));
+            if matches!(out, Ok(None)) {
+                break;
+            }
+        }
+        out
+    }
+
     async fn install(
         &self,
         path: &Path,
@@ -166,14 +195,7 @@ impl Worktrees {
                 return None;
             }
             let cmd = auto_install(path)?;
-            let default = self.default_sha(repo).await.ok()?;
-            let changed = self
-                .raw(repo, &["diff", "--name-only", &default, base, "--"])
-                .await;
-            if changed.code != 0 {
-                return None;
-            }
-            if let Some(f) = changed.stdout.lines().find(|l| steers_install(l)) {
+            if let Some(f) = self.steered_by_tree(repo, base).await.ok()? {
                 return Some(format!(
                     "dependencies not installed: {f} differs from the default branch (this task tree changed it), and Quoll installs only what the person's own branch sets up; the worker installs them itself (`{}`).",
                     cmd.join(" ")

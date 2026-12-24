@@ -74,6 +74,28 @@ async fn commits_on_a_detached_head_move_to_the_branch() {
     assert_eq!(t.settle().await, OnBranch::Yes);
 }
 
+/// The person's main and origin's had moved apart: what others merged on GitHub made the worker's
+/// commits look like somebody else's (exploratory HS158, 12/24).
+#[tokio::test]
+async fn what_the_worker_took_in_from_origin_is_not_in_the_way() {
+    let t = tree().await;
+    let ws = t.repo();
+    let start = sh_git(&ws, &["rev-parse", "main"]);
+    commit_file(&ws, "theirs.txt", "x");
+    let theirs = sh_git(&ws, &["rev-parse", "main"]);
+    sh_git(
+        &ws,
+        &["update-ref", "refs/remotes/origin/main", theirs.trim()],
+    );
+    sh_git(&ws, &["reset", "-q", "--hard", start.trim()]);
+    commit_file(&ws, "mine.txt", "x");
+    t.git(&["checkout", "-q", "--detach"]);
+    t.git(&["merge", "-q", "--no-edit", "refs/remotes/origin/main"]);
+    let head = t.git(&["rev-parse", "HEAD"]);
+    assert!(matches!(t.settle().await, OnBranch::Moved(_)));
+    assert_eq!(t.tip(), head);
+}
+
 #[tokio::test]
 async fn a_branch_the_worker_made_or_renamed_counts_and_stays() {
     let t = tree().await;

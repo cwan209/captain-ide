@@ -484,6 +484,33 @@ async fn no_install_when_an_agent_changed_what_steers_it() {
     );
 }
 
+#[tokio::test]
+async fn what_others_merged_since_is_no_change_of_the_trees_setup() {
+    let f = fx();
+    let ws = f.wt.workspace().to_path_buf();
+    let steered = async |base: &str| f.wt.steered_by_tree(&ws, base).await.unwrap();
+    commit_file(&ws, "package.json", "{}\n");
+    let start = sh_git(&ws, &["rev-parse", "HEAD"]);
+    commit_file(&ws, "package.json", "{\"private\": true}\n");
+    assert_eq!(steered(start.trim()).await, None, "main went on");
+
+    // Merged on GitHub, while the person has a commit of their own on main.
+    let theirs = sh_git(&ws, &["rev-parse", "HEAD"]);
+    sh_git(
+        &ws,
+        &["update-ref", "refs/remotes/origin/main", theirs.trim()],
+    );
+    sh_git(&ws, &["reset", "-q", "--hard", start.trim()]);
+    commit_file(&ws, "mine.txt", "x\n");
+    assert_eq!(steered(theirs.trim()).await, None, "origin has it");
+
+    let t = create(&f.store, json!({"title": "t"}));
+    let w = f.wt.ensure(&t.id).await.unwrap();
+    commit_file(Path::new(&w.path), ".npmrc", "x=1\n");
+    let tip = sh_git(Path::new(&w.path), &["rev-parse", "HEAD"]);
+    assert_eq!(steered(tip.trim()).await.as_deref(), Some(".npmrc"));
+}
+
 /// Exploratory MR40 (12/23): made by a newer git, it was "not a git repository".
 #[tokio::test]
 async fn a_repository_git_refuses_is_named_with_gits_reason() {

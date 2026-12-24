@@ -91,12 +91,12 @@ impl Worktrees {
         let elsewhere = self
             .g(repo, &["for-each-ref", "--format=%(worktreepath)", &own])
             .await?;
-        let default = self.default_ref(repo).await;
         let not_tip = format!("^{tip}");
-        let not_default = format!("^{default}");
-        let extra = self
-            .g(repo, &["rev-list", &head, &not_tip, &not_default])
-            .await?;
+        let default = self.default_branch(repo).await;
+        let not_landed = self.not_on(repo, &default).await;
+        let mut args = vec!["rev-list", &head, &not_tip];
+        args.extend(not_landed.iter().map(String::as_str));
+        let extra = self.g(repo, &args).await?;
         let extra: Vec<&str> = extra.lines().collect();
         let whose = self.whose(dir, &head, &extra).await?;
         let ahead = ["merge-base", "--is-ancestor", tip, &head];
