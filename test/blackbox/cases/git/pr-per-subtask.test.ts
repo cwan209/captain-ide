@@ -401,11 +401,11 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
   });
 
   /** Subtasks stacked on each other, each with its PR open, and a clone to merge them in. */
-  const stackOf = async (...titles: string[]) => {
+  const stackOf = async (titles: string[], env: Record<string, string> = {}) => {
     const w = await world({
       github: { viewer: 'luke' },
       agents: { worker: 'commit-task', verifier: 'verify-pass' },
-      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', ...env },
     });
     const { task: root } = await w.capJson<{
       task: Task;
@@ -457,7 +457,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
 
   /** The same, their PRs squashed bottom up before the daemon looks. */
   const mergedInARow = async (...titles: string[]) => {
-    const { w, tasks, git, squash } = await stackOf(...titles);
+    const { w, tasks, git, squash } = await stackOf(titles);
     const merged = tasks.map((t, i) => {
       const below = tasks[i - 1];
       return squash(t, below === undefined ? 'main' : branchOf(below));
@@ -486,6 +486,45 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect((await notes(w, b.id)).some((n) => n.includes('is not on main'))).toBe(true);
   });
 
+  // It started in the seconds before that other PR was there, without the work (exploratory, 12/24).
+  test('a task that waits for the upper one waits for that other PR', async () => {
+    const { w, tasks, git, squash } = await stackOf(['A', 'B'], { CAPTAIN_SCHEDULER: '1' });
+    const [a, b] = tasks;
+    if (a === undefined || b === undefined) throw new Error('no two tasks');
+    const { task: then } = await w.capJson<{
+      task: Task;
+    }>`task new Then --phase approved --brief go --acceptance ok --yes`;
+    await w.capJson`task block ${b.id} ${then.id} --until-merged`;
+    const pr = (number: number, merged: ReturnType<typeof squash>) => ({
+      repo: 'acme/app',
+      number,
+      state: 'MERGED' as const,
+      ...merged,
+    });
+    const both = [pr(1, squash(a, 'main')), pr(2, squash(b, branchOf(a)))];
+    w.github?.set(both);
+    await w.capJson`source poll gh-mine`;
+    await until('another PR', async () =>
+      (await notes(w, b.id)).some((n) => n.includes('PR attached') && n.includes('/pull/3')),
+    );
+    const started = async () =>
+      (
+        await w.capJson<{
+          task: { currentRunId: string | null; intent: string };
+        }>`task get ${then.id}`
+      ).task;
+    // Longer than the scheduler takes to start what is ready.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(await started()).toMatchObject({ currentRunId: null, intent: 'todo' });
+    git('fetch', '-q');
+    w.github?.set([...both, pr(3, squash(b, 'main'))]);
+    await w.capJson`source poll gh-mine`;
+    await until('the waiting task to be done', async () => (await started()).intent === 'done');
+    const names = ['ls-tree', '--name-only', branchOf(then)];
+    const has = execFileSync('git', ['-C', w.repo, ...names], { encoding: 'utf8' }).split('\n');
+    expect(has).toEqual(expect.arrayContaining([`${a.id}.txt`, `${b.id}.txt`]));
+  });
+
   // Real Claude 12/24: the second got one with the work of both, the third the same once more.
   test('three stacked PRs merged before anyone looked: one new PR for the upper two', async () => {
     const { w, tasks, git, creates } = await mergedInARow('A', 'B', 'C');
@@ -507,7 +546,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
   // The upper one was brought onto main, and the files of the two below dropped out of it as if
   // they were there (random test, 12/24).
   test('the middle one of three stacked PRs is merged first: the upper one keeps the work below', async () => {
-    const { w, tasks, git, squash } = await stackOf('A', 'B', 'C');
+    const { w, tasks, git, squash } = await stackOf(['A', 'B', 'C']);
     const [a, b, c] = tasks;
     if (a === undefined || b === undefined || c === undefined) throw new Error('no third task');
     const pr = (t: Task, number: number, baseRef: string) => ({

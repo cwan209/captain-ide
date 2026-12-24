@@ -40,6 +40,9 @@ pub struct PrStatus {
     /// Not in the answer agents get: the protocol has no such field.
     #[serde(skip)]
     pub base_ref: String,
+    /// The commit its merge made; empty before that.
+    #[serde(skip)]
+    pub merge_sha: String,
 }
 
 /// Only enum-like fields: the snapshot also holds untrusted title and comment text, which must not
@@ -62,6 +65,7 @@ pub fn pr_status_of(snapshot: &Value) -> Option<PrStatus> {
         mergeable: s("mergeable").unwrap_or_else(|| "UNKNOWN".into()),
         head_sha: s("headSha").unwrap_or_default(),
         base_ref: s("baseRef").unwrap_or_default(),
+        merge_sha: s("mergeSha").unwrap_or_default(),
     })
 }
 

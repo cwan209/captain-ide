@@ -32,7 +32,7 @@ enum Stand {
 }
 
 /// The PRs of `task` and of those under it, each with the task it belongs to.
-fn prs_under(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
+pub(super) fn prs_under(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
     let prs = c.artifact_list(&ArtifactListParams {
         root_id: Some(task.to_owned()),
         kind: Some("pr".into()),
@@ -50,7 +50,7 @@ fn prs_under(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError
 
 /// The PRs that bring the work of `task`, each with the task it belongs to: its own and those under
 /// it, else those of the nearest task above it that has any.
-fn prs_of(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
+pub(super) fn prs_of(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
     let mut at = Some(task.to_owned());
     while let Some(id) = at {
         let keys = prs_under(c, &id)?;
@@ -340,6 +340,10 @@ impl Scheduler {
         })?;
         let mut looked = Vec::new();
         for (mut how, dep) in deps {
+            if how == Stand::Merged && self.off_main(&dep.blocker_id).await? {
+                // Another PR is on its way, or the person was asked for one.
+                continue;
+            }
             if how == Stand::Merged && self.grew(&dep.blocker_id).await? {
                 let first = self.store.query(|c| c.task_row(&dep.blocker_id))?;
                 how = if done_long_ago(&first, now) {

@@ -117,6 +117,9 @@ pub struct PrItem {
     /// The branch it goes into; empty in what was stored before 12/24.
     #[serde(default)]
     pub base_ref: String,
+    /// The commit its merge made; empty before that.
+    #[serde(default)]
+    pub merge_sha: String,
     pub head_sha: String,
     pub mergeable: String,
     pub review_decision: Option<String>,
@@ -153,7 +156,7 @@ pub fn split_ref(r: &str) -> Option<(&str, &str, u64)> {
 }
 
 const PR_FIELDS: &str = "
-  number url title state isDraft headRefName baseRefName headRefOid mergeable reviewDecision
+  number url title state isDraft headRefName baseRefName headRefOid mergeCommit { oid } mergeable reviewDecision
   author { login }
   repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -288,6 +291,10 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
             .unwrap_or(false),
         head_ref: str_or(node, "headRefName", ""),
         base_ref: str_or(node, "baseRefName", ""),
+        merge_sha: node
+            .get("mergeCommit")
+            .map(|c| str_or(c, "oid", ""))
+            .unwrap_or_default(),
         head_sha: str_or(node, "headRefOid", ""),
         mergeable: str_or(node, "mergeable", "UNKNOWN"),
         review_decision: node

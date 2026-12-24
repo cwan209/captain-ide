@@ -197,6 +197,7 @@ mod tests {
             mergeable: "MERGEABLE".into(),
             head_sha: "abc".into(),
             base_ref: "main".into(),
+            merge_sha: String::new(),
         };
         let asked = now("FAILURE", Some("CHANGES_REQUESTED"));
         assert!(!is_over("review", &asked) && !is_over("CI", &asked));

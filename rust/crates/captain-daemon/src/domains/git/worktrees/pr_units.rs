@@ -124,6 +124,34 @@ impl Worktrees {
         r.code == 1
     }
 
+    /// Whether the merge commit `made` came to origin's branch `into` only after the PRs of `into` had
+    /// been merged, which ended at `heads`. `false` when git cannot tell.
+    pub async fn merged_too_late(
+        &self,
+        repo: &Path,
+        into: &str,
+        made: &str,
+        heads: &[String],
+    ) -> bool {
+        for sha in heads.iter().map(String::as_str).chain([made]) {
+            let commit = format!("{sha}^{{commit}}");
+            if self.raw(repo, &["cat-file", "-e", &commit]).await.code != 0 {
+                let _ = self.fetch_branch(repo, into).await;
+                break;
+            }
+        }
+        let mut late = false;
+        for head in heads {
+            let inside = ["merge-base", "--is-ancestor", made, head];
+            match self.raw(repo, &inside).await.code {
+                0 => return false,
+                1 => late = true,
+                _ => {}
+            }
+        }
+        late
+    }
+
     pub(in crate::domains::git) async fn is_ancestor(
         &self,
         repo: &Path,
