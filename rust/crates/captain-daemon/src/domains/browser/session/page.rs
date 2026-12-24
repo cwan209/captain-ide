@@ -71,7 +71,8 @@ impl Session {
 
     /// Current URL and title, straight from Chrome.
     pub async fn where_is(&self, id: &str) -> Result<(String, String), CaptainError> {
-        let (_, target) = self.tab_session(id)?;
+        let (session, target) = self.tab_session(id)?;
+        self.not_crashed(&session)?;
         let r = self
             .cdp
             .call("Target.getTargetInfo", json!({ "targetId": target }), None)
@@ -95,6 +96,7 @@ impl Session {
     }
 
     pub async fn navigate(&self, id: &str, url: &str) -> Result<(String, String), CaptainError> {
+        self.revive(id);
         let (session, _) = self.ready(id)?;
         let r = self
             .until_dialog("Page.navigate", json!({ "url": url }), Some(&session))
@@ -161,6 +163,7 @@ impl Session {
     }
 
     pub async fn reload(&self, id: &str) -> Result<(String, String), CaptainError> {
+        self.revive(id);
         let (session, _) = self.ready(id)?;
         self.until_dialog("Page.reload", json!({}), Some(&session))
             .await?;

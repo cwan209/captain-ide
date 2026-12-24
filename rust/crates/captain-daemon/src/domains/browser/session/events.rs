@@ -280,6 +280,7 @@ impl Session {
                             .unwrap_or("")
                             .to_owned(),
                         opened_at: (me.now_iso)(),
+                        crashed: false,
                         refs: HashMap::new(),
                         console: VecDeque::new(),
                         console_seq: 0,
@@ -366,6 +367,7 @@ impl Session {
             "Target.targetInfoChanged" => {
                 self.note_target(ev.params.get("targetInfo").unwrap_or(&Value::Null));
             }
+            "Inspector.targetCrashed" => self.on_crash(ev),
             "Page.javascriptDialogOpening" => self.on_dialog(ev),
             "Page.javascriptDialogClosed" => self.on_dialog_closed(ev),
             "Runtime.bindingCalled" => self.on_outside(ev),

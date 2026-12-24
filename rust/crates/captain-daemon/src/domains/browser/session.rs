@@ -5,6 +5,7 @@
 //! interception, and only then runs: nothing loads before the guard is in place.
 
 mod clickable;
+mod crash;
 mod dialogs;
 mod element;
 mod events;
@@ -77,6 +78,8 @@ pub struct Tab {
     pub url: String,
     pub title: String,
     pub opened_at: String,
+    /// Its page crashed and no other has been asked for since (`session/crash.rs`).
+    crashed: bool,
     refs: HashMap<u32, i64>,
     console: VecDeque<ConsoleEntry>,
     console_seq: u64,
@@ -402,6 +405,26 @@ impl Session {
             .ok_or_else(|| err(ErrorCode::Internal, "Target.createTarget gave no targetId"))?
             .to_owned();
         self.lock().claims.insert(target.clone(), run_id.clone());
+        let tab = self.attached(&target, run_id).await?;
+        // Chrome answers this once the blank page runs. Sent somewhere else before that, one tab in
+        // ten crashed on a busy machine.
+        let (session, _) = self.tab_session(&tab.id)?;
+        let runs = self
+            .until_dialog("Runtime.runIfWaitingForDebugger", json!({}), Some(&session))
+            .await;
+        if let Err(e) = runs {
+            let _ = self.close_tab(&tab.id).await;
+            return Err(e);
+        }
+        Ok(tab)
+    }
+
+    /// The tab of a page Chrome was asked for, as soon as it is there.
+    async fn attached(
+        &self,
+        target: &str,
+        run_id: Option<String>,
+    ) -> Result<TabInfo, CaptainError> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let notified = self.changed.notified();
@@ -410,7 +433,7 @@ impl Session {
                 if let Some(t) = s.tabs.values_mut().find(|t| t.target_id == target) {
                     t.run_id.clone_from(&run_id);
                     let out = info(t);
-                    s.claims.remove(&target);
+                    s.claims.remove(target);
                     let startup: Vec<String> = if std::mem::take(&mut s.fresh) {
                         s.tabs
                             .values()
@@ -437,7 +460,7 @@ impl Session {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() || tokio::time::timeout(left, notified).await.is_err() {
-                self.lock().claims.remove(&target);
+                self.lock().claims.remove(target);
                 return Err(err(ErrorCode::Internal, "the new tab did not attach"));
             }
         }
