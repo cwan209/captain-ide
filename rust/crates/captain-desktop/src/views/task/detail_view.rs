@@ -28,6 +28,7 @@ use crate::ui::marks;
 use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::{self, Say};
+use crate::views::standing::tone;
 use crate::views::status_mark::StatusMark;
 use crate::views::task::menu::Item;
 use crate::{t, tf};
@@ -666,6 +667,7 @@ impl Render for DetailPanel {
                 )
                 .into_any_element(),
         ];
+        rows.extend((x.standing.clone()).map(|s| line("detail-standing", s, tone(x.status), cx)));
         let evidence = if self.read.old_verdict {
             from_last_round(x.evidence.clone())
         } else {

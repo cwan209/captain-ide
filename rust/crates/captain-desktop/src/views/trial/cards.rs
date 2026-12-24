@@ -82,12 +82,11 @@ fn tone(l: Look) -> Tone {
 fn ring(s: Stage) -> Ring {
     match s {
         Stage::Waiting => Ring::Todo,
-        Stage::Working => Ring::Running,
+        Stage::Working | Stage::Checking => Ring::Running,
         Stage::Asking => Ring::NeedsYou,
-        Stage::Checking => Ring::Verifying,
         Stage::Passed => Ring::Done,
         Stage::Short => Ring::Failed,
-        Stage::Stopped => Ring::Stopped,
+        Stage::Stopped => Ring::Cancelled,
     }
 }
 

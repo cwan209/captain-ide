@@ -228,7 +228,7 @@ impl Cards {
             (c.path.join(" › "), Some(c.title.clone()))
         };
         let (edge, ring) = if c.kind == Kind::Note {
-            (Tone::Muted, Ring::Idle)
+            (Tone::Muted, Ring::Todo)
         } else if matches!(c.kind, Kind::VerifyFail | Kind::Blocked) {
             (Tone::NeedsYou, Ring::Failed)
         } else {

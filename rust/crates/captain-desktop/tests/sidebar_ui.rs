@@ -116,8 +116,7 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
         assert!(w.try_find("sidebar-needs-you").is_none());
         // The first main task is current before any pick: its subtasks show, the other's don't.
         assert_eq!(w.find("task-t_a").label(), Some("加重试 · 等你处理"));
-        // Nothing to add: no muted waits/progress/cost after the title.
-        assert!(w.try_find("task-meta-t_a").is_none());
+        assert_eq!(w.find("task-state-t_a").label(), Some("等你处理"));
         assert!(w.try_find("task-t_b").is_some());
         assert!(w.try_find("task-t_o1").is_none());
     });
@@ -192,12 +191,15 @@ fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
+fn rows_say_how_they_stand_and_what_they_cost_under_the_pointer(cx: &mut TestAppContext) {
     let mut data = support::sample();
     for n in &mut data.nodes {
         if n.id == "t_root" {
             n.badges.total = 2;
             n.badges.cost_usd = 1.5;
+        }
+        if n.id == "t_b" {
+            n.display_state = "blocked".into();
         }
     }
     data.deps.push(captain_desktop::store::model::Dep {
@@ -207,12 +209,16 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     let app = support::open(cx, data);
     app.window(cx, |w, _| {
         // The cost waits for the pointer: it took the title's room (240 px sidebar).
-        assert_eq!(w.find("task-meta-t_root").label(), Some("0/2"));
-        assert_eq!(w.find("task-meta-t_b").label(), Some("⇠1"));
+        let under = w.find("task-standing-t_root");
+        assert_eq!(under.label(), Some("等你处理 · 0/2"));
+        assert!(under.bounds().origin.y >= w.find("title-t_root").bounds().bottom());
+        assert_eq!(w.find("task-state-t_b").label(), Some("等待中"));
+        assert!(w.try_find("task-standing-t_b").is_none());
+        assert!(w.try_find("task-cost-t_root").is_none());
     });
     app.window(cx, |w, cx| w.hover("task-t_root", cx));
     app.window(cx, |w, _| {
-        assert_eq!(w.find("task-meta-t_root").label(), Some("0/2 · $1.50"));
+        assert_eq!(w.find("task-cost-t_root").label(), Some("$1.50"));
     });
 }
 
@@ -235,8 +241,7 @@ fn pointing_at_a_row_never_takes_letters_from_its_name(cx: &mut TestAppContext) 
         let before = app.window(cx, |w, _| w.find("title-t_root").bounds());
         app.window(cx, |w, cx| w.hover("task-t_root", cx));
         app.window(cx, |w, _| {
-            let meta = w.try_find("task-meta-t_root");
-            let cost = meta.is_some_and(|m| m.label().is_some_and(|l| l.contains('$')));
+            let cost = w.try_find("task-cost-t_root").is_some();
             assert_eq!(cost, w.find("title-t_root").bounds() != before);
             lines.push((cost, before.size.height > gpui_kit::px(30.)));
         });
@@ -256,7 +261,7 @@ fn a_right_click_takes_the_name_away_from_the_menu(cx: &mut TestAppContext) {
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
     };
-    app.window(cx, |w, cx| w.hover("task-t_root", cx));
+    app.window(cx, |w, cx| w.hover("title-t_root", cx));
     settle(cx);
     app.window(cx, |w, _| assert!(w.try_find("whole-text").is_some()));
     app.window(cx, |w, cx| {
@@ -429,8 +434,13 @@ fn the_rows_follow_the_text_size(cx: &mut TestAppContext) {
         let off = now - moved - (y - top) * 1.4;
         assert!(off.abs() < 1., "{id}: {off}");
     }
-    let row = place(&app, cx, "task-t_b");
-    assert_eq!(place(&app, cx, "sidebar-pill"), row);
+    let (y, height) = place(&app, cx, "task-t_b");
+    let (pill, tall) = place(&app, cx, "sidebar-pill");
+    // They are placed from different edges, each rounded to the screen's pixels.
+    assert!(
+        (pill - y).abs() < 1. && (tall - height).abs() < 1.,
+        "{y} {pill}"
+    );
 }
 
 /// Scrolled down a long list, Home and + 新任务 were out of reach.
@@ -471,7 +481,6 @@ fn home_and_new_task_stay_while_the_tasks_scroll(cx: &mut TestAppContext) {
     }
 }
 
-/// 刚完成, the count and the cost left a finished tree's title a few letters.
 #[gpui_kit::test]
 fn a_tree_that_just_finished_keeps_its_title_and_unfolds_when_it_grows(cx: &mut TestAppContext) {
     let mut data = support::sample();
@@ -491,8 +500,7 @@ fn a_tree_that_just_finished_keeps_its_title_and_unfolds_when_it_grows(cx: &mut 
     app.set_data(cx, data.clone());
     app.window(cx, |w, cx| w.hover("task-t_big", cx));
     app.window(cx, |w, _| {
-        assert!(w.try_find("just-done-t_big").is_some());
-        assert!(w.try_find("task-meta-t_big").is_none());
+        assert_eq!(w.find("task-standing-t_big").label(), Some("刚完成"));
         assert!(w.try_find("task-t_big1").is_none());
     });
     set(&mut data, "running");
@@ -502,7 +510,8 @@ fn a_tree_that_just_finished_keeps_its_title_and_unfolds_when_it_grows(cx: &mut 
     settle(&app, cx);
     app.window(cx, |w, _| {
         assert!(w.try_find("task-t_big2").is_some());
-        assert!(w.try_find("just-done-t_big").is_none());
+        let now = w.find("task-standing-t_big").label().map(str::to_owned);
+        assert_eq!(now.as_deref(), Some("进行中 · 0/2"));
         assert!(w.try_find("task-t_a").is_none(), "one tree is open");
     });
 }
@@ -517,4 +526,40 @@ fn a_long_title_without_subtasks_uses_both_its_lines(cx: &mut TestAppContext) {
     let app = support::open(cx, data);
     let (_, height) = place(&app, cx, "title-t_long");
     assert!((height - 44.).abs() < 0.5, "{height}");
+}
+
+/// Luke 12/24: the tick is enough for what is done, so its row is only its title.
+#[gpui_kit::test]
+fn a_finished_task_has_no_words(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let old = support::node("t_old", None, "删旧开关", "done");
+    data.nodes.push(old);
+    let next = support::node("t_next", None, "升级 Node", "todo");
+    data.nodes.push(next);
+    let app = support::open(cx, data);
+    let (_, done) = place(&app, cx, "task-t_old");
+    let (_, todo) = place(&app, cx, "task-t_next");
+    assert!((todo - done - 18.).abs() < 0.5, "{done} {todo}");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-standing-t_old").is_none());
+        let words = w.find("task-standing-t_next").label().map(str::to_owned);
+        assert_eq!(words.as_deref(), Some("还没开始"));
+    });
+}
+
+/// At large text the sidebar has room for one of the two: the name comes first.
+#[gpui_kit::test]
+fn a_word_never_takes_a_subtasks_name(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let long = support::node("t_long", Some("t_root"), "把优惠券规则搬过去", "todo");
+    data.nodes.push(long);
+    let app = support::open(cx, data);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-state-t_long").is_some());
+    });
+    cx.update(|cx| captain_desktop::ui::text_size::set(140, cx));
+    settle(&app, cx);
+    let word = app.window(cx, |w, _| w.try_find("task-state-t_long").is_some());
+    let name = app.window(cx, |w, _| w.find("title-t_long").bounds().size.width);
+    assert!(!word, "{name:?}");
 }

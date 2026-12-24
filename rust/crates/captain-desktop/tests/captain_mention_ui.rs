@@ -63,7 +63,7 @@ fn sent(app: &support::TestApp, cx: &mut TestAppContext) -> Vec<String> {
 fn a_task_and_a_pull_request_are_named_by_link(cx: &mut TestAppContext) {
     let app = open(cx, false);
     typed(&app, "先做@测试", cx);
-    assert_eq!(list(&app, cx), ["待办 写测试"]);
+    assert_eq!(list(&app, cx), ["还没开始 写测试"]);
     press(&app, "enter", cx);
     assert!(sent(&app, cx).is_empty(), "Enter picked, it did not send");
     typed(&app, "再看 @12", cx);

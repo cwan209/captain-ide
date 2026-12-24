@@ -30,18 +30,15 @@ impl RenderOnce for StatusMark {
     }
 }
 
+/// One mark for all that work goes on in and one for all that nothing happens in: the words beside
+/// it say which.
 fn ring(status: Status) -> Ring {
     match status {
         Status::NeedsYou => Ring::NeedsYou,
-        Status::Running => Ring::Running,
-        Status::Idle => Ring::Idle,
-        Status::Verifying | Status::PlanCheck => Ring::Verifying,
-        Status::Planning => Ring::Planning,
+        Status::Running | Status::Verifying | Status::PlanCheck | Status::Planning => Ring::Running,
+        Status::Idle | Status::Blocked | Status::Draft | Status::Todo => Ring::Todo,
         Status::Failed => Ring::Failed,
-        Status::Blocked => Ring::Waiting,
-        Status::Paused => Ring::Stopped,
-        Status::Draft => Ring::Draft,
-        Status::Todo => Ring::Todo,
+        Status::Paused => Ring::Paused,
         Status::Done => Ring::Done,
         Status::Cancelled => Ring::Cancelled,
         Status::Option => Ring::Option,
@@ -77,9 +74,9 @@ fn step(status: Status, share: Option<f32>) -> Segment {
         Status::Failed => Segment::new(Tone::NeedsYou, 1.),
         Status::Verifying => Segment::new(Tone::Running, 0.85),
         // A little even before the first subtask is done, so that it shows as begun.
-        Status::Running | Status::Idle => {
-            Segment::new(Tone::Running, share.map_or(0.5, |s| s.max(0.12)))
-        }
+        Status::Running => Segment::new(Tone::Running, share.map_or(0.5, |s| s.max(0.12))),
+        // As far as it came, but not in the colour of work: nobody is at it.
+        Status::Idle => Segment::new(Tone::Muted, share.map_or(0.5, |s| s.max(0.12))),
         Status::Planning | Status::PlanCheck => Segment::new(Tone::Running, 0.12),
         _ => Segment::new(Tone::Running, share.unwrap_or(0.)),
     }
@@ -121,6 +118,7 @@ mod tests {
         );
         assert_eq!(steps(&d, "a"), [part(Tone::Success, 1.)]);
         assert!(steps(&d, "gone").is_empty());
+        assert_eq!(step(Status::Idle, None), part(Tone::Muted, 0.5));
     }
 
     #[test]
