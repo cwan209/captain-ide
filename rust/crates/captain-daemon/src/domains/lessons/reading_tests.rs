@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use crate::testkit::{Harness, commit_file, set_intent};
 
-const ON: &str = r#"{"lessons":{"enabled":true}}"#;
+const ON: &str = "{}";
+const OFF: &str = r#"{"lessons":{"enabled":false}}"#;
 
 /// A daemon that reads at once, and whose `claude` writes down what it was asked and prints the
 /// file `answer`, as JSON the way `claude -p` does.
@@ -92,6 +93,7 @@ async fn list(h: &Harness) -> Vec<Value> {
 #[tokio::test]
 async fn off_nothing_is_read_and_turning_it_on_is_about_later_tasks() {
     let h = home().await;
+    switch(&h, OFF);
     finished(&h, "Before", Some("Prices with A$")).await;
     until("passed over", || unread(&h) == 0).await;
     switch(&h, ON);
@@ -100,7 +102,7 @@ async fn off_nothing_is_read_and_turning_it_on_is_about_later_tasks() {
 }
 
 #[tokio::test]
-async fn a_finished_task_is_read_and_its_lessons_wait_for_the_person() {
+async fn a_finished_task_is_read_and_its_lessons_are_kept() {
     let h = home().await;
     commit_file(&h.ws, "README.md", "Run it with make.");
     answers(
@@ -118,7 +120,7 @@ async fn a_finished_task_is_read_and_its_lessons_wait_for_the_person() {
     until("read", || unread(&h) == 0).await;
     let all = list(&h).await;
     assert_eq!(all.len(), 1, "nobody asked for tabs: {all:?}");
-    assert_eq!(all[0]["state"], "proposed");
+    assert_eq!(all[0]["state"], "kept");
     assert_eq!(all[0]["repo"], json!(h.ws.canonicalize().unwrap()));
     let asked = std::fs::read_to_string(there(&h, "asked")).unwrap();
     assert!(asked.contains("Run it with make.") && asked.contains("Prices with A$"));
@@ -126,7 +128,7 @@ async fn a_finished_task_is_read_and_its_lessons_wait_for_the_person() {
     assert_eq!(calls(&h), 1, "once");
     let log = log(&h);
     assert!(
-        log.contains("1 noted, for the person to keep or drop ($0.04)"),
+        log.contains("1 noted for later tasks in this repository; drop what you do not want in the Library ($0.04)"),
         "{log}"
     );
 }

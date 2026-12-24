@@ -127,6 +127,8 @@ const daemonEnv = (): Record<string, string> => ({
   CAPTAIN_DEFAULT_MODEL: values['worker-model'],
   CAPTAIN_CAPTAIN_MODEL: values['captain-model'],
   CAPTAIN_GITHUB_WATCH: '0',
+  // On by default, and each finished task would cost another question to a model.
+  CAPTAIN_LESSONS: '0',
   // Debug logging is opt-in from the caller's shell (CAPTAIN_LOG_LEVEL=debug node test/smoke/run.ts …),
   // since cliEnv drops every other CAPTAIN_* setting of the person running the test.
   ...(process.env['CAPTAIN_LOG_LEVEL'] === undefined

@@ -1,6 +1,7 @@
-//! What finished tasks taught, for later tasks in the same repository. The daemon proposes
-//! lessons; only the person keeps one, because a wrong lesson would steer every later task. Read by
-//! hand (82 finished trees, 12/24), a third of what a good model proposed was worth keeping.
+//! What finished tasks taught, for later tasks in the same repository. What the
+//! daemon notes is kept from the start and the person drops what they do not want (Luke 12/24);
+//! until then it waited for them (`proposed`), and what waited still does. No agent may keep,
+//! reword or drop one: a wrong lesson steers every later task.
 //!
 //! A dropped lesson leaves nothing behind: its row goes, and its events with it, as a deleted
 //! task's do (§5.9).
@@ -31,7 +32,7 @@ pub struct Lesson {
     pub title: String,
     pub body: String,
     pub evidence: String,
-    /// `proposed` or `kept`.
+    /// `kept`, or `proposed`: it waits for the person, and later tasks do not get it.
     pub state: String,
     pub task_id: String,
     pub task_title: String,
@@ -217,7 +218,7 @@ impl Core {
                     title: new.title.clone(),
                     body: new.body.clone(),
                     evidence: new.evidence.clone(),
-                    state: "proposed".into(),
+                    state: "kept".into(),
                     task_id: task.id.clone(),
                     task_title: task.title.clone(),
                     created_at: tx.now().to_owned(),

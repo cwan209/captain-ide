@@ -66,13 +66,18 @@ pub struct NotificationsConfig {
     pub when_closed: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct LessonsConfig {
-    /// Read finished tasks for lessons, and give later tasks those the person kept. Off unless
-    /// asked for (Luke 12/24).
-    #[serde(default)]
+    /// Read finished tasks for lessons, and give them to later tasks. On unless turned off (Luke
+    /// 12/24).
     pub enabled: bool,
+}
+
+impl Default for LessonsConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// How such a refusal starts: checks that failed for it are found by it (`settings_fixed.rs`).
