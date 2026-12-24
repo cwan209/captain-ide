@@ -522,6 +522,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     daemon.add_background(crate::domains::disk::Disk::new(
         Arc::clone(rt),
         Arc::clone(&store),
+        Arc::clone(&tasks.worktrees),
     ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS). Somebody has to tell them of it, too.
