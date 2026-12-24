@@ -9,11 +9,13 @@
 use std::path::Path;
 
 use captain_core::domains::runs::RunListParams;
-use captain_core::{TaskIntent, WorktreeRecord};
+use captain_core::domains::trials::TrialListParams;
+use captain_core::{TaskIntent, TrialState};
 use captain_protocol::CaptainError;
 
 use super::Worktrees;
 use super::cleanup::remove_all;
+use crate::domains::verify::in_flight::InFlightFile;
 
 const TAG: &str = "CACHEDIR.TAG";
 const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -23,21 +25,21 @@ fn is_marked_cache(dir: &Path) -> bool {
 }
 
 impl Worktrees {
-    /// Deletes it from the worktree of every finished task where nobody works; how many
-    /// directories went.
-    pub async fn drop_build_output(&self) -> Result<usize, CaptainError> {
+    /// Deletes it from the worktrees of every finished task and every ended eval where nobody
+    /// works; how many directories went.
+    pub async fn drop_build_output(&self, home: &Path) -> Result<usize, CaptainError> {
         let mut dropped = 0;
-        for w in self.store().query(captain_core::Core::worktrees_all)? {
-            let path = Path::new(&w.path);
-            if w.removed_at.is_some() || !self.is_owned(path) || !path.is_dir() {
+        for (task_id, path, trial) in self.build_places()? {
+            let path = Path::new(&path);
+            if !self.is_owned(path) || !path.is_dir() {
                 continue;
             }
-            if self.is_at_rest(&w)? {
+            if self.is_at_rest(home, &task_id, trial.as_deref())? {
                 // One broken worktree must not keep the others full.
                 match self.drop_build_output_in(path).await {
                     Ok(n) => dropped += n,
                     Err(e) => {
-                        tracing::warn!(path = w.path, error = %e, "could not delete build output");
+                        tracing::warn!(path = %path.display(), error = %e, "could not delete build output");
                     }
                 }
             }
@@ -45,17 +47,51 @@ impl Worktrees {
         Ok(dropped)
     }
 
+    /// Task, worktree and, where it is a variant's, the eval. An eval that waits for a pick has one
+    /// `target/` per variant.
+    fn build_places(&self) -> Result<Vec<(String, String, Option<String>)>, CaptainError> {
+        self.store().query(|c| {
+            let tasks = c.worktrees_all()?.into_iter();
+            let mut all: Vec<_> = tasks
+                .filter(|w| w.removed_at.is_none())
+                .map(|w| (w.task_id, w.path, None))
+                .collect();
+            for t in c.trial_list(&TrialListParams::default())? {
+                let (task, id) = (t.trial.task_id, t.trial.id);
+                let of_it = |path| (task.clone(), path, Some(id.clone()));
+                all.extend(t.variants.into_iter().map(|v| of_it(v.worktree_path)));
+            }
+            Ok(all)
+        })
+    }
+
     /// Asked right before its files go: the task may have been reopened a moment ago.
-    fn is_at_rest(&self, w: &WorktreeRecord) -> Result<bool, CaptainError> {
+    fn is_at_rest(
+        &self,
+        home: &Path,
+        task_id: &str,
+        trial: Option<&str>,
+    ) -> Result<bool, CaptainError> {
+        // The person can have a done task checked again: its commands build and test there, and no
+        // run says so.
+        let checks = InFlightFile::new(home).load();
+        if checks.contains_key(task_id) {
+            return Ok(false);
+        }
         let live = RunListParams {
-            task_id: Some(w.task_id.clone()),
+            task_id: Some(task_id.to_owned()),
             live: Some(true),
             ..RunListParams::default()
         };
         self.store().query(|c| {
-            let intent = c.task_row(&w.task_id)?.intent;
-            Ok(matches!(intent, TaskIntent::Done | TaskIntent::Cancelled)
-                && c.run_list(&live)?.items.is_empty())
+            let over = match trial {
+                Some(id) => c.trial_get(id)?.trial.state != TrialState::Running,
+                None => matches!(
+                    c.task_row(task_id)?.intent,
+                    TaskIntent::Done | TaskIntent::Cancelled
+                ),
+            };
+            Ok(over && c.run_list(&live)?.items.is_empty())
         })
     }
 
@@ -88,6 +124,7 @@ mod tests {
 
     use super::super::tests::{Fx, fx};
     use super::*;
+    use crate::domains::verify::in_flight::Saved;
     use crate::testkit::{commit_file, create, live_run, set_intent};
 
     /// A task whose worktree has what a build leaves, and other ignored files.
@@ -118,7 +155,7 @@ mod tests {
         set_intent(&f.store, &talking, TaskIntent::Done);
         live_run(&f.store, Some(&talking), captain_core::RunRole::Worker);
 
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
+        assert_eq!(f.wt.drop_build_output(&f.rt.config.home).await.unwrap(), 1);
         assert!(!done_dir.join("rust/target").exists());
         for kept in ["data/set.csv", ".env", "notes.md"] {
             assert!(done_dir.join(kept).exists(), "{kept}");
@@ -126,7 +163,21 @@ mod tests {
         for dir in [open_dir, talking_dir] {
             assert!(dir.join("rust/target/debug/app").exists());
         }
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
+        assert_eq!(f.wt.drop_build_output(&f.rt.config.home).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_done_task_that_is_checked_again_keeps_it() {
+        let f = fx();
+        let (id, dir) = built(&f, "t").await;
+        set_intent(&f.store, &id, TaskIntent::Done);
+        let home = &f.rt.config.home;
+        let checks = InFlightFile::new(home);
+        checks.set(&id, Saved::default());
+        assert_eq!(f.wt.drop_build_output(home).await.unwrap(), 0);
+        assert!(dir.join("rust/target/debug/app").exists());
+        checks.forget(&id);
+        assert_eq!(f.wt.drop_build_output(home).await.unwrap(), 1);
     }
 
     #[tokio::test]
@@ -137,7 +188,7 @@ mod tests {
         let tag = std::str::from_utf8(SIGNATURE).unwrap();
         commit_file(&dir, "fixtures/CACHEDIR.TAG", tag);
         set_intent(&f.store, &id, TaskIntent::Done);
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
+        assert_eq!(f.wt.drop_build_output(&f.rt.config.home).await.unwrap(), 1);
         assert!(dir.join("fixtures/CACHEDIR.TAG").exists());
     }
 }
