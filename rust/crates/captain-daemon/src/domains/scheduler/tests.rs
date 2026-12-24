@@ -596,3 +596,6 @@ async fn a_leader_ending_on_a_question_files_it_for_the_person() {
         .unwrap();
     assert_eq!(open_asks(&h, &root).len(), 1, "its own open ask is enough");
 }
+
+#[path = "lessons_tests.rs"]
+mod lessons;
