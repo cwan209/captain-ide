@@ -3,6 +3,7 @@
 //! brief lists it as done, and the agent built on what was not there without a word (exploratory
 //! TQ35, 12/23). It is told what is missing and where it is.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -41,18 +42,27 @@ impl Worktrees {
             "--cherry-pick",
             "--right-only",
             "--no-merges",
-            "--format=%h %s",
+            "--format=%H %h %s",
             &range,
         ];
         let got = self.raw(repo, &args).await;
-        let mut all: Vec<&str> = Vec::new();
-        for line in got.stdout.lines().filter(|_| got.code == 0) {
-            // Taken in before, with the person's word.
-            let sha = line.split(' ').next().unwrap_or_default();
-            if !self.is_ancestor(repo, sha, &mine).await {
-                all.push(line);
-            }
+        if got.code != 0 || got.stdout.is_empty() {
+            return None;
         }
+        // The others were taken in before, with the person's word. Asked once for all: one question
+        // per commit held up each agent for a minute where main is thousands ahead.
+        let not_here = [
+            "rev-list",
+            &format!("refs/heads/{name}"),
+            &format!("^{mine}"),
+        ];
+        let not_here = self.raw(repo, &not_here).await;
+        let not_here: HashSet<&str> = not_here.stdout.lines().collect();
+        let all: Vec<&str> = (got.stdout.lines())
+            .filter_map(|l| l.split_once(' '))
+            .filter(|(sha, _)| not_here.contains(sha))
+            .map(|(_, line)| line)
+            .collect();
         if all.is_empty() {
             return None;
         }

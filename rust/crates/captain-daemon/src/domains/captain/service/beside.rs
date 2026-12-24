@@ -13,11 +13,21 @@ use crate::domains::app_language::language_nudge;
 use crate::domains::captain::chat::wire_text;
 use crate::domains::captain::prompt_rev::{captain_prompt, read_note, write_seen};
 
-/// The person's newest words that got notes this way, and whether new instructions were among them.
+/// The person's newest words that got notes this way, and what of those notes is due again when the
+/// person takes the words back.
 #[derive(Debug)]
 pub(super) struct Beside {
     words: String,
     instructions: bool,
+    mentions: Vec<String>,
+}
+
+/// What `deliver` put under its newest message.
+#[derive(Debug)]
+pub(super) struct LastNote {
+    pub turn_id: String,
+    pub text: String,
+    pub mentions: Vec<String>,
 }
 
 impl Captain {
@@ -55,7 +65,8 @@ impl Captain {
             }
         }
         let instructions = !notes.is_empty();
-        notes.extend(self.take_mentions());
+        let mentions = self.take_mentions();
+        notes.extend(mentions.iter().cloned());
         if let Some(digest) = self.digest_update(Some(&session)) {
             self.digest_given(Some(&digest), Some(&session));
             notes.push(digest.1);
@@ -68,6 +79,7 @@ impl Captain {
         self.lock().beside = Some(Beside {
             words: text.to_owned(),
             instructions,
+            mentions,
         });
         Some(notes.join("\n\n"))
     }
@@ -89,9 +101,27 @@ impl Captain {
         }
     }
 
-    pub(super) fn take_mentions(&self) -> Option<String> {
-        let waiting = std::mem::take(&mut self.lock().mentions);
-        (!waiting.is_empty()).then(|| waiting.join("\n\n"))
+    pub(super) fn take_mentions(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().mentions)
+    }
+
+    pub(super) fn noted(&self, turn_id: &str, text: String, mentions: Vec<String>) {
+        self.lock().last_note = (!text.is_empty()).then(|| LastNote {
+            turn_id: turn_id.to_owned(),
+            text,
+            mentions,
+        });
+    }
+
+    pub(super) fn last_noted(&self) -> Option<String> {
+        self.lock().last_note.as_ref().map(|n| n.turn_id.clone())
+    }
+
+    /// The message they went along with did not reach Captain: they wait for the next one.
+    pub(super) fn mention_again(&self, mut mentions: Vec<String>) {
+        let mut st = self.lock();
+        mentions.append(&mut st.mentions);
+        st.mentions = mentions;
     }
 
     /// The person took `text` back before Captain read it: the notes beside it are due again.
@@ -105,12 +135,12 @@ impl Captain {
             }
             taken
         };
-        if let (
-            Some(Beside {
-                instructions: true, ..
-            }),
-            Some(session),
-        ) = (taken, session)
+        let Some(taken) = taken else {
+            return;
+        };
+        self.mention_again(taken.mentions);
+        if taken.instructions
+            && let Some(session) = session
         {
             write_seen(&self.opts.home, session, "taken back").await;
         }

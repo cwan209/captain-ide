@@ -1,6 +1,6 @@
 //! New work starts from what was merged on the host, not from a checkout nobody pulled (12/23).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -95,9 +95,16 @@ async fn commits_the_person_did_not_push_stay_out_of_a_pull_request() {
     let pushed = sh_git(&h.repo, &["rev-parse", "main"]);
     commit_file(&h.repo, "mine.txt", "x\n");
     let t = create(&h.st, json!({"title": "next"}));
-    assert_eq!(h.wt.ensure(&t.id).await.unwrap().base_sha, pushed);
+    let tree = h.wt.ensure(&t.id).await.unwrap();
+    assert_eq!(tree.base_sha, pushed);
     let told = h.wt.persons_commits(&h.repo, &t.id).await.unwrap();
     assert!(told.contains("mine.txt"), "{told}");
+    // Brought in with the person's word: no news any more, the ones after it are.
+    sh_git(Path::new(&tree.path), &["merge", "-q", "main"]);
+    assert_eq!(h.wt.persons_commits(&h.repo, &t.id).await, None);
+    commit_file(&h.repo, "later.txt", "x\n");
+    let told = h.wt.persons_commits(&h.repo, &t.id).await.unwrap();
+    assert!(told.contains("later.txt") && !told.contains("mine.txt"));
 
     // Both sides moved: what was merged there is in it, too.
     let merged = h.merge_there("theirs.txt");

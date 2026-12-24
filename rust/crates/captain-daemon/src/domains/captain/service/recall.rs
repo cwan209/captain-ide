@@ -192,15 +192,19 @@ impl Captain {
     async fn take_note_back(&self, live: &Run, turn_id: &str) {
         let note = {
             let mut st = self.lock();
-            if st.last_note.as_ref().is_none_or(|(t, _)| t != turn_id) {
+            if st.last_note.as_ref().is_none_or(|n| n.turn_id != turn_id) {
                 return;
             }
             // Not empty, which would read the last one back from its file.
             "taken back".clone_into(&mut st.digest_seen);
             st.last_note.take()
         };
-        if let (Some((_, note)), Some(session)) = (note, live.session_ref.as_deref())
-            && note.starts_with("[system] Your instructions changed")
+        let Some(note) = note else {
+            return;
+        };
+        self.mention_again(note.mentions);
+        if let Some(session) = live.session_ref.as_deref()
+            && note.text.starts_with("[system] Your instructions changed")
         {
             write_seen(&self.opts.home, session, "taken back").await;
         }
