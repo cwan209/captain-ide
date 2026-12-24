@@ -10,6 +10,7 @@ use captain_protocol::CaptainError;
 
 use super::pr_status::pr_status_of;
 use crate::clock::ms_from_iso;
+use crate::domains::scheduler::after_merge;
 use crate::domains::subscriptions::pr_links::prs_in;
 
 /// GitHub allows 5000 such requests an hour; one poll is one request, however many PRs it reads.
@@ -28,6 +29,15 @@ pub(super) fn is_awaited(c: &Core, source: &Source, now_ms: i64) -> Result<bool,
         return Ok(false);
     }
     let seen: BTreeMap<String, ItemState> = c.source_items(&source.id)?;
+    let waited_for = after_merge::prs_waited_for(c)?;
+    let open = |key: &String| {
+        seen.get(key)
+            .and_then(|it| pr_status_of(&it.snapshot))
+            .is_some_and(|s| s.state == "OPEN")
+    };
+    if waited_for.iter().any(open) {
+        return Ok(true);
+    }
     let tasks = c.task_nodes()?;
     Ok(prs.iter().filter(|a| a.created_by == "system").any(|a| {
         let new = ms_from_iso(&a.created_at).is_some_and(|at| now_ms - at < NEW_PR_MS);

@@ -7,10 +7,10 @@ mod rows;
 mod scope;
 
 pub use commands::{
-    AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, DeleteParams,
-    DeleteResult, IdParams, LogParams, MoveParams, PickResult, PlanSeen, RemoveDepResult, SeenTask,
-    SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams,
-    UpdateResult,
+    AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
+    DeleteParams, DeleteResult, IdParams, LogParams, MoveParams, PickResult, PlanSeen,
+    RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult,
+    UnarchiveResult, UpdateParams, UpdateResult,
 };
 pub(crate) use queries::NodesCache;
 pub use queries::{

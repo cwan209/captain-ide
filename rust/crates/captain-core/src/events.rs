@@ -217,7 +217,8 @@ impl Core {
 
     /// Whether a subtask was finished under the task, or the task came out of the archive, after
     /// its own last status change; or that change was someone resuming it (blocked back to todo:
-    /// paused with every subtask done, a tree stood still for good, 12/23). One that was finished elsewhere and moved in later doesn't
+    /// paused with every subtask done, a tree stood still for good, 12/23), or taking back that it
+    /// was cancelled before it was done (in the middle of its check, C28). One that was finished elsewhere and moved in later doesn't
     /// count, nor does a tree the person took up again with nothing new done in it.
     pub fn news_since_last_status(&self, task_id: &str) -> Result<bool> {
         let v = crate::sql::scalar(
@@ -232,6 +233,11 @@ impl Core {
              WHERE ((e.entity_id = ?1 AND e.type = 'task.unarchived')
                     OR (e.entity_id = ?1 AND e.type = 'task.updated' AND e.actor <> 'system'
                         AND e.was = 'blocked' AND e.now = 'todo')
+                    OR (e.entity_id = ?1 AND e.type = 'task.updated' AND e.actor <> 'system'
+                        AND e.was = 'cancelled' AND e.now = 'todo'
+                        AND (SELECT c.was FROM ev c WHERE c.entity_id = ?1 AND c.now = 'cancelled'
+                               AND c.was <> 'cancelled' AND c.type = 'task.updated' AND c.seq < e.seq
+                             ORDER BY c.seq DESC LIMIT 1) <> 'done')
                     OR (e.entity_id <> ?1 AND e.type = 'task.updated' AND e.now = 'done' AND e.was <> 'done'
                         AND NOT EXISTS (SELECT 1 FROM ev m WHERE m.entity_id = e.entity_id
                                         AND m.type = 'task.moved' AND m.seq > e.seq)))
@@ -373,18 +379,25 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
             &to_columns(obj(p, "after")?, tasks::COLUMNS)?,
         ),
         "task.deps_changed" => {
-            let (added, dep) = match p.get("added").and_then(Value::as_object) {
+            let one = |key: &str| p.get(key).and_then(Value::as_object);
+            let set = one("waits").or_else(|| one("merged"));
+            let (added, dep) = match one("added").or(set) {
                 Some(d) => (true, d),
                 None => (false, obj(p, "removed")?),
             };
             let from = text(dep.get("blockerId"));
             let to = text(dep.get("blockedId"));
-            let sql = if added {
-                "INSERT INTO task_deps (blocker_id, blocked_id) VALUES (?1, ?2)"
+            if !added {
+                let sql = "DELETE FROM task_deps WHERE blocker_id = ?1 AND blocked_id = ?2";
+                return execute(conn, sql, &[&from, &to]).map(drop);
+            }
+            let until = dep.get("untilMerged").and_then(Value::as_bool);
+            let sql = if set.is_some() {
+                "UPDATE task_deps SET until_merged = ?3 WHERE blocker_id = ?1 AND blocked_id = ?2"
             } else {
-                "DELETE FROM task_deps WHERE blocker_id = ?1 AND blocked_id = ?2"
+                "INSERT INTO task_deps (blocker_id, blocked_id, until_merged) VALUES (?1, ?2, ?3)"
             };
-            execute(conn, sql, &[&from, &to]).map(drop)
+            execute(conn, sql, &[&from, &to, &until]).map(drop)
         }
         "task.archived" | "task.unarchived" => {
             let archived_at = if e.kind == "task.archived" {

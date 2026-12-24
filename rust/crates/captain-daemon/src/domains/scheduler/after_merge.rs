@@ -1,0 +1,173 @@
+//! Work the person asked for "once I have merged that PR". Captain knew the PR and still asked to be
+//! told of the merge (real Claude, 12/24). Such a task waits for the merge, not only for the other
+//! task to be done, and then starts by itself. What stands in the database decides, so that a merge
+//! during a restart is not missed.
+
+use std::collections::HashSet;
+
+use captain_core::domains::tasks::{HistoryParams, LogParams};
+use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::{Core, TaskDep, TaskIntent};
+use captain_protocol::CaptainError;
+use serde_json::Value;
+
+use super::Scheduler;
+use crate::clock::ms_from_iso;
+use crate::domains::sources::pr_checks::last_seen;
+use crate::domains::subscriptions::pr_links::prs_in;
+
+/// Begins the note on a task whose turn will not come by itself. Captain reads it.
+const NEVER: &str = "Waits for a merge that will not come: ";
+/// Shipping opens the PR right after the check; checks of a push can take a while.
+const PR_COMES_MS: i64 = 10 * 60_000;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Stand {
+    Waits,
+    Merged,
+    Never(&'static str),
+}
+
+/// The PRs that bring the work of `task`: its own and those under it, else those of the nearest task
+/// above it that has any.
+fn prs_of(c: &Core, task: &str) -> Result<Vec<String>, CaptainError> {
+    let mut at = Some(task.to_owned());
+    while let Some(id) = at {
+        let prs = c.artifact_list(&ArtifactListParams {
+            root_id: Some(id.clone()),
+            kind: Some("pr".into()),
+            ..ArtifactListParams::default()
+        })?;
+        let keys: Vec<String> = prs
+            .iter()
+            .flat_map(|a| prs_in(&a.ref_))
+            .map(|(key, _)| key)
+            .collect();
+        if !keys.is_empty() {
+            return Ok(keys);
+        }
+        at = c.task_row(&id)?.parent_id;
+    }
+    Ok(Vec::new())
+}
+
+/// The PRs whose merge a task waits for: their sources are looked at often.
+pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
+    let mut out = HashSet::new();
+    for dep in c.deps_until_merged()? {
+        out.extend(prs_of(c, &dep.blocker_id)?);
+    }
+    Ok(out)
+}
+
+fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
+    let first = c.task_row(&dep.blocker_id)?;
+    match first.intent {
+        TaskIntent::Cancelled => return Ok(Stand::Never("it was cancelled")),
+        TaskIntent::Done => {}
+        _ if first.archived_at.is_some() => return Ok(Stand::Never("it was archived unfinished")),
+        _ => return Ok(Stand::Waits),
+    }
+    let prs = prs_of(c, &first.id)?;
+    if prs.is_empty() {
+        let tree = c.worktree_for_task(&first.id)?;
+        // Without a repository there is nothing to merge, and Captain may have merged it itself.
+        if tree.is_none_or(|w| w.merged_sha.is_some()) {
+            return Ok(Stand::Merged);
+        }
+        let old = ms_from_iso(&first.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS);
+        return Ok(if old {
+            Stand::Never("it is done and has no PR")
+        } else {
+            Stand::Waits
+        });
+    }
+    let mut states = Vec::new();
+    for key in &prs {
+        states.push(last_seen(c, key)?.map(|s| s.state));
+    }
+    let all = |over: &[&str]| {
+        states
+            .iter()
+            .all(|s| s.as_deref().is_some_and(|s| over.contains(&s)))
+    };
+    Ok(if all(&["CLOSED"]) {
+        Stand::Never("its PR was closed without a merge")
+    } else if all(&["MERGED", "CLOSED"]) {
+        Stand::Merged
+    } else {
+        Stand::Waits
+    })
+}
+
+/// What Captain reads when such a note is written; `None` for any other.
+#[must_use]
+pub fn news(event: &Value) -> Option<&str> {
+    event
+        .pointer("/payload/text")?
+        .as_str()
+        .filter(|t| t.starts_with(NEVER))
+}
+
+fn never(c: &Core, dep: &TaskDep, why: &str) -> Result<String, CaptainError> {
+    let (first, then) = (c.task_row(&dep.blocker_id)?, c.task_row(&dep.blocked_id)?);
+    Ok(format!(
+        "{NEVER}\"{}\" was to start once the PR of \"{}\" is merged, but {why}. It does not start by itself now. Ask the person in one line with `capi captain say` whether they still want it. If they do: `capi task unblock {} {then}`, then `capi run start {then}`; if not, cancel it.",
+        then.title,
+        first.title,
+        first.id,
+        then = then.id,
+    ))
+}
+
+impl Scheduler {
+    /// Lets the tasks go whose PR is merged, and says once which will wait in vain.
+    pub(super) fn settle_merges(&self) -> Result<(), CaptainError> {
+        let now = self.rt.clock.now_ms();
+        let looked = self.store.query(|c| {
+            let mut out = Vec::new();
+            for dep in c.deps_until_merged()? {
+                let then = c.task_row(&dep.blocked_id)?;
+                if then.archived_at.is_some() || then.intent != TaskIntent::Todo {
+                    continue;
+                }
+                let note = match stand(c, &dep, now)? {
+                    Stand::Waits => continue,
+                    Stand::Merged => None,
+                    Stand::Never(why) => Some(never(c, &dep, why)?),
+                };
+                out.push((dep, note));
+            }
+            Ok::<_, CaptainError>(out)
+        })?;
+        for (dep, note) in looked {
+            let Some(text) = note else {
+                tracing::info!(task = dep.blocked_id, after = dep.blocker_id, "merged");
+                self.store
+                    .command_as("system", |c, ctx| c.task_dep_merged(ctx, &dep))?;
+                continue;
+            };
+            let p = HistoryParams {
+                id: dep.blocked_id.clone(),
+                limit: Some(200),
+                ..HistoryParams::default()
+            };
+            let said = self.store.query(|c| c.task_history(&p))?;
+            if said.items.iter().any(|i| i.text.contains(&text)) {
+                continue;
+            }
+            let p = LogParams {
+                id: dep.blocked_id,
+                kind: "note".into(),
+                text,
+            };
+            self.store
+                .command_as("system", |c, ctx| c.task_log(ctx, &p))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "after_merge_tests.rs"]
+mod tests;

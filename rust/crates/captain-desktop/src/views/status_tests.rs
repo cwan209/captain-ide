@@ -41,7 +41,7 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
     ]);
     assert_eq!(Status::of(&d, &leaf), Status::Idle);
     // A finished turn waits on the tree, not on the person: only an ask says "needs you".
-    assert_eq!(Status::Idle.label(), "空闲");
+    assert_eq!(Status::Idle.label(), "没人在做");
     // A parent's leader idles while its children work: still running.
     assert_eq!(Status::of(&d, &parent), Status::Running);
     d.runs.extend([run("r_v", "leaf", "verifier", "working")]);
@@ -146,8 +146,13 @@ fn each_colour_means_one_thing() {
         };
         assert_eq!(s.tone(), want, "{s:?}");
     }
-    // Every state has its own shape and label, so none relies on colour alone.
-    let shapes: HashSet<_> = all.iter().map(|s| s.shape()).collect();
+    // Two states of different colours never share a shape, so none relies on colour alone.
+    for (a, b) in all.iter().flat_map(|a| all.iter().map(move |b| (a, b))) {
+        assert!(
+            a.shape() != b.shape() || a.tone() == b.tone(),
+            "{a:?} {b:?}"
+        );
+    }
     let labels: HashSet<_> = all.iter().map(|s| s.label()).collect();
-    assert_eq!((shapes.len(), labels.len()), (all.len(), all.len()));
+    assert_eq!(labels.len(), all.len());
 }

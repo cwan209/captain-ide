@@ -143,6 +143,12 @@ impl PlanPage {
                     "You picked “{}”. The leader is changing the plan.",
                     s.name
                 )
+            } else if self.unmet(&d) {
+                tf!(
+                    "你选了「{}」，但交回来的计划没有按它改。可以再交一次，或者改选推荐的。",
+                    "You picked “{}”, but the plan came back without it. Send it again, or pick the recommended one.",
+                    s.name
+                )
             } else {
                 tf!(
                     "你选了「{}」。点上面的「交给负责人改」，计划会按它改好再请你批准。",
