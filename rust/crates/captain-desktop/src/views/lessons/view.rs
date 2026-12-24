@@ -18,13 +18,13 @@ use super::model::{Lesson, parse_list};
 use super::{given, waiting};
 use crate::app::nav;
 use crate::app::routes::Route;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::view::{self as library, Line};
 use crate::views::library::{self as shelves, Shelf};
 use crate::views::settings::{Settings, config_path};
 use crate::views::{Call, failed};
+use crate::{t, tf};
 
 pub fn page(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| LessonsView::new(window, cx)).into()
@@ -98,11 +98,17 @@ impl LessonsView {
 
     fn load(cx: &mut Context<Self>) {
         let store = nav::store(cx);
-        let task = store
-            .read(cx)
-            .call("lesson.list", &json!({}), &CallOptions::default(), cx);
+        let opts = CallOptions::default();
+        let task = store.read(cx).call("lesson.list", &json!({}), &opts, cx);
+        let removed = json!({ "state": "removed" });
+        let removed = store.read(cx).call("lesson.list", &removed, &opts, cx);
         cx.spawn(async move |this, cx| {
-            let reply = task.await.and_then(parse_list);
+            // An older daemon removes none and refuses the word.
+            let removed = removed.await.and_then(parse_list).unwrap_or_default();
+            let reply = task.await.and_then(parse_list).map(|mut items| {
+                items.extend(removed);
+                items
+            });
             let _ = this.update(cx, |this, cx| match reply {
                 // Read after every line a task logs: mostly nothing is new.
                 Ok(items) if this.listed && items == this.items && this.error.is_none() => {}
@@ -251,7 +257,7 @@ impl LessonsView {
                     when: shelves::when(&l.updated_at),
                     title: l.title.clone().into(),
                     sub: Some(l.sub()),
-                    old: false,
+                    old: l.removed(),
                     open: self.open.as_ref() == Some(&l.id),
                 };
                 let id = l.id.clone();
@@ -321,8 +327,21 @@ impl LessonsView {
             let quote = (!l.evidence.is_empty()).then(|| evidence(&l.evidence, cx));
             let body = div().id("lesson-body").test_support();
             let body = body.aria_label(l.body.clone()).child(l.body.clone());
+            let why = l.removed_why.as_ref().filter(|_| l.removed()).map(|why| {
+                let why = tf!(
+                    "每周整理时删掉的：{why}",
+                    "Removed by the weekly tidy-up: {why}"
+                );
+                div()
+                    .id("lesson-why")
+                    .test_support()
+                    .aria_label(why.clone())
+                    .child(why)
+                    .into_any_element()
+            });
             [
                 Some(library::head(&l.title, meta, None, cx)),
+                why,
                 Some(body.into_any_element()),
                 quote,
                 Some(self.buttons(l, cx)),
@@ -350,9 +369,10 @@ impl LessonsView {
     }
 
     fn save_buttons(&self, cx: &Context<Self>) -> AnyElement {
-        let waits = self.shown().is_some_and(Lesson::waits);
-        let save = if waits {
+        let save = if self.shown().is_some_and(Lesson::waits) {
             t!("就这样留下", "Keep this")
+        } else if self.shown().is_some_and(Lesson::removed) {
+            t!("就这样恢复", "Bring this back")
         } else {
             t!("保存", "Save")
         };
@@ -380,7 +400,15 @@ impl LessonsView {
         } else {
             t!("丢掉", "Drop")
         };
-        let (edit_label, says) = if l.waits() {
+        let (edit_label, says) = if l.removed() {
+            (
+                t!("改一下再恢复", "Reword and bring back"),
+                t!(
+                    "以后的任务不再拿到它。恢复后，整理时不会再删它。",
+                    "Later tasks no longer get it. Once you bring it back, the tidy-up leaves it alone."
+                ),
+            )
+        } else if l.waits() {
             (
                 t!("改一下再留下", "Reword and keep"),
                 t!(
@@ -398,18 +426,25 @@ impl LessonsView {
             )
         };
         let keep = l.keep();
+        let (keep_label, keeping) = if l.removed() {
+            (t!("恢复", "Bring back"), t!("恢复", "Bringing back"))
+        } else {
+            (t!("留下", "Keep"), t!("留下", "Keeping"))
+        };
         v_flex()
             .gap_3()
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(says))
             .child(
                 h_flex()
                     .gap_2()
-                    .when(l.waits(), |d| {
-                        d.child(parts::primary("lesson-keep", t!("留下", "Keep")).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.decide(&keep, t!("留下", "Keeping"), cx);
-                            }),
-                        ))
+                    .when(l.waits() || l.removed(), |d| {
+                        d.child(
+                            parts::primary("lesson-keep", keep_label).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.decide(&keep, keeping, cx);
+                                },
+                            )),
+                        )
                     })
                     .child(
                         parts::secondary("lesson-edit", edit_label, cx)
@@ -433,8 +468,8 @@ fn is_on() -> bool {
 fn how(on: bool) -> &'static str {
     if on {
         t!(
-            "任务做完几分钟后，值得记的会出现在这里，每个任务最多三条，直接给同一个仓库以后的任务看。不要的在这里丢掉。",
-            "A few minutes after a task is finished, what is worth noting shows here, at most three a task. Later tasks in the same repository get it. Drop here what you do not want."
+            "任务做完几分钟后，值得记的会出现在这里，每个任务最多三条，直接给同一个仓库以后的任务看。不要的在这里丢掉。每周自动整理一次，删掉重复的和过时的；删了的也列在这里，可以恢复。",
+            "A few minutes after a task is finished, what is worth noting shows here, at most three a task. Later tasks in the same repository get it. Drop here what you do not want. Once a week repeats and outdated ones are removed; those stay listed here, and you can bring them back."
         )
     } else {
         t!(
