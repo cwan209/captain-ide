@@ -36,9 +36,9 @@ click id:plan-approve
 wait 600
 find id:plan-bar
 # Drag a row's ⇢ onto another row: it now waits for that one.
-drag id:table-waitdrag-t_00000000000000000000000000000004 to id:table-row-t_00000000000000000000000000000002 duration=900
+drag id:table-waitdrag-t_00000000000000000000000000000004 to id:table-row-t_00000000000000000000000000000003 duration=900
 wait 600
-find label:"「重试日志接进 capi doctor」现在等「client 层加指数退避」做完"
+find label:"「重试日志接进 capi doctor」现在等「只重试幂等调用」做完"
 screenshot real-03-edited.png
 click id:tab-diff
 wait 1500
