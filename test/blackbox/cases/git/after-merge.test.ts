@@ -65,7 +65,7 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     await until('the second to start', async () => (await node(w, then.id)).currentRunId !== null);
   });
 
-  test('does not start when the PR is closed, and Captain hears why', async () => {
+  test('does not start when the PR is closed, and Quoll hears why', async () => {
     const { w, then, look } = await waiting();
     await look('CLOSED');
     const told = async () =>

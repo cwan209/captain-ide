@@ -205,7 +205,7 @@ impl Worktrees {
         let work = if self.dirty_files(dir).await?.is_empty() {
             self.g(dir, &["rev-parse", "HEAD"]).await?
         } else {
-            let message = "Uncommitted work of the eval run (committed by Captain)";
+            let message = "Uncommitted work of the eval run (committed by Quoll)";
             match self.snapshot(dir, message).await? {
                 Snapshot::Commit(sha) => sha,
                 Snapshot::Unsaveable => return Ok(false),
@@ -569,7 +569,7 @@ impl Worktrees {
         if tree.trim() == head_tree.trim() {
             return Ok(false);
         }
-        let msg = "Uncommitted work at the end of the eval run (committed by Captain)";
+        let msg = "Uncommitted work at the end of the eval run (committed by Quoll)";
         let args = ["commit-tree", tree.trim(), "-p", "HEAD", "-m", msg];
         let sha = if let Ok(s) = self.g(dir, &args).await {
             s
@@ -577,7 +577,7 @@ impl Worktrees {
             // No identity configured for the person: the commit still needs one.
             let mut named = vec![
                 "-c",
-                "user.name=Captain",
+                "user.name=Quoll",
                 "-c",
                 "user.email=captain@localhost",
             ];

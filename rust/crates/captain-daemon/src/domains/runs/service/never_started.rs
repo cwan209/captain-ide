@@ -68,7 +68,7 @@ impl Runs {
             Err(e) => {
                 tracing::error!(run_id = run.id, error = %e, "could not start a run again");
                 let what = format!(
-                    "The Captain daemon stopped before run {} began, and starting it again failed",
+                    "The Quoll daemon stopped before run {} began, and starting it again failed",
                     run.id
                 );
                 self.could_not_start(run, item.was, false, &what, &e);

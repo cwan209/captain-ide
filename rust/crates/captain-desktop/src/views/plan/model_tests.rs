@@ -79,7 +79,7 @@ fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
         task_id: Some("t_r".into()),
         kind: "plan_review".into(),
         author: "captain".into(),
-        body: "请审核\nSend it back to Captain\n---\n先做后端".into(),
+        body: "请审核\nSend it back to Quoll\n---\n先做后端".into(),
         ..ReviewAsk::default()
     }];
     d.nodes[3].acceptance = String::new();
@@ -99,7 +99,7 @@ fn the_bar_says_what_approve_would_refuse_and_who_wrote_the_note() {
             "1 条评论没解决",
         ]
     );
-    assert_eq!(b.note.as_deref(), Some("Captain：先做后端"));
+    assert_eq!(b.note.as_deref(), Some("Quoll：先做后端"));
     assert!(b.can_send_back);
     assert_eq!(b.approve.call.params["expectVersion"], 4);
 }

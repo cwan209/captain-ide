@@ -396,7 +396,7 @@ impl PlanData {
             return t!("你", "You").into();
         }
         if author == "captain" {
-            return "Captain".into();
+            return "Quoll".into();
         }
         if let Some(run) = author.strip_prefix("run:") {
             return self.runs.get(run).map_or_else(
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(d.author("user"), "你");
         assert_eq!(d.author("run:r_1"), "计划检查");
         assert_eq!(d.author("run:r_2"), "agent");
-        assert_eq!(d.author("captain"), "Captain");
+        assert_eq!(d.author("captain"), "Quoll");
     }
 
     #[test]
