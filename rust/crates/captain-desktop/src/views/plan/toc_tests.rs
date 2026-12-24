@@ -119,31 +119,43 @@ fn a_part_that_is_gone_leaves_the_overview(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_page_goes_with_a_task_that_becomes_a_part_or_stops_being_one(cx: &mut TestAppContext) {
+fn the_page_goes_with_the_task_on_it(cx: &mut TestAppContext) {
     let (handle, page) = open(1400., cx);
-    let part = shop::id("30");
-    click(handle, &format!("plan-go-{part}"), cx);
-    let whole = cx.update(|cx| page.read(cx).data.clone());
-    let mut bare = whole.clone();
-    bare.nodes.retain(|n| n.parent_id.as_ref() != Some(&part));
+    let (part, other) = (shop::id("30"), shop::id("10"));
     let show = |d: &super::data::PlanData, cx: &mut TestAppContext| {
         cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
         cx.run_until_parked();
         cx.update(|cx| page.read(cx).section())
     };
-    assert_eq!(show(&bare, cx), Some(Section::Rest));
-    assert!(there(handle, &row("30"), cx) && !there(handle, "plan-goal", cx));
-    assert_eq!(show(&whole, cx), Some(Section::Part(part.clone())));
-    assert!(there(handle, &row("31"), cx));
+    let whole = cx.update(|cx| page.read(cx).data.clone());
+    // Its last subtask gone, or new ones in it: it stays the part it was.
+    click(handle, &format!("plan-go-{part}"), cx);
+    let mut bare = whole.clone();
+    bare.nodes.retain(|n| n.parent_id.as_ref() != Some(&part));
+    for d in [&bare, &whole] {
+        assert_eq!(show(d, cx), Some(Section::Part(part.clone())));
+    }
+    // Moved under another part, it shows there.
+    let mut moved = whole.clone();
+    for n in moved.nodes.iter_mut().filter(|n| n.id == part) {
+        n.parent_id = Some(other.clone());
+    }
+    assert_eq!(show(&moved, cx), Some(Section::Part(other)));
 
-    // Someone who went there on their own stays, unless the subtask is theirs.
-    show(&bare, cx);
-    cx.update(|cx| page.update(cx, |p, _| p.split = None));
-    assert_eq!(show(&whole, cx), Some(Section::Overview));
-    show(&bare, cx);
-    click(handle, "plan-go-rest", cx);
-    cx.update(|cx| page.update(cx, |p, _| p.split = Some(part.clone())));
-    assert_eq!(show(&whole, cx), Some(Section::Part(part)));
+    // A plan of one level is one page. The person's first subtask divides it; an agent's does not
+    // take the person anywhere.
+    let mut flat = whole.clone();
+    flat.nodes
+        .retain(|n| n.parent_id.is_none() || n.parent_id.as_ref() == Some(&whole.root_id));
+    for (split, to) in [
+        (None, Section::Overview),
+        (Some(part.clone()), Section::Part(part.clone())),
+    ] {
+        cx.update(|cx| page.update(cx, |p, _| p.chosen = Section::Overview));
+        assert_eq!(show(&flat, cx), None);
+        cx.update(|cx| page.update(cx, |p, _| p.split = split));
+        assert_eq!(show(&whole, cx), Some(to));
+    }
 }
 
 #[gpui_kit::test]

@@ -49,27 +49,16 @@ impl PlanPage {
         cx.notify();
     }
 
-    /// A first subtask makes a part of a task that was in none, and a part that loses its last one
-    /// is none any more: the page goes with the task. It fell back to the overview, away from what
-    /// the person was editing (12/24).
+    /// The page goes with the task on it: one moved under another task shows in that part, and the
+    /// first subtask of all, which divides a plan that was one page, brings up its own part. The
+    /// page fell back to the overview, away from what the person was editing (12/24).
     pub(super) fn stay_with_tasks(&mut self, cx: &mut Context<Self>) {
-        let now = |id: &str| {
-            let there = self.data.live().any(|n| n.id == id);
-            there.then(|| of_task(&self.data, id))
+        let id = match (&self.chosen, &self.split) {
+            (Section::Part(id), _) | (Section::Overview, Some(id)) => id,
+            (Section::Overview, None) => return,
         };
-        let to = match (&self.chosen, &self.split) {
-            (Section::Part(id), _) => now(id),
-            (Section::Rest, Some(id)) => now(id).filter(|s| matches!(s, Section::Part(_))),
-            _ => None,
-        };
-        if let Some(to) = to.filter(|to| *to != self.chosen) {
-            // An agent that plans a part anew takes its tasks out before it puts others in.
-            let back = match &self.chosen {
-                Section::Part(id) if to == Section::Rest => Some(id.clone()),
-                _ => None,
-            };
-            self.choose(to, cx);
-            self.split = back;
+        if self.data.live().any(|n| n.id == *id) {
+            self.choose(of_task(&self.data, id), cx);
         }
     }
 
