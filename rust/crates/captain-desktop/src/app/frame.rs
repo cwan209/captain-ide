@@ -26,6 +26,8 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::asks::held;
 use crate::views::asks::tray::{self, Tray};
+use crate::views::home::beside::{self, Beside};
+use crate::views::home::beside_width;
 use crate::views::problems::shelf;
 use crate::{t, tf};
 
@@ -34,6 +36,15 @@ const KEEP: usize = 8;
 /// "3 min ago" is only right for a minute, and an app nobody touches draws nothing by itself.
 const MINUTE: Duration = Duration::from_secs(60);
 
+/// Where the tray of cards is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CardsAt {
+    Shut,
+    Open,
+    /// It gave its place to what stands beside the chat, and takes it again after.
+    Tucked,
+}
+
 #[allow(missing_debug_implementations)] // holds views, which are not Debug
 pub struct Frame {
     store: Entity<Store>,
@@ -41,7 +52,9 @@ pub struct Frame {
     sidebar: AnyView,
     strip: Entity<Strip>,
     tray: Entity<Tray>,
-    tray_open: bool,
+    cards: CardsAt,
+    /// What stands beside Captain's chat takes the tray's place.
+    beside: Entity<Beside>,
     /// The tray had something to show when last looked at.
     trayful: bool,
     /// Cards that pages asked for so far.
@@ -65,6 +78,7 @@ impl Frame {
         let problems = shelf::shelf(cx);
         let tray = cx.new(Tray::new);
         let answers = held::answers(cx);
+        let beside = beside::beside(cx);
         let subs = vec![
             cx.observe_in(&tray, window, |this, _, window, cx| this.look(window, cx)),
             cx.subscribe_in(&tray, window, |this, _, _: &tray::Closed, _, cx| {
@@ -75,6 +89,16 @@ impl Frame {
                 let wants = answers.read(cx).wants;
                 if std::mem::replace(&mut this.wants, wants) != wants {
                     this.turn_to_tray(window, cx);
+                }
+            }),
+            cx.observe_in(&beside, window, |this, _, window, cx| {
+                if !this.room_beside(window, cx) {
+                    if this.cards == CardsAt::Open {
+                        this.cards = CardsAt::Tucked;
+                        cx.notify();
+                    }
+                } else if this.cards == CardsAt::Tucked {
+                    this.set_tray(this.trayful && this.opens_itself(window, cx), cx);
                 }
             }),
             cx.observe(&store, |_, _, cx| cx.notify()),
@@ -91,7 +115,8 @@ impl Frame {
             sidebar,
             strip: strip::strip(cx),
             tray,
-            tray_open: false,
+            cards: CardsAt::Shut,
+            beside,
             trayful: false,
             wants: answers.read(cx).wants,
             slot: String::new(),
@@ -142,6 +167,9 @@ impl Frame {
             self.trayful = self.tray.read(cx).shows(cx);
             let open = self.trayful && self.opens_itself(window, cx);
             self.set_tray(open, cx);
+            if self.trayful && !self.room_beside(window, cx) {
+                self.cards = CardsAt::Tucked;
+            }
         }
         cx.notify();
     }
@@ -150,11 +178,25 @@ impl Frame {
     fn opens_itself(&self, window: &Window, cx: &App) -> bool {
         *self.nav.read(cx).current() == Route::Home
             && window.viewport_size().width >= px(tray::NARROW)
+            && self.room_beside(window, cx)
+    }
+
+    /// Nothing stands beside the chat on screen, or the cards have room next to it.
+    fn room_beside(&self, window: &Window, cx: &App) -> bool {
+        let tray = f32::from(rems(tray::WIDTH / 16.).to_pixels(window.rem_size()));
+        let rest = f32::from(window.viewport_size().width) - self.sidebar_w - tray;
+        let open = self.beside.read(cx).is_open() && *self.nav.read(cx).current() == Route::Home;
+        !open || beside_width::roomy_with_cards(rest)
+    }
+
+    fn tray_open(&self) -> bool {
+        self.cards == CardsAt::Open
     }
 
     fn set_tray(&mut self, open: bool, cx: &mut Context<Self>) {
-        let was = std::mem::replace(&mut self.tray_open, open);
-        if open && !was {
+        let to = if open { CardsAt::Open } else { CardsAt::Shut };
+        let was = std::mem::replace(&mut self.cards, to);
+        if open && was != CardsAt::Open {
             self.tray.update(cx, Tray::open);
         }
         cx.notify();
@@ -171,16 +213,18 @@ impl Frame {
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.tray.read(cx).shows(cx);
         let came = now && !std::mem::replace(&mut self.trayful, now);
-        if came && !self.tray_open && self.opens_itself(window, cx) {
+        if came && !self.tray_open() && self.opens_itself(window, cx) {
             // The keyboard stays where it is: what is being typed answers no card.
             self.set_tray(true, cx);
+        } else if came && !self.tray_open() && !self.room_beside(window, cx) {
+            self.cards = CardsAt::Tucked;
         }
         cx.notify();
     }
 
     /// A key the page let through goes to the open tray.
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tray_open {
+        if self.tray_open() {
             let tray = self.tray.clone();
             tray.update(cx, |t, cx| t.key(ev, window, cx));
         }
@@ -278,7 +322,7 @@ impl Frame {
             .id("needs-you")
             .test_support()
             .aria_label(SharedString::from(label.clone()))
-            .aria_expanded(self.tray_open)
+            .aria_expanded(self.tray_open())
             .flex_none()
             .px_2()
             .py_1()
@@ -288,7 +332,7 @@ impl Frame {
             .text_color(tone.hsla(cx))
             .border_1()
             .border_color(if waiting > 0 { tone } else { Tone::Border }.hsla(cx))
-            .when(self.tray_open, |d| d.bg(Tone::Selected.hsla(cx)))
+            .when(self.tray_open(), |d| d.bg(Tone::Selected.hsla(cx)))
             .child(label)
             // Taken here so a press with a little drift is a click, not a window move.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -296,7 +340,7 @@ impl Frame {
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 if ev.click_count() == 1 {
-                    if this.tray_open {
+                    if this.tray_open() {
                         this.set_tray(false, cx);
                     } else {
                         this.turn_to_tray(window, cx);
@@ -421,10 +465,12 @@ impl Frame {
 }
 
 impl Render for Frame {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let over = !self.room_beside(window, cx);
+        self.tray.update(cx, |t, _| t.over = over);
         let page = self.pages.last().map(|(_, v)| v.clone());
         // That page is the cards already.
-        let tray = self.tray_open && self.slot != Route::NeedsYou.slot();
+        let tray = self.tray_open() && self.slot != Route::NeedsYou.slot();
         tell_cmd(v_flex().id("frame"))
             .relative()
             .size_full()
