@@ -71,7 +71,10 @@ fn nothing_failed_only_when_the_lines_account_for_every_criterion() {
 #[test]
 fn a_failed_command_and_disagreeing_verifiers_read_short() {
     let r = read("Verification of \"t\" fail:\n`make lint` failed:\nbad line 3\n(exit code 2)");
-    assert_eq!(r.lead, "`make lint` failed:");
+    assert_eq!(
+        r.lead,
+        "检查命令 `make lint` 没过，最后输出：\n`bad line 3`"
+    );
     assert_eq!(r.score, None);
     assert!(r.details.contains("exit code 2"));
     let r = read(
@@ -181,4 +184,30 @@ fn a_worker_that_stopped_instead_of_mending_it_says_so_first() {
         "scheduler/still_failing.rs",
         &[STOPPED],
     )]);
+}
+
+/// "`make test` failed:" and nothing after it; that the agent had given up was nowhere.
+#[test]
+fn a_failed_command_says_what_it_printed_and_that_the_agent_stopped() {
+    let r = read(
+        "Verification of \"t\" fail (failed check 3; fixes are not converging, so this comes to you):\n`make test` failed:\nrunning\none\n\ntwo `x`\nmake: *** [test] Error 1\n\n(exit code 2)",
+    );
+    assert_eq!(
+        r.lead,
+        "检查命令 `make test` 没过，最后输出：\n`one`\n`two 'x'`\n`make: *** [test] Error 1`\n已经 3 次没过，agent 停下来等你决定。"
+    );
+    assert!(r.details.starts_with("`make test` failed:\nrunning") && r.checks.is_empty());
+    let silent = read("Verification of \"t\" fail:\n`false` failed:\n(exit code 1)");
+    assert_eq!(
+        silent.lead,
+        "检查命令 `false` 没过，最后输出：\n`(exit code 1)`"
+    );
+    crate::views::asks::daemon_text::testkit::daemon_writes(&[
+        ("verify/service.rs", &["`{}` failed:\\n{}"]),
+        (
+            "verify/service/judge.rs",
+            &["(failed check {rounds}; fixes are not converging"],
+        ),
+        ("verify/shell.rs", &["(exit code {})"]),
+    ]);
 }
