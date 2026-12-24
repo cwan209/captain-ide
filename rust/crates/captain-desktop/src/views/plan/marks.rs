@@ -5,6 +5,8 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use super::anchor::spans;
 use super::changed::{Change, Kind, Mark, diff};
 use super::data::{Field, PlanData};
@@ -17,7 +19,7 @@ use crate::{t, tf};
 const FEW: usize = 3;
 
 /// A part of the page that is marked as a whole.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Place {
     Goal,
     Opening,
@@ -37,7 +39,7 @@ pub struct Spot {
 }
 
 /// One place of the plan as it stood.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     place: Place,
     /// Whole lines of the file, less the drawings.

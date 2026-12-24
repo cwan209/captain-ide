@@ -135,3 +135,25 @@ fn a_box_says_which_part_of_the_plan_makes_it() {
     let parts: Vec<Option<u8>> = g.nodes.iter().map(|n| n.part).collect();
     assert_eq!(parts, [None, Some(0), Some(1), None]);
 }
+
+#[test]
+fn a_long_label_is_broken_into_lines() {
+    let label = |text: &str| {
+        let g = parse(&format!("flowchart TD\na[{text}]")).unwrap();
+        g.nodes[0].label.clone()
+    };
+    assert_eq!(label("Short one"), ["Short one"]);
+    assert_eq!(
+        label("Read the whole configuration file before the first request comes in"),
+        [
+            "Read the whole configuration file",
+            "before the first request comes in"
+        ]
+    );
+    let chinese = label(&"字".repeat(40));
+    assert_eq!(chinese, ["字".repeat(18), "字".repeat(18), "字".repeat(4)]);
+    let path = label(&format!("see {}", "a/".repeat(30)));
+    assert!(path.iter().all(|l| l.width() <= WIDEST), "{path:?}");
+    assert_eq!(path.concat(), format!("see{}", "a/".repeat(30)));
+    assert_eq!(label("one<br><br>two"), ["one", "", "two"]);
+}

@@ -74,6 +74,18 @@ impl PlanPage {
         self.talk.iter().filter(|c| c.new_answer).count()
     }
 
+    /// The cards with an answer to read, the latest answer first: the one just asked for was "1 more"
+    /// behind three older ones (a try with a real leader, 12/24).
+    pub(super) fn newest_answers(&self) -> Vec<&Card> {
+        let at = |c: &Card| {
+            let t = self.data.threads.iter().find(|t| t.id == c.id);
+            t.and_then(answer).map(|a| a.created_at.as_str())
+        };
+        let mut new: Vec<&Card> = self.talk.iter().filter(|c| c.new_answer).collect();
+        new.sort_by_key(|c| std::cmp::Reverse(at(c)));
+        new
+    }
+
     /// The person has read the answer in this thread.
     pub(super) fn read_answer(&mut self, thread: &str, cx: &mut Context<Self>) {
         let t = self.data.threads.iter().find(|t| t.id == thread);

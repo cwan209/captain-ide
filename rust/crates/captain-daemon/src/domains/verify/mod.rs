@@ -2,6 +2,7 @@
 
 pub mod in_flight;
 pub mod language;
+mod plain;
 pub mod service;
 pub mod shell;
 pub mod uncommitted;

@@ -5,7 +5,7 @@
 
 mod support;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use base64::Engine as _;
@@ -304,4 +304,73 @@ fn the_status_says_how_long_the_check_has_run_and_what_it_is_at(cx: &mut TestApp
     support::wait(cx, 3100);
     assert_eq!(at(cx), None);
     drop(watch);
+}
+
+/// The verdict comes after the last command, and its turn is cut short, which is no error.
+#[gpui_kit::test]
+fn the_verdict_comes_into_view_and_no_error_is_told(cx: &mut TestAppContext) {
+    let steps: String = (0..60)
+        .map(|i| call(&format!("c{i}"), "make", "[1] Build it"))
+        .collect();
+    let log: LogOf = Rc::new(RefCell::new(steps));
+    let mut d = data(&[run("r_old", "verifier", false)]);
+    let app = open(cx, d.clone(), &log);
+    let judged = Rc::new(Cell::new(false));
+    let (logs, now) = (Rc::clone(&log), Rc::clone(&judged));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                Ok(match method {
+                    "run.log" => piece(&logs.borrow(), params),
+                    "verdict.list" if now.get() => json!({"items": [
+                        {"id": "v_1", "stage": "verifier", "result": "pass", "passed": 2,
+                         "total": 2, "summary": "- [pass] one\n- [pass] two",
+                         "verifierRunId": "r_old", "createdAt": "2026-12-24T06:08:00Z"}]}),
+                    "verdict.list" => json!({"items": []}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::Home);
+    app.go(cx, Route::task("t_a"));
+    support::wait(cx, 1100);
+    let scroll = |cx: &mut TestAppContext, y: f32| {
+        app.window(cx, |w, cx| {
+            let by = gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(y));
+            w.scroll("check-view", gpui_kit::ScrollDelta::Pixels(by), cx);
+        });
+    };
+    let last = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| w.find(("check-step", 59usize)).bounds().bottom())
+    };
+    // One who scrolled up, however little, is left there as more comes.
+    let end = last(cx);
+    scroll(cx, 5.);
+    let there = last(cx);
+    assert!(there > end);
+    log.borrow_mut().push_str(&call("z", "make", "[1] Again"));
+    support::wait(cx, 2100);
+    app.window(cx, |w, _| {
+        assert!(w.try_find(("check-step", 60usize)).is_some());
+    });
+    assert_eq!(last(cx), there);
+    scroll(cx, -900.);
+
+    let mut cut = json!({"type": "result", "is_error": true, "subtype": "error_during_execution"})
+        .to_string();
+    cut.push('\n');
+    log.borrow_mut().push_str(&cut);
+    judged.set(true);
+    d.runs
+        .insert("r_old".into(), run("r_old", "verifier", true));
+    app.set_data(cx, d);
+    support::wait(cx, 2100);
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, _| {
+        let page = w.find("check-view").bounds();
+        let verdict = w.find("check-verdict").bounds();
+        assert!(verdict.bottom() <= page.bottom(), "{verdict:?} in {page:?}");
+        assert!(w.try_find("check-line").is_none());
+    });
 }

@@ -133,7 +133,7 @@ export async function runDesktopWork(
         async () => !(await dr.present(`id:ask-${id}`)),
       );
       ctx.note('the card is no longer on Home');
-      // The card goes at once; the answer goes out when the 3 seconds for 撤销 are over.
+      // The card goes at once; the answer goes out when the 3 seconds for Undo are over.
       let state = '(not listed)';
       await until('the ask is not answered', 15_000, async () => {
         const asks = AskListSchema.parse(JSON.parse(await d.capi(['ask', 'list', '--json'])));
@@ -149,7 +149,7 @@ export async function runDesktopWork(
     {
       id: 'desktop-task-done',
       journey: JOURNEY,
-      title: `Right-click a task in the sidebar → 标为完成 (Mark done)`,
+      title: `Right-click a task in the sidebar → Mark done`,
       expect: `The sidebar lists "${doneTitle}" with a done mark (✅ or similar), or no longer lists it as open. The evidence shows its displayState as done.`,
     },
     ['desktop-open'],
@@ -162,8 +162,8 @@ export async function runDesktopWork(
         dr.present(`id:task-${id}`),
       );
       await dr.must(`click id:task-${id} right`);
-      await until('no menu entry 标为完成', 5_000, () => dr.present('label:标为完成'));
-      await dr.must('click label:标为完成');
+      await until('no menu entry Mark done', 5_000, () => dr.present('label:Mark done'));
+      await dr.must('click label:Mark done');
       let shown = '';
       await until('the task is not done', 30_000, async () => {
         const got = await d.capi(['task', 'get', id, '--json']);

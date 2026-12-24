@@ -130,10 +130,17 @@ pub fn person_text(a: &Ask) -> Option<String> {
         } else {
             t!("写计划的 agent", "The agent that wrote it")
         };
-        return Some(match a.body.split_once(NOTE_MARK) {
-            Some((_, note)) => tf!("{next}\n{who}：{}", "{next}\n{who}: {}", note.trim()),
-            None => next.to_owned(),
-        });
+        let note = a.body.split_once(NOTE_MARK).map_or("", |(_, n)| n.trim());
+        let (note, warnings) = plan_note(note);
+        let mut out = next.to_owned();
+        for w in warnings {
+            out.push('\n');
+            out.push_str(w);
+        }
+        if !note.is_empty() {
+            out.push_str(&tf!("\n{who}：{note}", "\n{who}: {note}"));
+        }
+        return Some(out);
     }
     // The mark is Captain's, the rest is the command and the agent's words for it: left as written.
     if let Some(rest) = b.strip_prefix(super::card::OUTSIDE_SANDBOX) {
@@ -143,6 +150,36 @@ pub fn person_text(a: &Ask) -> Option<String> {
         ));
     }
     b.strip_prefix(super::card::STOPPED).map(str::to_owned)
+}
+
+/// How the daemon ends the note of a plan that lacks its introduction (`plans/reviews/gaps.rs`).
+const PLAN_GAPS: &str = "This plan is not complete: its leader left out what helps you to read it.";
+/// The same for a plan with too many tasks on one level; the rest of the sentence varies.
+const PLAN_WIDE: &str = "This plan has more than four tasks side by side";
+
+/// The note of a plan's submitter, and what the daemon warns of below it, in the app's language.
+#[must_use]
+pub fn plan_note(note: &str) -> (&str, Vec<&'static str>) {
+    let mut said = note.trim();
+    let mut warnings = Vec::new();
+    loop {
+        let (above, last) = said.rsplit_once("\n\n").unwrap_or(("", said));
+        let warning = if last == PLAN_GAPS {
+            t!(
+                "这份计划不完整：帮你读懂它的介绍或图没写全。",
+                "The plan is not complete: the introduction or drawings that help you read it are missing."
+            )
+        } else if last.starts_with(PLAN_WIDE) {
+            t!(
+                "这份计划有一层超过四个任务，没有分组。",
+                "More than four tasks stand side by side in this plan, in no groups."
+            )
+        } else {
+            return (said, warnings);
+        };
+        warnings.insert(0, warning);
+        said = above.trim_end();
+    }
 }
 
 /// The same from an older Captain, whose cards stay open over an update: the reason was in brackets
@@ -249,6 +286,20 @@ mod tests {
             plan.as_deref(),
             Some("看过、批准后才开始运行。\n写计划的 agent：先看批次 2")
         );
+        // The daemon's warning is not said by the agent.
+        let bare = "Plan draft \"写示例\" waits for your review.\nx\n---\n";
+        let short = "看过、批准后才开始运行。\n这份计划不完整：帮你读懂它的介绍或图没写全。";
+        for (note, more) in [("", ""), ("先看批次 2\n\n", "\n写计划的 agent：先看批次 2")]
+        {
+            let plan = person_text(&ask(&format!("{bare}{note}{PLAN_GAPS}")));
+            assert_eq!(plan, Some(format!("{short}{more}")));
+            let plan = person_text(&ask(&format!(
+                "{bare}{note}{PLAN_GAPS}\n\n{PLAN_WIDE}, in no groups."
+            )));
+            let wide = "\n这份计划有一层超过四个任务，没有分组。";
+            assert_eq!(plan, Some(format!("{short}{wide}{more}")));
+        }
+        daemon_text::testkit::daemon_writes(&[("plans/reviews/gaps.rs", &[PLAN_GAPS, PLAN_WIDE])]);
         assert_eq!(person_text(&ask("用哪个域名？")), None);
         let trust = person_text(&ask(
             "Claude has not been trusted in the workspace /w/x, so Quoll cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".",

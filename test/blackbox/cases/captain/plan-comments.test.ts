@@ -85,7 +85,8 @@ describe.skipIf(!realDaemonAvailable())(
     test("the person comments → Quoll revises, replies, resolves; the sent-back plan lists what's open", async () => {
       const w = await world({
         agents: { captain: 'captain-comments' },
-        env: { CAPTAIN_TEST_COMMENT_BATCH_MS: '300' },
+        // Long enough for two `capi` calls on a busy machine: both comments go in one message.
+        env: { CAPTAIN_TEST_COMMENT_BATCH_MS: '2000' },
       });
       const { root, a, b } = await captainTree(w);
       const { thread } = await w.capJson<{

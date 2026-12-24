@@ -96,7 +96,7 @@ impl Runs {
             return None;
         }
         let note = format!(
-            "[system] You handed this task over and its check goes on while you answer. If the message is a question or a remark, answer it and nothing else: change no file, commit nothing and leave the task's status alone. If it asks for more work, or the work turns out not to be finished, first take the task back with `capi task set {id} --intent todo --expect-version {}`, which ends the check; then do the work, commit it and hand the task over again.",
+            "[system] You handed this task over and its check goes on while you answer. If the message is a question or a remark, answer it and nothing else, and where it asks whether the work is done, say that the check still goes on: change no file, commit nothing and leave the task's status alone. If it asks for more work, or the work turns out not to be finished, first take the task back with `capi task set {id} --intent todo --expect-version {}`, which ends the check; then do the work, commit it and hand the task over again.",
             task.version
         );
         self.adapter(&run.adapter).ok()?.prompt_note_reply(&note)

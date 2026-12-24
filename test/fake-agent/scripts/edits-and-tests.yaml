@@ -1,0 +1,20 @@
+# A worker that changes a file, tests it and commits it in one command, as agents often do.
+- sh: |
+    set -e
+    git config user.name fake
+    git config user.email fake@example.com
+    printf 'test:\n\tgrep edited README.md\n' > Makefile
+- tool:
+    name: Bash
+    input:
+      {
+        command: "cat >> README.md <<'EOF'\nedited $HOME\nEOF\nmake test && git add -A && git commit -q -m \"$(cat <<'EOF'\nfix: it's edited\nEOF\n)\"",
+      }
+    run: "cat >> README.md <<'EOF'\nedited $HOME\nEOF\nmake test && git add -A && git commit -q -m \"$(cat <<'EOF'\nfix: it's edited\nEOF\n)\""
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Tested, committed and handed over.'

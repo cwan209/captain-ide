@@ -17,6 +17,9 @@ use crate::views::Call;
 use crate::views::problem::reason;
 use crate::{t, tf};
 
+/// The most of a line `code.search` gives.
+const FOUND_TEXT_MAX: usize = 400;
+
 /// Lines found, listed in place of the tree until the person closes them.
 pub(super) struct Places {
     pub title: SharedString,
@@ -26,27 +29,44 @@ pub(super) struct Places {
 }
 
 /// Where to be in a file once it is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Goal {
     /// A line someone went to: marked, with a little room over it.
-    Line(u32),
+    Line(u32, String),
     /// The line that was at the top.
     Top(u32),
 }
 
-impl Goal {
-    /// The line to have at the top.
-    pub fn top(self) -> u32 {
-        match self {
-            Self::Line(n) => n.saturating_sub(LEAD).max(1),
-            Self::Top(n) => n,
-        }
-    }
+/// A [`Goal`] in the file as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Spot {
+    pub top: u32,
+    pub marked: Option<u32>,
+}
 
-    pub const fn line(self) -> Option<u32> {
-        match self {
-            Self::Line(n) => Some(n),
-            Self::Top(_) => None,
+impl Goal {
+    /// An agent may have written to the file since the search: the line is found by its text
+    /// again, and nothing is marked when it is gone.
+    pub fn settle(&self, file: &str) -> Spot {
+        let (line, text) = match self {
+            Self::Line(line, text) => (*line, text.trim()),
+            Self::Top(top) => {
+                return Spot {
+                    top: *top,
+                    marked: None,
+                };
+            }
+        };
+        // `code.search` cuts long lines.
+        let long = text.encode_utf16().count() + 1 >= FOUND_TEXT_MAX;
+        let marked = (1..)
+            .zip(file.lines())
+            .filter(|(_, l)| l.trim() == text || long && l.trim().starts_with(text))
+            .map(|(n, _)| n)
+            .min_by_key(|n: &u32| n.abs_diff(line));
+        Spot {
+            top: marked.unwrap_or(line).saturating_sub(LEAD).max(1),
+            marked,
         }
     }
 }
@@ -84,7 +104,7 @@ impl RepoView {
 
     pub(super) fn go_to(&mut self, p: &Place, cx: &mut Context<Self>) {
         self.leave(cx);
-        self.goal = Some((p.path.clone(), Goal::Line(p.line)));
+        self.goal = Some((p.path.clone(), Goal::Line(p.line, p.text.clone())));
         self.show(p.path.clone(), cx);
     }
 
@@ -235,5 +255,26 @@ impl RepoView {
             self.link = link;
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_found_line_is_marked_where_its_text_is_now() {
+        let goal = |line, text: &str| Goal::Line(line, text.into());
+        let marked = |g: Goal, file: &str| g.settle(file).marked;
+        assert_eq!(marked(goal(2, "  b"), "a\n\tb\r\nc"), Some(2));
+        // An agent wrote lines over it, or the same one again: the nearest.
+        assert_eq!(marked(goal(2, "b"), "x\ny\na\nb\nc\nb"), Some(4));
+        // It is gone: no other line is marked in its place.
+        let gone = goal(9, "b").settle(&"x\n".repeat(20));
+        assert_eq!((gone.top, gone.marked), (9 - LEAD, None));
+        // A long line comes cut from the search.
+        let long = "y".repeat(FOUND_TEXT_MAX);
+        assert_eq!(marked(goal(2, &long), &format!("x\nx\n{long}zz")), Some(3));
+        assert_eq!(Goal::Top(7).settle("").top, 7);
     }
 }

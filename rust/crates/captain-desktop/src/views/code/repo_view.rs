@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 use serde_json::Value;
 
-use super::editor_line::same_place;
+use super::editor_line::{same_line, same_place};
 use super::grammars::with_languages;
 use super::inner_draw::Inner;
 use super::model::{
@@ -36,7 +36,7 @@ mod inner;
 #[path = "repo_jump.rs"]
 mod jump;
 
-use jump::{Goal, Link, Places, Trail};
+use jump::{Goal, Link, Places, Spot, Trail};
 
 /// The folders of the changed files start open up to this many: more would hide the tree's shape.
 const OPEN_CHANGED: usize = 10;
@@ -309,9 +309,9 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) {
         let goal = self.goal.take().filter(|(p, _)| *p == path);
-        let goal = goal.map(|(_, goal)| goal);
+        let goal = goal.map(|(_, goal)| goal.settle(text));
         self.draw_file(path, text, diff, goal, cx);
-        self.draw_inner(text, goal.map(Goal::top), cx);
+        self.draw_inner(text, goal.map(|g| g.top), cx);
     }
 
     fn draw_file(
@@ -319,7 +319,7 @@ impl RepoView {
         path: String,
         text: &str,
         (changed, diff): (bool, Option<Patch>),
-        goal: Option<Goal>,
+        goal: Option<Spot>,
         cx: &mut Context<Self>,
     ) {
         let cut = diff.as_ref().is_some_and(|p| p.cut);
@@ -356,22 +356,25 @@ impl RepoView {
         {
             f.note = note;
             if let Some(goal) = goal {
-                f.went_to = goal.line();
+                f.went_to = goal.marked;
             }
             if f.hunk == hunk {
-                if let Some(to) = goal.map(Goal::top) {
+                if let Some(to) = goal.map(|g| g.top) {
                     f.state
                         .update(cx, |s, cx| s.scroll_to_line(line(&path, to), cx));
                 }
                 return;
             }
-            // New text under the person's eyes keeps its place.
+            // New text under the person's eyes keeps its place, and the mark its line.
+            if goal.is_none() {
+                f.went_to = f.went_to.and_then(|n| same_line(&f.hunk, &hunk, n));
+            }
             let top = f.state.read(cx).top_visible_line(DiffSide::Modified);
             let kept = top
                 .and_then(|l| u32::try_from(l.line()).ok())
                 .filter(|n| *n > 1)
                 .and_then(|n| same_place(&f.hunk, &hunk, n, HIDDEN));
-            let to = goal.map(Goal::top).or(kept);
+            let to = goal.map(|g| g.top).or(kept);
             f.state.update(cx, |s, cx| {
                 s.set_files(with_languages(files), cx);
                 if let Some(to) = to {
@@ -387,7 +390,7 @@ impl RepoView {
                 .with_mode(DiffMode::Unified)
                 .with_context_lines(None);
             let first = || first_change.filter(|n| *n > LEAD * 2).map(|n| n - LEAD);
-            if let Some(n) = goal.map(Goal::top).or_else(first) {
+            if let Some(n) = goal.map(|g| g.top).or_else(first) {
                 s.scroll_to_line(line(&path, n), cx);
             }
             s
@@ -396,7 +399,7 @@ impl RepoView {
             path,
             hunk,
             first_change,
-            went_to: goal.and_then(Goal::line),
+            went_to: goal.and_then(|g| g.marked),
             note,
             state,
             inner: None,

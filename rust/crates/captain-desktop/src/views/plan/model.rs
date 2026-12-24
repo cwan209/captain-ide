@@ -7,6 +7,7 @@ use super::actions::{Action, approve, can_send_back};
 use super::anchor::{spans, thread_range};
 use super::data::{PlanData, Thread};
 use super::table::rows::children;
+use crate::views::asks::wording::plan_note;
 use crate::{t, tf};
 
 /// The bar across the top while the tree waits for the person (TUI review card, #138).
@@ -87,6 +88,8 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     lines.extend(open_line(d));
     // plan.submit's note follows a "---" line in the ask body.
     let note = ask.body.split("\n---\n").nth(1).map_or("", str::trim);
+    let (note, warnings) = plan_note(note);
+    lines.extend(warnings.into_iter().map(str::to_owned));
     let note =
         (!note.is_empty()).then(|| tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     // Captain often answers the comments by editing the tree without submitting again: the note

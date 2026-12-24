@@ -63,6 +63,11 @@ fn in_words(label: &str) -> Option<&'static str> {
         "For" => t!("好处：", "For: "),
         "Against" => t!("坏处：", "Against: "),
         "Effort" => t!("工作量：", "Effort: "),
+        "Problem" => t!("问题：", "Problem: "),
+        "Today" => t!("现在：", "Today: "),
+        "After" => t!("改完以后：", "After: "),
+        "Approach" => t!("怎么做：", "How: "),
+        "Left out" => t!("这次故意不做：", "Left out on purpose: "),
         "Subtasks" => t!("对计划的影响：", "Effect on the plan: "),
         _ => return None,
     })
@@ -102,7 +107,7 @@ mod tests {
     fn a_line_reads_as_words() {
         assert_eq!(
             shown(
-                "### 接口\n\n| 方法 | 路径 |\n| --- | :-: |\n| POST | `/login` |\n\n**开放注册**\n\nAgainst: 陌生人也能**注册**\n\nNote: 不变"
+                "### 接口\n\n| 方法 | 路径 |\n| --- | :-: |\n| POST | `/login` |\n\n**开放注册**\n\nAgainst: 陌生人也能**注册**\n\nLeft out: 网页\n\nNote: 不变"
             ),
             [
                 "接口",
@@ -110,6 +115,7 @@ mod tests {
                 "POST · /login",
                 "开放注册",
                 "坏处：陌生人也能注册",
+                "这次故意不做：网页",
                 "Note: 不变",
             ]
         );

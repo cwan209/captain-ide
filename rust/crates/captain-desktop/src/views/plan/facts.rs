@@ -3,6 +3,7 @@
 
 use super::changed::{Change, Kind, Read};
 use super::data::{PlanData, PlanNode};
+use super::marks::{Place, blocks, spots};
 use super::parts::Decision;
 use crate::{t, tf};
 
@@ -20,7 +21,18 @@ fn prs(root: &str, nodes: &[PlanNode]) -> usize {
     if each { parts.count().max(1) } else { 1 }
 }
 
-/// At most four lines, what matters most first.
+/// The text says something else in a place that no other line tells of. `decided`: one does of the
+/// decisions.
+fn other_text(read: &Read, now: &PlanData, changes: &[Change], decided: bool) -> bool {
+    let spots = spots(&read.blocks, &blocks(now), changes);
+    spots.iter().any(|s| match s.place {
+        Place::Task(_) => false,
+        Place::Decision(_) => !decided,
+        _ => true,
+    })
+}
+
+/// At most five lines, what matters most first.
 #[must_use]
 pub fn facts(read: &Read, now: &PlanData, changes: &[Change]) -> Vec<String> {
     if changes.is_empty() {
@@ -43,6 +55,7 @@ pub fn facts(read: &Read, now: &PlanData, changes: &[Change]) -> Vec<String> {
         .collect();
     let text = count(Kind::Text) > 0;
     let decided = if text { decisions(read, now) } else { None };
+    let other = text && other_text(read, now, changes, decided.is_some());
     let only_text = text && tasks.is_empty() && decided.is_none() && was == is;
     [
         (was != is).then(|| tf!("PR：{was} 个 → {is} 个", "PRs: {was} → {is}")),
@@ -52,6 +65,13 @@ pub fn facts(read: &Read, now: &PlanData, changes: &[Change]) -> Vec<String> {
             t!(
                 "先后顺序：有任务改了要等谁做完",
                 "Order: some tasks wait for others than before"
+            )
+            .to_owned()
+        }),
+        (other && !only_text).then(|| {
+            t!(
+                "计划正文的文字也改了，改的地方有标记",
+                "The plan's text changed too; the places are marked"
             )
             .to_owned()
         }),

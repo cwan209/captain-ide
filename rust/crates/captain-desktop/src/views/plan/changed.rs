@@ -5,6 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use captain_protocol::CaptainError;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::data::{Dep, PlanData, PlanNode};
@@ -46,7 +47,8 @@ pub struct Change {
 }
 
 /// The plan as the person last had it before them.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Read {
     /// The review it was read for. A plan handed in again is a new one, read from the start.
     ask: String,
@@ -56,9 +58,15 @@ pub struct Read {
     pub(super) decisions: Vec<Decision>,
     pub(super) nodes: Vec<PlanNode>,
     deps: Vec<Dep>,
+    /// Counted from the start of the app (`store/live.rs`), so not kept beyond it.
+    #[serde(skip)]
     hands: HashMap<String, Hands>,
     /// Tasks a refused approval named: the event that tells of them may still be on its way.
+    #[serde(skip)]
     named: HashSet<String>,
+    /// The person wrote about it or approved it, so what came since is known. One only shown may have
+    /// changed before.
+    pub(super) answered: bool,
 }
 
 impl Read {
@@ -75,7 +83,20 @@ impl Read {
             deps: d.deps.clone(),
             hands: hands.clone(),
             named: HashSet::new(),
+            answered: false,
         })
+    }
+
+    /// Nothing to write down again: the same but for what is not kept.
+    #[must_use]
+    pub fn same_plan(&self, o: &Self) -> bool {
+        self.ask == o.ask
+            && self.answered == o.answered
+            && self.prose == o.prose
+            && self.blocks == o.blocks
+            && self.decisions == o.decisions
+            && self.nodes == o.nodes
+            && self.deps == o.deps
     }
 
     #[must_use]

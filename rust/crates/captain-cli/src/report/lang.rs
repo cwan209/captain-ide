@@ -1,10 +1,10 @@
 //! The language of the text around the report's figures.
 
-/// `--lang`; Chinese when it isn't given, like the hints the daemon writes.
+/// `--lang`; English when it isn't given (Luke 12/24).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Lang {
-    #[default]
     Zh,
+    #[default]
     En,
 }
 
@@ -12,8 +12,8 @@ impl Lang {
     #[must_use]
     pub fn parse(s: Option<&str>) -> Self {
         match s {
-            Some("en") => Self::En,
-            _ => Self::Zh,
+            Some("zh") => Self::Zh,
+            _ => Self::En,
         }
     }
 

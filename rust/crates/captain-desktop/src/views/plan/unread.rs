@@ -2,17 +2,18 @@
 //! lines what changed (`facts.rs`) and how their comments were answered. No click says "seen": that
 //! led nowhere (Luke 12/24). An approval counts for the plan as it has stood for a moment.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Global, SharedString, TestSupportExt as _, div, relative};
+use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div, relative};
 
+use super::breakdown::said;
 use super::changed::{Change, Read};
 use super::comments::in_one;
 use super::facts::facts;
 use super::page::PlanPage;
+use super::read_plans::ReadPlans;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -20,13 +21,6 @@ use crate::{t, tf};
 const SETTLES: Duration = Duration::from_secs(1);
 /// Answered comments shown in the bar; more are counted.
 const ANSWERS: usize = 3;
-
-/// The plans as last read, by top-level task. They belong to the app: the page is made anew each
-/// time the person comes back to it, and what changed while they were away is news too.
-#[derive(Default)]
-struct ReadPlans(HashMap<String, Read>);
-
-impl Global for ReadPlans {}
 
 /// What changed since the person read the plan.
 #[derive(Debug, Default)]
@@ -40,32 +34,33 @@ pub(super) struct Unread {
     settled: bool,
     /// Counts the sets of changes shown, so that an older one's timer settles nothing.
     turn: u64,
+    /// What the plan was when the person last answered it is known, so "did not change" is true.
+    known: bool,
 }
 
 impl PlanPage {
     /// Compares what was just read with what the person read before. `whole`: no part of the page
     /// is still on its way.
     pub(super) fn compare(&mut self, whole: bool, cx: &mut Context<Self>) {
+        let kept = ReadPlans::get(&self.data.root_id, cx).filter(|_| self.data.review().is_some());
+        let before = kept.as_ref();
         let hands = &self.store.read(cx).data().hands;
         let now = Read::of(&self.data, hands);
-        let before = cx
-            .try_global::<ReadPlans>()
-            .and_then(|r| r.0.get(&self.data.root_id))
-            .filter(|_| self.data.review().is_some());
         let changes = before.map_or_else(Vec::new, |r| r.changes(&self.data, hands));
         let facts = before.map_or_else(Vec::new, |r| facts(r, &self.data, &changes));
         let first = before.is_none();
-        let kept = before.cloned();
         // What a plan sent back came back with is news as well: the page showed it like any new plan,
         // and nothing said what had become of the person's words (Luke 12/24).
         let again = before.is_some_and(|r| !r.is_for(&self.data));
         let settled = before.is_some_and(|r| whole && changes.is_empty() && !r.expects_more());
         if (first || settled)
-            && let Some(now) = now
+            && let Some(mut now) = now
         {
+            now.answered = before.is_some_and(|r| r.answered);
             self.keep_read(now, cx);
         }
-        self.mark_changes(kept.as_ref(), &changes, cx);
+        self.unread.known = before.is_some_and(|r| r.answered);
+        self.mark_changes(before, &changes, cx);
         if changes == self.unread.changes {
             return;
         }
@@ -88,18 +83,19 @@ impl PlanPage {
     }
 
     fn keep_read(&self, now: Read, cx: &mut Context<Self>) {
-        let root = self.data.root_id.clone();
-        cx.default_global::<ReadPlans>().0.insert(root, now);
+        ReadPlans::keep(&self.data.root_id, now, cx);
     }
 
     /// The person answered the plan as it stands, by approving it or with something to change: what
     /// comes next is news against this one.
     pub(super) fn looked(&mut self, cx: &mut Context<Self>) {
-        if let Some(now) = Read::of(&self.data, &self.store.read(cx).data().hands) {
+        if let Some(mut now) = Read::of(&self.data, &self.store.read(cx).data().hands) {
+            now.answered = true;
             self.keep_read(now, cx);
         }
         self.unread = Unread {
             turn: self.unread.turn,
+            known: true,
             ..Unread::default()
         };
         // "Not approved: look first" is done with.
@@ -132,13 +128,18 @@ impl PlanPage {
     pub(super) fn news_head(&self) -> Option<String> {
         let changed = !self.unread.changes.is_empty();
         if self.new_answers() > 0 && !changed {
-            return Some(
+            let words = if self.unread.known {
                 t!(
                     "你的评论有了回答，计划没有改，等你批准",
                     "Your comments have answers; the plan did not change and awaits your approval"
                 )
-                .to_owned(),
-            );
+            } else {
+                t!(
+                    "你的评论有了回答，等你批准",
+                    "Your comments have answers; the plan awaits your approval"
+                )
+            };
+            return Some(words.to_owned());
         }
         changed.then(|| {
             if self.unread.again || self.new_answers() > 0 {
@@ -156,17 +157,31 @@ impl PlanPage {
         })
     }
 
+    /// The same on one line.
+    pub(super) fn news_brief(&self) -> Option<String> {
+        let facts = &self.unread.facts;
+        if !facts.is_empty() {
+            return Some(facts.join(" · "));
+        }
+        let n = self.new_answers();
+        (n > 0).then(|| {
+            tf!(
+                "回答了你的 {n} 条评论，在右边",
+                "Comments answered, at the right: {n}"
+            )
+        })
+    }
+
     /// What changed, then each comment that was answered, with the start of the answer.
     pub(super) fn news(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let answered: Vec<(String, String, String)> = self
-            .talk
-            .iter()
-            .filter(|c| c.new_answer)
+            .newest_answers()
+            .into_iter()
             .filter_map(|c| {
                 let you = self.data.author("user");
                 let asked = c.comments.iter().rev().find(|(who, _)| *who == you)?;
                 let (_, answer) = c.comments.last()?;
-                Some((c.id.clone(), in_one(&asked.1), in_one(answer)))
+                Some((c.id.clone(), said(&asked.1), in_one(answer)))
             })
             .collect();
         if self.unread.facts.is_empty() && answered.is_empty() {
@@ -176,11 +191,11 @@ impl PlanPage {
         let more =
             (more > 0).then(|| tf!("还回答了 {more} 条评论", "{more} more comments answered"));
         let words = self.unread.facts.iter().cloned();
-        let said = answered
+        let told = answered
             .iter()
             .take(ANSWERS)
-            .map(|(_, asked, answer)| tf!("「{asked}」：{answer}", "“{asked}”: {answer}"));
-        let label: Vec<String> = words.chain(said).chain(more.clone()).collect();
+            .map(|(_, asked, answer)| tf!("{asked}：{answer}", "{asked}: {answer}"));
+        let label: Vec<String> = words.chain(told).chain(more.clone()).collect();
         let muted = Tone::Muted.hsla(cx);
         let answered = answered
             .into_iter()
@@ -200,7 +215,7 @@ impl PlanPage {
                             .max_w(relative(0.4))
                             .truncate()
                             .text_color(muted)
-                            .child(tf!("你说「{asked}」", "You: “{asked}”")),
+                            .child(asked),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(answer))
             });
@@ -224,15 +239,13 @@ impl PlanPage {
         e: &captain_protocol::CaptainError,
         cx: &mut gpui_kit::App,
     ) {
-        if let Some(r) = cx.default_global::<ReadPlans>().0.get_mut(root) {
-            r.refused(root, e);
-        }
+        ReadPlans::change(root, cx, |r| r.refused(root, e));
     }
 
     /// Tests that feed the page one plan after another start each from the beginning.
     #[cfg(test)]
     pub(super) fn forget_read(&mut self, cx: &mut Context<Self>) {
-        cx.default_global::<ReadPlans>().0.clear();
+        cx.set_global(ReadPlans::default());
         self.unread = Unread::default();
         self.marks = super::marked::Marks::default();
     }

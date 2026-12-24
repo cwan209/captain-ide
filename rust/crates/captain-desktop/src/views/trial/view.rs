@@ -123,10 +123,13 @@ impl TrialPage {
     fn none_row(&self, t: &TrialView, cx: &mut Context<Self>) -> Option<AnyElement> {
         let d = self.data(cx);
         // The pick itself is an ask, so `task_status` says "needs you" just when this is of use.
-        let waiting = matches!(
-            Status::work(d, d.node(self.state.task.as_deref()?)?),
-            Status::Todo | Status::Blocked | Status::Draft
-        );
+        let task = d.node(self.state.task.as_deref()?)?;
+        let waiting = match Status::work(d, task) {
+            Status::Todo | Status::Blocked | Status::Draft => true,
+            // Someone was at it before the eval; "running" is an agent that rests there now.
+            Status::Idle => task.display_state != "running",
+            _ => false,
+        };
         (waiting && t.pickable()).then(|| {
             h_flex()
                 .gap_3()

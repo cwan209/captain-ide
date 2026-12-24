@@ -287,7 +287,8 @@ impl Sidebar {
                 .flex_shrink_0()
                 .justify_center()
                 .h(sized(34.))
-                .px(sized(5.))
+                // The four English names stand in one row at the default width.
+                .px(sized(2.))
                 .rounded_md()
                 .text_size(sized(13.))
                 .cursor_pointer()

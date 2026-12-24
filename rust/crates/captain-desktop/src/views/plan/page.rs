@@ -88,8 +88,8 @@ pub struct PlanPage {
     pub(super) unread: Unread,
     /// Where those changes are (`marked.rs`).
     pub(super) marks: super::marked::Marks,
-    /// The writer's note in the bar shows whole.
-    pub(super) note_open: bool,
+    /// The bar shows all it has to say, not only the first of it.
+    pub(super) bar_open: bool,
     /// Where the writer is with the person's words (`round_bar.rs`).
     pub(super) watch: Watch,
     /// Reads of the plan not answered yet.
@@ -199,7 +199,7 @@ impl PlanPage {
             picks: Vec::new(),
             unread: Unread::default(),
             marks: super::marked::Marks::default(),
-            note_open: false,
+            bar_open: false,
             watch: Watch::new(cx),
             reading: 0,
             talk: Vec::new(),
@@ -314,12 +314,21 @@ impl PlanPage {
 
     /// The comments as the data has them now.
     pub(super) fn show_talk(&mut self, cx: &mut Context<Self>) {
+        let had = self.newest_answers().first().map(|c| c.id.clone());
         let mut talk = cards(&self.data);
         self.mark_new(&mut talk, cx);
         self.talk = talk;
         self.stay_with_tasks(cx);
         self.lay_out(cx);
         self.sort_talk();
+        let newest = self.newest_answers().first().map(|c| c.id.clone());
+        // In the list it may stand below the window. Not from under a thread that is being read.
+        if newest != had
+            && self.pop.is_none()
+            && let Some(id) = newest
+        {
+            self.reveal(&id);
+        }
     }
 
     /// Shows a notice. One that says something worked fades after a few seconds, so it never
