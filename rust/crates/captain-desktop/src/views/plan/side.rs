@@ -125,10 +125,16 @@ impl PlanPage {
 
     /// Brings the open thread's card into the list's window.
     pub(super) fn reveal_card(&self) {
+        if let Some(Pop::Thread(id)) = &self.pop {
+            self.reveal(id);
+        }
+    }
+
+    pub(super) fn reveal(&self, thread: &str) {
         let (shown, _) = self.listed();
         // The settled ones come after their own line.
         let line = |c: &Card| usize::from(c.settled() && !self.is_open(c));
-        if let Some((i, c)) = shown.iter().enumerate().find(|(_, c)| self.is_open(c)) {
+        if let Some((i, c)) = shown.iter().enumerate().find(|(_, c)| c.id == thread) {
             self.list_scroll.scroll_to_item(i + line(c));
         }
     }

@@ -342,7 +342,7 @@ impl Domain for Disk {
                     let tight = me.free().is_some_and(|f| f < low.saturating_mul(TIDY));
                     if tight && tidied.is_none_or(|t| t.elapsed() >= TIDY_AGAIN) {
                         tidied = Some(Instant::now());
-                        if let Err(e) = me.worktrees.drop_build_output(&me.rt.config.home).await {
+                        if let Err(e) = me.worktrees.drop_build_output().await {
                             tracing::warn!(error = %e, "could not look for build output");
                         }
                     }

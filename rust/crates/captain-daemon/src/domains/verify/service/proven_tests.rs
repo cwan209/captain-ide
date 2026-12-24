@@ -37,6 +37,7 @@ impl Seen {
                 key: "u1".into(),
                 command: command.into(),
                 places: vec![Path::new(&self.worker.cwd).join(place.unwrap_or("."))],
+                edits: command.starts_with("sed "),
                 end,
             },
         });
@@ -119,6 +120,41 @@ async fn tests_that_passed_on_a_copy_prove_nothing() {
     let brief = s.brief().await;
     assert!(brief.contains("`cd app && make lint`: passed"), "{brief}");
     assert!(!brief.contains("make test"), "{brief}");
+}
+
+#[tokio::test]
+async fn tests_after_an_edit_in_the_same_line_ran_on_the_files_it_left() {
+    let s = work().await;
+    let line = "sed -i s/a/b/ a.txt && make test";
+    s.runs(line, true, true, |dir| write(dir, "edited\n")).await;
+    let brief = s.brief().await;
+    assert!(brief.contains(&format!("- `{line}`: passed")), "{brief}");
+}
+
+#[tokio::test]
+async fn an_edit_that_failed_is_no_failed_test() {
+    let s = work().await;
+    let line = "sed -i s/a/b/ a.txt && make test";
+    s.runs(line, true, true, |_| ()).await;
+    s.runs(line, false, true, |_| ()).await;
+    let brief = s.brief().await;
+    assert!(brief.contains(NONE), "{brief}");
+}
+
+#[tokio::test]
+async fn another_tasks_tests_count_on_the_very_same_files() {
+    let s = work().await;
+    write(&s.worker.cwd, "new\n");
+    s.runs("make test", true, true, |_| ()).await;
+    let parent = task(&s.h).await;
+    let dir = s.h.domains.worktrees.ensure(&parent).await.unwrap().path;
+    let brief = async || {
+        s.h.ok("task.verify", json!({"id": parent})).await;
+        started(&s.h).pop().unwrap().brief
+    };
+    write(&dir, "new\n");
+    let same = brief().await;
+    assert!(same.contains("- `make test`: passed"), "{same}");
 }
 
 #[tokio::test]

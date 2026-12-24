@@ -45,10 +45,11 @@ impl Step {
         self.tool == "Bash" && self.what.contains(" verdict record ")
     }
 
-    /// The criterion it says it is at, from 1: `[2] run the tests`, `Criterion 2: run the tests`.
+    /// The criteria it says it is at, from 1: `[2] run the tests`, `Criterion 2: run the tests`,
+    /// and for one command that checks several `[1] [2] [3]`, `[1, 3]` or `[1-3]`.
     #[must_use]
-    pub fn criterion(&self) -> Option<usize> {
-        criterion(self.why.as_deref()?).map(|(n, _)| n)
+    pub fn criteria(&self) -> Vec<usize> {
+        criteria(self.why.as_deref().unwrap_or_default()).0
     }
 
     /// The exit code of a command that failed, where Claude said it.
@@ -57,18 +58,28 @@ impl Step {
         self.code
     }
 
-    /// Why, without the criterion's number.
+    /// Why, without the numbers of the criteria.
     #[must_use]
     pub fn reason(&self) -> Option<&str> {
-        let why = self.why.as_deref()?;
-        let rest = criterion(why).map_or(why, |(_, rest)| rest);
+        let rest = criteria(self.why.as_deref()?).1;
         (!rest.is_empty()).then_some(rest)
     }
 }
 
-/// The number a line starts with, and what follows it.
-fn criterion(why: &str) -> Option<(usize, &str)> {
-    let why = why.trim();
+/// The numbers a line starts with, and what follows them.
+fn criteria(why: &str) -> (Vec<usize>, &str) {
+    let (mut all, mut rest) = (Vec::new(), why.trim());
+    while let Some((more, after)) = numbers(rest) {
+        all.extend(more);
+        rest = after;
+    }
+    all.sort_unstable();
+    all.dedup();
+    (all, rest)
+}
+
+/// One `[2]`, `[1, 3]`, `[1-3]` or `Criterion 2`, and what follows it.
+fn numbers(why: &str) -> Option<(Vec<usize>, &str)> {
     let (number, rest) = if let Some(r) = why.strip_prefix('[') {
         r.split_once(']')?
     } else {
@@ -77,8 +88,20 @@ fn criterion(why: &str) -> Option<(usize, &str)> {
             .or_else(|| why.strip_prefix("criterion "))?;
         r.split_at(r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len()))
     };
-    let n = number.trim().parse().ok().filter(|n| *n > 0)?;
-    Some((n, rest.trim_start_matches([':', '.', ' ', '-'])))
+    let one = |n: &str| {
+        n.trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..100).contains(n))
+    };
+    let mut all = Vec::new();
+    for part in number.split(',') {
+        match part.split_once('-') {
+            Some((from, to)) => all.extend(one(from)?..=one(to)?),
+            None => all.push(one(part)?),
+        }
+    }
+    Some((all, rest.trim_start_matches([':', '.', ' ', '-'])))
 }
 
 /// Seconds since 1970 of a protocol timestamp (`2026-12-19T06:56:23.866Z`, always UTC).
@@ -138,13 +161,14 @@ impl Log {
         news
     }
 
-    /// The criterion it was last at.
+    /// The criteria it was last at.
     #[must_use]
-    pub fn at(&self) -> Option<usize> {
-        self.items.iter().rev().find_map(|i| match i {
-            Item::Step(s) => s.criterion(),
+    pub fn at(&self) -> Vec<usize> {
+        let last = self.items.iter().rev().find_map(|i| match i {
+            Item::Step(s) => Some(s.criteria()).filter(|c| !c.is_empty()),
             _ => None,
-        })
+        });
+        last.unwrap_or_default()
     }
 
     fn line(&mut self, v: &Value) -> bool {
@@ -341,7 +365,7 @@ mod tests {
         assert!(l.push(&call("a", "Bash", &input)));
         assert_eq!(l.items[0], Item::Note("I run the tests.".into()));
         assert_eq!(steps(&l)[0].ok, None);
-        assert_eq!(l.at(), Some(2));
+        assert_eq!(l.at(), [2]);
         assert_eq!(steps(&l)[0].reason(), Some("Run the tests"));
         assert!(l.push(&answer(
             "a",
@@ -422,13 +446,29 @@ mod tests {
                 why: Some(why.into()),
                 ..Step::default()
             };
-            (s.criterion(), s.reason().map(str::to_owned))
+            (s.criteria(), s.reason().map(str::to_owned))
         };
-        assert_eq!(of("[3] look"), (Some(3), Some("look".into())));
-        assert_eq!(of("Criterion 12: look"), (Some(12), Some("look".into())));
-        assert_eq!(of("[2]"), (Some(2), None));
-        for no in ["Check 3 files", "[all] look", "[0] x", "Criterion one"] {
-            assert_eq!(of(no), (None, Some(no.into())));
+        let look = || Some("look".to_owned());
+        assert_eq!(of("[3] look"), (vec![3], look()));
+        assert_eq!(of("Criterion 12: look"), (vec![12], look()));
+        assert_eq!(of("[2]"), (vec![2], None));
+        // One command for several (real Claude, 12/24).
+        for several in [
+            "[1] [2] [3] look",
+            "[1][2][3]: look",
+            "[1, 2, 3] look",
+            "[1-3] look",
+        ] {
+            assert_eq!(of(several), (vec![1, 2, 3], look()), "{several}");
+        }
+        for no in [
+            "Check 3 files",
+            "[all] look",
+            "[0] x",
+            "Criterion one",
+            "[1-9999] x",
+        ] {
+            assert_eq!(of(no), (vec![], Some(no.into())));
         }
     }
 }

@@ -29,6 +29,7 @@ pub fn captain_policy() -> RunPolicy {
             "Grep",
             "Glob",
             "Bash(capi:*)",
+            "Bash(quoll:*)",
             "Bash(git status:*)",
             "Bash(git log:*)",
             "Bash(ls:*)",

@@ -12,7 +12,7 @@ use crate::ui::draft;
 const THREAD: &str = "ct_00000000000000000000000000000001";
 
 /// The first comment's answer comes in at `at`, and settles it.
-fn answered(page: &Entity<PlanPage>, at: &str, cx: &mut TestAppContext) {
+pub(super) fn answered(page: &Entity<PlanPage>, at: &str, cx: &mut TestAppContext) {
     cx.update(|cx| {
         page.update(cx, |p, cx| {
             let mut d = p.data.clone();
@@ -123,4 +123,28 @@ fn what_was_read_stays_read(cx: &mut TestAppContext) {
     restart(cx);
     cx.update(|cx| page.update(cx, PlanPage::landed));
     assert_eq!(new(cx), 0);
+}
+
+/// The bar names the latest first, whatever its place in the plan.
+#[gpui_kit::test]
+fn the_latest_answer_comes_first(cx: &mut TestAppContext) {
+    let (_, page, _) = open_demo(1200., 2400., cx);
+    cx.update(|cx| cx.set_global(Answers::default()));
+    answered(&page, "2026-12-24T04:00:00.000Z", cx);
+    let (first, second) = cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let mut d = p.data.clone();
+            let mut later = d.threads.iter().find(|t| t.id == THREAD).unwrap().clone();
+            later.id = "th_later".into();
+            for c in &mut later.comments {
+                c.id.push_str("_later");
+            }
+            later.comments.last_mut().unwrap().created_at = "2026-12-24T05:00:00.000Z".into();
+            d.threads.push(later);
+            p.show(d, cx);
+            let ids: Vec<String> = p.newest_answers().iter().map(|c| c.id.clone()).collect();
+            (ids[0].clone(), ids[1].clone())
+        })
+    });
+    assert_eq!((first.as_str(), second.as_str()), ("th_later", THREAD));
 }

@@ -25,6 +25,23 @@ describe.skipIf(!realDaemonAvailable())('checks the daemon saw', () => {
     expect(await history()).toMatch(/`make test`: passed \(exit code 0\), \d+ s/);
   });
 
+  test('so do tests run in one line with the edit before them', { timeout: 90_000 }, async () => {
+    const w = await world({
+      agents: { worker: 'edits-and-tests', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Edited'} --phase approved --brief ${'b'} --acceptance ${'tests pass'}`;
+    await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const history = async () =>
+      (await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`).items
+        .map((i) => i.text)
+        .join('\n');
+    await until('the check', async () => (await history()).includes('saw these checks end'));
+    expect(await history()).toMatch(/`make test`: passed \(exit code 0\), \d+ s/);
+  });
+
   test('tests that passed on other files prove nothing', { timeout: 90_000 }, async () => {
     const w = await world({
       agents: { worker: 'tests-a-copy', verifier: 'verify-pass' },

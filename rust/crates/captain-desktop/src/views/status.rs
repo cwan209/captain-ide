@@ -5,6 +5,7 @@
 use crate::store::model::{Data, Node, Run};
 use crate::t;
 use crate::ui::tone::Tone;
+use crate::views::task::rows::still_waits;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -64,8 +65,19 @@ impl Status {
         match n.display_state.as_str() {
             // A parent's leader idles while its children work, so a parent counts as idle only once
             // nothing below it works either (it read "Running" for hours, Mac mini 12/22).
-            "running" if d.run_of(n).is_some_and(idle) && !busy_below(d, n) => Self::Idle,
+            "running" if d.run_of(n).is_some_and(idle) && !busy_below(d, n) => {
+                // Handed over: the repository's check commands run first, with no agent at work.
+                // It read "Not running" for as long as `make test` took (12/24).
+                if n.intent == "verify" {
+                    Self::Verifying
+                } else {
+                    Self::Idle
+                }
+            }
             "running" => Self::Running,
+            // The daemon calls every draft one, also when the person dropped it or did it by hand.
+            "draft" if n.intent == "cancelled" => Self::Cancelled,
+            "draft" if n.intent == "done" => Self::Done,
             "draft" if d.run_of(n).is_some_and(|r| live(r) && r.at_work()) => Self::Planning,
             "draft" => Self::Draft,
             "failed" => Self::Failed,
@@ -79,6 +91,10 @@ impl Status {
             "archived" => Self::Archived,
             // Its leader was stopped; the scheduler still runs the subtasks.
             _ if n.child_count > 0 && working_below(d, n) => Self::Running,
+            // The daemon says "todo" for these too: "Not started" named no reason.
+            _ if held(d, n) => Self::Blocked,
+            // Stopped, sent back or taken up again: "not started" denied the work that is there.
+            _ if worked_on(d, n) => Self::Idle,
             _ => Self::Todo,
         }
     }
@@ -138,6 +154,50 @@ impl Status {
 /// A message from Claude's queue starts a turn with the run still `idle`.
 fn idle(r: &Run) -> bool {
     r.state == "idle" && !r.reports_working()
+}
+
+/// Whether the task, or one above it, waits for another, or one above it is paused.
+fn held(d: &Data, n: &Node) -> bool {
+    let waits = |id: &str| (d.deps.iter()).any(|x| x.blocked_id == id && still_waits(d, x));
+    if waits(&n.id) {
+        return true;
+    }
+    let (mut up, mut left) = (n.parent_id.as_deref(), d.nodes.len());
+    while let Some(p) = up.and_then(|id| d.node(id)).filter(|_| left > 0) {
+        if p.intent == "blocked" || waits(&p.id) {
+            return true;
+        }
+        up = p.parent_id.as_deref();
+        left -= 1;
+    }
+    false
+}
+
+/// Whether an agent was at the task itself before; an eval's versions are not its work.
+fn worked_on(d: &Data, n: &Node) -> bool {
+    d.runs.values().any(|r| {
+        r.task_id.as_deref() == Some(n.id.as_str())
+            && r.role != "verifier"
+            && r.variant.is_none()
+            && !live(r)
+    })
+}
+
+/// Whether work under this task goes on: an agent is at it, or the next step starts by itself.
+pub(crate) fn goes_on_below(d: &Data, n: &Node) -> bool {
+    working_below(d, n)
+        || (d.nodes.iter()).any(|x| {
+            let below = || d.is_under(&x.id, &n.id);
+            (x.id != n.id && x.display_state == "ready" && !worked_on(d, x) && below())
+                || (is_next(d, x) && (x.id == n.id || below()))
+        })
+}
+
+/// A part whose subtasks are all done: the scheduler takes it on by itself.
+fn is_next(d: &Data, x: &Node) -> bool {
+    x.display_state == "todo"
+        && x.parent_id.is_some()
+        && done_of(d, x).is_some_and(|(done, of)| done == of)
 }
 
 /// Whether any run under this task works. Children the store has not read yet count as working.

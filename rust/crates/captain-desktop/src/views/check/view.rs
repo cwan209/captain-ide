@@ -20,8 +20,8 @@ use crate::store::live::Reply;
 pub(super) const EVERY: Duration = Duration::from_secs(1);
 /// One piece of a log.
 const PIECE: u64 = 1024 * 1024;
-/// Nearer to the end than this, the page stays at the end as more comes.
-const NEAR: f32 = 40.;
+/// The page is at its end up to a rounding error. No more: a slow scroll up must get away.
+const NEAR: f32 = 1.;
 
 /// How far one verifier's log was read.
 #[derive(Debug, Default)]
@@ -55,6 +55,8 @@ pub struct CheckView {
     /// Steps unfolded by a click: the run and the step's place.
     pub(super) open: HashSet<(String, usize)>,
     pub(super) scroll: ScrollHandle,
+    /// The next picture leaves the page where it is: the person unfolded a step to read it.
+    stay: bool,
     pub(super) focus: FocusHandle,
     reading: Option<Task<()>>,
     /// The check commands that run now, and those before each verifier.
@@ -84,6 +86,7 @@ impl CheckView {
             logs: HashMap::new(),
             open: HashSet::new(),
             scroll: ScrollHandle::new(),
+            stay: false,
             focus: cx.focus_handle(),
             reading: None,
             now: Vec::new(),
@@ -177,6 +180,7 @@ impl CheckView {
         if !self.open.remove(&step) {
             self.open.insert(step);
         }
+        self.stay = true;
         cx.notify();
     }
 
@@ -214,21 +218,18 @@ impl CheckView {
         }));
     }
 
-    /// Asked before new lines make the page longer.
-    fn at_the_end(&self) -> bool {
-        self.scroll.max_offset().y + self.scroll.offset().y <= px(NEAR)
-    }
-
-    /// A reader at the end stays there as more comes.
-    pub(super) fn stick(&self) {
-        if self.at_the_end() {
+    /// A reader at the end stays there, whatever made the page longer or its window smaller: the
+    /// verdict came below the edge (Mac mini 12/24). Asked as the page is drawn, when the sizes are
+    /// still those the reader saw.
+    pub(super) fn stick(&mut self) {
+        let at_the_end = self.scroll.max_offset().y + self.scroll.offset().y <= px(NEAR);
+        if !std::mem::take(&mut self.stay) && at_the_end {
             self.scroll.scroll_to_bottom();
         }
     }
 
     /// Whether there is more to read at once.
     fn got(&mut self, run: &str, piece: Option<Piece>, live: bool, cx: &mut Context<Self>) -> bool {
-        let at_the_end = self.at_the_end();
         let seen = self.logs.entry(run.to_owned()).or_default();
         let bytes = piece.and_then(|p| Some((STANDARD.decode(&p.data).ok()?, p)));
         let Some((bytes, piece)) = bytes else {
@@ -246,9 +247,6 @@ impl CheckView {
         seen.offset = piece.next_offset;
         seen.whole = piece.eof && !live;
         if news || seen.whole {
-            if at_the_end {
-                self.scroll.scroll_to_bottom();
-            }
             cx.notify();
         }
         !piece.eof

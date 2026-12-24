@@ -38,7 +38,7 @@ fn running() -> String {
 
 /// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
 /// the criterion came back as a third card (real Claude, 12/24, round 8).
-const ALLOWED: &str = "- The person allowed the worker to run the commands below outside the sandbox, so running them there is approved, not a way around it. That does not hold for you: run again only what is one of the repository's own checks, as your instructions say, and nothing that changes or deletes something. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+const ALLOWED: &str = "- The person allowed the worker to run the commands below (one marked OUTSIDE SANDBOX, outside it), so the worker running them is approved, not a way around a limit. That does not hold for you: run again only what is one of the repository's own checks, as your instructions say, and nothing that changes or deletes something. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
 
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
@@ -96,7 +96,7 @@ impl Verify {
         let found = sections(&self.worktrees, &task.id, path, &own.base).await;
         let seen = match commands {
             Some(_) => {
-                let seen = self.proven.on(&task.id, Path::new(path)).await;
+                let seen = self.proven.on(Path::new(path)).await;
                 if !seen.is_empty() {
                     // The person and Captain ask what stands behind a worker's word, too.
                     self.note(&task.id, &proven::noted(&seen))?;

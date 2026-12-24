@@ -57,6 +57,20 @@ pub fn same_place(old: &str, new: &str, top: u32, hidden: usize) -> Option<u32> 
         .map(|(n, _)| *n)
 }
 
+/// Where line `line` of the old patch is in the new one; `None` when it is gone.
+#[must_use]
+pub fn same_line(old: &str, new: &str, line: u32) -> Option<u32> {
+    let now = new_side(new);
+    let text = new_side(old).iter().find(|l| l.0 == line)?.1;
+    same_place(old, new, line, 0)
+        .filter(|n| now.contains(&(*n, text)))
+        // Only the lines after it changed.
+        .or_else(|| {
+            let same = now.iter().filter(|l| l.1 == text).map(|l| l.0);
+            same.min_by_key(|n| n.abs_diff(line))
+        })
+}
+
 /// The new file's line that stands where line `old` of the old file was: the line it was replaced
 /// by, else the one that now follows the deletion. `None` when the patch does not show `old`.
 #[must_use]
@@ -148,6 +162,17 @@ mod tests {
         // The same lines more than once: the nearest.
         let twice = "@@ -0,0 +1,7 @@\n+c\n+d\n+e\n+x\n+c\n+d\n+e\n";
         assert_eq!(same_place(was, twice, 3, 0), Some(1));
+    }
+
+    #[test]
+    fn a_marked_line_is_followed_and_dropped_with_its_text() {
+        let was = "@@ -0,0 +1,4 @@\n+a\n+b\n+c\n+d\n";
+        let pushed = "@@ -0,0 +1,6 @@\n+x\n+y\n+a\n+b\n+c\n+d\n";
+        assert_eq!(same_line(was, pushed, 2), Some(4));
+        let next_changed = "@@ -0,0 +1,5 @@\n+x\n+a\n+b\n+z\n+d\n";
+        assert_eq!(same_line(was, next_changed, 2), Some(3));
+        let gone = "@@ -0,0 +1,3 @@\n+a\n+c\n+d\n";
+        assert_eq!(same_line(was, gone, 2), None);
     }
 
     #[test]

@@ -68,9 +68,12 @@ impl Page {
         cx.update_window(self.handle.into(), |_, window, cx| {
             window.render_frame(cx);
             let mut said = window.find("plan-bar").label().unwrap().to_owned();
-            if let Some(news) = window.try_find("plan-changed") {
+            if let Some(news) = window.try_find("plan-bar-brief") {
                 let (head, rest) = said.split_once('\n').unwrap_or((&said, ""));
-                said = format!("{head}\n{}\n{rest}", news.label().unwrap());
+                let news = news.label().unwrap();
+                if !rest.starts_with(news) {
+                    said = format!("{head}\n{news}\n{rest}");
+                }
             }
             let all = ["plan-approve", "plan-go-on"];
             let there = all.into_iter().filter(|id| window.try_find(*id).is_some());
@@ -143,6 +146,20 @@ fn the_bar_follows_a_comment_to_the_new_plan(cx: &mut TestAppContext) {
         "{said}"
     );
     assert_eq!(buttons, ["plan-approve"]);
+
+    // Two lines, however much there is to say; the rest after a click (Mac mini 12/24).
+    let shows = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(p.handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+        .unwrap()
+    };
+    assert!(shows("plan-bar-brief", cx) && !shows("plan-changed", cx));
+    p.click("plan-bar-more", cx);
+    assert!(!shows("plan-bar-brief", cx) && shows("plan-changed", cx));
+    p.click("plan-bar-more", cx);
+    assert!(shows("plan-bar-brief", cx));
 }
 
 #[gpui_kit::test]

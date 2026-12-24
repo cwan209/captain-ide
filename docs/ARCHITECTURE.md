@@ -118,9 +118,9 @@ daemon 可能在任何两行之间被杀。跨多步的动作，要么每步可�
 
 ## 8. 安全边界
 
-- agent 是不可信的：它的身份是 run token，只能动自己的任务或子树；破坏性操作要人在卡片或确认页上点。
+- agent 是不可信的：它的身份是 run token，只能动自己的任务或子树；破坏性操作要人在卡片上点。
 - 默认**没有沙箱**：worker、verifier 和人配置的检查命令能读写人的任何文件、用人的登录，只有 Claude 的 auto mode 逐条判断 agent 的命令（检查命令是人自己写的，直接跑；`agents.permissionMode` 改成别的，就回到完整的沙箱）。这是模型的判断，不是一堵墙，人知道并接受（12/24）。`config.json` 的 `agents.workerLimits` 可以收紧：`personal` 只关上人的个人配置和密钥，`sandbox` 是完整的沙箱。三档写在 `runs/agent_setup.rs`。
-- 其他角色、模型对比（trial）和任务做完后的会话仍在 Claude Code 自带的沙箱里。沙箱只管 Bash；Read、Edit 工具靠权限规则另外挡（`claude_code/sandbox.rs`）。钥匙串没有挡住（§22.8）。
+- 组长（leader）只剩一条限制：命令不能写仓库，其余和 worker 一样开放。模型对比（trial）和它的 verifier 跟着同一个设置走，但不能推送。聊天里的 Quoll 和任务做完后的会话仍在 Claude Code 自带的完整沙箱里。沙箱只管 Bash；Read、Edit 工具靠权限规则另外挡（`claude_code/sandbox.rs`）。钥匙串没有挡住（§22.8）。
 - 外部文本（PR 评论、issue、网页）是数据，不是指令。
 - daemon 用人的 git 和 gh 登录推分支、开 PR。
 

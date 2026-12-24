@@ -13,8 +13,8 @@ use super::model::{Hint, ReportRun, ReportTask, SegmentKind, Severity};
 
 const MIN: u64 = 60_000;
 
-/// The language the hints are written in (`task.report`'s `lang`, 1.36.0): the desktop app asks
-/// for its own, the CLI gets Chinese as before.
+/// The language the hints are written in (`task.report`'s `lang`, 1.36.0): the desktop app and
+/// the CLI ask for theirs; a call that names none gets Chinese, as the protocol has it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Lang {
     #[default]
