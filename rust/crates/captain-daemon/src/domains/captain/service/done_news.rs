@@ -80,7 +80,7 @@ fn next(held: &Held, age_ms: i64, wait_ms: i64, pr: &Pr) -> Next {
     if held.told {
         return match pr {
             Pr::Passed(url) => Next::Say(format!(
-                "The checks of {url} have passed; you told the person before that they were not through. {plain}\nTell them in one line with `capi captain say`: the link, and that it can be merged. No other step."
+                "The checks of {url} have passed; you told the person before that they were not through. {plain}\nBring your list of PRs up to date with it (`capi captain say --pr-list`): the link, and that it can be merged. No other step."
             )),
             Pr::Over => Next::Drop,
             _ if age_ms > FORGET_MS => Next::Drop,

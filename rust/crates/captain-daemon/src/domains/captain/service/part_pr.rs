@@ -38,7 +38,7 @@ fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
         return Ok(None);
     };
     Ok(Some(format!(
-        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nTell the person now with `capi captain say`, in one or two sentences: what changed for them, the link, and that they can merge it, or which PR goes first (`capi source pr {url} --json`). If that PR is merged already, say nothing. No other step.",
+        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nBring your list of PRs up to date (`capi captain say --pr-list`): that they can merge it, or which PR goes first (`capi source pr {url} --json`), and in a few words what changed for them. If that PR is merged already, say nothing. No other step.",
         task.title, top.title
     )))
 }
@@ -60,7 +60,7 @@ fn part_pr(c: &Core, event: &Value) -> Result<Option<String>, CaptainError> {
         return Ok(None);
     };
     Ok(Some(format!(
-        "\"{}\", one part of \"{}\", is done and checked, and its own PR is open: {url}\nThe person asked for a PR per part, so tell them now with `capi captain say`: in one or two sentences, what they can do with this part, the link, and which PR to merge before it if its text names one (`capi source pr {url} --json`). No other step.",
+        "\"{}\", one part of \"{}\", is done and checked, and its own PR is open: {url}\nThe person asked for a PR per part, so add it to your list of PRs now (`capi captain say --pr-list`): the link, what they can do with this part, and which PR to merge before it if its text names one (`capi source pr {url} --json`). No other step.",
         task.title, top.title
     )))
 }

@@ -20,7 +20,7 @@ impl Captain {
             ));
         }
         Some(format!(
-            "The PR of task {what} {BROKEN}: Quoll had merged other work into it after its check. Its agent mends that now. If you told the person that this task is done or can be merged, tell them once with `capi captain say`, in one sentence: not to merge this PR yet, it is being mended. Else no reply is needed."
+            "The PR of task {what} {BROKEN}: Quoll had merged other work into it after its check. Its agent mends that now. If you told the person that this task is done or can be merged, say so in your list of PRs (`capi captain say --pr-list`): not to merge this one yet, it is being mended. Else no reply is needed."
         ))
     }
 }

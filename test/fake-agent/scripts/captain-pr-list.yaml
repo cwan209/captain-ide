@@ -1,0 +1,8 @@
+# Quoll keeps one list of the PRs that wait for the person; a list that did not change is sent too.
+reply: 'Quoll: {input}'
+steps:
+  - sh: capi captain say --pr-list "1. PR 7, 2. PR 8 after it"
+  - sh: capi captain say "Something else."
+  - sh: capi captain say --pr-list "1. PR 8"
+  - sh: capi captain say --pr-list "1. PR 8"
+  - stop: 'Up.'

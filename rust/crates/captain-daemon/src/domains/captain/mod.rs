@@ -29,6 +29,14 @@ struct TextParams {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SayParams {
+    text: String,
+    #[serde(default)]
+    pr_list: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct RecallParams {
     text: Option<String>,
 }
@@ -113,13 +121,16 @@ impl Domain for CaptainDomain {
             .recall(p.text.as_deref())
             .await);
         let c = Arc::clone(&self.captain);
-        reg.sync("captain.say", move |p: TextParams, call: &Call| {
+        reg.sync("captain.say", move |p: SayParams, call: &Call| {
             let Some(run) = &call.caller.run else {
                 return Err(CaptainError::new(
                     ErrorCode::Forbidden,
                     "only Quoll may say",
                 ));
             };
+            if p.pr_list {
+                return c.say_pr_list(&run.id, &p.text);
+            }
             c.say(&run.id, &p.text)
         })?;
         handler!(reg, self, "captain.readPr", |c, p: ReadPr, call| {
