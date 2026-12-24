@@ -19,12 +19,14 @@ use serde_json::Value;
 
 mod question;
 mod session;
+mod step;
 
 pub use question::{Answer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
     StepKind, StepTokens,
 };
+pub use step::ToolStep;
 
 /// An agent role. The protocol's `Role` adds the non-agent callers (user, external).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -600,6 +602,10 @@ pub trait Adapter: Send + Sync {
     fn exit(&self, ctx: &RunContext<'_>) -> Vec<SendAction>;
     /// Native signals → neutral events. Never fails on unknown input.
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent>;
+    /// What `raw` shows of the kind of work the agent does; `None` when it is about something else.
+    fn tool_step(&self, _raw: &RawSignal) -> Option<ToolStep> {
+        None
+    }
     /// pty delivery only happens at an empty input prompt (§6.2).
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool;
     /// Keys that close a pop-up the agent opened on its own (no question for anyone, e.g. a
