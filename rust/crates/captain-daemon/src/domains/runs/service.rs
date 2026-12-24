@@ -334,6 +334,8 @@ pub struct Runs {
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
     outages: Mutex<outage::Outages>,
+    /// Captain is told to go on in its own way.
+    pub(super) captain: std::sync::OnceLock<Arc<dyn crate::run_control::CaptainInbox>>,
     /// How far each run's session log was read for refused calls (`unchecked.rs`).
     checked_logs: Mutex<HashMap<String, u64>>,
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
@@ -497,6 +499,7 @@ impl Runs {
                 gate: Arc::new(Semaphore::new(1)),
                 limit: Mutex::default(),
                 outages: Mutex::default(),
+                captain: std::sync::OnceLock::new(),
                 checked_logs: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),
