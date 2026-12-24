@@ -299,6 +299,8 @@ pub fn checker_brief(
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",
         "- unclear, too: several numbered acceptance criteria on one line (\"1. … 2. … 3. …\"); ask for each on its own line.",
         "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" or \"waits with its parent for\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",
+        // Real Claude, 12/24: such a plan was approved, and built as the brief had it.
+        "- unclear, and the worst of all: a brief or a criterion that goes against something the plan's prose tells the person (a decision, what will be true then, what is left out), or against another subtask's. The person approves the prose and hardly reads the briefs, so nobody else notices. Go through the prose sentence by sentence, think of the cases it covers (a retry, an old entry, two at once), and quote the words that break it.",
         if plain {
             "This work has no repository; you start in its shared folder, which may be empty. Judge the plan from what it says."
         } else {
