@@ -1,5 +1,6 @@
 //! How a check looks: which one, how far it is, and each thing the verifier said or ran.
 
+use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -20,19 +21,26 @@ use crate::{t, tf};
 
 /// Lines of an output that show without a click: its last ones.
 const FOLDED: usize = 3;
+/// Characters a line may have on average there: `capi whoami --json` prints one line, and it
+/// filled the page (Mac mini 12/24).
+const WIDE: usize = 160;
 
 pub(super) fn now() -> i64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
 }
 
-/// The last `n` lines of `s`.
-pub(super) fn end_of(s: &str, n: usize) -> &str {
+/// The last `n` lines of `s`, or less of lines that are very long.
+pub(super) fn end_of(s: &str, n: usize) -> Cow<'_, str> {
     let from = s
         .rmatch_indices('\n')
         .nth(n - 1)
         .map_or(0, |(at, _)| at + 1);
-    &s[from..]
+    let end = &s[from..];
+    match end.char_indices().rev().nth(n * WIDE - 1) {
+        Some((at, _)) if at > 0 => format!("…{}", &end[at..]).into(),
+        _ => end.into(),
+    }
 }
 
 /// What a step does, in the verifier's words or ours.
@@ -157,7 +165,7 @@ impl CheckView {
             s.what.lines().next().unwrap_or_default()
         };
         let out = if open {
-            s.out.as_str()
+            Cow::from(s.out.as_str())
         } else {
             end_of(&s.out, FOLDED)
         };
@@ -198,7 +206,7 @@ impl CheckView {
                 )
             })
             .when(!out.is_empty() && !s.is_verdict(), |d| {
-                d.child(div().pl_6().child(output(out, cx)))
+                d.child(div().pl_6().child(output(&out, cx)))
             })
             .when(open && s.cut, |d| {
                 let cut = t!(
@@ -226,15 +234,19 @@ impl CheckView {
                 .into_any_element()
         };
         let seen = self.logs.get(run);
+        // Its turn is cut short once it handed in the verdict, and Claude calls that an error.
+        let done = |i: &Item| matches!(i, Item::Step(s) if s.is_verdict() && s.ok == Some(true));
+        let judged = e.verdict.is_some() || seen.is_some_and(|s| s.log.items.iter().any(done));
         let mut out: Vec<AnyElement> = seen
             .into_iter()
             .flat_map(|s| s.log.items.iter().enumerate())
+            .filter(|(_, item)| !(judged && matches!(item, Item::Failed(_))))
             .map(|(i, item)| match item {
                 Item::Note(said) => div()
                     .px_2()
                     .py_1()
                     .text_sm()
-                    .child(marks::styled(said, cx))
+                    .child(marks::prose(said, cx))
                     .into_any_element(),
                 Item::Step(s) => self.step(run, i, s, e.live, cx),
                 Item::Failed(why) => {
@@ -275,6 +287,7 @@ pub(super) fn output(text: &str, cx: &Context<CheckView>) -> AnyElement {
 
 impl Render for CheckView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.stick();
         let all = self.entries(cx);
         let page = div()
             .id("check-view")
@@ -300,7 +313,7 @@ impl Render for CheckView {
                 .child(
                     div()
                         .text_sm()
-                        .child(marks::styled(&score::summary(&v.summary), cx)),
+                        .child(marks::prose(&score::summary(&v.summary), cx)),
                 )
         });
         let body = v_flex()
@@ -336,5 +349,20 @@ impl Render for CheckView {
                         .child(scroll::with_bar(body, &self.scroll)),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folded_output_is_its_last_lines_and_never_a_page() {
+        assert_eq!(end_of("a\nb\nc", 2), "b\nc");
+        assert_eq!(end_of("a", 2), "a");
+        let one_line = "长".repeat(2000);
+        assert_eq!(end_of(&one_line, 3).chars().count(), 3 * WIDE + 1);
+        assert!(end_of(&one_line, 3).starts_with('…'));
+        assert_eq!(end_of(&"x".repeat(3 * WIDE), 3).len(), 3 * WIDE);
     }
 }

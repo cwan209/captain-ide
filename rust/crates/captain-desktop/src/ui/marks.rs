@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-use gpui_kit::{App, HighlightStyle, StyledText};
+use gpui_kit::{App, FontWeight, HighlightStyle, StyledText};
 
 /// The `code` spans of one line, ticks included. An odd tick is only a tick.
 #[must_use]
@@ -122,6 +122,81 @@ pub fn styled(text: &str, cx: &App) -> StyledText {
     StyledText::new(text).with_highlights(code.into_iter().map(|r| (r, tint)))
 }
 
+/// A place in a text that looks different.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Code,
+    Bold,
+}
+
+/// [`marked`], and `**bold**` without its stars. Those of a path (`src/**/x`) stay.
+fn marked_bold(text: &str) -> (String, Vec<(Range<usize>, Look)>) {
+    let (text, code) = marked(text);
+    let b = text.as_bytes();
+    let part_of_a_word =
+        |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'/');
+    let space = |c: Option<&u8>| c.is_none_or(u8::is_ascii_whitespace);
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<usize> = None;
+    for (at, _) in text.match_indices("**") {
+        if code.iter().any(|c| c.contains(&at)) {
+            continue;
+        }
+        let before = at.checked_sub(1).and_then(|i| b.get(i));
+        let after = b.get(at + 2);
+        match open.filter(|from| !text[*from..at].contains('\n')) {
+            Some(from) if !space(before) && !part_of_a_word(after) && at > from + 2 => {
+                pairs.push((from, at));
+                open = None;
+            }
+            _ => open = (!space(after) && !part_of_a_word(before)).then_some(at),
+        }
+    }
+    let stars: Vec<usize> = pairs.iter().flat_map(|(a, z)| [*a, *z]).collect();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for at in &stars {
+        out.push_str(&text[from..*at]);
+        from = at + 2;
+    }
+    out.push_str(&text[from..]);
+    let moved = |at: usize| at - 2 * stars.iter().filter(|s| **s < at).count();
+    let mut looks: Vec<_> = (code.iter())
+        .map(|c| (moved(c.start)..moved(c.end), Look::Code))
+        .collect();
+    // Highlights may not overlap: code inside bold words keeps its own look.
+    for (open, close) in pairs {
+        let mut at = open + 2;
+        for c in code.iter().filter(|c| open < c.start && c.end <= close) {
+            looks.push((moved(at)..moved(c.start), Look::Bold));
+            at = c.end;
+        }
+        looks.push((moved(at)..moved(close), Look::Bold));
+    }
+    looks.retain(|(r, _)| !r.is_empty());
+    looks.sort_by_key(|(r, _)| r.start);
+    (out, looks)
+}
+
+/// What an agent wrote between its commands: [`styled`], and its bold words are bold.
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+#[must_use]
+pub fn prose(text: &str, cx: &App) -> StyledText {
+    let (text, looks) = marked_bold(text);
+    let tint = super::tone::Tone::Muted.hsla(cx).opacity(0.18);
+    let style = |look| match look {
+        Look::Code => HighlightStyle {
+            background_color: Some(tint),
+            ..HighlightStyle::default()
+        },
+        Look::Bold => HighlightStyle {
+            font_weight: Some(FontWeight::BOLD),
+            ..HighlightStyle::default()
+        },
+    };
+    StyledText::new(text).with_highlights(looks.into_iter().map(|(r, look)| (r, style(look))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +208,31 @@ mod tests {
         let spans: Vec<&str> = code.into_iter().map(|r| &text[r]).collect();
         assert_eq!(spans, ["old-logs", "a"]);
         assert_eq!(marked("```\nx").0, "```\nx");
+    }
+
+    #[test]
+    fn bold_words_lose_their_stars_and_paths_keep_theirs() {
+        let shown = |s: &str| {
+            let (text, looks) = marked_bold(s);
+            let of = |want| {
+                let mine = looks.iter().filter(|(_, l)| *l == want);
+                mine.map(|(r, _)| text[r.clone()].to_owned())
+                    .collect::<Vec<_>>()
+            };
+            (text.clone(), of(Look::Bold), of(Look::Code))
+        };
+        let (text, bold, code) = shown("- **结果：**过 `a` **run `make` twice** `b`");
+        assert_eq!(text, "• 结果：过 a run make twice b");
+        assert_eq!(bold, ["结果：", "run ", " twice"]);
+        assert_eq!(code, ["a", "make", "b"]);
+        for same in [
+            "src/**/a and test/**/b",
+            "2 ** 3 ** 4",
+            "**odd",
+            "**a\nb**",
+            "****",
+        ] {
+            assert_eq!(shown(same).0, same);
+        }
     }
 }
