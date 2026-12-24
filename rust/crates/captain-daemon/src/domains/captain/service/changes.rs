@@ -52,6 +52,10 @@ impl Captain {
             }
             return;
         }
+        if kind == "source.observed" {
+            self.pr_seen(j);
+            return;
+        }
         if self.live().is_none() {
             return;
         }

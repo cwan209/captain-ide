@@ -219,6 +219,7 @@ impl Captain {
                 }
                 let Some(me) = me.upgrade() else { break };
                 me.say_done_news().await;
+                me.say_list_moved().await;
             }
         });
         self.keep(h);

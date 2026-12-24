@@ -35,7 +35,7 @@ mod part_pr;
 mod policy;
 mod pr;
 mod pr_begun;
-mod pr_list;
+pub(super) mod pr_list;
 mod pr_read;
 mod pr_stacked;
 mod raw;
@@ -208,6 +208,7 @@ pub struct Captain {
     subs: Mutex<Vec<Subscription>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     done_news: done_news::Waiting,
+    ended_prs: pr_list::Ended,
     /// Answers Captain may not have heard yet, with who gave them (`answers.rs`).
     untold: InFlightFile<String>,
     unrecorded: unrecorded::Rows,
@@ -285,6 +286,7 @@ impl Captain {
             subs: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
+            ended_prs: pr_list::Ended::default(),
             untold,
             unrecorded,
             pr_orders,

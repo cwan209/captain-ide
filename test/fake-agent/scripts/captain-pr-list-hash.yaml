@@ -1,0 +1,5 @@
+# Quoll with one list of the PRs that wait for the person, by number.
+reply: 'Quoll: {input}'
+steps:
+  - sh: 'capi captain say --pr-list "1. #7, 2. #8 after it"'
+  - stop: 'Up.'
