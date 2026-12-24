@@ -7,6 +7,8 @@ use crate::views::asks::daemon_text;
 
 /// The start of a quoted card (`captain/service/answers.rs`), before the task and the text.
 const CARD: &str = "> Needs-you card";
+/// How the daemon quotes a question whose asker went on without the answer, up to its own words.
+const WENT_ON: (&str, &str) = ("went on with “", "”: ");
 /// Texts that name their task in quotes; elsewhere a quoted word is not a title.
 const NAMED: [&str; 2] = ["Quoll could not start ", "Task "];
 
@@ -18,6 +20,15 @@ pub fn in_words(asked: &str) -> String {
     else {
         return asked.to_owned();
     };
+    if let Some((went, question)) = card
+        .strip_prefix(WENT_ON.0)
+        .and_then(|rest| rest.split_once(WENT_ON.1))
+    {
+        return tf!(
+            "> {question}（之前先按「{went}」做了）",
+            "> {question} (went on with “{went}” before)"
+        );
+    }
     // Which kinds and runs reach Captain this way does not matter to the words.
     let ask = Ask {
         kind: "stuck".to_owned(),
@@ -71,6 +82,17 @@ mod tests {
         set_for_this_thread(None);
         assert!(english.contains("“换价格牌”"), "{english}");
         assert!(!english.contains("t_"), "{english}");
+    }
+
+    /// Real Claude, 12/25: "went on with “…”" stood in English in a Chinese chat.
+    #[test]
+    fn a_question_that_was_gone_on_with_reads_in_the_apps_language() {
+        let quote = "> Needs-you card of task t_1: went on with “按字母”: 怎么排序？";
+        assert_eq!(in_words(quote), "> 怎么排序？（之前先按「按字母」做了）");
+        set_for_this_thread(Some(true));
+        let english = in_words(quote);
+        set_for_this_thread(None);
+        assert_eq!(english, "> 怎么排序？ (went on with “按字母” before)");
     }
 
     #[test]
