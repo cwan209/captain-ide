@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::data::{Dep, PlanData, PlanDoc, PlanNode, ReviewAsk, RunInfo, Thread};
+use crate::store::order;
 
 /// One read: which part of [`PlanData`] it fills, and the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,14 @@ fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError>
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
 }
 
+/// As the sidebar and the tree list them: 1.3 stood before the 1.4 it waits for (12/24).
+fn in_order(nodes: &mut Vec<PlanNode>, deps: &[Dep]) {
+    let deps: Vec<_> = (deps.iter())
+        .map(|x| (x.blocker_id.as_str(), x.blocked_id.as_str()))
+        .collect();
+    order::subtasks(nodes, &deps);
+}
+
 /// Put one answer in place. On a refusal `d.error` says why and the rest is kept, so the page reads
 /// again at the next change instead of going blank.
 pub fn apply(d: &mut PlanData, part: Part, result: Result<Value, CaptainError>) {
@@ -100,6 +109,7 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
             let t = parse::<Tree>("task.tree", v)?;
             d.nodes = t.nodes;
             d.deps = t.deps;
+            in_order(&mut d.nodes, &d.deps);
         }
         Part::Doc => {
             let mut doc = parse::<PlanDoc>("plan.get", v)?;
@@ -192,6 +202,25 @@ mod tests {
         assert_eq!(d.error, None);
         let left: Vec<&str> = d.threads.iter().map(|t| &t.id[t.id.len() - 1..]).collect();
         assert_eq!(left, ["1", "4"]);
+    }
+
+    #[test]
+    fn a_task_stands_after_the_one_it_waits_for() {
+        let node = |id: &str| PlanNode {
+            id: id.into(),
+            parent_id: (id != "t_0").then(|| "t_0".into()),
+            ..PlanNode::default()
+        };
+        let mut nodes = ["t_0", "t_1", "t_2"].map(node).to_vec();
+        in_order(
+            &mut nodes,
+            &[Dep {
+                blocker_id: "t_2".into(),
+                blocked_id: "t_1".into(),
+            }],
+        );
+        let ids: Vec<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["t_0", "t_2", "t_1"]);
     }
 
     #[test]

@@ -211,3 +211,25 @@ fn a_plan_changed_after_it_was_handed_in_says_so() {
     d.loose_asks = vec![ask("t_3", "plan_review")];
     assert_eq!(words(&d).as_deref(), Some("正在改计划"));
 }
+
+/// Nobody works in the plan, and the one task that is next waits for a PR of another task.
+#[test]
+fn a_plan_with_nobody_at_work_names_what_it_waits_for() {
+    let mut d = tree();
+    d.nodes
+        .push(crate::views::task::fixtures::node("t_9", None));
+    set(&mut d, "t_2", "done");
+    set(&mut d, "t_4", "done");
+    d.nodes[0].badges.total = 3;
+    let n = get(&d, "t_1").clone();
+    let idle = |d: &Data| standing(d, &n, Status::Idle, None, Some((1, 2))).unwrap();
+    assert_eq!(idle(&d), "没人在做 · 还剩 1 个");
+    d.deps.push(Dep {
+        until_merged: Some(true),
+        ..dep("t_9", "t_3")
+    });
+    assert_eq!(idle(&d), "等「任务t_9」合并 · 还剩 1 个");
+    // One subtask that waits for another of the same plan is no reason.
+    d.deps = vec![dep("t_2", "t_3")];
+    assert_eq!(idle(&d), "没人在做 · 还剩 1 个");
+}
