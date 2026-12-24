@@ -194,7 +194,8 @@ impl Verify {
         let rounds = past
             .iter()
             .filter(|v| v.stage == VerdictStage::Verifier && v.result != VerdictResult::Pass)
-            .count();
+            .count()
+            .max(same_command_failed(&past));
         let too_many = rounds >= MAX_FAILED_CHECKS;
         // Nothing for the worker to fix when criteria only could not be checked: whoever has the ask
         // decides, and a worker told to "fix this" would hand the same work over again. Nor once the
@@ -225,11 +226,9 @@ impl Verify {
         // Its worker mends it, and the person need not hear: a red card for the 10 seconds until the
         // next handover asked for nothing (real Claude, 12/23, three in a day). The task's page has
         // the result. Should the worker stop without handing over, `scheduler/worker_handover.rs`
-        // files the card; without that, or when the check has failed often, it comes now.
-        let failures = past.iter().filter(|v| v.result != VerdictResult::Pass);
+        // files the card; without that, or when the check has failed too often, it comes now.
         let quiet = fixer.is_some()
             && p.route_to.as_deref() == Some("user")
-            && failures.count() < MAX_FAILED_CHECKS
             && self.rt.config.flag("CAPTAIN_WORKER_HANDOVER");
         let file = || {
             self.store
@@ -303,6 +302,21 @@ impl Verify {
             .into_iter()
             .find(|r| r.role == RunRole::Worker))
     }
+}
+
+/// How often in a row, up to now, the same check command failed. No verifier starts after it, so
+/// these never counted, and a worker that could not mend it handed over again without end. Another
+/// command that fails is progress: lint is mended, now a test fails.
+fn same_command_failed(newest_first: &[Verdict]) -> usize {
+    let which = |v: &Verdict| {
+        let failed = v.stage == VerdictStage::Commands && v.result != VerdictResult::Pass;
+        failed.then(|| v.summary.lines().next().unwrap_or_default().to_owned())
+    };
+    let Some(command) = newest_first.first().and_then(which) else {
+        return 0;
+    };
+    let same = |v: &&Verdict| which(v).as_ref() == Some(&command);
+    newest_first.iter().take_while(same).count()
 }
 
 /// How long a verifier may take to end its turn by itself after its verdict (usually ~1.5 s),
