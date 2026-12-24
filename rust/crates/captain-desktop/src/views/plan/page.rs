@@ -86,6 +86,8 @@ pub struct PlanPage {
     pub(super) picks: Vec<super::swaps::Pick>,
     /// What someone else changed since the person read the plan (`unread.rs`).
     pub(super) unread: Unread,
+    /// Where those changes are (`marked.rs`).
+    pub(super) marks: super::marked::Marks,
     /// The writer's note in the bar shows whole.
     pub(super) note_open: bool,
     /// Where the writer is with the person's words (`round_bar.rs`).
@@ -194,6 +196,7 @@ impl PlanPage {
             abreast: 1,
             picks: Vec::new(),
             unread: Unread::default(),
+            marks: super::marked::Marks::default(),
             note_open: false,
             watch: Watch::new(cx),
             reading: 0,

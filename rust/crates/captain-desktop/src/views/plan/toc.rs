@@ -150,6 +150,7 @@ impl PlanPage {
         let talk = open
             .filter(|c| self.section_of(c).as_ref() == Some(section))
             .count();
+        let changed = self.marks_in(section);
         let to = section.clone();
         let onto = match section {
             Section::Part(id) => Some(id.clone()),
@@ -179,6 +180,13 @@ impl PlanPage {
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(tf!("{talk} 条评论没解决", "Open comments: {talk}"))
+            }))
+            .children((changed > 0).then(|| {
+                div()
+                    .pt_1()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(tf!("改过 {changed} 处", "Changed: {changed}"))
             }))
             .on_click(cx.listener(move |p, _, _, cx| p.choose(to.clone(), cx)));
         match onto {
