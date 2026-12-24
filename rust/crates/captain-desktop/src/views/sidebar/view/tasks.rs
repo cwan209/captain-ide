@@ -1,5 +1,6 @@
 //! The sidebar's task rows, each placed by its own height: a main task has up to two lines of
-//! title and a bar with one part per subtask, a subtask one line. Opening a tree moves the edge
+//! title, a line that says how it stands (none once done: the tick says it, Luke 12/24) and a bar
+//! with one part per subtask; a subtask has one line, with its state in a word at the end. Opening a tree moves the edge
 //! its rows come out from under, and the pill under the chosen row slides from the last one.
 
 use std::rc::Rc;
@@ -17,20 +18,25 @@ use super::super::rows::{Line, Row};
 use super::{Sidebar, TASKS, sized, text_scale};
 use crate::app::nav;
 use crate::app::routes::Route;
-use crate::store::model::{Data, Node};
+use crate::store::model::{Data, Node, usd};
 use crate::t;
 use crate::ui::menu::MenuExt;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, progress};
 use crate::views::sidebar::menu;
+use crate::views::standing::{standing, tone};
+use crate::views::status::{Status, done_of};
 use crate::views::status_mark::{StatusMark, steps};
 use crate::views::task::menu::Item;
-use crate::views::task::rows;
 
 const SLIDE: Duration = Duration::from_millis(320);
 const TITLE: f32 = 14.;
 const META: f32 = 12.;
 const LINE: f32 = 22.;
+/// The line of words under a main task's title.
+const UNDER: f32 = 18.;
+/// A state's word leaves a subtask's name at least this much, about five Chinese characters.
+const LEAST_TITLE: f32 = 72.;
 /// Left and right of a row, and between its parts.
 const SIDE: f32 = 10.;
 const GAP: f32 = 9.;
@@ -153,9 +159,10 @@ impl Sidebar {
         let d = self.store.read(cx).data();
         let scale = text_scale(window);
         let width = f32::from(self.room.width) / scale;
+        let below = Rollup::new(d);
         let lines = self.rows.lines(
             d,
-            &mut |r| self.height(d, r, width, window),
+            &mut |r| self.height(d, r, &below, width, window),
             &mut |id, open| {
                 let now = self.shares.get(id).copied();
                 now.unwrap_or(if open { 1. } else { 0. })
@@ -206,7 +213,6 @@ impl Sidebar {
                 .child(t!("还没有任务", "No tasks yet"));
             vec![none.into_any_element()]
         } else {
-            let below = Rollup::new(d);
             let row = |r: &Shown| self.task_row(r, &below, width, window, cx);
             shown.iter().filter_map(row).collect()
         };
@@ -235,47 +241,59 @@ impl Sidebar {
             .collect();
     }
 
-    fn height(&self, d: &Data, r: &Row, width: f32, window: &Window) -> f32 {
+    fn height(&self, d: &Data, r: &Row, below: &Rollup, width: f32, window: &Window) -> f32 {
         if r.depth > 0 {
             return SUBTASK;
         }
-        MAIN_PAD + self.title_lines(d, r, width, window) * LINE + bar(r.has_children) + MAIN_PAD
+        let words = self.under(d, r.node, below.status(d, r.node));
+        let title = Self::title_lines(r, width, window) * LINE;
+        MAIN_PAD + title + words.map_or(0., |_| UNDER) + bar(r.has_children) + MAIN_PAD
     }
 
-    /// One or two. The cost under the pointer is left out: a row must not grow when pointed at.
-    fn title_lines(&self, d: &Data, r: &Row, width: f32, window: &Window) -> f32 {
-        let mut room = width - 2. * SIDE - MARK - GAP;
-        if self.unseen.is_new(&r.node.id) {
-            // Its text, its padding and its border.
-            room -= measure(just_done(), META, FontWeight::NORMAL, window) + 10. + GAP;
-        } else {
-            let meta = rows::meta(d, r.node, false).join(" · ");
-            if !meta.is_empty() {
-                room -= measure(&meta, META, FontWeight::NORMAL, window) + GAP;
-            }
-        }
-        if r.has_children {
-            room -= TRIANGLE + GAP;
-        }
+    /// One or two.
+    fn title_lines(r: &Row, width: f32, window: &Window) -> f32 {
+        let room = title_room(r.depth, r.has_children, width);
         let title = measure(&r.node.title, TITLE, FontWeight::MEDIUM, window);
         if title > room - 1. { 2. } else { 1. }
     }
 
-    /// The pointer never costs a row letters of its name (12/23: 「订单服务失…」, and at large text
-    /// one letter): the cost shows only beside a name that keeps its one line whole.
-    fn cost_fits(d: &Data, n: &Node, row: &Shown, width: f32, window: &Window) -> bool {
-        let mut room = width - indent(row.depth) - SIDE - MARK - GAP;
-        if row.has_children {
-            room -= TRIANGLE + GAP;
+    /// The words under a main task's title; none under a finished one that has been seen.
+    fn under(&self, d: &Data, n: &Node, status: Status) -> Option<String> {
+        if self.unseen.is_new(&n.id) {
+            return Some(t!("刚完成", "Just done").to_owned());
         }
-        let meta = rows::meta(d, n, true).join(" · ");
-        room -= measure(&meta, META, FontWeight::NORMAL, window) + GAP;
-        let weight = if n.parent_id.is_none() {
+        standing(d, n, status, done_of(d, n))
+    }
+
+    /// What stands at the right end of a row: a subtask's state in a word, and under the pointer
+    /// the cost.
+    fn right(
+        &self,
+        n: &Node,
+        row: &Shown,
+        status: Status,
+        width: f32,
+        window: &Window,
+    ) -> (Option<&'static str>, Option<String>) {
+        let mut room = title_room(row.depth, row.has_children, width) - 1.;
+        let weight = if row.depth == 0 {
             FontWeight::MEDIUM
         } else {
             FontWeight::NORMAL
         };
-        measure(&n.title, TITLE, weight, window) <= room - 1.
+        let title = measure(&n.title, TITLE, weight, window);
+        let wide = |text: &str| measure(text, META, FontWeight::NORMAL, window) + GAP;
+        // At large text in a narrow sidebar the name comes first; the mark still says it.
+        let word = (row.depth > 0 && status != Status::Done)
+            .then(|| status.label())
+            .filter(|w| room - wide(w) >= title.min(LEAST_TITLE));
+        room -= word.map_or(0., wide);
+        // The pointer never costs a row letters of its name (12/23: 「订单服务失…」, and at large
+        // text one letter): the cost shows only beside a name that keeps its one line whole.
+        let cost = (self.hovered.as_deref() == Some(n.id.as_str()) && n.badges.cost_usd > 0.)
+            .then(|| usd(n.badges.cost_usd, n.badges.cost_is_estimate))
+            .filter(|c| title <= room - wide(c));
+        (word, cost)
     }
 
     fn task_row(
@@ -293,10 +311,11 @@ impl Sidebar {
         let status = below.status(d, n);
         let main = row.depth == 0;
         let open_id = id.clone();
-        let cost = self.hovered.as_deref() == Some(id.as_str())
-            && Self::cost_fits(d, n, row, width, window);
-        let just_finished = self.unseen.is_new(&id);
-        let two = main && row.place.height - bar(row.has_children) > 2. * MAIN_PAD + 1.5 * LINE;
+        let (word, cost) = self.right(n, row, status, width, window);
+        let under = main.then(|| self.under(d, n, status)).flatten();
+        let words = under.as_ref().map_or(0., |_| UNDER);
+        let title = row.place.height - words - bar(row.has_children) - 2. * MAIN_PAD;
+        let two = main && title > 1.5 * LINE;
         let head = h_flex()
             .items_start()
             .gap(sized(GAP))
@@ -307,24 +326,8 @@ impl Sidebar {
                 ),
             )
             .child(self.title(n, two))
-            // Instead of the count, which says no more once all is done: both left the title a few
-            // letters.
-            .when(just_finished, |h| {
-                h.child(
-                    div()
-                        .id(SharedString::from(format!("just-done-{id}")))
-                        .test_support()
-                        .flex_none()
-                        .text_size(sized(META))
-                        .px_1()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(Tone::Border.hsla(cx))
-                        .text_color(Tone::Muted.hsla(cx))
-                        .child(just_done()),
-                )
-            })
-            .when(!just_finished, |h| h.children(Self::meta(d, n, cost, cx)))
+            .children(word.map(|w| small(format!("task-state-{id}"), w.into(), tone(status), cx)))
+            .children(cost.map(|c| small(format!("task-cost-{id}"), c.into(), Tone::Muted, cx)))
             .when(row.has_children, |h| {
                 h.child(self.triangle(&id, row.open, cx))
             });
@@ -355,6 +358,19 @@ impl Sidebar {
                 nav::go(to, cx);
             }))
             .child(head)
+            .children(under.map(|text| {
+                // 刚完成: the tick has the colour, the word stays quiet.
+                let tone = if status == Status::Done {
+                    Tone::Muted
+                } else {
+                    tone(status)
+                };
+                small(format!("task-standing-{id}"), text.into(), tone, cx)
+                    .h(sized(UNDER))
+                    .line_height(sized(UNDER))
+                    .pl(sized(MARK + GAP))
+                    .truncate()
+            }))
             .when(main && row.has_children, |l| {
                 let bar = SharedString::from(format!("bar-{id}"));
                 l.child(
@@ -396,23 +412,6 @@ impl Sidebar {
                 t.tooltip(parts::whole(n.title.clone()))
             })
             .child(n.title.clone())
-    }
-
-    /// What the task page's own tree list used to show after a title (Luke 12/21: one tree, here).
-    fn meta(d: &Data, n: &Node, hovered: bool, cx: &App) -> Option<AnyElement> {
-        let meta = rows::meta(d, n, hovered);
-        (!meta.is_empty()).then(|| {
-            let text = meta.join(" · ");
-            div()
-                .id(SharedString::from(format!("task-meta-{}", n.id)))
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .flex_none()
-                .text_size(sized(META))
-                .text_color(Tone::Muted.hsla(cx))
-                .child(text)
-                .into_any_element()
-        })
     }
 
     /// The disclosure triangle: folds the task's tree without leaving the page. It turns as the
@@ -494,13 +493,32 @@ impl Sidebar {
     }
 }
 
+/// The small words of a row, which tests find by `id`.
+fn small(
+    id: String,
+    text: SharedString,
+    tone: Tone,
+    cx: &App,
+) -> impl Styled + IntoElement + use<> {
+    div()
+        .id(SharedString::from(id))
+        .test_support()
+        .aria_label(text.clone())
+        .flex_none()
+        .text_size(sized(META))
+        .text_color(tone.hsla(cx))
+        .child(text)
+}
+
 /// What the bar of a main task with subtasks adds to its row.
 fn bar(has_children: bool) -> f32 {
     if has_children { BAR_PAD + BAR } else { 0. }
 }
 
-fn just_done() -> &'static str {
-    t!("刚完成", "Just done")
+/// What a title has beside its mark and triangle, in a sidebar `width` wide.
+fn title_room(depth: usize, has_children: bool, width: f32) -> f32 {
+    let triangle = if has_children { TRIANGLE + GAP } else { 0. };
+    width - indent(depth) - SIDE - MARK - GAP - triangle
 }
 
 fn indent(depth: usize) -> f32 {
