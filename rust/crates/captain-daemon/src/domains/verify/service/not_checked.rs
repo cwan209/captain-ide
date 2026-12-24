@@ -25,7 +25,7 @@ pub(super) enum Failed {
     ToFinish,
 }
 
-fn is_ours(a: &Ask) -> bool {
+pub(super) fn is_ours(a: &Ask) -> bool {
     a.is_for(AskReason::NotChecked)
         || (a.is_card(AskReason::NotChecked, LEAD)
             && a.kind == AskKind::Stuck

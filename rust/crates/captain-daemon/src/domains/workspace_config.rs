@@ -66,6 +66,9 @@ pub struct NotificationsConfig {
     pub when_closed: Option<bool>,
 }
 
+/// How such a refusal starts: checks that failed for it are found by it (`settings_fixed.rs`).
+pub const UNUSABLE: &str = "your settings can't be used";
+
 #[derive(Debug, Clone, Default)]
 pub struct TaskConfig {
     pub verify: VerifyConfig,
@@ -92,11 +95,10 @@ impl TaskConfig {
             .find(|e| self.unreadable || e.contains(&named));
         why.map_or(Ok(()), |e| {
             let e = e.replace(&format!("{named}: "), &format!("\"{section}\" is wrong, "));
-            Err(CaptainError::new(
-                ErrorCode::Validation,
-                format!("your settings can't be used: {e}"),
+            Err(
+                CaptainError::new(ErrorCode::Validation, format!("{UNUSABLE}: {e}"))
+                    .with_hint("correct the file in Captain's folder, then try again"),
             )
-            .with_hint("correct the file in Captain's folder, then try again"))
         })
     }
 }

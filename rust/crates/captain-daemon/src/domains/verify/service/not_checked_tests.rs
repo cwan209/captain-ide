@@ -1,7 +1,7 @@
 use captain_core::{Ask, AskState, RunRole};
 use serde_json::json;
 
-use super::super::tests::{intent, task, until};
+use super::super::tests::{config, intent, task, until};
 use crate::domain::CallOptions;
 use crate::testkit::Harness;
 use captain_core::TaskIntent;
@@ -70,6 +70,25 @@ async fn a_check_that_cannot_start_is_one_card_until_it_starts() {
         open(&h, &id)
     );
     assert_eq!(intent(&h, &id), TaskIntent::Verify);
+}
+
+/// One file corrected, and every check that waited for it had to be started by hand (LD76).
+#[tokio::test]
+async fn a_check_the_settings_were_in_the_way_of_runs_once_they_are_right() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let id = task(&h).await;
+    h.domains.worktrees.ensure(&id).await.unwrap();
+    config(&h, &json!({"verify": {"commands": "true"}}));
+    hand_over(&h, &id).await;
+    until(|| !open(&h, &id).is_empty()).await;
+    let verify = &h.domains.verify;
+    verify.check_with_settings().await;
+    assert_eq!(open(&h, &id).len(), 1, "still wrong: the card stays");
+
+    config(&h, &json!({"verify": {"commands": ["true"]}}));
+    verify.check_with_settings().await;
+    assert!(open(&h, &id).is_empty(), "{:?}", open(&h, &id));
+    assert!(verify.is_checking(&id));
 }
 
 #[tokio::test]

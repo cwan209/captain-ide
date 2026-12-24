@@ -38,6 +38,7 @@ mod record;
 mod recovery;
 mod reworded;
 mod rework;
+mod settings_fixed;
 mod settle;
 pub(crate) mod told;
 mod turn_over;
@@ -719,6 +720,7 @@ impl Domain for Verify {
             tokio::spawn(async move { me.verify_or_tell(&task, "late commits").await.map(|_| ()) });
         });
         self.lock().subs.extend([on_commit, on_run, on_late]);
+        Arc::clone(&self).watch_settings();
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);
         if !pending.is_empty() || !missed.is_empty() {
