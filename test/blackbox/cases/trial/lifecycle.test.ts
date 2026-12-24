@@ -466,7 +466,8 @@ describe.skipIf(!realDaemonAvailable())('trial lifecycle', { timeout: 180_000 },
         verifier: 'trial-verify-lingers',
       },
     });
-    const task = await leafTask(w);
+    // Two criteria, as its verifier counts them: refused, it said nothing for a minute.
+    const task = await leafTask(w, 'Add a greeting', '1. work.txt exists\n2. it is committed');
     const started =
       await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet,haiku'} --budget ${'2'}`;
     const id = started.trial?.id ?? '';
