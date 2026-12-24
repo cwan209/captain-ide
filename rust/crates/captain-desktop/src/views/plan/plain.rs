@@ -53,6 +53,22 @@ fn words(raw: &str, prose: bool) -> String {
     }
 }
 
+const LABELS: [&str; 13] = [
+    "Background",
+    "To decide",
+    "Alternative",
+    "What it does",
+    "For",
+    "Against",
+    "Effort",
+    "Problem",
+    "Today",
+    "After",
+    "Approach",
+    "Left out",
+    "Subtasks",
+];
+
 /// Core's word for a line, as the page says it.
 fn in_words(label: &str) -> Option<&'static str> {
     Some(match label {
@@ -71,6 +87,14 @@ fn in_words(label: &str) -> Option<&'static str> {
         "Subtasks" => t!("对计划的影响：", "Effect on the plan: "),
         _ => return None,
     })
+}
+
+/// The words `in_words` put in front of a shown line, or nothing.
+#[must_use]
+pub fn label(shown: &str) -> &str {
+    let known = LABELS.iter().filter_map(|l| in_words(l));
+    let len = known.filter(|l| shown.starts_with(l)).map(str::len).max();
+    shown.get(..len.unwrap_or(0)).unwrap_or_default()
 }
 
 /// Without the marks around bold words and code. A mark that has no partner is a character of the

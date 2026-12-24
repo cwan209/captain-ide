@@ -125,7 +125,14 @@ fn a_writer_that_stopped_says_what_is_left() {
 fn all_answered_is_no_round_once_the_turn_is_over() {
     let d = plan(vec![thread("ct_1", &[("user", 200), ("run:r_1", 20)])]);
     assert_eq!(round(&d, RESTS, NOW), None);
-    assert_eq!(head(&d, WORKS).unwrap(), "负责人正在按你的 1 条评论改计划");
+    let r = round(&d, WORKS, NOW).unwrap();
+    assert_eq!(
+        r.lines(&WORKS, NOW),
+        [
+            "你的 1 条评论都回答了，负责人正在收尾",
+            "它停下来后就能批准"
+        ]
+    );
     // At work an hour later: on something else.
     let d = plan(vec![thread("ct_1", &[("user", 3900), ("run:r_1", 3600)])]);
     assert_eq!(round(&d, WORKS, NOW), None);

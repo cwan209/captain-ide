@@ -3,7 +3,7 @@
 
 use super::changed::{Change, Kind, Read};
 use super::data::{PlanData, PlanNode};
-use super::marks::{Place, blocks, spots};
+use super::marks::{Place, blocks, reworded, spots};
 use super::parts::Decision;
 use crate::{t, tf};
 
@@ -40,7 +40,13 @@ pub fn facts(read: &Read, now: &PlanData, changes: &[Change]) -> Vec<String> {
     }
     let root = &now.root_id;
     let (was, is) = (prs(root, &read.nodes), prs(root, &now.nodes));
-    let count = |kind| changes.iter().filter(|c| c.kind == kind).count();
+    // One in another place that says something else as well is both; the move is one of its lines.
+    let also = |c: &&Change| c.kind == Kind::Moved && c.lines.len() > 1;
+    let count = |kind| {
+        let of = changes.iter().filter(|c| c.kind == kind).count();
+        let both = changes.iter().filter(also).count();
+        of + if kind == Kind::Edited { both } else { 0 }
+    };
     let tasks = [
         (Kind::Added, t!("加了 {} 个", "{} added")),
         (Kind::Removed, t!("去掉 {} 个", "{} removed")),
@@ -97,6 +103,19 @@ fn decisions(read: &Read, now: &PlanData) -> Option<String> {
         .filter(|d| was(&d.question).is_some_and(|o| o.choice != d.choice))
         .map(|d| {
             let q = d.question.as_deref().unwrap_or_default();
+            let names = |d: &Decision| -> Vec<String> {
+                d.sides().iter().map(|s| s.name.trim().to_owned()).collect()
+            };
+            let (old, new) = (was(&d.question).map(names).unwrap_or_default(), names(d));
+            let old: Vec<&str> = old.iter().map(String::as_str).collect();
+            let new: Vec<&str> = new.iter().map(String::as_str).collect();
+            if reworded(&old, &new) {
+                return tf!(
+                    "{q} 的选项改写作「{}」",
+                    "{q} the option now reads “{}”",
+                    d.choice
+                );
+            }
             tf!("{q} 现在是「{}」", "{q} now “{}”", d.choice)
         })
         .collect();

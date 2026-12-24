@@ -45,6 +45,9 @@ pub struct Block {
     /// Whole lines of the file, less the drawings.
     text: String,
     drawings: String,
+    /// Of the options, folded on the page: its lines alone say nothing.
+    #[serde(default)]
+    code: String,
     /// What it is known by, the surest first.
     keys: Vec<String>,
 }
@@ -56,7 +59,7 @@ impl Block {
     }
 
     fn same(&self, o: &Self) -> bool {
-        self.text == o.text && self.drawings == o.drawings
+        self.text == o.text && self.drawings == o.drawings && self.code == o.code
     }
 
     /// The option the plan goes with.
@@ -112,11 +115,16 @@ pub fn blocks(d: &PlanData) -> Vec<Block> {
                 place,
                 text: String::new(),
                 drawings: String::new(),
+                code: String::new(),
             });
         }
         let Some(b) = out.last_mut() else { continue };
         if matches!(what, What::TodayDrawing | What::AfterDrawing) {
             b.drawings.push_str(words);
+            continue;
+        }
+        if matches!(what, What::Side(.., Cell::Code)) {
+            b.code.push_str(words);
             continue;
         }
         if let What::Side(.., Cell::Name) = what {
@@ -213,24 +221,108 @@ fn texts(was: &[Block], now: &[Block]) -> Vec<Spot> {
         .collect()
 }
 
+/// The plan goes with an option it did not have, in place of one that is gone, and the two read
+/// alike: most likely the same option in other words. It said "the choice was" as if the leader had
+/// chosen anew (a try with a real leader, 12/24). `old` and `new`: every option, the choice first.
+#[must_use]
+pub fn reworded(old: &[&str], new: &[&str]) -> bool {
+    match (old.first(), new.first()) {
+        (Some(was), Some(is)) => !new.contains(was) && !old.contains(is) && alike(was, is),
+        _ => false,
+    }
+}
+
+/// At least three in five characters are shared, in order.
+fn alike(a: &str, b: &str) -> bool {
+    let b: Vec<char> = b.chars().collect();
+    let mut row = vec![0_usize; b.len() + 1];
+    let mut len = 0;
+    for x in a.chars() {
+        len += 1;
+        let mut before = 0;
+        for (i, y) in b.iter().enumerate() {
+            let above = row[i + 1];
+            row[i + 1] = if x == *y {
+                before + 1
+            } else {
+                above.max(row[i])
+            };
+            before = above;
+        }
+    }
+    10 * row[b.len()] >= 3 * (len + b.len())
+}
+
+/// The sentences of `line` that `now` does not have; "…" stands for the others.
+fn sentences_gone(line: &str, now: &str) -> String {
+    let label = plain::label(line);
+    let mut out = String::new();
+    let mut left_out = false;
+    for s in line[label.len()..].split_inclusive(['。', '；', '！', '？']) {
+        if now.contains(s.trim()) {
+            left_out = true;
+            continue;
+        }
+        if std::mem::take(&mut left_out) {
+            out.push('…');
+        }
+        out.push_str(s);
+    }
+    match (out.is_empty(), left_out) {
+        // The words are all there, in another order.
+        (true, _) => line.to_owned(),
+        (_, true) => format!("{label}{out}…"),
+        (_, false) => format!("{label}{out}"),
+    }
+}
+
 /// What `o` said that `n` does not. Words that only stand elsewhere in it are not gone.
 fn gone(o: &Block, n: &Block) -> Vec<String> {
-    let now: HashSet<String> = n.lines().into_iter().collect();
+    let lines = n.lines();
+    let text = lines.join("\n");
+    let now: HashSet<String> = lines.into_iter().collect();
     let turned = o.choice().filter(|c| Some(*c) != n.choice());
     // An option that is now the choice, or the other way round, is still there.
     let named = |l: &str| n.keys.iter().skip(1).any(|k| l.ends_with(k.as_str()));
+    let options = |b: &Block| -> Vec<String> { b.keys.iter().skip(1).cloned().collect() };
+    let (old, new) = (options(o), options(n));
+    let same = reworded(
+        &old.iter().map(String::as_str).collect::<Vec<_>>(),
+        &new.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
     let mut out: Vec<String> = turned
-        .map(|c| tf!("原来选的是「{c}」", "It was “{c}”"))
+        .map(|c| {
+            if same {
+                tf!("这个选项原来写作「{c}」", "This option read “{c}”")
+            } else {
+                tf!("原来选的是「{c}」", "It was “{c}”")
+            }
+        })
         .into_iter()
         .collect();
     out.extend(
         diff(&o.text, &n.text, true)
             .into_iter()
+            // The choice was named just now.
+            .filter(|(_, l)| turned != Some(l))
             .filter(|(m, l)| *m == Mark::Removed && !now.contains(l) && !named(l))
-            .map(|(_, l)| l),
+            .map(|(_, l)| sentences_gone(&l, &text)),
     );
-    if out.is_empty() && o.drawings != n.drawings && !o.drawings.is_empty() {
+    if o.drawings != n.drawings && !o.drawings.is_empty() {
         out.push(t!("图和原来不一样", "The drawing was another one").to_owned());
+    }
+    if o.code != n.code && !o.code.is_empty() {
+        out.push(
+            t!(
+                "「看代码的区别」里的代码和原来不一样",
+                "The code of the options was other code"
+            )
+            .to_owned(),
+        );
     }
     out
 }
+
+#[cfg(test)]
+#[path = "marks_tests.rs"]
+mod tests;

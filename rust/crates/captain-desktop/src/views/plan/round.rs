@@ -149,13 +149,23 @@ impl Round {
         let left = n - self.answered;
         let when = ago(now - self.said_at);
         // Stopped, the first line says what is left.
-        let told = (self.answered > 0 && self.stage != Stage::Stopped).then(|| {
+        let told = (self.answered > 0 && left > 0 && self.stage != Stage::Stopped).then(|| {
             tf!(
                 "已回答 {} 条，还有 {left} 条",
                 "Answered: {}, still to go: {left}",
                 self.answered
             )
         });
+        // Every answer is there, and it said for some seconds that it was at work on them.
+        if self.stage == Stage::Working && !self.sent_back && left == 0 {
+            return vec![
+                tf!(
+                    "你的 {n} 条评论都回答了，{who}正在收尾",
+                    "Your comments have answers ({n}); {who} is finishing"
+                ),
+                t!("它停下来后就能批准", "You can approve once it stops").to_owned(),
+            ];
+        }
         let head = match (self.stage, self.sent_back, n) {
             (Stage::Working, true, 0) => tf!(
                 "{who}正在按你的要求改计划",
