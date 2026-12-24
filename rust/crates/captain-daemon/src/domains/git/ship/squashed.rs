@@ -8,8 +8,7 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::{ShipTrees, auto_pr, has_no_origin};
-use crate::domains::git::worktrees::{Landed, Restacked, branch_of};
-use crate::domains::subscriptions::pr_links::task_of_branch;
+use crate::domains::git::worktrees::{Landed, Restacked};
 use crate::domains::workspace_config::PullRequestMode;
 
 /// Each costs a question to GitHub.
@@ -66,10 +65,10 @@ impl ShipTrees {
     pub(super) async fn above_landed(&self, lower: &Task, repo: &Path) -> Result<(), CaptainError> {
         let (_, onto) = self.worktrees.fetch_default(repo).await?;
         for branch in self.worktrees.sharing(repo, lower, &onto).await? {
-            if let Some(id) = task_of_branch(&branch)
+            if let Some(id) = self.task_of(Some(&branch))?
                 && id != lower.id
             {
-                self.lands_right(id).await?;
+                self.lands_right(&id).await?;
             }
         }
         Ok(())
@@ -86,7 +85,7 @@ impl ShipTrees {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(id))? else {
             return Ok(());
         };
-        let (repo, branch) = (Path::new(&rec.repo), branch_of(id));
+        let (repo, branch) = (Path::new(&rec.repo), self.worktrees.branch_of(id));
         if !is_done(&task)
             || auto_pr(&self.rt.config) == PullRequestMode::Off
             || has_no_origin(&self.worktrees, repo).await?
@@ -128,7 +127,7 @@ impl ShipTrees {
         onto: &str,
         landed: &[Landed],
     ) -> Result<(), CaptainError> {
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         let default = self.worktrees.default_branch(repo).await;
         // First what somebody pushed to it.
         if !self.pushed(task, repo, &branch).await?

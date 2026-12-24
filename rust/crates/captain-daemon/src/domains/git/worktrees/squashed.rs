@@ -108,7 +108,7 @@ impl Worktrees {
         onto: &str,
         landed: &[Landed],
     ) -> Result<bool, CaptainError> {
-        let full = format!("refs/heads/{}", branch_of(&unit.id));
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
         let Ok(right) = self.merged_tree(repo, &full, onto, landed).await? else {
             return Ok(false);
         };
