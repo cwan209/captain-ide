@@ -657,7 +657,7 @@ impl Leaders {
         root: &TaskNode,
         extra: Option<String>,
     ) -> Result<(), CaptainError> {
-        let brief = giving::hand(&self.rt, &self.store, &root.task.id, RunRole::Leader)?;
+        let brief = giving::hand(&self.rt, &self.store, &root.task.id, RunRole::Leader).await?;
         let mut brief = leader_brief(&brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");

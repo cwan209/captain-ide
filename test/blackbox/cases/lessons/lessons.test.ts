@@ -55,6 +55,11 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
     expect(found).toMatchObject({ title: 'Prices', state: 'kept', taskId: first.id });
 
     const later = await task(w, 'Till');
+    await w.capJson`run start ${later.id}`;
+    const { items: given } = await w.capJson<{
+      items: Lesson[];
+    }>`lesson list --given-to ${later.id}`;
+    expect(given.map((l) => l.title)).toEqual(['Prices']);
     expect(await brief(w, later.id)).toContain('- **Prices** Write A$.');
     await w.capJson`lesson drop ${found?.id ?? ''}`;
     expect(await brief(w, later.id)).not.toContain('Prices');

@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::super::git::cmd::{GitOptions, git};
 use super::super::text::clip;
+use super::asking::json;
 use super::reading::{Reading, failed};
 use crate::clock::iso_from_ms;
 
@@ -145,12 +146,7 @@ fn by_title(say: &str, all: &[Entry]) -> String {
 /// What of the model's answer is done. One that another stands in for stays only if that other
 /// one does.
 fn removals(answer: &str, all: &[Entry]) -> Result<Vec<Removal>, CaptainError> {
-    let json = answer
-        .find('{')
-        .zip(answer.rfind('}'))
-        .and_then(|(from, to)| answer.get(from..=to))
-        .unwrap_or_default();
-    let said: Answered = serde_json::from_str(json).map_err(|e| {
+    let said: Answered = serde_json::from_str(json(answer)).map_err(|e| {
         CaptainError::new(
             ErrorCode::Internal,
             format!("the model's answer names no lessons: {e}"),
