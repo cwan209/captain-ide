@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::Scheduler;
 use crate::clock::ms_from_iso;
 use crate::domains::git::land::needs_no_pr;
+use crate::domains::git::worktrees::is_task_branch;
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
 
@@ -61,11 +62,60 @@ fn prs_of(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
     Ok(Vec::new())
 }
 
+/// The PRs of the task whose branch the merged PR `key` went into: they bring its work further.
+/// `None` when it went anywhere else, so it is where the person wanted it.
+fn carriers(c: &Core, key: &str) -> Result<Option<Vec<String>>, CaptainError> {
+    let Some(pr) = last_seen(c, key)?.filter(|s| s.state == "MERGED") else {
+        return Ok(None);
+    };
+    if !is_task_branch(&pr.base_ref) {
+        return Ok(None);
+    }
+    let Some(tree) = (c.worktrees_all()?.into_iter()).find(|w| w.branch == pr.base_ref) else {
+        return Ok(None);
+    };
+    let prs = prs_under(c, &tree.task_id)?;
+    Ok(Some(prs.into_iter().map(|(key, _)| key).collect()))
+}
+
+/// How the work of the PR `key` stands. GitHub says "merged" also of one that went into the branch
+/// of a PR still open below it, and a task that waited for it started without that work (random
+/// test, 12/24).
+fn reached(c: &Core, key: &str, past: &mut Vec<String>) -> Result<Stand, CaptainError> {
+    past.push(key.to_owned());
+    match last_seen(c, key)?.map(|s| s.state).as_deref() {
+        Some("MERGED") => {}
+        Some("CLOSED") => return Ok(Stand::Never("its PR was closed without a merge")),
+        _ => return Ok(Stand::Waits),
+    }
+    let Some(further) = carriers(c, key)? else {
+        return Ok(Stand::Merged);
+    };
+    if further.is_empty() {
+        return Ok(Stand::Waits);
+    }
+    let mut out = Stand::Never("its PR was merged into a branch whose own PR was closed");
+    for key in further {
+        if past.contains(&key) {
+            continue;
+        }
+        match reached(c, &key, past)? {
+            Stand::Waits => return Ok(Stand::Waits),
+            Stand::Merged => out = Stand::Merged,
+            Stand::Never(_) => {}
+        }
+    }
+    Ok(out)
+}
+
 /// The PRs whose merge a task waits for: their sources are looked at often.
 pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
     let mut out = HashSet::new();
     for dep in c.deps_until_merged()? {
-        out.extend(prs_of(c, &dep.blocker_id)?.into_iter().map(|(key, _)| key));
+        for (key, _) in prs_of(c, &dep.blocker_id)? {
+            out.extend(carriers(c, &key)?.into_iter().flatten());
+            out.insert(key);
+        }
     }
     Ok(out)
 }
@@ -190,21 +240,17 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
             Stand::Waits
         });
     }
-    let mut states = Vec::new();
+    let mut stands = Vec::new();
     for (key, _) in &prs {
-        states.push(last_seen(c, key)?.map(|s| s.state));
+        stands.push(reached(c, key, &mut Vec::new())?);
     }
-    let all = |over: &[&str]| {
-        states
-            .iter()
-            .all(|s| s.as_deref().is_some_and(|s| over.contains(&s)))
-    };
-    Ok(if all(&["CLOSED"]) {
-        Stand::Never("its PR was closed without a merge")
-    } else if all(&["MERGED", "CLOSED"]) {
+    // One that was closed is left out by the person; the others bring the work.
+    Ok(if stands.contains(&Stand::Waits) {
+        Stand::Waits
+    } else if stands.contains(&Stand::Merged) {
         Stand::Merged
     } else {
-        Stand::Waits
+        stands.swap_remove(0)
     })
 }
 

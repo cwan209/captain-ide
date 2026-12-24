@@ -98,6 +98,7 @@ fn snapshot_has_the_ts_shape() {
             "state",
             "draft",
             "headRef",
+            "baseRef",
             "headSha",
             "mergeable",
             "reviewDecision",

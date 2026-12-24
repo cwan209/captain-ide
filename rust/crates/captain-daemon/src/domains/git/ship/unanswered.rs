@@ -196,6 +196,7 @@ mod tests {
             review: review.map(str::to_owned),
             mergeable: "MERGEABLE".into(),
             head_sha: "abc".into(),
+            base_ref: "main".into(),
         };
         let asked = now("FAILURE", Some("CHANGES_REQUESTED"));
         assert!(!is_over("review", &asked) && !is_over("CI", &asked));
