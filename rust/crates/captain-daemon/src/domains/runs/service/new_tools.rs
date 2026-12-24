@@ -47,17 +47,20 @@ impl Runs {
         text: &str,
         origin: Origin,
     ) -> Result<SendOutcome, CaptainError> {
-        if origin == Origin::System || self.wants_new_tools(&self.get(run_id)?).is_none() {
+        let task = self
+            .wants_new_tools(&self.get(run_id)?)
+            .filter(|_| origin != Origin::System);
+        let Some(task) = task else {
             return self.send_to_run(run_id, text, origin).await;
-        }
+        };
         // One at a time, as every message that resumes a session: another may have done it by now.
-        let _one = self.reviving.lock().await;
+        let _one = self.reviving.turn(&task.id).await;
         let up = self.store.query(|c| c.run_carrying_on(run_id))?;
         let id = up.map_or_else(|| run_id.to_owned(), |r| r.id);
         self.send_up(&id, text, origin).await
     }
 
-    /// The same, for a caller that holds `reviving`.
+    /// The same, for a caller whose turn it is (`reviving.rs`).
     pub(super) async fn send_up(
         self: &Arc<Self>,
         run_id: &str,
