@@ -85,6 +85,12 @@ function main(): number {
     process.stdout.write(JSON.stringify({ permission }));
     return 0;
   }
+  const commit = /^repos\/(.+)\/commits\/([^/]+)$/.exec(args[1] ?? '');
+  if (args[0] === 'api' && commit !== null) {
+    const of = state.prs.find((p) => p.repo === commit[1] && p.headSha === commit[2]);
+    process.stdout.write(`${of?.headAt ?? ''}\n`);
+    return of === undefined ? 1 : 0;
+  }
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
