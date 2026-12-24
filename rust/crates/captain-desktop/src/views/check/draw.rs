@@ -8,8 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::commands::lasted;
-use super::entries::{Entry, progress};
-use super::log::{Item, Step};
+use super::entries::{Entry, numbers, progress};
+use super::log::{Item, Step, trouble};
 use super::view::CheckView;
 use crate::ui::marks;
 use crate::ui::parts;
@@ -84,9 +84,10 @@ impl CheckView {
     /// `haiku · 验收中`, and the criterion it is at.
     fn head(&self, e: &Entry, one: bool, cx: &Context<Self>) -> AnyElement {
         let data = self.store.read(cx).data();
-        let at = e.run.as_ref().and_then(|r| self.logs.get(r)?.log.at());
+        let seen = e.run.as_ref().and_then(|r| self.logs.get(r));
+        let at = seen.filter(|_| e.live).map(|s| s.log.at());
         let acceptance = data.node(&self.task).map(|n| n.acceptance.as_str());
-        let line = progress(at.filter(|_| e.live), acceptance.unwrap_or_default());
+        let line = progress(&at.unwrap_or_default(), acceptance.unwrap_or_default());
         v_flex()
             .gap_0p5()
             .child(
@@ -156,7 +157,7 @@ impl CheckView {
         };
         let took = s.start.zip(s.end).map(|(a, b)| b - a).filter(|n| *n > 0);
         let took = took.map(lasted);
-        let ended: Vec<String> = s.trouble().into_iter().chain(took).collect();
+        let ended: Vec<String> = trouble(s).into_iter().chain(took).collect();
         let ended = ended.join(" · ");
         let shows_command = s.tool == "Bash";
         let command = if open {
@@ -169,7 +170,15 @@ impl CheckView {
         } else {
             end_of(&s.out, FOLDED)
         };
-        let number = s.criterion().map(|n| tf!("第 {n} 条", "criterion {n}"));
+        let at = s.criteria();
+        let number = (!at.is_empty()).then(|| {
+            let n = numbers(&at);
+            if at.len() == 1 {
+                tf!("第 {n} 条", "criterion {n}")
+            } else {
+                tf!("第 {n} 条", "criteria {n}")
+            }
+        });
         v_flex()
             .id(("check-step", i))
             .test_support()

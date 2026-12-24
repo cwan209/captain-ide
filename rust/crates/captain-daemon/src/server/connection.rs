@@ -1,6 +1,5 @@
 //! One client connection: hello/welcome, then either control frames (req/res, sub/unsub) or a
-//! terminal stream. The transport is any
-//! byte stream: the Unix socket, or a WebSocket from the browser shell carrying the same frames.
+//! terminal stream. Any byte stream carries it; the daemon serves its Unix socket.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -34,27 +33,6 @@ use super::credit::{Flow, snapshot_screen_len};
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// A client this far behind is dropped (`lagged`) and resubscribes or re-attaches (§9.1).
 pub const MAX_BACKLOG: usize = 1024 * 1024;
-
-/// Whether a browser page's `confirmed` counts: only if the person confirmed this method on the
-/// daemon's confirm page (§22.6), since an XSS controls the page.
-pub type ConfirmGrant = Arc<dyn Fn(&str, &Value) -> bool + Send + Sync>;
-
-#[derive(Default, Clone)]
-pub struct ConnectionOptions {
-    /// Already authenticated by the transport (the browser shell's cookie). The hello's
-    /// credential is then ignored; the protocol version is still checked.
-    pub preauthenticated: Option<Caller>,
-    pub confirm_grant: Option<ConfirmGrant>,
-}
-
-impl std::fmt::Debug for ConnectionOptions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConnectionOptions")
-            .field("preauthenticated", &self.preauthenticated)
-            .field("confirm_grant", &self.confirm_grant.is_some())
-            .finish()
-    }
-}
 
 #[derive(Debug, Deserialize)]
 struct Client {
@@ -214,88 +192,16 @@ struct TerminalState {
     flow: Option<Arc<Flow>>,
 }
 
-/// The connection's read side: chunks of bytes, in order. `None` is end of stream.
-pub trait ChunkReader: Send {
-    fn read_chunk(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
-}
-
-/// The connection's write side: each call carries exactly one encoded frame, so a message-based
-/// transport (the browser's WebSocket) sends one message per frame, as the TS daemon does.
-pub trait FrameWriter: Send + 'static {
-    /// False when the peer is gone.
-    fn write_frame(&mut self, bytes: Vec<u8>) -> impl Future<Output = bool> + Send;
-    fn close(self) -> impl Future<Output = ()> + Send;
-}
-
-/// A byte stream (the Unix socket) as a [`ChunkReader`].
-#[derive(Debug)]
-pub struct IoReader<R> {
-    inner: R,
-    buf: Vec<u8>,
-}
-
-impl<R> IoReader<R> {
-    pub fn new(inner: R) -> Self {
-        Self {
-            inner,
-            buf: vec![0u8; 64 * 1024],
-        }
-    }
-}
-
-impl<R: AsyncRead + Unpin + Send> ChunkReader for IoReader<R> {
-    async fn read_chunk(&mut self) -> Option<Vec<u8>> {
-        match self.inner.read(&mut self.buf).await {
-            Ok(0) | Err(_) => None,
-            Ok(n) => self.buf.get(..n).map(<[u8]>::to_vec),
-        }
-    }
-}
-
-/// A byte stream (the Unix socket) as a [`FrameWriter`].
-#[derive(Debug)]
-pub struct IoWriter<W>(pub W);
-
-impl<W: AsyncWrite + Unpin + Send + 'static> FrameWriter for IoWriter<W> {
-    async fn write_frame(&mut self, bytes: Vec<u8>) -> bool {
-        self.0.write_all(&bytes).await.is_ok()
-    }
-
-    async fn close(mut self) {
-        let _ = self.0.flush().await;
-        let _ = self.0.shutdown().await;
-    }
-}
-
-/// Serve one byte-stream connection until either side closes it.
+/// Serve one connection until either side closes it.
 pub async fn serve_connection<R, W>(
-    reader: R,
-    writer: W,
-    rt: Arc<Runtime>,
-    dispatcher: Dispatcher,
-    opts: ConnectionOptions,
-) where
-    R: AsyncRead + Unpin + Send,
-    W: AsyncWrite + Unpin + Send + 'static,
-{
-    serve_transport(
-        IoReader::new(reader),
-        IoWriter(writer),
-        rt,
-        dispatcher,
-        opts,
-    )
-    .await;
-}
-
-/// Serve one connection over any transport until either side closes it.
-pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
     mut reader: R,
     mut writer: W,
     rt: Arc<Runtime>,
     dispatcher: Dispatcher,
-    opts: ConnectionOptions,
-) {
+) where
+    R: AsyncRead + Unpin + Send,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let (tx, mut rx) = mpsc::unbounded_channel::<Out>();
     let outbox = Outbox {
         tx,
@@ -310,7 +216,7 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
             match out {
                 Out::Bytes(b) => {
                     let n = b.len();
-                    if !writer.write_frame(b).await {
+                    if writer.write_all(&b).await.is_err() {
                         break;
                     }
                     queued.fetch_sub(n, Ordering::SeqCst);
@@ -319,7 +225,8 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
                 Out::End => break,
             }
         }
-        writer.close().await;
+        let _ = writer.flush().await;
+        let _ = writer.shutdown().await;
     });
 
     // Aborts handlers still waiting for this caller, such as a permission hook Claude has killed.
@@ -352,7 +259,6 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
 
     let mut conn = Conn {
         rt,
-        opts,
         outbox: outbox.clone(),
         json: FrameDecoder::default(),
         state: State::Hello,
@@ -360,22 +266,26 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
         app: None,
         req_tx,
     };
+    let mut buf = vec![0u8; 64 * 1024];
     let hello_deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
     loop {
         let read = if matches!(conn.state, State::Hello) {
-            let Ok(r) = tokio::time::timeout_at(hello_deadline, reader.read_chunk()).await else {
+            let Ok(r) = tokio::time::timeout_at(hello_deadline, reader.read(&mut buf)).await else {
                 outbox.reject(&usage("no hello within 5 s"));
                 break;
             };
             r
         } else {
             tokio::select! {
-                r = reader.read_chunk() => r,
+                r = reader.read(&mut buf) => r,
                 () = closed.cancelled() => break,
             }
         };
-        let Some(chunk) = read else { break };
-        if let Err(e) = conn.on_bytes(&chunk) {
+        // Nothing read: end of stream.
+        let Some(chunk) = read.ok().filter(|n| *n > 0).and_then(|n| buf.get(..n)) else {
+            break;
+        };
+        if let Err(e) = conn.on_bytes(chunk) {
             tracing::warn!(error = %e, "connection protocol error");
             outbox.reject(&e.body);
         }
@@ -399,7 +309,6 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
 
 struct Conn {
     rt: Arc<Runtime>,
-    opts: ConnectionOptions,
     outbox: Outbox,
     json: FrameDecoder,
     state: State,
@@ -474,15 +383,12 @@ impl Conn {
                     );
                     return Ok(());
                 }
-                let caller = match &self.opts.preauthenticated {
-                    Some(c) => Ok(c.clone()),
-                    None => identify(
-                        credential.as_ref(),
-                        &self.rt.user_key,
-                        self.rt.runs().as_ref(),
-                        &self.rt.tokens,
-                    ),
-                };
+                let caller = identify(
+                    credential.as_ref(),
+                    &self.rt.user_key,
+                    self.rt.runs().as_ref(),
+                    &self.rt.tokens,
+                );
                 let caller = match caller {
                     Ok(c) => c,
                     Err(e) => {
@@ -520,7 +426,7 @@ impl Conn {
                 };
                 // A run's terminal takes keystrokes as the person: an agent (its run token) or an
                 // unauthenticated process on the socket must not type into Captain's or another
-                // run's terminal. The browser shell's connections are preauthenticated as user.
+                // run's terminal.
                 if caller.kind != Role::User {
                     self.fail(
                         &CaptainError::new(
@@ -555,14 +461,8 @@ impl Conn {
                 id,
                 method,
                 params,
-                mut opts,
+                opts,
             } => {
-                if opts.confirmed
-                    && let Some(grant) = &self.opts.confirm_grant
-                    && !grant(&method, &params)
-                {
-                    opts.confirmed = false;
-                }
                 let _ = self.req_tx.send((caller, id, method, params, opts));
             }
             ClientFrame::Sub {

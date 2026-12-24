@@ -57,6 +57,20 @@ describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () =
     expect((await w.cap`task result ${kid.id}`).stdout.trim()).toBe('Built it.');
   });
 
+  test('the log of a run reads as what it ran, for how long and how that ended', async () => {
+    const w = await world({ agents: { worker: 'report-work' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Build it'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const log = async () => (await w.cap`run log ${run.id}`).stdout;
+    await until('its last words', async () => (await log()).trimEnd().endsWith('Built it.'));
+    const said = await log();
+    expect(said).toMatch(/Bash: sleep 0\.3; echo built\n {2}ok in \S+\n {2}\| built\n/);
+    expect(said).toMatch(/Bash: exit 3\n {2}(exit code 3|error)/);
+    // The bytes themselves are there for whoever asks for a range.
+    const raw = await w.capJson<{ data: string }>`run log ${run.id} --limit 10`;
+    expect(Buffer.from(raw.data, 'base64')).toHaveLength(10);
+  });
+
   test('a check that is faster than the agent’s last words does not cost the person the answer', async () => {
     const w = await world({
       agents: { worker: 'answers-late', verifier: 'verify-pass' },

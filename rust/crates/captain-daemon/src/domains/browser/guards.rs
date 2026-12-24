@@ -1,7 +1,7 @@
 //! Where the shared browser may go (TECH_DESIGN §20.4). Pure functions, so the rules are tested
 //! without a Chrome.
 //!
-//! - Captain's own ports (the web version and its confirm page) are blocked for every request,
+//! - Captain's own local port is blocked for every request,
 //!   whoever drives: a page in this browser must never reach the UI that approves things.
 //! - Agents navigate only to loopback hosts and the tree's `allowHosts`; reading is not limited.
 //! - Only `http`, `https` and `about:blank` load; `file:`, `chrome:`, `devtools:`, `javascript:`

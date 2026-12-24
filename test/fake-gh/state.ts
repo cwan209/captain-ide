@@ -28,6 +28,8 @@ export const FakePrSchema = z.object({
   headSha: z.string().default('0000000aaaa'),
   /** When its newest commit was made. */
   headAt: z.string().default('2026-01-01T00:00:00Z'),
+  /** When that was pushed; left out, GitHub does not tell. */
+  pushedAt: z.string().optional(),
   /** What merging it made on the base. */
   mergeSha: z.string().nullable().default(null),
   headRef: z.string().default('feature'),

@@ -1,5 +1,5 @@
 //! The shared browser (TECH_DESIGN §20): one Chrome per task tree, driven over CDP, that agents use
-//! with `capi browser …` and the person watches and takes over in the web version.
+//! with `capi browser …` and the person watches and takes over in the app.
 //!
 //! - `chrome.rs` finds and starts Chrome (the only place that does), `cdp.rs` speaks CDP over a
 //!   pipe, `session.rs` is one tree's browser, `guards.rs` decides where it may go, `snapshot.rs`
@@ -218,14 +218,8 @@ impl Browser {
 
     fn ports(&self) -> Vec<u16> {
         let mut p = Vec::new();
-        if let Some(w) = self.rt.web_ports() {
-            p.push(w.port);
-            p.extend(w.confirm_port);
-        }
-        if let Some(port) = self.rt.config.web_port {
-            p.push(port);
-            p.push(port.saturating_add(1));
-        }
+        p.extend(self.rt.web_port());
+        p.extend(self.rt.config.web_port);
         p.sort_unstable();
         p.dedup();
         p

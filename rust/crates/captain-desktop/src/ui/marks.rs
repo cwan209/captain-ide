@@ -123,6 +123,7 @@ pub fn styled(text: &str, cx: &App) -> StyledText {
 }
 
 /// A place in a text that looks different.
+#[cfg(any(target_os = "macos", captain_desktop_linux, test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
     Code,
@@ -130,6 +131,7 @@ enum Look {
 }
 
 /// [`marked`], and `**bold**` without its stars. Those of a path (`src/**/x`) stay.
+#[cfg(any(target_os = "macos", captain_desktop_linux, test))]
 fn marked_bold(text: &str) -> (String, Vec<(Range<usize>, Look)>) {
     let (text, code) = marked(text);
     let b = text.as_bytes();

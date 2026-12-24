@@ -35,7 +35,7 @@ import { z } from 'zod';
 import { forgetTranscripts } from './transcripts.ts';
 
 export const MAX_SLOTS = 6;
-/** Web ports start here (§13); each slot owns ten, the daemon uses two (shell + confirm page). */
+/** Web ports start here (§13); each slot owns ten, the daemon uses one. */
 export const PORT_BASE = 4900;
 const PORTS_PER_SLOT = 10;
 
@@ -75,7 +75,7 @@ export interface Run {
   fakeHome: string;
   workspace: string;
   reportDir: string;
-  /** Web port for the daemon; port + 1 is its confirm page. */
+  /** Web port for the daemon. */
   port: number;
   /** The LaunchAgent label `capi daemon install` gives this home (captain-cli upkeep/launchd.rs). */
   label: string;

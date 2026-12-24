@@ -12,30 +12,31 @@ export const WebSessionSchema = z.object({
 });
 export type WebSession = z.infer<typeof WebSessionSchema>;
 
-/** The browser shell (§9.4, §22.6): one-time login links and the sessions they became. */
+/**
+ * The browser version (§9.4, §22.6), removed 12/24. v1 is frozen, so its methods stay in the snapshot;
+ * the daemon answers each with not_found.
+ */
 export const webMethods = defineMethods('web', {
   login: method({
-    summary:
-      'A one-time login link for the browser version: valid 60 s, usable once. `capi open` opens it.',
+    summary: 'Removed with the browser version; always answers not_found.',
     params: z.object({}),
     result: z.object({ url: z.string(), expiresAt: TimestampSchema }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { examples: ['capi web login --json'] },
+    cli: { hidden: true, examples: ['capi web login --json'] },
   }),
 
   sessions: method({
-    summary: 'Browser sessions that are signed in.',
+    summary: 'Removed with the browser version; always answers not_found.',
     params: z.object({}),
     result: z.object({ items: z.array(WebSessionSchema) }),
     mutates: false,
     perm: USER_ONLY,
-    cli: { examples: ['capi web sessions'] },
+    cli: { hidden: true, examples: ['capi web sessions'] },
   }),
 
   confirmStart: method({
-    summary:
-      'Browser only: put a destructive call in front of the person on the confirm page, a second origin the page cannot script (§22.6).',
+    summary: 'Removed with the browser version; always answers not_found.',
     params: z.object({
       method: z.string().max(80),
       /** The exact params the call will send; the grant covers only these. */
@@ -53,7 +54,7 @@ export const webMethods = defineMethods('web', {
   }),
 
   confirmStatus: method({
-    summary: 'Browser only: the answer on a confirm page so far. Pending ones expire after 2 min.',
+    summary: 'Removed with the browser version; always answers not_found.',
     params: z.object({ id: z.string().max(100) }),
     result: z.object({ state: z.enum(['pending', 'confirmed', 'declined', 'expired']) }),
     mutates: false,
@@ -62,11 +63,11 @@ export const webMethods = defineMethods('web', {
   }),
 
   logout: method({
-    summary: 'Sign every browser session out. Open tabs are disconnected at once.',
+    summary: 'Removed with the browser version; always answers not_found.',
     params: z.object({}),
     result: z.object({ revoked: z.int().nonnegative() }),
     mutates: true,
     perm: USER_ONLY,
-    cli: { examples: ['capi web logout'] },
+    cli: { hidden: true, examples: ['capi web logout'] },
   }),
 });

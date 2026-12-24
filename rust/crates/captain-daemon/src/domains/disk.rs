@@ -6,6 +6,9 @@
 //! room again the daemon restarts itself, since a restart is what looks at everything anew
 //! (runs, checks, landing), and leaves one card that says so.
 //!
+//! Before that, at ten times the space that counts as low, the build output of finished tasks goes
+//! (`git/worktrees/build_output.rs`).
+//!
 //! A disk that fails for a moment without being full (`SQLITE_IOERR`) loses the same things, so it
 //! is handled the same way, only not more often than every ten minutes: such a disk may be dying.
 
@@ -19,6 +22,7 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, TaskI
 use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::git::Worktrees;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -51,6 +55,12 @@ const LASTING: u32 = 2;
 const MIN_UPTIME: Duration = Duration::from_secs(30);
 /// The same for a disk that fails without being full.
 const MIN_UPTIME_FAILED: Duration = Duration::from_secs(600);
+
+/// Times the low mark: below it, build output of finished tasks is deleted. The next build of a
+/// Rust task needs several GB, so waiting for the low mark would be too late.
+const TIDY: u64 = 10;
+/// Between two such rounds: each looks through every finished worktree.
+const TIDY_AGAIN: Duration = Duration::from_secs(600);
 
 /// What the rest of the daemon needs to know about the disk.
 #[derive(Debug, Default)]
@@ -145,6 +155,7 @@ impl Looks {
 pub struct Disk {
     rt: Arc<Runtime>,
     store: Arc<Store>,
+    worktrees: Arc<Worktrees>,
     timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
@@ -178,10 +189,11 @@ fn is_owed_to_disk(a: &Ask) -> bool {
 
 impl Disk {
     #[must_use]
-    pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
+    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         Arc::new(Self {
             rt,
             store,
+            worktrees,
             timer: Mutex::new(None),
         })
     }
@@ -325,7 +337,15 @@ impl Domain for Disk {
             let me = Arc::clone(&self);
             let timer = tokio::spawn(async move {
                 let (mut looks, started) = (Looks::default(), Instant::now());
+                let mut tidied: Option<Instant> = None;
                 loop {
+                    let tight = me.free().is_some_and(|f| f < low.saturating_mul(TIDY));
+                    if tight && tidied.is_none_or(|t| t.elapsed() >= TIDY_AGAIN) {
+                        tidied = Some(Instant::now());
+                        if let Err(e) = me.worktrees.drop_build_output().await {
+                            tracing::warn!(error = %e, "could not look for build output");
+                        }
+                    }
                     if let Some(free) = me.free() {
                         let next = looks.look(free, low, &me.rt.disk, me.uptime(started));
                         if next != Next::Nothing

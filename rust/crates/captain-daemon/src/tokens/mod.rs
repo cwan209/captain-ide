@@ -10,18 +10,38 @@ mod tests;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use captain_protocol::{Id, IdKind};
+use rand::RngCore as _;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 
 use crate::clock::{Clock, iso_from_ms};
 use crate::files::write_private_json;
-use crate::web::auth::{random_token, sha256_hex};
 
 pub use domain::Tokens;
 
 /// `lastUsedAt` is written at most this often: every MCP call would otherwise rewrite the file.
 const TOUCH_EVERY_MS: i64 = 600_000;
+
+fn sha256_hex(s: &str) -> String {
+    use std::fmt::Write as _;
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// A fresh random token: `bytes` random bytes, base64url without padding.
+fn random_token(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    rand::rng().fill_bytes(&mut buf);
+    URL_SAFE_NO_PAD.encode(buf)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -2,9 +2,6 @@
 // Workspace packages are resolved through node_modules symlinks, so rules match both
 // `packages/<x>/` and `node_modules/@captain/<x>/`.
 
-/** @param {string} name */
-const pkg = (name) => `^(packages/${name}/|node_modules/@captain/${name}/)`;
-
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -17,7 +14,7 @@ module.exports = {
     {
       name: 'not-to-unresolvable',
       comment:
-        'Usually an undeclared workspace dependency (e.g. ui importing @captain/protocol without declaring it).',
+        'Usually an undeclared workspace dependency (e.g. test importing @captain/protocol without declaring it).',
       severity: 'error',
       from: {},
       to: { couldNotResolve: true },
@@ -30,28 +27,6 @@ module.exports = {
       to: {
         pathNot: ['^packages/protocol/', 'node_modules/zod/', '(^|/)node_modules/\\.pnpm/zod@'],
       },
-    },
-    {
-      name: 'ui-allowed',
-      comment: 'ui is shell-agnostic: protocol only, no electron, no Node built-ins.',
-      severity: 'error',
-      from: { path: '^packages/ui/' },
-      to: { path: '^electron$' },
-    },
-    {
-      name: 'ui-no-node',
-      severity: 'error',
-      from: { path: '^packages/ui/' },
-      to: { dependencyTypes: ['core'] },
-    },
-
-    {
-      name: 'blackbox-from-outside',
-      comment:
-        'Black-box tests and the fake agent drive Captain through the capi CLI and the socket only (§17.2): protocol, no internals.',
-      severity: 'error',
-      from: { path: '^test/' },
-      to: { path: pkg('ui') },
     },
   ],
   options: {

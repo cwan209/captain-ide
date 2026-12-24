@@ -2,7 +2,6 @@
 // Lint rules from docs/TECH_DESIGN.md §4.5 and §4.10. Everything is `error`: a warning is a rule nobody follows.
 import js from '@eslint/js';
 import globals from 'globals';
-import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 const NODE_BUILTINS = [
@@ -25,7 +24,6 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
-      '**/dist-web/**',
       'coverage/**',
       'design/**',
       'docs/**',
@@ -89,7 +87,7 @@ export default tseslint.config(
   },
   { files: ['*.cjs'], languageOptions: { sourceType: 'commonjs' } },
 
-  // protocol runs in every process, including the browser: no Node built-ins.
+  // protocol runs in every process: no Node built-ins.
   {
     files: ['packages/protocol/**/*.ts'],
     rules: {
@@ -98,41 +96,6 @@ export default tseslint.config(
         {
           patterns: [restrict(NODE_BUILTINS, 'protocol runs in every process: no Node built-ins.')],
         },
-      ],
-    },
-  },
-
-  // React rules of hooks for the UI.
-  {
-    files: ['packages/ui/**/*.tsx', 'packages/ui/src/**/*.ts'],
-    plugins: { 'react-hooks': reactHooks },
-    rules: { ...reactHooks.configs.recommended.rules },
-  },
-
-  // Tool configs (vite, playwright) must default-export.
-  {
-    files: ['**/vite.config.ts', '**/vite.*.config.ts', '**/playwright.config.ts'],
-    rules: { 'no-restricted-exports': 'off' },
-  },
-
-  // ui runs in a plain browser: only Transport, never electron or node.
-  {
-    files: ['packages/ui/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            restrict(
-              ['electron', 'electron/*', ...NODE_BUILTINS],
-              'ui is shell-agnostic: talk to the daemon through Transport only.',
-            ),
-          ],
-        },
-      ],
-      'no-restricted-globals': [
-        'error',
-        { name: 'fetch', message: 'ui talks to the daemon through Transport only.' },
       ],
     },
   },
