@@ -95,30 +95,33 @@ export const notFrom = (landed: string[], prs: string[]): string[] =>
 
 const label = (prs: string[]): string => prs.map((n) => `#${n}`).join(' ');
 
-/** What a re-test is called. Others read from it what is about to land. */
-export const labelOf = (own: string[], ahead: string[], start: Date): string =>
-  `${label(own)} at ${start.toISOString()}${ahead.length > 0 ? ` with ${label(ahead)}` : ''}`;
+/**
+ * What a re-test is called. Others read from it what is about to land, and since when the merge that
+ * runs it has been at work: a second try keeps that time.
+ */
+export const labelOf = (own: string[], ahead: string[], since: Date, attempt: number): string =>
+  `${label(own)} at ${since.toISOString()}/${String(attempt)}${ahead.length > 0 ? ` with ${label(ahead)}` : ''}`;
 
 /** A re-test that ended longer ago has merged its PRs, or will not. */
 const LANDS_WITHIN_MS = 2 * 60_000;
 
 /**
- * The PRs other re-tests are about to land. Not those of a re-test that already counts on one of
- * `own` to land first: each would wait for the other.
+ * The PRs that merges older than this one, at work since `since`, are about to land. Never a younger
+ * one's: five merges that each took the others along waited for each other for half an hour (12/24).
+ * So the oldest waits for nobody.
  */
-export function ahead(json: unknown, own: string[], now: Date): string[] {
+export function ahead(json: unknown, own: string[], since: Date, now: Date): string[] {
   const found = new Set<string>();
   for (const run of list(field(json, 'workflow_runs'))) {
     const landing =
       field(run, 'status') !== 'completed' ||
       (field(run, 'conclusion') === 'success' &&
         now.getTime() - new Date(text(run, 'updated_at')).getTime() < LANDS_WITHIN_MS);
-    const [, theirs, , first] =
-      /^Re-test ((#\d+ ?)+) at \S+(?: with (.*))?$/.exec(text(run, 'display_title')) ?? [];
-    if (!landing || theirs === undefined) continue;
-    const numbers = (s: string | undefined) => (s?.match(/\d+/g) ?? []) as string[];
-    if (numbers(first).some((n) => own.includes(n))) continue;
-    for (const n of numbers(theirs)) if (!own.includes(n)) found.add(n);
+    const [, theirs, at] =
+      /^Re-test ((?:#\d+ ?)+) at ([^\s/]+)/.exec(text(run, 'display_title')) ?? [];
+    if (!landing || theirs === undefined || at === undefined) continue;
+    if (!(new Date(at) < since)) continue;
+    for (const n of theirs.match(/\d+/g) ?? []) if (!own.includes(n)) found.add(n);
   }
   return [...found].sort((x, y) => Number(x) - Number(y));
 }
