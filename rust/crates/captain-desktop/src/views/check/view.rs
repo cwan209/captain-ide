@@ -10,13 +10,14 @@ use gpui_kit::{Context, Entity, FocusHandle, ScrollHandle, Task, px};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::commands::Check;
 use super::entries::{Entry, Verdict, entries, verdicts};
 use super::log::Log;
 use crate::store::Store;
 use crate::store::live::Reply;
 
 /// How often a verifier at work is looked at again.
-const EVERY: Duration = Duration::from_secs(1);
+pub(super) const EVERY: Duration = Duration::from_secs(1);
 /// One piece of a log.
 const PIECE: u64 = 1024 * 1024;
 /// Nearer to the end than this, the page stays at the end as more comes.
@@ -45,7 +46,7 @@ struct Piece {
 pub struct CheckView {
     pub(super) store: Entity<Store>,
     pub(super) task: String,
-    shown: bool,
+    pub(super) shown: bool,
     picked: Option<String>,
     pub(super) verdicts: Vec<Verdict>,
     /// The store's news when the verdicts were read.
@@ -56,6 +57,10 @@ pub struct CheckView {
     pub(super) scroll: ScrollHandle,
     pub(super) focus: FocusHandle,
     reading: Option<Task<()>>,
+    /// The check commands that run now, and those before each verifier.
+    pub(super) now: Vec<Check>,
+    pub(super) before: HashMap<String, Vec<Check>>,
+    pub(super) following: Option<Task<()>>,
 }
 
 impl std::fmt::Debug for CheckView {
@@ -81,6 +86,9 @@ impl CheckView {
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             reading: None,
+            now: Vec::new(),
+            before: HashMap::new(),
+            following: None,
         }
     }
 
@@ -93,7 +101,7 @@ impl CheckView {
     /// It came on screen, or left it: nothing is read for a page nobody looks at.
     pub fn show(&mut self, on: bool, cx: &mut Context<Self>) {
         if !on {
-            (self.shown, self.reading) = (false, None);
+            (self.shown, self.reading, self.following) = (false, None, None);
         } else if !self.shown {
             self.shown = true;
             self.scroll.scroll_to_bottom();
@@ -117,11 +125,12 @@ impl CheckView {
             self.verdicts_at = Some(news);
             self.read_verdicts(cx);
         }
+        self.follow_commands(cx);
         self.read_on(cx);
         cx.notify();
     }
 
-    fn call(&self, method: &str, params: &Value, cx: &Context<Self>) -> Task<Reply> {
+    pub(super) fn call(&self, method: &str, params: &Value, cx: &Context<Self>) -> Task<Reply> {
         let store = self.store.read(cx);
         store.call(method, params, &CallOptions::default(), cx)
     }
@@ -144,7 +153,9 @@ impl CheckView {
     }
 
     pub(super) fn entries(&self, cx: &Context<Self>) -> Vec<Entry> {
-        entries(self.store.read(cx).data(), &self.task, &self.verdicts)
+        let past = entries(self.store.read(cx).data(), &self.task, &self.verdicts);
+        let now = (!self.now.is_empty()).then(Entry::commands_now);
+        now.into_iter().chain(past).collect()
     }
 
     /// The one on screen: the person's pick, else the newest.
@@ -182,6 +193,7 @@ impl CheckView {
         else {
             return;
         };
+        self.read_commands(&run, cx);
         let seen = self.logs.entry(run.clone()).or_default();
         if seen.whole {
             return;
@@ -202,10 +214,21 @@ impl CheckView {
         }));
     }
 
+    /// Asked before new lines make the page longer.
+    fn at_the_end(&self) -> bool {
+        self.scroll.max_offset().y + self.scroll.offset().y <= px(NEAR)
+    }
+
+    /// A reader at the end stays there as more comes.
+    pub(super) fn stick(&self) {
+        if self.at_the_end() {
+            self.scroll.scroll_to_bottom();
+        }
+    }
+
     /// Whether there is more to read at once.
     fn got(&mut self, run: &str, piece: Option<Piece>, live: bool, cx: &mut Context<Self>) -> bool {
-        // Before the new lines make the page longer.
-        let left = self.scroll.max_offset().y + self.scroll.offset().y;
+        let at_the_end = self.at_the_end();
         let seen = self.logs.entry(run.to_owned()).or_default();
         let bytes = piece.and_then(|p| Some((STANDARD.decode(&p.data).ok()?, p)));
         let Some((bytes, piece)) = bytes else {
@@ -223,7 +246,7 @@ impl CheckView {
         seen.offset = piece.next_offset;
         seen.whole = piece.eof && !live;
         if news || seen.whole {
-            if left <= px(NEAR) {
+            if at_the_end {
                 self.scroll.scroll_to_bottom();
             }
             cx.notify();

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use captain_adapters::{CheckCall, CheckEnd};
 use captain_core::{Run, RunRole};
 use serde_json::json;
@@ -25,12 +27,16 @@ async fn work() -> Seen {
 
 impl Seen {
     fn emit(&self, command: &str, end: Option<CheckEnd>) {
+        // What the adapter makes of `cd <dir> && …`; its own tests have the rest.
+        let place = command
+            .strip_prefix("cd ")
+            .and_then(|c| c.split_whitespace().next());
         self.h.rt.bus.emit(&CheckSeen {
             run: self.worker.clone(),
             call: CheckCall {
                 key: "u1".into(),
                 command: command.into(),
-                cwd: self.worker.cwd.clone(),
+                places: vec![Path::new(&self.worker.cwd).join(place.unwrap_or("."))],
                 end,
             },
         });
@@ -61,7 +67,7 @@ impl Seen {
 }
 
 fn write(dir: &str, text: &str) {
-    std::fs::write(std::path::Path::new(dir).join("a.txt"), text).unwrap();
+    std::fs::write(Path::new(dir).join("a.txt"), text).unwrap();
 }
 
 #[tokio::test]
@@ -96,6 +102,23 @@ async fn a_file_changed_since_or_meanwhile_leaves_nothing_proven() {
         .await;
     let brief = s.brief().await;
     assert!(brief.contains(NONE), "{brief}");
+}
+
+#[tokio::test]
+async fn tests_that_passed_on_a_copy_prove_nothing() {
+    let s = work().await;
+    let copy = tempfile::tempdir().unwrap();
+    let inner = Path::new(&s.worker.cwd).join("base");
+    std::fs::create_dir_all(inner.join(".git")).unwrap();
+    std::fs::create_dir_all(Path::new(&s.worker.cwd).join("app")).unwrap();
+    let elsewhere = format!("cd {} && make test", copy.path().display());
+    for command in [elsewhere.as_str(), "cd base && make test"] {
+        s.runs(command, true, true, |_| ()).await;
+    }
+    s.runs("cd app && make lint", true, true, |_| ()).await;
+    let brief = s.brief().await;
+    assert!(brief.contains("`cd app && make lint`: passed"), "{brief}");
+    assert!(!brief.contains("make test"), "{brief}");
 }
 
 #[tokio::test]

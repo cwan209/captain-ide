@@ -91,6 +91,14 @@ fn merged_into_its_tree(store: &crate::store::Store, root: &Task, part: &str) {
         .unwrap();
 }
 
+fn one_pr_each(store: &crate::store::Store, task: &Task) {
+    let p = json!({"id": task.id, "expectVersion": task.version, "patch": {"prPerSubtask": true}});
+    let p = serde_json::from_value(p).unwrap();
+    store
+        .command_as("user", |c, ctx| c.task_update(ctx, &p))
+        .unwrap();
+}
+
 /// Its branch went into the one of the task above, which said "merged" with no PR anywhere yet.
 #[tokio::test]
 async fn a_subtask_merged_into_its_tree_waits_for_the_trees_pr() {
@@ -117,11 +125,7 @@ async fn a_subtask_merged_into_its_tree_waits_for_the_trees_pr() {
 #[tokio::test]
 async fn a_subtask_with_a_pr_of_its_own_waits_for_that_one() {
     let (store, root, _) = waiting();
-    let p = json!({"id": root.id, "expectVersion": root.version, "patch": {"prPerSubtask": true}});
-    let p = serde_json::from_value(p).unwrap();
-    store
-        .command_as("user", |c, ctx| c.task_update(ctx, &p))
-        .unwrap();
+    one_pr_each(&store, &root);
     let [part, beside] = ["Form", "Tests"].map(|title| {
         let kid = json!({"title": title, "phase": "approved", "parentId": root.id});
         testkit::create(&store, kid).id
@@ -134,6 +138,20 @@ async fn a_subtask_with_a_pr_of_its_own_waits_for_that_one() {
     };
     assert_eq!(how(&store, &dep, 0), Stand::Waits);
     assert!(matches!(how(&store, &dep, i64::MAX), Stand::Never(_)));
+}
+
+#[tokio::test]
+async fn what_a_cancelled_part_left_undone_never_merges() {
+    let (store, _, dep) = waiting();
+    let part = testkit::create(&store, json!({"title": "Part", "phase": "approved"}));
+    let inside = json!({"title": "Inside", "phase": "approved", "parentId": part.id});
+    let dep = TaskDep {
+        blocker_id: testkit::create(&store, inside).id,
+        ..dep
+    };
+    assert_eq!(how(&store, &dep, 0), Stand::Waits);
+    testkit::set_intent(&store, &part.id, TaskIntent::Cancelled);
+    assert!(matches!(how(&store, &dep, 0), Stand::Never(_)));
 }
 
 /// The PR of one subtask was merged before that of the other could be opened (GitHub was away),
@@ -183,6 +201,18 @@ async fn a_tree_with_a_pr_per_subtask_waits_until_each_has_one() {
     assert_eq!(missing(&root.id), Some(vec!["Tests".to_owned()]));
     // It changed nothing, so there is no PR to wait for.
     log("Nothing to open a PR for: captain/tests has no commits beyond main.");
+    assert_eq!(missing(&root.id), Some(Vec::new()));
+    // Work begun in a part that was cancelled gets none either.
+    let part = json!({"title": "Part", "phase": "approved", "parentId": root.id});
+    let part = testkit::create(&store, part);
+    one_pr_each(&store, &part);
+    let part = part.id;
+    let left = json!({"title": "Left", "phase": "approved", "parentId": part});
+    let left = testkit::create(&store, left).id;
+    merged_into_its_tree(&store, &root, &left);
+    testkit::set_intent(&store, &left, TaskIntent::Todo);
+    assert_eq!(missing(&root.id), Some(vec!["Left".to_owned()]));
+    testkit::set_intent(&store, &part, TaskIntent::Cancelled);
     assert_eq!(missing(&root.id), Some(Vec::new()));
     assert_eq!(missing(&dep.blocked_id), None);
 }

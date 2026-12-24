@@ -22,6 +22,7 @@ use crate::domains::captain::pr_words::{
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
+use crate::run_control::short_id;
 
 /// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
 const DONE: &str = "pr order ";
@@ -95,11 +96,19 @@ fn order(
         .filter(|(_, m)| spoken(m, items))
         .take(NEWEST)
         .collect();
+    // The person's click on a card also stands in the chat, a moment later and with the question
+    // around it, which is no plain order: the card is judged below, by the answer alone.
+    let of_card = |m: &CaptainMessage| {
+        cards.iter().any(|a| {
+            let start = format!("Answer to your question {}:", short_id(&a.id));
+            is_card_of(&a.body, &p.url) && m.body.starts_with(&start)
+        })
+    };
     let held_since = |at: &str| {
         // Every later message, not only the newest: a "wait" does not wear off.
         let message = items
             .iter()
-            .filter(|m| spoken(m, items) && m.created_at.as_str() > at)
+            .filter(|m| spoken(m, items) && m.created_at.as_str() > at && !of_card(m))
             .any(|m| takes_back(&m.body, p.action));
         let card = cards.iter().any(|a| {
             let later = a.answered_at.as_deref().is_some_and(|t| t > at);
@@ -207,6 +216,20 @@ async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     }
 }
 
+/// Whether the PR's newest commit is younger than `since_ms`: the person has not seen it then.
+async fn grew(url: &str, sha: &str, since_ms: i64) -> Result<bool, CaptainError> {
+    let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
+    // `host/o/r` where it is not github.com.
+    let (host, repo) = match repo.split_once('/') {
+        Some((host, rest)) if rest.contains('/') => (host, rest),
+        _ => ("github.com", repo),
+    };
+    let path = format!("repos/{repo}/commits/{sha}");
+    let date = ".commit.committer.date";
+    let out = gh(&["api", &path, "--hostname", host, "--jq", date]).await?;
+    Ok(ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms))
+}
+
 async fn look(url: &str) -> Result<Seen, CaptainError> {
     let fields = "state,title,headRefOid,baseRefName";
     let out = gh(&["pr", "view", url, "--json", fields]).await?;
@@ -259,13 +282,18 @@ impl Captain {
             ));
         }
         let _one = self.pr_orders.lock().await;
-        let source = self.ordered(p)?;
+        let (source, said_at) = self.ordered(p)?;
         let seen = look(&p.url).await?;
         if seen.state != "OPEN" {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
         let url = p.url.as_str();
+        let judged = matches!(p.action, Action::Merge | Action::Approve);
+        if judged && grew(url, &seen.head_ref_oid, said_at).await? {
+            let why = "Not done: the PR has a commit from after the person's words.";
+            return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
+        }
         let mut merged = false;
         match p.action {
             Action::Merge => merged = merge(url, &seen).await?,
@@ -287,8 +315,8 @@ impl Captain {
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
     }
 
-    /// The person's message or card that asks for `p`.
-    fn ordered(&self, p: &PrOrder) -> Result<String, CaptainError> {
+    /// The person's message or card that asks for `p`, and when they wrote it.
+    fn ordered(&self, p: &PrOrder) -> Result<(String, i64), CaptainError> {
         let page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(200),
@@ -299,10 +327,16 @@ impl Captain {
             ..AskListParams::default()
         };
         let cards = self.store.query(|c| c.ask_all(&answered))?;
-        order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
+        let id = order(&page.items, &cards, p, self.rt.clock.now_ms()).map_err(|why| {
             CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))
                 .with_hint(card_hint(p))
-        })
+        })?;
+        let message = page.items.iter().find(|m| m.id == id);
+        let card = cards.iter().find(|a| a.id == id);
+        let at = message
+            .map(|m| m.created_at.as_str())
+            .or_else(|| card.and_then(|a| a.answered_at.as_deref()));
+        Ok((id, at.and_then(ms_from_iso).unwrap_or_default()))
     }
 }
 

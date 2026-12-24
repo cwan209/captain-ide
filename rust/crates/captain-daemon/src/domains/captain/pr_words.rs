@@ -73,12 +73,24 @@ static POLITE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\b(?:can|c
 /// Where an English word meets a Chinese one: `\b` sees no border there.
 static BORDER: LazyLock<Option<Regex>> =
     LazyLock::new(|| regex(r"([\x21-\x7e])(\p{Han})|(\p{Han})([\x21-\x7e])"));
+/// A number glued to a verb ("41approve", "merge41"). Not any letter: an address has both.
+static GLUED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)(\d)(approve|lgtm|merge|close|comment|reply|label|tag)\b|\b(approve|lgtm|merge|close|comment|reply|label|tag)(\d)",
+    )
+});
 /// Takes back or holds up what was said before.
 static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:don['’]?t|do not|not|never|nvm|no|without|stop|wait|hold|hang on|cancel|undo|revert|scratch|leave|keep|actually|later|instead)\b|",
         r"别|不|没|勿|无需|等|算了|取消|撤|停|先|慢|再想|再看|晚点|回头",
     ))
+});
+/// Asks for the same once more, after it failed.
+static AGAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:try (?:it |that )?(?:again|once more)|retry(?: it)?)\b|再试(?:一[次下遍]|试)?|再来一[次遍]|重试(?:一[次下])?",
+    )
 });
 
 fn all(re: &LazyLock<Option<Regex>>) -> Option<&Regex> {
@@ -184,7 +196,7 @@ fn without(re: &LazyLock<Option<Regex>>, text: &str) -> String {
     replaced(re, text, " ")
 }
 
-/// `text` with a space wherever English and Chinese touch.
+/// `text` with a space wherever English and Chinese, or a number and a verb, touch.
 fn spaced(text: &str) -> String {
     let once = |t: &str| {
         all(&BORDER).map_or_else(
@@ -193,7 +205,7 @@ fn spaced(text: &str) -> String {
         )
     };
     // A single letter between two characters is one border at a time.
-    once(&once(text))
+    replaced(&GLUED, &once(&once(text)), "$1$3 $2$4")
 }
 
 /// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
@@ -264,8 +276,8 @@ fn is_plain(words: &str, action: Action) -> bool {
 }
 
 /// Whether the person takes the order for `action` back or holds it up in `later`, said after it.
-/// A merge and a close cannot wait for a word this file knows: anything but a thank-you or one
-/// more order of the same kind holds them up.
+/// A merge and a close cannot wait for a word this file knows: anything but a thank-you, "try
+/// again" or one more order of the same kind holds them up.
 #[must_use]
 pub fn takes_back(later: &str, action: Action) -> bool {
     let own = own_lines(later);
@@ -273,7 +285,7 @@ pub fn takes_back(later: &str, action: Action) -> bool {
         let other = ACTIONS
             .iter()
             .any(|a| *a != action && a.asked_for(&spaced(&own)));
-        return other || !is_plain(&own, action);
+        return other || !is_plain(&without(&AGAIN, &own), action);
     }
     matches(&NOT, &without(&PRAISE, &own))
 }
@@ -631,6 +643,18 @@ mod tests {
             for action in ACTIONS {
                 assert!(!takes_back(words, action), "{words} {action:?}");
             }
+        }
+        for words in [
+            "再试一次",
+            "再试试吧",
+            "重试一下",
+            "try again",
+            "please retry",
+        ] {
+            assert!(!takes_back(words, Action::Merge), "{words}");
+        }
+        for words in ["再试一次测试", "明天再试", "try again tomorrow", "先别重试"] {
+            assert!(takes_back(words, Action::Merge), "{words}");
         }
         // What cannot be undone waits for a card when they went on to something else.
         assert!(!takes_back("and what about the docs", Action::Approve));

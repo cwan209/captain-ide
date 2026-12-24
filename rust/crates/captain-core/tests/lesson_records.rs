@@ -124,13 +124,19 @@ fn the_record_tells_what_went_wrong_and_what_the_person_said() {
     let r = c.lesson_record(&root).unwrap();
     assert!(r.telling);
     assert!(r.text.contains("Read the form") && r.text.contains("deploy.md misses"));
+    assert_eq!(r.fresh, None, "read for the first time");
     assert!(!r.text.contains("adds up") && !r.text.contains("PR attached"));
     read(&mut c, &root, 3);
     let again = c.lesson_record(&root).unwrap();
     assert!(!again.telling, "nothing since it was read");
     assert!(again.text.contains("deploy.md misses"), "still the whole");
+    assert_eq!(again.fresh.as_deref(), Some(""));
     failed_check(&mut c, 4, &root);
-    assert!(c.lesson_record(&root).unwrap().telling);
+    let more = c.lesson_record(&root).unwrap();
+    assert!(more.telling);
+    let fresh = more.fresh.unwrap();
+    assert_eq!(fresh.matches("deploy.md misses").count(), 1);
+    assert!(!fresh.contains("Read the form"));
 }
 
 #[test]
