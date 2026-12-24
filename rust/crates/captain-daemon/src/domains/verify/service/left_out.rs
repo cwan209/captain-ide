@@ -38,7 +38,10 @@ impl Verify {
                 ..AskListParams::default()
             })
         })?;
-        let body = format!("Not verified: {}", describe_left_out(task, &left));
+        let body = format!(
+            "Not verified: {}",
+            describe_left_out(task, &self.worktrees.branch_of(&task.id), &left)
+        );
         // The conflict's own card says what to do, or the one about what stops every merge here
         // (one of the person's own is not finished); a restart finds the same again.
         let told = open.iter().any(|a| {

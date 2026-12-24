@@ -77,7 +77,7 @@ impl Worktrees {
         let tip = format!("refs/heads/{}", rec.branch);
         let mut base = rec.base_sha.clone();
         for below in self.stacked_on(repo, &unit).await? {
-            let below = format!("refs/heads/{}", super::branch_of(&below.id));
+            let below = format!("refs/heads/{}", self.branch_of(&below.id));
             let fork = self.raw(repo, &["merge-base", &below, &tip]).await;
             let fork = fork.stdout.trim();
             if !fork.is_empty() && self.within(repo, &base, fork).await {

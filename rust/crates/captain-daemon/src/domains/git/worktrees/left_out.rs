@@ -35,11 +35,11 @@ pub struct Gone {
 
 /// What is missing from `task`'s branch, and how to go on.
 #[must_use]
-pub fn describe(task: &Task, left: &[LeftOut]) -> String {
+pub fn describe(task: &Task, branch: &str, left: &[LeftOut]) -> String {
     let (gone, left): (Vec<&LeftOut>, Vec<&LeftOut>) = left.iter().partition(|l| l.gone.is_some());
     let mut said: Vec<String> = gone.iter().filter_map(|l| deleted(task, l)).collect();
     if !left.is_empty() {
-        said.push(not_merged(task, &left));
+        said.push(not_merged(task, branch, &left));
     }
     said.join("\n\n")
 }
@@ -65,7 +65,7 @@ fn deleted(task: &Task, l: &LeftOut) -> Option<String> {
     })
 }
 
-fn not_merged(task: &Task, left: &[&LeftOut]) -> String {
+fn not_merged(task: &Task, branch: &str, left: &[&LeftOut]) -> String {
     let names: Vec<String> = left
         .iter()
         .map(|l| format!("\"{}\" (branch {})", l.title, l.branch))
@@ -76,10 +76,9 @@ fn not_merged(task: &Task, left: &[&LeftOut]) -> String {
         .unwrap_or_default();
     let id = short_id(&task.id);
     format!(
-        "\"{title}\" would go out without finished work: {names} shows done, but its commits are not in captain/{full}. Nothing is lost, they are on the branch named. Either reopen it (`capi task set {first} --intent todo --expect-version <v>`) and have its worker merge captain/{full} into its branch, or merge it by hand in this task's worktree and run `capi task verify {id}`. If the work is not wanted, set it to cancelled.",
+        "\"{title}\" would go out without finished work: {names} shows done, but its commits are not in {branch}. Nothing is lost, they are on the branch named. Either reopen it (`capi task set {first} --intent todo --expect-version <v>`) and have its worker merge {branch} into its branch, or merge it by hand in this task's worktree and run `capi task verify {id}`. If the work is not wanted, set it to cancelled.",
         title = task.title,
         names = names.join(", "),
-        full = task.id,
     )
 }
 
@@ -236,7 +235,7 @@ mod tests {
         };
         clean();
         let left = f.wt.left_out(&root.id).await.unwrap();
-        let said = describe(&root, &left);
+        let said = describe(&root, &f.wt.branch_of(&root.id), &left);
         let back = format!("branch {} {sha}`", w.branch);
         assert!(said.contains(&back), "{said}");
         sh_git(&repo, &["branch", &w.branch, &sha]);

@@ -9,7 +9,7 @@ use captain_core::domains::tasks::LogParams;
 use captain_protocol::CaptainError;
 
 use super::made_here::Whose;
-use super::{SubtreeWorktrees, Worktrees, branch_of, internal, lock_for};
+use super::{SubtreeWorktrees, Worktrees, internal, lock_for};
 
 /// Where a worktree's commits are, seen from the branch they belong on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +175,7 @@ impl Worktrees {
             &rec.task_id,
             format!(
                 "The worktree was removed with commits that are not on {}. They are on branch {branch}.",
-                branch_of(&rec.task_id)
+                self.branch_of(&rec.task_id)
             ),
         )
     }

@@ -56,7 +56,7 @@ async fn work_of_an_unfinished_tree_is_not_landed_by_another() {
         "{}",
         asks[0]
     );
-    let branch = format!("captain/{}", new.id);
+    let branch = s.wt.branch_of(&new.id);
     let pr = s.ship.borrowed_in_pr(&new, &s.ws, &branch, "main");
     let pr = pr.await.unwrap();
     assert!(
@@ -103,11 +103,11 @@ async fn a_pr_is_not_named_after_the_work_it_started_from() {
     let w = s.wt.ensure(&new.id).await.unwrap();
     sh_git(
         Path::new(&w.path),
-        &["merge", "-q", "--ff-only", &format!("captain/{}", old.id)],
+        &["merge", "-q", "--ff-only", &s.wt.branch_of(&old.id)],
     );
     commit_file(Path::new(&w.path), "new.txt", "x\n");
     let subjects = async |t: &Task| {
-        let branch = format!("captain/{}", t.id);
+        let branch = s.wt.branch_of(&t.id);
         let commits = s.ship.commits(t, &s.ws, &branch, "main").await.unwrap();
         commits.into_iter().map(|c| c.subject).collect::<Vec<_>>()
     };
