@@ -24,7 +24,7 @@ use crate::ui::menu::MenuExt;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, progress};
 use crate::views::sidebar::menu;
-use crate::views::standing::{standing, tone};
+use crate::views::standing::{held_by, standing, tone};
 use crate::views::status::{Status, done_of};
 use crate::views::status_mark::{StatusMark, steps};
 use crate::views::task::menu::Item;
@@ -242,10 +242,10 @@ impl Sidebar {
     }
 
     fn height(&self, d: &Data, r: &Row, below: &Rollup, width: f32, window: &Window) -> f32 {
+        let words = self.under(d, r.node, r.depth, below.status(d, r.node));
         if r.depth > 0 {
-            return SUBTASK;
+            return SUBTASK + words.map_or(0., |_| UNDER);
         }
-        let words = self.under(d, r.node, below.status(d, r.node));
         let title = Self::title_lines(r, width, window) * LINE;
         MAIN_PAD + title + words.map_or(0., |_| UNDER) + bar(r.has_children) + MAIN_PAD
     }
@@ -257,8 +257,12 @@ impl Sidebar {
         if title > room - 1. { 2. } else { 1. }
     }
 
-    /// The words under a main task's title; none under a finished one that has been seen.
-    fn under(&self, d: &Data, n: &Node, status: Status) -> Option<String> {
+    /// The words under a main task's title; none under a finished one that has been seen. A subtask
+    /// has its word at the right, too narrow for the name of what it waits for.
+    fn under(&self, d: &Data, n: &Node, depth: usize, status: Status) -> Option<String> {
+        if depth > 0 {
+            return (status == Status::Blocked).then(|| held_by(d, n)).flatten();
+        }
         if self.unseen.is_new(&n.id) {
             return Some(t!("刚完成", "Just done").to_owned());
         }
@@ -312,7 +316,8 @@ impl Sidebar {
         let main = row.depth == 0;
         let open_id = id.clone();
         let (word, cost) = self.right(n, row, status, width, window);
-        let under = main.then(|| self.under(d, n, status)).flatten();
+        let under = self.under(d, n, row.depth, status);
+        let word = word.filter(|_| under.is_none());
         let words = under.as_ref().map_or(0., |_| UNDER);
         let title = row.place.height - words - bar(row.has_children) - 2. * MAIN_PAD;
         let two = main && title > 1.5 * LINE;

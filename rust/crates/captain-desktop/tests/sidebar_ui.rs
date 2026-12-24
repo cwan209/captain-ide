@@ -213,8 +213,9 @@ fn rows_say_how_they_stand_and_what_they_cost_under_the_pointer(cx: &mut TestApp
         let under = w.find("task-standing-t_root");
         assert_eq!(under.label(), Some("等你处理 · 0/2"));
         assert!(under.bounds().origin.y >= w.find("title-t_root").bounds().bottom());
-        assert_eq!(w.find("task-state-t_b").label(), Some("等待中"));
-        assert!(w.try_find("task-standing-t_b").is_none());
+        let waits = w.find("task-standing-t_b").label().map(str::to_owned);
+        assert_eq!(waits.as_deref(), Some("等「加重试」"));
+        assert!(w.try_find("task-state-t_b").is_none());
         assert!(w.try_find("task-cost-t_root").is_none());
     });
     app.window(cx, |w, cx| w.hover("task-t_root", cx));

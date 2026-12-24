@@ -207,7 +207,8 @@ fn standing(item: &Item) -> String {
     if item.needs_inside {
         return t!("里面有事等你", "Something inside needs you").into();
     }
-    let mut parts = vec![item.status.label().to_owned()];
+    let label = item.status.label();
+    let mut parts = vec![item.held.clone().unwrap_or_else(|| label.to_owned())];
     parts.extend(item.progress.map(|(done, of)| format!("{done}/{of}")));
     if !item.meta.is_empty() {
         parts.push(item.meta.clone());
