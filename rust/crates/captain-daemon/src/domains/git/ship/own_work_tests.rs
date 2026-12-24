@@ -149,3 +149,22 @@ async fn a_subtask_that_took_in_its_parents_branch_is_judged_by_its_own_work() {
     commit_file(dir, "a2.txt", "x\n");
     assert_eq!(judged(&s, a).await, ["a.txt", "a2.txt"]);
 }
+
+/// The person's `main` and origin's went apart. A task that changed nothing read as having
+/// commits, and a PR was tried for it.
+#[tokio::test]
+async fn what_was_merged_on_origin_is_no_commit_of_a_task() {
+    let s = Setup::new();
+    let start = head(&s);
+    commit_file(&s.ws, "theirs.txt", "x\n");
+    let url = "git@github.com:acme/app.git";
+    sh_git(&s.ws, &["remote", "add", "origin", url]);
+    sh_git(&s.ws, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    sh_git(&s.ws, &["branch", "idle"]);
+    sh_git(&s.ws, &["reset", "-q", "--hard", &start]);
+    commit_file(&s.ws, "mine.txt", "x\n");
+    assert!(!s.ship.has_commits(&s.ws, "idle", "main").await.unwrap());
+    sh_git(&s.ws, &["switch", "-q", "idle"]);
+    commit_file(&s.ws, "own.txt", "x\n");
+    assert!(s.ship.has_commits(&s.ws, "idle", "main").await.unwrap());
+}

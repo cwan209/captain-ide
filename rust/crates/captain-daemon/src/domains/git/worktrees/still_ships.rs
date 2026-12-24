@@ -73,8 +73,8 @@ impl Worktrees {
         let subject = format!("Merge {}", self.branch_of(&task.id));
         let grep = format!("--grep={subject}");
         let tip = format!("refs/heads/{}", into.branch);
-        let not_landed = format!("^{}", self.default_ref(repo).await);
-        let args = [
+        let not_landed = self.not_on(repo, &self.default_branch(repo).await).await;
+        let mut args = vec![
             "log",
             "--first-parent",
             "--merges",
@@ -82,15 +82,10 @@ impl Worktrees {
             &grep,
             "--format=%H %s",
             &tip,
-            &not_landed,
         ];
-        let taken_out = [
-            "log",
-            "--format=%b",
-            "--grep=^This reverts commit",
-            &tip,
-            &not_landed,
-        ];
+        let mut taken_out = vec!["log", "--format=%b", "--grep=^This reverts commit", &tip];
+        args.extend(not_landed.iter().map(String::as_str));
+        taken_out.extend(not_landed.iter().map(String::as_str));
         let (log, taken_out) = match (self.g(repo, &args).await, self.g(repo, &taken_out).await) {
             (Ok(l), Ok(t)) => (l, t),
             (Err(e), _) | (_, Err(e)) => {
@@ -127,13 +122,9 @@ impl Worktrees {
         };
         let repo = Path::new(&rec.repo);
         let gone = format!("refs/heads/{}", rec.branch);
-        let not_landed = format!("^{}", self.default_ref(repo).await);
-        let mut own = vec![
-            "rev-list".to_owned(),
-            "--no-merges".into(),
-            gone.clone(),
-            not_landed.clone(),
-        ];
+        let not_landed = self.not_on(repo, &self.default_branch(repo).await).await;
+        let mut own = vec!["rev-list".to_owned(), "--no-merges".into(), gone.clone()];
+        own.extend(not_landed.iter().cloned());
         for below in self.stacked_on(repo, unit).await? {
             own.push(format!("^refs/heads/{}", self.branch_of(&below.id)));
         }
@@ -149,7 +140,9 @@ impl Worktrees {
                 && Path::new(&w.path).is_dir()
             {
                 let tip = format!("refs/heads/{}", w.branch);
-                let has = self.g(repo, &["rev-list", &tip, &not_landed]).await?;
+                let mut args = vec!["rev-list", &tip];
+                args.extend(not_landed.iter().map(String::as_str));
+                let has = self.g(repo, &args).await?;
                 let has: HashSet<String> = has.lines().map(str::to_owned).collect();
                 if own.lines().any(|sha| has.contains(sha)) {
                     above.push((has, t, w, tip));
@@ -170,13 +163,8 @@ impl Worktrees {
             if on.iter().any(|b| seen.contains(&b.id)) {
                 continue;
             }
-            let reverts = [
-                "log",
-                "--format=%b",
-                "--grep=^This reverts commit",
-                &tip,
-                &not_landed,
-            ];
+            let mut reverts = vec!["log", "--format=%b", "--grep=^This reverts commit", &tip];
+            reverts.extend(not_landed.iter().map(String::as_str));
             let taken_out = self.g(repo, &reverts).await?;
             let shas: Vec<&str> = own
                 .lines()

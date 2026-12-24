@@ -297,14 +297,11 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<bool, CaptainError> {
-        let base = self.worktrees.branch_ref(repo_p, base).await;
-        let range = format!("{base}..refs/heads/{branch}");
-        let ahead = Box::pin(git(
-            repo_p,
-            &["rev-list", "--count", &range],
-            &self.worktrees.git_options(repo_p),
-        ))
-        .await;
+        let tip = format!("refs/heads/{branch}");
+        let not_on = self.worktrees.not_on(repo_p, base).await;
+        let mut args = vec!["rev-list", "--count", &tip];
+        args.extend(not_on.iter().map(String::as_str));
+        let ahead = Box::pin(git(repo_p, &args, &self.worktrees.git_options(repo_p))).await;
         if ahead.code != 0 {
             let why = ahead.stderr.trim();
             return Err(CaptainError::new(

@@ -478,6 +478,17 @@ impl Worktrees {
         self.named_ref(repo, name).await
     }
 
+    /// For `git log`: leaves out what `base` has, here or on origin. The two may have moved apart, and
+    /// new work starts from origin's (`fresh_default_sha`): against the local one alone, what others
+    /// had merged there counted as the task's own.
+    pub async fn not_on(&self, repo: &Path, base: &str) -> Vec<String> {
+        let mut out = vec![format!("^{}", self.branch_ref(repo, base).await)];
+        if self.on_origin(repo, base).await {
+            out.push(format!("^{}", self.remote_ref(repo, base).await));
+        }
+        out
+    }
+
     /// `name` for git: a plain branch name means the tag when there is one of that name, and
     /// nothing at all when only origin has the branch.
     async fn named_ref(&self, repo: &Path, name: &str) -> String {
