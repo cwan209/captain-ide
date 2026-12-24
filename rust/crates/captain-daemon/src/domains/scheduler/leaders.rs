@@ -100,18 +100,27 @@ impl Leaders {
     }
 
     /// Someone set a task back to todo. Finished before: that its subtasks are done is no news, so
-    /// it is not verified again before anything changed in it. Paused, also in the middle of its
-    /// check: it is handed over again.
-    fn taken_up(&self, task_id: &str, was: Option<&str>, is_root: bool) {
-        match was {
-            Some("done" | "cancelled") if is_root => {
-                self.lock().told_done.insert(task_id.to_owned());
-            }
-            Some("blocked") => {
-                self.lock().told_done.remove(task_id);
-            }
-            _ => {}
+    /// it is not verified again before anything changed in it. Paused or cancelled, also in the
+    /// middle of its check: it is handed over again.
+    fn taken_up(
+        &self,
+        task_id: &str,
+        was: Option<&str>,
+        is_root: bool,
+    ) -> Result<(), CaptainError> {
+        let again = match was {
+            Some("blocked") => true,
+            // Done before it was cancelled, it is as finished as one reopened from done.
+            Some("cancelled") => self.store.query(|c| c.news_since_last_status(task_id))?,
+            Some("done") => false,
+            _ => return Ok(()),
+        };
+        if again {
+            self.lock().told_done.remove(task_id);
+        } else if is_root {
+            self.lock().told_done.insert(task_id.to_owned());
         }
+        Ok(())
     }
 
     /// A draft that a worker finished reopened what was done above it (core: `finished_draft`) with
@@ -171,7 +180,7 @@ impl Leaders {
                 };
                 let is_root = task.task.id == root.task.id;
                 if intent == "todo" && actor != "system" {
-                    self.taken_up(entity_id, intent_of(e, "before").as_deref(), is_root);
+                    self.taken_up(entity_id, intent_of(e, "before").as_deref(), is_root)?;
                 }
                 if is_root {
                     continue;
