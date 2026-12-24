@@ -485,7 +485,7 @@ mod tests {
         let says = "holds when it is committed on this branch. A push of this branch";
         let off = Harness::new(true).await;
         let t = task(&off, None).await;
-        assert!(!brief(&off, &t).contains(says), "Captain pushes nothing");
+        assert!(!brief(&off, &t).contains(says), "Capi pushes nothing");
         let h = Harness::with_vars(&[("CAPTAIN_AUTO_PR", "1")]).await;
         let t = task(&h, None).await;
         let sub = task(&h, Some(&t)).await;
