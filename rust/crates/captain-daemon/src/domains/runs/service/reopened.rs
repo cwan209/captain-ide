@@ -9,9 +9,9 @@ use captain_adapters::Origin;
 use captain_core::Run;
 use captain_protocol::CaptainError;
 
-use super::Runs;
 use super::follow_up::{caught_up, fresh_brief};
 use super::start::Preparing;
+use super::{Runs, lock};
 use crate::run_control::StartRunRequest;
 
 /// What the agent hears before the brief: nobody wrote what is missing.
@@ -24,12 +24,18 @@ fn note(id: &str) -> String {
 const MADE_AGAIN: &str = "[capi] This directory was removed after the task was finished and is made again: only what was committed is in it, and its branch may be a new one.";
 
 impl Runs {
+    pub fn briefed_again_at(&self, task_id: &str) -> Option<String> {
+        lock(&self.st).briefed_again.get(task_id).cloned()
+    }
+
     /// See [`crate::run_control::RunControl::take_up_again`].
     pub async fn take_up_again(
         self: &Arc<Self>,
         prev: &str,
         mut req: StartRunRequest,
     ) -> Result<Run, CaptainError> {
+        // The brief in `req` was read just now; the start can take minutes.
+        let now = self.rt.clock.now_iso();
         let prev = self.get(prev)?;
         let Some(id) = prev.task_id.clone() else {
             return self.start_run(req, "system").await;
@@ -42,6 +48,7 @@ impl Runs {
         if self.answers_for(&prev)?.is_none() {
             return self.start_run(req, "system").await;
         }
+        lock(&self.st).briefed_again.insert(id.clone(), now);
         let _on = Preparing::new(self, id.clone());
         let there = Path::new(&prev.cwd).is_dir();
         let mut said = note(&id);

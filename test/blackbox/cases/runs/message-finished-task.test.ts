@@ -143,7 +143,9 @@ describe.skipIf(!realDaemonAvailable())(
 
     /** A subtask whose worker did a turn, was stopped by `held`, and is stopped now. */
     async function stoppedKid(held: 'done' | 'cancelled' | 'blocked') {
-      const w = await world({ agents: { worker: 'writes-back' }, env: { CAPTAIN_SCHEDULER: '1' } });
+      // Long enough for the agent to be back before it could be told that its brief changed.
+      const env = { CAPTAIN_SCHEDULER: '1', CAPTAIN_TEST_COMMENT_BATCH_MS: '4000' };
+      const w = await world({ agents: { worker: 'writes-back' }, env });
       const { root, kids } = await approvedTree(w, ['a', 'b']);
       await approve(w, root);
       const a = kids['a']?.id ?? '';
@@ -171,7 +173,9 @@ describe.skipIf(!realDaemonAvailable())(
         const next = await newest(w, a);
         expect(next.resumedFrom).toBe(first.id);
         expect(next.sessionRef).toBe(first.sessionRef);
-        await sleep(2000);
+        await sleep(5000);
+        // It has the new brief: it is not told again that the brief changed.
+        expect(told(w, a)).toHaveLength(2);
         expect(await workers(w, a)).toHaveLength(2);
         expect((await past(w, a)).filter((t) => t.includes('a new agent'))).toEqual([]);
         expect((await checkInvariants(w)).violations).toEqual([]);
