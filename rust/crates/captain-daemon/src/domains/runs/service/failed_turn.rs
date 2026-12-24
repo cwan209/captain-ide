@@ -169,7 +169,7 @@ impl Runs {
         let mut req = if let Some(r) = stored {
             r
         } else {
-            let brief = giving::brief_for(&self.rt, &self.store, &task_id, run.role)?;
+            let brief = giving::hand(&self.rt, &self.store, &task_id, run.role)?;
             let brief = if run.role == RunRole::Leader {
                 leader_brief(&brief, &task_id, task.phase == TaskPhase::Draft)
             } else {

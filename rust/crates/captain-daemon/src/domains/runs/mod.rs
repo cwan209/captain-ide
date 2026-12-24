@@ -301,7 +301,7 @@ impl RunsDomain {
         }
         let brief = match p.brief {
             Some(b) => b,
-            None => giving::brief_for(self.runs.rt(), &self.store, &task.id, role)?,
+            None => giving::hand(self.runs.rt(), &self.store, &task.id, role)?,
         };
         // A leader started by hand gets the job a scheduled one gets; on a draft top-level task
         // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).

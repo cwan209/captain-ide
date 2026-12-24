@@ -40,6 +40,7 @@ fn list(core: &Core, state: Option<&str>) -> Vec<Lesson> {
     let p = LessonListParams {
         state: state.map(str::to_owned),
         repo: Some("osteria".into()),
+        given_to: None,
     };
     core.lesson_list(&p).unwrap().items
 }

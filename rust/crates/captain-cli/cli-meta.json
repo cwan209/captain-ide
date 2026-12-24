@@ -1,5 +1,5 @@
 {
-  "protocol": "1.68.0",
+  "protocol": "1.69.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -483,7 +483,7 @@
       "summary": "What finished tasks taught, those waiting for you first.",
       "examples": [
         "capi lesson list",
-        "capi lesson list --state proposed"
+        "capi lesson list --given-to t_4a1b"
       ],
       "hidden": false
     },
