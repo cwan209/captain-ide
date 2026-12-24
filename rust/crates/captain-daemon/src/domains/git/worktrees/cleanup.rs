@@ -74,7 +74,8 @@ impl Worktrees {
         let base = self.default_ref(repo_p).await;
         // A subtask's branch merged into its parent's branch is safe to drop with it: the parent
         // keeps those commits (#255: "2 个分支未合并" after the daemon had merged both).
-        let mut bases = vec![base];
+        let default = self.default_branch(repo_p).await;
+        let mut bases = vec![base, self.remote_ref(repo_p, &default).await];
         let parent_wt = match &task.parent_id {
             Some(parent) => self.record_of(parent)?,
             None => None,

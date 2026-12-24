@@ -123,6 +123,26 @@ async fn commits_the_person_did_not_push_stay_out_of_a_pull_request() {
     assert_eq!(h.wt.persons_commits(&h.repo, &t.id).await, None);
 }
 
+/// Its branch starts from origin's: against the person's own, `theirs.txt` read as the task's work,
+/// and the advice for a cancelled one was to revert it.
+#[tokio::test]
+async fn what_others_merged_is_no_work_of_a_task_when_the_persons_branch_went_its_own_way() {
+    let h = host();
+    h.push_goes_to_a_host();
+    commit_file(&h.repo, "mine.txt", "x\n");
+    h.merge_there("theirs.txt");
+    let root = create(&h.st, json!({"title": "root", "prPerSubtask": true}));
+    let mut kids = Vec::new();
+    for title in ["empty", "other"] {
+        let t = create(&h.st, json!({"title": title, "parentId": root.id}));
+        h.wt.ensure(&t.id).await.unwrap();
+        kids.push(t.id);
+    }
+    assert_eq!(h.wt.still_ships(&kids[0]).await.unwrap(), None);
+    let left = h.wt.inspect(&kids[0]).await.unwrap();
+    assert!(left.unmerged.is_empty(), "{:?}", left.unmerged);
+}
+
 #[tokio::test]
 async fn without_a_pull_request_host_the_persons_commits_are_built_on() {
     let h = host();
