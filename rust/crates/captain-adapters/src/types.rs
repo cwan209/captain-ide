@@ -648,8 +648,14 @@ pub trait Adapter: Send + Sync {
         Vec::new()
     }
     /// Whether `signal` asks to run, outside the sandbox, only what belongs to the repository at
-    /// `folder`: its make targets, scripts, tests and builds.
-    fn runs_own_code(&self, _signal: &str, _payload: &Value, _folder: &Path) -> bool {
+    /// `folder` (its make targets, scripts, tests and builds) or to read what holds no secrets.
+    fn runs_own_code(
+        &self,
+        _signal: &str,
+        _payload: &Value,
+        _folder: &Path,
+        _captain_home: &Path,
+    ) -> bool {
         false
     }
     /// What makes two requests to leave the sandbox the same call: the directory and the command

@@ -8,14 +8,14 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use super::read_only::holds_secrets;
+use super::sandbox::is_captain_secret;
 use super::shell_commit::{below, commits_in, git_step, root_of};
 use super::shell_read::reads_one;
 use super::shell_words::{Simple, commands_with_files};
 
 /// What `$TMPDIR` stands for while a line is taken apart: the agent's own scratch folder.
 const TMP: &str = "/@tmp";
-/// The same for `$HOME`, which is never the task's folder.
-const HOME: &str = "/@home";
 
 /// Parts of a target's or script's name that say it does more than build and test.
 const REACHES_OUT: &[&str] = &[
@@ -34,9 +34,10 @@ const REACHES_OUT: &[&str] = &[
 ];
 
 /// Whether `command`, run in `cwd`, only runs what belongs to the repository at `folder`, looks
-/// things up and keeps its output in the task's folder or a temporary one.
+/// things up and keeps its output in the task's folder or a temporary one. Also when it only looks:
+/// a worker left the sandbox to read the log of its own test run (Luke 12/24: "This is annoying").
 #[must_use]
-pub(super) fn only_own(command: &str, cwd: &Path, folder: &Path) -> bool {
+pub(super) fn only_own(command: &str, cwd: &Path, folder: &Path, captain_home: &Path) -> bool {
     let Ok(folder) = folder.canonicalize() else {
         return false;
     };
@@ -49,23 +50,24 @@ pub(super) fn only_own(command: &str, cwd: &Path, folder: &Path) -> bool {
     let Some(steps) = steps(command, cwd) else {
         return false;
     };
-    let mut own = false;
+    let captain_home = captain_home
+        .canonicalize()
+        .unwrap_or_else(|_| captain_home.to_path_buf());
     for (c, dir) in &steps {
         let place = Place {
             dir,
             folder: &folder,
+            captain_home: Some(&captain_home),
         };
         if !place.inside(".") || !c.writes.iter().all(|w| place.writable(w)) {
             return false;
         }
         let words: Vec<&str> = c.words.iter().map(String::as_str).collect();
-        if place.runs_own(&words) {
-            own = true;
-        } else if !place.looks(c, &words) {
+        if !place.runs_own(&words) && !place.looks(c, &words) {
             return false;
         }
     }
-    own
+    !steps.is_empty()
 }
 
 /// What "Allow for this task" counts for on a line that is no commit: the command without the
@@ -75,7 +77,11 @@ pub(super) fn kind_of(command: &str, cwd: &Path) -> Option<String> {
     let steps = steps(command, cwd)?;
     let mut kind = Vec::new();
     for (c, dir) in &steps {
-        let place = Place { dir, folder: cwd };
+        let place = Place {
+            dir,
+            folder: cwd,
+            captain_home: None,
+        };
         let words: Vec<&str> = c.words.iter().map(String::as_str).collect();
         if !c.writes.iter().all(|w| place.writable(w)) {
             return None;
@@ -146,17 +152,18 @@ fn steps(command: &str, cwd: &Path) -> Option<Vec<(Simple, PathBuf)>> {
 /// `line` with the variables agents write around a test run filled in; `None` when it already
 /// holds what they are filled in with.
 fn filled_in(line: &str) -> Option<String> {
-    if line.contains(TMP) || line.contains(HOME) {
+    if line.contains(TMP) {
         return None;
     }
+    let home = std::env::var("HOME").ok().filter(|h| h.starts_with('/'))?;
     let mut out = line
         .replace("${PIPESTATUS[0]}", "0")
         .replace("$?", "0")
         .replace("$(pwd)", ".")
         .replace("${PWD}", ".")
         .replace("${TMPDIR}", TMP)
-        .replace("${HOME}", HOME);
-    for (name, value) in [("$TMPDIR", TMP), ("$HOME", HOME), ("$PWD", ".")] {
+        .replace("${HOME}", &home);
+    for (name, value) in [("$TMPDIR", TMP), ("$HOME", home.as_str()), ("$PWD", ".")] {
         let mut parts = out.split(name);
         let mut next = parts.next()?.to_owned();
         for p in parts {
@@ -172,6 +179,8 @@ fn filled_in(line: &str) -> Option<String> {
 struct Place<'a> {
     dir: &'a Path,
     folder: &'a Path,
+    /// With it, files elsewhere may be read; `None`: only the task's.
+    captain_home: Option<&'a Path>,
 }
 
 impl Place<'_> {
@@ -184,7 +193,13 @@ impl Place<'_> {
         }
         let there = to.ancestors().find(|a| a.symlink_metadata().is_ok())?;
         let rest = to.strip_prefix(there).ok()?;
-        Some(there.canonicalize().ok()?.join(rest))
+        let there = there.canonicalize().ok()?;
+        // Joined with nothing it would end in a slash, and no file does.
+        Some(if rest.as_os_str().is_empty() {
+            there
+        } else {
+            there.join(rest)
+        })
     }
 
     fn inside(&self, to: &str) -> bool {
@@ -231,6 +246,20 @@ impl Place<'_> {
         }) && (self.dir.join(word).symlink_metadata().is_err() || self.writable(word))
     }
 
+    /// What a sandboxed command may read anyway: any file but the ones that hold secrets. Not a
+    /// folder elsewhere, which may have such files in it.
+    fn readable(&self, word: &str) -> bool {
+        self.names_only_inside(word)
+            || self.captain_home.is_some_and(|home| {
+                word.starts_with('/')
+                    && self.real(word).is_some_and(|p| {
+                        p.is_file()
+                            && !holds_secrets(&p.to_string_lossy())
+                            && !is_captain_secret(home, &p)
+                    })
+            })
+    }
+
     /// A `NAME=value` of a command. Those that say where a test finds Docker or a sign-in may name
     /// a file of the person's: tests that need one are the repository's own too (Luke 12/24).
     fn variable(&self, set: &str) -> bool {
@@ -252,15 +281,11 @@ impl Place<'_> {
         }
         match words {
             [
-                "cat" | "head" | "tail" | "wc" | "grep" | "egrep" | "test" | "[",
+                "cat" | "head" | "tail" | "wc" | "grep" | "egrep" | "diff" | "file" | "test" | "[",
                 args @ ..,
-            ] => args.iter().all(|w| self.names_only_inside(w)),
-            // Prints some of the lines, by number.
+            ] => args.iter().all(|w| self.readable(w)),
             ["sed", "-n", lines, files @ ..] => {
-                lines
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || ",$p".contains(c))
-                    && files.iter().all(|w| self.names_only_inside(w))
+                prints_lines(lines) && files.iter().all(|w| self.readable(w))
             }
             ["tee", files @ ..] => files.iter().all(|f| *f == "-a" || self.writable(f)),
             ["export", sets @ ..] => sets.iter().all(|s| sets_variable(s) && self.variable(s)),
@@ -425,6 +450,18 @@ fn compose_own(args: &[&str]) -> bool {
             matches!(*a, "--volumes" | "--privileged" | "--rmi")
                 || (verb == Some("down") && a.starts_with("-v"))
         })
+}
+
+/// `12,40p`, `$p` or `/from/,/to/p`: a script of `sed` that only prints.
+fn prints_lines(script: &str) -> bool {
+    script.strip_suffix('p').is_some_and(|which| {
+        which.split(',').all(|at| {
+            let word = at.strip_prefix('/').and_then(|w| w.strip_suffix('/'));
+            at == "$"
+                || (!at.is_empty() && at.chars().all(|c| c.is_ascii_digit()))
+                || word.is_some_and(|w| !w.is_empty() && !w.contains(['/', '\\', '\n']))
+        })
+    })
 }
 
 fn sets_variable(word: &str) -> bool {

@@ -143,8 +143,10 @@ impl Adapter for FakeAgent {
         signal: &str,
         payload: &serde_json::Value,
         folder: &std::path::Path,
+        captain_home: &std::path::Path,
     ) -> bool {
-        self.inner.runs_own_code(signal, payload, folder)
+        self.inner
+            .runs_own_code(signal, payload, folder, captain_home)
     }
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)

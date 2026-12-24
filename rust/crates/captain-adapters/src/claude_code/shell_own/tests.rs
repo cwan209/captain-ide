@@ -18,11 +18,16 @@ fn repo(name: &str) -> PathBuf {
         "own/node_modules/.bin/vitest",
         "own/sub/scripts/test.sh",
         "other/run.sh",
+        "other/server.key",
     ] {
         std::fs::write(dir.join(f), "").unwrap();
     }
     let _ = std::os::unix::fs::symlink(dir.join("other"), dir.join("own/link"));
     dir.canonicalize().unwrap()
+}
+
+fn own_or_looks(line: &str, cwd: &Path, folder: &Path) -> bool {
+    only_own(line, cwd, folder, &folder.with_file_name("captain"))
 }
 
 #[test]
@@ -42,6 +47,11 @@ fn the_repositorys_own_commands_need_no_card() {
         "GOOGLE_APPLICATION_CREDENTIALS=$HOME/.config/gcloud/x.json go test ./...",
         "export KUBECONFIG=$HOME/.kube/config; make e2e",
         "npx vitest run",
+        "docker info",
+        "sed -n 15,45p \"$TMPDIR/bbtest.log\"; grep -n \"bbtest\" run.sh | head",
+        "sed -n '/BEGIN/,/END/p' run.sh",
+        "tail -50 $TMPDIR/a.log",
+        "cat /etc/hosts",
         "npm exec -- vitest run",
         "DOCKER_HOST=unix://$HOME/.colima/default/docker.sock make test",
         "cargo test -p x 2>&1 | tail -5",
@@ -54,10 +64,10 @@ fn the_repositorys_own_commands_need_no_card() {
         "git commit -m 'feat: a'",
     ];
     for line in lines {
-        assert!(only_own(line, &own, &own), "{line}");
+        assert!(own_or_looks(line, &own, &own), "{line}");
     }
     let sub = format!("cd {at}/sub && ./scripts/test.sh");
-    assert!(only_own(&sub, &own, &own), "{sub}");
+    assert!(own_or_looks(&sub, &own, &own), "{sub}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -68,11 +78,15 @@ fn what_says_that_it_reaches_further_still_asks() {
     let other = dir.join("other");
     let at = other.display();
     let lines = [
-        "docker info",
         "gcloud auth print-access-token",
         "make test && gcloud projects list",
         "cat ~/.config/gcloud/application_default_credentials.json",
         "npx some-package",
+        "cat /etc/shadow",
+        "grep -r key /etc",
+        "sed -n 'w /etc/x' run.sh",
+        "sed -i s/a/b/ run.sh",
+        "cat link/server.key",
         "make test | tee ~/.zshrc",
         "docker run --rm alpine ls",
         "docker compose down -v",
@@ -112,17 +126,21 @@ fn what_says_that_it_reaches_further_still_asks() {
         "git status && git push",
     ];
     for line in lines {
-        assert!(!only_own(line, &own, &own), "{line}");
+        assert!(!own_or_looks(line, &own, &own), "{line}");
     }
     for line in [
         format!("cd {at} && make test"),
         format!("cd {at} && git commit -m a"),
         format!("{at}/run.sh"),
     ] {
-        assert!(!only_own(&line, &own, &own), "{line}");
+        assert!(!own_or_looks(&line, &own, &own), "{line}");
     }
-    assert!(!only_own("make test", &other, &own));
-    assert!(!only_own("make test", &own.join("sub"), &own.join("sub")));
+    assert!(!own_or_looks("make test", &other, &own));
+    assert!(!own_or_looks(
+        "make test",
+        &own.join("sub"),
+        &own.join("sub")
+    ));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

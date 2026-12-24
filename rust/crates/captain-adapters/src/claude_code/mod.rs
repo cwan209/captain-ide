@@ -274,6 +274,7 @@ impl Adapter for ClaudeCode {
         signal: &str,
         payload: &serde_json::Value,
         folder: &std::path::Path,
+        captain_home: &std::path::Path,
     ) -> bool {
         let input = payload.get("tool_input");
         let word = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_str()).map(str::to_owned);
@@ -284,7 +285,7 @@ impl Adapter for ClaudeCode {
             && approval::is_outside_sandbox(&tool, input)
             && command.is_some_and(|c| {
                 let cwd = cwd.as_deref().map_or(folder, std::path::Path::new);
-                shell_own::only_own(&c, cwd, folder)
+                shell_own::only_own(&c, cwd, folder, captain_home)
             })
     }
 

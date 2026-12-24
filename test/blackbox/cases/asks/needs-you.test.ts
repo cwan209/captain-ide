@@ -143,7 +143,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
         .agentLog()
         .filter((e) => e.t === 'permission')
         .map((e) => e['approved']),
-    ).toEqual([true, true, true, true, false]);
+    ).toEqual([true, true, true, true, true, false]);
     await w.cap`run stop ${run.id} --yes`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
@@ -217,7 +217,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
         .agentLog()
         .filter((e) => e.t === 'permission')
         .map((e) => e['approved']),
-    ).toEqual([true, true, true, true, false]);
+    ).toEqual([true, true, true, true, true, false]);
     await w.cap`run stop ${run.id} --yes`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });

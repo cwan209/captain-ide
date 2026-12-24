@@ -142,9 +142,9 @@ impl Runs {
         let why = if adapter.asks_only_to_read(event, payload, &self.opts.home) {
             "a read-only lookup"
         } else if lock(&self.st).own_code_free.contains(&run.id)
-            && adapter.runs_own_code(event, payload, Path::new(&run.cwd))
+            && adapter.runs_own_code(event, payload, Path::new(&run.cwd), &self.opts.home)
         {
-            "a command of the task's own repository"
+            "a command of the task's own repository, or a look at a file"
         } else if let (Some(task), Some(call)) = (run.task_id, adapter.exact_call(event, payload))
             && lock(&self.st).allowed_calls.contains(&(task, call))
         {
