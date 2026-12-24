@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::pr_refresh::{By, signed};
 use super::{NewPr, ShipTrees};
 use crate::domains::git::land::has_no_origin;
-use crate::domains::git::worktrees::{Remote, branch_of};
+use crate::domains::git::worktrees::Remote;
 use crate::domains::subscriptions::pr_links::{PrLinks, prs_in};
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::run_control::short_id;
@@ -91,7 +91,7 @@ impl ShipTrees {
         repo_p: &Path,
         p: &Params,
     ) -> Result<Opened, CaptainError> {
-        let branch = branch_of(&task.id);
+        let branch = self.worktrees.branch_of(&task.id);
         if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await? {
             return Err(refuse(
                 format!(

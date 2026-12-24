@@ -11,8 +11,7 @@ use serde_json::json;
 use super::pin::{check_registered, check_registered_as, pin_repo};
 use super::saved::Snapshot;
 use super::{
-    EnsuredWorktree, OnBranch, Worktrees, branch_of, is_trial_branch, lock_for, same_path,
-    validation,
+    EnsuredWorktree, OnBranch, Worktrees, is_trial_branch, lock_for, same_path, validation,
 };
 
 fn cleaned_up(branch: &str) -> CaptainError {
@@ -90,7 +89,7 @@ impl Worktrees {
         if here == from_branch {
             return Ok(true);
         }
-        if here != branch_of(task_id) || self.branch_exists(repo, from_branch).await {
+        if here != self.branch_of(task_id) || self.branch_exists(repo, from_branch).await {
             return Ok(false);
         }
         // Renamed already, or the variant's branch is just gone and this is the task's own work: a
@@ -243,7 +242,7 @@ impl Worktrees {
         };
         let repo_p = Path::new(&repo);
         let path = self.path_for(task_id);
-        let branch = branch_of(task_id);
+        let branch = self.branch_of(task_id);
         let from_exists = self.branch_exists(repo_p, from_branch).await;
         // Git went further before than what is recorded (a daemon killed in the middle of a pick,
         // exploratory P29): go on from there. The place was empty of work when that pick began.

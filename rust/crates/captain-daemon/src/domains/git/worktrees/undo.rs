@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 
 use super::saved::Snapshot;
 use super::state::is_build_junk;
-use super::{TaskPlace, Worktrees, branch_of};
+use super::{TaskPlace, Worktrees};
 
 /// What was changed during a check, as kept before it was undone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,7 +107,7 @@ impl Worktrees {
         sha: &str,
     ) -> Result<String, CaptainError> {
         let short = sha.get(..8).unwrap_or(sha);
-        let branch = format!("{}-saved-{short}", branch_of(task_id));
+        let branch = format!("{}-saved-{short}", self.branch_of(task_id));
         self.g(repo, &["update-ref", &format!("refs/heads/{branch}"), sha])
             .await?;
         Ok(branch)
