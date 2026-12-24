@@ -14,7 +14,7 @@ use std::path::Path;
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
-use super::{Restacked, Worktrees, branch_of, internal};
+use super::{Restacked, Worktrees, internal};
 use crate::domains::git::cmd::{GitOptions, git};
 
 /// A merged PR: its last commit, and what it became where it was merged.
@@ -32,7 +32,7 @@ impl Worktrees {
         unit: &Task,
         onto: &str,
     ) -> Result<Vec<String>, CaptainError> {
-        let full = format!("refs/heads/{}", branch_of(&unit.id));
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
         let range = format!("{onto}..{full}");
         let own = self.g(repo, &["rev-list", "--parents", &range]).await?;
         let own: Vec<Vec<&str>> = own.lines().map(|l| l.split(' ').collect()).collect();
@@ -71,7 +71,7 @@ impl Worktrees {
         onto: &str,
         landed: &[Landed],
     ) -> Result<Restacked, CaptainError> {
-        let full = format!("refs/heads/{}", branch_of(&unit.id));
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
         let old = self.g(repo, &["rev-parse", &full]).await?;
         let onto = self.g(repo, &["rev-parse", onto]).await?;
         let mut history = String::new();
@@ -192,7 +192,7 @@ mod tests {
                 sh_git(&dir, &["merge", "-q", "--no-edit", &b.branch]);
             }
             commit_file(&dir, "app.txt", app);
-            let branch = branch_of(&task.id);
+            let branch = made.branch.clone();
             Work { task, dir, branch }
         }
 
