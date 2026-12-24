@@ -194,7 +194,7 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
         .filter((l) => /could not start a leader|scheduler could not start a task/.test(l)).length;
     await waitFor('both start-failure asks', async () => (await stuck()).length >= 2);
     await new Promise((r) => setTimeout(r, 1000));
-    const before = attempts();
+    const [before, first] = [attempts(), await stuck()];
     for (let i = 0; i < 2; i++) {
       await w.daemon.stop();
       await w.daemon.start();
@@ -206,13 +206,15 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     expect(asks.every((a) => a.body.includes('Fix:'))).toBe(true);
     // The fix is the command, not a generic sentence (Mac mini 12/17).
     expect(asks.every((a) => a.body.includes(`capi task set ${root.id} --repo`))).toBe(true);
-    // Nor are they tried again on every restart while nobody changed them (Luke's install, #183).
-    expect(attempts()).toBe(before);
+    // Each restart tries once more, as the ask says, since the cause may lie outside the task; a
+    // failure for the same reason adds no ask and replaces none (Luke's install, #183).
+    expect(attempts()).toBe(before + 4);
+    expect(asks.map((a) => a.id)).toEqual(first.map((a) => a.id));
 
     // A change is a new attempt, and a new failure replaces the old ask rather than adding one.
     const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
     await w.capJson`task set ${root.id} --title ${'In beta again'} --expect-version ${now.version}`;
-    await waitFor('the leader to be tried again', () => Promise.resolve(attempts() > before));
+    await waitFor('the leader to be tried again', () => Promise.resolve(attempts() > before + 4));
     await new Promise((r) => setTimeout(r, 1000));
     const after = await stuck();
     expect(after).toHaveLength(2);
