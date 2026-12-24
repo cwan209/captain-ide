@@ -14,6 +14,7 @@ use crate::store::Store;
 mod distil;
 pub mod giving;
 mod reading;
+mod tidy;
 
 use reading::Reading;
 

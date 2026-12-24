@@ -103,6 +103,8 @@ export const EVENT_TYPES = [
    */
   'lesson.proposed',
   'lesson.kept',
+  /** By the weekly tidy-up, since 1.70. */
+  'lesson.removed',
   'lesson.dropped',
 ] as const;
 

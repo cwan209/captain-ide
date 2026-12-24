@@ -15,6 +15,7 @@ pub(crate) type Obj = Map<String, Value>;
 
 /// Columns stored as INTEGER 0/1 but exposed as booleans.
 const BOOL_COLUMNS: &[&str] = &[
+    "by_person",
     "taken_over",
     "cost_is_estimate",
     "enabled",

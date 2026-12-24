@@ -11,7 +11,8 @@ import { defineMethods, method } from './define.ts';
  */
 export const lessonMethods = defineMethods('lesson', {
   list: method({
-    summary: 'What finished tasks taught, those waiting for you first.',
+    summary:
+      'What finished tasks taught, those waiting for you first. Without those the weekly tidy-up removed, unless --state removed.',
     params: z.object({
       state: LessonStateSchema.optional(),
       repo: z.string().min(1).optional(),
@@ -21,12 +22,18 @@ export const lessonMethods = defineMethods('lesson', {
     result: z.object({ items: z.array(LessonSchema) }),
     mutates: false,
     perm: READ_ANY,
-    cli: { examples: ['capi lesson list', 'capi lesson list --given-to t_4a1b'] },
+    cli: {
+      examples: [
+        'capi lesson list',
+        'capi lesson list --given-to t_4a1b',
+        'capi lesson list --state removed',
+      ],
+    },
   }),
 
   keep: method({
     summary:
-      'Give a lesson to later tasks in its repository, in your own words with --title or --body. Also changes one you kept before.',
+      'Give a lesson to later tasks in its repository, in your own words with --title or --body. Also changes one you kept before, and brings back one the tidy-up removed.',
     params: z.object({
       id: IdRefSchema,
       title: z.string().min(1).max(200).optional(),
@@ -45,7 +52,7 @@ export const lessonMethods = defineMethods('lesson', {
   }),
 
   drop: method({
-    summary: 'Delete a lesson for good, proposed or kept.',
+    summary: 'Delete a lesson for good.',
     params: z.object({ id: IdRefSchema }),
     result: z.object({ id: z.string() }),
     mutates: true,
