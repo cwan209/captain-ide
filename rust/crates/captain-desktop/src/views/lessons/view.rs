@@ -254,7 +254,7 @@ impl LessonsView {
                 .id("lesson-error")
                 .test_support()
                 .aria_label(e.clone())
-                .text_color(Tone::NeedsYou.hsla(cx))
+                .text_color(Tone::Failed.hsla(cx))
                 .child(e)
                 .into_any_element()
         });

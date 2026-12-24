@@ -230,7 +230,7 @@ impl Cards {
         let (edge, ring) = if c.kind == Kind::Note {
             (Tone::Muted, Ring::Todo)
         } else if matches!(c.kind, Kind::VerifyFail | Kind::Blocked) {
-            (Tone::NeedsYou, Ring::Failed)
+            (Tone::Failed, Ring::Failed)
         } else {
             (Tone::Waiting, Ring::NeedsYou)
         };

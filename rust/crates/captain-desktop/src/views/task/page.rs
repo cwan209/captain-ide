@@ -459,7 +459,7 @@ impl TaskPage {
 
     /// Shows how calls ended. Whether they failed.
     fn ran(&mut self, notice: Option<(String, Tone)>, cx: &mut Context<Self>) -> bool {
-        let failed = notice.as_ref().is_some_and(|(_, t)| *t == Tone::NeedsYou);
+        let failed = notice.as_ref().is_some_and(|(_, t)| *t == Tone::Failed);
         if failed {
             self.plan_asked = None;
         }

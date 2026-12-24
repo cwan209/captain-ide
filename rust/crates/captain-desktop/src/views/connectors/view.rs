@@ -277,7 +277,7 @@ impl ConnectorsPage {
         let tone = match c.status() {
             Status::Connected => Tone::Success,
             Status::NeedsLogin => Tone::Waiting,
-            Status::Error => Tone::NeedsYou,
+            Status::Error => Tone::Failed,
         };
         let weak = cx.entity().downgrade();
         let pick_name = name.clone();
@@ -526,7 +526,7 @@ impl Render for ConnectorsPage {
                     .test_support()
                     .aria_label(SharedString::from(text.clone()))
                     .text_sm()
-                    .text_color(if bad { Tone::NeedsYou } else { Tone::Muted }.hsla(cx))
+                    .text_color(if bad { Tone::Failed } else { Tone::Muted }.hsla(cx))
                     .child(text),
                 bad,
                 cx.listener(|p, _, _, cx| {
@@ -561,7 +561,7 @@ impl Render for ConnectorsPage {
                         .test_support()
                         .aria_label(SharedString::from(why.clone()))
                         .text_sm()
-                        .text_color(Tone::NeedsYou.hsla(cx))
+                        .text_color(Tone::Failed.hsla(cx))
                         .child(why)
                 })),
         )

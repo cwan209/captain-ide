@@ -331,7 +331,7 @@ fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) ->
     };
     Row {
         rank: YOURS,
-        state: (state.to_owned(), Tone::NeedsYou),
+        state: (state.to_owned(), Tone::Failed),
         title: title(&f.task_id).unwrap_or_default(),
         place: String::new(),
         facts: vec![(standing::why_failed(&f.reason), Tone::Muted)],

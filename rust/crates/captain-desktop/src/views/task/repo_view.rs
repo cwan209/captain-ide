@@ -147,7 +147,7 @@ impl Render for RepoPick {
         };
         let col = v_flex().gap_2();
         if let Some(f) = &self.failure {
-            return col.child(note("repo-failure", f.clone(), Tone::NeedsYou, cx));
+            return col.child(note("repo-failure", f.clone(), Tone::Failed, cx));
         }
         let Some(all) = &self.places else {
             let text = t!("查仓库…", "Listing repos…").to_owned();
@@ -182,7 +182,7 @@ impl Render for RepoPick {
             c.child(note("repo-more", text, Tone::Muted, cx))
         })
         .when_some(self.refused.clone(), |c, why| {
-            c.child(note("repo-refused", why, Tone::NeedsYou, cx))
+            c.child(note("repo-refused", why, Tone::Failed, cx))
         })
         .when(started(&self.d, &self.n), |c| {
             let text = t!(

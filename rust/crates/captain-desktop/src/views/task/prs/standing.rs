@@ -57,7 +57,7 @@ impl Problem {
             ("watching", Self::Review) if answered => Tone::Muted,
             ("told" | "watching", _) => Tone::Caution,
             (_, Self::Review) => Tone::Waiting,
-            _ => Tone::NeedsYou,
+            _ => Tone::Failed,
         }
     }
 }
