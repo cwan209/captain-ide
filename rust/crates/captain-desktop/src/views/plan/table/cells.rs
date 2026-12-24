@@ -399,7 +399,10 @@ impl TaskTable {
             .w(px(FOLD_W))
             .flex_none()
             .cursor_pointer()
-            .text_color(Tone::Muted.hsla(cx))
+            // The only sign that there is more to a task: small and grey, nobody saw it.
+            .text_lg()
+            .line_height(gpui_kit::rems(1.25))
+            .text_color(Tone::Text.hsla(cx))
             .child(if open { "▾" } else { "▸" })
             .on_click(cx.listener(move |t, _, _, cx| t.toggle(&tid, cx)))
     }
