@@ -76,12 +76,15 @@ impl Code {
         }
         // A branch only brought up to date is on the default branch too, with nothing of its own.
         let news = self.shas(repo, since, tip, false).await?;
-        let mut work = Vec::new();
-        for sha in self.store.query(|c| c.task_commits(&rec.task_id))? {
-            if news.contains(&sha.sha) {
-                work.push(sha.sha);
+        // The subtasks' commits too: a tree's own branch may hold nothing but their merges.
+        let mut work = self.store.query(|c| {
+            let mut all = Vec::new();
+            for w in c.worktrees_in_subtree(&rec.task_id)? {
+                all.extend(c.task_commits(&w.task_id)?.into_iter().map(|t| t.sha));
             }
-        }
+            Ok(all)
+        })?;
+        work.retain(|sha| news.contains(sha));
         if work.is_empty() {
             return Ok(None);
         }
@@ -297,6 +300,35 @@ mod tests {
             .filter_map(|f| f["path"].as_str())
             .collect();
         assert_eq!(files, ["a.txt", "b.txt"], "{d}");
+    }
+
+    /// A pull request merged on GitHub with a merge commit: nothing records that landing, and the
+    /// tree's changes were empty as soon as the default branch was fetched (random test, 12/24).
+    #[tokio::test]
+    async fn a_tree_merged_by_its_pull_request_still_shows_every_file() {
+        let h = Harness::new(true).await;
+        let root = create(&h.store, json!({"title": "root"})).id;
+        for (title, file) in [("a", "a.txt"), ("b", "b.txt")] {
+            let id = create(&h.store, json!({"title": title, "parentId": root})).id;
+            let w = h.domains.worktrees.ensure(&id).await.unwrap();
+            commit_file(Path::new(&w.path), file, "x\n");
+            h.domains.worktrees.scan_commits(&id, None).await.unwrap();
+            set_intent(&h.store, &id, TaskIntent::Done);
+            h.domains.worktrees.integrate(&root).await.unwrap();
+        }
+        set_intent(&h.store, &root, TaskIntent::Done);
+        let own = h.store.query(|c| c.worktree_for_task(&root)).unwrap();
+        let own = own.unwrap();
+        let both = [("a.txt".to_owned(), 1), ("b.txt".to_owned(), 1)];
+        let diff = async || h.ok("code.diff", json!({"taskId": root})).await;
+        assert_eq!(files(&diff().await), both);
+        // Somebody else's work is there too.
+        let repo = Path::new(&own.repo);
+        commit_file(repo, "theirs.txt", "x\n");
+        sh_git(repo, &["merge", "-q", "--no-ff", "--no-edit", &own.branch]);
+        let d = diff().await;
+        assert_eq!(files(&d), both, "{d}");
+        assert_eq!(d["files"][0]["tasks"].as_array().unwrap().len(), 1, "{d}");
     }
 
     /// (path, added lines) per file of a diff.

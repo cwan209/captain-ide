@@ -1,10 +1,10 @@
 //! Trees with one PR per subtask (`Task.pr_per_subtask`, protocol 1.41; Luke 12/22). Each direct
-//! subtask of the top-level task is a unit with its own PR, so its branch must hold its own work
-//! and nothing else: it starts from the default branch, or from the branch of the unit it waits for
+//! subtask of the top-level task, or of a part of it that has the flag as well (Luke 12/24, core
+//! `pr_units.rs`), is a unit with its own PR, so its branch must hold its own work and nothing else: it starts from the default branch, or from the branch of the unit it waits for
 //! (a stacked PR), never from the parent's branch, which collects every finished subtask. Deeper
-//! subtasks still merge into their unit as in any tree. Finished units are merged into the
-//! top-level task's branch too, which is never pushed: the leader and the last check see the
-//! whole there.
+//! subtasks still merge into their unit as in any tree. Finished units are merged into the branch of
+//! their part and of the top-level task too, which are never pushed: the leader and the last check
+//! see the whole there.
 
 use std::path::Path;
 
@@ -19,30 +19,47 @@ use crate::domains::git::ship::again::delivered;
 impl Worktrees {
     /// `task` has its own PR because its tree opens one per subtask.
     pub fn is_pr_unit(&self, task: &Task) -> Result<bool, CaptainError> {
-        let Some(parent) = &task.parent_id else {
-            return Ok(false);
-        };
-        let parent = self.task(parent)?;
-        Ok(parent.parent_id.is_none() && parent.pr_per_subtask == Some(true))
+        self.store().query(|c| c.is_pr_unit(task))
+    }
+
+    /// The other tasks of `unit`'s tree with a PR of their own, in whichever part they are.
+    pub fn other_units(&self, unit: &Task) -> Result<Vec<Task>, CaptainError> {
+        let root = self.root_of(&unit.id)?;
+        let mut units = self.store().query(|c| c.pr_units_of(&root.id))?;
+        units.retain(|t| t.id != unit.id);
+        Ok(units)
+    }
+
+    /// The units `unit` waits for, in the order they are named: its own blockers, then those of the
+    /// parts it is in. Waiting for something inside another unit is waiting for that unit's branch,
+    /// and waiting for a part is waiting for everything in it.
+    fn waits_for(&self, unit: &Task) -> Result<Vec<Task>, CaptainError> {
+        let others = self.other_units(unit)?;
+        let mut found: Vec<Task> = Vec::new();
+        let mut at = Some(unit.id.clone());
+        while let Some(id) = at {
+            let got = self.store().query(|c| c.task_get(&id))?;
+            for id in got.blockers {
+                for t in self.store().query(|c| c.pr_units_of(&id))? {
+                    if others.iter().any(|o| o.id == t.id) && !found.iter().any(|f| f.id == t.id) {
+                        found.push(t);
+                    }
+                }
+            }
+            at = got.task.task.parent_id;
+        }
+        Ok(found)
     }
 
     /// The units `unit` waits for that its PR stacks on, nearest first; one that another of them
     /// already contains is left out.
     pub async fn stacked_on(&self, repo: &Path, unit: &Task) -> Result<Vec<Task>, CaptainError> {
         let mut found: Vec<Task> = Vec::new();
-        for id in self.store().query(|c| c.task_get(&unit.id))?.blockers {
-            // A task waiting for something inside another unit waits for that unit's branch.
-            let mut at = self.task(&id)?;
-            while at.parent_id.is_some() && at.parent_id != unit.parent_id {
-                at = self.task(at.parent_id.as_deref().unwrap_or_default())?;
-            }
-            if at.parent_id == unit.parent_id
-                && at.id != unit.id
-                && at.intent != TaskIntent::Cancelled
-                && !found.iter().any(|t| t.id == at.id)
-                && self.branch_exists(repo, &self.branch_of(&at.id)).await
+        for t in self.waits_for(unit)? {
+            if t.intent != TaskIntent::Cancelled
+                && self.branch_exists(repo, &self.branch_of(&t.id)).await
             {
-                found.push(at);
+                found.push(t);
             }
         }
         let mut out = Vec::new();
@@ -284,6 +301,7 @@ mod tests {
     use std::sync::Arc;
 
     use captain_core::domains::tasks::AddDepParams;
+    use captain_core::{TaskPatch, UpdateParams};
     use serde_json::json;
 
     use super::*;
@@ -563,6 +581,60 @@ mod tests {
         let b = tree.task("b", &tree.root, &[&inner]);
         assert_eq!(tree.below(&b).await, ["a"]);
         assert_eq!(tree.work(&b, "b.txt", "b\n").await, ["inner.txt"]);
+    }
+
+    #[tokio::test]
+    async fn units_in_different_parts_stack_on_each_other() {
+        let tree = Tree::new(true);
+        let part = |title: &str, after: &[&Task]| {
+            let t = tree.task(title, &tree.root, after);
+            let p = UpdateParams {
+                id: t.id.clone(),
+                expect_version: t.version,
+                patch: TaskPatch {
+                    pr_per_subtask: Some(true),
+                    ..TaskPatch::default()
+                },
+            };
+            let set = tree
+                .store
+                .command_as("user", |c, ctx| c.task_update(ctx, &p));
+            set.unwrap();
+            t
+        };
+        let build = part("build", &[]);
+        let a = tree.task("a", &build, &[]);
+        let b = tree.task("b", &build, &[&a]);
+        let check = part("check", &[]);
+        let c = tree.task("c", &check, &[&a]);
+        let last = part("last", &[&build]);
+        let d = tree.task("d", &last, &[]);
+        assert!(
+            !tree
+                .worktrees
+                .is_pr_unit(&tree.worktrees.task(&build.id).unwrap())
+                .unwrap()
+        );
+        assert!(tree.work(&a, "a.txt", "a\n").await.is_empty());
+        assert_eq!(tree.work(&b, "b.txt", "b\n").await, ["a.txt"]);
+        // It waits for one task of another part: that one's work and no more, before the part is done.
+        assert_eq!(tree.below(&c).await, ["a"]);
+        assert_eq!(tree.work(&c, "c.txt", "c\n").await, ["a.txt"]);
+        // Its part waits for the whole other part, whose last one has all of it.
+        assert_eq!(tree.below(&d).await, ["b"]);
+        assert_eq!(tree.work(&d, "d.txt", "d\n").await, ["a.txt", "b.txt"]);
+        // It all comes together part by part.
+        for p in [&build, &check, &last] {
+            let left = tree.worktrees.integrate(&p.id).await.unwrap();
+            assert!(left.is_empty(), "{left:?}");
+            set_intent(&tree.store, &p.id, TaskIntent::Done);
+        }
+        let left = tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        let root = tree.worktrees.ensure(&tree.root.id).await.unwrap();
+        assert_eq!(files(Path::new(&root.path)).len(), 4);
+        // Cancelling a part says nothing about a branch that is never pushed.
+        assert_eq!(tree.worktrees.still_ships(&build.id).await.unwrap(), None);
     }
 
     #[tokio::test]

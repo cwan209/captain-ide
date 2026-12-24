@@ -53,6 +53,7 @@ pub fn dep(first: &str, then: &str) -> Dep {
     Dep {
         blocker_id: first.into(),
         blocked_id: then.into(),
+        ..Default::default()
     }
 }
 

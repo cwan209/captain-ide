@@ -4,10 +4,11 @@
 //! during a restart is not missed.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use captain_core::domains::tasks::{HistoryParams, LogParams};
 use captain_core::domains::wiki::ArtifactListParams;
-use captain_core::{Core, TaskDep, TaskIntent};
+use captain_core::{Core, Task, TaskDep, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -28,20 +29,27 @@ enum Stand {
     Never(&'static str),
 }
 
-/// The PRs that bring the work of `task`: its own and those under it, else those of the nearest task
-/// above it that has any.
-fn prs_of(c: &Core, task: &str) -> Result<Vec<String>, CaptainError> {
+fn prs_under(task: &str) -> ArtifactListParams {
+    ArtifactListParams {
+        root_id: Some(task.to_owned()),
+        kind: Some("pr".into()),
+        ..ArtifactListParams::default()
+    }
+}
+
+/// The PRs that bring the work of `task`, each with the task it belongs to: its own and those under
+/// it, else those of the nearest task above it that has any.
+fn prs_of(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
     let mut at = Some(task.to_owned());
     while let Some(id) = at {
-        let prs = c.artifact_list(&ArtifactListParams {
-            root_id: Some(id.clone()),
-            kind: Some("pr".into()),
-            ..ArtifactListParams::default()
-        })?;
-        let keys: Vec<String> = prs
+        let prs = c.artifact_list(&prs_under(&id))?;
+        let keys: Vec<(String, String)> = prs
             .iter()
-            .flat_map(|a| prs_in(&a.ref_))
-            .map(|(key, _)| key)
+            .flat_map(|a| {
+                prs_in(&a.ref_)
+                    .into_iter()
+                    .map(|(key, _)| (key, a.task_id.clone()))
+            })
             .collect();
         if !keys.is_empty() {
             return Ok(keys);
@@ -55,9 +63,25 @@ fn prs_of(c: &Core, task: &str) -> Result<Vec<String>, CaptainError> {
 pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
     let mut out = HashSet::new();
     for dep in c.deps_until_merged()? {
-        out.extend(prs_of(c, &dep.blocker_id)?);
+        out.extend(prs_of(c, &dep.blocker_id)?.into_iter().map(|(key, _)| key));
     }
     Ok(out)
+}
+
+/// So long that its PR should be there.
+fn done_long_ago(task: &Task, now_ms: i64) -> bool {
+    ms_from_iso(&task.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS)
+}
+
+fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
+    let mut at = Some(task.to_owned());
+    while let Some(id) = at {
+        if id == top {
+            return Ok(true);
+        }
+        at = c.task_row(&id)?.parent_id;
+    }
+    Ok(false)
 }
 
 fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
@@ -71,19 +95,37 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let prs = prs_of(c, &first.id)?;
     if prs.is_empty() {
         let tree = c.worktree_for_task(&first.id)?;
+        // It has a PR of its own then, a moment after it is done; its branch goes into the tree's
+        // before that, which is no merge of the PR.
+        let own_pr = match &first.parent_id {
+            Some(above) => c.task_row(above)?.pr_per_subtask == Some(true),
+            None => false,
+        };
+        // A subtask is merged into the task above it, whose PR is still to come. One in the same
+        // tree does not wait for that: the PR waits for it.
+        if tree.is_some()
+            && !own_pr
+            && let Some(above) = &first.parent_id
+            && !is_under(c, &dep.blocked_id, above)?
+        {
+            let dep = TaskDep {
+                blocker_id: above.clone(),
+                ..dep.clone()
+            };
+            return stand(c, &dep, now_ms);
+        }
         // Without a repository there is nothing to merge, and Captain may have merged it itself.
-        if tree.is_none_or(|w| w.merged_sha.is_some()) {
+        if tree.is_none_or(|w| w.merged_sha.is_some() && !own_pr) {
             return Ok(Stand::Merged);
         }
-        let old = ms_from_iso(&first.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS);
-        return Ok(if old {
+        return Ok(if done_long_ago(&first, now_ms) {
             Stand::Never("it is done and has no PR")
         } else {
             Stand::Waits
         });
     }
     let mut states = Vec::new();
-    for key in &prs {
+    for (key, _) in &prs {
         states.push(last_seen(c, key)?.map(|s| s.state));
     }
     let all = |over: &[&str]| {
@@ -98,6 +140,42 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     } else {
         Stand::Waits
     })
+}
+
+/// A branch that may have grown since its PRs were merged.
+#[derive(Debug, PartialEq, Eq)]
+struct Shipped {
+    task: String,
+    repo: String,
+    /// What the merged PRs had last.
+    heads: Vec<String>,
+}
+
+/// The branches behind the merged PRs of `task`, and its own when a PR above brought it.
+fn shipped(c: &Core, task: &str) -> Result<Vec<Shipped>, CaptainError> {
+    let mut found: Vec<(String, Vec<String>)> = Vec::new();
+    for (key, owner) in prs_of(c, task)? {
+        let Some(pr) = last_seen(c, &key)?.filter(|s| s.state == "MERGED") else {
+            continue;
+        };
+        match found.iter_mut().find(|(t, _)| *t == owner) {
+            Some((_, heads)) => heads.push(pr.head_sha),
+            None => found.push((owner, vec![pr.head_sha])),
+        }
+    }
+    // Without any PR it landed here, and there is nothing to compare with.
+    if !found.is_empty() && c.artifact_list(&prs_under(task))?.is_empty() {
+        let heads = found.iter().flat_map(|(_, h)| h.clone()).collect();
+        found.push((task.to_owned(), heads));
+    }
+    let mut out = Vec::new();
+    for (task, heads) in found {
+        if let Some(w) = c.worktree_for_task(&task)? {
+            let repo = w.repo;
+            out.push(Shipped { task, repo, heads });
+        }
+    }
+    Ok(out)
 }
 
 /// What Captain reads when such a note is written; `None` for any other.
@@ -121,28 +199,60 @@ fn never(c: &Core, dep: &TaskDep, why: &str) -> Result<String, CaptainError> {
 }
 
 impl Scheduler {
+    /// Whether the merged PRs of `task` lack work it did since: a finished task that was opened
+    /// again is done a moment before its next PR is there, or long before when GitHub is away.
+    async fn grew(&self, task: &str) -> Result<bool, CaptainError> {
+        let Some(trees) = &self.worktrees else {
+            return Ok(false);
+        };
+        for s in self.store.query(|c| shipped(c, task))? {
+            if trees.has_more(Path::new(&s.repo), &s.task, &s.heads).await {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Lets the tasks go whose PR is merged, and says once which will wait in vain.
-    pub(super) fn settle_merges(&self) -> Result<(), CaptainError> {
+    pub(super) async fn settle_merges(&self) -> Result<(), CaptainError> {
         let now = self.rt.clock.now_ms();
-        let looked = self.store.query(|c| {
+        let deps = self.store.query(|c| {
             let mut out = Vec::new();
             for dep in c.deps_until_merged()? {
                 let then = c.task_row(&dep.blocked_id)?;
-                if then.archived_at.is_some() || then.intent != TaskIntent::Todo {
-                    continue;
+                if then.archived_at.is_none() && then.intent == TaskIntent::Todo {
+                    out.push((stand(c, &dep, now)?, dep));
                 }
-                let note = match stand(c, &dep, now)? {
-                    Stand::Waits => continue,
-                    Stand::Merged => None,
-                    Stand::Never(why) => Some(never(c, &dep, why)?),
-                };
-                out.push((dep, note));
             }
             Ok::<_, CaptainError>(out)
         })?;
+        let mut looked = Vec::new();
+        for (mut how, dep) in deps {
+            if how == Stand::Merged && self.grew(&dep.blocker_id).await? {
+                let first = self.store.query(|c| c.task_row(&dep.blocker_id))?;
+                how = if done_long_ago(&first, now) {
+                    Stand::Never("it has newer work that is in no PR")
+                } else {
+                    Stand::Waits
+                };
+            }
+            let note = match how {
+                Stand::Waits => continue,
+                Stand::Merged => None,
+                Stand::Never(why) => Some(self.store.query(|c| never(c, &dep, why))?),
+            };
+            looked.push((dep, note));
+        }
         for (dep, note) in looked {
             let Some(text) = note else {
                 tracing::info!(task = dep.blocked_id, after = dep.blocker_id, "merged");
+                // A tree whose leader planned it meanwhile has its branch already, without the
+                // merged work; its subtasks are cut from that (exploratory TQ76, 12/24).
+                if let Some(w) = &self.worktrees
+                    && let Err(err) = w.start_from_newest(&dep.blocked_id).await
+                {
+                    tracing::warn!(task = dep.blocked_id, error = %err, "it starts without what was merged");
+                }
                 self.store
                     .command_as("system", |c, ctx| c.task_dep_merged(ctx, &dep))?;
                 continue;

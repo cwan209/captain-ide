@@ -94,6 +94,10 @@ impl PrStrip {
             this.take_cards(cx);
             cx.notify();
         });
+        // A page closed while its strip had a card must not hide that card for ever.
+        let strip = cx.entity_id();
+        cx.on_release(move |_, cx| held::in_strip(strip, [], cx))
+            .detach();
         Self {
             store,
             task,

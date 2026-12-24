@@ -196,7 +196,7 @@ impl PlanPage {
         }
         self.pop = Some(pop);
         self.pop_seen = 0;
-        self.follow_thread();
+        self.follow_thread(cx);
         self.pop_at = at;
         self.drafting = d;
         self.notice = None;
@@ -224,15 +224,17 @@ impl PlanPage {
 
     /// Keeps the newest comment in view: the answer to a reply lands under it (Mac mini check:
     /// replies and answers fell below the box's fold).
-    pub(super) fn follow_thread(&mut self) {
+    pub(super) fn follow_thread(&mut self, cx: &mut Context<Self>) {
         let Some(Pop::Thread(id)) = &self.pop else {
             return;
         };
+        let id = id.clone();
+        self.read_answer(&id, cx);
         let n = self
             .data
             .threads
             .iter()
-            .find(|t| &t.id == id)
+            .find(|t| t.id == id)
             .map_or(0, |t| t.comments.len());
         if n != self.pop_seen {
             self.pop_seen = n;
@@ -248,7 +250,10 @@ impl PlanPage {
 
     /// The open comment after (or before) the last one opened, round the end; else the first.
     pub(super) fn step_thread(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.talk.iter().filter(|c| !c.resolved);
+        // The one opened last may be read and settled by now; the next is still counted from it.
+        let last = self.last_thread.as_ref();
+        let open = self.talk.iter();
+        let open = open.filter(|c| !c.settled() || Some(&c.id) == last);
         let ids: Vec<String> = open.map(|c| c.id.clone()).collect();
         let n = ids.len();
         // The press on the button already closed the box, so it can't say which one was open.

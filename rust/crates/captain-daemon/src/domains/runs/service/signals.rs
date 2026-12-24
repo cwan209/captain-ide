@@ -38,6 +38,41 @@ impl Runs {
         )
     }
 
+    /// Says of each prompt whose words it holds; `None` stays for one that nobody here wrote.
+    fn name_writers(&self, run_id: &str, events: &mut [AgentEvent]) {
+        let mut st = lock(&self.st);
+        for event in events {
+            match event {
+                AgentEvent::UserInput { text, origin, .. } => {
+                    *origin = st.written.who(run_id, text);
+                    if origin.is_none() {
+                        tracing::warn!(run_id, "Quoll got a prompt that nobody here wrote");
+                    }
+                }
+                AgentEvent::TurnEnded { .. } | AgentEvent::Interrupted => {
+                    st.written.turn_ended(run_id);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What Captain is told, by the hook that brought it, about a prompt that nobody here wrote.
+    #[must_use]
+    pub fn not_the_persons(&self, run_id: &str, events: &[AgentEvent]) -> Option<String> {
+        let run = self.get(run_id).ok()?;
+        if run.role != RunRole::Captain {
+            return None;
+        }
+        let text = events.iter().find_map(|e| match e {
+            AgentEvent::UserInput {
+                text, origin: None, ..
+            } => Some(text),
+            _ => None,
+        })?;
+        self.adapter(&run.adapter).ok()?.stray_prompt_reply(text)
+    }
+
     /// `capi run heartbeat`: liveness for the reaper, no state change.
     pub fn heartbeat(&self, run_id: &str, note: Option<&str>) {
         let signal = note.map_or_else(
@@ -76,7 +111,13 @@ impl Runs {
         if child && name != "PermissionRequest" {
             return Vec::new();
         }
-        let events = adapter.translate(raw, &ctx);
+        if let Some(step) = adapter.tool_step(raw) {
+            self.note_step(&run, step);
+        }
+        let mut events = adapter.translate(raw, &ctx);
+        if run.role == RunRole::Captain {
+            self.name_writers(&run.id, &mut events);
+        }
         if let RawSignal::Hook { name, data } = raw
             && name == "PostToolUseFailure"
             && let Some(error) = data.get("error").and_then(Value::as_str)
@@ -103,6 +144,7 @@ impl Runs {
             } = event
             {
                 self.note_turn_end(&id, *background_work, &at);
+                self.no_activity(&id);
                 if run.resumed_from.is_some() {
                     self.close_resume_notes(&run, "the resumed run carried on");
                 }
@@ -292,7 +334,7 @@ impl Runs {
                 run,
                 NeedsUser::WorkspaceTrust,
                 format!(
-                    "Claude is showing its workspace trust dialog in {cwd}. Captain does not answer it; take over the terminal and choose, or stop the run."
+                    "Claude is showing its workspace trust dialog in {cwd}. Quoll does not answer it; take over the terminal and choose, or stop the run."
                 ),
                 None,
             );

@@ -19,8 +19,9 @@ use crate::views::failed;
 /// By the PR's URL.
 #[derive(Debug, Default)]
 pub(super) struct Pressed {
-    /// 合并 was pressed once and waits for the second press: a merge cannot be taken back.
-    asked: Option<String>,
+    /// 合并 was pressed once and waits for the second press: a merge cannot be taken back. With
+    /// what it would merge: a commit pushed in between is asked about again.
+    asked: Option<(String, Press)>,
     sending: HashMap<String, Press>,
     /// GitHub did it, and nobody has read the PR since.
     done: HashMap<String, Press>,
@@ -64,7 +65,7 @@ impl PrStrip {
                     return;
                 }
                 if ask_first {
-                    this.pressed.asked = Some(url.clone());
+                    this.pressed.asked = Some((url.clone(), press.clone()));
                     cx.notify();
                 } else {
                     this.press(&press, &url, cx);
@@ -72,7 +73,8 @@ impl PrStrip {
             })
         };
         let merges = matches!(press, Press::Merge { .. });
-        if merges && self.pressed.asked.as_ref() == Some(url) {
+        let asked = self.pressed.asked.as_ref();
+        if merges && asked.is_some_and(|(at, what)| at == url && what == press) {
             let sure = parts::primary(id("sure"), t!("确认合并", "Confirm merge"));
             let no = parts::quiet(id("no"), t!("取消", "Cancel"));
             return vec![

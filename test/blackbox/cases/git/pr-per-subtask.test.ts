@@ -54,7 +54,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       if (live === null) await w.cap`run start ${t.id}`;
     }
     const done = async (t: Task) =>
-      (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft'));
+      (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft'));
     await until('the first two PRs', async () => (await done(a)) && (await done(b)));
     await w.cap`run start ${c.id}`;
     await until('the stacked PR', () => done(c));
@@ -154,6 +154,63 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     );
   });
 
+  // Luke 12/24: a plan in layers had to give up its PRs, or stay flat to keep them.
+  test('tasks inside parts have their own PRs, stacked across the parts', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const under = async (title: string, parent: Task, ...more: string[]) => {
+      const args = ['task', 'new', title, '--parent', parent.id, '--phase', 'approved'];
+      const text = ['--brief', 'go', '--acceptance', 'ok', '--json'];
+      const out = await w.capArgv([...args, ...text, ...more]);
+      return (JSON.parse(out.stdout) as { data: { task: Task } }).data.task;
+    };
+    const build = await under('Build', root, '--pr-per-subtask');
+    const check = await under('Check', root, '--pr-per-subtask');
+    const a = await under('A', build);
+    const b = await under('B', build);
+    const c = await under('C', check);
+    await w.capJson`task block ${a.id} ${b.id}`;
+    await w.capJson`task block ${a.id} ${c.id}`;
+    const opened = async (t: Task) =>
+      (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft'));
+    for (const t of [a, b, c]) {
+      await w.cap`run start ${t.id}`;
+      await until(`the PR of ${t.title}`, () => opened(t));
+    }
+    const intent = async (t: Task) =>
+      (await w.capJson<{ task: Task }>`task get ${t.id}`).task.intent;
+    for (const t of [build, check, root]) {
+      await until(`${t.title} to be checked`, async () => {
+        const now = await intent(t);
+        if (now === 'todo') await w.cap`task verify ${t.id}`;
+        return now === 'done';
+      });
+    }
+    await until('the top-level task to say it opens none', async () =>
+      (await notes(w, root.id)).some((n) => n.includes('No PR for this task itself')),
+    );
+
+    const creates = (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
+    const base = new Map(creates.map((x) => [flag(x, '--head'), flag(x, '--base')]));
+    expect(base).toEqual(
+      new Map([
+        [branchOf(a), 'main'],
+        [branchOf(b), branchOf(a)],
+        [branchOf(c), branchOf(a)],
+      ]),
+    );
+    const heads = execFileSync('git', ['ls-remote', '--heads', w.remote], { encoding: 'utf8' });
+    for (const t of [root, build, check]) expect(heads).not.toContain(t.id);
+    const { items: asks } = await w.capJson<{ items: { body: string }[] }>`ask list`;
+    expect(asks.map((x) => x.body)).toEqual([]);
+  });
+
   // Exploratory 12/23: the card told the person to order two subtasks that were in order, and to
   // merge the upper one's work into the lower one's PR.
   test('the lower of two stacked subtasks changes: the upper one takes it in', async () => {
@@ -174,7 +231,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const [a, b] = [await sub('A'), await sub('B')];
     await w.capJson`task block ${a.id} ${b.id}`;
     const opened = async (t: Task) =>
-      (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft'));
+      (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft'));
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, () => opened(t));
@@ -228,7 +285,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     }
     await w.capJson`source add gh-mine --kind github-pr`;
@@ -303,7 +360,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       );
     const opened = (t: Task) =>
       until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     await w.cap`run start ${a.id}`;
     await opened(a);
@@ -364,7 +421,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     for (const t of [a, b]) {
       await w.cap`run start ${t.id}`;
       await until(`the PR of ${t.title}`, async () =>
-        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+        (await notes(w, t.id)).some((n) => n.includes('opened by Quoll, draft')),
       );
     }
     await w.capJson`source add gh-mine --kind github-pr`;

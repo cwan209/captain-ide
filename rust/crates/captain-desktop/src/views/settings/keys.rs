@@ -98,7 +98,7 @@ fn agents() -> Vec<Row> {
             "mcp.servers",
             [
                 t!("额外的 MCP 服务器", "Extra MCP servers"),
-                t!("只给 Captain 的 agent 用", "Only for Captain's agents"),
+                t!("只给 Quoll 的 agent 用", "Only for Quoll's agents"),
             ],
             t!("无", "None"),
             r#""mcp": { "servers": { "db": { "command": "…" } } }"#,
@@ -109,8 +109,8 @@ fn agents() -> Vec<Row> {
             [
                 t!("回复风格检查", "Reply style check"),
                 t!(
-                    "Captain 的回复太长时提醒它写短",
-                    "Reminds Captain when a reply is too long"
+                    "Quoll 的回复太长时提醒它写短",
+                    "Reminds Quoll when a reply is too long"
                 ),
             ],
             t!("默认规则", "default rules"),

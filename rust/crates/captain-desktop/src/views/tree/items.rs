@@ -121,9 +121,9 @@ pub fn nests(data: &Data, root: &str) -> Vec<String> {
     out
 }
 
-/// Who waits for whom among the shown items, as (first, then) indices, both parts of the same
-/// task. A wait between tasks of different branches shows between the two branches, since that is
-/// where the order it forces can be seen.
+/// Who waits for whom among the shown items, as (first, then) indices. A task that does not show is
+/// stood for by the one it is inside of, so a wait between tasks of two parts shows between those
+/// very tasks once both parts are open (Luke 12/24), and between the parts while they are shut.
 #[must_use]
 pub fn waits(data: &Data, items: &[Item]) -> Vec<(usize, usize)> {
     let at: HashMap<&str, usize> = items
@@ -142,21 +142,41 @@ pub fn waits(data: &Data, items: &[Item]) -> Vec<(usize, usize)> {
         out.reverse();
         out
     };
+    let shown = |line: &[String]| {
+        line.iter()
+            .rev()
+            .find_map(|id| at.get(id.as_str()).copied())
+    };
     let mut out = Vec::new();
+    // Between two parts as a whole: what waits inside them follows.
+    let mut whole = Vec::new();
     for d in &data.deps {
         let (a, b) = (line(&d.blocker_id), line(&d.blocked_id));
         // The first place where the two part ways.
         let Some((x, y)) = a.iter().zip(&b).find(|(x, y)| x != y) else {
             continue;
         };
-        if let (Some(&x), Some(&y)) = (at.get(x.as_str()), at.get(y.as_str()))
-            && items[x].parent == items[y].parent
-            && !out.contains(&(x, y))
-        {
-            out.push((x, y));
+        let (Some(&x), Some(&y)) = (at.get(x.as_str()), at.get(y.as_str())) else {
+            continue;
+        };
+        let (Some(first), Some(then)) = (shown(&a), shown(&b)) else {
+            continue;
+        };
+        if (first, then) == (x, y) {
+            whole.push((x, y));
+        }
+        // The side of an open part belongs to the lines to what is in it.
+        let pair = if items[first].open || items[then].open {
+            (x, y)
+        } else {
+            (first, then)
+        };
+        if !out.iter().any(|(o, _)| *o == pair) {
+            out.push((pair, (x, y)));
         }
     }
-    out
+    out.retain(|(pair, parts)| pair == parts || !whole.contains(parts));
+    out.into_iter().map(|(pair, _)| pair).collect()
 }
 
 fn meta(n: &Node) -> String {

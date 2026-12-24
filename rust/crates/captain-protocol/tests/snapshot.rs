@@ -159,3 +159,26 @@ fn every_param_pattern_has_words() {
         .collect();
     assert!(missing.is_empty(), "patterns without words: {missing:?}");
 }
+
+#[test]
+fn a_client_lets_fields_through_that_a_newer_daemon_adds() {
+    let api = Api::get().unwrap();
+    let tree = |dep: serde_json::Value| json!({"nodes": [], "deps": [dep]});
+    let (a, b) = (format!("t_{:032x}", 1), format!("t_{:032x}", 2));
+    let newer = tree(json!({"blockerId": a, "blockedId": b, "inventedLater": true}));
+    assert!(api.check_result("task.tree", &newer).is_err());
+    api.check_answer("task.tree", &newer).unwrap();
+    // What it does know must still be right.
+    let wrong = tree(json!({"blockerId": a, "blockedId": 2}));
+    let e = api.check_answer("task.tree", &wrong).unwrap_err();
+    assert!(
+        e.body
+            .message
+            .starts_with("invalid task.tree result: deps.0"),
+        "{e:?}"
+    );
+    for (name, _) in api.methods() {
+        // Compiles for every method; an empty answer is no answer.
+        let _ = api.check_answer(name, &json!(null));
+    }
+}

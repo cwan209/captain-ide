@@ -16,11 +16,11 @@ impl Captain {
         let what = self.task_ref(&task.id, &task.title);
         if text.contains(TOO_LATE) {
             return Some(format!(
-                "The PR of task {what} {BROKEN}: Captain had merged other work into it after its check. The PR is merged already, so the default branch fails the same way. Its agent mends that now and it comes as a new PR. Tell the person once with `capi captain say`, in one sentence."
+                "The PR of task {what} {BROKEN}: Quoll had merged other work into it after its check. The PR is merged already, so the default branch fails the same way. Its agent mends that now and it comes as a new PR. Tell the person once with `capi captain say`, in one sentence."
             ));
         }
         Some(format!(
-            "The PR of task {what} {BROKEN}: Captain had merged other work into it after its check. Its agent mends that now. If you told the person that this task is done or can be merged, tell them once with `capi captain say`, in one sentence: not to merge this PR yet, it is being mended. Else no reply is needed."
+            "The PR of task {what} {BROKEN}: Quoll had merged other work into it after its check. Its agent mends that now. If you told the person that this task is done or can be merged, tell them once with `capi captain say`, in one sentence: not to merge this PR yet, it is being mended. Else no reply is needed."
         ))
     }
 }

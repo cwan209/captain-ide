@@ -26,6 +26,7 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 // Children write `super::agent_setup` and `super::spool`, as this file did before the split.
 use super::{agent_setup, spool};
 
+mod activity;
 mod approvals;
 mod drafts;
 pub mod early_exit;
@@ -38,6 +39,7 @@ mod limit;
 mod network;
 mod never_started;
 mod new_tools;
+mod not_started;
 mod outage;
 mod own_process;
 mod own_tmp;
@@ -64,6 +66,7 @@ mod unanswered;
 mod unchecked;
 mod unread;
 mod variants;
+mod written;
 use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
@@ -103,9 +106,9 @@ const NOT_DELIVERED: &str = "A message could not be delivered safely";
 
 /// First message of a resumed session (§7.5). The agent reads it, so it is plain English.
 const RESUME_NOTE_LOSSLESS: &str =
-    "Captain restarted and your session was resumed. Nothing was lost; continue with your task.";
-const RESUME_NOTE_LOSSY: &str = "Your process was interrupted (Captain restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.";
-const RESUME_NOTE_BACKGROUND: &str = "Captain restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.";
+    "Quoll restarted and your session was resumed. Nothing was lost; continue with your task.";
+const RESUME_NOTE_LOSSY: &str = "Your process was interrupted (Quoll restarted) while you were in the middle of a step. The last tool call may not have completed: check the state of your working directory before you continue.";
+const RESUME_NOTE_BACKGROUND: &str = "Quoll restarted and your session was resumed, but the background tasks and processes you had running were killed. Check which of them you still need and start them again.";
 
 /// Where the last turn's end is recorded in a run directory (read after a crash).
 const TURN_FILE: &str = "turn.json";
@@ -296,6 +299,8 @@ struct State {
     tools: HashMap<String, Tools>,
     trust_retries: HashMap<String, Request>,
     requests: HashMap<String, Request>,
+    /// What went into Captain's session, and from whom (`written.rs`).
+    written: written::Written,
     /// The start gate's release for each run still starting; `true` = after the settle pause.
     starting: HashMap<String, oneshot::Sender<bool>>,
     /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
@@ -336,6 +341,8 @@ pub struct Runs {
     outages: Mutex<outage::Outages>,
     /// Captain is told to go on in its own way.
     pub(super) captain: std::sync::OnceLock<Arc<dyn crate::run_control::CaptainInbox>>,
+    /// What each agent works on right now (`activity.rs`).
+    activities: Mutex<activity::Activities>,
     /// How far each run's session log was read for refused calls (`unchecked.rs`).
     checked_logs: Mutex<HashMap<String, u64>>,
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
@@ -379,6 +386,11 @@ impl SupervisorHooks for Hooks {
     }
     fn typed(&self, run_id: &str, line: String) {
         if let Some(r) = self.0.upgrade() {
+            // Captain's terminal is its chat, already the conversation: nothing to note on a task.
+            if r.get(run_id).is_ok_and(|run| run.role == RunRole::Captain) {
+                lock(&r.st).written.typed(run_id, &line);
+                return;
+            }
             r.rt.bus.emit(&crate::run_control::PersonTyped {
                 run_id: run_id.to_owned(),
                 text: line,
@@ -500,6 +512,7 @@ impl Runs {
                 limit: Mutex::default(),
                 outages: Mutex::default(),
                 captain: std::sync::OnceLock::new(),
+                activities: Mutex::default(),
                 checked_logs: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),

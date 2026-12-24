@@ -25,7 +25,12 @@ pub(super) fn refuse_while_stopping(rt: &Runtime, caller: &Caller) -> Result<(),
     }
 }
 
-fn events(c: &Core, entity: &str, id: &str, limit: i64) -> Result<Vec<Event>, CaptainError> {
+pub(super) fn events(
+    c: &Core,
+    entity: &str,
+    id: &str,
+    limit: i64,
+) -> Result<Vec<Event>, CaptainError> {
     c.read_events(&ReadEventsParams {
         limit: Some(limit),
         entity: Some(entity.into()),

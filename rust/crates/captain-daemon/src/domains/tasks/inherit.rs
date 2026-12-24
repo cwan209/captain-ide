@@ -1,43 +1,84 @@
-//! A subtask runs on the model and effort its tree was given unless it sets its own (desktop
-//! dogfood #604: the person picked haiku for the root and every subtask ran on the default). Read
-//! at run start, so a choice made on the root after the plan was written still reaches its tree.
+//! Which model and effort a task's runs get. What the person chose, on the task or above it, wins
+//! over everything (desktop dogfood #604: the person picked haiku for the root and every subtask ran
+//! on the default). So does what Captain put on the draft of a whole plan: it gives that no size, so
+//! the person named it in the chat. What an agent chose is the size of that one task (Luke 12/24), so it holds for
+//! that task's worker only: a follow-up under a one-command task is not a one-command task, and
+//! neither is leading it. Read at run start, so a choice made on the root after the plan was written
+//! still reaches its tree.
 
-use captain_core::Task;
+use captain_core::{Core, Event, RunRole, Task};
 use captain_protocol::CaptainError;
 
+use super::decided::events;
 use crate::store::Store;
 
 /// Deeper than any real tree: a cycle in bad data must not hang a run start.
 const MAX_DEPTH: usize = 64;
 
-/// The nearest model and the nearest effort set on `task` or its ancestors, each on its own.
+/// The model and the effort for a `role` run of `task`, each on its own; `None` is the default.
 pub fn model_and_effort(
     store: &Store,
     task: &Task,
+    role: RunRole,
 ) -> Result<(Option<String>, Option<String>), CaptainError> {
-    let (mut model, mut effort) = (task.model.clone(), task.effort.clone());
-    let mut parent = task.parent_id.clone();
-    let mut depth = 0;
-    while let Some(id) = parent.filter(|_| model.is_none() || effort.is_none()) {
-        depth += 1;
-        if depth > MAX_DEPTH {
-            break;
+    store.query(|c| {
+        let mut line = vec![task.clone()];
+        while let Some(id) = line.last().and_then(|t| t.parent_id.clone()) {
+            if line.len() > MAX_DEPTH {
+                break;
+            }
+            line.push(c.task_row(&id)?);
         }
-        let p = store.query(|c| c.task_row(&id))?;
-        if model.is_none() {
-            model.clone_from(&p.model);
+        let sized = role != RunRole::Leader;
+        let model = pick(c, &line, "model", sized, |t| t.model.as_ref())?;
+        let effort = pick(c, &line, "effort", sized, |t| t.effort.as_ref())?;
+        Ok((model, effort))
+    })
+}
+
+/// The nearest value the person set on `line` (a task, then those above it); else, when `sized`, the
+/// task's own.
+fn pick(
+    c: &Core,
+    line: &[Task],
+    field: &str,
+    sized: bool,
+    get: impl Fn(&Task) -> Option<&String>,
+) -> Result<Option<String>, CaptainError> {
+    for task in line {
+        if let Some(value) = get(task)
+            && !is_size(c, &task.id, field)?
+        {
+            return Ok(Some(value.clone()));
         }
-        if effort.is_none() {
-            effort.clone_from(&p.effort);
-        }
-        parent = p.parent_id;
     }
-    Ok((model, effort))
+    Ok(line.first().filter(|_| sized).and_then(get).cloned())
+}
+
+/// Whether an agent chose the value `field` has now by the size of the task, not the person.
+fn is_size(c: &Core, task_id: &str, field: &str) -> Result<bool, CaptainError> {
+    // `task.created` holds the whole task, `task.updated` what changed.
+    let sets = |e: &Event| {
+        let new = e.payload.get("after").or_else(|| e.payload.get("task"));
+        new.and_then(|v| v.get(field)).is_some_and(|v| !v.is_null())
+    };
+    let plan = |e: &Event| {
+        e.payload
+            .get("task")
+            .is_some_and(|t| t["phase"] == "draft" && t["parentId"].is_null())
+    };
+    let all = events(c, "task", task_id, 10_000)?;
+    let Some(last) = all.iter().rev().find(|e| sets(e)) else {
+        return Ok(false);
+    };
+    Ok(last.actor.starts_with("run:")
+        || (last.actor == "captain" && !all.first().is_some_and(plan)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::CallOptions;
     use crate::testkit::Harness;
     use serde_json::json;
 
@@ -59,16 +100,68 @@ mod tests {
         )
         .await;
         let leaf = create(&h, json!({"title": "l", "brief": "b", "parentId": mid.id})).await;
-        let got = model_and_effort(&h.store, &leaf).unwrap();
+        let got = model_and_effort(&h.store, &leaf, RunRole::Worker).unwrap();
         assert_eq!(got, (Some("haiku".into()), Some("low".into())));
         let own = create(
             &h,
             json!({"title": "o", "brief": "b", "parentId": mid.id, "model": "opus"}),
         )
         .await;
-        let got = model_and_effort(&h.store, &own).unwrap();
+        let got = model_and_effort(&h.store, &own, RunRole::Worker).unwrap();
         assert_eq!(got, (Some("opus".into()), Some("low".into())));
         let alone = create(&h, json!({"title": "a", "brief": "b"})).await;
-        assert_eq!(model_and_effort(&h.store, &alone).unwrap(), (None, None));
+        assert_eq!(
+            model_and_effort(&h.store, &alone, RunRole::Worker).unwrap(),
+            (None, None)
+        );
+    }
+
+    /// Luke 12/24: a one-command task on haiku must not pull the next task under it down.
+    #[tokio::test]
+    async fn an_agents_choice_is_for_that_tasks_worker_only() {
+        let h = Harness::new(true).await;
+        let captain = h.agent(RunRole::Captain, None);
+        let by_captain = async |p: serde_json::Value| -> Task {
+            let out = h
+                .call_as(&captain, "task.create", p, CallOptions::default())
+                .await
+                .unwrap();
+            serde_json::from_value(out["task"].clone()).unwrap()
+        };
+        let set = |s: &str| Some(s.to_owned());
+        let light =
+            by_captain(json!({"title": "a", "brief": "b", "phase": "approved", "model": "haiku", "effort": "low"})).await;
+        let next = by_captain(json!({"title": "n", "brief": "b", "parentId": light.id})).await;
+        let of = |t: &Task, role| model_and_effort(&h.store, t, role).unwrap();
+        assert_eq!(of(&light, RunRole::Worker), (set("haiku"), set("low")));
+        assert_eq!(of(&light, RunRole::Leader), (None, None));
+        assert_eq!(of(&next, RunRole::Worker), (None, None));
+
+        // The person's word on the tree beats a size an agent gave.
+        let root = create(&h, json!({"title": "r", "brief": "b", "model": "opus"})).await;
+        let sub = by_captain(
+            json!({"title": "s", "brief": "b", "parentId": root.id, "model": "haiku", "effort": "low"}),
+        )
+        .await;
+        assert_eq!(of(&sub, RunRole::Worker), (set("opus"), set("low")));
+        let p = json!({"id": sub.id, "expectVersion": sub.version, "patch": {"model": "sonnet"}});
+        let own: Task =
+            serde_json::from_value(h.ok("task.update", p).await["task"].clone()).unwrap();
+        assert_eq!(of(&own, RunRole::Worker), (set("sonnet"), set("low")));
+    }
+
+    /// "Do all of this on sonnet": Captain puts that on the draft of the plan.
+    #[tokio::test]
+    async fn what_captain_puts_on_a_plan_is_the_persons_word() {
+        let h = Harness::new(true).await;
+        let captain = h.agent(RunRole::Captain, None);
+        let p = json!({"title": "p", "brief": "b", "model": "sonnet"});
+        let out = h.call_as(&captain, "task.create", p, CallOptions::default());
+        let plan: Task = serde_json::from_value(out.await.unwrap()["task"].clone()).unwrap();
+        let part = create(&h, json!({"title": "q", "brief": "b", "parentId": plan.id})).await;
+        let sonnet = (Some("sonnet".to_owned()), None);
+        let of = |t: &Task, role| model_and_effort(&h.store, t, role).unwrap();
+        assert_eq!(of(&plan, RunRole::Leader), sonnet);
+        assert_eq!(of(&part, RunRole::Worker), sonnet);
     }
 }
