@@ -60,7 +60,7 @@ pub async fn write_seen(home: &Path, session: &str, hash: &str) {
 #[must_use]
 pub fn update_note(text: &str) -> String {
     format!(
-        "[system] Your instructions changed since this session started: Quoll was updated, or the person edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
+        "[system] Your instructions changed since this session started: Quoll was updated, or the person set the app to another language or edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
     )
 }
 

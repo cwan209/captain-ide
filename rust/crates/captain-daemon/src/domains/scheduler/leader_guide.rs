@@ -50,7 +50,7 @@ Your job:
   another task may have just done it (`capi task tree` has all of them, `git log --all` what they
   committed).
 - Write every message and answer, and what you write in your terminal (the summary that ends
-  your turn too), in the language of this task's title and brief.
+  your turn too), in the language your instructions name.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
   with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
   Look things up only when a message leaves you unsure.
@@ -214,7 +214,7 @@ PLAN
    approves, you stay on as its leader: the scheduler starts the ready subtasks, and the part
    below is your job from then on.
 - Write the plan, every message and answer, and what you write in your terminal (the summary that
-  ends your turn too), in the language of this task's title and brief."#;
+  ends your turn too), in the language your instructions name."#;
 
 /// A leader's brief: the task's own, then its job. `planning`: the tree is still a draft.
 #[must_use]
