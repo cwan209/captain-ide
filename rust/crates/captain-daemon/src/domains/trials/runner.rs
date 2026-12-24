@@ -86,6 +86,23 @@ pub fn classify(state: RunState, budget_hit: bool, cost: Option<f64>, cap: f64) 
     }
 }
 
+/// Why a verdict is not taken. On a slow machine a verifier can be done before its start is: told
+/// that the variant "already has a verdict", it left without one (exploratory HS111, 12/24).
+fn refusal(has_seat: bool, phase: Option<&Phase>) -> CaptainError {
+    let (says, hint) = if !has_seat && matches!(phase, Some(Phase::Collecting { .. })) {
+        (
+            "this verification is still being set up",
+            "nothing was recorded: run the same command again in a few seconds",
+        )
+    } else {
+        (
+            "this trial variant already has a verdict",
+            "record one verdict per verification",
+        )
+    };
+    CaptainError::new(ErrorCode::Conflict, says).with_hint(hint)
+}
+
 impl Trials {
     fn trial(&self, r: &str) -> Result<TrialFull, CaptainError> {
         self.store.query(|c| c.trial_get(r))
@@ -433,6 +450,7 @@ impl Trials {
             total: p.total,
             summary: p.summary.clone(),
         };
+        let has_seat = key.is_some();
         let accepted = key.is_some_and(|key| {
             self.save_verdict(&key.0, key.1, &judged);
             let mut st = self.lock();
@@ -447,11 +465,10 @@ impl Trials {
             }
         });
         if !accepted {
-            return Some(Err(CaptainError::new(
-                ErrorCode::Conflict,
-                "this trial variant already has a verdict",
-            )
-            .with_hint("record one verdict per verification")));
+            let variant = run.trial_id.clone().zip(run.variant);
+            let st = self.lock();
+            let phase = variant.and_then(|v| st.variants.get(&v)).map(|l| &l.phase);
+            return Some(Err(refusal(has_seat, phase)));
         }
         Some(Ok(Verdict {
             id: Id::new(IdKind::Verdict).as_str().to_owned(),
@@ -726,5 +743,15 @@ mod tests {
         assert_eq!(classify(RunState::Idle, false, Some(1.99), 2.0), OverBudget);
         assert_eq!(classify(RunState::Killed, false, None, 2.0), Failed);
         assert_eq!(classify(RunState::Errored, false, Some(0.1), 2.0), Failed);
+    }
+
+    #[test]
+    fn a_verifier_without_its_seat_yet_is_told_to_try_again() {
+        let being_set_up = Phase::Collecting { run: "r_1".into() };
+        let hint = |e: CaptainError| e.body.hint.unwrap_or_default();
+        assert!(hint(refusal(false, Some(&being_set_up))).contains("again in a few seconds"));
+        for (has_seat, phase) in [(true, Some(&being_set_up)), (false, None)] {
+            assert!(hint(refusal(has_seat, phase)).contains("one verdict"));
+        }
     }
 }
