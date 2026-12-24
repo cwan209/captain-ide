@@ -186,3 +186,69 @@ fn a_check_that_starts_does_not_cover_the_terminal(cx: &mut TestAppContext) {
     app.go(cx, Route::task("t_a"));
     app.window(cx, |w, _| assert!(w.try_find("check-view").is_some()));
 }
+
+/// Before the verifier: which of the repository's checks runs, since when, and what it prints.
+#[gpui_kit::test]
+fn the_check_commands_are_followed_before_the_verifier_starts(cx: &mut TestAppContext) {
+    let mut d = data(&[]);
+    if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_a") {
+        n.intent = "verify".into();
+    }
+    let app = support::open(cx, d.clone());
+    let said = Rc::new(RefCell::new("compiling"));
+    let now = Rc::clone(&said);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                let kept = params.get("runId").is_some();
+                Ok(match method {
+                    "verdict.checks" => json!({"commands": [
+                        {"command": "make lint", "state": "passed", "output": "fine",
+                         "startedAt": "2026-12-24T06:00:00Z", "endedAt": "2026-12-24T06:00:45Z"},
+                        {"command": "make test", "output": *now.borrow(),
+                         "state": if kept { "passed" } else { "running" },
+                         "startedAt": "2026-12-24T06:00:45Z",
+                         "endedAt": kept.then_some("2026-12-24T06:02:05Z")}]}),
+                    "run.log" => piece("", params),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("check-head").label(), Some("检查命令 · 运行中"));
+        assert_eq!(
+            w.find(("check-command", 0usize)).label(),
+            Some("make lint · 45 秒")
+        );
+        assert!(w.try_find("term-input").is_none());
+    });
+    let looks = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        calls
+            .iter()
+            .filter(|c| c.method == "verdict.checks")
+            .count()
+    };
+    let before = looks(cx);
+    *said.borrow_mut() = "linking";
+    support::wait(cx, 2100);
+    assert!(looks(cx) > before);
+
+    // The verifier starts: its log follows, with the commands above it, read once.
+    d.runs
+        .insert("r_new".into(), run("r_new", "verifier", false));
+    app.set_data(cx, d);
+    support::wait(cx, 1100);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("check-head").label(), Some("haiku · 验收中"));
+        assert_eq!(
+            w.find(("check-command", 1usize)).label(),
+            Some("make test · 1 分 20 秒")
+        );
+    });
+    let once = looks(cx);
+    support::wait(cx, 3000);
+    assert_eq!(looks(cx), once);
+}
