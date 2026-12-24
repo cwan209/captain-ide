@@ -308,12 +308,12 @@ impl Frame {
 }
 
 impl Frame {
-    /// Opens and closes the tray. Red only here: it is the one thing on the bar that waits on the
-    /// person.
+    /// Opens and closes the tray. Amber only here: it is the one thing on the bar that waits on
+    /// the person.
     fn needs_you(&self, waiting: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (label, tone) = if waiting > 0 {
             let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
-            (label, Tone::NeedsYou)
+            (label, Tone::Waiting)
         } else {
             let label = t!("没有等你的事", "Nothing needs you").to_owned();
             (label, Tone::Muted)

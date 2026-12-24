@@ -193,8 +193,10 @@ impl Cards {
         };
         let (edge, ring) = if c.kind == Kind::Note {
             (Tone::Muted, Ring::Idle)
+        } else if matches!(c.kind, Kind::VerifyFail | Kind::Blocked) {
+            (Tone::NeedsYou, Ring::Failed)
         } else {
-            (Tone::NeedsYou, Ring::NeedsYou)
+            (Tone::Waiting, Ring::NeedsYou)
         };
         v_flex()
             .id(SharedString::from(format!("ask-{id}-head")))

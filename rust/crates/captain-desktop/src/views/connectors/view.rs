@@ -274,7 +274,8 @@ impl ConnectorsPage {
         let on = self.page.selected.as_deref() == Some(name.as_str());
         let tone = match c.status() {
             Status::Connected => Tone::Success,
-            Status::NeedsLogin | Status::Error => Tone::NeedsYou,
+            Status::NeedsLogin => Tone::Waiting,
+            Status::Error => Tone::NeedsYou,
         };
         let weak = cx.entity().downgrade();
         let pick_name = name.clone();
