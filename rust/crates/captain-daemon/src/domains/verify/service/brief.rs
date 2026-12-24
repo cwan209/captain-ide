@@ -96,7 +96,7 @@ impl Verify {
         let found = sections(&self.worktrees, &task.id, path, &own.base).await;
         let seen = match commands {
             Some(_) => {
-                let seen = self.proven.on(&task.id, Path::new(path)).await;
+                let seen = self.proven.on(Path::new(path)).await;
                 if !seen.is_empty() {
                     // The person and Captain ask what stands behind a worker's word, too.
                     self.note(&task.id, &proven::noted(&seen))?;

@@ -7,7 +7,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::activity::is_test_command;
-use super::check_places::places;
+use super::check_places::{Where, places};
 use crate::types::{CheckCall, CheckEnd, RawSignal};
 
 /// Checks that are not tests, run as a command: a target named for one, a linter, a compiler.
@@ -24,15 +24,6 @@ static CHECKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 pub(super) fn is_check(command: &str) -> bool {
     is_test_command(command) || CHECKS.as_ref().is_some_and(|re| re.is_match(command))
-}
-
-/// Whether the shell's exit code is that of every command in it.
-fn tells_its_result(command: &str) -> bool {
-    let plain = command
-        .replace("&&", " ")
-        .replace(">&", " ")
-        .replace("&>", " ");
-    !plain.trim().contains(['|', ';', '&', '\n', '`']) && !plain.contains("$(")
 }
 
 #[must_use]
@@ -55,8 +46,11 @@ pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
     {
         return None;
     }
-    let places = places(&command, &text(Some(data), "cwd"), is_check)?;
-    let sure = tells_its_result(&command);
+    let Where {
+        places,
+        edits,
+        sure,
+    } = places(&command, &text(Some(data), "cwd"), is_check)?;
     let end = match name.as_str() {
         "PreToolUse" => None,
         "PostToolUse" => {
@@ -90,6 +84,7 @@ pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
     Some(CheckCall {
         key: if id.is_empty() { command.clone() } else { id },
         places,
+        edits,
         command,
         end,
     })
