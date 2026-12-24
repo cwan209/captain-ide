@@ -155,6 +155,11 @@ impl ShipTrees {
             );
         }
         let mut out = vec![self.worktrees.remote_ref(repo_p, base).await];
+        // A stacked PR goes into another task's branch, which lacks what main has got since. With main
+        // merged in, it had the title of whatever was merged there last (real Claude, 12/25).
+        let default = self.worktrees.default_branch(repo_p).await;
+        out.push(self.worktrees.remote_ref(repo_p, &default).await);
+        out.push(self.worktrees.default_ref(repo_p).await);
         let mut found = Vec::new();
         if let Some(last) = self.merged_pr(repo_p, branch).await? {
             // Reverted since, and in this branch again: the new PR brings all of it.
