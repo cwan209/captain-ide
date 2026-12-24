@@ -2,6 +2,7 @@
 
 mod activity;
 pub mod approval;
+mod check_call;
 pub mod closing_log;
 pub mod context_log;
 mod draft;
@@ -197,6 +198,10 @@ impl Adapter for ClaudeCode {
 
     fn tool_step(&self, raw: &RawSignal) -> Option<crate::types::ToolStep> {
         activity::tool_step(raw)
+    }
+
+    fn check_call(&self, raw: &RawSignal) -> Option<crate::types::CheckCall> {
+        check_call::check_call(raw)
     }
 
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {

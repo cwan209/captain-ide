@@ -24,12 +24,17 @@ fn settings(plan: &LaunchPlan) -> Value {
     serde_json::from_str(&file.content).unwrap()
 }
 
+/// Those that decide about a command; the one that only says it starts is always there.
 fn bash_hooks(settings: &Value) -> usize {
     settings["hooks"]["PreToolUse"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|h| h["matcher"] == "Bash")
+        .filter(|h| {
+            let command = h["hooks"][0]["command"].as_str().unwrap();
+            !command.ends_with(" --starts")
+        })
         .count()
 }
 
