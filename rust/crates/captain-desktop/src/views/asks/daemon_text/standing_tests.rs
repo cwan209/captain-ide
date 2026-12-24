@@ -366,3 +366,34 @@ fn a_leader_that_ended_before_its_plan_was_ready_can_go_on() {
         "负责人还没写完计划就退出了。点「接着做」，让它把计划写完。"
     );
 }
+
+/// Cards of real test runs, read one by one as the app shows them (12/24).
+#[test]
+fn a_card_names_the_reason_and_what_happens_next() {
+    let text = |b: &str| said(&ask("stuck", None, b)).unwrap().text;
+    let gone = text(
+        "Claude ended right after it started for Captain itself (exit code 1), before it did anything.\nIts last words: No conversation found with session ID: 01a2\nFix it (`capi doctor` checks Claude), then send Captain a message.",
+    );
+    assert!(
+        gone.contains("开一段新的") && !gone.contains("01a2"),
+        "{gone}"
+    );
+    let full = text(
+        "Captain could not verify \"Shop\": database or disk is full. Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`.",
+    );
+    assert_eq!(
+        full,
+        "验收没能进行：磁盘满了。现在没有人在验收这个任务。\n清出一些空间。\n解决后点「重新验收」。"
+    );
+    let many = text(
+        "2 agents could not resume their sessions, so each started a fresh one from its task brief. Earlier conversations are not in their context:\n- \"A (b)\" (t_eee16cd7)\n- \"B\" (t_86ef66c4)",
+    );
+    assert!(many.ends_with("\n- \"A (b)\"\n- \"B\""), "{many}");
+    let before_the_update = text(
+        "Verification of t_1 was cut short by a daemon restart and could not be finished or started again (the daemon is stopping). Verify it again: `capi task verify t_1`.",
+    );
+    assert!(
+        before_the_update.contains("Captain 当时正在关闭"),
+        "{before_the_update}"
+    );
+}

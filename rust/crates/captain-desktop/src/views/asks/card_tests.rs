@@ -719,3 +719,15 @@ fn a_card_about_the_network_says_that_captain_keeps_trying() {
     let (text, _) = shown(failed);
     assert!(!text.contains("继续"), "a card of an older daemon: {text}");
 }
+
+/// Cards an older Captain left open: with the daemon's new sentence they turned English (12/24).
+#[test]
+fn a_card_from_before_an_update_still_has_words() {
+    for old in [
+        "The Captain daemon stopped before run r_1 began, and starting it again failed (disk I/O error). Start it again.",
+        "Run r_1 was starting when the Captain daemon stopped; starting it failed. Start it again.",
+    ] {
+        let text = body(&ask("a", None, "interrupted", old), Kind::Interrupted).concat();
+        assert!(text.contains("没能接着跑"), "{text}");
+    }
+}

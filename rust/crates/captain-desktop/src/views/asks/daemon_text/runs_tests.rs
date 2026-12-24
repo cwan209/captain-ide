@@ -168,10 +168,14 @@ fn a_question_of_claudes_before_it_starts_says_that_once_is_enough() {
 
 #[test]
 fn several_agents_that_started_over_share_a_card() {
-    let tasks = "- \"One\" (t_01a2)\n- \"Two\" (t_01a3)";
+    let tasks = "- \"One\" (t_01a2)\n- \"Two (new)\" (t_01a3)";
     let s = said(&ask("interrupted", None, &format!("2{MANY_FRESH}{tasks}"))).unwrap();
     assert_eq!(s.next, Next::Read);
-    assert!(s.text.contains(tasks), "{}", s.text);
+    assert!(
+        s.text.ends_with("\n- \"One\"\n- \"Two (new)\""),
+        "{}",
+        s.text
+    );
     assert!(!s.text.contains("task brief."), "{}", s.text);
 }
 

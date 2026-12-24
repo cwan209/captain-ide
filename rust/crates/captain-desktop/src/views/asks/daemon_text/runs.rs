@@ -94,6 +94,12 @@ pub(super) fn runs(b: &str) -> Option<Said> {
         return run(b);
     }
     if let Some((n, tasks)) = b.split_once(MANY_FRESH) {
+        // Each line ends in the task's id, which only agents use.
+        let tasks: Vec<&str> = tasks
+            .lines()
+            .map(|l| l.rsplit_once(" (t_").map_or(l, |(title, _)| title))
+            .collect();
+        let tasks = tasks.join("\n");
         return some(
             t!("换了新会话", "New session"),
             tf!(

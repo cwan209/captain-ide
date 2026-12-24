@@ -48,8 +48,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "{program} was not found: install {what}; if it is installed, run `capi daemon install` in a terminal where {program} works"
         ));
     }
-    if let Some(why) = no_room(m) {
-        return Some(own(why));
+    if let Some(why) = no_room(m).map(own).or_else(|| settings(m)) {
+        return Some(why);
     }
     match e.code() {
         ErrorCode::DaemonUnavailable => {
@@ -112,6 +112,34 @@ fn no_room(m: &str) -> Option<&'static str> {
     })
 }
 
+/// The words the system and SQLite use for a full disk.
+#[must_use]
+pub fn disk_is_full(m: &str) -> bool {
+    m.contains("No space left on device") || m.contains("database or disk is full")
+}
+
+/// The disk itself failed, in the system's words or `SQLite`'s.
+#[must_use]
+pub fn disk_fails(m: &str) -> bool {
+    m.contains("disk I/O error") || m.contains("Input/output error")
+}
+
+/// config.json has a mistake in it, and Captain does not guess past it. Which one stays in the
+/// JSON reader's words, with its line: that is what the person looks for in the file.
+fn settings(m: &str) -> Option<String> {
+    let (_, what) = m.split_once("your settings can't be used: ")?;
+    let what = what
+        .split_once(" (correct the file")
+        .map_or(what, |(w, _)| w);
+    let what = what
+        .strip_prefix("config.json")
+        .map_or(what, |w| w.trim_start_matches([':', ' ']));
+    Some(tf!(
+        "Captain 文件夹里的 config.json 写错了，改好再试（{what}）",
+        "config.json in Captain's folder has a mistake; correct it, then try again ({what})"
+    ))
+}
+
 /// What git itself said, out of "git worktree add --quiet /long/path … failed (128): fatal: …"
 /// (`domains/git/cmd.rs`): the command and its paths hid the reason on a one-line notice.
 fn git_says(m: &str) -> Option<&str> {
@@ -131,8 +159,29 @@ fn git_says(m: &str) -> Option<&str> {
 /// [`known`] for a reason inside a longer text, a card's: there is no error code then.
 #[must_use]
 pub fn in_text(m: &str) -> Option<String> {
+    if disk_is_full(m) {
+        return Some(own(t!("磁盘满了", "the disk is full")));
+    }
+    if disk_fails(m) {
+        return Some(own(t!(
+            "磁盘读写出错",
+            "the disk could not be read or written"
+        )));
+    }
+    let stopped = || {
+        if m.contains(" was stopped before it started") {
+            return Some(own(t!(
+                "它还没启动就被停掉了",
+                "it was stopped before it started"
+            )));
+        }
+        m.contains("the daemon is stopping")
+            .then(|| own(t!("Captain 当时正在关闭", "Captain was closing then")))
+    };
     no_room(m)
         .map(own)
+        .or_else(|| settings(m))
+        .or_else(stopped)
         .or_else(|| with_place(m))
         .or_else(|| git_says(m).map(own))
 }
