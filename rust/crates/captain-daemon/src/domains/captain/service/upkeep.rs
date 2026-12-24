@@ -180,10 +180,10 @@ impl Captain {
             .unwrap_or(started_ms);
         let since = last_ms.max(started_ms);
         let age = self.rt.clock.now_ms() - since;
-        let full = live
-            .ctx_pct
-            .is_some_and(|p| p >= self.opts.checkpoint_at_ctx_pct && self.grown(&live.id, p));
-        if age < self.opts.checkpoint_every_ms && !full {
+        let grown = live.ctx_pct.filter(|p| self.grown(&live.id, *p));
+        let full = grown.is_some_and(|p| p >= self.opts.checkpoint_at_ctx_pct);
+        let cooling = grown.is_some_and(|p| self.cooling(&live, p));
+        if age < self.opts.checkpoint_every_ms && !full && !cooling {
             return;
         }
         // Idle since the last checkpoint (nothing from the person or an agent): a checkpoint would
@@ -202,6 +202,8 @@ impl Captain {
                 "your context is {}% full",
                 live.ctx_pct.unwrap_or(0.0).round()
             )
+        } else if cooling {
+            "nobody wrote for a while".to_owned()
         } else {
             "it has been a while".to_owned()
         };

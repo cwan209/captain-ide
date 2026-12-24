@@ -11,7 +11,7 @@ use super::Captain;
 use super::recall::same_message;
 use crate::domains::app_language::language_nudge;
 use crate::domains::captain::chat::wire_text;
-use crate::domains::captain::prompt_rev::{captain_prompt, read_note, write_seen};
+use crate::domains::captain::prompt_rev::{captain_prompt, fits_beside, read_note, write_seen};
 
 /// The person's newest words that got notes this way, and what of those notes is due again when the
 /// person takes the words back.
@@ -47,18 +47,23 @@ impl Captain {
             }
         }
         let mut notes = Vec::new();
-        let now = captain_prompt(&self.policy().await);
+        let now = self.policy().await;
         self.track_prompt(&session, &now, true).await;
         let pending = self
             .lock()
             .prompt_pending
             .take_if(|(s, _, _)| *s == session);
-        if let Some((_, hash, _)) = pending {
-            // Claude cuts a hook's note at 10,000 characters, and these are about 40,000.
+        if let Some((_, mark, note)) = &pending
+            && fits_beside(note)
+        {
+            write_seen(&self.opts.home, &session, mark).await;
+            notes.push(note.clone());
+        } else if let Some((_, mark, _)) = pending {
+            // All of the instructions, about 40,000 characters.
             let path = self.opts.home.join("captain").join("instructions.md");
-            match tokio::fs::write(&path, &now).await {
+            match tokio::fs::write(&path, captain_prompt(&now)).await {
                 Ok(()) => {
-                    write_seen(&self.opts.home, &session, &hash).await;
+                    write_seen(&self.opts.home, &session, &mark).await;
                     notes.push(read_note(&path));
                 }
                 Err(e) => tracing::warn!(error = %e, "captain instructions not written"),

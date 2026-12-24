@@ -8,8 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use captain_adapters::role_prompt::{TaskLanguage, role_prompt};
-use captain_adapters::{AgentRole, RunPolicy};
+use captain_adapters::role_prompt::{TaskLanguage, captain_language, role_prompt};
+use captain_adapters::{AgentRole, ReplyLanguage, RunPolicy};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -31,9 +31,42 @@ pub fn captain_prompt(p: &RunPolicy) -> String {
     }
 }
 
+/// Which instructions these are: a hash of all but the language chosen in the app, then that.
 #[must_use]
-pub fn prompt_hash(text: &str) -> String {
-    hex_prefix(&Sha256::digest(text.as_bytes()), 8)
+pub fn prompt_mark(p: &RunPolicy) -> String {
+    let mut in_english = p.clone();
+    in_english.reply_language = p.reply_language.map(|_| ReplyLanguage::En);
+    let hash = hex_prefix(&Sha256::digest(captain_prompt(&in_english).as_bytes()), 8);
+    match p.reply_language {
+        None => hash,
+        Some(ReplyLanguage::En) => format!("{hash}-en"),
+        Some(ReplyLanguage::Zh) => format!("{hash}-zh"),
+    }
+}
+
+/// The note for a session that has the instructions marked `seen`. After a switch of the app's
+/// language it holds only that: each one cost a reading of all 40,000 characters (12/24).
+#[must_use]
+pub fn changed_note(p: &RunPolicy, seen: Option<&str>) -> String {
+    let mark = prompt_mark(p);
+    if let (Some(language), Some((had, _)), Some((hash, _))) = (
+        p.reply_language,
+        seen.and_then(|s| s.split_once('-')),
+        mark.split_once('-'),
+    ) && had == hash
+    {
+        return format!(
+            "{NOTE_HEAD}: the person set the app to another language, nothing else is new. This replaces what they say about it; do not mention it to the person. {}",
+            captain_language(language)
+        );
+    }
+    update_note(&captain_prompt(p))
+}
+
+/// Whether a note is small enough to stand beside a prompt: Claude cuts one at 10,000 characters.
+#[must_use]
+pub fn fits_beside(note: &str) -> bool {
+    note.chars().count() < 4_000
 }
 
 fn file(home: &Path) -> PathBuf {
@@ -100,7 +133,29 @@ mod tests {
         p.append_prompt = Some("EXTRA".to_owned());
         let with = captain_prompt(&p);
         assert!(with.ends_with("\n\nEXTRA"));
-        assert_ne!(prompt_hash(&plain), prompt_hash(&with));
+        let extra = prompt_mark(&p);
+        assert_ne!(prompt_mark(&RunPolicy::default()), extra);
         assert!(update_note(&with).contains("EXTRA"));
+    }
+
+    #[test]
+    fn a_switch_of_language_brings_only_that() {
+        let mut p = RunPolicy {
+            append_prompt: Some("EXTRA".to_owned()),
+            reply_language: Some(ReplyLanguage::En),
+            ..RunPolicy::default()
+        };
+        let english = prompt_mark(&p);
+        p.reply_language = Some(ReplyLanguage::Zh);
+        assert_ne!(prompt_mark(&p), english);
+        let note = changed_note(&p, Some(&english));
+        assert!(note.contains("用中文回复") && !note.contains("EXTRA"));
+        assert!(fits_beside(&note));
+        // Anything else that changed brings all of it.
+        for seen in [None, Some("older"), Some("older-en")] {
+            assert!(changed_note(&p, seen).contains("EXTRA"));
+        }
+        p.append_prompt = Some("OTHER".to_owned());
+        assert!(changed_note(&p, Some(&english)).contains("OTHER"));
     }
 }

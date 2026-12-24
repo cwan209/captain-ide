@@ -81,6 +81,25 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     expect(inputs(w, 'Checkpoint time')).toBe(2);
   });
 
+  test('a long conversation nobody goes on with is replaced before reading it gets dear', async () => {
+    const w = await world({
+      agents: { captain: 'captain-spend' },
+      env: {
+        CAPTAIN_CHECKPOINT_IDLE_MIN: '0.05',
+        CAPTAIN_CHECKPOINT_IDLE_CTX_PCT: '5',
+        CAPTAIN_TEST_CAPTAIN_TICK_MS: '200',
+      },
+    });
+    await w.capJson`captain send ${'hello'}`;
+    await until(
+      () => Promise.resolve(inputs(w, 'Checkpoint time (nobody wrote for a while)') === 1),
+      'the checkpoint',
+    );
+    // Asked once, whatever comes of it: nobody has written since.
+    await new Promise((r) => setTimeout(r, 5_000));
+    expect(inputs(w, 'Checkpoint time')).toBe(1);
+  });
+
   test('a conversation that begins as full as the last one is not replaced again', async () => {
     const w = await world({
       agents: { captain: 'captain-full' },
