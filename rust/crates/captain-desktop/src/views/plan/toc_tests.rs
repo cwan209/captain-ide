@@ -143,3 +143,20 @@ fn a_part_starts_at_its_top(cx: &mut TestAppContext) {
         assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
     }
 }
+
+/// A part with no tasks of its own is one task: all of it shows, and nothing splits it by accident.
+#[gpui_kit::test]
+fn a_part_of_one_task_shows_all_of_it(cx: &mut TestAppContext) {
+    let (handle, page) = open(1400., cx);
+    let mut d = cx.update(|cx| page.read(cx).data.clone());
+    let (part, up) = (shop::id("30"), Some(shop::id("30")));
+    d.nodes.retain(|n| n.parent_id != up);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    click(handle, &format!("plan-go-{part}"), cx);
+    assert!(there(handle, &row("30"), cx));
+    assert!(there(handle, &format!("table-addline-{part}"), cx));
+    assert!(there(handle, &format!("table-down-{part}"), cx));
+    assert!(!there(handle, "table-add", cx));
+    assert!(!there(handle, &row("21"), cx));
+}

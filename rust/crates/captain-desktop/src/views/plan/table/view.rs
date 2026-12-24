@@ -399,7 +399,7 @@ impl TaskTable {
             Some(Target::Line(t, ..) | Target::NewLine(t)) => t == id,
             _ => false,
         };
-        edited || self.open.contains(id)
+        edited || self.open.contains(id) || self.alone(id)
     }
 }
 
@@ -435,6 +435,8 @@ impl Render for TaskTable {
                 head.into_iter().chain([self.row(&r, cx)]).chain(band)
             })
             .collect();
+        // A title typed there would turn the only task on the page into a group.
+        let alone = matches!(&self.only, Some(Section::Part(id)) if self.alone(id));
         v_flex()
             .id("plan-table")
             .test_support()
@@ -457,7 +459,7 @@ impl Render for TaskTable {
                     .size_full(),
             )
             .children(rows)
-            .child(
+            .children((!alone).then(|| {
                 div()
                     .relative()
                     .pt_2()
@@ -467,8 +469,8 @@ impl Render for TaskTable {
                             .absolute()
                             .size_full(),
                     )
-                    .child(Input::new(&self.add).id("table-add").small()),
-            )
+                    .child(Input::new(&self.add).id("table-add").small())
+            }))
             .child(div().text_xs().text_color(muted).child(t!(
                 "点标题直接改 · 拖 ⠿ 换位置 · 拖 ⇢ 到另一行：等它做完 · 右键更多",
                 "Click a title to edit · drag ⠿ to move · drag ⇢ onto a row: wait for it · right-click for more"
