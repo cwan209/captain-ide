@@ -9,7 +9,7 @@
 use captain_protocol::reads;
 use serde_json::{Value, json};
 
-const REFUSED: &str = "Captain: this role never asks the person, so it only runs the person's \
+const REFUSED: &str = "Capi: this role never asks the person, so it only runs the person's \
 MCP tools that read. For a change (send, create, edit, delete…), start a worker task for it or ask \
 the person to do it.";
 
@@ -27,7 +27,7 @@ pub enum Rest<'a> {
 pub fn output(payload: &Value, rest: Rest<'_>) -> Option<String> {
     let name = payload.get("tool_name").and_then(Value::as_str)?;
     let (decision, reason) = if reads::only_reads(name, payload.get("tool_input")) {
-        ("allow", "Captain: this call only reads.")
+        ("allow", "Capi: this call only reads.")
     } else {
         let Rest::Refused { own } = rest else {
             return None;

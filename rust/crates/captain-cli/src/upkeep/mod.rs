@@ -304,7 +304,7 @@ fn install_check(home: &std::path::Path, env: &Env, launchd: bool) -> Result<i32
     Ok(0)
 }
 
-const NO_WORKSPACE: &str = "no workspace is set, so Captain finds no repositories. Set it with: CAPTAIN_WORKSPACE=<a repository, or the folder they are in> capi daemon install";
+const NO_WORKSPACE: &str = "no workspace is set, so Capi finds no repositories. Set it with: CAPTAIN_WORKSPACE=<a repository, or the folder they are in> capi daemon install";
 
 fn other_home_of(
     home: &std::path::Path,
@@ -456,7 +456,7 @@ pub fn run_uninstall(
         );
         say(ctx.out, &format!("kept    {p}"));
     }
-    say(ctx.out, "Captain is uninstalled");
+    say(ctx.out, "Capi is uninstalled");
     Ok(0)
 }
 

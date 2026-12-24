@@ -34,7 +34,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, Ca
     }
     write(
         ctx.out,
-        "opened Captain in your browser (the link works once, for 60 s)\n",
+        "opened Capi in your browser (the link works once, for 60 s)\n",
     )?;
     Ok(0)
 }

@@ -149,7 +149,7 @@ pub fn claude_version_check(path: &str, said: &str) -> Check {
             "claude",
             CheckStatus::Warn,
             format!(
-                "{path} {said} is older than {a}.{b}.{c}, the oldest one Captain was tried with: agents may end as soon as they start"
+                "{path} {said} is older than {a}.{b}.{c}, the oldest one Capi was tried with: agents may end as soon as they start"
             ),
         )
         .fix("claude update".to_owned());
@@ -181,7 +181,7 @@ pub fn claude_hooks_check(hooks: &[GlobalHook]) -> Check {
         "claude-hooks",
         CheckStatus::Warn,
         format!(
-            "{} global hook(s) also run in every Captain agent ({}): {}",
+            "{} global hook(s) also run in every Capi agent ({}): {}",
             hooks.len(),
             events.join(", "),
             shown.join("; ")
@@ -207,7 +207,7 @@ pub fn claude_trust_file(file: &Path) -> Check {
             "claude-trust",
             CheckStatus::Warn,
             format!(
-                "{f} is not valid JSON: Captain will not record worktree trust, agents stop at the trust prompt"
+                "{f} is not valid JSON: Capi will not record worktree trust, agents stop at the trust prompt"
             ),
         )
         .fix("start claude once so it rewrites the file, or fix it by hand");
@@ -217,7 +217,7 @@ pub fn claude_trust_file(file: &Path) -> Check {
             "claude-trust",
             CheckStatus::Warn,
             format!(
-                "{f} has an unexpected \"projects\" shape: Captain will not record worktree trust"
+                "{f} has an unexpected \"projects\" shape: Capi will not record worktree trust"
             ),
         );
     }
@@ -277,7 +277,7 @@ pub(super) fn git_check(git: Option<&PathBuf>, d: &Deps<'_>) -> Check {
 
 /// `gh` opens and watches PRs. Captain works without it, so its absence only warns.
 pub(super) fn gh_check(gh: Option<&PathBuf>, d: &Deps<'_>) -> Check {
-    let without = "Captain opens and follows no GitHub PRs";
+    let without = "Capi opens and follows no GitHub PRs";
     let Some(gh) = gh else {
         return Check::new(
             "gh",
@@ -317,7 +317,7 @@ pub(super) fn workspace_closed(d: &Deps<'_>) -> Option<Check> {
 
 fn closed_check(e: &CaptainError) -> Option<Check> {
     let said = &e.body.message;
-    said.starts_with("Captain may not read ").then(|| {
+    said.starts_with("Capi may not read ").then(|| {
         Check::new("workspace", CheckStatus::Fail, said.clone())
             .fix(e.body.hint.clone().unwrap_or_default())
     })
@@ -356,7 +356,7 @@ pub fn workspace_check(ws: Option<&str>, macos: bool) -> Check {
         None => Check::new(
             "workspace",
             CheckStatus::Warn,
-            "no workspace set: Captain finds no repositories",
+            "no workspace set: Capi finds no repositories",
         )
         .fix(format!(
             "{set}, where <dir> is a repository or a directory of them"
@@ -412,10 +412,10 @@ pub fn workspace_trust_check(claude_json: &Path, ws: Option<&str>) -> Option<Che
         Check::new(
             "workspace-trust",
             CheckStatus::Warn,
-            format!("Claude has not been trusted in {ws}: Captain waits there until you trust it"),
+            format!("Claude has not been trusted in {ws}: Capi waits there until you trust it"),
         )
         .fix(format!(
-            "answer Captain's trust card in Needs you with 信任 (trust), or run claude in {ws} once and choose \"Yes, I trust this folder\""
+            "answer Capi's trust card in Needs you with 信任 (trust), or run claude in {ws} once and choose \"Yes, I trust this folder\""
         ))
     })
 }

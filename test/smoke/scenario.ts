@@ -57,7 +57,7 @@ export function planMessage(s: Scenario, parentId: string, workerModel: string):
   ].join(' ');
 }
 
-/** A real PR that stays merged: Captain must report it from the daemon, not from its own gh call. */
+/** A real PR that stays merged: Capi must report it from the daemon, not from its own gh call. */
 export const SMOKE_PR = {
   key: 'cwan209/captain-ide#96',
   url: 'https://github.com/cwan209/captain-ide/pull/96',
@@ -90,7 +90,7 @@ export const TreeSchema = envelope(
   }),
 );
 
-/** Of the three children Captain made: the "Say hello" one to run, and another to mark done. */
+/** Of the three children Capi made: the "Say hello" one to run, and another to mark done. */
 export function pickChildren(json: string, parentId: string): { helloId: string; otherId: string } {
   const kids = TreeSchema.parse(JSON.parse(json)).data.nodes.filter((n) => n.parentId === parentId);
   if (kids.length !== 3) throw new Error(`expected 3 subtasks, got ${kids.length}`);

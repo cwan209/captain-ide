@@ -1,4 +1,4 @@
-// The desktop journey's last step: with no daemon for the Captain home, opening the app starts one
+// The desktop journey's last step: with no daemon for the Capi home, opening the app starts one
 // itself (store/start.rs: `capi daemon start`, else a detached `capi daemon run`) and connects. Runs
 // after the main window is closed. Under launchd the app's `capi daemon start` starts the installed
 // agent, as on a person's Mac, and that daemon stays for the rest of the smoke. Otherwise the app's
@@ -53,7 +53,7 @@ export async function runDesktopAutostart(rec: Recorder, d: StartDeps): Promise<
     journey: 'Desktop app',
     title: 'With no daemon running, open the app: it starts the daemon itself and connects',
     expect:
-      'A Captain window with the title bar and sidebar and no "disconnected" / connecting notice. The evidence shows `capi status` failing before the app opened and answering after, with the daemon pid the app started.',
+      'A Capi window with the title bar and sidebar and no "disconnected" / connecting notice. The evidence shows `capi status` failing before the app opened and answering after, with the daemon pid the app started.',
   };
   let child: ChildProcess | undefined;
   let driver: Driver | undefined;

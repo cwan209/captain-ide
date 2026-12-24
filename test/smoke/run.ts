@@ -1,4 +1,4 @@
-// Real-machine smoke test (docs/TECH_DESIGN.md §17.9). Installs Captain from scratch beside the
+// Real-machine smoke test (docs/TECH_DESIGN.md §17.9). Installs Capi from scratch beside the
 // person's real one, then walks the critical user journeys with real Claude Code: in the desktop
 // app's real window (a screenshot after every step), through `capi`, or both. An independent Claude
 // then judges each step from the evidence alone. See test/smoke/README.md.
@@ -6,7 +6,7 @@
 //   node test/smoke/run.ts [--desktop] [--cli] [--launchd] [--release <tag>] [--keep]
 //                          [--report-issue]
 //
-// Runs in a §13 slot (test/runs/runs.ts, docs/proposals/V2-RUST.md §13): its own id, Captain home,
+// Runs in a §13 slot (test/runs/runs.ts, docs/proposals/V2-RUST.md §13): its own id, Capi home,
 // web port and HOME under ~/.captain-runs, at most six at once. The daemon runs in the foreground
 // (`capi daemon run`), killed at the end; only `--launchd` registers it with launchd, under a label
 // that carries the run id, and that takes the launchd lock (one such run at a time).
@@ -85,11 +85,11 @@ const R = (): Run => {
   return slot;
 };
 
-// Never touch the person's real Captain.
+// Never touch the person's real Capi.
 for (const real of ['.captain', '.captain-dev']) {
   const root = resolve(values.root);
   if (resolve(realHome, real) === root || root.startsWith(`${resolve(realHome, real)}/`))
-    die(`refusing to use ${root}: that is a real Captain home`);
+    die(`refusing to use ${root}: that is a real Capi home`);
 }
 
 async function launchctl(args: readonly string[]): Promise<void> {
@@ -162,19 +162,19 @@ async function prepare(): Promise<void> {
   await git('init', '-q', '-b', 'main');
   writeFileSync(
     join(workspace, 'README.md'),
-    '# Smoke test repo\n\nA throwaway repository for the Captain smoke test.\n',
+    '# Smoke test repo\n\nA throwaway repository for the Capi smoke test.\n',
   );
   await git('add', '.');
   await git(
     '-c',
-    'user.name=Captain Smoke',
+    'user.name=Capi Smoke',
     '-c',
     'user.email=smoke@localhost',
     'commit',
     '-qm',
     'init',
   );
-  // Captain works in this repo; a person would have accepted Claude's trust dialog for it.
+  // Capi works in this repo; a person would have accepted Claude's trust dialog for it.
   log(`smoke: ${grantTrust(workspace, claudeJson())}`);
 }
 
@@ -185,8 +185,8 @@ async function prepare(): Promise<void> {
 async function buildTarball(): Promise<{ tarball: string; pubkey: string; out: string }> {
   const dir = join(R().side, 'build');
   mkdirSync(dir, { recursive: true });
-  // Captain.app takes a release GPUI build; only the desktop journey looks at it.
-  // The Mac it runs on has its owner's Captain: a test build has its own bundle identifier.
+  // Capi.app takes a release GPUI build; only the desktop journey looks at it.
+  // The Mac it runs on has its owner's Capi: a test build has its own bundle identifier.
   const desktop = [tier.desktop ? '--test-app' : '--no-desktop'];
   const r = await run(
     process.execPath,
@@ -335,7 +335,7 @@ async function smoke(startedAt: number): Promise<number> {
     {
       id: 'install',
       journey: 'Install from scratch',
-      title: `Run install.sh (${mode}) into an empty HOME and Captain home`,
+      title: `Run install.sh (${mode}) into an empty HOME and Capi home`,
       expect: values.launchd
         ? 'install.sh prints "signature OK", installs a build, registers and starts the daemon under launchd, prints the daemon status and "done", with no error.'
         : 'install.sh prints "signature OK", installs a build and prints "done", with no error. (The test then starts the installed daemon in the foreground; whether it answers is the next step.)',
@@ -455,10 +455,10 @@ async function smoke(startedAt: number): Promise<number> {
       log,
     });
   }
-  // After the desktop journey, which wants an empty Captain for its first screenshot.
+  // After the desktop journey, which wants an empty Capi for its first screenshot.
   if (tier.cli) await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
 
-  // Cost of the whole run as Captain itself accounts it.
+  // Cost of the whole run as Capi itself accounts it.
   let cost = '';
   if (rec.passed('daemon-up')) {
     cost = await capi(['captain', 'status']).catch((e: unknown) => String(e));
@@ -539,7 +539,7 @@ async function smoke(startedAt: number): Promise<number> {
   if (!ok && isMac) {
     await run('osascript', [
       '-e',
-      `display notification "${redSteps(rec.results)}" with title "Captain smoke test failed"`,
+      `display notification "${redSteps(rec.results)}" with title "Capi smoke test failed"`,
     ]).catch((e: unknown) => {
       log(`smoke: no notification: ${String(e)}`);
     });

@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 
-const REFUSED: &str = "Captain: this file belongs to Captain or to another task. Change files in \
+const REFUSED: &str = "Capi: this file belongs to Capi or to another task. Change files in \
 your own working directory; if another task's files must change, ask with `capi ask create`.";
 
 const ASKS: &str = "One of the person's own files: they decide.";

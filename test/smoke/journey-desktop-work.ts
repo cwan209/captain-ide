@@ -116,7 +116,7 @@ export async function runDesktopWork(
       id: 'desktop-answer',
       journey: JOURNEY,
       title: `Answer that card in the app: its answer box, type "blue", Enter`,
-      expect: `Home without a card for "${question}". The evidence says the answer was typed into the card, the card went away, and Captain has the ask as answered.`,
+      expect: `Home without a card for "${question}". The evidence says the answer was typed into the card, the card went away, and Capi has the ask as answered.`,
     },
     ['desktop-needs-you'],
     async (ctx) => {
@@ -154,7 +154,7 @@ export async function runDesktopWork(
     },
     ['desktop-open'],
     async (ctx) => {
-      // A task of its own: the one Captain made may be running, or already done, by now.
+      // A task of its own: the one Capi made may be running, or already done, by now.
       await d.capi(['task', 'new', doneTitle]);
       const id = findId(JSON.parse(await d.capi(['task', 'tree', '--json'])), doneTitle);
       if (id === undefined) throw new Error(`no task "${doneTitle}" in capi task tree --json`);

@@ -106,8 +106,8 @@ fn eval_is_trial(words: &[String]) -> Option<Vec<String>> {
 /// still types it gets "unknown command" and a guess at a similar one.
 fn removed_command(words: &[String]) -> Option<CaptainError> {
     (words.first().map(String::as_str) == Some("tui")).then(|| {
-        usage("capi tui was removed: Captain has no terminal UI any more").with_hint(
-            "open Captain.app; `capi help` lists the commands, `capi run attach <run>` puts an agent's terminal in this one",
+        usage("capi tui was removed: Capi has no terminal UI any more").with_hint(
+            "open Capi.app; `capi help` lists the commands, `capi run attach <run>` puts an agent's terminal in this one",
         )
     })
 }
@@ -453,10 +453,9 @@ mod tests {
     #[test]
     fn a_removed_command_says_what_to_use() {
         let e = removed_command(&w("tui")).map(|e| e.body);
-        assert!(
-            e.is_some_and(|b| b.message.contains("removed")
-                && b.hint.is_some_and(|h| h.contains("Captain.app")))
-        );
+        assert!(e.is_some_and(
+            |b| b.message.contains("removed") && b.hint.is_some_and(|h| h.contains("Capi.app"))
+        ));
         assert!(removed_command(&w("task list")).is_none());
     }
 

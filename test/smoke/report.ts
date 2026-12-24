@@ -33,7 +33,7 @@ export function renderReport(r: ReportInput): string {
     return `| ${s.journey} | ${s.id} | ${s.status === 'skip' ? '' : secs(s.ms)} | ${ICON[s.status]}${why.replaceAll('|', '\\|')} | ${vCell.replaceAll('|', '\\|')} | ${s.screenshot ?? ''} |`;
   });
   return [
-    `# Captain smoke test: ${r.ok ? 'PASS' : 'FAIL'}`,
+    `# Capi smoke test: ${r.ok ? 'PASS' : 'FAIL'}`,
     '',
     `Installed from ${r.mode}. Verifier: ${
       r.verdict.verdicts === null
@@ -53,7 +53,7 @@ export function renderReport(r: ReportInput): string {
     ...r.steps
       .filter((s) => s.status === 'fail')
       .flatMap((s) => [`## ${s.id} failed`, '', '```', s.error ?? '', '```', '']),
-    '## Captain at the end',
+    '## Capi at the end',
     '',
     '```',
     r.cost.trim(),

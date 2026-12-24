@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wraps a release `captain-desktop` binary into Captain.app (macOS only): Info.plist from
+# Wraps a release `captain-desktop` binary into Capi.app (macOS only): Info.plist from
 # Info.plist.in, the icon built from icon.png with sips + iconutil (both ship with macOS), and an
 # ad-hoc signature. Apple Silicon runs no unsigned code, and a bundle needs a signature over all of
 # it, not only the linker's one on the binary. No Developer ID: install.sh downloads with curl, which
@@ -7,15 +7,15 @@
 #
 #   sh package.sh --bin <captain-desktop> --out <dir> --hash <build hash> [--version vX.Y.Z] [--capi <file>] [--test-app]
 #
-# Writes <dir>/Captain.app. The build hash goes into Info.plist (CaptainBuildHash), so `capi doctor`
+# Writes <dir>/Capi.app. The build hash goes into Info.plist (CaptainBuildHash), so `capi doctor`
 # can tell whether the app matches the installed daemon.
 #
 # --capi: puts that capi beside the app's binary, where the app looks first (store/start.rs). For a
 # build from a checkout, which has no installed capi of its own.
 #
-# --test-app: a build that is started for a test on a Mac where someone uses Captain. macOS keeps
+# --test-app: a build that is started for a test on a Mac where someone uses Capi. macOS keeps
 # privacy permissions, login items and settings per bundle identifier, so with the real one a "yes" or
-# "no" to the test app would count for that person's own Captain. It is called "Captain Test".
+# "no" to the test app would count for that person's own Capi. It is called "Capi Test".
 
 set -eu
 
@@ -26,7 +26,7 @@ hash=""
 version=""
 capi=""
 bundle_id=dev.captain.desktop
-name=Captain
+name=Capi
 while [ $# -gt 0 ]; do
   case "$1" in
     --bin) bin="${2:?--bin needs a file}"; shift 2 ;;
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
     --hash) hash="${2:?--hash needs a value}"; shift 2 ;;
     --version) version="${2:?--version needs a tag}"; shift 2 ;;
     --capi) capi="${2:?--capi needs a file}"; shift 2 ;;
-    --test-app) bundle_id=dev.captain.desktop.test; name="Captain Test"; shift ;;
+    --test-app) bundle_id=dev.captain.desktop.test; name="Capi Test"; shift ;;
     *) echo "package.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -48,7 +48,7 @@ case "$hash" in *[!A-Za-z0-9-]* | '') echo "package.sh: bad --hash '$hash'" >&2;
 short=$(printf '%s' "${version#v}" | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
 [ -n "$short" ] || short=0.0.0
 
-app="$out/Captain.app"
+app="$out/Capi.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/captain-desktop"

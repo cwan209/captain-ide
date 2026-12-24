@@ -6,7 +6,7 @@ use std::path::{Component, Path};
 
 use serde_json::{Value, json};
 
-const REFUSED: &str = "Captain: you coordinate and never change files yourself; the only place \
+const REFUSED: &str = "Capi: you coordinate and never change files yourself; the only place \
 you may write is your drafts directory. Start a worker task for a change.";
 
 /// The decision for `payload`, or `None` to leave the call to Claude's own rules (a write inside

@@ -345,7 +345,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
             "path",
             CheckStatus::Fail,
             format!(
-                "{} comes first on PATH and is not Captain's ({} {CLI_NAME} on PATH)",
+                "{} comes first on PATH and is not Capi's ({} {CLI_NAME} on PATH)",
                 first.display(),
                 hits.len()
             ),

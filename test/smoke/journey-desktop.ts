@@ -1,4 +1,4 @@
-// The desktop tier (`run.ts --desktop`, macOS): the Captain.app that install.sh put in the run's
+// The desktop tier (`run.ts --desktop`, macOS): the Capi.app that install.sh put in the run's
 // HOME, then the real app window driven through gpui-kit's driver, a screenshot of the window after
 // each step. The driver needs a debug build with the `driver` feature, so the window under test is
 // that build of the same checkout; the installed release app is checked for what install.sh owes
@@ -24,9 +24,9 @@ const JOURNEY = 'Desktop app';
 export const DESKTOP_SIZE = '1440x900';
 
 export interface DesktopDeps {
-  /** The run's fake HOME (install.sh put Captain.app in its Applications). */
+  /** The run's fake HOME (install.sh put Capi.app in its Applications). */
   fakeHome: string;
-  /** The run's Captain home. */
+  /** The run's Capi home. */
   captainHome: string;
   /** Short directory for the driver socket (a Unix socket path must stay under ~104 bytes). */
   socketDir: string;
@@ -38,7 +38,7 @@ export interface DesktopDeps {
   launchd: boolean;
   /** Stops and starts the run's daemon; resolves with what it did. */
   restartDaemon: () => Promise<string>;
-  /** The run's `capi` (its fake HOME and Captain home). */
+  /** The run's `capi` (its fake HOME and Capi home). */
   capi: (args: readonly string[]) => Promise<string>;
   /** The run hands this pid to its slot, which kills it on release. */
   ownProcess: (pid: number) => void;
@@ -46,7 +46,7 @@ export interface DesktopDeps {
 }
 
 export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<void> {
-  const app = join(d.fakeHome, 'Applications', 'Captain.app');
+  const app = join(d.fakeHome, 'Applications', 'Capi.app');
   const targetDir = join(REPO_ROOT, 'rust', 'target', 'smoke-desktop');
   const bin = join(targetDir, 'debug', 'captain-desktop');
   let child: ChildProcess | undefined;
@@ -56,9 +56,9 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
     {
       id: 'desktop-installed',
       journey: JOURNEY,
-      title: 'install.sh put a signed Captain.app of this build in ~/Applications',
+      title: 'install.sh put a signed Capi.app of this build in ~/Applications',
       expect:
-        "Captain.app is in the run HOME's Applications folder, `codesign --verify --strict` passes, and its CaptainBuildHash equals the installed daemon's BUILD_HASH.",
+        "Capi.app is in the run HOME's Applications folder, `codesign --verify --strict` passes, and its CaptainBuildHash equals the installed daemon's BUILD_HASH.",
       textOnly: true,
     },
     ['install'],
@@ -118,10 +118,9 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       {
         id: 'desktop-open',
         journey: JOURNEY,
-        title:
-          "Open the app: its window shows the Captain frame and is connected to the run's daemon",
+        title: "Open the app: its window shows the Capi frame and is connected to the run's daemon",
         expect:
-          'A Captain window with the title bar (a Home button, breadcrumbs) and a left sidebar. No "disconnected" / reconnecting notice in the title bar.',
+          'A Capi window with the title bar (a Home button, breadcrumbs) and a left sidebar. No "disconnected" / reconnecting notice in the title bar.',
       },
       ['desktop-driver-build', 'daemon-up'],
       async (ctx) => {
@@ -163,7 +162,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
         journey: JOURNEY,
         title: 'Restart the daemon under the open app: the app reconnects by itself',
         expect:
-          'The same Captain window, connected again: no reconnecting notice in the title bar. The window may look exactly as before the restart; the evidence says that the daemon was restarted and that the app reconnected (a restart too quick to see the notice is fine).',
+          'The same Capi window, connected again: no reconnecting notice in the title bar. The window may look exactly as before the restart; the evidence says that the daemon was restarted and that the app reconnected (a restart too quick to see the notice is fine).',
       },
       ['desktop-open'],
       async (ctx) => {
@@ -186,9 +185,9 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
     const newTask = {
       id: 'desktop-new-task',
       journey: JOURNEY,
-      title: 'Open New task (⌘N or the sidebar), describe it, no plan, give it to Captain',
+      title: 'Open New task (⌘N or the sidebar), describe it, no plan, give it to Capi',
       expect:
-        "The app is on Home, the Captain chat shows the description as the person's message, and the evidence shows `capi task tree` listing the title it names.",
+        "The app is on Home, the Capi chat shows the description as the person's message, and the evidence shows `capi task tree` listing the title it names.",
     };
     const dr = driver;
     let taskTitle = '';
@@ -213,11 +212,10 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
             `type One task titled "${title}": reply with the single word done, edit no file. Done when the reply is the word done.`,
           );
           await dr.must('click id:new-task-submit');
-          // Captain makes the task in its own turn: a real model call, and maybe its first start.
+          // Capi makes the task in its own turn: a real model call, and maybe its first start.
           const deadline = Date.now() + 180_000;
           while (!(await d.capi(['task', 'tree'])).includes(title)) {
-            if (Date.now() > deadline)
-              throw new Error(`Captain made no task "${title}" within 180 s`);
+            if (Date.now() > deadline) throw new Error(`Capi made no task "${title}" within 180 s`);
             await new Promise((r) => setTimeout(r, 2_000));
           }
           const tree = await d.capi(['task', 'tree']);

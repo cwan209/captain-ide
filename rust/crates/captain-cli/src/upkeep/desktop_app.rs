@@ -27,7 +27,14 @@ pub fn app_path(env: &Env) -> PathBuf {
             },
             PathBuf::from,
         );
-    dir.join("Captain.app")
+    dir.join("Capi.app")
+}
+
+/// Where the app was until 12/24. install.sh leaves a hidden link to the new one there; a real app
+/// is a second Capi (an older version was installed over a newer one).
+#[must_use]
+pub fn old_app_path(app: &Path) -> PathBuf {
+    app.with_file_name("Captain.app")
 }
 
 /// The string value of `key` in an XML Info.plist. Ours comes from Info.plist.in, one `<key>` with
@@ -88,15 +95,20 @@ pub fn is_our_app(app: &Path, l: &InstallLayout) -> bool {
 #[must_use]
 pub fn app_check(app: &Path, installed_hash: Option<&str>) -> Option<Check> {
     let hash = installed_hash?;
-    let fix = "reinstall: sh install.sh (it puts Captain.app in ~/Applications)";
+    let fix = "reinstall: sh install.sh (it puts Capi.app in ~/Applications)";
     let shown = app.display();
     let Some(info) = read_app(app) else {
         let msg = format!("{shown} is not installed (the desktop app; capi works without it)");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg).fix(fix));
     };
     if !info.is_captain() {
-        let msg = format!("{shown} is not Captain's desktop app");
+        let msg = format!("{shown} is not Capi's desktop app");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg));
+    }
+    let old = old_app_path(app);
+    if !old.is_symlink() && read_app(&old).is_some_and(|i| i.is_captain()) {
+        let msg = format!("{} is an older copy of {shown}", old.display());
+        return Some(Check::new("desktop-app", CheckStatus::Warn, msg).fix(fix));
     }
     Some(match info.build_hash.as_deref() {
         Some(h) if h == hash => Check::new(

@@ -9,7 +9,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
 
 use super::Env;
-use super::desktop_app::{app_path, is_our_app};
+use super::desktop_app::{app_path, is_our_app, old_app_path};
 use super::foreground;
 use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, is_our_shim};
 
@@ -38,15 +38,17 @@ pub fn plan_uninstall(env: &Env, purge: bool, macos: bool) -> UninstallPlan {
         if is_our_shim(&p) {
             remove.push(p);
         } else if p.exists() {
-            keep.push(format!("{} (not written by Captain)", p.display()));
+            keep.push(format!("{} (not written by Capi)", p.display()));
         }
     }
     // Before the builds go: the app is ours only while its build is still installed here.
     let app = app_path(env);
-    if is_our_app(&app, &l) {
-        remove.push(app);
-    } else if app.exists() {
-        keep.push(format!("{} (not this install's)", app.display()));
+    for app in [old_app_path(&app), app] {
+        if is_our_app(&app, &l) {
+            remove.push(app);
+        } else if app.exists() && !app.is_symlink() {
+            keep.push(format!("{} (not this install's)", app.display()));
+        }
     }
     let wt = l.home.join("worktrees");
     let mut worktrees: Vec<PathBuf> = std::fs::read_dir(&wt)
@@ -86,7 +88,7 @@ pub fn check_purge_home(env: &Env) -> Result<(), CaptainError> {
     let refuse = |why: String| {
         Err(
             CaptainError::new(ErrorCode::Usage, format!("refusing to purge: {why}")).with_hint(
-                "set CAPTAIN_HOME to the Captain home to remove, or uninstall without --purge",
+                "set CAPTAIN_HOME to the Capi home to remove, or uninstall without --purge",
             ),
         )
     };
@@ -111,7 +113,7 @@ pub fn check_purge_home(env: &Env) -> Result<(), CaptainError> {
     }
     if home.exists() && !home.join("daemon").is_dir() && !home.join("captain.db").is_file() {
         return refuse(format!(
-            "{} has no daemon/ or captain.db, so it is not a Captain home",
+            "{} has no daemon/ or captain.db, so it is not a Capi home",
             home.display()
         ));
     }
@@ -134,7 +136,7 @@ pub fn describe(plan: &UninstallPlan, purge: bool) -> Vec<String> {
     );
     out.extend(plan.keep.iter().map(|p| format!("would keep   {p}")));
     if plan.remove.is_empty() && !plan.launchd && plan.daemon_pid.is_none() {
-        out.push("nothing to remove: Captain is not installed here".into());
+        out.push("nothing to remove: Capi is not installed here".into());
     }
     if purge && !plan.worktrees.is_empty() {
         out.push(format!(
@@ -247,7 +249,7 @@ mod tests {
         let p = plan_uninstall(&env(h), false, false);
         assert_eq!(p.remove, vec![bin.join("capi"), h.join(".captain/daemon")]);
         assert_eq!(p.keep.len(), 2);
-        assert!(p.keep[0].ends_with("cap (not written by Captain)"));
+        assert!(p.keep[0].ends_with("cap (not written by Capi)"));
         let p = plan_uninstall(&env(h), true, true);
         assert_eq!(p.remove, vec![bin.join("capi"), h.join(".captain")]);
         assert_eq!(p.worktrees, vec![h.join(".captain/worktrees/t1")]);
@@ -299,7 +301,7 @@ mod tests {
         let p = plan_uninstall(&env(d.path()), false, false);
         assert_eq!(
             describe(&p, false),
-            ["nothing to remove: Captain is not installed here"]
+            ["nothing to remove: Capi is not installed here"]
         );
         assert_eq!(confirm_error(&p, false).code(), ErrorCode::ConfirmRequired);
     }

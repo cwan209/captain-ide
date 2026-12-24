@@ -41,7 +41,7 @@ export function verifierPrompt(steps: readonly StepResult[]): string {
         .join('\n'),
     );
   return [
-    'You are an independent reviewer of an end-to-end test of Captain, an IDE that runs coding agents.',
+    'You are an independent reviewer of an end-to-end test of Capi, an IDE that runs coding agents.',
     'A script performed the steps below on a real machine and took a screenshot after each one.',
     'For every step, open its screenshot with the Read tool (files are in the current directory),',
     'read the text evidence, and judge ONLY from what you can see whether the expected outcome happened.',

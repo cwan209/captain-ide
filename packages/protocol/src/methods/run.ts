@@ -99,7 +99,7 @@ export const runMethods = defineMethods('run', {
 
   cost: method({
     summary:
-      "Where the money went: run costs summed by role. With a task, its subtree only; without, everything, Captain's own runs apart from the tasks'.",
+      "Where the money went: run costs summed by role. With a task, its subtree only; without, everything, Capi's own runs apart from the tasks'.",
     params: z.object({ taskId: IdRefSchema.optional() }),
     result: z.object({
       /** Runs on tasks: the task's subtree, or every task. */

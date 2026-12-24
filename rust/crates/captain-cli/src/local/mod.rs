@@ -49,7 +49,7 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
     },
     LocalCommand {
         path: &["mcp"],
-        summary: "Captain's MCP server on stdio for outside AI clients; forwards to the daemon with CAPTAIN_TOKEN.",
+        summary: "Capi's MCP server on stdio for outside AI clients; forwards to the daemon with CAPTAIN_TOKEN.",
         usage: mcp::USAGE,
         run: mcp::run,
     },
@@ -67,7 +67,7 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
     },
     LocalCommand {
         path: &["upgrade"],
-        summary: "Upgrade this install to the newest (or a given) signed release, Captain.app included.",
+        summary: "Upgrade this install to the newest (or a given) signed release, Capi.app included.",
         usage: crate::upkeep::self_update::SELF_UPDATE_USAGE,
         run: crate::upkeep::run_self_update,
     },
@@ -85,7 +85,7 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
     },
     LocalCommand {
         path: &["doctor"],
-        summary: "Check what stops Captain from working on this machine, with a fix for each.",
+        summary: "Check what stops Capi from working on this machine, with a fix for each.",
         usage: crate::upkeep::doctor::DOCTOR_USAGE,
         run: crate::upkeep::doctor::run,
     },

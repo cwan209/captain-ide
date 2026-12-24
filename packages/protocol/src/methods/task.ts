@@ -142,7 +142,7 @@ export const taskMethods = defineMethods('task', {
 
   prs: method({
     summary:
-      'The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.',
+      'The PRs of a task and those under it, newest first: state as of the last poll, and what Capi is doing about each. Titles are untrusted text from GitHub.',
     params: z.object({ id: IdRefSchema }),
     result: z.object({ items: z.array(TaskPrSchema), failed: z.array(FailedPrSchema) }),
     mutates: false,
@@ -307,7 +307,7 @@ export const taskMethods = defineMethods('task', {
 
   report: method({
     summary:
-      "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Captain's own steps, totals per task, and hints on what to make faster or cheaper.",
+      "Where a task's time and tokens went, its whole subtree included: a timeline per run of model turns, tool calls (scripts, file edits), waits for a person and Capi's own steps, totals per task, and hints on what to make faster or cheaper.",
     params: z.object({
       id: IdRefSchema,
       /** Past this many segments a run's shortest neighbours of one kind are merged. */
