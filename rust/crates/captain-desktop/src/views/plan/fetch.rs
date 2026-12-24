@@ -56,7 +56,7 @@ fn plan_threads(mut v: Value) -> Value {
 }
 
 fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError> {
-    Api::get()?.check_result(method, &v)?;
+    Api::get()?.check_answer(method, &v)?;
     serde_json::from_value(v)
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{method}: {e}")))
 }
@@ -154,7 +154,7 @@ mod tests {
             Part::Doc,
             Err(CaptainError::new(ErrorCode::Internal, "gone")),
         );
-        assert_eq!(d.error.as_deref(), Some("Captain 内部出错：gone"));
+        assert_eq!(d.error.as_deref(), Some("Quoll 内部出错：gone"));
         assert!(d.doc.is_some());
         // Not the snapshot's shape: refused, not half-parsed.
         apply(&mut d, Part::Threads, Ok(json!({"nope": 1})));

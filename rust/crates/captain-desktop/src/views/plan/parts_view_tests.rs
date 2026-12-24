@@ -80,7 +80,7 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
         page.update(cx, |p, cx| {
             let mut d = p.data.clone();
             let note = "请看看这里的拆分。".repeat(60);
-            d.reviews[0].body = format!("请审核\nSend it back to Captain\n---\n{note}");
+            d.reviews[0].body = format!("请审核\nSend it back to Quoll\n---\n{note}");
             p.show(d, cx);
         });
     });

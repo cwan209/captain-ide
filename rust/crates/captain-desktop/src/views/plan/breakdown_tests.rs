@@ -15,7 +15,7 @@ fn a_task_to_break_down_goes_to_the_leader_at_once(cx: &mut TestAppContext) {
     let mut d = plan();
     d.reviews = vec![ReviewAsk {
         id: "a_1".into(),
-        body: "看看\nSend it back to Captain".into(),
+        body: "看看\nSend it back to Quoll".into(),
         ..ReviewAsk::default()
     }];
     cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));

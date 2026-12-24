@@ -140,7 +140,7 @@ impl Round {
     #[must_use]
     pub fn lines(&self, writer: &Writer, now: i64) -> Vec<String> {
         let who = if writer.captain {
-            t!("Captain", "Captain")
+            t!("Quoll", "Quoll")
         } else {
             t!("负责人", "The leader")
         };

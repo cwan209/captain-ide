@@ -110,7 +110,7 @@ fn the_record_tells_what_went_wrong_and_what_the_person_said() {
     let kid = create(&mut c, "Form", Some(&root));
     for text in [
         "Read the form",
-        "PR attached (opened by Captain): https://x/1",
+        "PR attached (opened by Quoll): https://x/1",
     ] {
         let p = LogParams {
             id: kid.clone(),

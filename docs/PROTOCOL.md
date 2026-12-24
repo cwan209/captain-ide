@@ -18,7 +18,7 @@
 1.58.0（12/24）：`task.addDep` 加可选 `untilMerged`（等前一个任务的 PR 被合并，不只是做完；之后已批准的后一个任务自己开工）。依赖加可选 `untilMerged`：`true` 还在等，`false` 已合并，没有这个字段就是做完即可。
 1.57.0（12/24）：加 `task.mergePr`（合并任务的 PR，用 GitHub 上那个仓库默认的合并方式，可带 `headSha`：人看到的提交，变了就不合并）和 `task.readyPr`（把草稿 PR 标成 ready for review）。只有人能调用，agent 不行；`task.mergePr` 不能撤销，要 `confirmed`。
 1.50.0（12/23）：ask 加可选 `reason`（daemon 出这张卡的原因，固定代码，例如 `merge_conflict`；程序认卡片看它，不再匹配正文的英文）。没有代码的旧卡和 agent 自己提的问题没有这个字段；不认识的代码当作没有。
-1.49.0（12/23）：加 `task.prs`（一个任务和它下面所有任务的 PR：标题、状态，以及 Captain 正在为它做什么；没推上去的也在里面，§12）。
+1.49.0（12/23）：加 `task.prs`（一个任务和它下面所有任务的 PR：标题、状态，以及 Quoll 正在为它做什么；没推上去的也在里面，§12）。
 1.48.0（12/23）：加 `task.result`（任务的 agent 收尾时写的话，加每个直接子任务的一小段，给桌面版「结果」页用）。
 1.47.0（12/23）：`comment.review` 的每条评论加可选 `prefix`、`suffix`（那几行的上下文，用来分清重复的代码，§5.5）。
 1.42.0（12/22）：加 `comment.review`（在任务的 diff 上写评论），评论线程的 `field` 加 `code`，线程加可选 `code`（文件、新旧侧、行号，§5.5）。
@@ -68,7 +68,8 @@ daemon 接受**同一 major** 的客户端（`isCompatibleProtocol`，`src/versi
 - 旧客户端连新 daemon：它调用的方法都还在，参数照旧有效。
 - 新客户端连旧 daemon：调到旧 daemon 没有的方法时得到 `usage`（unknown method），其余照常。
 - 读输出的一方可能看到不认识的东西（新事件类型、新 enum 值、新帧类型）。桌面版和浏览器版遇到解析不了的帧
-  和事件直接忽略；`capi` 不订阅事件。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
+  和事件直接忽略；`capi` 不订阅事件。方法结果里多出不认识的字段，桌面版也忽略
+  （`Api::check_answer`）。方法结果里出现新 enum 值时，旧 UI 的那次调用会报错，
   这种情况由 buildHash 不同触发的“重启 daemon / 刷新页面”解决（§7.7 原有机制，没变）。
 
 buildHash 仍然照旧上报，不拒绝。
