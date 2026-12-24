@@ -6,7 +6,6 @@ use super::{MAX_FAILED_CHECKS, Panel, Verify};
 use crate::run_control::{StopOptions, short_id};
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
-use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::{
     AskKind, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent, Verdict, VerdictResult,
     VerdictStage,
@@ -146,21 +145,6 @@ impl Verify {
         Ok(())
     }
 
-    pub(super) fn set_intent(&self, task: &Task, intent: TaskIntent) -> Result<(), CaptainError> {
-        let p = UpdateParams {
-            id: task.id.clone(),
-            expect_version: task.version,
-            patch: TaskPatch {
-                intent: Some(intent),
-                ..TaskPatch::default()
-            },
-        };
-        // Its worker is stopped by the finished-tasks job, as for a task finished any other way.
-        self.store
-            .command_as("system", |c, ctx| c.task_update(ctx, &p))?;
-        Ok(())
-    }
-
     /// One line per verifier: its model, result, score and summary.
     pub(super) fn panel_lines(&self, verdicts: &[Verdict]) -> String {
         verdicts
@@ -240,13 +224,12 @@ impl Verify {
         // Back to work: the worker fixes it and hands it over again, which verifies again. A done
         // task that a person checks again (TUI `t`) and that no longer holds reopens too: left
         // done, the failed check reached nobody who would act on it (Mac mini 12/17).
-        let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
-        if matches!(
-            now.intent,
-            TaskIntent::Verify | TaskIntent::Done | TaskIntent::Blocked
-        ) {
-            self.set_intent(&now, TaskIntent::Todo)?;
-        }
+        self.move_to(&task.id, |_, now| {
+            Ok(match now.intent {
+                TaskIntent::Verify | TaskIntent::Done | TaskIntent::Blocked => TaskIntent::Todo,
+                other => other,
+            })
+        })?;
         if let Some(w) = fixer {
             let text = format!(
                 "[capi] {head}:\n{}\n\nFix this, then set the task to verify again.",

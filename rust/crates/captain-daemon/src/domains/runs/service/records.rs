@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use captain_core::domains::asks::{DismissParams, RerouteParams};
 use captain_core::domains::runs::{RunPage, run_in_the_way};
-use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::{
     Ask, AskKind, Confidence, Core, CreateAskParams, CreateRunParams, Run, RunListParams,
     RunRecord, RunRole, RunState, TaskIntent, TouchParams, TransitionParams, UpdateRunParams,
@@ -126,21 +125,11 @@ impl Runs {
     /// and the task stood still (exploratory test, 12/23). A resumed worker only carries on.
     fn back_to_work(&self, task_id: Option<&str>) {
         let Some(id) = task_id else { return };
-        let moved = self.store.query(|c| c.task_row(id)).and_then(|task| {
-            if task.intent != TaskIntent::Verify {
-                return Ok(());
-            }
-            let p = UpdateParams {
-                id: task.id,
-                expect_version: task.version,
-                patch: TaskPatch {
-                    intent: Some(TaskIntent::Todo),
-                    ..TaskPatch::default()
-                },
-            };
-            self.store
-                .command_as("system", |c, ctx| c.task_update(ctx, &p))
-                .map(|_| ())
+        let moved = self.store.move_task(id, |_, t| {
+            Ok(match t.intent {
+                TaskIntent::Verify => TaskIntent::Todo,
+                other => other,
+            })
         });
         if let Err(e) = moved {
             tracing::warn!(task = id, error = %e, "could not set the task back to todo");

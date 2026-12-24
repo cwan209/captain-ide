@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use captain_core::domains::runs::RunListParams;
-use captain_core::domains::tasks::{SetLeaderParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::SetLeaderParams;
 use captain_core::{Core, Run, RunRole, RunState, TaskIntent, TaskNode, TaskPhase};
 use captain_protocol::CaptainError;
 use serde_json::Value;
@@ -576,26 +576,19 @@ impl Leaders {
         } else {
             format!("{} \"{}\"", short_id(&task.task.id), task.task.title)
         };
+        acting(&self.rt.bus, &task.task.id, Step::HandOver, "leaders");
         // Not the version this pass began with: recording the leader that a restart resumed has
         // moved it on since, and the tree was then never handed over (Mac mini, 12/22).
-        let expect_version = self
-            .store
-            .query(|c| c.task_get(&task.task.id))
-            .map_or(task.task.version, |g| g.task.task.version);
-        let p = UpdateParams {
-            id: task.task.id.clone(),
-            expect_version,
-            patch: TaskPatch {
-                intent: Some(TaskIntent::Verify),
-                ..TaskPatch::default()
-            },
-        };
-        acting(&self.rt.bus, &task.task.id, Step::HandOver, "leaders");
-        let res = match self
-            .store
-            .command_as("system", |c, ctx| c.task_update(ctx, &p))
-        {
-            Ok(_) => match &self.verify {
+        let moved = self.store.move_task(&task.task.id, |_, t| {
+            Ok(match t.intent {
+                TaskIntent::Todo => TaskIntent::Verify,
+                other => other,
+            })
+        });
+        let res = match moved {
+            // The person cancelled or paused it, or it is being checked already.
+            Ok(false) => return,
+            Ok(true) => match &self.verify {
                 Some(v) => v.verify_or_tell(&task.task.id, "leaders").await.map(|_| ()),
                 None => Ok(()),
             },

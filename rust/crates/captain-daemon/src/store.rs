@@ -11,6 +11,8 @@
 //! So nobody may call the store while holding a domain's lock: the two then wait for each other, and
 //! the daemon answers nothing until it is killed (`own_lock.rs`).
 
+mod move_task;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
