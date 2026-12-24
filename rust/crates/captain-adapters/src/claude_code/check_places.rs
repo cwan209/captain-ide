@@ -376,7 +376,8 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
             continue;
         }
         let repair = check && repairs(&kept);
-        if check {
+        // `export PYTEST_ADDOPTS='-k one'`: told without it, one test would read as all of them.
+        if check || !tool {
             add(&mut out.checks, &kept);
         }
         if settled && (repair || !check && tool) {
@@ -486,6 +487,9 @@ mod tests {
             "cd app && python3 - <<'PY'\nx = 1\nPY\nmake lint && pytest -k 'a or b' 2>&1 | tail -3";
         let checks = go(line).unwrap().checks;
         assert_eq!(checks, "cd app && make lint && pytest -k 'a or b'");
+        let line = "export PYTEST_ADDOPTS='-k one' && sed -i s/a/b/ a.py && npm ci && make test";
+        let checks = go(line).unwrap().checks;
+        assert_eq!(checks, "export 'PYTEST_ADDOPTS=-k one' && make test");
     }
 
     #[test]
