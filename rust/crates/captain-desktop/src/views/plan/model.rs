@@ -114,6 +114,23 @@ pub fn no_plan(d: &PlanData) -> Option<&'static str> {
     })
 }
 
+/// What a comment on this task as a whole is on, in words: the plan for the top-level task.
+#[must_use]
+pub fn about(d: &PlanData, task: &str) -> Option<String> {
+    let node = d.node(task)?;
+    Some(if can_comment(d) && task == d.root_id {
+        t!("整份计划", "The whole plan").to_owned()
+    } else {
+        node.title.clone()
+    })
+}
+
+/// A task that ran straight away has no plan to comment on.
+#[must_use]
+pub fn can_comment(d: &PlanData) -> bool {
+    d.root().is_some() && no_plan(d).is_none()
+}
+
 /// One thread in the comment column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
@@ -142,11 +159,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         return Vec::new();
     };
     let all = spans(d, doc);
-    let title = |t: &Thread| {
-        d.node(&t.task_id)
-            .map_or("", |n| n.title.as_str())
-            .to_owned()
-    };
+    let title = |t: &Thread| about(d, &t.task_id).unwrap_or_default();
     // A subtask's text lives in the task table now, not in the page's PLAN.md: its threads are
     // named by row instead of being called orphans.
     let numbers: Vec<(String, String)> = super::table::rows::rows(d)

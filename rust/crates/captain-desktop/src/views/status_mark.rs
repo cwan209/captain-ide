@@ -73,8 +73,8 @@ fn share(d: &Data, n: &Node) -> Option<f32> {
 fn step(status: Status, share: Option<f32>) -> Segment {
     match status {
         Status::Done => Segment::new(Tone::Success, 1.),
-        Status::NeedsYou => Segment::new(Tone::NeedsYou, 1.),
-        Status::Failed => Segment::new(Tone::Caution, 1.),
+        Status::NeedsYou => Segment::new(Tone::Waiting, 1.),
+        Status::Failed => Segment::new(Tone::NeedsYou, 1.),
         Status::Verifying => Segment::new(Tone::Running, 0.85),
         // A little even before the first subtask is done, so that it shows as begun.
         Status::Running | Status::Idle => {

@@ -43,12 +43,13 @@ impl PlanPage {
     }
 
     pub(super) fn part_rows(&self, p: &Parts) -> Vec<Row> {
-        let mut rows = vec![Row::Goal];
+        // What there is to do comes before what to choose: a decision about work the person has not
+        // read of yet made no sense (Luke 12/24).
+        let mut rows = vec![Row::Goal, Row::Tasks];
         if !p.decisions.is_empty() {
             rows.push(Row::Decisions);
             rows.extend((0..p.decisions.len()).map(Row::Decision));
         }
-        rows.push(Row::Tasks);
         if !p.risks.is_empty() {
             rows.push(Row::Risks);
             rows.extend((0..p.risks.len()).map(Row::Risk));
