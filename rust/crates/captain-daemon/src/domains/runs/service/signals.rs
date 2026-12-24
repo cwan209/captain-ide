@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::super::reduce::state_after;
 use super::RESTARTED_AT_TRUST;
 use super::failed_turn::not_started_on;
+use crate::files::keep;
 use crate::run_control::{AgentEventMsg, CheckSeen, ToolHeard};
 use crate::supervisor;
 
@@ -559,9 +560,7 @@ impl Runs {
     pub(super) fn note_turn_end(&self, run_id: &str, background_work: bool, at: &str) {
         let file = self.sup.run_dir(run_id).join(TURN_FILE);
         let body = serde_json::json!({ "backgroundWork": background_work, "at": at }).to_string();
-        // tmp + rename: a crash mid-write must not leave half a file the next daemon can't read.
-        let tmp = file.with_extension("json.tmp");
-        if let Err(e) = std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, &file)) {
+        if let Err(e) = keep(&file, Some(body.into_bytes()), false) {
             tracing::warn!(run_id, error = %e, "turn state not recorded");
         }
     }

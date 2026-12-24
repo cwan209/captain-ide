@@ -23,6 +23,7 @@ use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::git::Worktrees;
+use crate::files::settle;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -347,6 +348,10 @@ impl Domain for Disk {
                         }
                     }
                     if let Some(free) = me.free() {
+                        // Before a restart, which reads these files.
+                        if free >= low {
+                            settle(&me.rt.config.home);
+                        }
                         let next = looks.look(free, low, &me.rt.disk, me.uptime(started));
                         if next != Next::Nothing
                             && let Err(e) = me.act(&next, free, low)

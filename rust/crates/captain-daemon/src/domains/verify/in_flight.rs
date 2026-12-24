@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::files::write_private_json;
+use crate::files::{keep, keep_json};
 
 /// One verification as the next daemon needs it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,7 +110,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> InFlightFile<T> {
             return;
         }
         if let Err(e) = save(&self.path, &map) {
-            // The work itself goes on; only a restart in the middle of it is not covered.
+            // The work itself goes on; `keep` makes up for it once it can.
             tracing::warn!(file = %self.path.display(), error = %e, "could not save work in flight");
         }
     }
@@ -140,12 +140,9 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> InFlightFile<T> {
 
 fn save<T: Serialize>(path: &Path, map: &HashMap<String, T>) -> std::io::Result<()> {
     if map.is_empty() {
-        return match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        };
+        return keep(path, None, true);
     }
-    write_private_json(path, map)
+    keep_json(path, map, true)
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use crate::files::write_private_json;
+use crate::files::keep_json;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct State {
@@ -51,7 +51,7 @@ impl Outbox {
         if *st == before {
             return;
         }
-        if let Err(e) = write_private_json(&self.path, &*st) {
+        if let Err(e) = keep_json(&self.path, &*st, true) {
             // The news still goes out; only a restart before that is not covered.
             tracing::warn!(file = %self.path.display(), error = %e, "could not save undelivered news");
         }
