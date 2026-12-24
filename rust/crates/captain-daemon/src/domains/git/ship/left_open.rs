@@ -12,7 +12,6 @@ use captain_core::{Ask, AskState, RunRole, Task, TaskIntent, TaskPhase, TaskTree
 use captain_protocol::{AskReason, CaptainError};
 
 use super::ShipTrees;
-use crate::domains::git::worktrees::branch_of;
 
 /// Before the branches. The desktop card reads it.
 const LEFT_OPEN: &str = " Unfinished subtasks keep their commits on their own branches: ";
@@ -47,7 +46,7 @@ impl ShipTrees {
         repo: &Path,
     ) -> Result<Option<String>, CaptainError> {
         let open = self.open_below(task)?;
-        let own = branch_of(&task.id);
+        let own = self.worktrees.branch_of(&task.id);
         let into = if self.worktrees.branch_exists(repo, &own).await {
             own
         } else {
@@ -55,7 +54,7 @@ impl ShipTrees {
         };
         let mut named = Vec::new();
         for t in &open {
-            let branch = branch_of(&t.id);
+            let branch = self.worktrees.branch_of(&t.id);
             if self.worktrees.branch_exists(repo, &branch).await
                 && self.has_commits(repo, &branch, &into).await?
             {

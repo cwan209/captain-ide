@@ -28,8 +28,8 @@ async fn unfinished_subtasks_are_named_on_the_card_that_offers_the_rest() {
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert_eq!(cards[0].options, [MERGE]);
     let named = format!(
-        "not in main. Unfinished subtasks keep their commits on their own branches: \"half\" (captain/{})",
-        half.id
+        "not in main. Unfinished subtasks keep their commits on their own branches: \"half\" ({})",
+        s.wt.branch_of(&half.id)
     );
     assert!(cards[0].body.ends_with(&named), "{}", cards[0].body);
     s.answer(MERGE).await;

@@ -13,7 +13,7 @@ use super::service::{DiffIn, TrialPicks};
 use super::{Trials, not_found};
 use crate::domains::code::service::CodeDiff;
 use crate::domains::git::worktrees::is_build_junk;
-use crate::domains::git::{Worktrees, branch_of, git_ok};
+use crate::domains::git::{Worktrees, git_ok};
 use crate::store::Store;
 
 /// Where the task's own work is: its repository and the commit that holds it.
@@ -40,7 +40,7 @@ pub async fn original(store: &Store, wt: &Worktrees, full: &TrialFull) -> Option
     let task = &full.trial.task_id;
     let rec = store.query(|c| c.worktree_for_task(task)).ok()??;
     let live = rec.removed_at.is_none() && wt.is_worktree(Path::new(&rec.path)).await;
-    let branch = format!("refs/heads/{}^{{commit}}", branch_of(task));
+    let branch = format!("refs/heads/{}^{{commit}}", rec.branch);
     let mut sha = None;
     if live {
         sha = git(wt, &rec.path, &["rev-parse", "HEAD"]).await;
@@ -87,7 +87,7 @@ impl Trials {
             .and_then(|vs| vs.into_iter().find(|v| v.stage == VerdictStage::Verifier))
             .map(|v| json!({ "verdict": v.result, "passed": v.passed, "total": v.total }));
         json!({
-            "branch": branch_of(&full.trial.task_id),
+            "branch": self.worktrees.branch_of(&full.trial.task_id),
             "sha": o.sha,
             "diff": { "files": files, "insertions": ins, "deletions": del },
             "verdict": verdict,
@@ -128,7 +128,7 @@ impl TrialPicks {
                     full.trial.id
                 ))
             })?;
-        let (branch, _) = Self::place_of_variant(full, p.a)?;
+        let (branch, _) = self.place_of_variant(full, p.a)?;
         let to = self
             .rev(&o.repo, &branch)
             .await

@@ -261,6 +261,17 @@ impl Core {
         find_worktree(&self.conn, task_id)
     }
 
+    /// The task whose branch is called `branch`, in whichever repository.
+    pub fn task_of_branch(&self, branch: &str) -> Result<Option<String>> {
+        let found = query(
+            &self.conn,
+            &format!("{SELECT} WHERE branch = ?1 ORDER BY created_at DESC LIMIT 1"),
+            &[&branch],
+            from_row,
+        )?;
+        Ok(found.into_iter().next().map(|w| w.task_id))
+    }
+
     /// Every task under `ref` (itself included) that has had a worktree.
     pub fn worktrees_in_subtree(&self, r: &str) -> Result<Vec<WorktreeRecord>> {
         let id = resolve_id(&self.conn, IdKind::Task, r)?;

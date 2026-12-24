@@ -51,7 +51,7 @@ async fn a_landing_that_was_made_but_not_written_down_is_written_down() {
     sh_git(&s.ws, &["remote", "add", "origin", origin]);
     let a = s.work("a", "a.txt", "a\n").await;
     s.passed(&a);
-    let branch = branch_of(&a.id);
+    let branch = s.wt.branch_of(&a.id);
     let before = sh_git(&s.ws, &["rev-parse", "main"]);
     let tip = sh_git(&s.ws, &["rev-parse", &branch]);
     s.ship.begun(&a.id);
@@ -96,7 +96,7 @@ async fn tasks_an_older_daemon_left_behind_are_named_on_one_card_once() {
     }
     sh_git(
         &s.ws,
-        &["merge", "-q", "--squash", &branch_of(&squashed.id)],
+        &["merge", "-q", "--squash", &s.wt.branch_of(&squashed.id)],
     );
     sh_git(&s.ws, &["commit", "-qm", "by hand"]);
     // Asked about already, by any version.
@@ -111,7 +111,7 @@ async fn tasks_an_older_daemon_left_behind_are_named_on_one_card_once() {
     let cards: Vec<&String> = cards.iter().filter(|c| c.contains("An earlier")).collect();
     assert_eq!(cards.len(), 1, "{cards:?}");
     for t in [&a, &b] {
-        assert!(cards[0].contains(&by_hand(&s.ws, &branch_of(&t.id))));
+        assert!(cards[0].contains(&by_hand(&s.ws, &s.wt.branch_of(&t.id))));
     }
     for t in [&landed, &squashed, &open, &blocked] {
         assert!(!cards[0].contains(&t.id), "{}", t.title);

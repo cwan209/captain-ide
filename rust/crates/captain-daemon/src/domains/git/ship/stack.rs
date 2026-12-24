@@ -19,8 +19,7 @@ use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
 use crate::domains::git::integration::asks_for_order;
 use crate::domains::git::send_back::SendBack;
-use crate::domains::git::worktrees::{Restacked, branch_of};
-use crate::domains::subscriptions::pr_links::task_of_branch;
+use crate::domains::git::worktrees::{Restacked, is_task_branch};
 use crate::domains::subscriptions::service::Observed;
 use crate::run_control::short_id;
 
@@ -29,10 +28,10 @@ impl ShipTrees {
     /// One still being worked on is brought up to date when it finishes (`push_unit`).
     pub(super) async fn on_merged(&self, o: &Observed) -> Result<(), CaptainError> {
         let head = o.change.data.get("headRef").and_then(|v| v.as_str());
-        let Some(id) = head.and_then(task_of_branch) else {
+        let Some(id) = self.task_of(head)? else {
             return Ok(());
         };
-        let Ok(got) = self.store.query(|c| c.task_get(id)) else {
+        let Ok(got) = self.store.query(|c| c.task_get(&id)) else {
             return Ok(()); // Another home's task.
         };
         let lower = got.task.task;
@@ -61,7 +60,7 @@ impl ShipTrees {
                 continue;
             }
             self.settled(&upper.id).await;
-            let branch = branch_of(&upper.id);
+            let branch = self.worktrees.branch_of(&upper.id);
             if let Some(url) = self.pr_of(repo_p, &branch, "open").await?
                 && self.restacked(&upper, &lower, repo_p).await?
             {
@@ -100,7 +99,14 @@ impl ShipTrees {
         lower: &Task,
         repo_p: &Path,
     ) -> Result<bool, CaptainError> {
-        let why = match self.worktrees.restack(repo_p, upper, lower).await? {
+        let mut done = self.worktrees.restack(repo_p, upper, lower).await?;
+        if matches!(done, Restacked::Conflicts(_)) {
+            let (_, onto) = self.worktrees.fetch_default(repo_p).await?;
+            if let Some(merged) = self.past_squashes(upper, repo_p, &onto).await? {
+                done = merged;
+            }
+        }
+        let why = match done {
             Restacked::Done => return Ok(true),
             Restacked::Conflicts(files) => {
                 if self.told_agent(upper, lower, repo_p, &files).await? {
@@ -147,7 +153,9 @@ impl ShipTrees {
         }
         let (default, onto) = self.worktrees.fetch_default(repo_p).await?;
         let mark = format!("{BACK_NOTE} conflict:");
-        let (failed, all) = self.tries(&now, repo_p, &branch_of(&now.id), &mark).await?;
+        let (failed, all) = self
+            .tries(&now, repo_p, &self.worktrees.branch_of(&now.id), &mark)
+            .await?;
         if failed >= MAX_FIXES || all >= MAX_ROUNDS {
             return Ok(false);
         }
@@ -199,7 +207,7 @@ impl ShipTrees {
         on: &Base,
     ) -> Result<bool, CaptainError> {
         Ok(goes_to != on.branch
-            && task_of_branch(goes_to).is_some()
+            && is_task_branch(goes_to)
             && self.pr_of(repo_p, goes_to, "merged").await?.is_some())
     }
 

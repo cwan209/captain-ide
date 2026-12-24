@@ -17,7 +17,9 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
 use crate::ui::parts;
+use crate::ui::paths::Found;
 use crate::ui::tone::Tone;
+use crate::views::reader::file::is_markdown;
 use crate::views::reader::page::ReaderPage;
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -49,15 +51,26 @@ pub fn beside(cx: &mut App) -> Entity<Beside> {
     beside
 }
 
-/// Shows a file the app can show: beside the chat on Home, else on a page of its own.
-pub fn show(path: PathBuf, line: Option<u32>, cx: &mut App) {
-    if *nav::navigator(cx).read(cx).current() == Route::Home {
-        beside(cx).update(cx, |b, cx| b.open(path, line, cx));
-        return;
+/// Shows a file here if the app is to: beside the chat on Home any the reader can show, elsewhere a
+/// Markdown one on a page of its own. False: it is for the editor.
+pub fn show(found: &Found, readable: bool, cx: &mut App) -> bool {
+    let (file, line) = (&found.file, found.line);
+    let markdown = is_markdown(file);
+    // A terminal pane, whose links come here too, can stand without the app's pages (its tests).
+    let shell = cx.try_global::<nav::Shell>();
+    let home = shell.is_some_and(|s| *s.nav.read(cx).current() == Route::Home);
+    if home && (markdown || readable) {
+        beside(cx).update(cx, |b, cx| b.open(file.clone(), line, cx));
+        return true;
     }
-    let path = path.to_string_lossy().into_owned();
+    // A route is text: a name that is none opens in the editor.
+    let Some(path) = file.to_str().filter(|_| markdown) else {
+        return false;
+    };
     // `look`: a second click reads the file again and goes to the line again.
+    let path = path.to_owned();
     nav::look(Route::Reader { path, line }, cx);
+    true
 }
 
 impl Beside {
@@ -69,6 +82,11 @@ impl Beside {
     #[must_use]
     pub const fn width(&self) -> Option<f32> {
         self.width
+    }
+
+    #[must_use]
+    pub fn page(&self) -> Option<&Entity<ReaderPage>> {
+        self.file.as_ref().map(|(_, page)| page)
     }
 
     pub fn set_width(&mut self, width: f32, cx: &App) {

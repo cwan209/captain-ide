@@ -8,6 +8,7 @@ mod support;
 use std::path::Path;
 
 use captain_desktop::app::routes::Route;
+use captain_desktop::views::home::beside;
 use gpui_kit::base::test_support::texts;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{MouseButton, TestAppContext, point, px, size};
@@ -239,4 +240,33 @@ fn the_edge_drags_and_a_smaller_window_keeps_both_usable(cx: &mut TestAppContext
         );
     });
     assert!(sends(&app, cx));
+}
+
+#[gpui_kit::test]
+fn code_opens_at_its_line_and_the_message_box_keeps_the_keys(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.rs");
+    let lines: Vec<String> = (1..=400).map(|n| format!("let x{n} = {n};")).collect();
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    let app = support::open_wide(cx, support::sample(), 1440.);
+    say(&app, &format!("[the code](<{}#L300>)", file.display()), cx);
+    click_words(&app, "the code", cx);
+    settle(&app, cx);
+    let lines_in_sight = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let page = beside::beside(cx).read(cx).page().cloned();
+            page.and_then(|p| p.read(cx).lines_in_sight(cx)).unwrap()
+        })
+    };
+    let seen = lines_in_sight(cx);
+    assert!(seen.contains(&299) && !seen.contains(&200), "{seen:?}");
+    typed(&app, cx);
+    assert!(sends(&app, cx));
+    // Another line of the same file: the page that is open goes there.
+    say(&app, &format!("[line nine](<{}#L9>)", file.display()), cx);
+    click_words(&app, "line nine", cx);
+    settle(&app, cx);
+    let seen = lines_in_sight(cx);
+    assert!(seen.contains(&8) && !seen.contains(&299), "{seen:?}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), lines.join("\n"));
 }
