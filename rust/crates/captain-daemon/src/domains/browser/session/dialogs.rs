@@ -128,6 +128,7 @@ impl Session {
         tokio::select! {
             r = self.cdp.call(method, params, session) => r,
             () = opened => Ok(Value::Null),
+            e = self.crash_of(session) => Err(e),
         }
     }
 
@@ -170,6 +171,7 @@ impl Session {
     /// The tab's session and target, once no dialog holds its page.
     pub(super) fn ready(&self, id: &str) -> Result<(String, String), CaptainError> {
         let at = self.tab_session(id)?;
+        self.not_crashed(&at.0)?;
         let theirs = self.control() == Control::User;
         let open = {
             let mut s = self.lock();
