@@ -127,3 +127,11 @@ fn too_many_nodes_is_an_error() {
         .join("\n");
     assert!(parse(&format!("flowchart TD\n{body}")).is_err());
 }
+
+#[test]
+fn a_box_says_which_part_of_the_plan_makes_it() {
+    let g = parse("flowchart LR\na[Buy] --> b[Hold]:::part1 --> c:::part2 --> d:::hot\nb --> c")
+        .unwrap();
+    let parts: Vec<Option<u8>> = g.nodes.iter().map(|n| n.part).collect();
+    assert_eq!(parts, [None, Some(0), Some(1), None]);
+}
