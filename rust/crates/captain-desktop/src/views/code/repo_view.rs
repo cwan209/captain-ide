@@ -27,6 +27,7 @@ use crate::views::Call;
 use crate::views::problem::reason;
 use crate::views::task::editor::first_changed_line;
 use captain_client::CallOptions;
+use captain_protocol::ErrorCode;
 
 #[path = "repo_draw.rs"]
 mod draw;
@@ -238,6 +239,16 @@ impl RepoView {
                         return;
                     }
                 },
+                Err(e) if e.body.code == ErrorCode::NotFound => {
+                    this.shown = Shown::Note(
+                        t!(
+                            "这个文件已经不在了，可能被删了或者改了名字",
+                            "This file is gone: deleted or renamed"
+                        )
+                        .into(),
+                    );
+                    return;
+                }
                 // A file on screen stays there when reading it again fails.
                 Err(_) if matches!(this.shown, Shown::File(_)) => return,
                 Err(e) => {
@@ -269,6 +280,10 @@ impl RepoView {
         cx: &mut Context<Self>,
     ) {
         let cut = diff.as_ref().is_some_and(|p| p.cut);
+        // Only renamed, or added without a line in it: there is nothing to mark.
+        let no_lines = diff
+            .as_ref()
+            .is_some_and(|p| !p.cut && !p.text.contains("\n@@ "));
         let marked = diff.and_then(|p| whole(text, &p.text)).and_then(|hunk| {
             let files = DiffFile::parse(&hunk).ok()?;
             Some((hunk, files))
@@ -278,7 +293,7 @@ impl RepoView {
                 "这个文件的改动太长，只标出了前面一部分",
                 "This file's changes are too long: only the first part is marked"
             )),
-            None if changed => Some(t!(
+            None if changed && !no_lines => Some(t!(
                 "这个任务改过这个文件，但这里标不出改了哪些行，请在“改动”里看",
                 "This task changed this file, but the lines can't be marked here: see Changes"
             )),

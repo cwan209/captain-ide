@@ -365,14 +365,12 @@ mod tests {
     #[tokio::test]
     async fn a_detached_process_ends_with_its_run_and_no_other_does() {
         let (run, home) = (format!("r_{}", uuid_like()), "/nowhere/home");
+        // Its own name too: the same test at work in another checkout ended this one.
+        let other = format!("r_{}", uuid_like());
         let mine = detached(&waiter(), &run, home);
-        let other_run = detached(&waiter(), "r_other", home);
+        let other_run = detached(&waiter(), &other, home);
         let other_home = detached(&waiter(), &run, "/nowhere/copy");
-        let named_only = detached(
-            &format!("{} CAPTAIN_RUN_ID={run}", waiter()),
-            "r_other",
-            home,
-        );
+        let named_only = detached(&format!("{} CAPTAIN_RUN_ID={run}", waiter()), &other, home);
         let mut persons = unmarked();
         // The shell has to become the program first.
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -390,7 +388,7 @@ mod tests {
         assert!(persons.try_wait().unwrap().is_none());
         persons.kill().unwrap();
         persons.wait().unwrap();
-        let others = [("r_other", home), (run.as_str(), "/nowhere/copy")];
+        let others = [(other.as_str(), home), (run.as_str(), "/nowhere/copy")];
         for pid in [other_run, other_home, named_only] {
             assert!(alive(pid));
         }

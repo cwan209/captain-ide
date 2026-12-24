@@ -6,6 +6,7 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
+use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -121,6 +122,66 @@ fn changes_that_do_not_fit_the_file_are_not_marked(cx: &mut TestAppContext) {
         assert!(w.try_find("repo-file-note").is_some());
         assert!(w.try_find("repo-next").is_none());
     });
+}
+
+/// Added empty, or only renamed: "the lines can't be marked" sent the person to look for some.
+#[gpui_kit::test]
+fn a_change_without_lines_needs_no_word(cx: &mut TestAppContext) {
+    let app = open(cx, "", "worktree");
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "code.diff" => {
+                        let mut d = diff(params, "worktree");
+                        if d["patch"].is_string() {
+                            d["patch"] =
+                                "diff --git a/src/api/a.rs b/src/api/a.rs\nnew file mode 100644\n"
+                                    .into();
+                        }
+                        d
+                    }
+                    "code.tree" => {
+                        json!({"root": {}, "truncated": false, "files": ["src/api/a.rs"]})
+                    }
+                    "code.read" => json!({"root": {}, "path": params["path"], "size": 0,
+                        "binary": false, "tooLarge": false, "content": ""}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.window(cx, |w, cx| w.click(("code-row", 0usize), cx));
+    click(&app, cx, "code-mode-repo");
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("repo-file").label(), Some("src/api/a.rs"));
+        assert!(w.try_find("repo-file-note").is_none());
+    });
+}
+
+/// It stayed on screen as it last was, with nothing that said so.
+#[gpui_kit::test]
+fn an_open_file_that_is_deleted_goes(cx: &mut TestAppContext) {
+    let app = open(cx, "keep\nnew\n", "worktree");
+    app.window(cx, |w, cx| w.click(("code-row", 0usize), cx));
+    click(&app, cx, "code-mode-repo");
+    app.window(cx, |w, _| assert!(w.try_find("repo-file").is_some()));
+    let refuse = |code, app: &support::TestApp, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            app.store.update(cx, |s, _| {
+                s.answer_with(move |method, params| match method {
+                    "code.diff" => Ok(diff(params, "worktree")),
+                    "code.read" => Err(CaptainError::new(code, "no such file: src/api/a.rs")),
+                    _ => Ok(json!({"root": {}, "truncated": false, "files": ["src/main.rs"]})),
+                });
+            });
+        });
+        click(app, cx, "code-mode-changes");
+        click(app, cx, "code-mode-repo");
+        app.window(cx, |w, _| w.try_find("repo-file").is_some())
+    };
+    assert!(refuse(ErrorCode::DaemonUnavailable, &app, cx));
+    assert!(!refuse(ErrorCode::NotFound, &app, cx));
 }
 
 #[gpui_kit::test]
