@@ -91,6 +91,15 @@ function main(): number {
     process.stdout.write(`${of?.headAt ?? ''}\n`);
     return of === undefined ? 1 : 0;
   }
+  const activity = /^repos\/(.+)\/activity$/.exec(args[3] ?? '');
+  if (args[0] === 'api' && activity !== null) {
+    const of = state.prs.filter(
+      (p) => p.repo === activity[1] && args.includes(`ref=refs/heads/${p.headRef}`),
+    );
+    const pushed = of.filter((p) => args.at(-1)?.includes(`"${p.headSha}"`) === true);
+    process.stdout.write(pushed.map((p) => `${p.pushedAt ?? ''}\n`).join(''));
+    return 0;
+  }
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
@@ -185,7 +194,15 @@ function pr(
       return 1;
     }
     const { title = '', text: body, state: at, headSha: headRefOid, baseRef: baseRefName } = seen;
-    process.stdout.write(JSON.stringify({ title, body, state: at, headRefOid, baseRefName }));
+    const [login = '', name = ''] = seen.repo.split('/');
+    const head = {
+      headRefName: seen.headRef,
+      headRepository: { name },
+      headRepositoryOwner: { login },
+    };
+    process.stdout.write(
+      JSON.stringify({ title, body, state: at, headRefOid, baseRefName, ...head }),
+    );
     return 0;
   }
   const changes = ['merge', 'ready', 'close', 'review', 'comment', 'edit'];
