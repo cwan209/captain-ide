@@ -92,7 +92,7 @@ async function finished() {
     (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.filter(
       (m) => m.origin === 'agent' && m.kind === 'user_text' && m.body.includes(what),
     ).length;
-  return { w, heard, land, mergePr, count, verifiers, intent, cards, git, task };
+  return { w, gh, heard, land, mergePr, count, verifiers, intent, cards, git, task };
 }
 
 describe.skipIf(!realDaemonAvailable())(
@@ -129,6 +129,14 @@ describe.skipIf(!realDaemonAvailable())(
         return Promise.resolve(!files.includes('broken'));
       });
       expect(await cards()).toEqual([]);
+    });
+
+    test('a GitHub that gives no answer when it is due does not cancel the check', async () => {
+      const { w, gh, land, count } = await finished();
+      await land('broken');
+      gh.set([], { as: '' });
+      await w.clock.advance('61s');
+      await until('the agent to get it', async () => (await count('no longer passes with')) === 1);
     });
 
     test('a PR merged within the wait is still checked, and mended in a new one', async () => {

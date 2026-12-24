@@ -157,7 +157,7 @@ pub(crate) fn older_failures(base: &str) -> String {
 /// True for a verdict that is not a pass only because criteria could not be checked. Strict: the
 /// criteria met and the unchecked ones must add up to all of them, so a failure the summary does
 /// not list still counts as one.
-pub(super) fn nothing_failed(v: &Verdict) -> bool {
+pub(crate) fn nothing_failed(v: &Verdict) -> bool {
     let count = |mark: &str| {
         v.summary
             .lines()

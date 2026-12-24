@@ -47,6 +47,8 @@ mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use page::PlanPage;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod breakdown;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod compare;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod compare_tests;
@@ -72,6 +74,8 @@ mod round_bar_tests;
 mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod table_edit;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod table_group_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_place_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

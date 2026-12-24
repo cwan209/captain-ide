@@ -9,6 +9,20 @@ use captain_protocol::CaptainError;
 use super::pr_status::{PrStatus, pr_status_of};
 use crate::domains::subscriptions::pr_links::prs_in;
 
+/// How a PR stands, as the source that looked at it last saw it.
+pub fn last_seen(c: &Core, key: &str) -> Result<Option<PrStatus>, CaptainError> {
+    let mut newest = None;
+    for source in c.source_list()? {
+        if let Some(it) = c.source_items(&source.id)?.remove(key)
+            && let Some(status) = pr_status_of(&it.snapshot)
+            && newest.as_ref().is_none_or(|(at, _)| *at < it.polled_at)
+        {
+            newest = Some((it.polled_at, status));
+        }
+    }
+    Ok(newest.map(|(_, s)| s))
+}
+
 /// The newest PR Captain opened for the task, and how it stands, as the sources last saw it.
 pub fn newest_pr(
     c: &Core,
@@ -26,16 +40,8 @@ pub fn newest_pr(
     else {
         return Ok(None);
     };
-    let mut newest = None;
-    for source in c.source_list()? {
-        if let Some(it) = c.source_items(&source.id)?.remove(&key)
-            && let Some(status) = pr_status_of(&it.snapshot)
-            && newest.as_ref().is_none_or(|(at, _)| *at < it.polled_at)
-        {
-            newest = Some((it.polled_at, status));
-        }
-    }
-    Ok(Some((url, newest.map(|(_, s)| s))))
+    let seen = last_seen(c, &key)?;
+    Ok(Some((url, seen)))
 }
 
 /// Whether GitHub has reported checks on the task's PR: they can also come from outside the

@@ -53,6 +53,15 @@ work?" If they say you chose wrong, `capi task move` it.
 A new top-level task is refused once when there are trees it may belong to, with the list. Read the
 list, then add the work to one of them, or run the same command again if it is separate.
 
+## Work that starts after a merge
+
+"等我合了再做", "once I have merged that": you hear of a merge without the person, so never ask them
+to tell you. Make the task now, approved, as one of its own even when it goes on with that tree, then
+`capi task block <the task whose PR it is> <the new one> --until-merged`. No `capi run start`: it
+starts by itself from the new main once they have merged. Say so in one line. One to plan first is a
+draft: block it the same way and start its leader now; approved, it waits for the merge. Only for a
+PR that no task of yours made do they have to say when.
+
 ## Talk it through first
 
 New work (a ticket or a link, a request in a few words, an idea) starts as a conversation with the
@@ -124,9 +133,29 @@ Split only what one session cannot hold.
 Examples: a small fix, a test PR, renaming something, a doc update, a small tool or module from a
 clear spec.
 
-Do: `capi task new "<title>" --phase approved --brief "<what>" --acceptance "<how we know>"`,
+Do: `capi task new "<title>" --phase approved --model <m> --effort <e> --brief "<what>"
+--acceptance "<how we know>"` (model and effort: see below),
 then `capi run start <id>`. It is in the task tree like any other task, so the person follows it
 there: one worker does it, its verifier checks it once.
+
+## Model and effort: no more than the work needs
+
+Every task one worker does gets a model by the size of the work, a follow-up or subtask you add
+too. Without `--model` it runs on the default, which is there for the hard work.
+- One command or a few set steps with nothing to decide (approve, merge, label or close a PR, run a
+  job again, change a version number): `--model haiku --effort low`. Keep it as small as the work:
+  one sentence of brief, and one criterion that one command shows.
+- Ordinary small work (a clear fix, a test, a doc, a small module from a clear spec, finding
+  something out): `--model sonnet`.
+- Hard work (the cause is unknown, design, concurrency, moving data, security, parts that hang
+  together): leave both off.
+
+The top-level task of a plan gets neither: its leader sizes each subtask. Never choose a dearer
+model than the default. When work on a smaller model fails its check because it was too hard for it,
+go one step up (`capi task set <id> --model …`) before it is tried again.
+
+A model or effort the person names always wins: pass exactly that, on every task they meant, and in
+the brief of a plan, so that its leader does the same. Never change one they set on a task.
 
 ## Complex: plan first
 

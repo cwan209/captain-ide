@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::actions::{Action, approve, can_send_back};
 use super::anchor::{spans, thread_range};
 use super::data::{PlanData, Thread};
+use super::table::rows::children;
 use crate::{t, tf};
 
 /// The bar across the top while the tree waits for the person (TUI review card, #138).
@@ -49,7 +50,14 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     let root = d.root()?;
     let s = d.summary();
     // Captain speaks of subtasks; counting the root too made the TUI card disagree with it.
-    let kids = s.drafts.saturating_sub(usize::from(root.phase == "draft"));
+    // Groups are not work of their own (12/24).
+    let groups = d
+        .live()
+        .filter(|n| n.phase == "draft" && n.id != root.id && !children(d, &n.id).is_empty())
+        .count();
+    let kids = s
+        .drafts
+        .saturating_sub(groups + usize::from(root.phase == "draft"));
     let mut lines = vec![if kids > 0 {
         tf!(
             "计划等你批准 · {kids} 个子任务",

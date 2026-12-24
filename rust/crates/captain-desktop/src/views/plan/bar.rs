@@ -200,7 +200,7 @@ impl PlanPage {
     /// 批准并开始; with decisions to change, handing those over comes first. Approving would start
     /// the plan as it is written and drop the picks without a word.
     fn main_button(&self, approve: Action, wait: bool, cx: &mut Context<Self>) -> AnyElement {
-        let n = self.swapped();
+        let n = self.changes();
         if n > 0 {
             let label = tf!(
                 "交给负责人改 {n} 处",

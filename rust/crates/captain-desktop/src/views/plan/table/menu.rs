@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::super::actions::{approve, check, pick};
+use super::super::breakdown::can_break_down;
 use super::super::data::PlanNode;
 use super::super::edits::{Setting, set, starts_alone};
 use super::links::{take_out, take_out_question};
@@ -175,6 +176,16 @@ impl TaskTable {
                 Some('a'),
             )
             .item("child", t!("加子任务", "Add a subtask"), Some('s'))
+            .item(
+                "breakdown",
+                if self.down.contains(&n.id) {
+                    t!("不继续拆分", "Leave it whole")
+                } else {
+                    t!("让负责人继续拆分", "Have the leader break it down")
+                },
+                Some('b'),
+            )
+            .disabled(!can_break_down(&self.data, &n))
             .separator()
             .item(
                 "merge",
@@ -254,6 +265,7 @@ impl TaskTable {
             "form" => return cx.emit(TableEvent::Form(n.id.clone())),
             "after" => return self.start(Target::After(n.id.clone()), "", window, cx),
             "child" => return self.start(Target::Child(n.id.clone()), "", window, cx),
+            "breakdown" => return cx.emit(TableEvent::BreakDown(n.id.clone())),
             "merge" => merged.unwrap_or_else(|| {
                 Err(t!("下面没有同级任务", "No task below at this level").into())
             }),

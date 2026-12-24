@@ -126,8 +126,7 @@ impl PlanPage {
         let action: Option<Action> = self
             .data
             .review()
-            .zip(self.parts().and_then(|p| note(p, &self.swaps)))
-            .and_then(|(ask, note)| send_back(ask, &note));
+            .and_then(|ask| send_back(ask, &self.picks_note()));
         if let Some(a) = action {
             self.run(a, cx);
         }

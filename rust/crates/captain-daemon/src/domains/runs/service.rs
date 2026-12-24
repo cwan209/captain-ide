@@ -38,6 +38,7 @@ mod limit;
 mod network;
 mod never_started;
 mod new_tools;
+mod not_started;
 mod outage;
 mod own_process;
 mod own_tmp;
@@ -64,6 +65,7 @@ mod unanswered;
 mod unchecked;
 mod unread;
 mod variants;
+mod written;
 use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
@@ -296,6 +298,8 @@ struct State {
     tools: HashMap<String, Tools>,
     trust_retries: HashMap<String, Request>,
     requests: HashMap<String, Request>,
+    /// What went into Captain's session, and from whom (`written.rs`).
+    written: written::Written,
     /// The start gate's release for each run still starting; `true` = after the settle pause.
     starting: HashMap<String, oneshot::Sender<bool>>,
     /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
@@ -379,6 +383,11 @@ impl SupervisorHooks for Hooks {
     }
     fn typed(&self, run_id: &str, line: String) {
         if let Some(r) = self.0.upgrade() {
+            // Captain's terminal is its chat, already the conversation: nothing to note on a task.
+            if r.get(run_id).is_ok_and(|run| run.role == RunRole::Captain) {
+                lock(&r.st).written.typed(run_id, &line);
+                return;
+            }
             r.rt.bus.emit(&crate::run_control::PersonTyped {
                 run_id: run_id.to_owned(),
                 text: line,
