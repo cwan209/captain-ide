@@ -4,6 +4,7 @@
 
 use std::sync::PoisonError;
 
+use captain_core::domains::tasks::LogParams;
 use captain_core::{AskKind, AskState, CreateAskParams, Run};
 
 use super::Runs;
@@ -25,6 +26,26 @@ fn many(lines: &[String]) -> String {
 }
 
 impl Runs {
+    /// Puts on its task that `fresh` works on it in place of the agent whose conversation could
+    /// not go on.
+    pub(super) fn note_new_agent(&self, fresh: &Run) {
+        let Some(task) = &fresh.task_id else { return };
+        let p = LogParams {
+            id: task.clone(),
+            kind: "note".into(),
+            text: format!(
+                "The earlier agent's conversation could not be continued, so a new agent ({}) took over. It starts from the brief and from what was done.",
+                short_id(&fresh.id)
+            ),
+        };
+        if let Err(err) = self
+            .store
+            .command_as("system", |c, ctx| c.task_log(ctx, &p))
+        {
+            tracing::warn!(task, error = %err, "could not note a new agent");
+        }
+    }
+
     /// Tells the person that `fresh` does not know what `run` was told.
     pub(super) fn tell_started_over(&self, run: &Run, fresh: &Run) {
         let title = run

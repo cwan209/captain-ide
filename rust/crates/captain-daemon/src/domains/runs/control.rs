@@ -48,6 +48,14 @@ impl RunControl for RunsDomain {
         Box::pin(self.write(run_id, text, words, origin))
     }
 
+    fn take_up_again<'a>(
+        &'a self,
+        prev: &'a str,
+        req: StartRunRequest,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(self.runs.take_up_again(prev, req))
+    }
+
     fn resume_variant<'a>(
         &'a self,
         run_id: &'a str,

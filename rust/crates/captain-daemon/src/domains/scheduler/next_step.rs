@@ -20,13 +20,24 @@ use captain_protocol::CaptainError;
 use super::stalled::Why;
 use super::watchdog::is_ours;
 use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::runs::service::early_exit::never_worked;
 
 /// How `runs` marks a run that was queued when the daemon stopped (runs/service/recovery.rs).
 pub(super) const NEVER_STARTED: &str = "reconciler:never_started";
 
 /// The newest agent that did the task's work itself, in no eval.
 pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
-    last_run(c, task, RunRole::Worker)
+    last_run(c, task, |r| r.role == RunRole::Worker)
+}
+
+/// The agent that worked on the task before a person opened it again, or resumed it: it goes on in
+/// its own conversation.
+pub(super) fn before_reopen(c: &Core, n: &TaskNode) -> Result<Option<Run>, CaptainError> {
+    let worked = |r: &Run| r.role == RunRole::Worker && !never_worked(r);
+    let Some(run) = last_run(c, &n.task.id, worked)? else {
+        return Ok(None);
+    };
+    Ok(c.reopened_since_run(&n.task.id, &run.id)?.then_some(run))
 }
 
 /// The newest leader of a task that is still a draft: it was to write the plan.
@@ -34,10 +45,10 @@ pub(in crate::domains) fn last_planner(c: &Core, task: &str) -> Result<Option<Ru
     if c.task_get(task)?.task.task.phase != TaskPhase::Draft {
         return Ok(None);
     }
-    last_run(c, task, RunRole::Leader)
+    last_run(c, task, |r| r.role == RunRole::Leader)
 }
 
-fn last_run(c: &Core, task: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
+fn last_run(c: &Core, task: &str, of: impl Fn(&Run) -> bool) -> Result<Option<Run>, CaptainError> {
     let runs = c
         .run_list(&RunListParams {
             task_id: Some(task.to_owned()),
@@ -47,7 +58,7 @@ fn last_run(c: &Core, task: &str, role: RunRole) -> Result<Option<Run>, CaptainE
         .items;
     Ok(runs
         .into_iter()
-        .filter(|r| r.role == role && r.trial_id.is_none())
+        .filter(|r| of(r) && r.trial_id.is_none())
         .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
 }
 

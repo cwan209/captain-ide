@@ -39,13 +39,13 @@ pub(super) struct Prepared {
 }
 
 /// Marks a task as being prepared until dropped, also when its request is.
-struct Preparing<'a> {
+pub(super) struct Preparing<'a> {
     runs: &'a Runs,
     task: String,
 }
 
 impl<'a> Preparing<'a> {
-    fn new(runs: &'a Runs, task: String) -> Self {
+    pub(super) fn new(runs: &'a Runs, task: String) -> Self {
         lock(&runs.st).preparing.push(task.clone());
         Self { runs, task }
     }

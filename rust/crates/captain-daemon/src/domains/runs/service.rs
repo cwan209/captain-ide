@@ -56,6 +56,7 @@ mod quiet_resume;
 mod recall;
 mod records;
 mod recovery;
+mod reopened;
 mod resume_again;
 mod reviving;
 mod safe_mode;
