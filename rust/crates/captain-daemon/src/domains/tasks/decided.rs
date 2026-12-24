@@ -9,6 +9,7 @@ use captain_protocol::{CaptainError, ErrorCode, Role};
 
 use crate::caller::Caller;
 use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::scheduler::go_on::says_go_on;
 use crate::runtime::Runtime;
 
 /// Refuses a change of status by a run that was told to stop. It has a few seconds to exit, and
@@ -205,7 +206,9 @@ pub(super) fn refuse_dropping(
         })?
         .iter()
         .any(|a| {
-            a.kind != AskKind::Permission && a.run_id.as_ref().is_some_and(|id| own.contains(id))
+            a.kind != AskKind::Permission
+                && !says_go_on(a)
+                && a.run_id.as_ref().is_some_and(|id| own.contains(id))
         });
     let told = || -> Result<bool, CaptainError> {
         Ok(c.task_past(&task)?.iter().any(|i| {
@@ -229,8 +232,8 @@ pub(super) fn refuse_dropping(
 
 #[cfg(test)]
 mod tests {
-    use captain_core::RunRole;
-    use captain_protocol::{ErrorBody, ErrorCode};
+    use captain_core::{AskKind, CreateAskParams, RunRole};
+    use captain_protocol::{AskReason, ErrorBody, ErrorCode};
     use serde_json::{Value, json};
 
     use super::halted_after;
@@ -367,6 +370,32 @@ mod tests {
         )
         .await;
         set(&h, &w, &slow, "cancelled").await.unwrap();
+    }
+
+    /// "Go on" on Captain's card about a worker that stopped is the opposite of dropping the task.
+    #[tokio::test]
+    async fn go_on_is_no_word_to_drop_the_task() {
+        let h = Harness::new(true).await;
+        for (answer, may) in [("Go on", false), ("Leave it, it is not needed", true)] {
+            let id = task(&h, "a page", None).await;
+            let w = h.agent(RunRole::Worker, Some(&id));
+            let card = CreateAskParams {
+                body: "Nothing is moving \"a page\": its agent ended.".into(),
+                task_id: Some(id.clone()),
+                run_id: w.run.as_ref().map(|r| r.id.clone()),
+                kind: Some(AskKind::Stuck),
+                reason: Some(AskReason::Stalled),
+                route_to: Some("user".into()),
+                ..CreateAskParams::default()
+            };
+            let card = h
+                .store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &card))
+                .unwrap();
+            h.ok("ask.answer", json!({"id": card.ask.id, "text": answer}))
+                .await;
+            assert_eq!(set(&h, &w, &id, "cancelled").await.is_ok(), may, "{answer}");
+        }
     }
 
     #[tokio::test]

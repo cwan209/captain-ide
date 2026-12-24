@@ -32,6 +32,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "339cab20b43f7be4cff035d4a70d711bd9d894e2786a3ab134a079ad2457ea2f",
     "3c2ab85a3c93fa594ea76228aaa8033bec8de3bba9826c348a16bf72d25bc849",
     "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf",
+    "1023e6cec2d824a6785182130dd264750aa0ac91446919a7d66d993da671f5a9",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -194,10 +195,18 @@ mod tests {
         )
     }
 
-    /// The default before that, when Captain listed a plan check's findings to the person
+    /// The default before that, without the work that starts after a merge.
+    fn old_without_after_merge() -> String {
+        let now = old_without_models();
+        let start = now.find("## Work that starts after a merge").unwrap();
+        let end = now.find("## Talk it through first").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
+    }
+
+    /// The default as shipped until 12/24, when Captain listed a plan check's findings to the person
     /// (`testdata/task_sizing_hand_split_1223.md`).
     fn old_with_findings_told() -> String {
-        let now = old_without_models();
+        let now = old_without_after_merge();
         let start = now
             .find("If the person made the subtasks and asks what")
             .unwrap();
@@ -330,8 +339,12 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "d1db4b4795f8e54fa524772b723ae503071edab2a069479fc377136f850b847e",
+            "36f21090e4ee71db1b1c9b825dd3f2836fb0eefc7ff07806898d04b61ced3c56",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
+        );
+        assert_eq!(
+            sha256_hex(old_without_after_merge().as_bytes()),
+            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
         );
     }
 
@@ -340,7 +353,7 @@ it waits for them. The
         let hash = sha256_hex(old_without_models().as_bytes());
         assert_eq!(
             hash,
-            "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
+            "1023e6cec2d824a6785182130dd264750aa0ac91446919a7d66d993da671f5a9"
         );
         assert!(EARLIER_DEFAULTS.contains(&hash.as_str()));
     }

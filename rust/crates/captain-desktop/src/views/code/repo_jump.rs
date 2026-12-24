@@ -8,7 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Modifiers, ScrollStrategy, SharedString};
 
 use super::super::jump::{
-    Found, Place, definition_call, definitions, name_at, text_call, uses_call,
+    Found, Place, closest_above, definition_call, definitions, name_at, text_call, uses_call,
+    variable_call,
 };
 use super::super::model::parse;
 use super::{LEAD, RepoView, Shown};
@@ -80,7 +81,7 @@ impl RepoView {
 
     pub(super) fn go_to(&mut self, p: &Place, cx: &mut Context<Self>) {
         self.leave(cx);
-        self.goal = Some(Goal::Line(p.line));
+        self.goal = Some((p.path.clone(), Goal::Line(p.line)));
         self.show(p.path.clone(), cx);
     }
 
@@ -95,7 +96,7 @@ impl RepoView {
             return;
         };
         to.extend(here);
-        self.goal = Some(Goal::Top(top));
+        self.goal = Some((path.clone(), Goal::Top(top)));
         self.show(path, cx);
     }
 
@@ -178,29 +179,43 @@ impl RepoView {
         self.link = None;
         let call = definition_call(&self.task_id, &name);
         self.look(&call, cx, move |this, found, cx| {
-            let found = match found {
-                Ok(f) => definitions(f.items, &name, &path, line),
+            let (cut, found) = match found {
+                Ok(f) => (f.truncated, definitions(f.items, &path, line)),
                 Err(why) => {
                     this.found(name.into(), Err(why));
                     return;
                 }
             };
             match found.as_slice() {
-                [one] => this.go_to(one, cx),
-                [] => {
-                    let title = tf!("用到“{name}”的行", "Lines that use “{name}”");
-                    let call = uses_call(&this.task_id, &name);
-                    this.look(&call, cx, move |this, found, _| {
-                        this.found(title.into(), found);
-                    });
-                }
+                [one] if !cut => this.go_to(one, cx),
+                [] => this.variable(name, &path, line, cx),
                 _ => {
                     let title = tf!("“{name}”可能在这些地方定义", "“{name}” may be defined here");
-                    this.list_places(title.into(), None, found);
+                    let found = Found {
+                        items: found,
+                        truncated: cut,
+                    };
+                    this.found(title.into(), Ok(found));
                 }
             }
         });
         true
+    }
+
+    /// To the variable `name` defined above in the same file, else a list of the lines with it.
+    fn variable(&mut self, name: String, path: &str, line: u32, cx: &mut Context<Self>) {
+        let call = variable_call(&self.task_id, &name, path);
+        self.look(&call, cx, move |this, found, cx| {
+            if let Some(one) = found.ok().and_then(|f| closest_above(f.items, line)) {
+                this.go_to(&one, cx);
+                return;
+            }
+            let title = tf!("用到“{name}”的行", "Lines that use “{name}”");
+            let call = uses_call(&this.task_id, &name);
+            this.look(&call, cx, move |this, found, _| {
+                this.found(title.into(), found);
+            });
+        });
     }
 
     /// Underlines the name under the pointer while ⌘ is held.

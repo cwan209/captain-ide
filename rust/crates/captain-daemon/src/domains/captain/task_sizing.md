@@ -53,6 +53,15 @@ work?" If they say you chose wrong, `capi task move` it.
 A new top-level task is refused once when there are trees it may belong to, with the list. Read the
 list, then add the work to one of them, or run the same command again if it is separate.
 
+## Work that starts after a merge
+
+"等我合了再做", "once I have merged that": you hear of a merge without the person, so never ask them
+to tell you. Make the task now, approved, as one of its own even when it goes on with that tree, then
+`capi task block <the task whose PR it is> <the new one> --until-merged`. No `capi run start`: it
+starts by itself from the new main once they have merged. Say so in one line. One to plan first is a
+draft: block it the same way and start its leader now; approved, it waits for the merge. Only for a
+PR that no task of yours made do they have to say when.
+
 ## Talk it through first
 
 New work (a ticket or a link, a request in a few words, an idea) starts as a conversation with the
