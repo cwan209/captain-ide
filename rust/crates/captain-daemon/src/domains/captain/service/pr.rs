@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::Captain;
 use super::pr_begun::went_through;
+use super::pr_stacked::pointed_at_main;
 use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
@@ -49,12 +50,12 @@ pub struct PrOrder {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Seen {
+pub(super) struct Seen {
     state: String,
     title: String,
     is_draft: bool,
     head_ref_oid: String,
-    base_ref_name: String,
+    pub(super) base_ref_name: String,
     #[serde(default)]
     head_ref_name: String,
     /// Of the repository it comes from, a fork maybe. None once that is deleted.
@@ -89,7 +90,7 @@ pub(super) fn invalid(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, msg)
 }
 
-fn conflict(msg: String) -> CaptainError {
+pub(super) fn conflict(msg: String) -> CaptainError {
     CaptainError::new(ErrorCode::Conflict, msg)
 }
 
@@ -313,7 +314,7 @@ async fn pushed(host: &str, seen: &Seen, sha: &str) -> Option<i64> {
     ms_from_iso(out.stdout.lines().next()?.trim())
 }
 
-async fn look(url: &str) -> Result<Seen, CaptainError> {
+pub(super) async fn look(url: &str) -> Result<Seen, CaptainError> {
     let fields =
         "state,title,isDraft,headRefOid,baseRefName,headRefName,headRepository,headRepositoryOwner";
     let out = gh(&["pr", "view", url, "--json", fields]).await?;
@@ -402,6 +403,12 @@ impl Captain {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
+        let own = self.opened(url)?;
+        let seen = if !done && own && p.action == Action::Merge {
+            pointed_at_main(url, seen).await?
+        } else {
+            seen
+        };
         let judged = !done && matches!(p.action, Action::Merge | Action::Approve);
         if judged && grew(&self.opts.home, url, &seen, said_at).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
@@ -411,7 +418,7 @@ impl Captain {
         let mut merged = done;
         match p.action {
             _ if done => {}
-            Action::Merge => merged = merge(url, &seen, self.opened(url)?).await?,
+            Action::Merge => merged = merge(url, &seen, own).await?,
             Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
             Action::Close => drop(gh(&["pr", "close", url]).await?),
             Action::Comment => {

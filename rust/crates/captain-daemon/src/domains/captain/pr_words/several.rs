@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{
-    Action, BARE, NOT, PRAISE, Said, URL, all, is_plain, matches, own_lines, regex, spaced, urls,
-    without,
+    Action, BARE, NOT, NUMBER, PRAISE, Said, URL, all, is_plain, matches, own_lines, regex, spaced,
+    urls, without,
 };
 
 /// How many PRs an order is for.
@@ -109,36 +109,58 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
     found.map(|how| (left, how))
 }
 
+/// The number of a point in a list: "4. ", "4) ", "4、".
+static POINT: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?m)^[ \t]*\d+(?:[.)][ \t]|[、）．])"));
+
 /// How many messages back a "not yet" that names no PR may still be about one of the rest.
 const LATELY: usize = 5;
 
 /// Whether the person said "not yet" about `url` in `mine`, their messages before the order. "43 先别合"
 /// and then "其余的都合了吧": 43 is open and named in the chat, and just what they do not mean
 /// (exploratory TQ99, 12/24). An order that names 43 lifts it, and so does an answer to a card.
-pub(super) fn is_held(how: HowMany, mine: &[&str], url: &str) -> bool {
+///
+/// A number without `#` may be one of anything. Their first wish said "先给我看计划" and had a point
+/// "4.", and so #4, opened an hour later, was "held up" (real Claude, 12/25). It is the PR's only when
+/// the chat had named that before, or they speak of merging.
+pub(super) fn is_held(how: HowMany, said: &Said<'_>, url: &str) -> bool {
     // "Those three" counts it.
     if matches!(how, HowMany::Count(_)) {
         return false;
     }
     let number = url.rsplit('/').next().unwrap_or_default();
-    mine.iter().rev().enumerate().any(|(ago, m)| {
+    let named_before = |m: &str| {
+        let at = said.before.iter().rposition(|b| *b == m);
+        let earlier = said.before.iter().take(at.unwrap_or(said.before.len()));
+        earlier.into_iter().any(|b| urls(b).contains(url))
+    };
+    said.mine.iter().rev().enumerate().any(|(ago, m)| {
         if !matches(&NOT, &without(&PRAISE, &spaced(&own_lines(m)))) {
             return false;
         }
         // Also in what they quote or answer: "Merge <url>?" and "Leave it".
         let prs = urls(m);
-        let rest = without(&URL, m);
-        let numbers: Vec<&str> = all(&BARE)
-            .into_iter()
-            .flat_map(|r| r.find_iter(&rest))
-            .map(|n| n.as_str())
-            .collect();
+        let rest = without(&POINT, &without(&URL, m));
+        let numbers = found(&BARE, &rest);
+        let merges = rest.contains('合') || rest.to_lowercase().contains("merge");
         if prs.is_empty() && numbers.is_empty() {
-            let merges = rest.contains('合') || rest.to_lowercase().contains("merge");
             return merges && ago < LATELY && matches!(how, HowMany::Rest(_));
         }
-        prs.contains(url) || numbers.contains(&number)
+        prs.contains(url)
+            || prs_by_number(&rest).contains(number)
+            || (numbers.contains(number) && (merges || named_before(m)))
     })
+}
+
+fn found<'a>(re: &LazyLock<Option<Regex>>, text: &'a str) -> BTreeSet<&'a str> {
+    let hits = all(re).into_iter().flat_map(|r| r.find_iter(text));
+    hits.map(|m| m.as_str()).collect()
+}
+
+/// The numbers of "#41", "PR 41" and "acme/site#41" in `text`.
+fn prs_by_number(text: &str) -> BTreeSet<String> {
+    let hits = all(&NUMBER).into_iter().flat_map(|r| r.captures_iter(text));
+    hits.map(|c| c[2].to_owned()).collect()
 }
 
 /// Whether `url` is one of "the rest". `named`: every PR the chat named. Nobody says which these are,
@@ -160,18 +182,30 @@ pub(super) fn is_of_the_rest(
         && count.is_none_or(|n| n == rest.len())
 }
 
-/// Whether `question` asks for `action` on several PRs, says on how many, and lists as many: the
-/// list may be cut short where the card is shown, the number is not.
+/// Whether `question` asks for `action` on several PRs and says which: how many, with as many listed
+/// (the list may be cut short where the card is shown, the number is not), or each by its number,
+/// "Merge #1 and #2?".
 pub(super) fn is_list(question: &str, action: Action) -> bool {
     let prs = urls(question);
     let asked = without(&URL, question);
     let asked =
         asked.trim_end_matches(|c: char| c.is_whitespace() || "-*、,，.。;；:：?？吗".contains(c));
-    let Some((words, HowMany::Count(n))) = several(&spaced(asked)) else {
-        return false;
+    let asked = spaced(asked);
+    let words = match several(&asked) {
+        Some((words, HowMany::Count(n))) if n == prs.len() => words,
+        Some(_) => return false,
+        None => {
+            let of = |u: &String| u.rsplit('/').next().unwrap_or_default().to_owned();
+            // Two repositories may have the same number.
+            let numbers: BTreeSet<String> = prs.iter().map(of).collect();
+            if numbers.len() != prs.len() || prs_by_number(&asked) != numbers {
+                return false;
+            }
+            asked
+        }
     };
     let asked = words.replace(['?', '？'], " ").replace('吗', " ");
-    n == prs.len() && action.asked_for(&asked) && is_plain(&asked, action)
+    action.asked_for(&asked) && is_plain(&asked, action)
 }
 
 /// Whether `url` is one of the PRs meant. `chat`: the PRs each message named, the newest first;
@@ -433,6 +467,11 @@ mod tests {
                 assert_eq!(given(words, &[fine]), [41, 42, 43], "{words} {fine}");
             }
         }
+        // Said before there was such a PR, or the number of a point.
+        for words in ["剩下的 PR 都合并了吧", "都合了吧"] {
+            let wish = "先给我看计划。\n42. 导出\n43、不要改名";
+            assert_eq!(given(words, &[wish, "ok"]), [41, 42, 43], "{words}");
+        }
         for words in ["都合了吧", "merge them all"] {
             assert_eq!(given(words, &["43 先别合"]), [41, 42], "{words}");
         }
@@ -451,6 +490,8 @@ mod tests {
             format!("按这个顺序合并这 3 个 PR 吗？{PR} 、{b} 、{c}"),
             format!("Merge these 3 PRs in this order?\n- {PR}\n- {b}\n- {c}"),
             format!("合并这三个 PR？\n{b}\n{PR}\n{c}"),
+            format!("合并 #41 和 #42 吗？\n{PR}\n{b}"),
+            format!("Merge #41 and #42? {PR} {b}"),
         ] {
             assert!(
                 yes(&question, "合并") && yes(&question, "Merge"),
@@ -461,6 +502,10 @@ mod tests {
         for question in [
             format!("合并这 2 个 PR 吗？{PR} {b} {c}"),
             format!("合并这些 PR 吗？{PR} {b}"),
+            format!("合并 #41 吗？{PR} {b}"),
+            format!("合并 #41 和 #43 吗？{PR} {b}"),
+            format!("合并 #41 和 #42 吗？{PR} {b} {c}"),
+            format!("Merge #41 on top of #42? {PR} {b}"),
             format!("Merge {b}? It builds on {PR}"),
             format!("关闭这两个 PR 吗？{PR} {b}"),
             format!("合并这两个 PR 吗？{b} {c}"),
