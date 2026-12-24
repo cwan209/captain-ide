@@ -3,15 +3,19 @@
 //! keeps one owner (launchd). With no agent for this home (a fresh home, or after
 //! `capi daemon uninstall`) launchd has nothing to start, so the app runs `capi daemon run` itself,
 //! detached, logging to `<home>/logs/captaind.desktop.log`: it changes nothing in launchd and keeps
-//! running after the app quits. Once per app run, and again when that daemon died: nothing else
+//! running after the app quits, with the proxy and PATH of the person's shell (`shell_env.rs`).
+//! Once per app run, and again when that daemon died: nothing else
 //! brings back one that launchd does not know, and every agent stood still until the app was opened
 //! anew (12/23). One that was stopped stays down. `CAPTAIN_DESKTOP_NO_START=1` turns it off.
 
+use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use super::shell_env;
 use crate::{t, tf};
 use captain_client::Env;
 use captain_protocol::{CaptainError, ErrorCode};
@@ -108,10 +112,12 @@ fn through_launchd(env: &Env, verb: &str) -> Result<(), String> {
         String::from_utf8_lossy(&out.stderr)
     );
     if no_agent(&said) {
+        // Before the old daemon goes: a slow profile then costs no time without one.
+        let shell = shell_env::missing(env);
         if verb == "restart" {
             stop_own(env)?;
         }
-        return run_detached(env, &capi);
+        return run_detached(env, &capi, shell);
     }
     let first = said
         .lines()
@@ -158,9 +164,13 @@ pub fn no_agent(said: &str) -> bool {
         || said.contains("only works on macOS")
 }
 
-fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
+fn run_detached(
+    env: &Env,
+    capi: &Path,
+    shell: Result<BTreeMap<String, String>, String>,
+) -> Result<(), String> {
     let logs = env.captain_home().join("logs");
-    let log = std::fs::create_dir_all(&logs)
+    let mut log = std::fs::create_dir_all(&logs)
         .and_then(|()| {
             std::fs::OpenOptions::new()
                 .create(true)
@@ -171,9 +181,14 @@ fn run_detached(env: &Env, capi: &Path) -> Result<(), String> {
     let err = log
         .try_clone()
         .map_err(|e| tf!("无法写 {}：{e}", "Cannot write {}: {e}", logs.display()))?;
+    let more = shell.unwrap_or_else(|why| {
+        let _ = writeln!(log, "Captain.app: {why}");
+        BTreeMap::new()
+    });
     // Not waited on: the daemon outlives this call (and the app); the store sees it on the socket.
     Command::new(capi)
         .args(["daemon", "run"])
+        .envs(more)
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(err)
@@ -323,5 +338,39 @@ mod tests {
         std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
         std::fs::write(&installed, "").unwrap();
         assert_eq!(capi_path(&e, None), installed);
+    }
+
+    /// The daemon of an app opened from the Dock could not push: it had no proxy (12/24).
+    #[test]
+    fn a_daemon_without_an_agent_starts_with_the_proxy_of_the_shell() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        let script = |name: &str, text: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{text}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.display().to_string()
+        };
+        let told = d.path().join("told");
+        let file = told.display();
+        let capi = script(
+            "capi",
+            &format!(
+                "[ \"$2\" = start ] && echo 'Could not find service' && exit 1\nprintf %s \"$HTTPS_PROXY\" > '{file}.new' && mv '{file}.new' '{file}'"
+            ),
+        );
+        let shell = script("shell", "export HTTPS_PROXY=http://proxy:1\neval \"$2\"");
+        let home = d.path().display().to_string();
+        let env = Env::from_pairs([
+            ("CAPTAIN_CAPI", capi.as_str()),
+            ("CAPTAIN_HOME", home.as_str()),
+            ("SHELL", shell.as_str()),
+        ]);
+        start_daemon(&env).unwrap();
+        let asked = Instant::now();
+        while !told.exists() && asked.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&told).unwrap(), "http://proxy:1");
     }
 }

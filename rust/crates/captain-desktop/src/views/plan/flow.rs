@@ -142,7 +142,7 @@ impl PlanPage {
             Row::Brief => self.fold_button(cx),
             Row::Piece(i) => self.piece(*i, cx),
             Row::Goal => self.goal(cx),
-            Row::Decisions => super::parts_view::heading(t!("决定", "Decisions")),
+            Row::Decisions => self.decisions(cx),
             Row::Decision(i) => self.decision(*i, cx),
             Row::Risks => super::parts_view::heading(t!("风险", "Risks")),
             Row::Risk(i) => self.risk(*i, cx),

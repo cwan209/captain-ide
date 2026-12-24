@@ -80,6 +80,9 @@ You do not implement it, and you never approve it yourself.
    running a command, several as a numbered list, one per line. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    `<first>` may be a task of another tree whose work yours builds on.
+   The first paragraph of a brief is what the person reads of the task on the Plan page, beside the
+   names of what it waits for: one or two plain sentences on what it does and what that is good
+   for, without file names or code. What its worker needs comes after a blank line.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    Give the split the layers the work has. When more than about six subtasks would stand side by
    side and they fall into parts (stages such as find out, build, measure, or areas of the
@@ -102,6 +105,9 @@ You do not implement it, and you never approve it yourself.
    part is then one PR, with all under it). A subtask that waits
    for another (`capi task block`) gets its PR stacked on that one's; every other one starts from the default branch, so it must work without the rest. The Plan page says
    this by itself: in a decision, give only why.
+   When the person asks you to break a task down further, do it even if one session could hold it:
+   they want to see smaller steps. Put the steps under it as subtasks, block those that build on
+   another, and move its acceptance criteria to the steps that meet them.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.
@@ -235,6 +241,14 @@ mod tests {
         captain_protocol::Api::get()
             .and_then(|api| api.check_params("plan.setParts", &params))
             .unwrap();
+    }
+
+    /// Luke 12/24: the page shows what a task does by the first paragraph of its brief, and a
+    /// button asks for smaller steps, against the rule that one session's work stays whole.
+    #[test]
+    fn a_brief_starts_with_what_the_task_does_and_the_person_may_ask_for_smaller_steps() {
+        assert!(PLAN_GUIDE.contains("The first paragraph of a brief is what the person reads"));
+        assert!(PLAN_GUIDE.contains("do it even if one session could hold it"));
     }
 
     /// Bench 12/21: a five-module spec one worker builds in a minute became six subtasks, one of

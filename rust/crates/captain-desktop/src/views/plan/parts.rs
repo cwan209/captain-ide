@@ -1,5 +1,5 @@
 //! A plan handed in by parts (protocol 1.44): the goal, each decision with its reason and the other
-//! choice, each risk. The page gives every part its own look (Luke 12/22: "主次不分，字体都一样"). // lang: as-is
+//! options (1.54), each risk. The page gives every part its own look (Luke 12/22: "主次不分，字体都一样"). // lang: as-is
 //! PLAN.md holds the parts word for word, so each is found there and comments anchor as in prose.
 
 use std::ops::Range;
@@ -17,14 +17,69 @@ pub struct Snippet {
     pub code: String,
 }
 
+/// What every option of a decision answers, a row each when they stand side by side.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Details {
+    pub does: Option<String>,
+    pub pros: Option<String>,
+    pub cons: Option<String>,
+    pub effort: Option<String>,
+    pub changes: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Alternative {
+    pub choice: String,
+    #[serde(flatten)]
+    pub details: Details,
+    pub snippet: Option<Snippet>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Decision {
+    pub question: Option<String>,
+    pub background: Option<String>,
     pub choice: String,
     pub why: String,
     pub alternative: Option<String>,
     pub snippet: Option<Snippet>,
     pub alternative_snippet: Option<Snippet>,
+    pub details: Details,
+    pub alternatives: Vec<Alternative>,
+}
+
+/// One option of a decision, however the plan wrote it down.
+#[derive(Debug, Clone, Copy)]
+pub struct Side<'a> {
+    pub name: &'a str,
+    pub details: Option<&'a Details>,
+    pub snippet: Option<&'a Snippet>,
+}
+
+impl Decision {
+    /// The options in the order of the file, the plan's own first. One alone: nothing to choose.
+    #[must_use]
+    pub fn sides(&self) -> Vec<Side<'_>> {
+        let mut out = vec![Side {
+            name: &self.choice,
+            details: Some(&self.details),
+            snippet: self.snippet.as_ref(),
+        }];
+        out.extend(self.alternative.as_deref().map(|name| Side {
+            name,
+            details: None,
+            snippet: self.alternative_snippet.as_ref(),
+        }));
+        out.extend(self.alternatives.iter().map(|a| Side {
+            name: &a.choice,
+            details: Some(&a.details),
+            snippet: a.snippet.as_ref(),
+        }));
+        out
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -39,10 +94,23 @@ pub struct Risk {
 #[serde(default)]
 pub struct Parts {
     pub goal: String,
+    pub background: Option<String>,
     pub facts: Vec<String>,
     pub decisions: Vec<Decision>,
     pub risks: Vec<Risk>,
     pub notes: Option<String>,
+}
+
+/// One answer of an option: its place in the comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cell {
+    Name,
+    Does,
+    Pros,
+    Cons,
+    Effort,
+    Changes,
+    Code,
 }
 
 /// What a piece of the text is; the number says of which decision or risk.
@@ -52,12 +120,14 @@ pub enum What {
     Text,
     Title,
     Goal,
+    Background,
     Facts,
-    Choice(usize),
+    Question(usize),
+    /// What there is to know before choosing.
+    About(usize),
     Why(usize),
-    Code(usize),
-    Alternative(usize),
-    OtherCode(usize),
+    /// Of a decision's option, the plan's own being the first.
+    Side(usize, usize, Cell),
     Risk(usize),
     Consequence(usize),
     Guard(usize),
@@ -100,6 +170,29 @@ impl Finder<'_> {
         Some(())
     }
 
+    /// A paragraph that core starts with a word of its own, which the page says in its language.
+    fn labelled(&mut self, what: What, label: &str, text: Option<&String>) -> Option<()> {
+        if let Some(text) = text {
+            let r = self.next(&format!("\n{label}: "), text, "")?;
+            self.keep(what, &r);
+        }
+        Some(())
+    }
+
+    fn details(&mut self, i: usize, k: usize, d: &Details) -> Option<()> {
+        // lang: as-is, as `captain-core` `plans/parts.rs` writes them.
+        for (cell, label, text) in [
+            (Cell::Does, "What it does", &d.does),
+            (Cell::Pros, "For", &d.pros),
+            (Cell::Cons, "Against", &d.cons),
+            (Cell::Effort, "Effort", &d.effort),
+            (Cell::Changes, "Subtasks", &d.changes),
+        ] {
+            self.labelled(What::Side(i, k, cell), label, text.as_ref())?;
+        }
+        Some(())
+    }
+
     fn bold(&mut self, what: What, text: &str) -> Option<()> {
         let r = self.next("\n**", text, "**")?;
         self.keep(what, &r);
@@ -132,18 +225,26 @@ fn find(parts: &Parts, prose: &str, base: usize) -> Option<Vec<(What, Range<usiz
     }
     f.keep(What::Goal, &(0..parts.goal.len()));
     f.at = parts.goal.len();
+    f.labelled(What::Background, "Background", parts.background.as_ref())?;
     if !parts.facts.is_empty() {
         f.line(What::Facts, &parts.facts.join(" · "))?;
     }
     for (i, d) in parts.decisions.iter().enumerate() {
-        f.bold(What::Choice(i), &d.choice)?;
-        f.line(What::Why(i), &d.why)?;
-        f.code(What::Code(i), d.snippet.as_ref())?;
-        if let Some(a) = &d.alternative {
-            let r = f.next("\nAlternative: ", a, "")?; // lang: as-is
-            f.keep(What::Alternative(i), &r);
+        f.labelled(What::Question(i), "To decide", d.question.as_ref())?;
+        f.labelled(What::About(i), "Background", d.background.as_ref())?;
+        for (k, side) in d.sides().iter().enumerate() {
+            if k == 0 {
+                f.bold(What::Side(i, k, Cell::Name), side.name)?;
+                f.line(What::Why(i), &d.why)?;
+            } else {
+                let r = f.next("\nAlternative: ", side.name, "")?; // lang: as-is
+                f.keep(What::Side(i, k, Cell::Name), &r);
+            }
+            if let Some(details) = side.details {
+                f.details(i, k, details)?;
+            }
+            f.code(What::Side(i, k, Cell::Code), side.snippet)?;
         }
-        f.code(What::OtherCode(i), d.alternative_snippet.as_ref())?;
     }
     for (i, r) in parts.risks.iter().enumerate() {
         f.bold(What::Risk(i), &r.what)?;

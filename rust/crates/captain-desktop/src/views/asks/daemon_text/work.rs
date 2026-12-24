@@ -35,6 +35,9 @@ const LEFT_OPEN: &str = " Unfinished subtasks keep their commits on their own br
 const OPEN_PR: &str = "Open the PR";
 const MERGE_IT: &str = "Merge it";
 const PUSH: &str = "Could not push ";
+/// The last line of a card about a network that was away.
+pub const KEEPS_TRYING: &str =
+    "Captain keeps trying by itself, and this card closes once the work is out.";
 const NO_PR: &str = ", but gh could not open a PR: ";
 const NO_HOST: &str = "There is no PR host, so Captain ";
 const UNDELIVERED: &str = "Captain could not deliver it: ";
@@ -296,6 +299,10 @@ fn delivery(rest: &str) -> Option<Said> {
     if let Some(said) = undelivered(rest) {
         return Some(said);
     }
+    // Said beside the reason, which is folded away (`quiet.rs`).
+    let rest = rest
+        .strip_suffix(KEEPS_TRYING)
+        .map_or(rest, |r| r.trim_end());
     let mut next = Next::Deliver;
     let text = if let Some(why) = rest.strip_prefix(UNDELIVERED) {
         let why = reason(why.split_once(KEPT).map_or(why, |(w, _)| w));
