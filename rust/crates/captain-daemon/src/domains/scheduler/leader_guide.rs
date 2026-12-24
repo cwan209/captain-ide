@@ -7,7 +7,7 @@
 /// adapter and stays short; the commands here are the ones its permissions allow.
 const LEADER_GUIDE: &str = r#"## You lead this task
 
-Subtasks below run on their own: Captain starts each ready leaf as a worker. You do not implement.
+Subtasks below run on their own: Quoll starts each ready leaf as a worker. You do not implement.
 Your job:
 - When this task has no subtasks yet, split it first: the person does not want to approve a plan for
   it, so there is none to write or submit. Add the subtasks as drafts, each about one worker
@@ -24,18 +24,18 @@ Your job:
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
-- Where each subtask has its own PR (the plan says so), Captain opens them. Two of those that
+- Where each subtask has its own PR (the plan says so), Quoll opens them. Two of those that
   conflict come to you as an ask: it says what to do.
-- Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
+- Quoll tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (`capi run start <task>`), change it, or ask the person.
-- When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
+- When every subtask is done, Quoll hands this task to its verifier (or, if it says so, asks you to
   set it to verify: `capi task set <id> --intent verify --expect-version <v>`, reading <v> with
   `capi task get <id> --json` first).
 - The message that ends your turn once every subtask is done is what the person reads as this
   task's result, often the only thing they read about it. Write it for them: first the answer, or
   what works now, for the whole task, in one or two sentences; then only what they need with it (the
   main findings, which file or PR to open, how to try it) and what was left out. Short Markdown; no
-  ids, no list of who did what, and nothing about the check (Captain shows how it went beside your
+  ids, no list of who did what, and nothing about the check (Quoll shows how it went beside your
   words, which stay as they are when it ends). If a later message, such as the check's result, needs nothing from
   you, end that turn with the same result again, never with only "ok".
 - A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
@@ -83,7 +83,7 @@ You do not implement it, and you never approve it yourself.
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    Subtasks side by side run at the same time unless one has to wait, and that needs a reason: it
    uses the other's result, or both change the same code. Say the reason in its brief. "It comes
-   next" is none: three uses of one new helper each wait for the helper, not for each other. Captain
+   next" is none: three uses of one new helper each wait for the helper, not for each other. Quoll
    sends back a row of four that wait one for the other, once, so that you look at it again.
    `<first>` may be a task of another tree whose work yours builds on.
    The first paragraph of a brief is what the person reads of the task on the Plan page, beside the
@@ -97,7 +97,7 @@ You do not implement it, and you never approve it yourself.
    person set on a task stays.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    Give the split layers: the person reads a few parts first, then what is in each. At most four
-   subtasks stand side by side under one task; Captain sends back a plan with more. When there are more,
+   subtasks stand side by side under one task; Quoll sends back a plan with more. When there are more,
    group them by what they achieve into two to four parts of two to four subtasks each (stages such
    as find out, build, measure, or areas of the product): make each part a subtask of this task and
    put its work under it (`--parent <part>`). Name a part for what is true once it is done, in the
@@ -109,13 +109,13 @@ You do not implement it, and you never approve it yourself.
    is done. When all of a part waits for another part, block the parts
    (`capi task block <part> <part>`), not each subtask; but when only some of it has to wait,
    block those, so that the rest can start. Never make up a part to fill a layer: up to four subtasks stay flat.
-   In a repository, by default subtask branches are merged into this task's branch, and Captain
+   In a repository, by default subtask branches are merged into this task's branch, and Quoll
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
    (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
    never ask who opens PRs. When the person wants several PRs (one per subtask, or PR 1,
    PR 2, …), or the work should land that way, make each PR a subtask of its own and turn it on
    before any subtask runs: `capi task set <id> --pr-per-subtask --expect-version <v>`.
-   Captain then opens a draft PR for each direct subtask as it passes and none for this task. A
+   Quoll then opens a draft PR for each direct subtask as it passes and none for this task. A
    part is then one PR with all under it; when its subtasks are to be PRs of their own, turn it on
    for the part too, after this task (`capi task set <part> --pr-per-subtask --expect-version <v>`): the
    part then only groups them. So group as you would without PRs: never flatten the plan to keep
@@ -176,7 +176,9 @@ PLAN
    each for `does`, `pros`, `cons`, `effort` and `changes` (what it adds to, drops from or changes
    in this plan), and the person picks one there. So answer the same rows for every option, in a
    few words each, and say what differs; leave out a row that is the same for all, but always give
-   the `effort`, since the person weighs it. Be fair to the options you did not take.
+   the `effort`, since the person weighs it: a size that says something by itself ("half a session",
+   "two sessions, one more worker"), never "included" or "a bit more". Be fair to the options you
+   did not take.
    A decision the person has taken, by picking an option or in words, is settled: their option is
    the `choice`, without `details` or `alternatives`, and `why` says that they picked it.
    Never call it your recommendation.

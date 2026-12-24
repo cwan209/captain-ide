@@ -26,6 +26,7 @@ fn nested() -> Data {
     d.deps = vec![Dep {
         blocker_id: "t_why".into(),
         blocked_id: "t_fix".into(),
+        ..Default::default()
     }];
     d
 }

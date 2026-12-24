@@ -4,6 +4,7 @@ pub mod chat;
 pub mod checkpoint;
 pub mod digest;
 pub mod news;
+pub mod pr_words;
 pub mod prompt_rev;
 pub mod service;
 pub mod skills;
@@ -116,7 +117,7 @@ impl Domain for CaptainDomain {
             let Some(run) = &call.caller.run else {
                 return Err(CaptainError::new(
                     ErrorCode::Forbidden,
-                    "only Captain may say",
+                    "only Quoll may say",
                 ));
             };
             c.say(&run.id, &p.text)

@@ -82,9 +82,16 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
     let prs = prs_of(c, &first.id)?;
     if prs.is_empty() {
         let tree = c.worktree_for_task(&first.id)?;
+        // It has a PR of its own then, a moment after it is done; its branch goes into the tree's
+        // before that, which is no merge of the PR.
+        let own_pr = match &first.parent_id {
+            Some(above) => c.task_row(above)?.pr_per_subtask == Some(true),
+            None => false,
+        };
         // A subtask is merged into the task above it, whose PR is still to come. One in the same
         // tree does not wait for that: the PR waits for it.
         if tree.is_some()
+            && !own_pr
             && let Some(above) = &first.parent_id
             && !is_under(c, &dep.blocked_id, above)?
         {
@@ -95,7 +102,7 @@ fn stand(c: &Core, dep: &TaskDep, now_ms: i64) -> Result<Stand, CaptainError> {
             return stand(c, &dep, now_ms);
         }
         // Without a repository there is nothing to merge, and Captain may have merged it itself.
-        if tree.is_none_or(|w| w.merged_sha.is_some()) {
+        if tree.is_none_or(|w| w.merged_sha.is_some() && !own_pr) {
             return Ok(Stand::Merged);
         }
         let old = ms_from_iso(&first.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS);

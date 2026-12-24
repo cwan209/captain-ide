@@ -146,8 +146,8 @@ impl CaptainPanel {
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .placeholder(t!(
-                    "发给 Captain，⇧回车换行",
-                    "Message Captain, ⇧Enter: new line"
+                    "发给 Quoll，⇧回车换行",
+                    "Message Quoll, ⇧Enter: new line"
                 ))
         });
         let mut subs = vec![
@@ -352,7 +352,7 @@ impl CaptainPanel {
         self.list.sync(&rows, thinking.is_some(), cx);
         if rows.is_empty() {
             let text = if self.pane.is_some() {
-                t!("还没有对话。在下面说一句话；Captain 的全部输出在「Captain 终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Captain's terminal”.").to_owned()
+                t!("还没有对话。在下面说一句话；Quoll 的全部输出在「Quoll 终端」里。", "No conversation yet. Say something below; all of Quoll's output is under “Quoll's terminal”.").to_owned()
             } else {
                 empty
             };
@@ -449,7 +449,7 @@ impl CaptainPanel {
         self.pane = run.map(|run| {
             let connect = attach(&run);
             let pane = cx.new(|cx| {
-                TermPane::new("Captain".into(), connect, cx).with_roots(open_path::captain_roots)
+                TermPane::new("Quoll".into(), connect, cx).with_roots(open_path::captain_roots)
             });
             (run, pane)
         });
@@ -526,7 +526,7 @@ fn heading(state: State, held: bool) -> String {
         State::Idle => t!("○ 空闲", "○ Idle"),
         State::Off => t!("· 未启动", "· Not started"),
     };
-    format!("Captain {state}")
+    format!("Quoll {state}")
 }
 
 impl Render for CaptainPanel {

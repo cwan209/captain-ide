@@ -1,6 +1,7 @@
 //! Which model and effort a task's runs get. What the person chose, on the task or above it, wins
 //! over everything (desktop dogfood #604: the person picked haiku for the root and every subtask ran
-//! on the default). What an agent chose is the size of that one task (Luke 12/24), so it holds for
+//! on the default). So does what Captain put on the draft of a whole plan: it gives that no size, so
+//! the person named it in the chat. What an agent chose is the size of that one task (Luke 12/24), so it holds for
 //! that task's worker only: a follow-up under a one-command task is not a one-command task, and
 //! neither is leading it. Read at run start, so a choice made on the root after the plan was written
 //! still reaches its tree.
@@ -46,7 +47,7 @@ fn pick(
 ) -> Result<Option<String>, CaptainError> {
     for task in line {
         if let Some(value) = get(task)
-            && !set_by_agent(c, &task.id, field)?
+            && !is_size(c, &task.id, field)?
         {
             return Ok(Some(value.clone()));
         }
@@ -54,18 +55,24 @@ fn pick(
     Ok(line.first().filter(|_| sized).and_then(get).cloned())
 }
 
-/// Whether the value `field` has now came from Captain or a run, not from the person.
-fn set_by_agent(c: &Core, task_id: &str, field: &str) -> Result<bool, CaptainError> {
+/// Whether an agent chose the value `field` has now by the size of the task, not the person.
+fn is_size(c: &Core, task_id: &str, field: &str) -> Result<bool, CaptainError> {
     // `task.created` holds the whole task, `task.updated` what changed.
     let sets = |e: &Event| {
         let new = e.payload.get("after").or_else(|| e.payload.get("task"));
         new.and_then(|v| v.get(field)).is_some_and(|v| !v.is_null())
     };
-    let last = events(c, "task", task_id, 10_000)?
-        .into_iter()
-        .rev()
-        .find(sets);
-    Ok(last.is_some_and(|e| e.actor == "captain" || e.actor.starts_with("run:")))
+    let plan = |e: &Event| {
+        e.payload
+            .get("task")
+            .is_some_and(|t| t["phase"] == "draft" && t["parentId"].is_null())
+    };
+    let all = events(c, "task", task_id, 10_000)?;
+    let Some(last) = all.iter().rev().find(|e| sets(e)) else {
+        return Ok(false);
+    };
+    Ok(last.actor.starts_with("run:")
+        || (last.actor == "captain" && !all.first().is_some_and(plan)))
 }
 
 #[cfg(test)]
@@ -123,8 +130,7 @@ mod tests {
         };
         let set = |s: &str| Some(s.to_owned());
         let light =
-            by_captain(json!({"title": "a", "brief": "b", "model": "haiku", "effort": "low"}))
-                .await;
+            by_captain(json!({"title": "a", "brief": "b", "phase": "approved", "model": "haiku", "effort": "low"})).await;
         let next = by_captain(json!({"title": "n", "brief": "b", "parentId": light.id})).await;
         let of = |t: &Task, role| model_and_effort(&h.store, t, role).unwrap();
         assert_eq!(of(&light, RunRole::Worker), (set("haiku"), set("low")));
@@ -142,5 +148,20 @@ mod tests {
         let own: Task =
             serde_json::from_value(h.ok("task.update", p).await["task"].clone()).unwrap();
         assert_eq!(of(&own, RunRole::Worker), (set("sonnet"), set("low")));
+    }
+
+    /// "Do all of this on sonnet": Captain puts that on the draft of the plan.
+    #[tokio::test]
+    async fn what_captain_puts_on_a_plan_is_the_persons_word() {
+        let h = Harness::new(true).await;
+        let captain = h.agent(RunRole::Captain, None);
+        let p = json!({"title": "p", "brief": "b", "model": "sonnet"});
+        let out = h.call_as(&captain, "task.create", p, CallOptions::default());
+        let plan: Task = serde_json::from_value(out.await.unwrap()["task"].clone()).unwrap();
+        let part = create(&h, json!({"title": "q", "brief": "b", "parentId": plan.id})).await;
+        let sonnet = (Some("sonnet".to_owned()), None);
+        let of = |t: &Task, role| model_and_effort(&h.store, t, role).unwrap();
+        assert_eq!(of(&plan, RunRole::Leader), sonnet);
+        assert_eq!(of(&part, RunRole::Worker), sonnet);
     }
 }
