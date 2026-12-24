@@ -16,6 +16,7 @@ use captain_protocol::{CaptainError, renamed};
 
 use super::recall::RECALLED;
 use super::{Captain, wire_text};
+use crate::run_control::AgentEventMsg;
 
 const CUT_OFF: &str = "Quoll's daemon restarted";
 pub(super) const CRASHED: &str = "Quoll's process ended unexpectedly";
@@ -75,6 +76,12 @@ fn unanswered<'a>(
         .filter(|m| m.kind == UserText && is_told(&m.body))
         .map(|m| m.turn_id.as_str())
         .collect();
+    // What Captain says to its upkeep answers nobody who wrote just before or during it.
+    let upkeep: HashSet<&str> = items
+        .iter()
+        .filter(|m| m.kind == UserText && is_upkeep(m) && !is_told(&m.body))
+        .map(|m| m.turn_id.as_str())
+        .collect();
     let mut closed: HashSet<&str> = HashSet::new();
     let mut ends: Vec<usize> = Vec::new();
     for (i, m) in items.iter().enumerate() {
@@ -97,7 +104,9 @@ fn unanswered<'a>(
         };
         if ends_turn {
             closed.insert(&m.turn_id);
-            ends.push(i);
+            if !upkeep.contains(m.turn_id.as_str()) {
+                ends.push(i);
+            }
         }
     }
     // Messages that waited in Claude's queue get a turn of their own after the one they were sent
@@ -161,6 +170,24 @@ pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
 }
 
 impl Captain {
+    /// Before a turn is over: which messages typed before its end got their answer in it.
+    pub(super) async fn note_read(&self, m: &AgentEventMsg) {
+        if !matches!(m.event, captain_adapters::AgentEvent::TurnEnded { .. }) {
+            return;
+        }
+        let typed = {
+            let st = self.lock();
+            if st.run_id.as_deref() != Some(m.run_id.as_str()) {
+                return;
+            }
+            st.chat.may_wait()
+        };
+        if !typed.is_empty() {
+            let read = self.runs.read_by_last_answer(&m.run_id, typed).await;
+            self.lock().chat.were_read(&read);
+        }
+    }
+
     /// The message for a Captain resumed by a new daemon, or `None` when it had answered everything.
     pub(super) fn cut_off_by_restart(&self, last: &Run) -> Result<Option<String>, CaptainError> {
         Ok(self.unanswered(last)?.map(|cut| told(CUT_OFF, &cut)))
@@ -303,6 +330,25 @@ mod tests {
             ("3", SYS, UserText, "Checkpoint time (it has been a while)."),
         ];
         assert!(left(&rows, true).is_empty());
+    }
+
+    /// Exploratory I109, 12/24: neither came back after a restart.
+    #[test]
+    fn an_answer_to_upkeep_is_no_answer_to_the_person() {
+        for upkeep in [
+            "Checkpoint time (it has been a while).",
+            "Continue from the checkpoint above.",
+        ] {
+            let rows = [
+                ("1", ME, UserText, "one"),
+                ("1", ME, AssistantText, "answered"),
+                ("c", SYS, UserText, upkeep),
+                ("2", ME, UserText, "two"),
+                ("c", SYS, AssistantText, "Nothing new."),
+            ];
+            assert_eq!(left(&rows, false), ["two"]);
+            assert_eq!(left(&rows[..2], false), Vec::<String>::new());
+        }
     }
 
     /// Real Claude Code 12/24: in the dock its words about the error look like an answer.

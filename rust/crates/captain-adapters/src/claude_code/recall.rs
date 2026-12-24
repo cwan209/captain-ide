@@ -231,6 +231,22 @@ fn state_in(lines: &[Seen], want: &str, since: &str) -> InputState {
     }
 }
 
+/// Those of `texts` that Claude had read when its last answer ended. What stands after that
+/// starts the next turn: Claude goes on with its queue before anyone hears that a turn is over.
+#[must_use]
+pub fn read_before_last_answer(log: &str, texts: &[String]) -> Vec<String> {
+    let mut lines: Vec<Seen> = records(log).filter_map(|r| seen(&r)).collect();
+    let answer = lines.iter().rposition(|l| matches!(l.what, What::TurnOver));
+    lines.truncate(answer.unwrap_or(0));
+    let read = |text: &&String| {
+        let want = flat(text);
+        // The last word on it: the person may have sent the same text before.
+        let last = lines.iter().rfind(|l| l.text == want);
+        !want.is_empty() && last.is_some_and(|l| matches!(l.what, What::Removed | What::Prompt))
+    };
+    texts.iter().filter(read).cloned().collect()
+}
+
 /// The messages pulled back out of the queue in this stretch of transcript, in order.
 #[must_use]
 pub fn pulled_back(log: &str) -> Vec<String> {
@@ -385,6 +401,25 @@ mod tests {
                 InputState::Unknown
             ]
         );
+    }
+
+    #[test]
+    fn a_message_read_in_a_turn_is_told_from_one_that_starts_the_next() {
+        let mut l = vec![
+            typed("one"),
+            queue("enqueue", "two"),
+            queue("remove", "two"),
+            queue("enqueue", "three"),
+            queue("enqueue", "four"),
+            reply("end_turn"),
+            typed("three"),
+            typed("four"),
+        ];
+        let texts = ["two", "three", "four", "tw"].map(str::to_owned);
+        assert_eq!(read_before_last_answer(&log(&l), &texts), ["two"]);
+        l.push(queue("enqueue", "two"));
+        l.push(reply("end_turn"));
+        assert_eq!(read_before_last_answer(&log(&l), &texts), ["three", "four"]);
     }
 
     #[test]

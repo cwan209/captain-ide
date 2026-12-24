@@ -153,7 +153,11 @@ impl Runs {
         };
         let ctx = RunContext {
             run_id: &run.id,
-            state: agent_state(run.state),
+            state: if self.on_its_queue(&run) {
+                agent_state(RunState::Working)
+            } else {
+                agent_state(run.state)
+            },
             plan: &plan,
         };
         let child = self.is_from_a_child(&run, raw);

@@ -6,6 +6,8 @@
 //! turn answers both. Stream text and hooks travel separate paths, so the head of the queue is the
 //! fallback whenever an event arrives before the `user_input` that starts its turn.
 
+mod typed_ahead;
+
 use std::collections::HashSet;
 
 use captain_adapters::AgentEvent;
@@ -99,6 +101,7 @@ pub struct Chat {
     current: Option<Turn>,
     /// Last answer of the last closed turn: a stream copy arriving after Stop is not a new turn.
     last_answer: Option<String>,
+    ahead: typed_ahead::TypedAhead,
     /// The turn Captain last created tasks in, and those tasks.
     made: (String, HashSet<String>),
 }
@@ -237,6 +240,7 @@ impl Chat {
         {
             turns.push(c.clone());
         }
+        turns.extend(self.ahead().cloned());
         turns.extend(self.pending.iter().cloned());
         Waiting(turns)
     }
@@ -257,8 +261,10 @@ impl Chat {
 
     /// A message taken back before Captain got it: nothing will answer it.
     pub fn take_back(&mut self, wire: &str) -> Option<String> {
-        let i = self.pending.iter().rposition(|t| t.wire == wire)?;
-        Some(self.pending.remove(i).id)
+        match self.pending.iter().rposition(|t| t.wire == wire) {
+            Some(i) => Some(self.pending.remove(i).id),
+            None => self.take_back_ahead(wire),
+        }
     }
 
     /// A message that goes to Captain a second time (pulled out of its queue with the one taken
@@ -278,6 +284,7 @@ impl Chat {
     pub fn reset(&mut self) {
         self.pending.clear();
         self.current = None;
+        self.ahead = typed_ahead::TypedAhead::default();
         self.last_answer = None;
     }
 
@@ -290,6 +297,9 @@ impl Chat {
                 ..
             } => self.user_input(text, *mid_turn, *origin),
             AgentEvent::AssistantText { text } => {
+                if self.last_answer.as_deref() != Some(text) {
+                    self.go_on_unannounced();
+                }
                 let Some((id, origin)) = self.active_key() else {
                     if self.last_answer.as_deref() == Some(text) {
                         return Vec::new();
@@ -310,6 +320,8 @@ impl Chat {
             AgentEvent::ToolCall {
                 name, summary, ok, ..
             } => {
+                self.go_on_unannounced();
+                self.step_ended();
                 let body = if summary.is_empty() { name } else { summary };
                 let (id, origin) = self
                     .active_key()
@@ -319,6 +331,9 @@ impl Chat {
             AgentEvent::TurnEnded { last_message, .. } => {
                 let mut rows = Vec::new();
                 let last = last_message.as_deref().filter(|s| !s.is_empty());
+                if last.is_some() && self.last_answer.as_deref() != last {
+                    self.go_on_unannounced();
+                }
                 match self.active_key() {
                     None => {
                         if let Some(l) = last
@@ -386,6 +401,10 @@ impl Chat {
         mid_turn: bool,
         from: Option<captain_adapters::Origin>,
     ) -> Vec<ChatRow> {
+        if mid_turn {
+            self.go_on_unannounced();
+        }
+        let mid_turn = mid_turn || self.during_unannounced();
         // A fresh session's first message may carry the checkpoint brief in front of it.
         if let Some(i) = self
             .pending
@@ -434,7 +453,12 @@ impl Chat {
         };
         let id = turn.id.clone();
         match &mut self.current {
-            Some(c) if mid_turn => c.shared |= origin == Origin::User,
+            Some(c) if mid_turn => {
+                c.shared |= origin == Origin::User;
+                if origin == Origin::User {
+                    self.typed_ahead(turn);
+                }
+            }
             _ => self.current = Some(turn),
         }
         vec![row(&id, origin, CaptainMessageKind::UserText, body, None)]
@@ -463,6 +487,13 @@ impl Chat {
                 .map(|t| (*t).clone())
         };
         let lead_id = lead.as_ref().map(|t| t.id.clone());
+        if running {
+            let typed = self.pending.iter();
+            let typed = typed.filter(|t| t.origin == Origin::User && ids.contains(&t.id));
+            for t in typed.cloned().collect::<Vec<_>>() {
+                self.typed_ahead(t);
+            }
+        }
         // Merged into the running turn (or into the lead): that turn's answer covers these too.
         self.pending
             .retain(|t| Some(&t.id) == lead_id.as_ref() || !ids.contains(&t.id));
@@ -503,6 +534,7 @@ impl Chat {
             self.pending.retain(|t| t.id != id);
         }
         self.current = None;
+        self.turn_over();
     }
 
     /// Output nobody asked for (no turn pending): a system turn of its own, open until Stop.

@@ -93,7 +93,7 @@ impl Captain {
     /// A turn of `run` ended after it wrote its checkpoint. Ended with messages in its queue, it
     /// begins on the first while it is told to exit, and the fresh session does the same again.
     pub(super) async fn turn_after_checkpoint(&self, run: &str) {
-        let left = self.lock().chat.pending_turns();
+        let left = self.turns_left();
         if left > 0 {
             tokio::time::sleep(TAKES_UP).await;
             let busy = self.live().is_none_or(|r| {
@@ -102,11 +102,16 @@ impl Captain {
                     || r.agent_status == Some(AgentStatus::Working)
             });
             // It went on: the end of that turn comes here again.
-            if busy || self.lock().chat.pending_turns() != left {
+            if busy || self.turns_left() != left {
                 return;
             }
         }
         self.rotate(None).await;
+    }
+
+    fn turns_left(&self) -> usize {
+        let st = self.lock();
+        st.chat.pending_turns() + st.chat.next_by_itself()
     }
 
     /// End the session that checkpointed and start a fresh one from the checkpoint.
