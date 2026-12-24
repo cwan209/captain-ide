@@ -19,6 +19,9 @@ pub mod notes;
 mod notes_view;
 pub mod patches;
 pub mod place;
+pub mod repo;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod repo_view;
 pub mod review;
 pub mod state;
 pub mod tree;

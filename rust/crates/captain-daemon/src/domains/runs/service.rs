@@ -29,6 +29,7 @@ use super::{agent_setup, spool};
 mod approvals;
 mod drafts;
 pub mod early_exit;
+mod early_signal;
 mod failed_turn;
 mod follow_up;
 mod last_answer;
@@ -287,6 +288,8 @@ struct State {
     written_to: HashSet<String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).
     early_exits: HashMap<String, ExitInfo>,
+    /// What hooks that arrived before then said the run does (`early_signal.rs`).
+    early_states: HashMap<String, RunState>,
     /// Agent programs that were started since the daemon runs.
     programs: HashSet<String>,
     /// The connectors each run was started with, by run (`new_tools.rs`).
