@@ -6,6 +6,7 @@
 mod support;
 
 use std::path::Path;
+use std::time::Duration;
 
 use captain_desktop::app::routes::Route;
 use captain_desktop::views::home::beside;
@@ -269,4 +270,20 @@ fn code_opens_at_its_line_and_the_message_box_keeps_the_keys(cx: &mut TestAppCon
     let seen = lines_in_sight(cx);
     assert!(seen.contains(&8) && !seen.contains(&299), "{seen:?}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), lines.join("\n"));
+    // Away for a moment, as when the branch changes: the page is where it was.
+    say(&app, &format!("[line 300](<{}#L300>)", file.display()), cx);
+    click_words(&app, "line 300", cx);
+    settle(&app, cx);
+    let before = lines_in_sight(cx);
+    let later = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(3));
+        cx.run_until_parked();
+        settle(&app, cx);
+    };
+    std::fs::remove_file(&file).unwrap();
+    later(cx);
+    assert!(has(&app, "reader-note", cx));
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    later(cx);
+    assert_eq!(lines_in_sight(cx), before);
 }
