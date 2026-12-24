@@ -659,6 +659,7 @@ mod cleanup;
 mod closed;
 mod direct;
 mod exclude;
+mod forget;
 mod gone;
 mod half_merged;
 mod ignored;

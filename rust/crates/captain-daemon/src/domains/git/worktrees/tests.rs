@@ -334,7 +334,7 @@ async fn a_taken_admin_name_is_refused() {
     // An agent made the directory git would register the next worktree under.
     let admin = f.wt.workspace().join(".git/worktrees").join(&t.id);
     std::fs::create_dir_all(&admin).unwrap();
-    // Pointing at a file that exists, so `worktree prune` keeps it.
+    // Pointing at a file that exists, so the registration is not a dead one.
     let readme = f.wt.workspace().join("README.md");
     std::fs::write(admin.join("gitdir"), format!("{}\n", readme.display())).unwrap();
     let err = f.wt.ensure(&t.id).await.unwrap_err();

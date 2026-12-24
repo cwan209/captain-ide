@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::cleanup::remove_all;
+use super::forget::forget_gone;
 use super::pin::pin_repo;
 use super::{Worktrees, clear_stale_dir, internal, mkdir_private};
 use crate::domains::git::cmd::{GitError, GitOptions, GitPin, git_ok};
@@ -30,7 +31,9 @@ impl Worktrees {
     /// registration of a directory deleted by hand, which blocks `worktree add`.
     pub(super) async fn make_room(&self, repo: &Path, path: &Path) -> Result<(), CaptainError> {
         self.clear_unfinished(repo, path).await?;
-        self.g(repo, &["worktree", "prune"]).await?;
+        // Says so when the repository itself is not there.
+        self.g(repo, &["rev-parse", "--git-dir"]).await?;
+        forget_gone(repo, path)?;
         clear_stale_dir(path)?;
         mkdir_private(&self.d.worktrees_dir)
     }
