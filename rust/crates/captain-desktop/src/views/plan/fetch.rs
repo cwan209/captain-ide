@@ -15,6 +15,7 @@ pub enum Part {
     Doc,
     Threads,
     Asks,
+    Answered,
     Runs,
     Status,
 }
@@ -35,6 +36,11 @@ pub fn reads(root: &str) -> Vec<(Part, &'static str, Value)> {
             Part::Asks,
             "ask.list",
             json!({"state": "open", "limit": 500}),
+        ),
+        (
+            Part::Answered,
+            "ask.list",
+            json!({"state": "answered", "taskId": root, "limit": 100}),
         ),
         (Part::Runs, "run.list", json!({"limit": 500})),
         (Part::Status, "system.status", json!({})),
@@ -105,6 +111,10 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
             d.threads.retain(|t| !t.for_the_leader());
         }
         Part::Asks => d.all_reviews = parse::<Asks>("ask.list", v)?.items,
+        Part::Answered => {
+            d.answered = parse::<Asks>("ask.list", v)?.items;
+            d.answered.retain(|a| a.kind == "plan_review");
+        }
         Part::Runs => {
             d.runs = parse::<Runs>("run.list", v)?
                 .items
@@ -132,7 +142,7 @@ mod tests {
     #[test]
     fn a_refused_read_keeps_what_was_there() {
         let mut d = PlanData::default();
-        assert_eq!(reads("t_1").len(), 6);
+        assert_eq!(reads("t_1").len(), 7);
         apply(
             &mut d,
             Part::Doc,

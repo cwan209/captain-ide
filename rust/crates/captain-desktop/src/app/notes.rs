@@ -66,7 +66,12 @@ fn about(d: &Data, ask: &Ask) -> Note {
         tag: format!("{ASK}{}", ask.id),
         title: task.map_or_else(
             || t!("等你处理", "Needs you").to_owned(),
-            |n| tf!("等你处理：{}", "Needs you: {}", n.title),
+            |n| match ask.kind.as_str() {
+                // Also each time its writer is done changing it: "needs you" did not say that the
+                // new plan is there (Luke 12/24).
+                "plan_review" => tf!("计划好了，等你看：{}", "Plan ready to review: {}", n.title),
+                _ => tf!("等你处理：{}", "Needs you: {}", n.title),
+            },
         ),
         body: if ask.kind == picks::KIND {
             t!("评测跑完了，等你选", "Eval done, waits for your pick").to_owned()

@@ -42,6 +42,8 @@ pub struct Node {
     pub shape: Shape,
     /// Innermost subgraph the node was first named in.
     pub group: Option<usize>,
+    /// The part of the plan that makes it, from 0: `box:::part2` is the second. It has its colour.
+    pub part: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,8 @@ pub struct Edge {
 pub struct Group {
     pub title: String,
     pub parent: Option<usize>,
+    /// As [`Node::part`].
+    pub part: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +147,7 @@ fn statement(g: &mut Graph, open: &mut Vec<usize>, stmt: &str) -> Result<(), Str
         g.groups.push(Group {
             title,
             parent: open.last().copied(),
+            part: None,
         });
         open.push(g.groups.len() - 1);
         return Ok(());
@@ -207,6 +212,15 @@ fn split_statements(line: &str) -> Vec<&str> {
     out.push(line[start..].trim());
     out.retain(|s| !s.is_empty());
     out
+}
+
+/// `part1` is the first. Other classes are looks of the author's, which are not drawn.
+fn part(class: &str) -> Option<u8> {
+    class
+        .strip_prefix("part")?
+        .parse::<u8>()
+        .ok()?
+        .checked_sub(1)
 }
 
 struct Link {
@@ -287,9 +301,7 @@ impl Cursor<'_> {
             return Err(format!("expected a node: {}", self.rest()));
         }
         let shaped = self.shape()?;
-        if self.eat(":::") {
-            self.id();
-        }
+        let part = self.eat(":::").then(|| part(&self.id())).flatten();
         let i = if let Some(i) = g.nodes.iter().position(|n| n.id == id) {
             i
         } else {
@@ -298,6 +310,7 @@ impl Cursor<'_> {
                 id,
                 shape: Shape::Box,
                 group,
+                part: None,
             });
             g.nodes.len() - 1
         };
@@ -305,6 +318,7 @@ impl Cursor<'_> {
             if n.group.is_none() {
                 n.group = group;
             }
+            n.part = part.or(n.part);
             if let Some((shape, label)) = shaped {
                 n.shape = shape;
                 n.label = label;

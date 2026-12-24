@@ -194,7 +194,13 @@ impl TaskPage {
         let data = self.store.read(cx).data().clone();
         let sel = self.selected(cx);
         let node = data.node(&sel);
-        let title = node.map_or_else(String::new, |n| terminal_title(&data, n));
+        let check = self.check.clone().filter(|_| self.check_on_screen());
+        let title = node.map_or_else(String::new, |n| match check {
+            // The bar tells of the agent in the terminal, which is not on screen.
+            Some(_) => n.title.clone(),
+            None => terminal_title(&data, n),
+        });
+        let switch = node.and_then(|n| self.front_switch(&data, n, cx));
         let queued = node
             .and_then(|n| data.run_of(n))
             .is_some_and(|r| r.state == QUEUED);
@@ -217,7 +223,10 @@ impl TaskPage {
         // The leader stays live (idle) after it submits, so its terminal fills the column: the
         // written plan still needs its way to the Plan tab above it (Mac mini 12/21).
         let mut review_bar = None;
-        let term = if let (Some(_), Some(area)) = (&self.pane, &self.area) {
+        let checking = check.is_some();
+        let term = if let Some(check) = check {
+            check.into_any_element()
+        } else if let (Some(_), Some(area)) = (&self.pane, &self.area) {
             review_bar = empty::review_bar(&state, on_review, cx);
             div().size_full().child(area.clone()).into_any_element()
         } else {
@@ -231,22 +240,31 @@ impl TaskPage {
             .size_full()
             .min_w_0()
             .child(
-                div()
-                    .id("term-title")
-                    .test_support()
-                    .aria_label(SharedString::from(title.clone()))
+                h_flex()
+                    .gap_2()
                     .px_2()
                     .py_1()
-                    .text_sm()
                     .border_b_1()
                     .border_color(Tone::Border.hsla(cx))
-                    .child(title),
+                    .child(
+                        div()
+                            .id("term-title")
+                            .test_support()
+                            .aria_label(SharedString::from(title.clone()))
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .child(title),
+                    )
+                    .children(switch),
             )
             .children(review_bar)
             .children(Cards::section(&self.asks, cx))
             .child(div().flex_1().min_h_0().child(term))
             .children(
                 self.talk(cx)
+                    // Nobody writes to a verifier.
+                    .filter(|_| !checking)
                     .map(|t| talk_view::view(t, &self.input, &cx.entity(), cx)),
             );
         let right = self.right(cx);
