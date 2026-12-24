@@ -65,7 +65,15 @@ impl Status {
         match n.display_state.as_str() {
             // A parent's leader idles while its children work, so a parent counts as idle only once
             // nothing below it works either (it read "Running" for hours, Mac mini 12/22).
-            "running" if d.run_of(n).is_some_and(idle) && !busy_below(d, n) => Self::Idle,
+            "running" if d.run_of(n).is_some_and(idle) && !busy_below(d, n) => {
+                // Handed over: the repository's check commands run first, with no agent at work.
+                // It read "Not running" for as long as `make test` took (12/24).
+                if n.intent == "verify" {
+                    Self::Verifying
+                } else {
+                    Self::Idle
+                }
+            }
             "running" => Self::Running,
             // The daemon calls every draft one, also when the person dropped it or did it by hand.
             "draft" if n.intent == "cancelled" => Self::Cancelled,

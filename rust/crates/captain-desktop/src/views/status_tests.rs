@@ -73,6 +73,20 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
 }
 
 #[test]
+fn a_task_whose_check_commands_run_is_being_checked() {
+    let mut leaf = node("leaf", "running", 0);
+    leaf.intent = "verify".into();
+    let mut d = Data {
+        nodes: vec![leaf.clone()],
+        ..Data::default()
+    };
+    d.runs.extend([run("r_leaf", "leaf", "worker", "idle")]);
+    assert_eq!(Status::of(&d, &leaf), Status::Verifying);
+    leaf.intent = "todo".into();
+    assert_eq!(Status::of(&d, &leaf), Status::Idle);
+}
+
+#[test]
 fn a_parent_is_idle_once_nothing_below_it_works() {
     let top = node("top", "running", 1);
     let mut kid = node("kid", "running", 0);
