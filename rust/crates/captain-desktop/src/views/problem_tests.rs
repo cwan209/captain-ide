@@ -16,7 +16,7 @@ daemon:domains/runs/service/follow_up.rs | has ended and | run r_01a2 has ended 
 core:domains/runs.rs | has ended; nothing to take over | run r_01a2 has ended; nothing to take over
 daemon:domains/runs/service/records.rs | has no live terminal | run r_01a2 has no live terminal
 daemon:domains/runs/service/start.rs | has no session to resume | run r_01a2 has no session to resume
-daemon:domains/verify/service.rs | is already being verified | task t_1 is already being verified
+daemon:domains/verify/service/progress.rs | is already being verified | task t_1 is already being verified
 core:domains/asks.rs | is already | ask a_1 is already answered
 daemon:domains/asks.rs | no longer waiting for a decision on | the agent is no longer waiting for a decision on a_1
 daemon:domains/captain/service.rs | Quoll is open in a terminal | Quoll is open in a terminal

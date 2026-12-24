@@ -137,11 +137,14 @@ fn is_note(a: &Ask) -> bool {
 }
 
 fn at_work(r: &Run) -> bool {
-    r.taken_over
-        || matches!(
-            r.state,
-            RunState::Queued | RunState::Starting | RunState::Working
-        )
+    r.taken_over || in_a_turn(r)
+}
+
+const fn in_a_turn(r: &Run) -> bool {
+    matches!(
+        r.state,
+        RunState::Queued | RunState::Starting | RunState::Working
+    )
 }
 
 fn finished(n: &TaskNode) -> bool {
@@ -218,6 +221,13 @@ impl<'a> Look<'a> {
 
     fn runs_of(&self, id: &str) -> &[Run] {
         self.runs.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether an agent of the task itself is in a turn. One whose terminal the person has taken
+    /// over sits at its prompt between their words, and holds up no check meanwhile: one that was
+    /// lost went unnoticed for as long as they had it (Luke 12/24).
+    pub(super) fn in_a_turn(&self, n: &TaskNode) -> bool {
+        self.runs_of(&n.task.id).iter().any(in_a_turn)
     }
 
     fn at_work_on(&self, id: &str) -> bool {

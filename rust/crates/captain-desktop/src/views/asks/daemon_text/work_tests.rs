@@ -37,6 +37,15 @@ fn the_cards_read_well() {
             ask(
                 "stuck",
                 None,
+                "The verifier r_01a2 stopped without a verdict. It had got nowhere for a long time; its last command was `Bash: make test`. Look at its output (`capi run log r_01a2`) and verify again (`capi task verify t_1`).",
+            ),
+            "`Bash: make test`",
+            Next::Verify,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
                 "Verification of t_1 was cut short by a daemon restart and could not be finished or started again: no such model. Verify it again: `capi task verify t_1`.",
             ),
             "no such model",

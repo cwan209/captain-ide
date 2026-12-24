@@ -83,10 +83,14 @@ impl Verify {
             } else {
                 format!("\nThe others said:\n{}", self.panel_lines(&verdicts))
             };
+            let why = flight
+                .stood_still
+                .as_deref()
+                .map_or_else(String::new, super::progress::why);
             return self.stuck(
                 task_id,
                 format!(
-                    "The verifier {quiet} stopped without a verdict. Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
+                    "The verifier {quiet} stopped without a verdict.{why} Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
                     short_id(task_id)
                 ),
             );
