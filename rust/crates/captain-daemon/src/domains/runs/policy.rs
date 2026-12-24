@@ -57,9 +57,13 @@ pub const DANGEROUS_BASH: &[&str] = &[
     "Bash(crontab *)",
     "Bash(osascript *)",
     "Bash(capi daemon *)",
+    "Bash(quoll daemon *)",
     "Bash(capi uninstall*)",
+    "Bash(quoll uninstall*)",
     "Bash(capi self-update*)",
+    "Bash(quoll self-update*)",
     "Bash(capi upgrade*)",
+    "Bash(quoll upgrade*)",
 ];
 
 /// The part of [`DANGEROUS_BASH`] that is about how work lands, not about what is safe to run: only
@@ -73,9 +77,13 @@ const LANDING_BASH: &[&str] = &[
     "Bash(git push * master)",
     "Bash(gh pr merge*)",
     "Bash(capi daemon *)",
+    "Bash(quoll daemon *)",
     "Bash(capi uninstall*)",
+    "Bash(quoll uninstall*)",
     "Bash(capi self-update*)",
+    "Bash(quoll self-update*)",
     "Bash(capi upgrade*)",
+    "Bash(quoll upgrade*)",
 ];
 
 /// Every role but Captain: Bash runs without asking, except [`DANGEROUS_BASH`].
@@ -175,7 +183,9 @@ pub const TRIAL_DENY: &[&str] = &[
     "Bash(gh release *)",
     "Bash(gh repo *)",
     "Bash(capi trial *)",
+    "Bash(quoll trial *)",
     "Bash(capi eval *)",
+    "Bash(quoll eval *)",
 ];
 
 /// The role's rules plus [`TRIAL_DENY`], and no way out of the sandbox.
@@ -371,6 +381,21 @@ mod tests {
             (p.sandbox_escape, p.read_only_cwd),
             (Some(false), Some(true))
         );
+    }
+
+    /// `quoll` is the same command since 12/24, and only these rules keep an agent from stopping
+    /// the daemon.
+    #[test]
+    fn what_capi_may_not_do_quoll_may_not_either() {
+        for list in [DANGEROUS_BASH, LANDING_BASH, TRIAL_DENY] {
+            let named = |name: &str| -> Vec<String> {
+                let start = format!("Bash({name} ");
+                let rules = list.iter().filter_map(|r| r.strip_prefix(&start));
+                rules.map(ToOwned::to_owned).collect()
+            };
+            assert!(!named("capi").is_empty());
+            assert_eq!(named("capi"), named("quoll"));
+        }
     }
 
     #[test]
