@@ -138,10 +138,12 @@ impl CodeView {
             .p_3()
             .gap_3()
             .overflow_y_scroll()
-            .child(div().text_color(Tone::Muted.hsla(cx)).child(t!(
-                "这个文件现在没有改动",
-                "This file has no changes any more"
-            )))
+            // By name: beside the terminal the list above shows only other files.
+            .child(
+                div()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(tf!("{path} 现在没有改动", "{path} has no changes any more")),
+            )
             .children(self.notes.update(cx, |n, cx| n.cards_of(path, cx)))
             .into_any_element()
     }
