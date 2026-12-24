@@ -200,7 +200,7 @@ fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_second_press_right_away_does_not_answer_the_next_card(cx: &mut TestAppContext) {
     let app = open(cx, two());
-    app.window(cx, |w, cx| w.click("ask-a_1-title", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
     app.window(cx, |w, cx| w.press("1", cx));
     support::wait(cx, 400);
     app.window(cx, |w, cx| w.press("1", cx));

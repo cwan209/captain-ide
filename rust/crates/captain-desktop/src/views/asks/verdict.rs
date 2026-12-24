@@ -346,14 +346,24 @@ pub fn squeeze(text: &str) -> Option<String> {
     }
     let last = sentences(text).pop().unwrap_or_default();
     let (last, _) = clip(&last, 4 * COLUMNS);
-    Some(format!(
-        "{}\n{last}",
-        if head.ends_with('…') {
-            head
-        } else {
-            format!("{head}\n…")
-        }
-    ))
+    Some(format!("{}\n\n{last}", cut_off(&head)))
+}
+
+/// `head` with a mark that more follows, on its last line: on a line of its own the mark looked
+/// like a stray dash (12/24). What comes next is a paragraph apart, not part of a list's last point.
+fn cut_off(head: &str) -> String {
+    let head = head.trim_end();
+    let fence = |l: &str| l.trim_start().starts_with("```");
+    if head.lines().filter(|l| fence(l)).count() % 2 == 1 {
+        return format!("{head}\n…\n```");
+    }
+    if head.ends_with('…') {
+        head.to_owned()
+    } else if head.lines().last().is_some_and(fence) {
+        format!("{head}\n\n…")
+    } else {
+        format!("{head} …")
+    }
 }
 
 #[cfg(test)]
