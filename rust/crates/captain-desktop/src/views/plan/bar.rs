@@ -202,8 +202,8 @@ impl PlanPage {
                     .disabled(wait)
                     .on_click(cx.listener(|p, _, _, cx| p.hand_over(cx))),
                 t!(
-                    "负责人改好后会再交上来；想直接批准，先点「不改了」",
-                    "The leader changes the plan and submits it again; to approve as it is, press “Keep it” first"
+                    "负责人改好后会再交上来；想直接批准，先选回推荐的",
+                    "The leader changes the plan and submits it again; to approve as it is, pick the recommended options again"
                 ),
                 parts::key(APPROVE_KEY),
             )

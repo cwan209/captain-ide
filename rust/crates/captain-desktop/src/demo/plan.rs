@@ -58,13 +58,29 @@ const CHILDREN: [Child; 3] = [
 /// The plan in parts, and the text core makes of it (`plans/parts.rs`).
 pub const PROSE: &str = r#"网络抖动时 capi 不再直接失败：最多重试 3 次；写操作不重试。
 
+Background: 现在断网一两秒，任何命令都直接报错，得自己再敲一遍。
+
 改 2 个文件 · 做完开一个草稿 PR
 
 ### Decisions
 
-**重试放在 client 层**
+To decide: 重试写在哪一层？
+
+Background: 一条命令从命令行到后台要过三层代码，哪一层都能加重试。放得越靠里，管到的命令越多。
+
+**放在 client 层**
 
 所有命令都走这里，改一处就够，各个命令不用知道重试。
+
+What it does: 发请求的那个函数外面包一层重试
+
+For: 所有命令一次都有，以后新加的也有
+
+Against: 哪些能重发要另外列一张表
+
+Effort: 小，改 1 个文件
+
+Subtasks: 不变，还是 3 个
 
 `captain-client/src/control.rs`
 
@@ -80,6 +96,35 @@ pub const PROSE: &str = r#"网络抖动时 capi 不再直接失败：最多重�
 ```
 
 Alternative: 每个命令自己重试
+
+What it does: 每个命令里各写一段重试
+
+For: 每个命令可以有自己的次数和间隔
+
+Against: 二十多个命令都要改，新命令容易漏
+
+Effort: 大，改二十多个文件
+
+Subtasks: 「client 层加指数退避」拆成 4 个
+
+```diff
+ fn task_list(c: &Client) -> Reply {
+-    c.call("task.list", &json!({}))
++    retry(3, || c.call("task.list", &json!({})))
+ }
+```
+
+Alternative: 后台来重试
+
+What it does: 命令先交给后台，由后台重发
+
+For: 关掉终端也会继续重试
+
+Against: 连不上后台时正好帮不上忙
+
+Effort: 中，要改协议
+
+Subtasks: 多 1 个：协议加一个新方法
 
 **能重试的调用写成一张表**
 
@@ -122,16 +167,44 @@ fn parts() -> Value {
     };
     json!({
         "goal": "网络抖动时 capi 不再直接失败：最多重试 3 次；写操作不重试。",
+        "background": "现在断网一两秒，任何命令都直接报错，得自己再敲一遍。",
         "facts": ["改 2 个文件", "做完开一个草稿 PR"],
         "decisions": [
             {
-                "choice": "重试放在 client 层",
+                "question": "重试写在哪一层？",
+                "background": "一条命令从命令行到后台要过三层代码，哪一层都能加重试。放得越靠里，管到的命令越多。",
+                "choice": "放在 client 层",
                 "why": "所有命令都走这里，改一处就够，各个命令不用知道重试。",
-                "alternative": "每个命令自己重试",
+                "details": {
+                    "does": "发请求的那个函数外面包一层重试",
+                    "pros": "所有命令一次都有，以后新加的也有",
+                    "cons": "哪些能重发要另外列一张表",
+                    "effort": "小，改 1 个文件",
+                    "changes": "不变，还是 3 个",
+                },
                 "snippet": {
                     "lang": "diff", "path": "captain-client/src/control.rs",
                     "code": block("control.rs"),
                 },
+                "alternatives": [
+                    {
+                        "choice": "每个命令自己重试",
+                        "does": "每个命令里各写一段重试",
+                        "pros": "每个命令可以有自己的次数和间隔",
+                        "cons": "二十多个命令都要改，新命令容易漏",
+                        "effort": "大，改二十多个文件",
+                        "changes": "「client 层加指数退避」拆成 4 个",
+                        "snippet": {"lang": "diff", "code": block("拆成 4 个")},
+                    },
+                    {
+                        "choice": "后台来重试",
+                        "does": "命令先交给后台，由后台重发",
+                        "pros": "关掉终端也会继续重试",
+                        "cons": "连不上后台时正好帮不上忙",
+                        "effort": "中，要改协议",
+                        "changes": "多 1 个：协议加一个新方法",
+                    },
+                ],
             },
             {
                 "choice": "能重试的调用写成一张表",

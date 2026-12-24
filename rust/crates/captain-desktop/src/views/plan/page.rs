@@ -2,7 +2,7 @@
 //! the review bar, the comment column and the task table. This file holds the state; `flow.rs`,
 //! `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use captain_client::CallOptions;
@@ -81,10 +81,12 @@ pub struct PlanPage {
     pub(super) folded: Option<Range<usize>>,
     /// The text is shown without its empty plan: the task ran straight away.
     pub(super) bare: bool,
-    /// Decisions whose code shows in full, `true` for the other choice's.
-    pub(super) all_code: HashSet<(usize, bool)>,
-    /// Decisions the person wants the other way, by their words (`swaps.rs`).
-    pub(super) swaps: Vec<String>,
+    /// Decisions whose code the person opened (`true`) or closed.
+    pub(super) code_open: HashMap<usize, bool>,
+    /// How many options of a decision fit next to each other (`compare.rs`).
+    pub(super) abreast: usize,
+    /// Decisions the person wants another way, each with the option picked (`swaps.rs`).
+    pub(super) swaps: Vec<(String, String)>,
     /// The review the picks went out with: they stay on the page until the writer submits again.
     pub(super) handed: Option<String>,
     /// What someone else changed since the person read the plan (`unread.rs`).
@@ -212,7 +214,8 @@ impl PlanPage {
             shut: false,
             folded: None,
             bare: false,
-            all_code: HashSet::new(),
+            code_open: HashMap::new(),
+            abreast: 1,
             swaps: Vec::new(),
             handed: None,
             unread: Unread::default(),
@@ -445,13 +448,18 @@ impl Render for PlanPage {
         self.paint_highlights(cx);
         let room = self.room(window);
         cx.on_next_frame(window, move |p, window, cx| {
-            if (p.room(window) < BESIDE) != (room < BESIDE) {
+            if (p.room(window) < BESIDE) != (room < BESIDE) || p.fits(window) != p.abreast {
                 cx.notify();
             }
         });
         let narrow = room < BESIDE;
         if std::mem::replace(&mut self.narrow, narrow) != narrow {
             self.lay_out(cx);
+        }
+        let abreast = self.fits(window);
+        if std::mem::replace(&mut self.abreast, abreast) != abreast {
+            // Another height for every decision, also off screen.
+            self.doc.list.remeasure_items(0..self.doc.rows.len());
         }
         let inline = self.comments_inline();
         if self.table.update(cx, |t, cx| t.pushed_add(window, cx)) {

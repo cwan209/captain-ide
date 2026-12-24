@@ -1,5 +1,5 @@
-//! "换成…" on a decision: the person picks the other choice, sees its code, and hands every pick to
-//! the plan's writer in one go. Nothing is sent before that, and nothing is approved over it.
+//! Another option of a decision (`compare.rs`): the person picks it, and hands every pick to the
+//! plan's writer in one go. Nothing is sent before that, and nothing is approved over it.
 
 use gpui_kit::Context;
 
@@ -11,15 +11,14 @@ use crate::{t, tf};
 
 /// The picks as the plan's writer reads them; `None` when nothing was picked.
 #[must_use]
-pub(super) fn note(parts: &Parts, picked: &[String]) -> Option<String> {
+pub(super) fn note(parts: &Parts, picked: &[(String, String)]) -> Option<String> {
     let lines: Vec<String> = chosen(parts, picked)
-        .filter_map(|d| {
-            let to = d.alternative.as_deref()?;
-            Some(tf!(
+        .map(|(d, to)| {
+            tf!(
                 "- 把「{}」换成「{to}」",
                 "- Instead of “{}”, go with “{to}”",
                 d.choice
-            ))
+            )
         })
         .collect();
     (!lines.is_empty()).then(|| {
@@ -31,11 +30,23 @@ pub(super) fn note(parts: &Parts, picked: &[String]) -> Option<String> {
     })
 }
 
-fn chosen<'a>(parts: &'a Parts, picked: &'a [String]) -> impl Iterator<Item = &'a Decision> {
-    parts
-        .decisions
+/// The option of `d` that is on: the plan's own, 0, unless another was picked that it still has.
+fn on(d: &Decision, picked: &[(String, String)]) -> usize {
+    picked
         .iter()
-        .filter(|d| d.alternative.is_some() && picked.contains(&d.choice))
+        .find(|(of, _)| *of == d.choice)
+        .and_then(|(_, to)| d.sides().iter().position(|s| s.name == to))
+        .unwrap_or(0)
+}
+
+fn chosen<'a>(
+    parts: &'a Parts,
+    picked: &'a [(String, String)],
+) -> impl Iterator<Item = (&'a Decision, &'a str)> {
+    parts.decisions.iter().filter_map(|d| {
+        let k = on(d, picked);
+        (k > 0).then(|| d.sides().get(k).map(|s| (d, s.name)))?
+    })
 }
 
 impl PlanPage {
@@ -45,8 +56,9 @@ impl PlanPage {
         self.parts().map_or(0, |p| chosen(p, &self.swaps).count())
     }
 
-    pub(super) fn is_swapped(&self, d: &Decision) -> bool {
-        d.alternative.is_some() && self.swaps.contains(&d.choice)
+    /// Which option of `d` is on.
+    pub(super) fn picked(&self, d: &Decision) -> usize {
+        on(d, &self.swaps)
     }
 
     /// Whether picks can be handed over now: a plan that waits for the person, its writer still.
@@ -56,12 +68,11 @@ impl PlanPage {
             && !self.reworking(cx)
     }
 
-    pub(super) fn swap(&mut self, choice: &str, cx: &mut Context<Self>) {
-        match self.swaps.iter().position(|c| c == choice) {
-            Some(i) => {
-                self.swaps.remove(i);
-            }
-            None => self.swaps.push(choice.to_owned()),
+    /// Option `k` of `d`; the plan's own is no change.
+    pub(super) fn pick(&mut self, d: &Decision, k: usize, cx: &mut Context<Self>) {
+        self.swaps.retain(|(of, _)| *of != d.choice);
+        if let Some(side) = d.sides().get(k).filter(|_| k > 0) {
+            self.swaps.push((d.choice.clone(), side.name.to_owned()));
         }
         cx.notify();
     }
@@ -103,11 +114,16 @@ mod tests {
             decisions: vec![d("Python", Some("Rust")), d("先设计", None)],
             ..Parts::default()
         };
-        let pick = |s: &[&str]| -> Vec<String> { s.iter().map(|s| (*s).to_owned()).collect() };
+        let pick = |s: &[(&str, &str)]| -> Vec<(String, String)> {
+            s.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect()
+        };
+        let all = [("Python", "Rust"), ("先设计", "先写"), ("旧的", "Rust")];
         assert_eq!(
-            note(&p, &pick(&["Python", "先设计", "旧的"])).as_deref(),
+            note(&p, &pick(&all)).as_deref(),
             Some("这几个决定换一下：\n- 把「Python」换成「Rust」")
         );
-        assert_eq!(note(&p, &pick(&["旧的"])), None);
+        // An option that the plan no longer has.
+        assert_eq!(note(&p, &pick(&[("Python", "Go")])), None);
+        assert_eq!(note(&p, &pick(&[("旧的", "Rust")])), None);
     }
 }
