@@ -189,3 +189,31 @@ async fn a_tree_planned_earlier_moves_to_what_was_merged_while_it_has_no_commit(
     assert!(!h.wt.start_from_newest(&root.id).await.unwrap());
     assert_eq!(sh_git(&at, &["rev-parse", "HEAD"]), own);
 }
+
+#[tokio::test]
+async fn a_clone_of_one_branch_notes_what_it_pushes() {
+    let h = host();
+    let only = "+refs/heads/main:refs/remotes/origin/main";
+    sh_git(&h.repo, &["config", "remote.origin.fetch", only]);
+    for file in ["a.txt", "b.txt"] {
+        sh_git(&h.repo, &["checkout", "-q", "-B", "quoll/a"]);
+        commit_file(&h.repo, file, "x\n");
+        assert_eq!(h.wt.push(&h.repo, "quoll/a").await.code, 0);
+        assert_eq!(
+            sh_git(&h.repo, &["rev-parse", "refs/remotes/origin/quoll/a"]),
+            sh_git(&h.repo, &["rev-parse", "HEAD"])
+        );
+        // By these words Quoll knows its own commits there from somebody else's.
+        let why = ["reflog", "-1", "--format=%gs", "origin/quoll/a"];
+        assert_eq!(sh_git(&h.repo, &why), "update by push");
+    }
+    // Refused, it notes nothing.
+    let sent = sh_git(&h.repo, &["rev-parse", "HEAD"]);
+    sh_git(&h.repo, &["reset", "-q", "--hard", "main"]);
+    commit_file(&h.repo, "c.txt", "x\n");
+    assert_ne!(h.wt.push(&h.repo, "quoll/a").await.code, 0);
+    assert_eq!(
+        sh_git(&h.repo, &["rev-parse", "refs/remotes/origin/quoll/a"]),
+        sent
+    );
+}
