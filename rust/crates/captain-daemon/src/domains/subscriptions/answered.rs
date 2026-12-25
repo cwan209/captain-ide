@@ -5,8 +5,11 @@ use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState};
 use captain_protocol::CaptainError;
 
+use super::pr_links::prs_in;
 use crate::store::Store;
 
+/// The card's address may go on to the comment itself, `#issuecomment-…`: with the whole address
+/// compared, no such card ever closed (real Claude, 12/25).
 fn is_comment_on(a: &Ask, url: &str) -> bool {
     let mut lines = a.body.lines();
     let first = lines.next().unwrap_or_default();
@@ -15,7 +18,10 @@ fn is_comment_on(a: &Ask, url: &str) -> bool {
         && [": new comment by @", ": new review by @"]
             .iter()
             .any(|w| first.contains(w))
-        && lines.next() == Some(url)
+        && prs_in(url).first().is_some_and(|(pr, _)| {
+            let there = prs_in(lines.next().unwrap_or_default());
+            there.first().is_some_and(|(key, _)| key == pr)
+        })
 }
 
 /// Closes the card about a comment on the PR at `url`, which has an answer now. With several it is
@@ -68,14 +74,14 @@ mod tests {
             card("CI failed on 0f3a", URL),
             card("new comment by @ana", &format!("{URL}1")),
         );
-        let ana = card("new comment by @ana", URL);
+        let ana = card("new comment by @ana", &format!("{URL}#issuecomment-31"));
         close_answered(&s, URL).unwrap();
         assert!(!is_open(&ana));
         assert!(is_open(&ci) && is_open(&other));
 
         let (ana, ben) = (
             card("new comment by @ana", URL),
-            card("new review by @ben", URL),
+            card("new review by @ben", &format!("{URL}#pullrequestreview-5")),
         );
         close_answered(&s, URL).unwrap();
         assert!(is_open(&ana) && is_open(&ben));
