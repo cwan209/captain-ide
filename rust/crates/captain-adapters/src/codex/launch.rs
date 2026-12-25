@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::instructions::instructions;
 use super::toml::{array, string, table};
-use super::{hooks, permissions};
+use super::{hooks, permissions, servers};
 use crate::claude_code::input::as_message;
 use crate::claude_code::launch::build_env;
 use crate::types::{
@@ -94,7 +94,8 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         "notify=[]".to_owned(),
         "tui.show_tooltips=false".to_owned(),
     ];
-    if p.load_user_settings != Some(true) {
+    // Plugins and apps bring MCP servers too, which act with the person's accounts.
+    if p.load_user_settings != Some(true) || p.no_user_mcp != Some(false) {
         config.push("features.plugins=false".to_owned());
         config.push("features.apps=false".to_owned());
     }
@@ -103,6 +104,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
     }
     config.extend(approvals(p.permission_mode));
     config.extend(permissions::config(spec));
+    config.extend(servers::config(spec));
     config.extend(hooks::config(&spec.cap_path, asks, deny_file.as_deref()));
 
     let mut args: Vec<String> = Vec::new();

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::screen;
+use super::{price, screen};
 use crate::claude_code::translate::Translator;
 use crate::types::{
     AgentEvent, BlockedKind, ErrorKind, RawSignal, Ref, RefKind, RunContext, RunState,
@@ -118,6 +118,29 @@ fn model_request(data: &Value) -> Vec<AgentEvent> {
         _ => None,
     };
     event.into_iter().collect()
+}
+
+/// What a request cost, a subagent's too.
+pub(super) fn cost(raw: &RawSignal) -> Option<f64> {
+    match raw {
+        RawSignal::Hook { name, data } if name == "PostModelRequest" => {
+            price::usd(data["model"].as_str()?, &data["token_usage"])
+        }
+        _ => None,
+    }
+}
+
+pub(super) const fn spent(total: f64) -> AgentEvent {
+    AgentEvent::Usage {
+        source: UsageSource::Stream,
+        estimate: true,
+        cost_usd: Some(total),
+        tokens_in: None,
+        tokens_out: None,
+        ctx_tokens: None,
+        ctx_window: None,
+        ctx_pct: None,
+    }
 }
 
 fn context(data: &Value) -> Option<AgentEvent> {

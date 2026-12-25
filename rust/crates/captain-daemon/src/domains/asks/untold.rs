@@ -12,6 +12,7 @@ use captain_protocol::ErrorCode;
 
 use super::{Asks, goes_on};
 use crate::domains::heard::agents_are_back;
+use crate::domains::runs::service::posts;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::run_control::short_id;
 
@@ -23,6 +24,17 @@ pub(super) fn file(home: &Path) -> InFlightFile<String> {
 }
 
 impl Asks {
+    /// Posts the words the person agreed to on this card.
+    pub(super) fn post(self: &Arc<Self>, ask: Ask, again: bool) {
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            me.rt.run_control().post_agreed(&ask, again).await;
+            if !me.rt.shutdown.is_cancelled() {
+                me.untold.forget(&ask.id);
+            }
+        });
+    }
+
     /// Gives the answer `by` gave to the run that asked.
     pub(super) fn tell_asker(self: &Arc<Self>, ask: Ask, by: String) {
         let me = Arc::clone(self);
@@ -86,6 +98,7 @@ impl Asks {
             }
             for (id, by) in left {
                 match me.store.query(|c| c.ask_get(&id)) {
+                    Ok(got) if posts::is_agreed(&got.ask) => me.post(got.ask, true),
                     Ok(got) if got.ask.state == AskState::Answered => me.tell_asker(got.ask, by),
                     // Deleted with its task.
                     _ => me.untold.forget(&id),

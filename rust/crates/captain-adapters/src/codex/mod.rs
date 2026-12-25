@@ -4,18 +4,27 @@ pub mod hooks;
 mod instructions;
 pub mod launch;
 pub mod permissions;
+mod price;
 pub mod screen;
+mod servers;
+mod session_log;
 mod toml;
 mod translate;
 
 pub use launch::is_codex_model;
 
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
 use crate::claude_code::translate::Translator;
-use crate::claude_code::{approval_reply, bracketed_paste, prompt_note_reply};
+use crate::claude_code::{
+    approval_reply, bracketed_paste, posting, prompt_note_reply, refusal_reply,
+};
 use crate::types::{
-    Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, Judged, LaunchPlan,
-    MessageSource, PlanError, RawSignal, RunContext, ScreenProbe, SendAction, SignalSource,
-    SpawnSpec, ToolStep,
+    Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, ClosingReply, Judged,
+    LaunchPlan, MessageSource, PlanError, Posting, RawSignal, RunContext, ScreenProbe, SendAction,
+    SessionCommand, SessionStep, SignalSource, SpawnSpec, ToolStep,
 };
 
 /// Heads what the person did not write: Codex takes every message for theirs.
@@ -28,6 +37,8 @@ const QUIT: &str = "\u{4}";
 pub struct Codex {
     /// Codex took over Claude's hooks, names and payloads.
     hooks: Translator,
+    /// Dollars each run spent so far. A resumed session is a new run and counts from 0.
+    spent: Mutex<HashMap<String, f64>>,
 }
 
 impl Codex {
@@ -87,7 +98,14 @@ impl Adapter for Codex {
     }
 
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent> {
-        translate::translate(&self.hooks, raw, ctx)
+        let mut events = translate::translate(&self.hooks, raw, ctx);
+        if let Some(usd) = translate::cost(raw) {
+            let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
+            let total = spent.entry(ctx.run_id.to_owned()).or_default();
+            *total += usd;
+            events.push(translate::spent(*total));
+        }
+        events
     }
 
     fn tool_step(&self, raw: &RawSignal) -> Option<ToolStep> {
@@ -106,7 +124,35 @@ impl Adapter for Codex {
         Some(prompt_note_reply(note))
     }
 
+    fn posting(&self, signal: &str, payload: &serde_json::Value) -> Option<Posting> {
+        posting(signal, payload)
+    }
+
+    fn refusal_reply(&self, why: &str) -> Option<String> {
+        Some(refusal_reply(why))
+    }
+
+    fn session_commands(&self, log: &str) -> Vec<SessionCommand> {
+        session_log::commands(log)
+    }
+
+    fn session_log_dirs(&self, env: &BTreeMap<String, String>, session_ref: &str) -> Vec<PathBuf> {
+        session_log::dirs(env, session_ref)
+    }
+
+    fn session_steps(&self, log: &str) -> Vec<SessionStep> {
+        session_log::steps(log)
+    }
+
+    fn session_closing(&self, log: &str) -> Option<ClosingReply> {
+        session_log::closing(log)
+    }
+
     fn forget(&self, run_id: &str) {
         self.hooks.forget(run_id);
+        self.spent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(run_id);
     }
 }
