@@ -36,6 +36,8 @@ pub mod strip;
 pub mod tab_keys;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod task_keys;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod window_keys;
 pub mod window_state;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

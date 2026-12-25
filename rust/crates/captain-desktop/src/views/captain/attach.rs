@@ -149,6 +149,13 @@ pub fn delete(image: &Saved) {
 }
 
 fn failed(name: &str, e: &std::io::Error) -> String {
+    if e.kind() == ErrorKind::IsADirectory {
+        return tf!(
+            "{} 是文件夹，没有加上",
+            "{} is a folder and was not added",
+            name
+        );
+    }
     let why = match e.kind() {
         ErrorKind::NotFound => t!("文件不在了", "the file is gone").to_owned(),
         ErrorKind::PermissionDenied => t!("没有权限读它", "no permission to read it").to_owned(),
@@ -328,6 +335,11 @@ mod tests {
         assert_eq!(
             save(&to, Source::File(tmp.path().join("gone.png"))).unwrap_err(),
             "没能加上 gone.png：文件不在了"
+        );
+        std::fs::create_dir(tmp.path().join("pics")).unwrap();
+        assert_eq!(
+            save(&to, Source::File(tmp.path().join("pics"))).unwrap_err(),
+            "pics 是文件夹，没有加上"
         );
         assert!(!to.exists());
         let jpg = save(&to, Source::Bytes(b"\xff\xd8\xff\xe0".to_vec())).unwrap();

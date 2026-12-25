@@ -148,6 +148,20 @@ impl Edit {
             effort: n.effort.clone().unwrap_or_default(),
         }
     }
+
+    /// Everything in it as one text, to see whether it is still the same.
+    #[must_use]
+    pub fn all(&self) -> String {
+        [
+            &self.title,
+            &self.brief,
+            &self.acceptance,
+            &self.model,
+            &self.effort,
+        ]
+        .map(String::as_str)
+        .join("\0")
+    }
 }
 
 /// Why the form can't be saved, if it can't.
