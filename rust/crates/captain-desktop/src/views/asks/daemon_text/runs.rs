@@ -17,6 +17,8 @@ const NOT_TRUSTED_END: &str = ". Open `claude` there once";
 const TRUST_OPEN: &str = "Claude is showing its workspace trust dialog in ";
 const TRUST_OPEN_END: &str = ". Quoll does not answer it";
 const UNDELIVERED: &str = "A message could not be delivered safely";
+/// What the daemon adds to the person's words for the chat agent (`captain/digest.rs`).
+const FOR_QUOLL: &str = "\n\n[system] The task list as it is now";
 const BY_ITSELF: &str = "the message goes by itself once that is closed";
 const SOURCE: &str = " keeps failing to poll: ";
 const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
@@ -151,6 +153,7 @@ pub(super) fn runs(b: &str) -> Option<Said> {
     }
     if b.starts_with(UNDELIVERED) {
         let (why, text) = b.split_once("): ")?;
+        let text = text.split_once(FOR_QUOLL).map_or(text, |(said, _)| said);
         let lines: Vec<String> = text.trim().lines().map(|l| format!("> {l}")).collect();
         let text = lines.join("\n");
         // Who does not know that it goes by itself sends it twice (12/23).

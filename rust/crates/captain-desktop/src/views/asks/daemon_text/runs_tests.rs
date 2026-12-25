@@ -3,7 +3,7 @@ use super::super::testkit::{ask, daemon_writes, reads_well};
 use super::*;
 
 #[test]
-fn the_cards_read_well() {
+fn a_folder_claude_does_not_trust_is_named_with_the_way_out() {
     let run = Some("r_01a2");
     reads_well(vec![
         (
@@ -24,6 +24,13 @@ fn the_cards_read_well() {
             "/w/shop",
             Next::Terminal,
         ),
+    ]);
+}
+
+#[test]
+fn the_cards_read_well() {
+    let run = Some("r_01a2");
+    reads_well(vec![
         (
             ask(
                 "question",
@@ -259,13 +266,16 @@ fn the_daemon_still_writes_every_marker() {
         ),
         ("runs/service/early_exit.rs", &[TOO_OLD]),
         ("sources/defaults.rs", &[SOURCE]),
+        ("captain/digest.rs", &[FOR_QUOLL.trim_start()]),
     ]);
 }
 
 #[test]
 fn a_message_that_waits_says_that_it_goes_by_itself() {
     let text = |why: &str| {
-        let body = format!("A message could not be delivered safely{why}: Use euros\nnot dollars");
+        let body = format!(
+            "A message could not be delivered safely{why}: Use euros\nnot dollars{FOR_QUOLL} (open top-level tasks): - none"
+        );
         said(&ask("stuck", Some("r_1"), &body)).unwrap().text
     };
     let waits = text(
