@@ -348,7 +348,7 @@ impl Runs {
             resume: req.resume.as_ref().map(|r| captain_adapters::Resume {
                 note: r.note.clone(),
             }),
-            interactive: if req.headless {
+            interactive: if req.headless && adapter.capabilities().headless {
                 Some(false)
             } else {
                 req.interactive.then_some(true)

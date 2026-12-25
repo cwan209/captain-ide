@@ -35,6 +35,13 @@ pub fn can_be(model: &str, role: AgentRole) -> bool {
     role != AgentRole::Captain || !codex::is_codex_model(model)
 }
 
+/// Whether the agent of `model` can run without a terminal. One that cannot also keeps no budget of
+/// its own and sends no bill at the end of a turn.
+#[must_use]
+pub fn runs_headless(model: &str) -> bool {
+    !codex::is_codex_model(model)
+}
+
 /// The variable that names an agent's program, when it is not the one on the `PATH`.
 #[must_use]
 pub fn path_variable(agent: &str) -> &'static str {
@@ -63,5 +70,8 @@ mod tests {
         assert!(can_be("codex", AgentRole::Verifier) && can_be("codex", AgentRole::Leader));
         assert!(can_be("codex", AgentRole::Worker) && !can_be("codex", AgentRole::Captain));
         assert!(can_be("opus", AgentRole::Leader));
+        for (model, agent) in [("opus", "claude-code"), ("codex", "codex")] {
+            assert_eq!(runs_headless(model), all()[agent].capabilities().headless);
+        }
     }
 }
