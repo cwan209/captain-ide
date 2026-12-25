@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Captain;
+use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
 use super::pr_stacked::pointed_at_main;
@@ -100,7 +101,7 @@ pub(super) fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn spoken(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
+pub(super) fn spoken(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     m.origin == Origin::User && m.kind == CaptainMessageKind::UserText && !is_recalled(items, &m.id)
 }
 
@@ -425,6 +426,9 @@ impl Captain {
         if matches!(p.action, Action::Merge | Action::Close) {
             self.rt.bus.emit(&PrMoved);
         }
+        if p.action == Action::Comment {
+            self.close_cards_for(url, text)?;
+        }
         self.note(&run.id, &row);
         begun.over(&row);
         let zh = answer_in(&p.words, self.reply_language()) == ReplyLanguage::Zh;
@@ -489,6 +493,11 @@ impl Captain {
             let open = open_prs(&p.url).await.unwrap_or_default();
             let own = self.own_prs()?.into_iter().collect();
             found = order(&page.items, &cards, p, now, &open, &own);
+        }
+        if found.is_err()
+            && let Some(id) = agreed(&page.items, &self.open_cards()?, p, now)
+        {
+            found = Ok(id);
         }
         let id = found.map_err(|why| {
             CaptainError::new(ErrorCode::Forbidden, format!("Not done: {why}."))

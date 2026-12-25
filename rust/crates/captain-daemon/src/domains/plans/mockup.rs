@@ -75,6 +75,14 @@ fn check(html: &str, pages: &[MockupPage]) -> Result<(), CaptainError> {
             "put styles and scripts into the file, draw pictures as inline SVG, and use the fonts of the system",
         ));
     }
+    if let Some(word) = placeholder(&lower) {
+        return Err(refused(
+            format!(
+                "the mockup shows a placeholder (\"{word}\"), and the person judges the page as it stands"
+            ),
+            "put a fitting picture there (a photo as `data:`, or a drawn SVG that could stay) or the real words",
+        ));
+    }
     for p in pages {
         let name = p.at.trim_start_matches('#');
         if !html.contains(name) {
@@ -85,6 +93,41 @@ fn check(html: &str, pages: &[MockupPage]) -> Result<(), CaptainError> {
         }
     }
     Ok(())
+}
+
+/// What stands where a picture or a text is missing. A field's own `placeholder` is none, so only the
+/// words between the tags count. Luke's first website kept such labels to the end (12/25).
+fn placeholder(lower: &str) -> Option<&'static str> {
+    const WORDS: &[&str] = &[
+        "lorem ipsum",
+        "placeholder",
+        "photo here",
+        "image here",
+        "picture here",
+        "占位",
+        "图片待",
+        "照片待",
+        "此处放",
+        "这里放",
+    ];
+    let mut shown = lower.to_owned();
+    for (from, to) in [
+        ("<script", "</script"),
+        ("<style", "</style"),
+        ("<!--", "-->"),
+    ] {
+        while let Some(at) = shown.find(from) {
+            let end = shown[at..]
+                .find(to)
+                .map_or(shown.len(), |n| at + n + to.len());
+            shown.replace_range(at..end, "");
+        }
+    }
+    let texts = shown
+        .split('<')
+        .map(|s| s.split_once('>').map_or(s, |(_, text)| text));
+    let text: String = texts.collect::<Vec<_>>().join(" ");
+    WORDS.iter().find(|w| text.contains(*w)).copied()
 }
 
 /// Beside its place first, so that a stop half-way leaves no broken file under a hash that is right.
@@ -192,12 +235,16 @@ mod tests {
     fn a_mockup_works_without_a_connection_and_knows_its_pages() {
         let ok = "<html><body data-v=home><a href=\"https://x.example\">x</a></body></html>";
         assert!(check(ok, &page("#home")).is_ok());
+        let field = "<html><style>.placeholder{}</style><input placeholder=\"home\">";
+        assert!(check(field, &page("#home")).is_ok());
         assert!(check(ok, &page("#book")).is_err());
         assert!(check("# Home", &page("#Home")).is_err());
         for bad in [
             "<html><img src=\"https://x.example/a.png\">home",
             "<html><link rel=stylesheet href=//fonts.example/c>home",
             "<html><style>@import 'a.css'</style>home",
+            "<html><p>home</p><div class=pic>老师照片（占位）</div>",
+            "<html><p>home</p>Lorem <!-- x -->Ipsum",
         ] {
             assert!(check(bad, &page("#home")).is_err(), "{bad}");
         }

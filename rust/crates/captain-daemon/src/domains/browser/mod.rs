@@ -321,6 +321,12 @@ impl Browser {
     /// The tree's browser, started if needed.
     async fn session(&self, root: &str) -> Result<Arc<Session>, CaptainError> {
         let mut map = self.sessions.lock().await;
+        // Its Chrome must be gone before another uses the same profile.
+        if map.get(root).is_some_and(|s| !s.is_alive())
+            && let Some(dead) = map.remove(root)
+        {
+            dead.stop().await;
+        }
         map.retain(|_, s| s.is_alive());
         if let Some(s) = map.get(root) {
             s.touch();
@@ -381,7 +387,7 @@ impl Browser {
         };
         let s = found.ok_or_else(|| {
             err(ErrorCode::NotFound, format!("no browser tab {tab}"))
-                .with_hint("capi browser list shows the open tabs; a browser closes when idle")
+                .with_hint("capi browser list shows the open tabs. A browser closes when idle, or when it stops answering: capi browser open starts it again")
         })?;
         if is_agent(call) {
             let mine = self.tree_of_call(call, None)?;
@@ -467,6 +473,8 @@ impl Browser {
     }
 
     async fn tick(&self) {
+        let running: Vec<Arc<Session>> = self.sessions.lock().await.values().cloned().collect();
+        futures_util::future::join_all(running.iter().map(|s| s.check_pulse())).await;
         let idle = self.opts.idle.unwrap_or_else(|| {
             // A `Duration` panics on a number it can't hold; a year is as good as never.
             let m = self.opts.config().idle_minutes.unwrap_or(10.0);
@@ -480,6 +488,7 @@ impl Browser {
                 s.stop_unwatched(Duration::from_secs(10));
                 if !s.is_alive() {
                     tracing::warn!(root, "browser exited");
+                    gone.push(Arc::clone(s));
                     return false;
                 }
                 if s.idle_for() > idle {
@@ -490,7 +499,9 @@ impl Browser {
             });
         }
         for s in gone {
-            tracing::info!(root = %s.root, "closing an idle browser");
+            if s.is_alive() {
+                tracing::info!(root = %s.root, "closing an idle browser");
+            }
             s.stop().await;
         }
     }

@@ -77,9 +77,21 @@ pub fn kind(data: &Data, node: Option<&Node>, queued: bool, asked: Option<Instan
     } else if root.phase == "draft" || node.is_some_and(|n| n.phase == "draft") {
         Empty::Draft(draft(data, root, asked))
     } else {
-        node.and_then(|n| by_itself(data, n))
+        node.and_then(|n| versions(data, n).or_else(|| by_itself(data, n)))
             .map_or(Empty::Idle, Empty::ByItself)
     }
+}
+
+/// Its eval waits for a pick: "start a run" stood right under the card that says nothing goes on
+/// before that (exploratory, 12/25).
+fn versions(data: &Data, n: &Node) -> Option<String> {
+    data.waits_for_pick(&n.id).then(|| {
+        t!(
+            "选了版本之后，它的 agent 会在这里接着做。",
+            "Once you pick a version, its agent goes on here."
+        )
+        .to_owned()
+    })
 }
 
 /// How an approved task without an agent gets one, when that needs nobody. Right after a plan was
@@ -408,6 +420,7 @@ fn nobody_yet(line: String, muted: Hsla) -> AnyElement {
 mod tests {
     use super::*;
     use crate::store::model::{Ask, Run};
+    use crate::store::picks;
     use crate::views::task::fixtures::{dep, node, tree, with_run};
     use serde_json::json;
 
@@ -541,5 +554,10 @@ mod tests {
         assert_eq!(says(&d, "t_3"), "Idle");
         d.nodes.push(node("t_9", None));
         assert_eq!(says(&d, "t_9"), "Idle");
+        d.picks = vec![picks::ask(picks::Row {
+            task_id: "t_9".into(),
+            ..picks::Row::default()
+        })];
+        assert_eq!(says(&d, "t_9"), "选了版本之后，它的 agent 会在这里接着做。");
     }
 }

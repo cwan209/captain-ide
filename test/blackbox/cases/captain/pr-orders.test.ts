@@ -1,6 +1,6 @@
 // Luke 12/24: "Surely you don't need opus to just approve a pr". One thing the person asks for on a
 // PR is done by Captain through the daemon, which checks the person's own words itself.
-import type { CaptainMessage, Task } from '@captain/protocol';
+import type { Ask, CaptainMessage, Task } from '@captain/protocol';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -196,6 +196,34 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       expect(writes(w)).toHaveLength(posted);
     }
     expect(writes(w)).toEqual([['pr', 'comment', PR, `--body=${text}`]]);
+  });
+
+  // Real Claude, 12/25: "post the one for Ana" was sent back to the card to click.
+  test('a yes in the chat posts what the open card shows, and closes it', async () => {
+    const w = await start();
+    const open = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.map((a) => a.body);
+    const [ana, ben] = ['Yes, added.', 'They lose it.'];
+    const card = (who: string, url: string, text: string) =>
+      asCaptain(
+        w,
+        `capi ask create 'Answer ${who} on ${url} with this?\n\n"${text}"' --route-to user --options 'Post it' --options 'Leave it'`,
+      );
+    const post = (words: string, text: string) =>
+      order(w, `comment ${PR} --words '${words}' --text '${text}'`);
+    await card('Ana', PR, ana);
+    await card('Ben', STACKED, ben);
+    await say(w, '发吧');
+    expect(await post('发吧', ana)).toContain('Not done');
+    await say(w, '给 Ana 的发吧');
+    expect(await post('给 Ana 的发吧', 'Yes, added!')).toContain('Not done');
+    expect(writes(w)).toEqual([]);
+    await post('给 Ana 的发吧', ana);
+    expect(writes(w)).toEqual([['pr', 'comment', PR, `--body=${ana}`]]);
+    expect(await open()).toEqual([expect.stringContaining('Ben')]);
+    // Said once, posted once.
+    expect(await post('给 Ana 的发吧', ana)).toContain('Not done');
+    expect(writes(w)).toHaveLength(1);
   });
 
   test('one card is enough for several PRs when it counts and lists them', async () => {

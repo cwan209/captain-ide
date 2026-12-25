@@ -680,6 +680,7 @@ mod cleanup;
 mod closed;
 mod direct;
 mod exclude;
+mod first_commit;
 mod forget;
 mod gone;
 mod half_merged;
