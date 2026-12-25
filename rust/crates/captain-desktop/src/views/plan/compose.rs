@@ -349,6 +349,10 @@ impl PlanPage {
                     }
                 }))
                 .child(line)
+                .children(
+                    self.pick_hint(cx)
+                        .map(|hint| div().text_xs().text_color(Tone::Muted.hsla(cx)).child(hint)),
+                )
                 .child(
                     div()
                         .id("plan-note-input")

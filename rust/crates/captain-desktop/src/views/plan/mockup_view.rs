@@ -242,20 +242,16 @@ impl PlanPage {
 
     fn mockup_bar(&self, m: &Mockup, at: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
-        let addresses: Vec<String> = m.pages.iter().map(|p| p.at.clone()).collect();
-        // None is on where a link led to a page that the leader did not name.
-        let on = (addresses.iter().position(|a| a == at)).unwrap_or(addresses.len());
-        let turn = {
-            let this = this.clone();
-            move |i: usize, _: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |p, cx| {
-                    if let Some(at) = addresses.get(i) {
-                        p.look_at(at, cx);
-                    }
-                });
-            }
-        };
-        let titles = m.pages.iter().map(|p| p.title.clone());
+        // Buttons and not a strip: with many pages they wrap, and a strip was cut off (Mac 12/25). None is
+        // on where a link led to a page that the leader did not name.
+        let pages = m.pages.iter().enumerate().map(|(i, page)| {
+            let id = SharedString::from(format!("plan-mockup-page-{i}"));
+            let to = page.at.clone();
+            parts::choice(id, page.title.clone(), page.at == at, cx)
+                .small()
+                .on_click(cx.listener(move |p, _, _, cx| p.look_at(&to, cx)))
+        });
+        let pages: Vec<_> = pages.collect();
         let widths = [t!("电脑", "Desktop"), t!("手机", "Phone")];
         let resize = move |i: usize, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |p, cx| {
@@ -269,7 +265,7 @@ impl PlanPage {
         h_flex()
             .w_full()
             .flex_none()
-            .flex_wrap()
+            .items_center()
             .px_4()
             .py_2()
             .gap_2()
@@ -279,9 +275,15 @@ impl PlanPage {
                 parts::secondary("plan-mockup-back", t!("← 计划", "← Plan"), cx)
                     .on_click(cx.listener(|p, _, _, cx| p.look_away(cx))),
             )
-            .child(parts::segmented("plan-mockup-pages", titles, on, turn))
-            .children(self.pick_look(at, cx))
-            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(pages)
+                    .children(self.pick_look(at, cx)),
+            )
             .child(parts::segmented(
                 "plan-mockup-width",
                 widths,
@@ -313,13 +315,7 @@ impl PlanPage {
     /// Writes about the page on show; from then on a click in it says which part is meant.
     fn comment_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let on = self.on_mockup();
-        let view = self.mockup.view.as_ref().map(|v| v.read(cx));
-        let label = if view.is_some_and(|v| v.picking() && !v.stopped()) {
-            t!("点一处，或直接写", "Click a spot, or just write")
-        } else {
-            t!("评论", "Comment")
-        };
-        parts::choice("plan-mockup-comment", label, on, cx).on_click(cx.listener(
+        parts::choice("plan-mockup-comment", t!("评论", "Comment"), on, cx).on_click(cx.listener(
             move |p, _, window, cx| {
                 if on {
                     p.let_go(cx);
@@ -334,6 +330,20 @@ impl PlanPage {
                 p.write_about(about, window, cx);
             },
         ))
+    }
+
+    /// What to do while a click would pick, until one did. Said in the comment box: a longer button
+    /// moved the page under the pointer (Mac 12/25).
+    pub(super) fn pick_hint(&self, cx: &App) -> Option<&'static str> {
+        let whole = matches!(&self.about, Some(About::Quote(q))
+            if q.spot.as_ref().is_some_and(|s| s.at.is_none()));
+        let view = self.mockup.view.as_ref()?.read(cx);
+        (whole && view.picking() && !view.stopped()).then(|| {
+            t!(
+                "想说某一处，就在页面上点它",
+                "To point at a part of the page, click it"
+            )
+        })
     }
 
     /// The comment that is being written is on the mockup.

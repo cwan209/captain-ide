@@ -212,6 +212,27 @@ impl Core {
              LIMIT 1",
             &[&task_id, &run_id],
         )?;
+        Ok(!v.is_null() || self.sent_back_after_run(task_id, run_id)?)
+    }
+
+    /// Whether the person or an agent above took the task out of its check after the run had ended.
+    /// Its leader had stopped the worker first, set all four tasks back to todo, and this one stood
+    /// still while the finished three went on (real Claude, 12/25). Not its own agents: the daemon
+    /// answers those. An agent the person stopped stays stopped.
+    fn sent_back_after_run(&self, task_id: &str, run_id: &str) -> Result<bool> {
+        let v = crate::sql::scalar(
+            &self.conn,
+            "SELECT 1 FROM events e WHERE e.entity = 'task' AND e.entity_id = ?1
+               AND e.type = 'task.updated' AND e.actor <> 'system'
+               AND json_extract(e.payload, '$.before.intent') = 'verify'
+               AND json_extract(e.payload, '$.after.intent') = 'todo'
+               AND e.seq > (SELECT max(seq) FROM events
+                             WHERE entity = 'run' AND entity_id = ?2 AND type = 'run.ended')
+               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = ?1 AND e.actor = 'run:' || r.id)
+               AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = ?2 AND r.last_signal = 'person:stop')
+             LIMIT 1",
+            &[&task_id, &run_id],
+        )?;
         Ok(!v.is_null())
     }
 
