@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::permissions::codex_home;
+use crate::claude_code::commands_log::{MAX_COMMANDS, kept};
 use crate::claude_code::tool_summary::one_line;
-use crate::types::{ClosingReply, SessionStep, StepKind, StepTokens};
+use crate::types::{ClosingReply, SessionCommand, SessionStep, StepKind, StepTokens};
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -157,6 +158,24 @@ pub(super) fn steps(log: &str) -> Vec<SessionStep> {
     out
 }
 
+/// The commands, whole. Codex logs one when it has ended.
+pub(super) fn commands(log: &str) -> Vec<SessionCommand> {
+    records(log)
+        .filter(|(rec, _)| rec["payload"]["type"] == "item_completed")
+        .filter_map(|(rec, ts)| {
+            let step = tool(&rec["payload"], &ts)?;
+            let item = &rec["payload"]["item"];
+            Some(SessionCommand {
+                start: step.start,
+                end: step.end,
+                command: kept(item["command"].as_array()?.last()?.as_str()?),
+                ok: step.ok,
+            })
+        })
+        .take(MAX_COMMANDS)
+        .collect()
+}
+
 pub(super) fn closing(log: &str) -> Option<ClosingReply> {
     let mut last = None;
     for (rec, at) in records(log) {
@@ -229,6 +248,9 @@ mod tests {
             (200, 1000, 50)
         );
         assert_eq!(closing(LOG).unwrap().text, "All done.");
+        let ran = commands(LOG);
+        assert_eq!((ran.len(), ran[0].ok), (1, Some(false)));
+        assert_eq!(ran[0].command, "cargo test");
     }
 
     #[test]

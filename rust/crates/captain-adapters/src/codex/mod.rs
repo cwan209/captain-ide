@@ -18,11 +18,13 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use crate::claude_code::translate::Translator;
-use crate::claude_code::{approval_reply, bracketed_paste, prompt_note_reply};
+use crate::claude_code::{
+    approval_reply, bracketed_paste, posting, prompt_note_reply, refusal_reply,
+};
 use crate::types::{
     Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, ClosingReply, Judged,
-    LaunchPlan, MessageSource, PlanError, RawSignal, RunContext, ScreenProbe, SendAction,
-    SessionStep, SignalSource, SpawnSpec, ToolStep,
+    LaunchPlan, MessageSource, PlanError, Posting, RawSignal, RunContext, ScreenProbe, SendAction,
+    SessionCommand, SessionStep, SignalSource, SpawnSpec, ToolStep,
 };
 
 /// Heads what the person did not write: Codex takes every message for theirs.
@@ -120,6 +122,18 @@ impl Adapter for Codex {
 
     fn prompt_note_reply(&self, note: &str) -> Option<String> {
         Some(prompt_note_reply(note))
+    }
+
+    fn posting(&self, signal: &str, payload: &serde_json::Value) -> Option<Posting> {
+        posting(signal, payload)
+    }
+
+    fn refusal_reply(&self, why: &str) -> Option<String> {
+        Some(refusal_reply(why))
+    }
+
+    fn session_commands(&self, log: &str) -> Vec<SessionCommand> {
+        session_log::commands(log)
     }
 
     fn session_log_dirs(&self, env: &BTreeMap<String, String>, session_ref: &str) -> Vec<PathBuf> {
