@@ -5,8 +5,11 @@ use crate::types::ScreenProbe;
 
 const PROMPT: &str = ">";
 const PROMPT_COL: usize = 2;
-/// Stands in the empty box while agy is in its auto mode, as it is with a Google account.
-const HINT: &str = "> Auto mode: edits & safe commands auto-approved";
+/// What stands in the empty box: a run starts in the first mode, and the person can switch it.
+const HINTS: [&str; 2] = [
+    "> Accept-edits mode: file edits auto-approved",
+    "> Auto mode: edits & safe commands auto-approved",
+];
 
 /// Esc runs no hook: these words are all that says it.
 const STOPPED: &str = "Interrupted · What should Antigravity CLI do instead?";
@@ -43,7 +46,7 @@ pub fn is_at_input_prompt(screen: &ScreenProbe) -> bool {
         && screen
             .lines
             .get(row)
-            .is_some_and(|l| l.trim_end() == PROMPT || l.starts_with(HINT))
+            .is_some_and(|l| l.trim_end() == PROMPT || HINTS.iter().any(|h| l.starts_with(h)))
         && is_rule(screen.lines.get(row - 1))
         && is_rule(screen.lines.get(row + 1))
 }
@@ -85,9 +88,11 @@ mod tests {
     #[test]
     fn only_an_empty_input_box_takes_text() {
         assert!(is_at_input_prompt(&probe(&[RULE, "> ", RULE], 1, 2)));
-        let hint = "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)";
-        assert!(is_at_input_prompt(&probe(&[RULE, hint, RULE], 1, 2)));
-        assert!(!is_at_input_prompt(&probe(&[RULE, hint, RULE], 1, 40)));
+        for mode in HINTS {
+            let hint = format!("{mode} (shift+tab to cycle)");
+            assert!(is_at_input_prompt(&probe(&[RULE, &hint, RULE], 1, 2)));
+            assert!(!is_at_input_prompt(&probe(&[RULE, &hint, RULE], 1, 40)));
+        }
         assert!(!is_at_input_prompt(&probe(&[RULE, "> fix it", RULE], 1, 2)));
         assert!(!is_at_input_prompt(&probe(&["Allow?", ">", "2. No"], 1, 2)));
         assert!(!is_at_input_prompt(&probe(&[], 3, 2)));

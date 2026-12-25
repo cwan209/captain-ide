@@ -47,6 +47,8 @@ fn it_starts_with_the_brief_and_goes_on_with_a_note() {
     assert_eq!(flag(&p, "-i"), Some(spec.brief.as_str()));
     assert_eq!(flag(&p, "--model"), Some("gemini-4-neon"));
     assert_eq!(flag(&p, "--effort"), Some("xhigh"));
+    // Its `auto` has a model look again at what the hook has decided.
+    assert_eq!(flag(&p, "--mode"), Some("accept-edits"));
     assert_eq!(flag(&p, "--conversation"), None);
     assert!(p.env.keys().all(|k| !k.starts_with("CLAUDE")));
 
