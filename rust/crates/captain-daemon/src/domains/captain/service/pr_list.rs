@@ -14,6 +14,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::Captain;
+use super::pr_awaited::{asked_for, is_awaited};
 use crate::clock::ms_from_iso;
 use crate::domains::captain::chat::ChatRow;
 use crate::domains::sources::pr_checks::last_seen;
@@ -30,7 +31,7 @@ const PR_LIST: &str = "pr-list ";
 
 /// How many rows back the last list is looked for. Every command Quoll ran is a row too, so an
 /// afternoon is well over a thousand.
-const LOOK_BACK: i64 = 5000;
+pub(super) const LOOK_BACK: i64 = 5000;
 
 /// The person merges several one after the other; the list is sent anew once.
 const QUIET_MS: i64 = 15_000;
@@ -40,7 +41,7 @@ const LOOK: Duration = Duration::from_secs(8);
 const AT_HAND_MS: i64 = 2 * 3_600_000;
 
 const MERGED: &str = "is merged";
-const PASSED: &str = "its checks passed";
+pub(super) const PASSED: &str = "its checks passed";
 const CLOSED: &str = "is closed without merging";
 
 /// What GitHub can say of a PR that makes the words of a list wrong, and how the PR stands then for
@@ -114,7 +115,7 @@ pub(in crate::domains) fn is_listed(c: &Core, key: &str) -> Result<bool, Captain
 }
 
 /// Those that `list` names.
-fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
+pub(super) fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
     let mut keys = prs_of_tasks(c)?;
     keys.retain(|key| names(list, key));
     Ok(keys)
@@ -132,7 +133,7 @@ pub(in crate::domains) fn prs_at_hand(c: &Core, now_ms: i64) -> Result<Vec<Strin
 }
 
 /// How a PR stands, for the chat agent.
-fn how(pr: &PrStatus) -> &'static str {
+pub(super) fn how(pr: &PrStatus) -> &'static str {
     match (
         pr.state.as_str(),
         pr.mergeable.as_str(),
@@ -178,27 +179,6 @@ fn approval(c: &Core, key: &str) -> Result<Option<String>, CaptainError> {
         return Ok(Some(format!("- {key}: by @{who}{words}")));
     }
     Ok(None)
-}
-
-/// Whether the open PR `key`, whose checks passed at `at`, is what the person waited for: the list
-/// was sent before that, and named no other PR that can be merged. #5 was to be merged "once its
-/// checks pass", and nobody said when they had (real Claude, 12/25). With more to merge the next
-/// list says it.
-fn is_awaited(c: &Core, list: &CaptainMessage, key: &str, at: i64) -> Result<bool, CaptainError> {
-    let ready = |pr: &PrStatus| {
-        pr.state == "OPEN" && pr.review.as_deref() != Some("CHANGES_REQUESTED") && how(pr) == PASSED
-    };
-    if ms_from_iso(&list.created_at).is_none_or(|sent| at <= sent)
-        || !last_seen(c, key)?.is_some_and(|pr| ready(&pr))
-    {
-        return Ok(false);
-    }
-    for other in prs_named(c, &list.body)? {
-        if other != key && last_seen(c, &other)?.is_some_and(|pr| ready(&pr)) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 /// What the chat agent reads when PRs of its list were merged, closed or approved on GitHub; `None`
@@ -452,9 +432,25 @@ impl Captain {
         if gone.is_empty() && (!ended.is_empty() || due(&passed, now).is_empty()) {
             return;
         }
-        match self.store.query(|c| moved_on(c, &gone, &passed)) {
-            Ok(Some(text)) => self.notify(Origin::Agent, &text).await,
-            Ok(None) => {}
+        let news = self.store.query(|c| {
+            let mut asked = Vec::new();
+            // Those the person asked for are told as that, not once more with the list.
+            let mut rest = passed.clone();
+            for (key, at) in &passed {
+                if let Some(text) = asked_for(c, key, *at)? {
+                    rest.remove(key);
+                    asked.push(text);
+                }
+            }
+            asked.extend(moved_on(c, &gone, &rest)?);
+            Ok(asked)
+        });
+        match news {
+            Ok(texts) => {
+                if !texts.is_empty() {
+                    self.notify(Origin::Agent, &texts.join("\n\n")).await;
+                }
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "Quoll does not hear yet that its list of PRs is old");
                 return;
