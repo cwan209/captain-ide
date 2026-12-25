@@ -159,3 +159,49 @@ async fn a_server_that_never_answers_or_never_ends_does_not_hold_the_sign_in() {
     assert!(said[1].contains("(HTTP 403): not enabled"), "{said:?}");
     assert!(said[1].len() < 500);
 }
+
+/// Sends `req` and hangs up before the answer, as an agent that is stopped or a closed tab does.
+async fn hang_up(req: reqwest::RequestBuilder, t: &T) {
+    let before = t.remote.calls("/as/token").len();
+    let call = tokio::spawn(req.send());
+    while t.remote.calls("/as/token").len() == before {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    call.abort();
+    let _ = call.await;
+    // The web server notices, and drops the request.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+}
+
+// The server had spent the old refresh token and the new one was dropped with the request: the
+// person was asked to sign in again after stopping an agent (exploratory test 12/25).
+#[tokio::test]
+async fn an_agent_that_hangs_up_during_a_refresh_costs_no_sign_in() {
+    let (t, _h) = with_cards().await;
+    let port = proxy_port(&t).await;
+    quirk(&t, "slow");
+    let call = http()
+        .post(format!("http://127.0.0.1:{port}/mcp/atl"))
+        .header("authorization", "Bearer tok-captain")
+        .body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    hang_up(call, &t).await;
+    // A daemon that stops right then waits for it too.
+    Arc::clone(&t.svc).stop().await;
+    let kept = t.svc.read_secret("atl").unwrap();
+    assert_eq!(kept.refresh_token.as_deref(), Some("old-rt"));
+}
+
+#[tokio::test]
+async fn a_tab_closed_during_the_sign_in_still_signs_in() {
+    let t = setup().await;
+    add(&t, "atl");
+    let port = proxy_port(&t).await;
+    let login = t.svc.login("atl").await.unwrap();
+    let state = query(&login.authorize_url)["state"].clone();
+    quirk(&t, "slow-code");
+    let url = format!("http://127.0.0.1:{port}/oauth/callback?state={state}&code=c");
+    hang_up(http().get(url), &t).await;
+    Arc::clone(&t.svc).stop().await;
+    let kept = t.svc.read_secret("atl").unwrap();
+    assert_eq!(kept.refresh_token.as_deref(), Some("rt-1"));
+}

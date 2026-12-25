@@ -14,10 +14,15 @@ use serde_json::Value;
 
 use super::input::check_model;
 use crate::config::DaemonConfig;
+use crate::domains::programs::Programs;
+use crate::domains::verify::verifier_model;
 use crate::store::Store;
 
 /// Claude Code without a model's name: Quoll's own default for it.
 pub const ANY_CLAUDE: &str = "claude";
+
+/// Codex without a model's name: the one set in Codex.
+pub const ANY_CODEX: &str = "codex";
 
 /// The roles the person can choose for, as they are named in the file.
 pub const ROLES: [(&str, RunRole, AgentRole); 3] = [
@@ -38,18 +43,31 @@ pub fn written(home: &Path) -> BTreeMap<&'static str, String> {
         .collect()
 }
 
-/// The model the person chose for `role`.
+/// The model the person chose for `role`; without a choice, Codex where it is the only one ready.
 #[must_use]
-pub fn chosen(cfg: &DaemonConfig, role: RunRole) -> Option<String> {
+pub fn chosen(cfg: &DaemonConfig, found: Programs, role: RunRole) -> Option<String> {
     let (name, _, able) = ROLES.iter().find(|(_, r, _)| *r == role)?;
+    let ready = || found.only_codex().then(|| ANY_CODEX.to_owned());
     let model = written(&cfg.home)
         .remove(name)
+        .filter(|m| can_be(m, *able))
+        .or_else(ready)
         .filter(|m| can_be(m, *able))?;
     Some(if model == ANY_CLAUDE {
-        a_claude(&cfg.default_model)
+        a_claude(&usual(cfg, role))
     } else {
         model
     })
+}
+
+/// What `role` runs on when nobody chose and Claude is there.
+#[must_use]
+pub fn usual(cfg: &DaemonConfig, role: RunRole) -> String {
+    if role == RunRole::Verifier {
+        verifier_model(cfg)
+    } else {
+        cfg.default_model.clone()
+    }
 }
 
 fn a_claude(default_model: &str) -> String {
@@ -92,7 +110,8 @@ pub fn newest_run(
 mod tests {
     use super::*;
     use crate::domain::CallOptions;
-    use crate::domains::tasks::inherit::{model_and_effort, ordinary};
+    use crate::domains::programs::Found;
+    use crate::domains::tasks::inherit::{decided, ordinary};
     use crate::testkit::{Harness, live_run};
     use captain_core::Task;
     use captain_protocol::Role;
@@ -106,7 +125,9 @@ mod tests {
     }
 
     fn model(h: &Harness, t: &Task, role: RunRole) -> Option<String> {
-        model_and_effort(&h.rt.config, &h.store, t, role).unwrap().0
+        decided(&h.rt.config, Programs::default(), &h.store, t, role)
+            .unwrap()
+            .0
     }
 
     async fn task(h: &Harness, p: Value) -> Task {
@@ -158,7 +179,7 @@ mod tests {
         let small: Task = serde_json::from_value(out.await.unwrap()["task"].clone()).unwrap();
         let both = |h: &Harness| {
             let (cfg, role) = (&h.rt.config, RunRole::Worker);
-            model_and_effort(cfg, &h.store, &small, role).unwrap()
+            decided(cfg, Programs::default(), &h.store, &small, role).unwrap()
         };
         let low = Some("low".to_owned());
         choose(&h, &json!({"worker": "opus"}));
@@ -166,6 +187,25 @@ mod tests {
         choose(&h, &json!({"worker": "codex"}));
         assert_eq!(both(&h), (Some("codex".into()), low));
         // A plan does not say sonnet for work Codex will do.
-        assert_eq!(ordinary(Role::Leader, &h.rt.config), None);
+        assert_eq!(
+            ordinary(Role::Leader, &h.rt.config, Programs::default()),
+            None
+        );
+    }
+
+    /// Luke 12/25: a new computer with Codex alone just works, as far as Codex can do it.
+    #[tokio::test]
+    async fn without_a_choice_the_program_that_is_ready_gets_the_work() {
+        let h = Harness::new(true).await;
+        let cfg = &h.rt.config;
+        let found = |claude, codex| Programs { claude, codex };
+        let codex_alone = found(Found::SignedOut, Found::SignedIn);
+        let worker = |f| chosen(cfg, f, RunRole::Worker);
+        assert_eq!(worker(codex_alone).as_deref(), Some("codex"));
+        assert_eq!(chosen(cfg, codex_alone, RunRole::Leader), None);
+        assert_eq!(worker(found(Found::SignedIn, Found::SignedIn)), None);
+        assert_eq!(worker(found(Found::Missing, Found::SignedOut)), None);
+        choose(&h, &json!({"worker": "opus"}));
+        assert_eq!(worker(codex_alone).as_deref(), Some("opus"));
     }
 }

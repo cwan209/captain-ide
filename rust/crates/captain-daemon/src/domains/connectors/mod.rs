@@ -22,9 +22,10 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio_util::task::TaskTracker;
 
 use crate::clock::{Clock, iso_from_ms};
-use crate::domain::{Call, Domain, Registry};
+use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::store::Store;
 use files::io_err;
 use oauth::{
@@ -138,6 +139,8 @@ pub struct Connectors {
     cards: OnceLock<Arc<Store>>,
     /// One refresh per connector at a time.
     refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Refreshes and sign-ins under way: a stop waits for them (see [`Self::to_the_end`]).
+    saving: TaskTracker,
 }
 
 impl std::fmt::Debug for Connectors {
@@ -162,6 +165,9 @@ pub struct AddParams {
     pub client_id: Option<String>,
     pub scopes: Option<Vec<String>>,
 }
+
+/// How long a stopping daemon waits for tokens on their way to their file.
+const LAST_SAVE: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn default_roles() -> Vec<AgentRole> {
     vec![AgentRole::Captain]
@@ -259,6 +265,7 @@ impl Connectors {
             files: Mutex::default(),
             cards: OnceLock::new(),
             refreshing: Mutex::default(),
+            saving: TaskTracker::new(),
         })
     }
 
@@ -528,6 +535,18 @@ impl Domain for Connectors {
             Ok(Removed {
                 removed: me.remove(&p.name)?,
             })
+        })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        Box::pin(async move {
+            self.saving.close();
+            if tokio::time::timeout(LAST_SAVE, self.saving.wait())
+                .await
+                .is_err()
+            {
+                tracing::warn!("a connector's sign-in was still under way at the stop");
+            }
         })
     }
 }
