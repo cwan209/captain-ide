@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -145,16 +146,20 @@ async fn handle(State(st): State<McpState>, headers: HeaderMap, body: Bytes) -> 
     let caller = Caller::of_token(grant);
     let reply = mcp::handle(msg, &session, |method, params| {
         let dispatcher = st.dispatcher.clone();
-        async move {
+        let method = method.to_owned();
+        // Its own task: when the client hangs up, this request is dropped wherever it stands, and a
+        // run that was being started stayed queued for good (exploratory test, 12/25).
+        let done = tokio::spawn(async move {
+            let (opts, never) = (CallOptions::default(), CancellationToken::new());
             dispatcher
-                .dispatch(
-                    &caller,
-                    method,
-                    params,
-                    CallOptions::default(),
-                    CancellationToken::new(),
-                )
+                .dispatch(&caller, &method, params, opts, never)
                 .await
+        });
+        async move {
+            done.await.unwrap_or_else(|e| {
+                tracing::error!(error = %e, "an MCP call broke off");
+                Err(*CaptainError::new(ErrorCode::Internal, "the call broke off").body)
+            })
         }
     })
     .await;
