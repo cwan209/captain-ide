@@ -429,13 +429,21 @@ impl Session {
         Ok(())
     }
 
+    async fn capture(&self, session: &str, p: Value) -> Result<Vec<u8>, CaptainError> {
+        let r = self.captured(session, &p).await?;
+        let data = r.get("data").and_then(Value::as_str).unwrap_or("");
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| err(ErrorCode::Internal, format!("screenshot: {e}")))
+    }
+
     /// Without a window, Chrome draws the front tab only: a picture of another one never came. The
     /// front is one for all tabs, so pictures wait for each other, and one whose tab went behind
     /// meanwhile (a link opened a tab) is taken again.
-    async fn capture(&self, session: &str, full_page: bool) -> Result<Value, CaptainError> {
+    async fn captured(&self, session: &str, p: &Value) -> Result<Value, CaptainError> {
         let take = || {
-            let p = json!({ "format": "png", "captureBeyondViewport": full_page });
-            self.cdp.call("Page.captureScreenshot", p, Some(session))
+            self.cdp
+                .call("Page.captureScreenshot", p.clone(), Some(session))
         };
         // A window's picture sometimes never came, and the next one at once.
         let front = || {
@@ -460,21 +468,30 @@ impl Session {
 
     pub async fn screenshot(&self, id: &str, full_page: bool) -> Result<Vec<u8>, CaptainError> {
         let (session, _) = self.ready(id)?;
-        let r = self.capture(&session, full_page).await?;
-        let data = r.get("data").and_then(Value::as_str).unwrap_or("");
-        base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .map_err(|e| err(ErrorCode::Internal, format!("screenshot: {e}")))
+        let p = json!({ "format": "png", "captureBeyondViewport": full_page });
+        self.capture(&session, p).await
     }
 
+    /// A part of the page, `clip` in its own coordinates.
+    pub(super) async fn picture_of(
+        &self,
+        session: &str,
+        clip: Value,
+    ) -> Result<Vec<u8>, CaptainError> {
+        let p = json!({ "format": "png", "captureBeyondViewport": true, "clip": clip });
+        self.capture(session, p).await
+    }
+
+    /// Without `since`, what the page there now said: after a fix and a reload the error of before
+    /// still stood there (real Claude, 12/25).
     #[must_use]
-    pub fn console(&self, id: &str, since: u64) -> Option<(Vec<ConsoleEntry>, u64)> {
+    pub fn console(&self, id: &str, since: Option<u64>) -> Option<(Vec<ConsoleEntry>, u64)> {
         let s = self.lock();
         let t = s.tabs.get(id)?;
         let items: Vec<ConsoleEntry> = t
             .console
             .iter()
-            .filter(|e| e.seq > since)
+            .filter(|e| e.seq > since.unwrap_or(t.console_before))
             .cloned()
             .collect();
         Some((items, t.console_seq))
