@@ -92,6 +92,11 @@ function main(): number {
     return 0;
   }
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
+  if (args[0] === 'api' && args[2] === 'POST' && args[4] === '--input') {
+    const said = ['posted', args[3] ?? '', readFileSync(0, 'utf8')];
+    if (callsFile !== undefined) appendFileSync(callsFile, `${JSON.stringify(said)}\n`);
+    return 0;
+  }
   if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return patch(args, stateFile);
   const access = /^repos\/(.+)\/collaborators\/([^/]+)\/permission$/.exec(args[1] ?? '');
   if (args[0] === 'api' && access !== null) {
@@ -218,6 +223,7 @@ function pr(
       .map((p) => ({
         number: p.number,
         url: url(p.number),
+        title: p.title,
         state: p.state,
         headRefOid: p.headSha,
         baseRefName: p.baseRef,

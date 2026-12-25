@@ -332,3 +332,30 @@ async fn an_agent_that_ended_goes_on_when_its_card_is_answered_so() {
     let last = h.store.query(|c| last_worker(c, &task)).unwrap().unwrap();
     assert_eq!(run, &last.id);
 }
+
+#[tokio::test]
+async fn what_an_agent_set_blocked_goes_on_when_its_card_is_answered_so() {
+    let h = Harness::new(true).await;
+    let mut new = json!({"title": "T", "brief": "b", "acceptance": "a", "phase": "approved"});
+    let id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap().to_owned();
+    let root = id(h.ok("task.create", new.clone()).await);
+    new["parentId"] = json!(root);
+    let leaf = id(h.ok("task.create", new).await);
+    let intent = |t: &str| h.store.query(|c| c.task_get(t)).unwrap().task.task.intent;
+    for task in [&leaf, &root] {
+        set_intent_as(&h.store, "run:r_leader", task, TaskIntent::Blocked);
+        passes(&h, SLOW_PASSES);
+        let card = open(&h).pop().unwrap();
+        assert_eq!(card.task_id.as_ref(), Some(task));
+        h.ok("ask.answer", json!({"id": card.id, "text": GO_ON}))
+            .await;
+        h.domains.watchdog.go_on(&card.id).await.unwrap();
+        assert_eq!(intent(task), TaskIntent::Todo);
+    }
+    assert!(
+        h.runs
+            .calls()
+            .iter()
+            .all(|c| !matches!(c, RunCall::Send(..)))
+    );
+}

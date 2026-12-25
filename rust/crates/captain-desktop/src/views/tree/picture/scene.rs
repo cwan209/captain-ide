@@ -146,15 +146,22 @@ impl TreeView {
     /// Where every box is now, and how much it shows: a new one comes out of the task it is under.
     fn boxes_now(&self, p: &Picture, window: &mut Window, cx: &mut App) -> (Vec<Rect>, Vec<f32>) {
         let all = &p.layout.boxes;
-        if all.len() > TRAVELLERS || self.drawn.is_empty() {
+        if all.len() > TRAVELLERS {
             return (all.clone(), vec![1.; all.len()]);
         }
+        // The first picture, or the first of this size: nothing to come from.
+        let there = self.drawn.is_empty();
         let mut now = Vec::with_capacity(all.len());
         let mut seen = Vec::with_capacity(all.len());
         for (item, to) in p.items.iter().zip(all) {
             let id = |of: &str| SharedString::from(format!("tree-{of}-{}", item.id));
             let above = item.parent.and_then(|i| self.drawn.get(&p.items[i].id));
-            if !self.drawn.contains_key(&item.id)
+            if there {
+                for (of, at) in [("x", to.x), ("y", to.y), ("w", to.w), ("h", to.h)] {
+                    motion::place(id(of), at, window, cx);
+                }
+                motion::place(id("seen"), 1., window, cx);
+            } else if !self.drawn.contains_key(&item.id)
                 && let Some(from) = above
             {
                 let (x, y) = from.middle();
@@ -217,6 +224,7 @@ impl TreeView {
                     cx.defer(move |cx| {
                         let _ = me.update(cx, |this, cx| {
                             this.direct = true;
+                            this.drawn.clear();
                             cx.notify();
                         });
                     });

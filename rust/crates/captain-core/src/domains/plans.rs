@@ -4,6 +4,7 @@ pub(crate) mod decided;
 pub(crate) mod mockup;
 mod opening;
 mod parts;
+mod persons_words;
 mod said_since;
 
 pub use mockup::{MockupPage, PlanMockup, SetMockupParams};

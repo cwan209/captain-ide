@@ -20,11 +20,6 @@ use crate::run_control::short_id;
 /// that never gets through.
 const MOST_REFUSALS: u32 = 2;
 
-/// What a leader hears with the last refusal of a plan that is only too wide. A person had sent a
-/// plan back for a flat one; its leader made it flat, was refused twice and gave up, not knowing
-/// that the next submit goes through (real Claude, 12/24).
-const AS_ASKED: &str = "If the person asked for it this way, leave the tasks as they are and submit again with a note that says so: that submit goes through.";
-
 /// A submit this soon after a refusal was sent without reading it: leaders wrote `capi plan submit …
 /// || capi plan submit …` in one go (real Claude, 12/24). It hears the same again.
 const UNREAD_MS: i64 = 3_000;
@@ -34,6 +29,8 @@ const UNREAD_MS: i64 = 3_000;
 pub(super) struct Told {
     times: u32,
     at_ms: i64,
+    /// What the refused submit said.
+    note: Option<String>,
 }
 
 /// From this many subtasks on, the person needs an introduction to find their way.
@@ -48,7 +45,8 @@ pub(super) struct Gaps {
     briefs: Vec<String>,
     /// Pages that the person would approve without having seen them.
     pages: Vec<String>,
-    /// Levels with too many tasks.
+    /// Levels with many tasks: worth a second look too, and the person hears of it when the leader
+    /// gives no reason.
     wide: Vec<String>,
     /// Worth a second look and maybe right: said with the first refusal, and never to the person.
     look: Vec<String>,
@@ -178,7 +176,9 @@ pub(super) fn noted(note: Option<&str>, gaps: &Gaps) -> Option<String> {
             "This plan makes or changes pages, and its leader did not show you how they will look.",
         );
     }
-    if !gaps.wide.is_empty() {
+    // The leader had its look at that: a note of its own says why it stayed.
+    if !gaps.wide.is_empty() && said.is_empty() {
+        // Cards that are stored say "four", and the app knows this sentence: it stays true.
         said.push("This plan has more than four tasks side by side, in no groups.");
     }
     (!said.is_empty()).then(|| said.join("\n\n"))
@@ -193,36 +193,34 @@ impl PlanReviews {
             .remove(root_id);
     }
 
-    /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. Only too wide after the
-    /// person sent it back, once: they may have asked for just that.
-    pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &Gaps) -> Result<(), CaptainError> {
-        let only_wide = [&gaps.opening, &gaps.pages, &gaps.briefs]
-            .into_iter()
-            .all(Vec::is_empty)
-            && !gaps.wide.is_empty();
-        let most = if only_wide && self.sent_backs(root_id) > 0 {
-            1
-        } else {
-            MOST_REFUSALS
-        };
+    /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. How it is split is said
+    /// with the first refusal only: there the leader may have a reason, which is taken (Luke 12/25).
+    pub(super) fn refuse_gaps(
+        &self,
+        root_id: &str,
+        gaps: &Gaps,
+        note: Option<&str>,
+    ) -> Result<(), CaptainError> {
         let mut told = self
             .told_gaps
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let told = told.entry(root_id.to_owned()).or_default();
         let now = self.rt.clock.now_ms();
-        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS;
+        // Another note is an answer to the refusal: a leader gave its reason within three seconds and
+        // was sent back for the same again (real Claude, 12/25).
+        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS && told.note.as_deref() == note;
         let read = told.times - u32::from(unread);
-        let mut left = [&gaps.opening[..], &gaps.pages, &gaps.briefs, &gaps.wide].concat();
+        let mut left = [&gaps.opening[..], &gaps.pages, &gaps.briefs].concat();
         if read == 0 {
-            left.extend_from_slice(&gaps.look);
+            left.extend([&gaps.wide[..], &gaps.look].concat());
         }
         // The count stays: a plan that is taken now was looked at, and is not held up for the same
         // when its leader submits it again after the plan check.
         if left.is_empty() {
             return Ok(());
         }
-        if read >= most {
+        if read >= MOST_REFUSALS {
             tracing::warn!(
                 task = root_id,
                 gaps = left.len(),
@@ -234,10 +232,8 @@ impl PlanReviews {
             *told = Told {
                 times: read + 1,
                 at_ms: now,
+                note: note.map(str::to_owned),
             };
-        }
-        if only_wide && read + 1 == most {
-            left.push(AS_ASKED.to_owned());
         }
         let id = short_id(root_id);
         Err(CaptainError::new(

@@ -71,6 +71,7 @@ async fn the_draft_trees_leader_writes_and_submits_its_plan() {
     )
     .await["task"]
         .clone();
+    draft(&h, Some(&l), "bench", &json!(root)).await;
     // Nothing is approved before the person approves the whole plan.
     let e = h
         .call_as(
@@ -311,7 +312,10 @@ async fn a_plan_with_pages_needs_a_mockup_or_a_reason() {
     draft(&h, Some(&l), "Public pages", &root).await;
     let bare = json!({"id": root, "parts": {"goal": "A site"}, "expectVersion": 0});
     as_leader(&h, &l, "plan.setParts", bare).await;
-    submit(&h, &l, &root).await.unwrap();
+    // One subtask is worth a second look, but its page may be the whole work.
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(!e.message.contains("draw a mockup"), "{}", e.message);
+    h.rt.clock.advance(60_000);
 
     draft(&h, Some(&l), "Bookings", &root).await;
     let e = submit(&h, &l, &root).await.unwrap_err();
@@ -374,12 +378,12 @@ async fn a_plan_with_gaps_is_refused_twice_at_most() {
 
 /// Luke 12/24: seven tasks in one row, planned twice.
 #[tokio::test]
-async fn a_plan_with_five_side_by_side_or_a_long_row_goes_back_to_its_leader() {
+async fn a_plan_with_seven_side_by_side_or_a_long_row_goes_back_to_its_leader() {
     let h = Harness::new(true).await;
     let root = draft(&h, None, "KV cache", &Value::Null).await;
     let l = h.agent(RunRole::Leader, root.as_str());
     let mut tasks = Vec::new();
-    for title in ["one", "two", "three", "four", "five"] {
+    for title in ["one", "two", "three", "four", "five", "six", "seven"] {
         tasks.push(draft(&h, Some(&l), title, &root).await);
     }
     for w in tasks.windows(2) {
@@ -391,12 +395,13 @@ async fn a_plan_with_five_side_by_side_or_a_long_row_goes_back_to_its_leader() {
     let e = submit(&h, &l, &root).await.unwrap_err();
     assert!(
         e.message
-            .contains("1. \"KV cache\" has 5 subtasks side by side"),
+            .contains("1. \"KV cache\" has 7 subtasks side by side"),
         "{}",
         e.message
     );
     assert!(
-        e.message.contains("2. Under \"KV cache\", 5 subtasks wait"),
+        e.message
+            .contains("2. Under \"KV cache\" nothing runs side by side: its 7"),
         "{}",
         e.message
     );
@@ -421,18 +426,29 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     let h = Harness::new(true).await;
     let root = draft(&h, None, "KV cache", &Value::Null).await;
     let l = h.agent(RunRole::Leader, root.as_str());
-    for title in ["one", "two", "three", "four", "five"] {
+    for title in ["one", "two", "three", "four", "five", "six", "seven"] {
         draft(&h, Some(&l), title, &root).await;
     }
     let p = json!({"id": root, "parts": fast_reads(), "expectVersion": 0});
     as_leader(&h, &l, "plan.setParts", p).await;
-    for last in [false, true] {
-        let e = submit(&h, &l, &root).await.unwrap_err();
-        assert!(e.message.contains("side by side"), "{}", e.message);
-        let way_out = e.message.contains("that submit goes through");
-        assert_eq!(way_out, last, "{}", e.message);
-        h.rt.clock.advance(60_000);
-    }
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(e.message.contains("side by side"), "{}", e.message);
+    assert!(e.message.contains("that goes through"), "{}", e.message);
+    // A reason given at once is an answer; the same words again are not.
+    assert!(submit(&h, &l, &root).await.is_err());
+    let why = json!({"id": root, "note": "Seven pages with nothing in common."});
+    let review = as_leader(&h, &l, "plan.submit", why).await["ask"].clone();
+    let body = review["body"].as_str().unwrap();
+    assert!(body.contains("nothing in common"), "{body}");
+    assert!(!body.contains("side by side"), "{body}");
+    h.ok(
+        "ask.answer",
+        json!({"id": review["id"], "text": "one more look"}),
+    )
+    .await;
+    settle().await;
+    assert!(submit(&h, &l, &root).await.is_err());
+    h.rt.clock.advance(60_000);
     let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
     let body = review["body"].as_str().unwrap();
     assert!(body.contains("more than four tasks side by side"), "{body}");
@@ -446,11 +462,7 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     settle().await;
     h.rt.clock.advance(60_000);
     let e = submit(&h, &l, &root).await.unwrap_err();
-    assert!(
-        e.message.contains("that submit goes through"),
-        "{}",
-        e.message
-    );
+    assert!(e.message.contains("that goes through"), "{}", e.message);
     h.rt.clock.advance(60_000);
     submit(&h, &l, &root).await.unwrap();
     h.ok("plan.check", json!({"id": root})).await;
@@ -477,6 +489,7 @@ async fn a_brief_the_person_cannot_read_goes_back_to_its_leader() {
     let root = draft(&h, None, "KV cache", &Value::Null).await;
     let l = h.agent(RunRole::Leader, root.as_str());
     let task = draft(&h, Some(&l), "engine", &root).await;
+    draft(&h, Some(&l), "bench", &root).await;
     let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
     as_leader(&h, &l, "plan.setProse", prose).await;
     let brief = async |text: &str| {
