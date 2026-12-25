@@ -616,3 +616,22 @@ fn a_click_in_the_picture_goes_to_the_tasks_row(cx: &mut TestAppContext) {
         assert!(row.top() >= bar.top() && row.bottom() <= bar.bottom());
     });
 }
+
+/// Luke 12/25: only what matters is checked by itself, and one switch checks every task.
+#[gpui_kit::test]
+fn a_task_and_the_whole_plan_can_ask_for_checks(cx: &mut TestAppContext) {
+    let (h, _, store) = open_table(cx);
+    open_rows(cx, h);
+    act(cx, h, |w, cx| w.click("table-check-t_0003", cx));
+    act(cx, h, |w, cx| w.click("table-check-all", cx));
+    let up = calls(cx, &store, "task.update");
+    let sent: Vec<_> = up
+        .iter()
+        .map(|c| (c.params["id"].as_str().unwrap(), &c.params["patch"]))
+        .collect();
+    let (own, all) = (
+        serde_json::json!({"verify": "own"}),
+        serde_json::json!({"verify": "all"}),
+    );
+    assert_eq!(sent, [("t_0003", &own), ("t_0001", &all)]);
+}

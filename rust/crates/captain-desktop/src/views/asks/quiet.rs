@@ -111,7 +111,17 @@ pub fn gist(c: &Card) -> Option<String> {
         .map(plain)
         .find(|l| !l.trim().is_empty());
     if let Some(words) = words {
-        return said(&format!("{line} {words}"));
+        let pr = c.asked.as_ref().and_then(|q| {
+            let own = |t: &str| {
+                let lines = t.lines().filter(|l| !l.trim_start().starts_with('>'));
+                lines.map(plain).collect::<Vec<_>>().join("\n")
+            };
+            let around = [&q.context, &q.quoted, &q.notes].map(|t| own(t)).join("\n");
+            let n = the_pr(&around).filter(|_| the_pr(line).is_none())?;
+            Some(format!("#{n} · "))
+        });
+        let pr = pr.unwrap_or_default();
+        return said(&format!("{pr}{line} {words}"));
     }
     // "Comment on #3:" left out the comment the person says yes to (real Claude, 12/25).
     if line.trim_end().ends_with([':', '：']) {
@@ -138,6 +148,14 @@ pub fn gist(c: &Card) -> Option<String> {
         return said(&format!("{} {line}", plain(before)));
     }
     said(line)
+}
+
+/// The number of the first PR that `text` names as `#3`.
+fn the_pr(text: &str) -> Option<&str> {
+    text.split('#').skip(1).find_map(|after| {
+        let end = after.find(|c: char| !c.is_ascii_digit());
+        Some(&after[..end.unwrap_or(after.len())]).filter(|n| !n.is_empty())
+    })
 }
 
 /// Whether a question begins with a word for something that was named before it.
@@ -448,7 +466,12 @@ mod tests {
         let post = format!(
             "用你的名字在 GitHub 上发表这段话？位置：[#3]({url})\n\n> \n> Thanks, **done**.\n> More"
         );
-        let line = "用你的名字在 GitHub 上发表这段话？ Thanks, done.";
+        let line = "#3 · 用你的名字在 GitHub 上发表这段话？ Thanks, done.";
+        assert_eq!(gist("question", &post).as_deref(), Some(line));
+        // Which PR stands above the question, too.
+        let post =
+            format!("Mira 在 [#2 加一列]({url}) 里问了一句。\n要这样回吗？\n\n> Yes, it stays.");
+        let line = "#2 · 要这样回吗？ Yes, it stays.";
         assert_eq!(gist("question", &post).as_deref(), Some(line));
         let post = format!("评论到 [#3]({url})：\n\n> 已改，**谢谢**。\n> 第二行");
         let line = "评论到 #3： 已改，谢谢。";
