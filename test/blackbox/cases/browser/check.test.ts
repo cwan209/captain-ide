@@ -103,6 +103,7 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
           {
             element: "div.prices 'Lesson Price'",
             px: 120,
+            columns: 1,
             width: 1280,
             picture: desktop?.pictures[0],
           },

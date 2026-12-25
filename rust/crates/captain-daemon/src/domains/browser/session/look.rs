@@ -45,7 +45,7 @@ const SCROLL_THROUGH: &str = r"(async()=>{
 /// A box that scrolls by itself hides what does not fit, and the page as a whole looks right: the last
 /// column of a table was cut off and nobody saw it (real verifier, 12/25). What stands in such a box is
 /// not named again, nor a picture or an ornament that its box only cuts. A box of a few pixels is a text
-/// for screen readers.
+/// for screen readers. A table with more than eight columns may well have to scroll.
 const MEASURE: &str = r"(async()=>{
   const d=document, e=d.scrollingElement||d.documentElement;
   const cut=[d.documentElement,d.body].some(x=>x&&/hidden|clip/.test(getComputedStyle(x).overflowX));
@@ -60,6 +60,15 @@ const MEASURE: &str = r"(async()=>{
     }
     return false;
   };
+  const lost=x=>{
+    const end=x.getBoundingClientRect().right;
+    const tables=x.matches('table')?[x]:[...x.querySelectorAll('table')];
+    return Math.max(0,...tables.map(t=>{
+      const cells=[...t.rows].map(r=>[...r.cells]).sort((a,b)=>b.length-a.length)[0]||[];
+      if(cells.length>8) return 0;
+      return cells.filter(c=>{const b=c.getBoundingClientRect(); return b.width>0&&(b.left+b.right)/2>end;}).length;
+    }));
+  };
   for(const x of d.body?d.body.querySelectorAll('*'):[]){
     const px=x.scrollWidth-x.clientWidth;
     if(px<4||x.clientWidth<40||x.clientHeight<8||/^(input|textarea|select)$/i.test(x.tagName)) continue;
@@ -69,7 +78,7 @@ const MEASURE: &str = r"(async()=>{
     named.push(x);
     const text=(x.getAttribute('aria-label')||x.innerText||'').replace(/\s+/g,' ').trim();
     const mark=x.id?'#'+x.id:x.classList.length?'.'+x.classList[0]:'';
-    inside.push({element:x.tagName.toLowerCase()+mark+(text?' \''+(text.length>40?text.slice(0,40)+'…':text)+'\'':''),px});
+    inside.push({element:x.tagName.toLowerCase()+mark+(text?' \''+(text.length>40?text.slice(0,40)+'…':text)+'\'':''),px,columns:lost(x)});
   }
   inside.sort((a,b)=>b.px-a.px);
   return {pageHeight:Math.ceil(Math.max(e.scrollHeight,innerHeight)),
@@ -82,6 +91,9 @@ const MEASURE: &str = r"(async()=>{
 pub struct Inside {
     pub element: String,
     pub px: u32,
+    /// Columns of a table that are out of sight, or more than half. Only for the verdict (`verify/service/cut_off.rs`).
+    #[serde(default, skip_serializing)]
+    pub columns: u32,
 }
 
 #[derive(Debug, Default, Deserialize)]

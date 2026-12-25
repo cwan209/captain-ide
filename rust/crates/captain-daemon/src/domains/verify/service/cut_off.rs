@@ -8,16 +8,25 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 
 use super::{RecordParams, Verify, lessons};
+use crate::domains::subscriptions::service::fence;
 
 /// Of one check: with more, the page has another trouble than these.
 const MOST: usize = 12;
+/// The list has the pages' own words in it.
+const PAGES: &str = "the pages of this work";
+const LONGEST: usize = 8000;
 const NAME: &str = "cut off";
+/// From here on it is a computer's window, not a phone or a tablet.
+const DESKTOP: u32 = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct Cut {
     element: String,
     px: u32,
     width: u32,
+    /// Of a table, those out of sight.
+    #[serde(default)]
+    columns: u32,
     /// Its page from the top.
     #[serde(default)]
     picture: Option<String>,
@@ -73,8 +82,13 @@ fn told((n, (url, c)): (usize, &(String, Cut))) -> String {
         .picture
         .as_deref()
         .unwrap_or("take one with `capi browser check`");
+    let columns = match c.columns {
+        0 => String::new(),
+        1 => ", 1 column with them".to_owned(),
+        n => format!(", {n} columns with them"),
+    };
     format!(
-        "Cut off {}: `{element}` on {url}, {} wide: {} px out of sight. Picture: {picture}",
+        "Cut off {}: `{element}` on {url}, {} wide: {} px out of sight{columns}. Picture: {picture}",
         n + 1,
         c.width,
         c.px
@@ -90,6 +104,23 @@ fn check(found: &[(String, Cut)], p: &RecordParams) -> Result<(), CaptainError> 
         Err(CaptainError::new(ErrorCode::Validation, why)
             .with_hint(format!("nothing was recorded: {hint}")))
     };
+    // Asked whether that was meant so, a verifier with the picture before it said yes, 3 times of 3
+    // (real Claude, 12/25): the box can scroll, and no criterion names the column.
+    let lost: Vec<String> = found
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, c))| c.width >= DESKTOP && c.columns > 0)
+        .map(told)
+        .collect();
+    if !lost.is_empty() {
+        return refused(
+            format!(
+                "on a computer's screen a table of this work hides whole columns, so the person reads it without them. Quoll measured it, and it counts as a fault whatever the criteria name:\n{}",
+                fence(PAGES, &lost.join("\n"), LONGEST)
+            ),
+            "look at the picture with Read. Then record partial, one criterion less than the ones that hold, with a line `- [fail] <page>: at <width> wide the column <name> is out of sight` so that the worker makes the table fit",
+        );
+    }
     let summary = p.summary.to_lowercase();
     let missing = lessons::unnamed(&summary, NAME, found.len());
     if !missing.is_empty() {
@@ -97,7 +128,7 @@ fn check(found: &[(String, Cut)], p: &RecordParams) -> Result<(), CaptainError> 
         return refused(
             format!(
                 "on pages of this work something is cut off or scrolls inside its own box, and the summary does not say whether that is right:\n{}",
-                all.join("\n")
+                fence(PAGES, &all.join("\n"), LONGEST)
             ),
             "open the picture of each with Read, at the width named here. A carousel or a block of code may scroll; a column, a button or words the person needs may not be out of sight, also when one can scroll to them and nothing shows it. Then add a line `Cut off <number>: <meant so | fault>, <what the picture shows>` for each under Details (these words stay English) and record the verdict again: with a fault, partial and a `- [fail] …` line",
         );
@@ -179,6 +210,23 @@ mod tests {
         let [both, ..] = seen;
         assert_eq!(names(&[both, look(list, &[1280], &[])]), want[..2]);
         assert!(names(&[look("about:blank", &[390], &[("table", 390)])]).is_empty());
+    }
+
+    #[test]
+    fn a_table_without_its_last_column_on_a_computer_never_passes() {
+        let at = |width: u32, columns: u32| {
+            let cut = json!([{"element": "div.table-wrap", "px": 491, "columns": columns, "width": width}]);
+            found(&[event(&json!({"tabId": "b_1", "action": "check",
+                "url": "http://localhost:3000/list", "widths": [width], "cutOff": cut}))])
+        };
+        let p = pass("all 5 criteria hold\nCut off 1: meant so, the box scrolls");
+        let e = check(&at(1280, 1), &p).unwrap_err();
+        assert!(e.body.message.contains("1 column with them"), "{e}");
+        check(&at(390, 1), &p).unwrap();
+        check(&at(1280, 0), &p).unwrap();
+        let mut partial = p;
+        partial.result = VerdictResult::Partial;
+        check(&at(1280, 1), &partial).unwrap();
     }
 
     #[test]
