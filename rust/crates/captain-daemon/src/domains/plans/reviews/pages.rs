@@ -3,6 +3,7 @@
 //! is wrong says so in one command (`--without`).
 
 use captain_core::Core;
+use captain_core::domains::plans::PlanMockup;
 use captain_core::domains::tasks::TaskTreeParams;
 use captain_protocol::{CaptainError, for_the_person};
 
@@ -90,6 +91,35 @@ pub(super) fn not_shown(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainE
         })
         .into_iter()
         .collect())
+}
+
+/// Every criterion of Luke's first website was about what it does. It passed them all and was plain
+/// (12/25), and a verifier judges nothing that no criterion asks for.
+const NO_LOOK: &str = "no acceptance criterion holds the built pages to the mockup, so nobody would check how they look: add three to five to the task that waits for all the others, each with a page of the mockup and what a screenshot of the built page shows (\"At 1280 the first screen has the photo across the full width, as mockup page `#home`\")";
+
+/// What a leader hears whose plan has a mockup that nothing is held to.
+pub(super) fn unheld(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
+    let mockup = c.plan_get(root_id)?.plan.and_then(|p| p.mockup);
+    let Some(m) = mockup.filter(|m| m.hash.is_some()) else {
+        return Ok(Vec::new());
+    };
+    let tree = c.task_tree(&TaskTreeParams {
+        root_id: Some(root_id.to_owned()),
+        ..TaskTreeParams::default()
+    })?;
+    let mut live = tree.nodes.iter().filter(|n| is_live_node(n));
+    let held = live.any(|n| asks_for_the_look(&n.task.acceptance, &m));
+    Ok(if held {
+        Vec::new()
+    } else {
+        vec![NO_LOOK.into()]
+    })
+}
+
+fn asks_for_the_look(acceptance: &str, m: &PlanMockup) -> bool {
+    let text = acceptance.to_lowercase();
+    text.contains("mockup")
+        || (m.pages.iter()).any(|p| text.contains(&format!("`{}`", p.at.to_lowercase())))
 }
 
 /// The word that says a task makes something to look at.

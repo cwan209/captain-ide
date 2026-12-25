@@ -13,8 +13,18 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
      address's hash (`#home`), and the links and buttons between them work: a small script shows the
      section on `hashchange` and at the start. A form shows what follows after it is sent; nothing
      is saved or sent anywhere.
-   - Real words in the language of the site, as they would stand there, from the brief: no "Lorem ipsum". What you
-     made up (a price, a name, an address) is an example, and a line on the page says so. For a photo, a plain shape with what will be on it.
+   - Draw the finished page, not a sketch of it: the built pages are held to it, so a plain mockup makes a plain
+     site. A first screen with one strong picture and one thing to do, sizes of type that differ clearly, a few
+     colours that fit the subject, sections that do not all look alike, styled buttons and fields.
+   - Pictures that show the subject, where a site of this kind has them. First what the person has (the brief, the
+     repository, their present site); else photos under a free licence, made small (1400 pixels wide, JPEG) and put
+     into the file as `data:` by a short script (the whole file stays under 2 MB); where you can get none, a drawn SVG
+     that could stay on the finished site. Never a grey box, an empty frame or a label like "photo here": the
+     daemon refuses placeholder words. Do not ask the person for photos: the brief of the task that builds the page
+     says which pictures it uses, from where, and which ones theirs can replace.
+   - Real words in the language of the site, as they would stand there, from the brief. What you made up (a price, a name,
+     an address) is not marked on the page: `opening.after` says in one sentence what is an example, and
+     the task that builds the page names it.
    - It must read well 390 and 1280 pixels wide, with nothing cut off or wider than the window. Look at both once before
      you submit: `python3 -m http.server <port> --bind 127.0.0.1 --directory "$TMPDIR"` in the background,
      `capi browser open http://localhost:<port>/mockup.html#home --json`, `capi browser resize` and
@@ -26,7 +36,11 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
    - With a mockup, `today` and `after` need no drawing: leave them to their text unless
      something other than the pages changes. Do not describe the pages in words.
    - The workers and the verifier get the file the person approved. Name in the agent's part of a brief the
-     page it builds ("mockup page `#lessons`"), and let the subtask that waits for all the others compare the built pages with it.
+     page it builds ("mockup page `#lessons`").
+   - The look is checked like everything else, so it needs criteria: three to five in the task that waits for all the others,
+     and one in each task that builds a page. Each names a page of the mockup and what a screenshot shows: "At 1280 the
+     first screen of the home page has the photo across the full width with the heading on it, as mockup page `#home`".
+     Not "looks modern", which nobody can check. One of them: no page shows a placeholder or an unstyled button or field.
    - When a comment or a pick changes how a page looks, change the mockup and the tasks it concerns together, set
      it again and submit again: what the person approves is what they see.
    When the plan touches pages and a mockup would not help, say why:

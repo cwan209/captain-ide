@@ -11,7 +11,7 @@ use captain_core::domains::tasks::TaskTreeParams;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::briefs::hard_to_read;
-use super::pages::{has_mockup, not_shown};
+use super::pages::{has_mockup, not_shown, unheld};
 use super::{PlanReviews, is_live_node};
 use crate::domains::plans::levels::{one_at_a_time, one_by_one, too_wide};
 use crate::run_control::short_id;
@@ -76,7 +76,12 @@ pub(super) fn find(c: &Core, root_id: &str) -> Result<Gaps, CaptainError> {
         pages: not_shown(c, root_id)?,
         briefs: hard_to_read(c, root_id)?,
         wide: too_wide(c, root_id)?,
-        look: [one_by_one(c, root_id)?, one_at_a_time(c, root_id)?].concat(),
+        look: [
+            one_by_one(c, root_id)?,
+            one_at_a_time(c, root_id)?,
+            unheld(c, root_id)?,
+        ]
+        .concat(),
     })
 }
 
