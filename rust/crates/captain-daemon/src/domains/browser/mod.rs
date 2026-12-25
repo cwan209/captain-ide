@@ -21,6 +21,7 @@ mod params;
 pub mod session;
 mod shots;
 pub mod snapshot;
+mod steps;
 mod uploads;
 
 use params::{
@@ -567,6 +568,7 @@ impl Domain for Browser {
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
         handler!(reg, &self, "browser.open", OpenParams, open);
         handler!(reg, &self, "browser.check", params::CheckParams, check);
+        handler!(reg, &self, "browser.do", params::DoParams, do_steps);
         handler!(reg, &self, "browser.list", TaskOpt, list);
         handler!(reg, &self, "browser.snapshot", TabParams, snapshot);
         handler!(reg, &self, "browser.screenshot", ShotParams, screenshot);

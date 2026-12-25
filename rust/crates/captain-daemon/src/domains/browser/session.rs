@@ -83,6 +83,7 @@ pub struct Tab {
     /// Its page crashed and no other has been asked for since (`session/crash.rs`).
     crashed: bool,
     refs: HashMap<u32, i64>,
+    named: Vec<snapshot::Named>,
     /// Requests under way, while someone waits for the page to be quiet (`session/look.rs`).
     loading: HashSet<String>,
     console: VecDeque<ConsoleEntry>,

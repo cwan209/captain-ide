@@ -187,6 +187,26 @@ export const browserMethods = defineMethods('browser', {
     },
   }),
 
+  do: method({
+    summary:
+      'Do several steps in a tab, each on an element by the name a person reads. Waits for the element or the text by itself, so no sleep and no snapshot in between, and stops at the first step that fails. Steps: "click Save", "accept Delete" (click, and OK to the question it asks), "type Email = a@b.example", "press Enter", "see Saved" and "gone Loading" (wait for a text), "goto <url>", "picture". Several of one name: "click Edit #2"; a kind before the name: "click button Save".',
+    params: TabParams.extend({ steps: z.array(z.string().min(1).max(8192)).min(1).max(40) }),
+    result: Acted.extend({
+      /** The PNG files of the `picture` steps. */
+      pictures: z.array(z.string()),
+      /** New tabs that a step opened. The steps go on in the old one. */
+      opened: z.array(z.string()).optional(),
+    }),
+    mutates: true,
+    perm: TRY,
+    cli: {
+      positional: ['tab', 'steps'],
+      examples: [
+        'capi browser do b_3f2a "type Email = ann@shop.example" "click Sign in" "see Welcome"',
+      ],
+    },
+  }),
+
   list: method({
     summary: "The task tree's browser: running or not, who drives it, allowed hosts, open tabs.",
     params: z.object({ taskId: IdRefSchema.optional() }),
