@@ -14,6 +14,7 @@ use super::hook::{
     APPROVAL_BUDGET, BUDGET, Delivery, HookEnv, NOTE_BUDGET, POST_BUDGET, deliver_signal, hook_env,
     now_iso, read_stdin, spool, writes_on_github,
 };
+use super::hook_own::only_tells_quoll;
 use super::hook_refuse::refused_by;
 use crate::app::Ctx;
 
@@ -117,6 +118,7 @@ fn verdict(call: &Call, rules: Option<&Rules>, own: Option<&str>) -> Verdict {
                 ));
             }
             call.input.get("dangerouslyDisableSandbox") != Some(&json!(true))
+                || only_tells_quoll(command)
         }
         "Write" | "Edit" => text("file_path").is_some_and(|f| may_write(f, rules, own)),
         name => HARMLESS.contains(&name),
@@ -315,6 +317,8 @@ mod tests {
         let out = json!({ "CommandLine": "docker ps", "BypassSandbox": true });
         assert_eq!(of("run_command", &ls, &rules), Verdict::Runs);
         assert_eq!(of("run_command", &out, &rules), Verdict::Beyond);
+        let capi = json!({ "CommandLine": "capi whoami", "BypassSandbox": true });
+        assert_eq!(of("run_command", &capi, &rules), Verdict::Runs);
         assert_eq!(of("jira_create_issue", &json!({}), &rules), Verdict::Beyond);
         for tool in ["run_workflow", "ask_question"] {
             let no = of(tool, &json!({}), &rules);

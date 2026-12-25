@@ -110,7 +110,11 @@ fn every_call_passes_the_hook_that_knows_the_rules() {
     spec.policy.sandbox_escape = Some(false);
     let p = plan(&spec).unwrap();
     assert!(!rules(&p).asks);
-    assert!(!written(&p, "/AGENTS.md").contains("BypassSandbox"));
+    // Outside it only `capi` runs, which has to reach the daemon on macOS.
+    let told = written(&p, "/AGENTS.md");
+    assert!(
+        !told.contains("shows the person a card") && told.contains("Such a command needs no card")
+    );
 }
 
 #[test]

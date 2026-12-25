@@ -5,7 +5,8 @@ use super::log::Reply;
 
 /// Dollars per million tokens of input, output and cache reads (the API's price list, 12/2026),
 /// by how the model's name begins: agy puts the effort at its end.
-const PRICES: [(&str, [f64; 3]); 7] = [
+const PRICES: [(&str, [f64; 3]); 8] = [
+    ("gemini-helium", [1.5, 7.5, 0.075]),
     ("gemini-4-carbon", [4.0, 20.0, 0.20]),
     // Retired 12/15: Google answers with Carbon.
     ("gemini-4-argon", [4.0, 20.0, 0.20]),
@@ -56,6 +57,7 @@ mod tests {
         };
         // 100k at $3, 10k at $15 and 90k at $0.15.
         near(&reply("gemini-4-neon-high", 90_000), 0.4635);
+        near(&reply("gemini-helium-high", 100_000), 0.2325);
         near(&reply("gemini-3.1-pro-low", 100_000), 0.34);
         near(&reply("gemini-3.1-pro-low", 100_001), 0.620_000_4);
         assert_eq!(usd(&reply("gemini-9", 0)), None);

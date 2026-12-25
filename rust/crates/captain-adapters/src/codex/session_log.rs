@@ -27,7 +27,7 @@ const fn civil(days: i64) -> (i64, i64, i64) {
     (year + era * 400 + next, month, day)
 }
 
-fn iso(ms: i64) -> String {
+pub(crate) fn iso(ms: i64) -> String {
     let (y, m, d) = civil(ms.div_euclid(DAY_MS));
     let t = ms.rem_euclid(DAY_MS);
     format!(
