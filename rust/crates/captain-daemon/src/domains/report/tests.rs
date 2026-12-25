@@ -19,7 +19,14 @@ fn ms(t: &str) -> i64 {
     ms_from_iso(t).unwrap_or_default()
 }
 
-fn run(id: &str, task: &str, created: i64, started: i64, ended: Option<i64>, cost: f64) -> Run {
+pub(super) fn run(
+    id: &str,
+    task: &str,
+    created: i64,
+    started: i64,
+    ended: Option<i64>,
+    cost: f64,
+) -> Run {
     serde_json::from_value(json!({
         "id": id, "taskId": task, "role": "worker", "adapter": "claude-code", "model": "opus",
         "effort": null, "cwd": "/w", "sessionRef": "s1", "resumedFrom": null,
