@@ -5,7 +5,7 @@
 //! A model Claude cannot use is the one error Captain can mend: the card takes a model's name,
 //! which is set where the bad one came from, and the run starts again on it.
 
-use captain_adapters::ErrorKind;
+use captain_adapters::{ErrorKind, pick};
 use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::{Ask, AskKind, Run, RunRole, RunState, TaskIntent, TaskPhase};
 use captain_protocol::{AskReason, CaptainError};
@@ -20,8 +20,9 @@ use crate::supervisor::StopOptions;
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
 
-/// Such a card when the error passes; the desktop app reads it too.
-const TRIES_AGAIN: &str = "Quoll has it go on by itself once Claude answers again";
+/// The same after the name of the agent, which need not be Claude.
+const CANNOT_USE: &str = "cannot use the model \"";
+const STOPPED: &str = "stopped with an error on \"";
 
 /// Offered on the card after the default model.
 const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
@@ -96,30 +97,32 @@ impl Runs {
             .unwrap_or_default();
         let said: String = message.trim().chars().take(MAX_SAID).collect();
         let model = &run.model;
+        // The desktop app reads these sentences, with either name.
+        let agent = pick::called(&run.adapter);
         let restartable = matches!(run.role, RunRole::Worker | RunRole::Leader);
         let (body, options) = match (kind, restartable) {
             (ErrorKind::Model, true) => (
                 format!(
-                    "{BAD_MODEL}{model}\" for \"{title}\": there is no such model, or your account may not use it. Answer with a model's name: Quoll sets it on the task and starts it again.\nClaude says: {said}"
+                    "{agent} {CANNOT_USE}{model}\" for \"{title}\": there is no such model, or your account may not use it. Answer with a model's name: Quoll sets it on the task and starts it again.\n{agent} says: {said}"
                 ),
                 offers(&self.opts.default_model, model),
             ),
             // A verifier's model is not the task's: checking again picks one.
             (ErrorKind::Model, false) => (
                 format!(
-                    "{BAD_MODEL}{model}\" to verify \"{title}\": there is no such model, or your account may not use it. Stop this run and verify the task again with another model.\nClaude says: {said}"
+                    "{agent} {CANNOT_USE}{model}\" to verify \"{title}\": there is no such model, or your account may not use it. Stop this run and verify the task again with another model.\n{agent} says: {said}"
                 ),
                 Vec::new(),
             ),
             _ if next_try.is_some() => (
                 format!(
-                    "{FAILED_TURN}{title}\" and waits. {TRIES_AGAIN}. Send it a message to try right now.\nClaude says: {said}"
+                    "{agent} {STOPPED}{title}\" and waits. Quoll has it go on by itself once {agent} answers again. Send it a message to try right now.\n{agent} says: {said}"
                 ),
                 Vec::new(),
             ),
             _ => (
                 format!(
-                    "{FAILED_TURN}{title}\" and waits. Once the cause is gone, send it a message and it goes on.\nClaude says: {said}"
+                    "{agent} {STOPPED}{title}\" and waits. Once the cause is gone, send it a message and it goes on.\n{agent} says: {said}"
                 ),
                 Vec::new(),
             ),

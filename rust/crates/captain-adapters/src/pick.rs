@@ -23,6 +23,12 @@ pub fn agent_of(model: &str) -> &'static str {
     }
 }
 
+/// What a person calls the agent with this id.
+#[must_use]
+pub fn called(agent: &str) -> &'static str {
+    if agent == "codex" { "Codex" } else { "Claude" }
+}
+
 /// Whether the agent of `model` can do `role` at all.
 #[must_use]
 pub fn can_be(model: &str, role: AgentRole) -> bool {
