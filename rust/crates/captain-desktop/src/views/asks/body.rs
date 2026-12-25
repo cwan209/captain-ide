@@ -152,9 +152,11 @@ fn asked(
 ) -> AnyElement {
     let (short, _, folds) = q.folded();
     let context = if open { q.context.clone() } else { short };
+    let quoted = if open { q.quoted.clone() } else { q.quote().0 };
     let listed = c.listed();
     let mut said = vec![q.question.clone()];
     said.extend(listed.iter().cloned());
+    said.extend(Some(quoted.clone()).filter(|s| !s.is_empty()));
     said.extend(Some(context.clone()).filter(|s| !s.is_empty()));
     v_flex()
         .id(SharedString::from(format!("ask-{}-body", c.ask_id)))
@@ -173,6 +175,14 @@ fn asked(
                 .into_iter()
                 .map(|l| div().text_sm().whitespace_normal().child(l)),
         )
+        .when(!quoted.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .whitespace_normal()
+                    .child(texts.markdown(&quoted, cx)),
+            )
+        })
         .when(!context.is_empty(), |d| {
             d.child(quiet(texts.markdown(&context, cx), cx))
         })
