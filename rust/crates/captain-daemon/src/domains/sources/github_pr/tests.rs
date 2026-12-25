@@ -299,6 +299,33 @@ fn approval_merge_and_close() {
     );
 }
 
+/// GitHub gives no decision where no review is required, and an approval with words read as a comment
+/// that waits for somebody (real Claude, 12/25).
+#[test]
+fn an_approval_is_one_without_a_required_review_and_with_words() {
+    let review = |id: u64, state: &str, body: &str| {
+        json!({"databaseId": id, "url": "r", "body": body, "state": state,
+               "authorAssociation": "MEMBER", "author": {"login": "bob"}})
+    };
+    let news = |reviews: Value| {
+        diff(
+            &followed(),
+            &item(pr(json!({"reviews": {"nodes": reviews}}))),
+        )
+    };
+    let asked = review(1, "CHANGES_REQUESTED", "");
+    let approved = news(json!([asked, review(2, "APPROVED", "Thanks.")]));
+    assert_eq!(kinds(&approved), [("pr.commented", "review@2")]);
+    assert_eq!(
+        approved[0].summary,
+        "PR acme/app#12: approved by @bob with a comment"
+    );
+    assert_eq!(approved[0].data["approves"], true);
+    let silent = news(json!([asked, review(2, "APPROVED", "")]));
+    assert_eq!(kinds(&silent), [("pr.approved", "approved@2")]);
+    assert_eq!(kinds(&news(json!([review(2, "APPROVED", ""), asked]))), []);
+}
+
 #[test]
 fn a_review_that_is_only_comments_on_the_code_is_news() {
     let review = |id: u64, by: &str, state: &str, inline: Value| {

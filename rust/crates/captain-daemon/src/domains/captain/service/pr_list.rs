@@ -20,7 +20,7 @@ use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::{NO_CHECKS, PrStatus};
 use crate::domains::sources::service::Sources;
 use crate::domains::subscriptions::pr_links::prs_in;
-use crate::domains::subscriptions::service::Observed;
+use crate::domains::subscriptions::service::{Observed, fence};
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::own_lock;
 
@@ -90,8 +90,8 @@ fn names(list: &str, key: &str) -> bool {
     }
 }
 
-/// The PRs of tasks that `list` names, each once.
-fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
+/// The PRs of tasks, each once.
+fn prs_of_tasks(c: &Core) -> Result<Vec<String>, CaptainError> {
     let all = c.artifact_list(&ArtifactListParams {
         kind: Some("pr".into()),
         ..ArtifactListParams::default()
@@ -100,10 +100,16 @@ fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
         .iter()
         .flat_map(|a| prs_in(&a.ref_))
         .map(|(key, _)| key)
-        .filter(|key| names(list, key))
         .collect();
     keys.sort();
     keys.dedup();
+    Ok(keys)
+}
+
+/// Those that `list` names.
+fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
+    let mut keys = prs_of_tasks(c)?;
+    keys.retain(|key| names(list, key));
     Ok(keys)
 }
 
@@ -135,24 +141,86 @@ fn how(pr: &PrStatus) -> &'static str {
     }
 }
 
-/// What the chat agent reads when PRs of its list were merged or closed on GitHub; `None` when it
-/// names none of them. It called three merged PRs ready to merge for eight minutes, and never said
-/// that a fourth had conflicts (real Claude, 12/25).
-fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
-    let Some(list) = last_list(c)? else {
-        return Ok(None);
-    };
-    let named: Vec<&str> = gone
-        .iter()
-        .filter(|key| names(&list.body, key))
-        .map(String::as_str)
-        .collect();
-    if named.is_empty() {
+/// Who approved the open PR `key` last, and their words, fenced; `None` when nobody did.
+fn approval(c: &Core, key: &str) -> Result<Option<String>, CaptainError> {
+    if last_seen(c, key)?.is_none_or(|pr| pr.state != "OPEN") {
         return Ok(None);
     }
+    for source in c.source_list()? {
+        let Some(item) = c.source_items(&source.id)?.remove(key) else {
+            continue;
+        };
+        let of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+        let comments = item.snapshot.get("comments").and_then(Value::as_array);
+        let decides = |v: &&Value| ["APPROVED", "CHANGES_REQUESTED"].contains(&&*of(v, "state"));
+        let Some(last) = comments.and_then(|all| all.iter().rev().find(decides)) else {
+            continue;
+        };
+        if of(last, "state") != "APPROVED" {
+            return Ok(None);
+        }
+        let (who, words) = (of(last, "author"), of(last, "body"));
+        let words = if words.trim().is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", saying:\n{}",
+                fence(&format!("GitHub @{who}"), &words, 1200)
+            )
+        };
+        return Ok(Some(format!("- {key}: by @{who}{words}")));
+    }
+    Ok(None)
+}
+
+/// What the chat agent reads when PRs of its list were merged, closed or approved on GitHub; `None`
+/// when it names none of them. It called three merged PRs ready to merge for eight minutes, and
+/// never said that a fourth had conflicts; another list went on waiting for a reviewer who had
+/// approved (both real Claude, 12/25).
+fn moved_on(c: &Core, moved: &[String]) -> Result<Option<String>, CaptainError> {
+    let list = last_list(c)?.map_or_else(String::new, |m| m.body);
+    let (mut gone, mut approved) = (Vec::new(), Vec::new());
+    // No card tells the person what a reviewer wrote with an approval, so Quoll hears it either way.
+    let mut beside = Vec::new();
+    let ours = prs_of_tasks(c)?;
+    for key in moved {
+        if !names(&list, key) {
+            let line = approval(c, key)?.filter(|l| l.contains('\n') && ours.contains(key));
+            beside.extend(line);
+            continue;
+        }
+        match approval(c, key)? {
+            Some(line) => approved.push(line),
+            None if last_seen(c, key)?.is_some_and(|pr| pr.state == "OPEN") => {}
+            None => gone.push(key.as_str()),
+        }
+    }
+    let beside = (!beside.is_empty()).then(|| {
+        format!(
+            "Approved on GitHub, not in your list of PRs:\n{}\nWhere the reviewer still asks for something, tell the person in one line. Otherwise say nothing about it.",
+            beside.join("\n")
+        )
+    });
+    let mut news = Vec::new();
+    if !gone.is_empty() {
+        news.push(format!(
+            "Merged or closed on GitHub since your list of PRs: {}.",
+            gone.join(", ")
+        ));
+    }
+    if !approved.is_empty() {
+        news.push(format!(
+            "Approved on GitHub since your list of PRs:\n{}\nWhere the reviewer still asks for something, say so in the list.",
+            approved.join("\n")
+        ));
+    }
+    if news.is_empty() {
+        return Ok(beside);
+    }
+    news.extend(beside);
     let mut left = Vec::new();
-    for key in prs_named(c, &list.body)? {
-        if gone.contains(&key) {
+    for key in prs_named(c, &list)? {
+        if gone.contains(&key.as_str()) {
             continue;
         }
         // No source read it yet, or GitHub did not answer: that is not "closed".
@@ -171,17 +239,17 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
         "None of the others in it is open.".to_owned()
     } else {
         format!(
-            "The others in it, as GitHub had them last:\n{}",
+            "Those of it that are open, as GitHub had them last:\n{}",
             left.join("\n")
         )
     };
     Ok(Some(format!(
-        "Merged or closed on GitHub since your list of PRs: {}. {left}\nBring the list up to date now (`capi captain say --pr-list`), without those and with what holds for the others now. No other step.",
-        named.join(", ")
+        "{}\n{left}\nBring the list up to date now (`capi captain say --pr-list`), with what holds now and without what is merged or closed. No other step.",
+        news.join("\n")
     )))
 }
 
-/// PRs that ended on GitHub, and when, until the person has been through with them. On disk: after
+/// PRs that ended on GitHub or were approved there, and when, until the person has been through with them. On disk: after
 /// a restart meanwhile the list called them ready to merge for good (exploratory round 123, 12/25).
 #[derive(Debug)]
 pub(super) struct Ended {
@@ -316,7 +384,8 @@ impl Captain {
             let mut news = own_lock::lock(&self.ended_prs.news);
             news.at.insert(o.item_key.clone(), (now, *ended));
         }
-        if matches!(kind, "pr.merged" | "pr.closed") {
+        let approves = o.change.data.get("approves") == Some(&Value::Bool(true));
+        if approves || matches!(kind, "pr.merged" | "pr.closed" | "pr.approved") {
             self.ended_prs.keys.set(&o.item_key, now);
         }
     }

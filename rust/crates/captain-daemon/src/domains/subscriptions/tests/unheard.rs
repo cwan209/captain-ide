@@ -142,3 +142,45 @@ async fn a_leaders_copy_of_the_news_is_no_second_card() {
     assert_eq!(about.len(), 1, "{about:?}");
     assert!(!about[0].contains("FYI"), "{about:?}");
 }
+
+/// Its agent ended before it heard `words` of the review `key`.
+async fn reviewed(h: &H, task: &Task, key: &str, words: &str) {
+    let worker = live_run(&h.store, Some(&task.id), RunRole::Worker);
+    let head = json!({"headRef": format!("captain/{}", task.id)});
+    tokio::time::pause();
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN", "comments": []}))],
+        &[("acme/app#12", change("pr.commented", key, words, head))],
+    );
+    settle().await;
+    set_intent(&h.store, &task.id, TaskIntent::Done);
+    ended(h, worker.id);
+    tokio::time::resume();
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait().await;
+    }
+}
+
+/// A colleague's "Thanks, all three are settled." was a red card, and it stayed after the merge
+/// (real Claude, 12/25).
+#[tokio::test]
+async fn an_approval_is_no_card_and_a_merge_closes_the_card_about_a_review() {
+    let h = H::new().await;
+    let task = create(&h.store, json!({"title": "Login", "noRepo": true}));
+    let about = |h: &H| {
+        let all = h.open_asks().into_iter().map(|a| a.body);
+        all.filter(|b| b.contains("@kim")).collect::<Vec<_>>()
+    };
+    reviewed(&h, &task, "review@5", "approved by @kim with a comment").await;
+    assert_eq!(about(&h), Vec::<String>::new());
+    set_intent(&h.store, &task.id, TaskIntent::Todo);
+    reviewed(&h, &task, "review@6", "new review by @kim").await;
+    assert_eq!(about(&h).len(), 1);
+    h.watch.subscriptions.service.retire_finished().unwrap();
+    assert_eq!(about(&h).len(), 1, "still open");
+    h.rt.clock.advance(1_000);
+    h.observe(&[("acme/app#12", json!({"state": "MERGED"}))], &[]);
+    h.watch.subscriptions.service.retire_finished().unwrap();
+    assert_eq!(about(&h), Vec::<String>::new());
+}

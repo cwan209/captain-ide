@@ -69,6 +69,8 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
         .toBe(true);
       await seen('MERGED');
       if (restart) {
+        // The note is on disk some milliseconds after the poll answers; killed before, it is lost.
+        await expect.poll(() => existsSync(join(w.home, 'captain-ended-prs.json'))).toBe(true);
         await w.daemon.kill9();
         await w.daemon.start();
       }
@@ -83,6 +85,37 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
       expect(body).not.toContain('#9');
     },
   );
+
+  // Real Claude, 12/25: a list went on waiting for a reviewer who had approved, and their "Thanks" was
+  // a red card.
+  test('Quoll hears that a PR of its list was approved, and in which words', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { captain: 'captain-pr-list-hash' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new T7`;
+    const url = 'https://github.com/acme/app/pull/7';
+    await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
+    const pr = { repo: 'acme/app', number: 7, headRef: branchOf(task) };
+    w.github?.set([pr]);
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    await w.capJson`captain send ${'hello'}`;
+    const history = async () =>
+      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items;
+    await expect
+      .poll(async () => (await history()).some((m) => m.body === 'Up.'), { timeout: 30_000 })
+      .toBe(true);
+    const words = { id: 1, author: 'kim', association: 'MEMBER', body: 'Thanks, all settled.' };
+    w.github?.set([{ ...pr, comments: [{ ...words, review: 'APPROVED' }] }]);
+    await w.capJson`source poll gh-mine`;
+    const told = async () =>
+      (await history()).find((m) => m.kind === 'user_text' && m.body.includes('list of PRs'))
+        ?.body ?? '';
+    await expect.poll(told, { timeout: 40_000 }).toContain('- acme/app#7: by @kim, saying:');
+    expect(await told()).toContain('Thanks, all settled.');
+    expect(await told()).not.toContain('Merged or closed on GitHub');
+  });
 
   // Real Claude, 12/25: a list sent 19 seconds after a merge called the merged PRs ready to merge.
   // The daemon may have read the news by itself while Quoll wrote (exploratory test, 12/25).
