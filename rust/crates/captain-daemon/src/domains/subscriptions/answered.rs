@@ -1,6 +1,8 @@
 //! The card "new comment by @ana" once the person has answered on that PR through Quoll: it stayed
 //! until the merge, up to nine minutes, with nothing left to do (real Claude, 12/25).
 
+use std::collections::BTreeSet;
+
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState};
 use captain_protocol::CaptainError;
@@ -28,31 +30,87 @@ fn comment_at(a: &Ask) -> Option<&str> {
     lines.next().filter(|_| about)
 }
 
+/// One comment or review of the PR, as far as it says whose answer it is.
+struct Said {
+    at: String,
+    author: String,
+    url: String,
+    body: String,
+    /// The threads on the code it began or wrote in.
+    threads: BTreeSet<u64>,
+}
+
+impl Said {
+    fn of(v: &Value) -> Option<Self> {
+        let of = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+        let inline = v.get("inline").and_then(Value::as_array);
+        let thread = |c: &Value| c.get("thread").or(c.get("id")).and_then(Value::as_u64);
+        Some(Self {
+            at: of("at")?,
+            author: of("author")?,
+            url: of("url")?,
+            body: of("body").unwrap_or_default(),
+            threads: inline.into_iter().flatten().filter_map(thread).collect(),
+        })
+    }
+
+    /// Whether it calls `who` by their login, `@ana`.
+    fn names(&self, who: &str) -> bool {
+        let is_end = |c: char| !(c.is_alphanumeric() || c == '-');
+        let body = self.body.to_lowercase();
+        let who = format!("@{}", who.to_lowercase());
+        body.match_indices(&who)
+            .any(|(i, _)| body[i + who.len()..].chars().next().is_none_or(is_end))
+    }
+
+    /// Whether it is certainly the answer to `to`: written in its thread, or to its author by name.
+    fn is_for(&self, to: &Self) -> bool {
+        self.at > to.at && (!self.threads.is_disjoint(&to.threads) || self.names(&to.author))
+    }
+}
+
 /// Whether the comment that the card `a` is about has an answer on GitHub, by the PR as last read:
-/// the login that Quoll polls with wrote next. An agent answers there itself when the person says
-/// so, and the person can too; the card stayed (real Claude, 12/25). With somebody else's words
-/// right before it, it is not clear whose the answer is for.
+/// the login that Quoll polls with wrote in its thread, or to its author by name, or else wrote
+/// next. An agent answers there itself when the person says so, and the person can too; the card
+/// stayed (real Claude, 12/25). With somebody else's words right before it that nobody answered, it
+/// is not clear whose the answer is for.
 pub fn has_answer(a: &Ask, pr: &Value) -> bool {
-    let of = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
     let (Some(url), Some(viewer), Some(comments)) = (
         comment_at(a),
-        of(pr, "viewer"),
+        pr.get("viewer").and_then(Value::as_str),
         pr.get("comments").and_then(Value::as_array),
     ) else {
         return false;
     };
-    let mut said: Vec<_> = comments
-        .iter()
-        .filter_map(|c| Some((of(c, "at")?, of(c, "author")?, of(c, "url")?)))
-        .collect();
-    said.sort();
-    let Some(at) = said.iter().position(|(_, _, u)| u == url) else {
+    let mut said: Vec<Said> = comments.iter().filter_map(Said::of).collect();
+    said.sort_by(|a, b| (&a.at, &a.url).cmp(&(&b.at, &b.url)));
+    let Some(card) = said.iter().find(|s| s.url == url) else {
         return false;
     };
-    let who = &said[at].1;
-    let before = at.checked_sub(1).map(|i| &said[i].1);
-    let next = said[at + 1..].iter().map(|s| &s.1).find(|w| *w != who);
-    *who != viewer && next == Some(&viewer) && before.is_none_or(|w| *w == viewer || w == who)
+    let who = &card.author;
+    let (own, theirs): (Vec<&Said>, Vec<&Said>) = said.iter().partition(|s| s.author == viewer);
+    if who == viewer {
+        return false;
+    }
+    if own.iter().any(|o| o.is_for(card)) {
+        return true;
+    }
+    // What is certainly between others says nothing about this one.
+    let of_others = |s: &Said| {
+        let other = |t: &&&Said| t.author != *who;
+        if s.author == viewer {
+            theirs.iter().filter(other).any(|t| s.is_for(t))
+        } else {
+            s.author != *who && own.iter().any(|o| o.is_for(s))
+        }
+    };
+    let left: Vec<&Said> = said.iter().filter(|s| !of_others(s)).collect();
+    let Some(at) = left.iter().position(|s| s.url == url) else {
+        return false;
+    };
+    let before = at.checked_sub(1).map(|i| &left[i].author);
+    let next = left[at + 1..].iter().map(|s| &s.author).find(|w| *w != who);
+    next.is_some_and(|w| w == viewer) && before.is_none_or(|w| w == viewer || w == who)
 }
 
 /// Closes the card about a comment on the PR at `url`, which has an answer now. With several it is
@@ -108,6 +166,48 @@ mod tests {
         assert!(!answered(&["ben", "ana", "luke"]), "for ben or for ana");
         assert!(!answered(&["luke", "ana", "ben", "luke"]));
         assert!(!answered(&["luke"]), "not read yet");
+    }
+
+    /// Real Claude, 12/25: both had their answer, and both cards stayed until the merge.
+    #[test]
+    fn a_thread_and_a_name_say_whose_the_answer_is() {
+        let said = |n: u8, who: &str, body: &str, inline: Value| {
+            json!({"at": format!("2026-12-25T00:0{n}:00Z"), "author": who, "body": body,
+                "url": format!("{URL}#c-{n}"), "inline": inline})
+        };
+        let answered = |n: u8, comments: &[Value]| {
+            let card: Ask = serde_json::from_value(json!({
+                "id": "a_1", "seq": 1, "author": "source:s_1", "kind": "event", "state": "open",
+                "body": format!("PR acme/app#7: new review by @x\n{URL}#c-{n}\n<<<external\nWhy?"),
+                "routeTo": "user", "createdAt": "2026-12-25T00:00:00.000Z",
+            }))
+            .unwrap();
+            has_answer(&card, &json!({"viewer": "luke", "comments": comments}))
+        };
+        let mira = said(1, "mira", "How many?", json!([]));
+        let tom = said(2, "tom", "", json!([{"id": 21, "reply": false}]));
+        let to_tom = said(
+            3,
+            "luke",
+            "",
+            json!([{"id": 31, "reply": true, "thread": 21}]),
+        );
+        let plain = said(4, "luke", "Two.", json!([]));
+        let only_tom = [mira.clone(), tom.clone(), to_tom.clone()];
+        assert!(answered(2, &only_tom) && !answered(1, &only_tom));
+        let both = [mira.clone(), tom.clone(), to_tom, plain.clone()];
+        assert!(answered(2, &both) && answered(1, &both));
+        let unclear = [mira.clone(), tom.clone(), plain];
+        assert!(!answered(1, &unclear) && !answered(2, &unclear));
+        let named = [mira, tom, said(3, "luke", "@Mira: two.", json!([]))];
+        assert!(answered(1, &named) && !answered(2, &named));
+        let longer = said(1, "tom", "x", json!([]));
+        let to_another = said(2, "luke", "@tom-b yes", json!([]));
+        assert!(!to_another.is_null() && !Said::of(&to_another).unwrap().names("tom"));
+        assert!(
+            answered(1, &[longer, to_another]),
+            "it is the next one all the same"
+        );
     }
 
     const URL: &str = "https://github.com/acme/app/pull/7";
