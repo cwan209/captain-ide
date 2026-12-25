@@ -12,6 +12,23 @@ pub(super) fn ok(words: &str, before: &[&str], action: Action, text: Option<&str
 }
 
 #[test]
+fn an_order_of_somebody_else_or_a_yes_to_come_is_none() {
+    let link = format!("[#41 Spacing]({PR}) has no bugs");
+    for words in [
+        "Tom 说，合了吧",
+        "Rosa 说可以合",
+        "Rosa 说可以了",
+        "等 Rosa 说可以了，合吧",
+        "Rosa 说可以了，明天合吧",
+        "Rosa 说可以了，#42 合吧",
+        "Ines says it's fine",
+        "Once Ines says it's fine, merge it",
+    ] {
+        assert!(!ok(words, &[&link], Action::Merge, None), "{words}");
+    }
+}
+
+#[test]
 fn plain_orders_pass() {
     let link = format!("[#41 Spacing]({PR}) has no bugs");
     let chat = [link.as_str()];
@@ -45,6 +62,8 @@ fn plain_orders_pass() {
         ("41 直接合了", Action::Merge),
         ("41 也合了吧", Action::Merge),
         ("没问题，合了吧", Action::Merge),
+        ("Rosa 说可以了，合吧", Action::Merge),
+        ("Ines says it's fine, merge it", Action::Merge),
         ("那个 PR 我看过了，合了吧。", Action::Merge),
         ("关了吧", Action::Close),
         ("批了吧", Action::Approve),

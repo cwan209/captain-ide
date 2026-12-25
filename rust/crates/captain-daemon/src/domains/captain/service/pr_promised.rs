@@ -16,7 +16,7 @@ use super::Captain;
 use super::pr::{spoken, squeezed};
 use super::pr_when_done::{against, answered, root_of};
 use crate::clock::iso_from_ms;
-use crate::domains::captain::pr_words::{names_no_task, no_leave};
+use crate::domains::captain::pr_words::{WANTS_FIRST, names_no_task, no_leave};
 use crate::domains::verify::in_flight::InFlightFile;
 
 /// How far back the words may stand: a promise is given when they are said.
@@ -72,8 +72,20 @@ fn no(why: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Forbidden, why.to_owned())
 }
 
+/// `text` with its lines, each squeezed: a quote is known by its line.
+fn squeezed_lines(text: &str) -> String {
+    let lines = text.lines().map(squeezed);
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// Where the person said `words`: a message, or their answer to a card. The newest counts.
-fn said(items: &[CaptainMessage], cards: &[Ask], words: &str) -> Result<Kept, CaptainError> {
+fn said(
+    items: &[CaptainMessage],
+    cards: &[Ask],
+    words: &str,
+    aside: &str,
+) -> Result<Kept, CaptainError> {
+    let aside = squeezed(aside);
     let words = squeezed(words);
     let kept = |source: &str, at: &str| Kept {
         words: words.clone(),
@@ -102,8 +114,24 @@ fn said(items: &[CaptainMessage], cards: &[Ask], words: &str) -> Result<Kept, Ca
             "Not kept: the person did not say this lately. Copy their own words",
         ));
     };
-    match no_leave(whole, &words) {
+    let whole = squeezed_lines(whole);
+    if !aside.is_empty() {
+        if !whole.contains(&aside) || aside.contains(&words) || words.contains(&aside) {
+            return Err(no(
+                "Not kept: what --not-about has must be another part of the same message, copied",
+            ));
+        }
+        if names_no_task(&aside) {
+            return Err(no(
+                "Not kept: the part in --not-about names no other task, so it is about this one too. Do not promise it: a card asks them when it is done",
+            ));
+        }
+    }
+    match no_leave(&whole, &words, &aside) {
         None => Ok(found),
+        Some(why) if aside.is_empty() && why == WANTS_FIRST => Err(no(&format!(
+            "Not kept: {why}. Only when that part is plainly about another task, run this again and add --not-about '<that part, copied>'. Otherwise do not promise it: tell them in a few words that a card asks them when it is done"
+        ))),
         Some(why) => Err(no(&format!(
             "Not kept: {why}. Do not promise it: tell them in a few words that a card asks them when it is done"
         ))),
@@ -162,7 +190,7 @@ impl Captain {
             limit: Some(super::pr_list::LOOK_BACK),
             cursor: None,
         })?;
-        if let Some(other) = &p.not_about {
+        if let Some(other) = p.not_about.as_ref().filter(|_| p.words.is_none()) {
             let Some(before) = before.filter(|k| !k.off) else {
                 return Err(no("nothing was kept for this task: use --words first"));
             };
@@ -186,7 +214,12 @@ impl Captain {
             ));
         }
         let cards = answered(c)?;
-        let kept = said(&page.items, &cards, p.words.as_deref().unwrap_or_default())?;
+        let kept = said(
+            &page.items,
+            &cards,
+            p.words.as_deref().unwrap_or_default(),
+            p.not_about.as_deref().unwrap_or_default(),
+        )?;
         if before.is_some_and(|k| k.off && k.at > kept.at) {
             return Err(no(
                 "Not kept: it was called off after they said this. They have to say it again",
@@ -232,11 +265,21 @@ mod tests {
     fn only_what_the_person_said_is_kept() {
         let wish = "加个搜索框，做完不用问我，直接合并";
         let mut items = vec![typed(1, wish), typed(2, "再加个登录页")];
-        let found = |items: &[CaptainMessage], words: &str| said(items, &[], words);
+        let found = |items: &[CaptainMessage], words: &str| said(items, &[], words, "");
         let kept = found(&items, "做完不用问我，直接合并").unwrap();
         assert_eq!((kept.source.as_str(), kept.off), ("m_1", false));
         assert!(found(&items, "登录页做完直接合并").is_err(), "made up");
         assert!(found(&items, "再加个登录页").is_err(), "says no such thing");
+        // Two tasks in one message: what is about the other one is copied too, and names it.
+        let two = "money 那个做完直接合，names 那个做完我要自己看一眼";
+        let both = [typed(1, two)];
+        let kept = |aside: &str| said(&both, &[], "money 那个做完直接合", aside);
+        let no = kept("").unwrap_err().body.message;
+        assert!(no.contains("--not-about"), "{no}");
+        assert!(kept("names 那个做完我要自己看一眼").is_ok());
+        assert!(kept("我要自己看一眼").is_err(), "names no task");
+        assert!(kept("names 那个先放着").is_err(), "made up");
+        assert!(kept(two).is_err(), "all of it");
         // The agent leaves the condition out of what it copies.
         items.push(typed(3, "登录页做完直接合并，除非动到数据库"));
         let no = found(&items, "登录页做完直接合并").unwrap_err();
