@@ -97,6 +97,23 @@ pub fn start(text: &str) -> Option<String> {
     spans.filter(|s| starts(s)).map(str::to_owned).next()
 }
 
+/// Of the answers of its subtasks, the command that starts one of `sites`: a leader often names the
+/// address alone (real run, 12/25).
+#[must_use]
+pub fn start_below<'a>(
+    sites: &[Site],
+    answers: impl DoubleEndedIterator<Item = &'a str>,
+) -> Option<String> {
+    let same = |text: &str| {
+        read(text)
+            .iter()
+            .any(|s| sites.iter().any(|w| w.port == s.port))
+    };
+    answers
+        .rev()
+        .find_map(|text| start(text).filter(|_| same(text)))
+}
+
 fn starts(command: &str) -> bool {
     // It is copied into a terminal: one line, nothing hidden after it.
     if command.contains(['\n', '\r', ';', '|', '&', '$', '>', '<']) {
@@ -187,6 +204,18 @@ mod tests {
             r"cd '/a/it'\''s' && npm start"
         );
         assert_eq!(from_anywhere("npm start", Path::new("")), "npm start");
+    }
+
+    #[test]
+    fn a_subtask_names_the_command_its_leader_left_out() {
+        let sites = read("http://localhost:3000");
+        let below = |answers: &[&str]| start_below(&sites, answers.iter().copied());
+        let page = "`npm start`, http://localhost:3000/";
+        assert_eq!(below(&[page, "Tables."]).as_deref(), Some("npm start"));
+        assert_eq!(
+            below(&["`npm start`, http://localhost:4000", "`npm start`"]),
+            None
+        );
     }
 
     #[test]
