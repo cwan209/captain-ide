@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
+import type { FakePr } from '../../../fake-gh/state.ts';
 import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { node, until } from '../m3/live-tree.ts';
 
@@ -41,10 +42,11 @@ async function delivered(checks: boolean, checkoutBehind = false) {
     checks: string,
     at: 'pushed' | 'before' = 'pushed',
     state: 'OPEN' | 'MERGED' = 'OPEN',
+    comments: FakePr['comments'] = [],
   ) => {
     const headRef = branchOf(task);
     const headSha = commit(at === 'pushed' ? headRef : 'main');
-    gh.set([{ repo: 'acme/app', number: 1, headRef, headSha, checks, state }]);
+    gh.set([{ repo: 'acme/app', number: 1, headRef, headSha, checks, state, comments }]);
     await w.capJson`source poll gh-mine`;
   };
   await w.capJson`run start ${task.id}`;
@@ -71,6 +73,23 @@ describe.skipIf(!realDaemonAvailable())(
       await look('SUCCESS');
       await until('the news', async () => (await news()).length > 0);
       expect((await news())[0]).toContain('The checks of its PR passed: https://github.com/');
+    });
+
+    // Real Claude, 12/25: a colleague's three comments were worked in, nobody answered them on GitHub,
+    // and the person was not told.
+    test('says that comments on the PR have no answer, until there is one', async () => {
+      const kim = { id: 1, author: 'kim', association: 'MEMBER', at: '2026-12-25T12:00:00Z' };
+      const review = { ...kim, body: 'What about an old cursor?', review: 'COMMENTED' };
+      const asked = await delivered(true);
+      await asked.look('SUCCESS', 'pushed', 'OPEN', [review]);
+      await until('the news', async () => (await asked.news()).length > 0);
+      expect((await asked.news())[0]).toContain('1 comment by @kim on https://github.com/');
+
+      const own = { id: 2, author: 'luke', body: 'It gives 422 now.', at: '2026-12-25T13:00:00Z' };
+      const answered = await delivered(true);
+      await answered.look('SUCCESS', 'pushed', 'OPEN', [review, own]);
+      await until('the news', async () => (await answered.news()).length > 0);
+      expect((await answered.news())[0]).not.toContain('no answer on GitHub');
     });
 
     test('does not take the result of an older commit for it', async () => {

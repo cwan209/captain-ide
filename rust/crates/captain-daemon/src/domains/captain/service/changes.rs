@@ -99,7 +99,7 @@ impl Captain {
             && !(done && self.hold_done(&e.entity_id, &t))
         {
             let t = if done && !needs_no_answer(&t) {
-                t + &self.still_asked(&e.entity_id)
+                t + &self.left_open(&e.entity_id)
             } else {
                 t
             };
