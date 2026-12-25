@@ -155,7 +155,9 @@ describe.skipIf(!realDaemonAvailable())('a task that stands still', { timeout: 1
     await until('A to be blocked', async () => (await node(w, a)).intent === 'blocked');
     const b = await child(w, a, 'B', ['--phase', 'approved']);
     const card = async () =>
-      (await openAsks(w)).find((x) => x.body.includes('which holds up everything under it.'));
+      (await openAsks(w)).find((x) =>
+        x.body.includes('an agent set it blocked, so it does not go on.'),
+      );
     await until('a card', async () => (await card()) !== undefined);
     expect(await card()).toMatchObject({ taskId: a, routeTo: 'user', options: ['Go on'] });
     expect(await workers(w, b.id)).toEqual([]);

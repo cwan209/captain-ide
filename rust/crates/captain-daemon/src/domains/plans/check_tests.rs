@@ -234,7 +234,7 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     assert!(!brief.contains("## The plan's prose"));
     assert!(brief.contains("- unclear, too: several numbered acceptance criteria on one line"));
     assert!(brief.contains("ask for each on its own line"));
-    assert!(brief.contains("- granularity, too: more than four subtasks side by side"));
+    assert!(brief.contains("- granularity, too: a part with only one subtask"));
 }
 
 /// Its end was told before the check knew the run: the check stayed "already running".

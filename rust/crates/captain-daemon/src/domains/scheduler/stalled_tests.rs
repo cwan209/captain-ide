@@ -352,9 +352,30 @@ async fn a_subtask_an_agent_set_blocked_holds_up_what_is_added_under_it() {
     assert_eq!(c.found(), vec![(part.clone(), Why::HeldUp)]);
     blocked("user");
     assert_eq!(c.found(), vec![], "the person paused it");
-    let chat = live_run(&c.h.store, None, RunRole::Captain).id;
-    blocked(&format!("run:{chat}"));
+    blocked("captain");
     assert_eq!(c.found(), vec![], "Quoll paused it for the person");
+}
+
+// Exploratory test 12/25: thousands of random trees, looked at for one nobody told the person about.
+#[tokio::test]
+async fn what_a_leader_set_blocked_before_anyone_worked_on_it_counts() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let leader = c.run(&root, RunRole::Leader, &["working", "idle"]);
+    let part = c.task(Some(&root), "approved").await;
+    let set = |task: &str, to| {
+        c.h.rt.clock.advance(1000);
+        set_intent_as(&c.h.store, &format!("run:{leader}"), task, to);
+    };
+    set(&part, TaskIntent::Blocked);
+    assert_eq!(c.found(), vec![(part.clone(), Why::HeldUp)]);
+    set(&part, TaskIntent::Todo);
+    set(&root, TaskIntent::Blocked);
+    assert_eq!(
+        c.found(),
+        vec![(root.clone(), Why::HeldUp)],
+        "the main task"
+    );
 }
 
 #[tokio::test]
