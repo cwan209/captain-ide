@@ -18,8 +18,7 @@ fn validation(msg: impl Into<String>, hint: impl Into<String>) -> CaptainError {
 }
 
 pub fn check_model(model: &str) -> Result<(), CaptainError> {
-    let hint =
-        "for example: haiku, sonnet, opus, or a full model name; for Codex, codex or a gpt- name";
+    let hint = "for example: haiku, sonnet, opus, or a full model name; for Codex, codex or a gpt- name; for Gemini, gemini or a gemini- name";
     if model.is_empty() || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(validation("a model is one word, its name alone", hint));
     }
