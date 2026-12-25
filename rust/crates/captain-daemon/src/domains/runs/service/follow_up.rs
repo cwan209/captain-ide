@@ -282,9 +282,8 @@ impl Runs {
             from: prev.id.clone(),
             note: Some(note.clone()),
         });
-        let next = self
-            .start_run_as(req, "system", None, Some((&note, origin)))
-            .await?;
+        req.words = Some((note.clone(), origin));
+        let next = self.start_run_as(req, "system", None).await?;
         self.held_passed_on(&prev.id);
         tracing::info!(
             from = prev.id,

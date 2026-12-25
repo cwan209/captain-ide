@@ -484,7 +484,7 @@ impl Runs {
             of: run.id.clone(),
             carry: queued,
         };
-        match Box::pin(self.start_run_as(start.req, "system", Some(restart), None)).await {
+        match Box::pin(self.start_run_as(start.req, "system", Some(restart))).await {
             Ok(fresh) => {
                 tracing::info!(
                     from = run.id,

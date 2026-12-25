@@ -174,6 +174,13 @@ impl Runs {
         self.save_unread(&st, run_id);
     }
 
+    /// The run of [`Self::opens_with`] was not recorded after all.
+    pub(super) fn never_opened(&self, run_id: &str) {
+        let mut st = lock(&self.st);
+        st.drop_sent(run_id, |_| true);
+        self.save_unread(&st, run_id);
+    }
+
     /// The message is on its way to the agent; before it is sent, as the agent may be faster.
     pub(super) fn sending(&self, st: &mut State, run_id: &str, m: &Queued, busy: bool) {
         let sent = st.unread.entry(run_id.to_owned()).or_default();

@@ -246,6 +246,7 @@ impl Runs {
                 headless: false,
                 trial: None,
                 follow_up: false,
+                words: None,
             };
             let checked = self.rt.clock.now_iso();
             let started = match self.prepare(req, "system", None).await {
@@ -401,6 +402,7 @@ impl Runs {
             headless: run.trial_id.is_some(),
             trial: run_trial(run.trial_id.as_ref(), run.variant),
             follow_up: self.is_follow_up(&run.id),
+            words: None,
         };
         // The person just wrote to it or opened its task again, and the new session says that it
         // is new, as the task's history does: no card in Needs you.
