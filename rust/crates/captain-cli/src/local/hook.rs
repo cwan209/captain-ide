@@ -27,6 +27,10 @@ use super::hook_mcp::Rest;
 const BUDGET: Duration = Duration::from_secs(1);
 /// The command waits for this one, so a daemon that hangs may cost it no more.
 const NOTE_BUDGET: Duration = Duration::from_millis(200);
+/// The daemon looks at the PR on GitHub first. Below the hook's timeout: past that the command runs.
+const POST_BUDGET: Duration = Duration::from_secs(40);
+/// Words on GitHub cannot be taken back, so no answer is a no.
+const NOT_NOW: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Not run: Quoll does not answer, and it has to see first what is written on GitHub. Try this once more in a minute; if it still fails, go on without it and say so in your evidence."}}"#;
 /// `PermissionRequest` waits for the person's decision in Captain (§8.2). The daemon gives up first
 /// (24 h less a minute); this only bounds a daemon that hangs. Below the 24 h hook timeout in the
 /// per-run settings, so Claude never sees our hook as failed.
@@ -104,13 +108,32 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         o.insert(HOOK_CLAUDE_PID.to_owned(), json!(pid));
     }
     if event == "PreToolUse" {
+        // The daemon says first whether the words of such a command may go out.
+        let posts = may_post(args, &payload);
+        if posts {
+            let said = deliver_signal(
+                &env,
+                run_id.clone(),
+                token.clone(),
+                &event,
+                &payload,
+                &at,
+                POST_BUDGET,
+            );
+            let no = match said {
+                Delivery::Delivered(reply) => reply,
+                Delivery::Refused => None,
+                Delivery::Unreachable => Some(NOT_NOW.to_owned()),
+            };
+            if let Some(no) = no {
+                let _ = ctx.out.write_all(no.as_bytes());
+                return Ok(0);
+            }
+        }
         pre_tool_use(args, &payload, ctx);
         // The hook every command passes also says that it starts: tests may take minutes, and the
         // daemon hears of a call only once it is over. Lost, it is not worth a replay.
-        if args
-            .get(1)
-            .is_none_or(|a| a == "--sandbox-locked" || a == "--starts")
-        {
+        if !posts && sees_every_command(args) {
             deliver_signal(&env, run_id, token, &event, &payload, &at, NOTE_BUDGET);
         }
         return Ok(0);
@@ -138,6 +161,26 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         _ => {}
     }
     Ok(0)
+}
+
+/// The hook that every command passes, and not one for other tools.
+fn sees_every_command(args: &[String]) -> bool {
+    args.get(1)
+        .is_none_or(|a| a == "--sandbox-locked" || a == "--starts")
+}
+
+/// Whether a command may write on a PR or an issue on GitHub. A rough look: the daemon reads it.
+fn may_post(args: &[String], payload: &Value) -> bool {
+    let command = payload
+        .pointer("/tool_input/command")
+        .and_then(Value::as_str);
+    sees_every_command(args)
+        && command.is_some_and(|c| {
+            ["gh", "github"].iter().any(|w| c.contains(w))
+                && ["comment", "review", "repl", "graphql"]
+                    .iter()
+                    .any(|w| c.contains(w))
+        })
 }
 
 /// Prints what the check named in `args` decides about a call, if anything.
