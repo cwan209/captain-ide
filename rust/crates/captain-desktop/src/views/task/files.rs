@@ -179,7 +179,8 @@ pub fn page(dir: &Path, files: &[File]) -> Option<PathBuf> {
 fn stands_alone(path: &Path) -> bool {
     let mut text = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(HEAD).read_to_end(&mut text));
-    let text = String::from_utf8_lossy(&text).to_ascii_lowercase();
+    let as_written = String::from_utf8_lossy(&text);
+    let text = as_written.to_ascii_lowercase();
     let mut sources = text.split("src=").skip(1).filter_map(|rest| {
         let rest = rest.trim_start_matches(['"', '\'']);
         rest.split(['"', '\'', '>', ' ', '?']).next()
@@ -189,7 +190,89 @@ fn stands_alone(path: &Path) -> bool {
             .iter()
             .any(|e| s.ends_with(e))
     };
-    read.is_ok() && !text.trim().is_empty() && !sources.any(built) && !is_template(&text)
+    read.is_ok()
+        && !text.trim().is_empty()
+        && !sources.any(built)
+        && !is_template(&text)
+        && path
+            .parent()
+            .is_some_and(|folder| has_its_files(folder, &as_written))
+}
+
+/// Whether the styles and scripts the page takes from its own site are there and run as they are. Its
+/// folder is all it can read: `/static/style.css` of a server, or a file above it, leaves it bare.
+fn has_its_files(folder: &Path, text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let tags = |name: &'static str| {
+        low.match_indices(name).map(|(at, _)| {
+            let end = low[at..].find('>').map_or(text.len(), |n| at + n);
+            &text[at..end]
+        })
+    };
+    let own = |url: &str| {
+        let url = url.split(['?', '#']).next().unwrap_or_default();
+        (!url.is_empty() && !url.starts_with("//") && !url.contains(':')).then(|| url.to_owned())
+    };
+    let there = |url: &str| {
+        let inside = url.trim_start_matches('/').trim_start_matches("./");
+        let file = folder.join(inside.replace("%20", " "));
+        (!inside.split('/').any(|part| part == "..") && file.is_file()).then_some(file)
+    };
+    let mut styles = tags("<link")
+        .filter(|t| attribute(t, "rel").is_some_and(|r| r.eq_ignore_ascii_case("stylesheet")))
+        .filter_map(|t| own(attribute(t, "href")?));
+    let mut scripts = tags("<script").filter_map(|t| {
+        let module = attribute(t, "type").is_some_and(|k| k.eq_ignore_ascii_case("module"));
+        Some((own(attribute(t, "src")?)?, module))
+    });
+    styles.all(|url| there(&url).is_some())
+        && scripts
+            .all(|(url, module)| there(&url).is_some_and(|file| !module || !is_to_be_built(&file)))
+}
+
+/// The value of `name` in a tag, with or without quotes.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let low = tag.to_ascii_lowercase();
+    let at = low.match_indices(name).find_map(|(at, _)| {
+        let apart = low[..at].ends_with(|c: char| c.is_ascii_whitespace());
+        let after = at + name.len();
+        (apart && low[after..].starts_with('=')).then_some(after + 1)
+    })?;
+    let value = &tag[at..];
+    let quote = value.chars().next().filter(|c| "\"'".contains(*c));
+    match quote {
+        Some(q) => value[1..].split(q).next(),
+        None => value.split([' ', '\n', '\t', '/', '>']).next(),
+    }
+}
+
+/// Whether a module takes in what only a build can give it: a package by its name, styles, a view.
+fn is_to_be_built(module: &Path) -> bool {
+    let mut text = Vec::new();
+    let read = std::fs::File::open(module).and_then(|f| f.take(HEAD).read_to_end(&mut text));
+    let text = String::from_utf8_lossy(&text);
+    let from = |line: &str| {
+        let line = line.trim();
+        // `import x from 'a'`, `import 'a'`, and the last line of a long one: `} from 'a'`.
+        let rest = line.strip_prefix("import").or(line.strip_prefix('}'))?;
+        let named = rest
+            .rsplit_once(" from ")
+            .map_or(rest, |(_, from)| from)
+            .trim();
+        let quote = named.chars().next().filter(|c| "\"'".contains(*c))?;
+        named[1..].split(quote).next().map(str::to_owned)
+    };
+    let taken_in = |name: String| {
+        let file = [".", "/", "http:", "https:"]
+            .iter()
+            .any(|s| name.starts_with(s));
+        let ends = [
+            ".css", ".scss", ".vue", ".svelte", ".jsx", ".tsx", ".ts", ".svg",
+        ];
+        !file || ends.iter().any(|e| name.ends_with(e))
+    };
+    // With a map of names the page finds packages by itself; rare enough to show the pictures then.
+    read.is_err() || text.lines().filter_map(from).any(taken_in)
 }
 
 /// Whether `text`, in lower case, has marks that a server or a build fills in. Scripts are left out:
@@ -368,6 +451,49 @@ mod tests {
         std::fs::create_dir(dir.path().join("tests")).unwrap();
         std::fs::write(dir.path().join("tests/login.html"), "<form>").unwrap();
         assert_eq!(page(dir.path(), &made(&["tests/login.html"])), None);
+    }
+
+    #[test]
+    fn a_page_that_needs_its_server_or_a_build_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        for (name, text) in [
+            ("style.css", "a{}"),
+            (
+                "App.js",
+                "import { a } from './src/a.js';\nimport 'https://x.example/b.js';",
+            ),
+            (
+                "src/main.js",
+                "import { createApp } from 'vue'\nimport App from './App.vue'",
+            ),
+            ("src/long.js", "import {\n  ref,\n} from 'vue'"),
+            ("src/plain.js", "import './style.css'"),
+        ] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let shows = |head: &str| {
+            std::fs::write(dir.path().join("index.html"), format!("{head}<h1>x</h1>")).unwrap();
+            page(dir.path(), &made(&["index.html"])).is_some()
+        };
+        for head in [
+            r#"<link rel="stylesheet" href="/style.css?v=2"><script src=App.js></script>"#,
+            r#"<link href="./style.css" rel=stylesheet><script type="module" src="/App.js"></script>"#,
+            r#"<link rel="stylesheet" href="https://a.example/b.css"><link rel="icon" href="/no.ico">"#,
+            r#"<script src="//cdn.example/a.js"></script><script>let a = 1</script>"#,
+        ] {
+            assert!(shows(head), "{head}");
+        }
+        for head in [
+            r#"<link rel="stylesheet" href="/static/style.css">"#,
+            r#"<link rel="stylesheet" href="../style.css">"#,
+            r#"<script src="/socket.io/socket.io.js"></script>"#,
+            r#"<script type="module" src="/src/main.js"></script>"#,
+            r#"<script type="module" src="/src/plain.js"></script>"#,
+            r#"<script type="module" src="/src/long.js"></script>"#,
+        ] {
+            assert!(!shows(head), "{head}");
+        }
     }
 
     #[test]
