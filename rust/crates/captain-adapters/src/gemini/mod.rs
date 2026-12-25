@@ -4,7 +4,9 @@
 pub mod hooks;
 mod instructions;
 pub mod launch;
+pub mod log;
 mod permissions;
+pub mod price;
 
 pub use launch::is_gemini_model;
 

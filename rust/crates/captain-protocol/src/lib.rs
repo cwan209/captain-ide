@@ -11,6 +11,7 @@ pub mod ask_reason;
 pub mod brief;
 pub mod error;
 pub mod frame;
+pub mod gemini_call;
 pub mod go_on;
 pub mod id;
 pub mod network_env;
