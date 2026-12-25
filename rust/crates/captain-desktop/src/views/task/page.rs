@@ -563,7 +563,7 @@ impl TaskPage {
                         let say: Say = Rc::new(move |text, failed, cx| {
                             let _ = page.update(cx, |p, cx| p.say(text, failed, cx));
                         });
-                        cx.new(|cx| TreeView::new(store, root, say, cx))
+                        cx.new(|cx| TreeView::new(store, root, say, true, cx))
                     })
                     .clone();
                 let focus = v.read(cx).focus_handle(cx);

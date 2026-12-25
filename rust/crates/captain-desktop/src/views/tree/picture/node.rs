@@ -8,8 +8,8 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, SharedString, TestSupportExt as _, div, px,
 };
 
-use super::TreeView;
 use super::scene::Look;
+use super::{Note, TreeView};
 use crate::ui::menu::{MenuExt as _, Pick};
 use crate::ui::progress;
 use crate::ui::tone::Tone;
@@ -26,7 +26,8 @@ const LINES_FROM: f32 = 0.42;
 impl TreeView {
     pub(super) fn card(&self, item: &Item, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let s = look.scale;
-        let (tone, strength) = edge(item);
+        let note = self.note(&item.id);
+        let (tone, strength) = edge(item, note);
         let selected = self.selected.as_deref() == Some(item.id.as_str());
         let bar = (item.kids > 0 && item.parent.is_some()).then(|| {
             progress::segments(
@@ -59,19 +60,33 @@ impl TreeView {
             .border_color(tone.hsla(cx).opacity(strength))
             .cursor_pointer()
             .hover(|d| d.bg(Tone::Selected.hsla(cx)))
-            .when(item.status == Status::Draft, Styled::border_dashed)
+            .when(
+                item.status == Status::Draft && note.is_none(),
+                Styled::border_dashed,
+            )
             .when(selected, |d| {
+                let part = note.and_then(|n| n.part).map_or(Tone::Focus, Tone::Part);
                 d.border_2()
-                    .border_color(Tone::Focus.hsla(cx))
+                    .border_color(part.hsla(cx))
                     .bg(Tone::Selected.hsla(cx))
             })
             .child(
                 h_flex()
                     .items_start()
                     .gap(px(8. * s))
-                    .text_size(look.text(13.5))
+                    .text_size(look.text(if note.is_some() { 15. } else { 13.5 }))
                     .line_height(px(19.5 * s))
-                    .child(div().pt(px(2.5 * s)).child(mark(item, look)))
+                    // Before any work there is nothing to mark, and the plan's number stands there.
+                    .when(note.is_none() || item.status != Status::Draft, |d| {
+                        d.child(div().pt(px(2.5 * s)).child(mark(item, look)))
+                    })
+                    .children(note.filter(|n| !n.number.is_empty()).map(|n| {
+                        div()
+                            .flex_none()
+                            .text_color(n.part.map_or(Tone::Muted, Tone::Part).hsla(cx))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(n.number.clone())
+                    }))
                     .child(
                         div()
                             .flex_1()
@@ -86,20 +101,26 @@ impl TreeView {
                 d.child(
                     v_flex()
                         .gap(px(if look.low { 4. } else { 6. } * s))
-                        .child(Self::under_title(item, look, cx))
+                        .child(Self::under_title(item, note, look, cx))
                         .children(bar),
                 )
             });
-        let el = Self::press(el, item, cx);
+        let el = Self::takes_rows(Self::press(el, item, cx), &item.id, cx);
         self.hang_menu(el, item)
     }
 
     /// The line under the title: how it stands, and the button that shows or hides its subtasks.
-    fn under_title(item: &Item, look: &Look, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn under_title(
+        item: &Item,
+        note: Option<&Note>,
+        look: &Look,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let s = look.scale;
         let tone = match item.status {
             Status::NeedsYou => Tone::Waiting,
             Status::Failed => Tone::Failed,
+            Status::Draft if note.is_some_and(|n| n.ready) => Tone::Success,
             _ => Tone::Muted,
         };
         let nested = item.kids > 0 && item.parent.is_some();
@@ -111,7 +132,7 @@ impl TreeView {
         };
         h_flex()
             .gap(px(8. * s))
-            .text_size(look.text(12.))
+            .text_size(look.text(if note.is_some() { 13. } else { 12. }))
             .line_height(px(17. * s))
             .child(
                 div()
@@ -119,8 +140,14 @@ impl TreeView {
                     .min_w_0()
                     .truncate()
                     .text_color(tone.hsla(cx))
-                    .child(standing(item)),
+                    .child(standing(item, note)),
             )
+            .children(note.and_then(|n| n.talk.clone()).map(|talk| {
+                div()
+                    .flex_none()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(talk)
+            }))
             .when(nested, |d| {
                 d.child(
                     div()
@@ -197,7 +224,13 @@ fn mark(item: &Item, look: &Look) -> StatusMark {
 }
 
 /// The border's colour and how strong it is.
-fn edge(item: &Item) -> (Tone, f32) {
+fn edge(item: &Item, note: Option<&Note>) -> (Tone, f32) {
+    if let Some(part) = note
+        .and_then(|n| n.part)
+        .filter(|_| item.status == Status::Draft)
+    {
+        return (Tone::Part(part), 0.6);
+    }
     match item.status.tone() {
         tone @ (Tone::Failed | Tone::Waiting) => (tone, 1.),
         Tone::Running => (Tone::Running, 0.6),
@@ -207,9 +240,13 @@ fn edge(item: &Item) -> (Tone, f32) {
 }
 
 /// `进行中 · 3/7 · opus · $1.20`; what waits for the person says so first.
-fn standing(item: &Item) -> String {
+pub(super) fn standing(item: &Item, note: Option<&Note>) -> String {
     if item.needs_inside {
         return t!("里面有事等你", "Something inside needs you").into();
+    }
+    // A plan to approve is about what is done and when: size and model are in its table.
+    if let Some(note) = note.filter(|_| item.status == Status::Draft) {
+        return note.when.clone().unwrap_or_default();
     }
     let label = item.status.label();
     let mut parts = vec![item.held.clone().unwrap_or_else(|| label.to_owned())];
