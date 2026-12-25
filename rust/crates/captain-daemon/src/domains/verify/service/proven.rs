@@ -339,15 +339,16 @@ impl Ended {
     }
 }
 
-/// The tests among `seen` that show the files to work, for a sentence. `None`: one of them failed,
-/// or none is sure to have passed.
+/// Whether a line of tests ended in a failure on these files.
+pub(super) fn tests_failed(seen: &[Check]) -> bool {
+    seen.iter().any(|c| c.tests && c.ended == Ended::Failed)
+}
+
+/// The tests among `seen` that show the files to work, for a sentence. `None`: none is sure to have
+/// passed.
 pub(super) fn tests_passed(seen: &[Check]) -> Option<String> {
-    let tests = || seen.iter().filter(|c| c.tests);
-    if tests().any(|c| c.ended == Ended::Failed) {
-        return None;
-    }
-    tests()
-        .rfind(|c| c.ended == Ended::Passed)
+    seen.iter()
+        .rfind(|c| c.tests && c.ended == Ended::Passed)
         .map(|c| c.command.clone())
 }
 
