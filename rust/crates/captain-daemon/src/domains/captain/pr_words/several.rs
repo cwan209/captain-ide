@@ -230,7 +230,14 @@ pub(super) fn is_list(question: &str, action: Action) -> bool {
         }
     };
     let asked = words.replace(['?', '？'], " ").replace('吗', " ");
-    action.asked_for(&asked) && is_plain(&asked, action)
+    // "Merge #1 and close #2?": a click on "Merge" does not say which.
+    let opposite = [
+        (Action::Merge, Action::Close),
+        (Action::Close, Action::Merge),
+    ]
+    .iter()
+    .any(|(a, b)| *a == action && b.asked_for(&asked));
+    action.asked_for(&asked) && !opposite && is_plain(&asked, action)
 }
 
 /// Whether `url` is one of the PRs meant. `chat`: the PRs each message named, the newest first;
@@ -541,6 +548,8 @@ mod tests {
             format!("合并 #41 和 #43 吗？{PR} {b}"),
             format!("合并 #41 和 #42 吗？{PR} {b} {c}"),
             format!("Merge #41 on top of #42? {PR} {b}"),
+            format!("Shall I merge #41 and close #42? {PR} {b}"),
+            format!("合并 #42，关闭 #41 吗？{PR} {b}"),
             format!("合并 #41 吗？它和 #42 一起检查过 {PR} {b}"),
             format!("#41 和 #42 都好了。先看看吗？{PR} {b}"),
             format!("Merge {b}? It builds on {PR}"),

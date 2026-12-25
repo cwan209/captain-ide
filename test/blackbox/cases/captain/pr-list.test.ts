@@ -43,6 +43,7 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
       return { repo: 'acme/app', number, headRef, mergeable: 'CONFLICTING' as const };
     };
     const [seven, eight, nine] = [await pr(7), await pr(8), await pr(9)];
+    await pr(10);
     await w.capJson`source add gh-mine --kind github-pr`;
     const seen = async (state: 'OPEN' | 'MERGED') => {
       w.github?.set([
@@ -66,6 +67,8 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     const body = (await told())[0]?.body ?? '';
     expect(body).toContain('since your list of PRs: acme/app#7.');
     expect(body).toContain('- acme/app#8: has conflicts');
+    // GitHub never showed this one: it was left out, and "none of the others" was said to be open.
+    expect(body).toContain('- acme/app#10: not read yet');
     expect(body).not.toContain('#9');
   });
 });
