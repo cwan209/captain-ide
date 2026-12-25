@@ -47,14 +47,16 @@ impl Tray {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let cards = cx.new(|cx| Cards::new(None, cx));
+        let review = cx.new(ReviewLine::new);
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&cards, |_, _, cx| cx.notify()),
+            cx.observe(&review, |_, _, cx| cx.notify()),
         ];
         Self {
             store,
             cards,
-            review: cx.new(ReviewLine::new),
+            review,
             opened: 0,
             over: false,
             _subs: subs,
@@ -65,6 +67,12 @@ impl Tray {
     #[must_use]
     pub fn shows(&self, cx: &App) -> bool {
         self.cards.read(cx).shows(cx)
+    }
+
+    /// How many finished PRs wait to be read and merged. They are no cards.
+    pub fn to_review(&self, cx: &mut App) -> usize {
+        self.review.update(cx, ReviewLine::follow);
+        self.review.read(cx).waiting(cx)
     }
 
     /// The asks of the cards an agent stands still for until the person allows something.

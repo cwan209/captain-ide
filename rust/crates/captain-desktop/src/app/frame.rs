@@ -345,7 +345,13 @@ impl Frame {
             let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
             (label, Tone::Waiting)
         } else {
-            let label = t!("没有等你的事", "Nothing needs you").to_owned();
+            // Grey: nobody stands still for them. "Nothing needs you" over six PRs that only
+            // waited for the person was wrong all the same (real Claude, 12/25).
+            let label = match self.tray.clone().update(cx, |t, cx| t.to_review(cx)) {
+                0 => t!("没有等你的事", "Nothing needs you").to_owned(),
+                1 => t!("1 个 PR 等你看", "1 PR to review").to_owned(),
+                n => tf!("{n} 个 PR 等你看", "{n} PRs to review"),
+            };
             (label, Tone::Muted)
         };
         div()
