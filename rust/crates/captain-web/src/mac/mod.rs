@@ -25,13 +25,14 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{
-    WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKUserScript,
-    WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKContentWorld,
+    WKUserScript, WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 use crate::Event;
 use crate::fence::{HOST, SCHEME, rules};
 use crate::folder::Folder;
+use crate::pick;
 use delegate::Delegate;
 use view::PageView;
 
@@ -119,6 +120,11 @@ impl WebPage {
     /// takes no size from [`Self::zoom`].
     pub fn width(&self, width: u32) {
         self.view.lay_out(width.into());
+    }
+
+    /// While on, a click says which element it is on ([`Event::Picked`]) and does nothing in the page.
+    pub fn pick(&self, on: bool) {
+        self.view.pick(on);
     }
 
     /// Goes to `place` in the page (`#home`), without reading the file again.
@@ -228,6 +234,34 @@ fn no_peers(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Result<()
     Ok(())
 }
 
+/// The world of [`pick::SCRIPT`]. `WebKit` gives the same one for the same name.
+fn own_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+    // SAFETY: see the module's comment.
+    unsafe { WKContentWorld::worldWithName(&NSString::from_str(pick::NAME), mtm) }
+}
+
+/// Lets [`pick::SCRIPT`] tell the delegate about a click.
+fn hear_picks(config: &WKWebViewConfiguration, delegate: &Delegate, mtm: MainThreadMarker) {
+    let world = own_world(mtm);
+    // SAFETY: see the module's comment.
+    unsafe {
+        let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(pick::SCRIPT),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            true,
+            &world,
+        );
+        let controller = config.userContentController();
+        controller.addUserScript(&script);
+        controller.addScriptMessageHandler_contentWorld_name(
+            ProtocolObject::from_ref(delegate),
+            &world,
+            &NSString::from_str(pick::NAME),
+        );
+    }
+}
+
 fn make_view(
     delegate: &Retained<Delegate>,
     mtm: MainThreadMarker,
@@ -241,6 +275,7 @@ fn make_view(
         let files = ProtocolObject::from_ref(&**delegate);
         config.setURLSchemeHandler_forURLScheme(Some(files), &NSString::from_str(SCHEME));
         no_peers(&config, mtm)?;
+        hear_picks(&config, delegate, mtm);
         let view = PageView::new(&config, mtm);
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&**delegate)));
         view.setAllowsLinkPreview(false);
