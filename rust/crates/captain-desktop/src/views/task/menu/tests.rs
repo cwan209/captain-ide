@@ -54,6 +54,23 @@ fn start_or_stop_by_live_run_and_reopen_when_closed() {
 }
 
 #[test]
+fn a_task_being_archived_is_not_started_stopped_or_archived_again() {
+    let mut d = tree();
+    with_run(&mut d, "t_4", "r_1", "opus");
+    d.nodes[3].intent = "blocked".into();
+    d.archiving.insert("t_1".into());
+    let off = |id: &str| -> Vec<Item> {
+        let grey = |e: &Entry| e.disabled == Some("正在归档");
+        let all = entries(&d, get(&d, id)).into_iter();
+        all.filter(grey).map(|e| e.item).collect()
+    };
+    assert_eq!(off("t_1"), [Item::Start, Item::Archive, Item::Delete]);
+    // What is under it goes with it.
+    assert_eq!(off("t_4"), [Item::Stop, Item::Archive, Item::Delete]);
+    assert_eq!(off("t_3"), [Item::Resume, Item::Archive, Item::Delete]);
+}
+
+#[test]
 fn a_tree_is_started_with_a_leader_and_a_paused_one_goes_on() {
     let mut d = tree();
     let calls = |d: &Data, id: &str, item| match action(d, get(d, id), item) {

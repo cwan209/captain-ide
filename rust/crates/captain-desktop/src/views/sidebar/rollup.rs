@@ -64,7 +64,16 @@ impl<'a> Rollup<'a> {
     /// tree, its details.
     #[must_use]
     pub fn status(&self, d: &Data, n: &Node) -> Status {
-        match Status::of(d, n) {
+        if d.is_archiving(&n.id) {
+            return Status::Archiving;
+        }
+        self.kept(d, n)
+    }
+
+    /// The same, whether or not it is being archived ([`Status::kept`]).
+    #[must_use]
+    pub fn kept(&self, d: &Data, n: &Node) -> Status {
+        match Status::kept(d, n) {
             own @ (Status::Option | Status::Cancelled | Status::Archived) => own,
             _ if self.needs_you.contains(n.id.as_str()) => Status::NeedsYou,
             Status::Todo if awaits_word(d, n) => Status::Idle,

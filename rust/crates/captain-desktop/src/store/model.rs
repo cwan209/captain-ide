@@ -367,6 +367,11 @@ pub struct Data {
     pub checking: HashMap<String, CheckNow>,
     /// Those nobody has been at for only a moment (`views::between`).
     pub between: HashSet<String>,
+    /// How often each task was restored from the archive since the app started.
+    pub restored: HashMap<String, u64>,
+    /// The tasks the person is archiving ([`super::Store::archiving`]); what is under one goes with
+    /// it, so ask [`Data::is_archiving`].
+    pub archiving: HashSet<String>,
 }
 
 /// How far a check is.
@@ -525,6 +530,25 @@ impl Data {
             .or(n.leader_run_id.as_ref())
             .or(n.picked_run_id.as_ref())?;
         self.runs.get(id)
+    }
+
+    /// Whether the person is archiving the task itself or any task above it.
+    #[must_use]
+    pub fn is_archiving(&self, id: &str) -> bool {
+        // Asked for every row of every redraw, and nearly always there is none.
+        if self.archiving.is_empty() {
+            return false;
+        }
+        let mut at = Some(id);
+        // A loop in bad data must end.
+        for _ in 0..64 {
+            let Some(id) = at else { return false };
+            if self.archiving.contains(id) {
+                return true;
+            }
+            at = self.node(id).and_then(|n| n.parent_id.as_deref());
+        }
+        false
     }
 
     #[must_use]

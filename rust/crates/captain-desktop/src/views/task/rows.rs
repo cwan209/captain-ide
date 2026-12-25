@@ -36,6 +36,8 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
             parts.push(r.model.clone());
             let status = Status::of(d, n);
             parts.push(match status {
+                // Its agent is stopped on the way.
+                Status::Archiving => status.label().to_owned(),
                 _ if !is_live(r) => t!("已结束", "ended").to_owned(),
                 // Over its own terminal the agent is there, it only rests.
                 Status::Idle => t!("空闲", "Idle").to_owned(),

@@ -15,7 +15,7 @@ use crate::ui::progress;
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu;
 use crate::views::status::Status;
-use crate::views::status_mark::{StatusMark, steps};
+use crate::views::status_mark::{FADED, StatusMark, steps};
 use crate::views::task::menu::Item as Entry;
 use crate::views::tree::items::Item;
 use crate::{t, tf};
@@ -49,7 +49,11 @@ impl TreeView {
             .justify_between()
             .overflow_hidden()
             .rounded(px(10. * s))
-            .opacity(look.opacity())
+            .opacity(if item.status == Status::Archiving {
+                look.opacity() * FADED
+            } else {
+                look.opacity()
+            })
             .bg(Tone::Surface.hsla(cx))
             .border_1()
             .border_color(tone.hsla(cx).opacity(strength))

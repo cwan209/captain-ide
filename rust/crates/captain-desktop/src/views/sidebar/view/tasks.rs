@@ -28,7 +28,7 @@ use crate::ui::{motion, parts, progress};
 use crate::views::sidebar::menu;
 use crate::views::standing::{held_by, standing, tone};
 use crate::views::status::{Status, done_of};
-use crate::views::status_mark::{StatusMark, steps};
+use crate::views::status_mark::{FADED, StatusMark, steps};
 use crate::views::task::menu::Item;
 
 const SLIDE: Duration = Duration::from_millis(320);
@@ -265,19 +265,29 @@ impl Sidebar {
     /// The words under a main task's title; none under a finished one that has been seen. A subtask
     /// has its word at the right, too narrow for the name of what it waits for.
     fn under(&self, d: &Data, n: &Node, depth: usize, below: &Rollup) -> Option<String> {
+        let words = self.kept_under(d, n, depth, below)?;
+        // Only where a line stood already: one more would move every row below it.
+        Some(if d.is_archiving(&n.id) {
+            Status::Archiving.label().to_owned()
+        } else {
+            words
+        })
+    }
+
+    fn kept_under(&self, d: &Data, n: &Node, depth: usize, below: &Rollup) -> Option<String> {
         if depth > 0 {
-            let waits = below.status(d, n) == Status::Blocked;
+            let waits = below.kept(d, n) == Status::Blocked;
             return waits.then(|| held_by(d, n)).flatten();
         }
         if self.unseen.is_new(&n.id) {
             return Some(t!("刚完成", "Just done").to_owned());
         }
-        let status = below.status(d, n);
+        let status = below.kept(d, n);
         standing(d, n, status, below.doing(n, status), done_of(d, n))
     }
 
-    /// What stands at the right end of a row: a subtask's state in a word, and under the pointer
-    /// the cost.
+    /// What stands at the right end of a row: a subtask's state in a word, a main task's while it is
+    /// archived, and under the pointer the cost.
     fn right(
         &self,
         n: &Node,
@@ -295,7 +305,8 @@ impl Sidebar {
         let title = measure(&n.title, TITLE, weight, window);
         let wide = |text: &str| measure(text, META, FontWeight::NORMAL, window) + GAP;
         // At large text in a narrow sidebar the name comes first; the mark still says it.
-        let word = (row.depth > 0 && status != Status::Done)
+        let says = row.depth > 0 || status == Status::Archiving;
+        let word = (says && status != Status::Done)
             .then(|| status.label())
             .filter(|w| room - wide(w) >= title.min(LEAST_TITLE));
         room -= word.map_or(0., wide);
@@ -364,6 +375,7 @@ impl Sidebar {
             }))
             .rounded_md()
             .cursor_pointer()
+            .when(status == Status::Archiving, |l| l.opacity(FADED))
             .text_size(sized(TITLE))
             .line_height(sized(LINE))
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
