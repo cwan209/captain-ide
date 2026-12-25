@@ -218,6 +218,7 @@ function pr(
       .map((p) => ({
         number: p.number,
         url: url(p.number),
+        title: p.title,
         state: p.state,
         headRefOid: p.headSha,
         baseRefName: p.baseRef,
