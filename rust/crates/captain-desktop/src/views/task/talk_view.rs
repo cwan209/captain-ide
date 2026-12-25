@@ -71,7 +71,11 @@ pub fn view(
                     parts::secondary("talk-go-on", t!("接着做", "Go on"), cx)
                         .small()
                         .flex_none()
-                        .on_click(move |_, window, cx| {
+                        .on_click(move |ev, window, cx| {
+                            // The second half of a double click told the agent to go on once more.
+                            if ev.click_count() > 1 {
+                                return;
+                            }
                             let text = words.update(cx, |i, cx| i.take(window, cx));
                             let text = text.unwrap_or_else(|| t!("接着做", "Go on").to_owned());
                             asks.update(cx, |p, cx| p.send_input(text, false, window, cx));

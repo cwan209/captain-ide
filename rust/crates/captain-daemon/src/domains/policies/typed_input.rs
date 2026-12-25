@@ -85,7 +85,9 @@ impl TypedInputNotes {
         } else {
             "message"
         };
-        note_person_words(&self.store, &run, &m.text, how);
+        if !(m.sent && only_goes_on(&m.text)) {
+            note_person_words(&self.store, &run, &m.text, how);
+        }
         // A check of its work goes on, but is not acted on before the worker has answered.
         if let (RunRole::Worker, Some(task)) = (run.role, run.task_id.as_deref()) {
             self.verify.person_spoke_to_worker(task);
@@ -100,6 +102,28 @@ fn worth_noting(text: &str) -> bool {
     t.chars().filter(|c| !c.is_whitespace()).count() >= 2
         && !t.chars().all(|c| c.is_ascii_digit())
         && !t.starts_with('/')
+}
+
+/// A message "Go on", as the button on a stopped agent sends it, asks nothing new of the work: the
+/// task's page listed it as a requirement, and its verifier was given it as one (exploratory round
+/// 124, 12/25).
+fn only_goes_on(text: &str) -> bool {
+    let words = text.to_lowercase();
+    let words = words.trim_matches(|c: char| !c.is_alphanumeric());
+    matches!(
+        words,
+        "接着做"
+            | "接着"
+            | "继续"
+            | "继续做"
+            | "继续吧"
+            | "go on"
+            | "continue"
+            | "please continue"
+            | "carry on"
+            | "keep going"
+            | "resume"
+    )
 }
 
 /// Logs what the person said to `run` on its task. Captain's terminal is its chat with the
@@ -237,6 +261,30 @@ mod tests {
             typed(&h, &run.id, k).await;
         }
         assert!(notes(&h, &t).is_empty(), "{:?}", notes(&h, &t));
+    }
+
+    #[tokio::test]
+    async fn to_go_on_is_no_requirement() {
+        let (h, t, run) = setup(RunRole::Worker).await;
+        for k in [
+            "接着做",
+            "继续。",
+            "Go on",
+            "continue!",
+            "go on with the tests first",
+        ] {
+            h.rt.bus.emit(&PersonTyped {
+                run_id: run.id.clone(),
+                text: k.to_owned(),
+                sent: true,
+            });
+        }
+        settle().await;
+        let notes = notes(&h, &t);
+        assert!(
+            notes.len() == 1 && notes[0].ends_with("go on with the tests first"),
+            "{notes:?}"
+        );
     }
 
     #[tokio::test]
