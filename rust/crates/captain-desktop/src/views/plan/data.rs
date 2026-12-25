@@ -57,6 +57,8 @@ pub enum Field {
     Acceptance,
     PlanProse,
     Node,
+    /// The mockup of the plan (1.75.0): see `Thread::spot`.
+    Mockup,
 }
 
 impl Field {
@@ -68,6 +70,7 @@ impl Field {
             Self::Acceptance => "acceptance",
             Self::PlanProse => "plan_prose",
             Self::Node => "node",
+            Self::Mockup => "mockup",
         }
     }
 }
@@ -91,6 +94,8 @@ pub struct Plan {
     pub version: u64,
     /// The same plan part by part (1.44.0); `None` for one written as prose.
     pub parts: Option<super::parts::Parts>,
+    /// How its pages will look (1.73.0).
+    pub mockup: Option<super::mockup::Mockup>,
 }
 
 /// `plan.get`'s answer.
@@ -135,6 +140,8 @@ pub struct Thread {
     pub quote: String,
     #[serde(default)]
     pub anchor: Option<Anchor>,
+    #[serde(default)]
+    pub spot: Option<super::mockup::Spot>,
     #[serde(default)]
     pub label: Option<String>,
     pub state: String,

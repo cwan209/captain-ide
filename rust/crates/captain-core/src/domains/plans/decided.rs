@@ -93,13 +93,15 @@ fn approved_lines(conn: &Connection, id: &str, until: i64) -> Result<Vec<String>
     Ok(agreed)
 }
 
-/// The section of a task's brief, or nothing.
+/// The section of a task's brief, or nothing. "Tell Ana when it is done", said to Quoll, reached the
+/// leader too: Ana got two answers, and the check failed twice for one it could not see (real
+/// Claude, 12/25).
 pub(crate) fn section(lines: &[String], since: &[String]) -> Option<String> {
     let since = if since.is_empty() {
         String::new()
     } else {
         format!(
-            "\n\nAfter the approval the person wrote this, word for word. Where it says something else than a line above, it is the newer decision and holds instead, and a later one here holds before an earlier one: no need to ask them again.\n\n{}",
+            "\n\nAfter the approval the person wrote this, word for word. Where it says something else than a line above, it is the newer decision and holds instead, and a later one here holds before an earlier one: no need to ask them again. When they ask in it to tell or answer somebody on GitHub, that is for whom they said it to (in the chat: Quoll) and no part of this task: do not write there for it, and no check fails because of it.\n\n{}",
             since.join("\n")
         )
     };

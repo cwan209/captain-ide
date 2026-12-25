@@ -28,6 +28,7 @@ fn a_task_to_break_down_goes_to_the_leader_at_once(cx: &mut TestAppContext) {
     assert!(calls(cx, &store, "ask.answer").is_empty());
 
     d.threads = vec![Thread {
+        spot: None,
         id: "th_1".into(),
         task_id: "t_0002".into(),
         field: Field::Node,

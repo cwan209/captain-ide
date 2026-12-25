@@ -3,9 +3,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use captain_core::domains::lessons::{NewLesson, ProposeParams};
-use captain_core::{ReadEventsParams, TaskIntent};
+use captain_core::{ReadEventsParams, RunRole, TaskIntent};
 use serde_json::{Value, json};
 
+use crate::domain::CallOptions;
+use crate::domains::report::improve::gather_tests::{ran, taking};
 use crate::testkit::{Harness, commit_file, set_intent};
 
 const ON: &str = "{}";
@@ -132,6 +134,59 @@ async fn a_finished_task_is_read_and_its_lessons_are_kept() {
         log.contains("1 noted for later tasks in this repository; drop what you do not want in the Library ($0.04)"),
         "{log}"
     );
+}
+
+/// Counted for free, asked about once, and not for agents.
+#[tokio::test]
+async fn a_step_that_finished_tasks_repeat_is_noted_as_a_script() {
+    let h = home().await;
+    commit_file(&h.ws, "README.md", "Run it with make.");
+    let script =
+        json!({ "step": "S1", "title": "Sign in with one script", "body": "It opens the page." });
+    let text = json!({ "scripts": [script] }).to_string();
+    let printed = json!({ "is_error": false, "result": text, "total_cost_usd": 0.02 });
+    std::fs::write(there(&h, "answer"), printed.to_string()).unwrap();
+    switch(&h, ON);
+    for (i, title) in ["Menu", "Till", "Tables"].iter().enumerate() {
+        let p = json!({ "title": title, "phase": "approved", "brief": "b", "acceptance": "a" });
+        let made = h.ok("task.create", p).await;
+        let id = made["task"]["id"].as_str().unwrap().to_owned();
+        let signs_in = Some("npm run seed; capi browser open /login");
+        ran(
+            &h,
+            &id,
+            RunRole::Worker,
+            &[
+                taking(5, 9, None, 0),
+                taking(10, 9, signs_in, 140),
+                taking(160, 9, signs_in, 100),
+            ],
+        );
+        set_intent(&h.store, &id, TaskIntent::Done);
+        h.rt.clock.advance(1000);
+        until("read", || unread(&h) == 0).await;
+        // Twice is chance.
+        assert_eq!(calls(&h), usize::from(i == 2), "{title}");
+    }
+    let all = list(&h).await;
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["kind"], "script");
+    assert_eq!(all[0]["taskTitle"], "Tables");
+    let evidence = all[0]["evidence"].as_str().unwrap();
+    assert!(
+        evidence.starts_with("capi browser in 3 agent runs, 12 minutes"),
+        "{evidence}"
+    );
+    let repo = all[0]["repo"].as_str().unwrap();
+    let given = h.store.query(|c| c.lesson_kept(repo)).unwrap();
+    assert!(given.is_empty(), "{given:?}");
+    let worker = h.agent(RunRole::Worker, all[0]["taskId"].as_str());
+    let seen = h.call_as(&worker, "lesson.list", json!({}), CallOptions::default());
+    assert_eq!(seen.await.unwrap()["items"], json!([]));
+    assert!(log(&h).contains("Lessons: 1 repeated by agents that could be a script; the Library makes a task of it ($0.02)."));
+    finished(&h, "Later", None).await;
+    until("read", || unread(&h) == 0).await;
+    assert_eq!(calls(&h), 1, "asked about once");
 }
 
 #[tokio::test]

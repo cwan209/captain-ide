@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use captain_adapters::Origin;
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
-use captain_core::{Run, RunListParams, RunRole, RunState, Task, TaskIntent};
+use captain_core::{Run, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use crate::domains::lessons::giving;
+use crate::domains::tasks::role_models::newest_run;
 use crate::run_control::{Resume, StartRunRequest};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -93,8 +94,12 @@ impl SendBack<'_> {
         }
 
         let prev = self.stopped(&task.id, role).await?;
-        let (model, effort) =
-            crate::domains::tasks::inherit::model_and_effort(self.store, task, role)?;
+        let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
+            &self.rt.config,
+            self.store,
+            task,
+            role,
+        )?;
         let model = model
             .or_else(|| prev.as_ref().map(|r| r.model.clone()))
             .unwrap_or_else(|| self.rt.config.default_model.clone());
@@ -137,7 +142,7 @@ impl SendBack<'_> {
     ) -> Result<Option<Run>, CaptainError> {
         // One still waiting for its turn to start gets it with its first message.
         let there = |r: &Run| r.state.is_live() || r.state == RunState::Queued;
-        let Some(run) = self.newest(task_id, role)?.filter(there) else {
+        let Some(run) = newest_run(self.store, task_id, role)?.filter(there) else {
             return Ok(None);
         };
         let rc = self.rt.run_control();
@@ -145,22 +150,10 @@ impl SendBack<'_> {
         Ok(Some(run))
     }
 
-    fn newest(&self, task_id: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
-        let list = RunListParams {
-            task_id: Some(task_id.to_owned()),
-            limit: Some(50),
-            ..RunListParams::default()
-        };
-        let runs = self.store.query(|c| c.run_list(&list))?.items;
-        Ok(runs
-            .into_iter()
-            .find(|r| r.role == role && r.trial_id.is_none()))
-    }
-
     /// The task's newest run of `role`, once it has stopped: finished tasks stop it when the task
     /// becomes done, the same moment the merge is tried, and a session can't be reopened while live.
     async fn stopped(&self, task_id: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
-        let newest = || self.newest(task_id, role);
+        let newest = || newest_run(self.store, task_id, role);
         let end = tokio::time::Instant::now() + self.stop_wait;
         let mut run = newest()?;
         while run.as_ref().is_some_and(|r| r.state.is_live()) && tokio::time::Instant::now() < end {

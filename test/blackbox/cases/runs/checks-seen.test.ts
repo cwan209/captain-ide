@@ -61,4 +61,27 @@ describe.skipIf(!realDaemonAvailable())('checks the daemon saw', () => {
     expect(ran.length).toBeGreaterThanOrEqual(2);
     expect((await items()).filter((i) => i.text.includes('saw these checks end'))).toEqual([]);
   });
+
+  test('a subtask is finished by them, without a verifier', { timeout: 90_000 }, async () => {
+    const w = await world({
+      agents: { worker: 'tests-then-commits', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Whole'} --phase approved --brief ${'b'} --acceptance ${'it works'}`;
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Small'} --parent ${root.id} --phase approved --brief ${'b'} --acceptance ${'tests pass'}`;
+    await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const intent = async () =>
+      (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done';
+    await until('the subtask to be done', intent);
+    const { items: runs } = await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`;
+    expect(runs.map((r) => r.role)).toEqual(['worker']);
+    const { items } = await w.capJson<{
+      items: { summary: string }[];
+    }>`verdict list ${task.id}`;
+    expect(items.map((v) => v.summary)).toEqual(['tests passed: `make test`']);
+  });
 });
