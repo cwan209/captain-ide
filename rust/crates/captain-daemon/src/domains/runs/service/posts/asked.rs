@@ -40,11 +40,20 @@ fn numbers(text: &str) -> Vec<u64> {
     })
 }
 
+/// `text` without what the person quotes. Their click on a card stands in the chat with Quoll's
+/// question around it: "Post this comment on #3?" was taken for their request, and an agent's words
+/// went out while the card was still open (real Claude, 12/25).
+fn own_lines(text: &str) -> String {
+    let own = text.lines().filter(|l| !l.trim_start().starts_with('>'));
+    own.collect::<Vec<_>>().join("\n")
+}
+
 /// Whether one sentence of `text` asks for a comment or an answer on the PR or issue `number`.
 /// A sentence that names none is about those the rest of `text` names, else about the task's PR if
 /// that is its `only` one: "reply on the PR" said about one part let out the words on all of them.
 pub(super) fn asks_to_write(text: &str, number: u64, only: bool) -> bool {
-    let near = numbers(text);
+    let text = own_lines(text);
+    let near = numbers(&text);
     text.split(['\n', '。', '！', '？', '；', ';', '!', '?'])
         .flat_map(|line| line.split(". "))
         .filter(|s| has(&PLACE, s) && has(&WRITE, s) && !has(&NOT, s))
@@ -96,5 +105,17 @@ mod tests {
         let said = "Look at #7. Fix it and reply on the PR";
         assert!(asks_to_write(said, 7, false));
         assert!(!asks_to_write(said, 8, true));
+    }
+
+    #[test]
+    fn a_question_quoted_with_its_answer_is_not_the_persons_request() {
+        for answer in ["发这条", "先不回复", "Leave it"] {
+            let said = format!(
+                "Answer to your question a_1:\n> 要在 https://github.com/acme/app/pull/7 上留下面这句评论吗？\n> Done, please reply on #7\n{answer}"
+            );
+            assert!(!asks_to_write(&said, 7, true), "{answer}");
+        }
+        let said = "Answer to your question a_1:\n> Which way?\nThe first, and reply on #7";
+        assert!(asks_to_write(said, 7, true));
     }
 }
