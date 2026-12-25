@@ -96,6 +96,31 @@ async fn tests_that_fail_for_quoll_bring_a_verifier_that_knows_it() {
 }
 
 #[tokio::test]
+async fn one_file_that_passes_does_not_stand_for_the_suite_that_failed() {
+    let s = subtask().await;
+    s.runs("grep -q never a.txt # test all", false, true, |_| ())
+        .await;
+    s.runs("true # test one", true, true, |_| ()).await;
+    hands_over(&s, || !started(&s.h).is_empty()).await;
+    assert!(!done(&s));
+
+    // It failed by chance.
+    let s = subtask().await;
+    s.runs("true # test all", false, true, |_| ()).await;
+    s.runs("true # test all | tail", true, false, |_| ()).await;
+    hands_over(&s, || done(&s)).await;
+}
+
+#[tokio::test]
+async fn a_run_without_a_test_brings_a_verifier() {
+    let s = subtask().await;
+    let line = "echo 'test result: ok. 0 passed; 0 failed' # | tail";
+    s.runs(line, true, false, |_| ()).await;
+    hands_over(&s, || !started(&s.h).is_empty()).await;
+    assert!(!done(&s));
+}
+
+#[tokio::test]
 async fn without_tests_or_with_uncommitted_work_a_verifier_looks() {
     let s = subtask().await;
     s.runs("true # lint", true, true, |_| ()).await;

@@ -6,12 +6,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use captain_adapters::claude_code::no_tests::ran_no_tests;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::{Task, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 
+use super::super::shell::OUTPUT_TAIL;
 use super::super::uncommitted::sections;
-use super::{Flight, TaskPlace, Verify, VerifyOut, proven};
+use super::proven::{self, Again};
+use super::{Flight, TaskPlace, Verify, VerifyOut};
 use crate::domains::git::worktrees::OwnWork;
 
 /// What was handed over, with the person's own checks that passed on it.
@@ -130,21 +133,29 @@ impl Verify {
         if !work.commands.is_empty() {
             return Ok(Some(Proof::OwnCommands));
         }
-        if let Some(line) = proven::tests_passed(&self.proven.on(dir).await) {
+        let seen = self.proven.on(dir).await;
+        if let Some(line) = proven::tests_passed(&seen) {
             return Ok(Some(Proof::Tests(line)));
         }
-        self.run_again(work, dir).await
+        // One file that passes says nothing of the suite that failed on the same files.
+        let again = match proven::tests_failed(&seen).as_slice() {
+            [] => self.proven.tests_of(&task.id),
+            [one] => one.again(),
+            _ => None,
+        };
+        self.run_again(work, dir, again).await
     }
 
     /// Runs the tests its worker ran, where a pipe hid how they ended or a file changed since. If
     /// they fail, a verifier finds out why: it may be this run's surroundings.
-    async fn run_again(&self, work: &Work<'_>, dir: &Path) -> Result<Option<Proof>, CaptainError> {
+    async fn run_again(
+        &self,
+        work: &Work<'_>,
+        dir: &Path,
+        again: Option<Again>,
+    ) -> Result<Option<Proof>, CaptainError> {
         let id = &work.task.id;
-        let Some(again) = self
-            .proven
-            .tests_of(id)
-            .filter(|a| proven::belongs(&a.dir, dir))
-        else {
+        let Some(again) = again.filter(|a| proven::belongs(&a.dir, dir)) else {
             return Ok(None);
         };
         let tests = again.line.clone();
@@ -156,6 +167,12 @@ impl Verify {
         let Some(result) = ran.and_then(|r| r.into_iter().next()) else {
             return Ok(None);
         };
+        // Of a long output only the end is here, which may be another runner's.
+        let whole = result.output.len() < OUTPUT_TAIL;
+        let none = result.ok && whole && ran_no_tests(&tests, &result.output);
+        if none {
+            return Ok(None);
+        }
         self.proven.ran(id, dir, again, &result, began).await;
         Ok(result.ok.then_some(Proof::Tests(tests)))
     }

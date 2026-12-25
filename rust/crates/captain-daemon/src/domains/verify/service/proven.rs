@@ -222,11 +222,7 @@ impl Proven {
     pub(super) fn tests_of(&self, task: &str) -> Option<Again> {
         let seen = self.file.get(task)?;
         let theirs = seen.into_iter().filter(|c| c.tests && !c.by_verifier);
-        let newest = theirs.max_by_key(|c| c.at)?;
-        Some(Again {
-            line: newest.again?,
-            dir: newest.dir,
-        })
+        theirs.max_by_key(|c| c.at)?.again()
     }
 
     /// The daemon ran `again` itself, on the files now in `dir`.
@@ -351,7 +347,20 @@ pub(super) fn tests_passed(seen: &[Check]) -> Option<String> {
         .map(|c| c.command.clone())
 }
 
+/// The tests among `seen` that failed.
+pub(super) fn tests_failed(seen: &[Check]) -> Vec<&Check> {
+    let failed = |c: &&Check| c.tests && c.ended == Ended::Failed;
+    seen.iter().filter(failed).collect()
+}
+
 impl Check {
+    pub(super) fn again(&self) -> Option<Again> {
+        Some(Again {
+            line: self.again.clone()?,
+            dir: self.dir.clone(),
+        })
+    }
+
     fn line(&self) -> String {
         let words: Vec<&str> = self.command.split_whitespace().collect();
         let command = clip(&words.join(" "), 300);
