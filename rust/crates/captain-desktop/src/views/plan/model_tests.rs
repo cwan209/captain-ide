@@ -20,6 +20,7 @@ fn data() -> PlanData {
         nodes: vec![root, a, a1, b, c],
         doc: Some(PlanDoc {
             plan: Some(Plan {
+                mockup: None,
                 prose: String::new(),
                 version: 1,
                 parts: None,
@@ -46,6 +47,7 @@ fn data() -> PlanData {
 
 fn thread(id: &str, field: Field, anchor: Option<Anchor>, state: &str) -> Thread {
     Thread {
+        spot: None,
         id: id.into(),
         task_id: "t_a".into(),
         field,

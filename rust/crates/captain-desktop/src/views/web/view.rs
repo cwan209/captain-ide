@@ -36,6 +36,8 @@ enum Shown {
 #[allow(missing_debug_implementations)] // holds a view of the system's
 pub struct WebView {
     file: PathBuf,
+    /// TODO: the view follows it (thread Show HTML output inside Quoll).
+    at: Option<(String, u32)>,
     here: Here,
     shown: Shown,
     /// The file as the page has it.
@@ -50,6 +52,7 @@ impl WebView {
         cx.new(|cx| Self {
             stamp: stamp(&file),
             file,
+            at: None,
             here,
             shown: Shown::Closed,
             seen: Instant::now(),
@@ -72,6 +75,18 @@ impl WebView {
     #[must_use]
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// Whether it could not be shown here: its owner may offer the way out ([`browser`]).
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        matches!(self.shown, Shown::Failed(_))
+    }
+
+    /// Shows the part of the page that `at` names (`#home`), laid out `width` pixels wide.
+    pub fn show(&mut self, at: &str, width: u32, cx: &mut Context<Self>) {
+        self.at = Some((at.to_owned(), width));
+        cx.notify();
     }
 
     /// Closes the page when nobody looks at it; else the file to look at.

@@ -43,6 +43,9 @@ impl PlanPage {
             .any(|t| t.id == id && t.state != "orphaned" && t.task_id != self.data.root_id);
         self.thread = Some(id.to_owned());
         self.thread_seen = 0;
+        if go {
+            self.show_spot(id, cx);
+        }
         self.notice = None;
         self.lend_list(cx);
         self.follow_thread(cx);

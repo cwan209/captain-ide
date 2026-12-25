@@ -1,0 +1,331 @@
+//! The mockup of a plan's pages (`mockup.rs`): under the goal a card with the name of each page, and
+//! a click shows that page large, in place of the text, with the comments beside it. Large only: the
+//! system's web view does not scroll with a list around it.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use captain_client::CallOptions;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Context, Entity, FontWeight, SharedString, TestSupportExt as _, Window, div,
+    px,
+};
+use serde_json::json;
+
+use super::anchor::Quote;
+use super::compose::About;
+use super::data::Field;
+use super::document::Row;
+use super::mockup::{Mockup, Spot, look, shown};
+use super::page::PlanPage;
+use super::parts::Decision;
+use super::parts_view::card;
+use crate::app::nav;
+use crate::t;
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::views::web::view::{WebView, browser};
+
+/// How wide the page is laid out: the two that the plan's writer was told to look at.
+const PHONE: u32 = 390;
+const DESKTOP: u32 = 1280;
+
+/// The mockup shown large.
+#[derive(Default)]
+#[allow(missing_debug_implementations)] // holds a view of the system's
+pub(super) struct Open {
+    /// The page on show, as its address (`#home`). `None`: the plan's text shows.
+    at: Option<String>,
+    phone: bool,
+    /// The hash of the file that `view` shows.
+    of: Option<String>,
+    view: Option<Entity<WebView>>,
+    failed: Option<String>,
+}
+
+impl PlanPage {
+    /// The card's row, on a plan that has a mockup or says why not.
+    pub(super) fn mockup_row(&self) -> Option<Row> {
+        let m = self.data.doc.as_ref()?.plan.as_ref()?.mockup.as_ref()?;
+        (shown(&self.data).is_some() || m.without.is_some()).then_some(Row::Mockup)
+    }
+
+    pub(super) fn mockup_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let m = (self.data.doc.as_ref())
+            .and_then(|d| d.plan.as_ref()?.mockup.clone())
+            .unwrap_or_default();
+        if let Some(why) = m.without {
+            return div()
+                .id("plan-mockup-without")
+                .test_support()
+                .text_sm()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(crate::tf!("没有 mockup：{why}", "No mockup: {why}"))
+                .into_any_element();
+        }
+        let pages = m.pages.into_iter().enumerate().map(|(i, page)| {
+            parts::secondary(
+                SharedString::from(format!("plan-mockup-{i}")),
+                page.title,
+                cx,
+            )
+            .on_click(cx.listener(move |p, _, _, cx| p.look_at(&page.at, cx)))
+        });
+        let pages: Vec<_> = pages.collect();
+        card(cx)
+            .id("plan-mockup")
+            .test_support()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t!("做出来的样子", "How it will look")),
+            )
+            .child(h_flex().flex_wrap().gap_2().children(pages))
+            .into_any_element()
+    }
+
+    /// Shows the page `at` large.
+    pub(super) fn look_at(&mut self, at: &str, cx: &mut Context<Self>) {
+        self.mockup.at = Some(at.to_owned());
+        self.follow_mockup(cx);
+        self.show_page(cx);
+        cx.notify();
+    }
+
+    pub(super) fn look_away(&mut self, cx: &mut Context<Self>) {
+        self.mockup.at = None;
+        cx.notify();
+    }
+
+    /// The leader may have set another mockup while the person looks at one.
+    pub(super) fn follow_mockup(&mut self, cx: &mut Context<Self>) {
+        if self.mockup.at.is_none() {
+            return;
+        }
+        let Some(hash) = shown(&self.data).and_then(|m| m.hash.clone()) else {
+            return;
+        };
+        if self.mockup.of.as_ref() == Some(&hash) {
+            return;
+        }
+        self.mockup.of = Some(hash.clone());
+        let params = json!({"id": self.data.root_id, "hash": hash});
+        let store = self.store.read(cx);
+        let reply = store.call("plan.mockupFile", &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let r = reply.await;
+            let _ = this.update(cx, |p, cx| {
+                if p.mockup.of.as_ref() != Some(&hash) {
+                    return;
+                }
+                let file = r.map(|v| v["path"].as_str().map(PathBuf::from));
+                match file {
+                    Ok(Some(file)) => {
+                        let now = nav::navigator(cx).read(cx).current().clone();
+                        let here = move |cx: &App| *nav::navigator(cx).read(cx).current() == now;
+                        p.mockup.failed = None;
+                        p.mockup.view = Some(WebView::new(file, Rc::new(here), cx));
+                        p.show_page(cx);
+                    }
+                    Ok(None) => p.mockup_failed(String::new()),
+                    Err(e) => p.mockup_failed(crate::views::problem::reason(&e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The next look asks for the file again.
+    fn mockup_failed(&mut self, why: String) {
+        self.mockup.of = None;
+        self.mockup.view = None;
+        self.mockup.failed = Some(why);
+    }
+
+    fn show_page(&self, cx: &mut Context<Self>) {
+        let (Some(view), Some(at)) = (&self.mockup.view, &self.mockup.at) else {
+            return;
+        };
+        let width = if self.mockup.phone { PHONE } else { DESKTOP };
+        view.update(cx, |v, cx| v.show(at, width, cx));
+    }
+
+    /// Beside an option that a page shows: that page.
+    pub(super) fn see_button(
+        &self,
+        i: usize,
+        k: usize,
+        d: &Decision,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let at = d.sides().get(k)?.page?.to_owned();
+        shown(&self.data)?.pages.iter().find(|p| p.at == at)?;
+        let id = SharedString::from(format!("plan-see-{i}-{k}"));
+        Some(
+            parts::secondary(id, t!("看样子", "See it"), cx)
+                .xsmall()
+                .flex_none()
+                .on_click(cx.listener(move |p, _, _, cx| p.look_at(&at, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// The page on show, large, in place of the text.
+    pub(super) fn mockup_large(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.mockup.at.as_ref()?;
+        let m = shown(&self.data)?.clone();
+        let body = match (&self.mockup.view, &self.mockup.failed) {
+            (Some(view), _) => div()
+                .h_full()
+                .map(|d| {
+                    if self.mockup.phone {
+                        #[allow(clippy::cast_precision_loss)] // 390
+                        d.w(px(PHONE as f32))
+                    } else {
+                        d.w_full()
+                    }
+                })
+                .child(view.clone())
+                .into_any_element(),
+            (None, Some(why)) => {
+                let text = crate::tf!("读不到 mockup：{why}", "Can't read the mockup: {why}");
+                div().p_6().child(text).into_any_element()
+            }
+            (None, None) => div()
+                .p_6()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(t!("读取中…", "Loading…"))
+                .into_any_element(),
+        };
+        Some(
+            v_flex()
+                .id("plan-mockup-large")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.mockup_bar(&m, at, cx))
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .justify_center()
+                        .child(body),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn mockup_bar(&self, m: &Mockup, at: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let addresses: Vec<String> = m.pages.iter().map(|p| p.at.clone()).collect();
+        let on = addresses.iter().position(|a| a == at).unwrap_or(0);
+        let turn = {
+            let this = this.clone();
+            move |i: usize, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |p, cx| {
+                    if let Some(at) = addresses.get(i) {
+                        p.look_at(at, cx);
+                    }
+                });
+            }
+        };
+        let titles = m.pages.iter().map(|p| p.title.clone());
+        let widths = [t!("电脑", "Desktop"), t!("手机", "Phone")];
+        let resize = move |i: usize, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |p, cx| {
+                p.mockup.phone = i == 1;
+                p.show_page(cx);
+                cx.notify();
+            });
+        };
+        let out = (self.mockup.view.as_ref()).map(|v| v.read(cx));
+        let out = out.filter(|v| v.stopped()).map(|v| v.file().to_owned());
+        h_flex()
+            .w_full()
+            .flex_none()
+            .flex_wrap()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .child(
+                parts::secondary("plan-mockup-back", t!("← 计划", "← Plan"), cx)
+                    .on_click(cx.listener(|p, _, _, cx| p.look_away(cx))),
+            )
+            .child(parts::segmented("plan-mockup-pages", titles, on, turn))
+            .children(self.pick_look(at, cx))
+            .child(div().flex_1())
+            .child(parts::segmented(
+                "plan-mockup-width",
+                widths,
+                usize::from(self.mockup.phone),
+                resize,
+            ))
+            .child(
+                parts::secondary("plan-mockup-comment", t!("评论", "Comment"), cx).on_click(
+                    cx.listener(|p, _, window, cx| {
+                        let about = p.on_this_page().map(About::Quote);
+                        p.write_about(about, window, cx);
+                    }),
+                ),
+            )
+            .children(out.map(|f| browser(f, cx)))
+    }
+
+    /// Picks the option that the page on show is of, as in the comparison (`compare.rs`).
+    fn pick_look(&self, at: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let parts = self.parts().filter(|_| self.can_pick())?;
+        let l = look(parts, at)?;
+        let d = parts.decisions.get(l.decision)?.clone();
+        let on = self.picked(&d) == l.side;
+        let label = if on {
+            t!("✓ 已选", "✓ Picked")
+        } else {
+            t!("选这个", "Pick this")
+        };
+        Some(
+            parts::choice("plan-mockup-pick", label, on, cx)
+                .on_click(cx.listener(move |p, _, _, cx| p.pick(&d, l.side, cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// What a comment on the whole page on show is about.
+    fn on_this_page(&self) -> Option<Quote> {
+        Some(Quote {
+            task_id: self.data.root_id.clone(),
+            field: Field::Mockup,
+            quote: String::new(),
+            prefix: String::new(),
+            suffix: String::new(),
+            spot: Some(Spot {
+                page: self.mockup.at.clone()?,
+                hash: shown(&self.data)?.hash.clone(),
+                width: Some(if self.mockup.phone { PHONE } else { DESKTOP }),
+                ..Spot::default()
+            }),
+        })
+    }
+
+    /// A comment on the mockup that is opened shows what it is on.
+    pub(super) fn show_spot(&mut self, thread: &str, cx: &mut Context<Self>) {
+        let spot = (self.data.threads.iter())
+            .find(|t| t.id == thread)
+            .and_then(|t| t.spot.clone());
+        if let Some(spot) = spot {
+            if let Some(width) = spot.width {
+                self.mockup.phone = width < 700;
+            }
+            self.look_at(&spot.page, cx);
+        } else {
+            self.look_away(cx);
+        }
+    }
+}

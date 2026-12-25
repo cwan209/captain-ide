@@ -14,6 +14,7 @@ fn plan(prose: &str) -> PlanData {
         ],
         doc: Some(PlanDoc {
             plan: Some(Plan {
+                mockup: None,
                 prose: prose.into(),
                 version: 4,
                 parts: None,
