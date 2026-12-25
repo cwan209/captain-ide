@@ -168,6 +168,46 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     expect((await asked())[0]?.body).toContain('#9 检查通过后告诉我');
   });
 
+  // Exploratory test, 12/25: only checks that passed were told, so the person went on waiting.
+  test('who waits for the checks of a PR also hears that they failed, or that it is merged', async () => {
+    const w = await world({ github: { viewer: 'luke' }, agents: { captain: 'captain' } });
+    const pr = async (number: number) => {
+      const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
+      const url = `https://github.com/acme/app/pull/${String(number)}`;
+      await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
+      return { repo: 'acme/app', number, headRef: branchOf(task) };
+    };
+    const [seven, eight] = [await pr(7), await pr(8)];
+    await w.capJson`source add gh-mine --kind github-pr`;
+    const seen = async (first: object, second: object) => {
+      w.github?.set([
+        { ...seven, ...first },
+        { ...eight, ...second },
+      ]);
+      await w.capJson`source poll gh-mine`;
+    };
+    const news = async () =>
+      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items
+        .filter((m) => m.kind === 'user_text' && m.body.includes('and the person waits for that'))
+        .map((m) => m.body);
+    const heard = async (what: string) =>
+      expect
+        .poll(async () => (await news()).filter((b) => b.includes(what)).length, {
+          timeout: 40_000,
+        })
+        .toBe(1);
+    await seen({ checks: 'PENDING' }, { checks: 'PENDING' });
+    await w.capJson`captain send ${'#7 检查通过后告诉我'}`;
+    await w.capJson`captain send ${'#8 检查通过后告诉我'}`;
+    await seen({ checks: 'FAILURE' }, { state: 'MERGED' });
+    await heard('The checks of acme/app#7 have failed');
+    await heard('acme/app#8 is merged');
+    // Mended: that is what they asked for.
+    await seen({ checks: 'SUCCESS', headSha: 'b'.repeat(40) }, { state: 'MERGED' });
+    await heard('The checks of acme/app#7 have passed');
+    await heard('The checks of acme/app#7 have failed');
+  });
+
   // Real Claude, 12/25: a list sent 19 seconds after a merge called the merged PRs ready to merge.
   // The daemon may have read the news by itself while Quoll wrote (exploratory test, 12/25).
   test.each([
