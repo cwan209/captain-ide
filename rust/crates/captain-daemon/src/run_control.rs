@@ -313,6 +313,8 @@ pub trait CaptainInbox: Send + Sync {
     /// What stopped Captain's run is over: it gets back what it has not answered. False when there
     /// is nothing to tell it.
     fn go_on<'a>(&'a self, run_id: &'a str, by: StoppedBy) -> BoxFuture<'a, bool>;
+    /// Captain sent a message to an agent of this task.
+    fn passed_on(&self, task_id: &str);
 }
 
 /// Until the runs domain is plugged in nothing can start.

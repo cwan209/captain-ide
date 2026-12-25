@@ -10,8 +10,13 @@ describe.skipIf(!realDaemonAvailable())(
   'a decision changed in the chat',
   { timeout: 90_000 },
   () => {
-    test('stands in the brief of the task it became, in the words of the person', async () => {
-      const w = await world({ agents: { captain: 'captain-changed-mind' } });
+    // Put into a subtask that stood already it was still held against the plan (exploratory, 12/25).
+    test.each([
+      ['became', 'captain-changed-mind', 'Close earlier', 'comes from this'],
+      ['changed', 'captain-changed-brief', 'List', 'was told of this'],
+    ])('stands in the brief of the task it %s, in the words of the person', async (...of) => {
+      const [, captain, title, how] = of;
+      const w = await world({ agents: { captain } });
       const { task: root } = await w.capJson<{ task: Task }>`task new Booking --phase draft`;
       await w.capJson`task new List --parent ${root.id} --phase draft --brief b --acceptance ok`;
       const parts = { goal: 'g', decisions: [{ choice: 'Until 23:00', why: 'w' }] };
@@ -22,10 +27,12 @@ describe.skipIf(!realDaemonAvailable())(
 
       const brief = async () => {
         const { nodes } = await w.capJson<{ nodes: TaskNode[] }>`task tree ${root.id}`;
-        const made = nodes.find((n) => n.title === 'Close earlier');
+        const made = nodes.find((n) => n.title === title);
         return made ? (await w.capJson<{ brief: string }>`task brief ${made.id}`).brief : '';
       };
-      await expect.poll(brief, { timeout: 40_000 }).toContain('“until 18:00, not 23:00”');
+      await expect
+        .poll(brief, { timeout: 40_000 })
+        .toContain(`“until 18:00, not 23:00” (the task “${title}” ${how})`);
       expect(await brief()).toContain('- Until 23:00');
     });
   },

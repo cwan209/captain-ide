@@ -747,6 +747,10 @@ impl crate::run_control::CaptainInbox for Captain {
         self.keep_style_note(run_id, text);
     }
 
+    fn passed_on(&self, task_id: &str) {
+        self.changed_for(task_id);
+    }
+
     fn go_on<'a>(
         &'a self,
         run_id: &'a str,

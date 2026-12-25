@@ -81,4 +81,10 @@ fn a_task_made_from_a_message_after_the_approval_quotes_it() {
         let (old, new) = (brief.find("- Until 23:00"), brief.find(line));
         assert!(old.is_some() && old < new, "{brief}");
     }
+
+    // Changed again, in a task that stood already: the newest last.
+    say(&mut core, 6, "user_text", "make it 20:00");
+    say(&mut core, 6, "event", &format!("task {newer} changed"));
+    let last = "- “make it 20:00” (the task “Close earlier” was told of this)";
+    assert_eq!(core.plan_said_since(&first).unwrap(), [line, last]);
 }

@@ -1,4 +1,5 @@
-//! What the person said in the chat after they approved a plan, where a task of it came from that.
+//! What the person said in the chat after they approved a plan, where a task of it came from that
+//! or was changed for it.
 //! "Until 18:00, not 23:00" became a task whose brief spoke of a new decision and quoted nobody. Its
 //! verifier held it against the plan, and a card asked the person what they had said four minutes
 //! before (real Claude, 12/25).
@@ -9,7 +10,7 @@ use crate::sql::query;
 use crate::{Core, Result};
 
 /// The newest of them; an older one is mostly built already.
-const MOST: usize = 5;
+const MOST: usize = 8;
 const CHARS: usize = 400;
 
 impl Core {
@@ -32,9 +33,10 @@ impl Core {
                    WHERE t.parent_id IS NULL
                    UNION SELECT t.id, t.title FROM tasks t JOIN tree ON t.parent_id = tree.id
                  )
-                 SELECT m.body, min(tree.title) FROM tree
+                 SELECT m.body, min(tree.title), min(made.body LIKE '% changed') FROM tree
                  JOIN captain_messages made
-                   ON made.kind = 'event' AND made.body = 'task ' || tree.id || ' created'
+                   ON made.kind = 'event' AND made.body IN
+                     ('task ' || tree.id || ' created', 'task ' || tree.id || ' changed')
                  JOIN captain_messages m
                    ON m.turn_id = made.turn_id AND m.origin = 'user' AND m.kind = 'user_text'
                  WHERE m.created_at > ?2
@@ -44,7 +46,8 @@ impl Core {
             |r| {
                 let body: String = r.get(0).or_internal()?;
                 let title: String = r.get(1).or_internal()?;
-                Ok(line(&body, &title))
+                let changed: bool = r.get(2).or_internal()?;
+                Ok(line(&body, &title, changed))
             },
         )?;
         said.reverse();
@@ -52,11 +55,16 @@ impl Core {
     }
 }
 
-fn line(body: &str, title: &str) -> String {
+fn line(body: &str, title: &str, changed: bool) -> String {
     let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let more = if js_len(&body) > CHARS { "…" } else { "" };
+    let what = if changed {
+        "was told of this"
+    } else {
+        "comes from this"
+    };
     format!(
-        "- “{}{more}” (the task “{title}” comes from this)",
+        "- “{}{more}” (the task “{title}” {what})",
         js_prefix(&body, CHARS)
     )
 }
