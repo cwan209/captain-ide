@@ -5,12 +5,14 @@
 //! Which directory a run has is kept in its run directory, where no agent can write. A resumed
 //! session gets the one it had, and only a directory named there is ever removed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+
+use super::git::worktrees::is_marked_cache;
 
 /// In the run directory: the path of the run's temporary directory.
 const RECORD: &str = "tmp-dir";
@@ -159,6 +161,8 @@ pub fn remove_of(run_dir: &Path) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Need {
     Nothing,
+    /// All but its huge files and what tools made there and make again.
+    Sources,
     /// All but its huge files.
     Small,
     All,
@@ -189,6 +193,41 @@ fn remove_over(dir: &Path, limit: u64) {
     }
 }
 
+/// Installed packages, and what a tool marked as a cache that may go at any time. Agents clone and
+/// build in their temporary directories too: 4.3 GB in a day and a half (Luke's Mac, 12/25).
+fn is_made_again(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n == "node_modules") || is_marked_cache(dir)
+}
+
+/// Where what goes is put first, beside the directories: deleting it may take a while, and a run
+/// that starts meanwhile must not wait for that.
+const GOING: &str = ".going";
+
+/// Moves the directories under `dir` that are made again to `going`. Links are not followed.
+fn move_made_again(dir: &Path, going: &Path) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        // Of the entry itself, also when it is a link.
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_dir() {
+            continue;
+        }
+        if !is_made_again(&path) {
+            move_made_again(&path, going);
+            continue;
+        }
+        // No two that exist share it.
+        let to = going.join(m.ino().to_string());
+        let moved = existing_or_new(going).and_then(|()| fs::rename(&path, to));
+        match moved {
+            Ok(()) => tracing::info!(dir = %path.display(), "temporary build output removed"),
+            Err(error) => {
+                tracing::warn!(dir = %path.display(), %error, "temporary build output not removed");
+            }
+        }
+    }
+}
+
 /// Removes the directories of which no run needs anything any more, and the huge files of those that
 /// are only kept. The records stay, so that a later resume has the same path again.
 pub fn sweep(runs_dir: &Path, need: impl Fn(&str) -> Need) {
@@ -196,7 +235,7 @@ pub fn sweep(runs_dir: &Path, need: impl Fn(&str) -> Need) {
 }
 
 fn sweep_over(runs_dir: &Path, need: impl Fn(&str) -> Need, huge: u64) {
-    let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
+    let busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
     let mut dirs: BTreeMap<PathBuf, Need> = BTreeMap::new();
     for e in fs::read_dir(runs_dir).into_iter().flatten().flatten() {
         if let Some(dir) = recorded(&e.path()) {
@@ -208,9 +247,24 @@ fn sweep_over(runs_dir: &Path, need: impl Fn(&str) -> Need, huge: u64) {
     for (dir, need) in dirs.iter().filter(|(d, _)| d.exists()) {
         match need {
             Need::Nothing => remove(dir),
+            Need::Sources => {
+                if let Some(root) = dir.parent() {
+                    move_made_again(dir, &root.join(GOING));
+                }
+                remove_over(dir, huge);
+            }
             Need::Small => remove_over(dir, huge),
             Need::All => {}
         }
+    }
+    drop(busy);
+    // Also what a daemon that died here had left.
+    for root in dirs
+        .keys()
+        .filter_map(|d| d.parent())
+        .collect::<BTreeSet<_>>()
+    {
+        remove(&root.join(GOING));
     }
 }
 
@@ -312,6 +366,38 @@ mod tests {
         assert!(!tasks.join("big.output").exists());
         assert!(tasks.join("small.output").exists());
         assert!(elsewhere.join("big").exists());
+    }
+
+    #[test]
+    fn what_tools_make_again_goes_once_the_task_is_finished() {
+        let home = tempfile::tempdir().unwrap();
+        let (root, runs) = (root(home.path(), true), home.path().join("runs"));
+        let a = give(&root, &runs, A, None).unwrap();
+        let clone = a.join("claude-501/clone");
+        let put = |path: &str, text: &str| {
+            let at = clone.join(path);
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(at, text).unwrap();
+        };
+        put(
+            "target/CACHEDIR.TAG",
+            "Signature: 8a477f597d28d172789f06886806bc55",
+        );
+        put("target/debug/app", "x");
+        put("site/node_modules/a/node_modules/b/index.js", "x");
+        put("site/index.js", "unsaved");
+        put("dist/app.js", "x");
+        let person = home.path().join("person/node_modules");
+        fs::create_dir_all(&person).unwrap();
+        std::os::unix::fs::symlink(&person, clone.join("node_modules")).unwrap();
+        sweep(&runs, |_| Need::Small);
+        assert!(clone.join("target/debug/app").exists());
+        sweep(&runs, |_| Need::Sources);
+        assert!(!clone.join("target").exists() && !clone.join("site/node_modules").exists());
+        for kept in ["site/index.js", "dist/app.js", "node_modules"] {
+            assert!(clone.join(kept).exists(), "{kept}");
+        }
+        assert!(!root.join(GOING).exists());
     }
 
     #[test]

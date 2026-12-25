@@ -74,8 +74,9 @@ impl WebPage {
         let file = address(&name);
         let url = parsed(&file).ok_or("the file's name makes no address")?;
         let (tell, events) = async_channel::unbounded();
-        let delegate = Delegate::new(folder, tell, mtm);
+        let delegate = Delegate::new(folder, tell.clone(), mtm);
         let view = make_view(&delegate, mtm)?;
+        view.listen(tell);
         let ptr = NonNull::from(&*view).cast();
         // SAFETY: a live view that is in no window; only GPUI moves it from here on.
         let native = unsafe { NativeView::new(ptr, window, cx) }.map_err(|e| format!("{e:#}"))?;
@@ -126,11 +127,10 @@ impl WebPage {
         let Some(url) = parsed(&format!("{}{}", at.file, fragment(place))) else {
             return;
         };
-        if at.url == url {
-            return;
-        }
         at.url = url.clone();
-        let loading = at.loading;
+        // The page may have gone elsewhere by itself, so only `WebKit` knows where it is.
+        // SAFETY: see the module's comment.
+        let loading = at.loading && unsafe { self.view.URL() }.as_deref() != Some(&*url);
         // `WebKit` may ask the delegate at once.
         drop(at);
         if loading {
@@ -264,7 +264,8 @@ fn address(name: &str) -> String {
 /// `#home` or `home` as the end of an address. What is encoded already stays as it is.
 fn fragment(place: &str) -> String {
     match place.strip_prefix('#').unwrap_or(place) {
-        "" => String::new(),
+        // Without the `#` the file would be read again.
+        "" => "#".to_owned(),
         place => format!("#{}", encoded(place, b"/-_.~?=&!:,;+%")),
     }
 }

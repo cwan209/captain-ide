@@ -56,7 +56,7 @@ fn command_like(text: &str) -> bool {
 }
 
 /// `text` as Claude reads it as a message, however it arrives.
-pub(super) fn as_message(text: &str) -> String {
+pub(crate) fn as_message(text: &str) -> String {
     let note = if command_like(text) { NOTE } else { "" };
     format!("{}{text}{note}", guard(text))
 }
@@ -79,7 +79,7 @@ pub(super) fn unguard(text: &str) -> &str {
 }
 
 /// As [`as_message`], for the input box, where Enter follows at once.
-pub(super) fn typed(text: &str) -> String {
+pub(crate) fn typed(text: &str) -> String {
     let end = if text.ends_with('\\') { " " } else { "" };
     format!("{}{end}", as_message(text))
 }

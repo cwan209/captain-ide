@@ -11,7 +11,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-mod asking;
+pub(in crate::domains) mod asking;
 mod distil;
 pub mod giving;
 mod picking;

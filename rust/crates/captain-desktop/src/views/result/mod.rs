@@ -7,6 +7,7 @@ pub mod dropped;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
+pub mod sql;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod web;
 pub mod words;
