@@ -3,7 +3,7 @@
 //! 12/23), so every state but done is told in words.
 
 use super::asks::card::Kind;
-use super::asks::daemon_text;
+use super::asks::{daemon_text, verdict};
 use super::sidebar::rollup::awaits_word;
 use super::status::{Status, goes_on_below};
 use super::task::rows::still_waits;
@@ -119,7 +119,12 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
                 _ => question(),
             }),
         Kind::TerminalQuestion => question(),
-        Kind::VerifyFail | Kind::Void => t!("验收没过", "check failed"),
+        // In the words of its card, which knows whether anything failed.
+        Kind::VerifyFail => match verdict::read(&ask.body) {
+            r if r.unread || r.unsure => r.label(),
+            _ => t!("验收没过", "check failed"),
+        },
+        Kind::Void => t!("验收没过", "check failed"),
         Kind::Blocked => t!("没做完", "not finished"),
         Kind::Handover | Kind::Interrupted | Kind::Note => t!("停下来了", "stopped"),
     })
