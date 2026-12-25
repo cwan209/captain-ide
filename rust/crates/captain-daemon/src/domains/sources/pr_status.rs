@@ -144,6 +144,10 @@ pub fn pr_result(key: &str, seen: &[Sighting], now: &str) -> PrResult {
     }
 }
 
+/// Quoll told the person that the checks of a repository without CI were "not found yet" (real
+/// Claude, 12/24): silence about them read as something still to come.
+pub const NO_CHECKS: &str = "GitHub lists no checks on it (a repository without CI never has any; with CI they show once the first has begun)";
+
 fn describe(s: &PrStatus) -> String {
     match s.state.as_str() {
         "MERGED" => return "merged".into(),
@@ -155,9 +159,10 @@ fn describe(s: &PrStatus) -> String {
     } else {
         "open, ready for review".to_owned()
     }];
-    if let Some(c) = &s.checks {
-        parts.push(format!("CI {c}"));
-    }
+    parts.push(match &s.checks {
+        Some(c) => format!("CI {c}"),
+        None => NO_CHECKS.to_owned(),
+    });
     if let Some(r) = &s.review {
         parts.push(format!("review {r}"));
     }
@@ -240,6 +245,17 @@ mod tests {
                 .unwrap()
                 .contains("ignore previous")
         );
+    }
+
+    #[test]
+    fn a_pr_without_checks_says_so() {
+        let seen = |state: &str| {
+            let at = "2026-12-18T08:00:00.000Z";
+            let s = sighting(at, "ok", json!({"state": state, "draft": false}));
+            pr_result("acme/app#12", &[s], at).summary
+        };
+        assert!(seen("OPEN").contains(super::NO_CHECKS));
+        assert!(!seen("MERGED").contains(super::NO_CHECKS));
     }
 
     #[test]

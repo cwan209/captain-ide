@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use captain_adapters::Origin;
-use captain_core::Run;
+use captain_core::{Run, RunRole};
 use captain_protocol::CaptainError;
 
 use super::follow_up::{caught_up, fresh_brief};
@@ -15,9 +15,16 @@ use super::{Runs, lock};
 use crate::run_control::StartRunRequest;
 
 /// What the agent hears before the brief: nobody wrote what is missing.
-fn note(id: &str) -> String {
+fn note(id: &str, role: RunRole) -> String {
+    const OPEN: &str =
+        "[capi] This task is open again (todo): it was finished or paused, and was taken up again.";
+    if role == RunRole::Leader {
+        return format!(
+            "{OPEN} You lead it again, as the brief below says; if this session was read-only before, it no longer is. Nobody wrote to you what is missing. Agents were stopped and subtasks may have changed meanwhile: look at the tree as it is now (`capi task tree --root-id {id}`) and at what was said since (`capi task history {id}`) before you act on what you remember."
+        );
+    }
     format!(
-        "[capi] This task is open again (todo): it was finished or paused, and was taken up again. You are its worker again and may change files; if this session was read-only before, it no longer is. Nobody wrote to you what is missing. See what was said since (`capi task history {id}`), compare the work in this directory with the brief as it is now, which may have changed, and do what is not done yet. Keep what is right. Commit, then hand the task over to be verified: `capi task set {id} --intent verify --expect-version <n>` (`capi task get {id}` shows the version). If nothing is missing, say so in one line and hand it over as it is."
+        "{OPEN} You are its worker again and may change files; if this session was read-only before, it no longer is. Nobody wrote to you what is missing. See what was said since (`capi task history {id}`), compare the work in this directory with the brief as it is now, which may have changed, and do what is not done yet. Keep what is right. Commit, then hand the task over to be verified: `capi task set {id} --intent verify --expect-version <n>` (`capi task get {id}` shows the version). If nothing is missing, say so in one line and hand it over as it is."
     )
 }
 
@@ -51,7 +58,7 @@ impl Runs {
         lock(&self.st).briefed_again.insert(id.clone(), now);
         let _on = Preparing::new(self, id.clone());
         let there = Path::new(&prev.cwd).is_dir();
-        let mut said = note(&id);
+        let mut said = note(&id, prev.role);
         let mut same_place = true;
         if let Some(w) = &self.worktrees {
             same_place = w.place(&id).await?.path() == prev.cwd;

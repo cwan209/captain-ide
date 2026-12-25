@@ -15,7 +15,7 @@ pub mod leader_guide;
 pub mod leader_questions;
 pub mod leaderless;
 mod leaders;
-pub(super) mod next_step;
+mod next_step;
 mod not_joined;
 mod queue;
 pub mod shadow;
@@ -41,7 +41,7 @@ use tokio::sync::mpsc;
 pub use finished::FinishedTasks;
 pub use leader_questions::LeaderQuestions;
 pub use leaders::Leaders;
-pub(in crate::domains) use next_step::last_planner;
+pub(in crate::domains) use next_step::{before_reopen, last_planner};
 pub use watchdog::Watchdog;
 pub use worker_handover::WorkerHandover;
 
@@ -54,7 +54,6 @@ use crate::own_lock::{self, OwnGuard};
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
-use next_step::before_reopen;
 use shadow::{Step, acting};
 use stuck::{changed_at, clear_start_failure, raise_start_failure};
 
@@ -272,7 +271,7 @@ impl Scheduler {
             let (failed, before) = self.store.query(|c| {
                 Ok::<_, CaptainError>((
                     unsplit::failed_start(c, task)?,
-                    before_reopen(c, &task.task.id)?,
+                    before_reopen(c, &task.task.id, RunRole::Worker)?,
                 ))
             })?;
             if let Some(run) = failed {

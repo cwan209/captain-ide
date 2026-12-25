@@ -185,3 +185,41 @@ fn a_double_click_takes_back_one_message(cx: &mut TestAppContext) {
     let texts: Vec<_> = back.filter_map(|c| c.params["text"].as_str()).collect();
     assert_eq!(texts, ["再做那个"]);
 }
+
+/// Two messages waited for a daemon that hung, and came back in reverse order (real Claude, 12/24).
+#[gpui_kit::test]
+fn messages_that_were_not_sent_come_back_in_their_order(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    use gpui_kit::AppContext as _;
+    let app = support::open(cx, support::sample());
+    history(cx, &app, &[], 1);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            let mut tries = 0;
+            s.answer_with(move |_, _| {
+                tries += 1;
+                if tries <= 2 {
+                    return Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone"));
+                }
+                Ok(json!({}))
+            });
+        });
+    });
+    // Both are on their way before either fails.
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    for text in ["一", "二"] {
+        cx.update_window(app.handle.into(), |_, w, cx| w.input(text, cx))
+            .unwrap();
+        cx.update_window(app.handle.into(), |_, w, cx| w.press("enter", cx))
+            .unwrap();
+    }
+    cx.run_until_parked();
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    let sent: Vec<_> = app
+        .calls(cx)
+        .into_iter()
+        .filter_map(|c| c.params["text"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(sent, ["一", "二", "一 二"]);
+}

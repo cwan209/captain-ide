@@ -126,9 +126,35 @@ pub fn back_in_box(text: &str, typed: &str) -> String {
     }
 }
 
+/// The same for a message that could not be sent: behind `earlier`, the ones that came back before
+/// it. Two that waited for a daemon that hung stood in the box in reverse order (real Claude, 12/24).
+/// Gives the box and how much of it is messages that were not sent.
+#[must_use]
+pub fn not_sent_in_box(text: &str, earlier: &str, typed: &str) -> (String, usize) {
+    match typed.strip_prefix(earlier).filter(|_| !earlier.is_empty()) {
+        Some(rest) => {
+            let all = back_in_box(earlier, text);
+            let len = all.len();
+            let rest = rest.trim_start();
+            (back_in_box(&all, rest), len)
+        }
+        None => (back_in_box(text, typed), text.len()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{back_in_box, start_of};
+    use super::{back_in_box, not_sent_in_box, start_of};
+
+    #[test]
+    fn messages_that_were_not_sent_keep_their_order() {
+        let (one, len) = not_sent_in_box("一", "", "三");
+        assert_eq!((one.as_str(), &one[..len]), ("一 三", "一"));
+        let (two, len) = not_sent_in_box("二", &one[..len], &one);
+        assert_eq!((two.as_str(), &two[..len]), ("一 二 三", "一 二"));
+        // Changed since: nobody knows any more where the first one ends.
+        assert_eq!(not_sent_in_box("二", "一", "壹").0, "二 壹");
+    }
 
     #[test]
     fn what_was_typed_since_stays() {

@@ -182,32 +182,57 @@ describe.skipIf(!realDaemonAvailable())(
       },
     );
 
+    // The app's 「继续」 on such a task sends the same two calls.
     test.each(['done', 'blocked'] as const)(
-      '%s, then reopened and started by hand: its agent goes on; with a model, a new one starts',
+      'a task of its own, %s, reopened and started by hand: its agent goes on',
       async (held) => {
         const w = await world({ agents: { worker: 'writes-back' } });
-        const { task } = await w.capJson<{ task: Task }>`task new Alone --acceptance ok`;
-        const stopped = async (turns: number) => {
-          await until('its turn', () => heard(w, task.id, turns));
-          await until('idle', async () => (await newest(w, task.id)).state === 'idle');
-          const run = await newest(w, task.id);
-          await setIntent(w, task.id, held);
-          await until('its end', async () => !live(await newest(w, task.id)));
-          await setIntent(w, task.id, 'todo');
-          return run;
-        };
-        await w.capJson`run start ${task.id}`;
-        const first = await stopped(1);
-        await w.capJson`run start ${task.id}`;
-        const second = await stopped(2);
-        expect(second.resumedFrom).toBe(first.id);
-        expect(second.sessionRef).toBe(first.sessionRef);
+        const { task } = await w.capJson<{ task: Task }>`task new ${'Free disk space'}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+        await setIntent(w, task.id, held);
+        await until('the worker to stop', async () => !live(await newest(w, task.id)));
+        await setIntent(w, task.id, 'todo');
+        const { run: next } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        expect(next.sessionRef).toBe(run.sessionRef);
+        await until('the work', () => heard(w, task.id, 2));
         expect(told(w, task.id)[1]).toContain('This task is open again');
-        await w.capJson`run start ${task.id} --model opus`;
-        await until('the new agent', () => heard(w, task.id, 3));
-        expect((await newest(w, task.id)).sessionRef).not.toBe(first.sessionRef);
+        // Another model is another agent.
+        await setIntent(w, task.id, held);
+        await until('the worker to stop', async () => !live(await newest(w, task.id)));
+        await setIntent(w, task.id, 'todo');
+        const other = await w.capJson<{ run: Run }>`run start ${task.id} --model haiku`;
+        expect(other.run.sessionRef).not.toBe(run.sessionRef);
       },
     );
+
+    test('a paused tree goes on: its leader does so in its own conversation', async () => {
+      const agents = { worker: 'writes-back', leader: 'writes-back' };
+      const w = await world({ agents, env: { CAPTAIN_SCHEDULER: '1' } });
+      const { root } = await approvedTree(w, ['a', 'b']);
+      await approve(w, root);
+      const leaders = async () =>
+        (await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`).items.filter(
+          (r) => r.role === 'leader',
+        );
+      await until('the leader to idle', async () => (await leaders())[0]?.state === 'idle');
+      const [first] = await leaders();
+      const before = told(w, root.id).length;
+      await setIntent(w, root.id, 'blocked');
+      await until('the leader to stop', async () => !(await leaders()).some(live));
+      await setIntent(w, root.id, 'todo');
+      await until('the leader to be told', () => heard(w, root.id, before + 1));
+      const said = told(w, root.id).at(-1) ?? '';
+      expect(said).toMatch(/^write allowed/);
+      expect(said).toContain('You lead it again');
+      expect(said).toContain('## Reopened');
+      await sleep(2000);
+      const all = await leaders();
+      expect(all).toHaveLength(2);
+      expect(all.map((r) => r.sessionRef)).toEqual([first?.sessionRef, first?.sessionRef]);
+      expect((await node(w, root.id)).leaderRunId).toBe(all.find(live)?.id);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
 
     test('reopened, its session gone: a new agent works on it, and the task says so', async () => {
       const { w, a, first } = await stoppedKid('done');

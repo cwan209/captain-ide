@@ -15,6 +15,7 @@ use super::Captain;
 use crate::clock::ms_from_iso;
 use crate::domains::captain::chat::ChatRow;
 use crate::domains::sources::pr_checks::last_seen;
+use crate::domains::sources::pr_status::NO_CHECKS;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::subscriptions::service::Observed;
 use crate::domains::verify::in_flight::InFlightFile;
@@ -118,7 +119,7 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
             (_, Some("SUCCESS")) => "its checks passed",
             (_, Some("FAILURE" | "ERROR")) => "its checks failed, so it is not to be merged yet",
             (_, Some(_)) => "its checks still run",
-            (_, None) => "no checks seen",
+            (_, None) => NO_CHECKS,
         };
         left.push(format!("- {key}: {how}"));
     }

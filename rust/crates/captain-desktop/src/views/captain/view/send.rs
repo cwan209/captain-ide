@@ -75,6 +75,22 @@ impl CaptainPanel {
         self.focus(window, cx);
     }
 
+    /// The same for a message that could not be sent, behind those that came back before it.
+    fn put_back_in_order(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if marks::given(text).is_some() {
+            return; // a click, not words
+        }
+        let typed = self.input.read(cx).value();
+        let earlier = std::mem::take(&mut self.not_sent);
+        self.input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.put_back(text, window, cx);
+        // Without its quote and images, which wait beside the box.
+        let words = self.input.read(cx).value();
+        let (value, unsent) = recall::not_sent_in_box(&words, &earlier, &typed);
+        value[..unsent].clone_into(&mut self.not_sent);
+        self.set_box(&value, window, cx);
+    }
+
     /// Puts a message, as it is sent, in the box: its quote, words and images.
     pub(super) fn fill(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         if message.is_empty() {
@@ -82,10 +98,14 @@ impl CaptainPanel {
         }
         let message = self.quote.update(cx, |q, cx| q.put_back(message, cx));
         let text = self.tray.update(cx, |t, cx| t.put_back(message, cx));
+        let value = recall::back_in_box(&text, &self.input.read(cx).value());
+        self.set_box(&value, window, cx);
+    }
+
+    fn set_box(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |s, cx| {
-            let value = recall::back_in_box(&text, &s.value());
             let end = value.len();
-            s.set_value(picker::content(&value), window, cx);
+            s.set_value(picker::content(value), window, cx);
             // Setting it puts the cursor in front.
             s.set_selections(vec![(end..end, false)], cx);
         });
@@ -109,6 +129,7 @@ impl CaptainPanel {
             return;
         }
         let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
+        self.not_sent.clear();
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.send_text(&text, window, cx);
         self.list.to_end(cx);
@@ -148,7 +169,7 @@ impl CaptainPanel {
                     this.sent_at = None;
                     this.drop_pending(&text);
                     // Not lost: an image is more work to find again than to resend.
-                    this.put_back(&text, window, cx);
+                    this.put_back_in_order(&text, window, cx);
                 }
                 this.notice = reply
                     .err()
