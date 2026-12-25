@@ -5,6 +5,11 @@
 // signing its artifacts would put the release key on code nobody merged.
 
 export const RELEASE_REPO = 'cwan209/captain-ide';
+/**
+ * The names GitHub may give this repository. It is to be renamed to `quoll`: requests to the old name
+ * are redirected, but the answers then carry the new one, and must not look like a fork's.
+ */
+export const OUR_NAMES: readonly string[] = [RELEASE_REPO, 'cwan209/quoll'];
 export const RELEASE_WORKFLOW = '.github/workflows/release-build.yml';
 
 function field(obj: unknown, key: string): unknown {
@@ -26,7 +31,7 @@ export function releaseRunProblems(run: unknown, head: string): string[] {
       ? ''
       : `event is ${s('event')}, not push or workflow_dispatch`,
     s('head_branch') === 'main' ? '' : `branch is ${s('head_branch')}, not main`,
-    repo === RELEASE_REPO ? '' : `built in ${repo}, not ${RELEASE_REPO}`,
+    OUR_NAMES.includes(repo) ? '' : `built in ${repo}, not ${RELEASE_REPO}`,
     /^[0-9a-f]{40}$/.test(head) && s('head_sha') === head
       ? ''
       : `built ${s('head_sha')}, but HEAD is ${head}`,

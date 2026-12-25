@@ -51,11 +51,12 @@ export function parsePull(json: unknown): Pull {
 export const undecided = (pr: Pull): boolean => pr.state === 'open' && pr.mergeable === 'unknown';
 
 /** Why the PR cannot be merged now; undefined when it can. */
-export function refusal(pr: Pull, repo: string): string | undefined {
+export function refusal(pr: Pull, ours: readonly string[]): string | undefined {
   if (pr.merged) return 'it is merged already';
   if (pr.state !== 'open') return 'it is closed';
   if (pr.draft) return 'it is a draft';
-  if (pr.from !== repo) return 'it comes from a fork: a person decides about that';
+  if (typeof pr.from !== 'string' || !ours.includes(pr.from))
+    return 'it comes from a fork: a person decides about that';
   if (pr.mergeable !== 'clean')
     return `GitHub says '${pr.mergeable}', not 'clean': a check is missing or red, or it conflicts with main`;
   return undefined;

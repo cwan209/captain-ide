@@ -158,13 +158,13 @@ export function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 const field = (o: unknown, key: string): unknown =>
   typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined;
 
-/** The head of an open PR (GitHub's `GET /repos/{repo}/pulls/{n}`, unparsed) from `repo` itself. */
-export function pullHead(pr: unknown, repo: string): string {
+/** The head of an open PR (GitHub's `GET /repos/{repo}/pulls/{n}`, unparsed) from the repository `ours` names. */
+export function pullHead(pr: unknown, ours: readonly string[]): string {
   const head = field(pr, 'head');
   const from = String(field(field(head, 'repo'), 'full_name'));
   // Its code would run on Luke's machine as Luke.
-  if (from !== repo)
-    throw new Error(`the PR comes from ${from}, not ${repo}: never run a fork here`);
+  if (!ours.includes(from))
+    throw new Error(`the PR comes from ${from}, not ${ours.join(' or ')}: never run a fork here`);
   return String(field(head, 'sha'));
 }
 
