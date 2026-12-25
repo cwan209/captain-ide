@@ -178,6 +178,8 @@ pub(super) fn api_path(url: &str) -> String {
 struct Checked<'a> {
     text: &'a str,
     ours: bool,
+    /// The subject of the PR's first commit.
+    first: &'a str,
 }
 
 /// Whether the daemon or an agent opened the PR for the task, by the task's notes. One that the
@@ -214,6 +216,9 @@ impl ShipTrees {
             return Err(now.stderr.trim().to_owned());
         }
         let now: Shown = serde_json::from_str(&now.stdout).map_err(|e| e.to_string())?;
+        // The PR opened with the change itself as its title. A subtask added to the finished task
+        // made it a tree, and main got the task's name instead (real Claude, 12/25).
+        let title = title.filter(|_| checked.is_none_or(|c| c.first != now.title));
         let new = rewritten(&now, by, title, body);
         // Where the whole text is Captain's own, this finds the part as it should be.
         let with = |pr: &Shown| checked.and_then(|c| with_check(pr, c.text, c.ours));
@@ -254,7 +259,8 @@ impl ShipTrees {
         // the task's title and brief (real Claude, 12/25).
         let branch = self.worktrees.branch_of(&task.id);
         let own = self.commits(task, repo_p, &branch, &base.branch).await;
-        if own.is_ok_and(|c| c.is_empty()) {
+        let own = own.ok();
+        if own.as_ref().is_some_and(Vec::is_empty) {
             return;
         }
         let (title, body) = (Some(text.title.as_str()), Some(text.body.as_str()));
@@ -262,6 +268,7 @@ impl ShipTrees {
         let checked = Checked {
             text: &text.checked,
             ours: ours.unwrap_or(false),
+            first: (own.as_ref().and_then(|c| c.first())).map_or("", |c| c.subject.as_str()),
         };
         if let Err(why) = self
             .reword(repo_p, url, By::Captain, title, body, Some(&checked))
