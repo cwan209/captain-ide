@@ -27,13 +27,16 @@ use crate::{Core, Result};
 fn derive_input(conn: &Connection, scope: &Scope) -> Result<DeriveInput> {
     let part = scope.params();
     let mut current_run = HashMap::new();
+    // An agent from before the picked version did not do the task's work: the app wrote to it.
     for (task, id, state, role) in query(
         conn,
         &format!(
             "SELECT r.task_id, r.id, r.state, r.role FROM runs r
              WHERE r.task_id IS NOT NULL AND r.role <> 'verifier' AND r.trial_id IS NULL{}
                AND r.id = (SELECT max(id) FROM runs x
-                           WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL)",
+                           WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL
+                             AND x.id >= coalesce((SELECT picked_run_id FROM tasks
+                                                   WHERE id = x.task_id), ''))",
             scope.and("r.task_id")
         ),
         &part,
