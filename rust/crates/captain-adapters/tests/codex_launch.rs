@@ -108,7 +108,7 @@ fn codex_works_or_checks_in_its_terminal_and_nothing_else_so_far() {
     spec.interactive = Some(false);
     assert!(plan(&spec).is_err());
     spec.interactive = None;
-    spec.role = AgentRole::Leader;
+    spec.role = AgentRole::Captain;
     assert!(plan(&spec).is_err());
 }
 
@@ -120,6 +120,20 @@ fn the_models_name_says_whose_it_is() {
     for m in ["opus", "claude-opus-5-6", "my.gateway/gpt-9", ""] {
         assert!(!is_codex_model(m), "{m}");
     }
+}
+
+#[test]
+fn a_leader_writes_nothing_of_the_repository() {
+    let mut spec = worker_spec();
+    spec.role = AgentRole::Leader;
+    spec.policy.read_only_cwd = Some(true);
+    spec.policy.sandbox_escape = Some(false);
+    let p = plan(&spec).unwrap();
+    let own = format!("{:?}=\"read\"", spec.cwd);
+    let allowed = config(&p, "permissions").unwrap().replace(" = ", "=");
+    assert!(allowed.contains(&own), "{allowed}");
+    assert_eq!(config(&p, "approval_policy"), Some(r#""never""#));
+    assert!(p.args.join("\n").contains("give the change to a task"));
 }
 
 /// It changes nothing, and nobody is asked for it.
