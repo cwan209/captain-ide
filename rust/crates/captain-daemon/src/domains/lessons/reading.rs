@@ -15,6 +15,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 
 use super::super::git::cmd::git;
 use super::super::git::worktrees::Worktrees;
+use super::super::report::Report;
 use super::super::subscriptions::task_prs::task_prs;
 use super::super::text::clip;
 use super::super::workspace_config;
@@ -40,21 +41,34 @@ pub struct Reading {
     pub(super) rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
     pub(super) worktrees: Arc<Worktrees>,
+    pub(super) report: Arc<Report>,
 }
 
 pub(super) fn failed(why: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, why)
 }
 
-impl Reading {
-    pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Self {
-        Self {
-            rt,
-            store,
-            worktrees,
-        }
+/// The line in the task's log about what was noted.
+fn said(lessons: usize, scripts: usize, cost: Option<f64>) -> String {
+    let mut what = Vec::new();
+    if lessons > 0 {
+        what.push(format!(
+            "{lessons} noted for later tasks in this repository; drop what you do not want in the Library"
+        ));
     }
+    if scripts > 0 {
+        what.push(format!(
+            "{scripts} repeated by agents that could be a script; the Library makes a task of it"
+        ));
+    }
+    if what.is_empty() {
+        what.push("nothing here for later tasks".into());
+    }
+    let cost = cost.map_or_else(String::new, |c| format!(" (${c:.2})"));
+    format!("Lessons: {}{cost}.", what.join(". "))
+}
 
+impl Reading {
     pub async fn run(self) {
         let sweep = self.rt.config.seconds("CAPTAIN_LESSONS_SWEEP_S", SWEEP_S);
         let mut pause = self.rt.config.seconds("CAPTAIN_LESSONS_PAUSE_S", PAUSE_S);
@@ -130,9 +144,20 @@ impl Reading {
             lessons: Vec::new(),
         };
         // Lessons are for later tasks in the same repository.
-        let (Some(repo), true) = (repo, record.telling) else {
+        let Some(repo) = repo else {
             return self.propose(&done);
         };
+        if !record.telling {
+            let scripts = self.scripts(tree, &repo).await;
+            let said = said(0, scripts.lessons.len(), scripts.cost_usd);
+            done.lessons.clone_from(&scripts.lessons);
+            self.propose(&done)?;
+            self.remember(&scripts)?;
+            return match done.lessons.len() {
+                0 => Ok(()),
+                _ => self.note(&tree.id, &said),
+            };
+        }
         let noted = self.store.query(|c| {
             c.lesson_list(&LessonListParams {
                 repo: Some(repo.clone()),
@@ -150,16 +175,18 @@ impl Reading {
         };
         match found {
             Ok((lessons, cost)) => {
-                let what = match lessons.len() {
-                    0 => "nothing here for later tasks".to_owned(),
-                    n => format!(
-                        "{n} noted for later tasks in this repository; drop what you do not want in the Library"
-                    ),
-                };
-                let cost = cost.map_or_else(String::new, |c| format!(" (${c:.2})"));
+                let scripts = self.scripts(tree, &repo).await;
+                let more = scripts.cost_usd;
+                let said = said(
+                    lessons.len(),
+                    scripts.lessons.len(),
+                    cost.map_or(more, |c| Some(c + more.unwrap_or(0.0))),
+                );
                 done.lessons = lessons;
+                done.lessons.extend(scripts.lessons.iter().cloned());
                 self.propose(&done)?;
-                self.note(&tree.id, &format!("Lessons: {what}{cost}."))
+                self.remember(&scripts)?;
+                self.note(&tree.id, &said)
             }
             Err(e) => {
                 let over = self
