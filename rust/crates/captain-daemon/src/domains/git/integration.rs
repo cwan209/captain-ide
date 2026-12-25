@@ -7,6 +7,7 @@
 //! fix conflicts, they don't stop at them). Anything else, or a conflict that keeps coming back,
 //! is an ask.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+mod in_its_merge;
 mod not_merged;
 mod parts;
 mod stacked;
@@ -75,6 +77,8 @@ pub struct Integration {
     subs: Mutex<Vec<Subscription>>,
     /// Moved tasks whose work was brought along.
     pub(super) brought: Heard,
+    /// Tasks whose agent is in a merge of its own, which finished subtasks wait for.
+    waiting: Mutex<HashSet<String>>,
 }
 
 impl std::fmt::Debug for Integration {
@@ -100,6 +104,7 @@ impl Integration {
             asks,
             stop_wait: Duration::from_secs(15),
             subs: Mutex::default(),
+            waiting: Mutex::default(),
         });
         let weak = Arc::downgrade(&me);
         worktrees.set_on_merge_problem(Arc::new(move |p: &MergeProblem| {
@@ -151,6 +156,7 @@ impl Integration {
         let Some(task_id) = run.task_id.clone() else {
             return;
         };
+        self.go_on(run);
         if run.state != captain_core::RunState::Idle && !run.state.is_terminal() {
             return;
         }

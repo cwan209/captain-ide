@@ -18,6 +18,15 @@ const UNDER_WAY: [(&str, &str, &str); 6] = [
     ("REVERT_HEAD", "a revert", "revert --abort"),
 ];
 
+/// What `half_way` says, after the directory.
+const IN_THE_MIDDLE: &str = " is in the middle of ";
+const UNSOLVED: &str = " has conflicts that are not solved yet in: ";
+
+/// Whether `why`, what stopped a merge, is `half_way`'s.
+pub(super) fn is_half_way(why: &str) -> bool {
+    why.contains(IN_THE_MIDDLE) || why.contains(UNSOLVED)
+}
+
 /// Something the person began in `repo` and that waits for them: nothing can be merged, committed
 /// or stashed there in between. `None`: nothing does.
 pub(super) async fn half_way(repo: &Path, opts: &GitOptions) -> Option<String> {
@@ -36,15 +45,15 @@ pub(super) async fn half_way(repo: &Path, opts: &GitOptions) -> Option<String> {
     Some(match (found, files.is_empty()) {
         (None, true) => return None,
         (Some((_, what, abort)), true) => format!(
-            "{at} is in the middle of {what} that is not finished. Finish it, or give it up with `{git} {abort}`, which drops what you solved so far"
+            "{at}{IN_THE_MIDDLE}{what} that is not finished. Finish it, or give it up with `{git} {abort}`, which drops what you solved so far"
         ),
         (Some((_, what, abort)), false) => format!(
-            "{at} is in the middle of {what} with conflicts in: {}. Solve them and finish it (do not commit the conflict markers), or give it up with `{git} {abort}`, which drops what you solved so far",
+            "{at}{IN_THE_MIDDLE}{what} with conflicts in: {}. Solve them and finish it (do not commit the conflict markers), or give it up with `{git} {abort}`, which drops what you solved so far",
             files.join(", ")
         ),
         // A `git stash pop`, which leaves nothing but the files.
         (None, false) => format!(
-            "{at} has conflicts that are not solved yet in: {}. Solve them (do not commit the conflict markers), then commit or stash the result",
+            "{at}{UNSOLVED}{}. Solve them (do not commit the conflict markers), then commit or stash the result",
             files.join(", ")
         ),
     })

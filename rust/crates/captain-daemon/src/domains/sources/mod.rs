@@ -226,6 +226,11 @@ impl WatchDomains {
             Box::new(move |task_id| asks.leader_for(task_id).ok().flatten()),
             Some(head_of),
         );
+        let worktrees = Arc::clone(&tasks.worktrees);
+        let _ = service.solved_below.set(Arc::new(move |task_id: String| {
+            let w = Arc::clone(&worktrees);
+            Box::pin(async move { w.solved_below(&task_id).await })
+        }));
         // Same switch as an agent's hand-over.
         let verify: Option<VerifyFn> = tasks.verify.auto().then(|| {
             let v = Arc::clone(&tasks.verify);
