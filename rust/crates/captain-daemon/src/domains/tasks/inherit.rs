@@ -6,6 +6,8 @@
 //! neither is leading it. Read at run start, so a choice made on the root after the plan was written
 //! still reaches its tree.
 
+use captain_adapters::AgentRole;
+use captain_adapters::pick::can_be;
 use captain_core::{Core, Event, RunRole, Task};
 use captain_protocol::CaptainError;
 
@@ -30,7 +32,9 @@ pub fn model_and_effort(
             line.push(c.task_row(&id)?);
         }
         let sized = role != RunRole::Leader;
-        let model = pick(c, &line, "model", sized, |t| t.model.as_ref())?;
+        // A model for the work that cannot lead it: the leader keeps the default.
+        let model = pick(c, &line, "model", sized, |t| t.model.as_ref())?
+            .filter(|m| sized || can_be(m, AgentRole::Leader));
         let effort = pick(c, &line, "effort", sized, |t| t.effort.as_ref())?;
         Ok((model, effort))
     })
@@ -109,6 +113,15 @@ mod tests {
         .await;
         let got = model_and_effort(&h.store, &own, RunRole::Worker).unwrap();
         assert_eq!(got, (Some("opus".into()), Some("low".into())));
+        // Codex does the work and cannot lead it.
+        let codex = create(
+            &h,
+            json!({"title": "c", "brief": "b", "model": "gpt-6.2-sol"}),
+        )
+        .await;
+        let of = |role| model_and_effort(&h.store, &codex, role).unwrap().0;
+        assert_eq!(of(RunRole::Worker).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(of(RunRole::Leader), None);
         let alone = create(&h, json!({"title": "a", "brief": "b"})).await;
         assert_eq!(
             model_and_effort(&h.store, &alone, RunRole::Worker).unwrap(),
