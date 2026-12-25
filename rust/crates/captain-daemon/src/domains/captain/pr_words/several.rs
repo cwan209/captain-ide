@@ -127,7 +127,7 @@ pub(super) fn answered(question: &str, answer: &str) -> Option<String> {
     match several(&answer) {
         None => Some(answer),
         Some((words, HowMany::All)) => Some(words),
-        Some((words, HowMany::Count(n))) => (n == urls(question).len()).then_some(words),
+        Some((words, HowMany::Count(n))) => (n == asked_about(question).len()).then_some(words),
         Some((_, HowMany::Rest(_))) => None,
     }
 }
@@ -136,7 +136,7 @@ pub(super) fn answered(question: &str, answer: &str) -> Option<String> {
 /// card, the one at `url` among them. "Merge #2 and #3" was the choice on a card for these two, and
 /// refused for both of them (real Claude, 12/25).
 pub(super) fn names_only_this_or_its(question: &str, answer: &str, url: &str) -> bool {
-    let prs = urls(question);
+    let prs = asked_about(question);
     let of = |u: &str| u.rsplit('/').next().unwrap_or_default().to_owned();
     let on_card: Vec<String> = prs.iter().map(|u| of(u)).collect();
     let named = found(&BARE, answer);
@@ -148,6 +148,13 @@ pub(super) fn names_only_this_or_its(question: &str, answer: &str, url: &str) ->
             && named.contains(this.as_str())
             && named.iter().all(|n| on_card.iter().any(|c| c == n)))
 }
+
+/// "合不合？" asks whether; the 不 in it is no "not".
+static WHETHER: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        "合不合并?|要不要|能不能|可不可以|好不好|行不行|是不是|有没有|该不该|对不对|会不会|用不用",
+    )
+});
 
 /// How many messages back a "not yet" that names no PR may still be about one of the rest.
 const LATELY: usize = 5;
@@ -171,7 +178,10 @@ pub(super) fn is_held(how: HowMany, said: &Said<'_>, url: &str) -> bool {
         earlier.into_iter().any(|b| urls(b).contains(url))
     };
     said.mine.iter().rev().enumerate().any(|(ago, m)| {
-        if !matches(&NOT, &without(&PRAISE, &spaced(&own_lines(m)))) {
+        if !matches(
+            &NOT,
+            &without(&PRAISE, &spaced(&without(&WHETHER, &own_lines(m)))),
+        ) {
             return false;
         }
         // Also in what they quote or answer: "Merge <url>?" and "Leave it".
@@ -218,18 +228,67 @@ pub(super) fn is_of_the_rest(
         && count.is_none_or(|n| n == rest.len())
 }
 
+/// The sentence of `question` with the first question mark, up to that.
+fn asked_sentence(question: &str) -> Option<&str> {
+    static MARK: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[?？]"));
+    // Not one inside an address or a PR's title.
+    static LINK: LazyLock<Option<Regex>> =
+        LazyLock::new(|| regex(r"\[[^\]\n]*\]\([^)\s]*\)|https?://[^\s)?？]+"));
+    let links = all(&LINK)?;
+    let at = all(&MARK)?
+        .find_iter(question)
+        .map(|m| m.start())
+        .find(|at| !links.find_iter(question).any(|l| l.range().contains(at)))?;
+    let before = question.get(..at)?;
+    before.rsplit(['。', '！', '!', '；', ';', '\n']).next()
+}
+
+/// The PRs the card `question` asks about: those its question names, by address or by number. What
+/// it says about them may name another one ("#3 is built on both"), which made the whole card count
+/// for nothing (real Claude, 12/25). All of them where the question names none.
+pub(super) fn asked_about(question: &str) -> BTreeSet<String> {
+    let every = urls(question);
+    let Some(asked) = asked_sentence(question) else {
+        return every;
+    };
+    let by_address = urls(asked);
+    if !by_address.is_empty() {
+        return by_address;
+    }
+    let numbers = prs_by_number(asked);
+    let of = |n: &String| -> Vec<&String> {
+        let end = format!("/{n}");
+        every.iter().filter(|u| u.ends_with(&end)).collect()
+    };
+    // One it gives no address for, or a number of two repositories, leaves open what is meant.
+    if numbers.is_empty() || numbers.iter().any(|n| of(n).len() != 1) {
+        return every;
+    }
+    numbers.iter().flat_map(of).cloned().collect()
+}
+
+/// Whether the card `question` asks about the PR at `url`, alone or among others.
+#[must_use]
+pub fn is_named(question: &str, url: &str) -> bool {
+    asked_about(question).contains(url)
+}
+
+/// Whether the card `question` asks about PRs, and the one at `url` is none of them.
+#[must_use]
+pub fn is_of_others(question: &str, url: &str) -> bool {
+    let prs = asked_about(question);
+    !prs.is_empty() && !prs.contains(url)
+}
+
 /// Whether `question` asks for `action` on several PRs and says which: how many, with as many listed
 /// (the list may be cut short where the card is shown, the number is not), or each by its number,
 /// "Merge #1 and #2?". What else the card says about them, before or after its question, does not
 /// matter: one that added that both were checked was refused after the click (real Claude, 12/25).
 pub(super) fn is_list(question: &str, action: Action) -> bool {
-    let prs = urls(question);
-    let text = without(&URL, question);
-    let asked = match text.split_once(['?', '？']) {
-        Some((asked, _)) => asked.rsplit(['。', '！', '!', '；', ';', '\n']).next(),
-        None => None,
-    };
-    let asked = without(&MAY_I, asked.unwrap_or(&text));
+    let prs = asked_about(question);
+    let asked = asked_sentence(question);
+    let in_question = asked.map(urls).unwrap_or_default();
+    let asked = without(&MAY_I, &without(&URL, asked.unwrap_or(question)));
     let asked =
         asked.trim_end_matches(|c: char| c.is_whitespace() || "-*、,，.。;；:：?？吗".contains(c));
     let asked = spaced(asked);
@@ -240,7 +299,10 @@ pub(super) fn is_list(question: &str, action: Action) -> bool {
             let of = |u: &String| u.rsplit('/').next().unwrap_or_default().to_owned();
             // Two repositories may have the same number.
             let numbers: BTreeSet<String> = prs.iter().map(of).collect();
-            if numbers.len() != prs.len() || prs_by_number(&asked) != numbers {
+            let named = prs_by_number(&asked);
+            // Or by their addresses, "Merge <url>?".
+            let by_address = named.is_empty() && !in_question.is_empty();
+            if numbers.len() != prs.len() || !(by_address || named == numbers) {
                 return false;
             }
             asked
@@ -512,7 +574,7 @@ mod tests {
             }
             // Which one is not said.
             assert!(given(words, &["这个先别合"]).is_empty(), "{words}");
-            for fine in ["43 没问题", "不用改名", "先看看日志"] {
+            for fine in ["43 没问题", "不用改名", "先看看日志", "#43 合不合？"] {
                 assert_eq!(given(words, &[fine]), [41, 42, 43], "{words} {fine}");
             }
         }
@@ -558,16 +620,31 @@ mod tests {
         for no in ["只合并 #42", "都先不合并", "三个都合并", "剩下的都合并"] {
             assert!(!yes(&real, no), "{no}");
         }
+        // What it says about them may name another PR.
+        for (question, others) in [
+            (
+                format!("合并 #41 吗？它和 #42 一起检查过 {PR} {b}"),
+                vec![&b],
+            ),
+            (
+                format!("合并 #41 和 #42 吗？{PR} {b}\n[#43 fees]({c}) 叠在它们上面"),
+                vec![&c],
+            ),
+            (format!("Merge {PR}? {b} builds on it"), vec![&b]),
+        ] {
+            assert!(yes(&question, "合并"), "{question}");
+            for url in others {
+                let no = card_refusal(&question, "合并", Action::Merge, url, None);
+                assert!(no.is_some(), "{question}");
+            }
+        }
         for question in [
             format!("合并这 2 个 PR 吗？{PR} {b} {c}"),
             format!("合并这些 PR 吗？{PR} {b}"),
-            format!("合并 #41 吗？{PR} {b}"),
             format!("合并 #41 和 #43 吗？{PR} {b}"),
-            format!("合并 #41 和 #42 吗？{PR} {b} {c}"),
             format!("Merge #41 on top of #42? {PR} {b}"),
             format!("Shall I merge #41 and close #42? {PR} {b}"),
             format!("合并 #42，关闭 #41 吗？{PR} {b}"),
-            format!("合并 #41 吗？它和 #42 一起检查过 {PR} {b}"),
             format!("#41 和 #42 都好了。先看看吗？{PR} {b}"),
             format!("Merge {b}? It builds on {PR}"),
             format!("关闭这两个 PR 吗？{PR} {b}"),

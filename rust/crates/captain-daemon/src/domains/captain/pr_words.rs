@@ -15,6 +15,8 @@ use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
+pub use several::{is_named, is_of_others};
+
 mod given;
 mod several;
 
@@ -56,7 +58,7 @@ static FILLER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:can|could) you|you can|go ahead(?: and)?|for me|thank you|(?:the |this |that )?(?:prs?|pull requests?)|",
         r"please|pls|thanks|thx|ok|okay|yes|yep|as is|only|just|now|again|it|this|that|them|both|and)\b|",
-        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只都]|👍",
+        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只都也]|👍",
     ))
 });
 /// What a sentence of its own may say about the PR beside the order.
@@ -383,12 +385,6 @@ pub fn is_card_of(question: &str, url: &str) -> bool {
     urls(question) == BTreeSet::from([url.to_owned()])
 }
 
-/// Whether the card `question` names the PR at `url`, alone or among others.
-#[must_use]
-pub fn is_named(question: &str, url: &str) -> bool {
-    urls(question).contains(url)
-}
-
 /// How `own` names PRs without a URL: `#41`, `PR 41`, `acme/site#41`, or a bare `41` when that is
 /// the number of a PR in the chat; failing that, any number.
 fn numbers(own: &str, in_chat: &BTreeSet<String>) -> Vec<(Option<String>, String)> {
@@ -556,6 +552,7 @@ mod tests {
             ("合一下", Action::Merge),
             ("直接合了", Action::Merge),
             ("41 直接合了", Action::Merge),
+            ("41 也合了吧", Action::Merge),
             ("没问题，合了吧", Action::Merge),
             ("那个 PR 我看过了，合了吧。", Action::Merge),
             ("关了吧", Action::Close),
