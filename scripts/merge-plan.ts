@@ -109,10 +109,12 @@ const LANDS_WITHIN_MS = 2 * 60_000;
 /**
  * The PRs that merges older than this one, at work since `since`, are about to land. Never a younger
  * one's: five merges that each took the others along waited for each other for half an hour (12/24).
- * So the oldest waits for nobody.
+ * So the oldest waits for nobody. A merge that was stopped and started again counts from its new
+ * start: its old re-test still made others wait for it while it waited for them (12/25).
  */
 export function ahead(json: unknown, own: string[], since: Date, now: Date): string[] {
   const found = new Set<string>();
+  const startedAgain = new Set<string>();
   for (const run of list(field(json, 'workflow_runs'))) {
     const landing =
       field(run, 'status') !== 'completed' ||
@@ -120,11 +122,15 @@ export function ahead(json: unknown, own: string[], since: Date, now: Date): str
         now.getTime() - new Date(text(run, 'updated_at')).getTime() < LANDS_WITHIN_MS);
     const [, theirs, at] =
       /^Re-test ((?:#\d+ ?)+) at ([^\s/]+)/.exec(text(run, 'display_title')) ?? [];
-    if (!landing || theirs === undefined || at === undefined) continue;
-    if (!(new Date(at) < since)) continue;
-    for (const n of theirs.match(/\d+/g) ?? []) if (!own.includes(n)) found.add(n);
+    if (theirs === undefined || at === undefined) continue;
+    const older = new Date(at) < since;
+    for (const n of theirs.match(/\d+/g) ?? []) {
+      if (own.includes(n)) continue;
+      if (!older) startedAgain.add(n);
+      else if (landing) found.add(n);
+    }
   }
-  return [...found].sort((x, y) => Number(x) - Number(y));
+  return [...found].filter((n) => !startedAgain.has(n)).sort((x, y) => Number(x) - Number(y));
 }
 
 export interface Run {
