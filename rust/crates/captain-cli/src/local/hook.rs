@@ -109,7 +109,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         // daemon hears of a call only once it is over. Lost, it is not worth a replay.
         if args
             .get(1)
-            .is_none_or(|a| a == "--sandbox-locked" || a == "--starts")
+            .is_none_or(|a| a == "--sandbox-locked" || a == "--starts" || a == "--refuse")
         {
             deliver_signal(&env, run_id, token, &event, &payload, &at, NOTE_BUDGET);
         }
@@ -163,6 +163,13 @@ fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
     }
     if args.get(1).is_some_and(|a| a == "--plain-bash") {
         if let Some(out) = super::hook_bash::output(payload) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--refuse") {
+        let file = args.get(2).map_or("", String::as_str);
+        if let Some(out) = super::hook_refuse::output(payload, file) {
             let _ = ctx.out.write_all(out.as_bytes());
         }
         return;
