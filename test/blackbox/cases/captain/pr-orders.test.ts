@@ -180,6 +180,24 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(writes(w).at(-1)).toEqual(['pr', 'comment', STACKED, '--body=Colours are too dark']);
   });
 
+  // Real Claude, 12/25: Quoll names its buttons itself, and three clicks posted nothing.
+  test('a comment goes out with one click, whatever its button says', async () => {
+    const w = await start();
+    const text = 'The second one gets a 409.';
+    const card = `ask create 'Post this on ${PR}?\n\n> ${text}' --route-to user --options 就这样发 --options 先不发`;
+    const post = (words: string) => order(w, `comment ${PR} --words ${words} --text '${text}'`);
+    for (const [answer, posted] of [
+      ['先不发', 0],
+      ['就这样发', 1],
+    ] as const) {
+      const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
+      await w.capJson`ask answer ${id} --text ${answer}`;
+      await post(answer);
+      expect(writes(w)).toHaveLength(posted);
+    }
+    expect(writes(w)).toEqual([['pr', 'comment', PR, `--body=${text}`]]);
+  });
+
   test('one card is enough for several PRs when it counts and lists them', async () => {
     const w = await start();
     const other = 'https://github.com/acme/app/pull/43';
