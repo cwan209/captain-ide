@@ -28,10 +28,10 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
      an address) is not marked on the page: `opening.after` says in one sentence what is an example, and
      the task that builds the page names it.
    - It must read well 390 and 1280 pixels wide, with nothing cut off or wider than the window, and show
-     its content at once: nothing that appears only after an animation or a scroll. Look at every page at both widths, from
-     top to bottom, before you submit: `python3 -m http.server <port> --bind 127.0.0.1 --directory "$TMPDIR"` in the background,
-     `capi browser open http://localhost:<port>/mockup.html#home --json`, `capi browser resize` and
-     `capi browser screenshot`; then stop that server by its pid and close the tab.
+     its content at once: nothing that appears only after an animation or a scroll. Set the mockup, then look at every
+     page at both widths before you submit: `capi browser check home --mockup <id>` saves pictures of the page `#home`
+     from top to bottom at 390 and 1280, and names broken pictures, console errors and what is too wide.
+     After a fix set it again and look again.
    - Where the repository has a design (styles, components, other pages), use its colours, type and spacing,
      not a new look. Where it has none, draw the first page in two looks that differ in layout and mood, not
      only in colour, as two pages (`#home-a`, `#home-b`), and the other pages in the one you recommend. The look is
