@@ -249,6 +249,11 @@ async fn a_tree_whose_subtasks_are_finished_must_go_on() {
         leader: Some(leader),
         said: "does not build".into(),
     };
+    assert_eq!(c.found(), vec![(root.clone(), why.clone())]);
+    // A worker mends it in a subtask that still counts as finished (real use, 12/25).
+    let worker = c.run(&kid, RunRole::Worker, &["working"]);
+    assert_eq!(c.found(), vec![], "somebody is on it");
+    c.moved(&worker, "exited", None);
     assert_eq!(c.found(), vec![(root.clone(), why)]);
     // "Verify again" closed the card; the check failed once more and nobody heard (P63a, 12/23).
     let before = c.all()[0].moved.clone();

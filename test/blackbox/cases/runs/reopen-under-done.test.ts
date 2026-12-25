@@ -65,5 +65,19 @@ describe.skipIf(!realDaemonAvailable())(
       expect(await runsOf(w, root.id, 'leader')).toHaveLength(2);
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
+
+    // Real use, 12/25: the check of the whole failed, its leader had a new worker mend a finished
+    // subtask, which kept its tick, and a card said that nobody had taken it up.
+    test('a new worker on a finished subtask takes it up again, and its work is checked', async () => {
+      const w = await world({ agents: { worker: 'complete-task' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'wordcount'}`;
+      const { task: a } = await w.capJson<{ task: Task }>`task new ${'tests'} --parent ${root.id}`;
+      await setIntent(w, a.id, 'done');
+      await w.capJson`run start ${a.id} --brief ${'mend two comments'}`;
+      expect((await getTask(w, a.id)).intent).not.toBe('done');
+      await until('it to be handed over', async () => (await getTask(w, a.id)).intent === 'verify');
+      expect(await runsOf(w, a.id, 'worker')).toHaveLength(1);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
   },
 );
