@@ -57,6 +57,7 @@ impl Asked {
 /// `None` for a text without a question, or with code in it: it stays as written.
 #[must_use]
 pub fn read(text: &str) -> Option<Asked> {
+    let text = &quotes_marked(text);
     if text.contains("```") {
         return None;
     }
@@ -85,6 +86,58 @@ pub fn read(text: &str) -> Option<Asked> {
         choices,
         notes: said.join("\n\n"),
     })
+}
+
+/// `text` with every passage of its own lines that stands in quotation marks as a Markdown quote.
+/// Quoll writes the words to be posted that way too: a question in them became the card's title,
+/// and the words stood below the buttons, cut (real Claude, 12/25).
+fn quotes_marked(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut at = 0;
+    while let Some(line) = lines.get(at) {
+        let Some((end, words)) = passage(&lines[at..]) else {
+            out.push((*line).to_owned());
+            at += 1;
+            continue;
+        };
+        out.extend(words.lines().map(|l| format!("> {l}")));
+        // Without a blank line Markdown takes the next line into the quote.
+        if lines.get(at + end).is_some_and(|l| !l.trim().is_empty()) {
+            out.push(String::new());
+        }
+        at += end;
+    }
+    out.join("\n")
+}
+
+/// The words in quotation marks that `lines` begin with, if a line ends with them, and how many
+/// lines those are. `"yes" or "no"` is no such passage.
+fn passage(lines: &[&str]) -> Option<(usize, String)> {
+    let first = lines.first()?.trim_start();
+    let (open, close) = [('"', '"'), ('“', '”'), ('「', '」')]
+        .into_iter()
+        .find(|(open, _)| first.starts_with(*open))?;
+    let start = first.strip_prefix(open)?;
+    for n in 1..=lines.len() {
+        let rest = lines.get(1..n)?;
+        let all = [&[start], rest].concat().join("\n");
+        let Some(words) = all.trim_end().strip_suffix(close) else {
+            continue;
+        };
+        // A mark inside that opens nothing has closed the passage before its end.
+        let closed_before = words.match_indices(close).any(|(i, _)| {
+            let before = &words[..i];
+            let (opened, closed) = (before.matches(open).count(), before.matches(close).count());
+            if open == close {
+                closed % 2 == 0 && !before.ends_with([' ', '\n', '('])
+            } else {
+                opened <= closed
+            }
+        });
+        return (!closed_before && !words.trim().is_empty()).then(|| (n, words.to_owned()));
+    }
+    None
 }
 
 fn is_quote(line: &str) -> bool {
@@ -417,5 +470,20 @@ mod tests {
             "{context}"
         );
         assert_eq!(notes, "");
+    }
+
+    #[test]
+    fn words_in_quotation_marks_are_a_quote_and_not_the_question() {
+        let a = read("要在 #4 上用下面这段话回复 Chloe 吗？\n\n拟发的评论：\n\"Both are in, see the \"why\" note.\n\nCould you take another look?\"\n\n意思是：两处都已改好。").unwrap_or_default();
+        assert_eq!(a.question, "要在 #4 上用下面这段话回复 Chloe 吗？");
+        assert_eq!(a.context, "");
+        assert_eq!(
+            a.quoted,
+            "拟发的评论：\n> Both are in, see the \"why\" note.\n> \n> Could you take another look?\n\n意思是：两处都已改好。"
+        );
+        for as_is in ["\"yes\" or \"no\"", "\"open", "“a” 和 “b”", "a \"b\""] {
+            assert_eq!(quotes_marked(as_is), as_is);
+        }
+        assert_eq!(quotes_marked("“可以”\n好"), "> 可以\n\n好");
     }
 }

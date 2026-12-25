@@ -25918,6 +25918,238 @@
         ],
         "type": "object"
       }
+    },
+    "agents.list": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {},
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "programs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "program": {
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ],
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "signed_in",
+                    "signed_out",
+                    "missing",
+                    "unknown"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "program",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "able": {
+                  "items": {
+                    "enum": [
+                      "claude",
+                      "codex"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "chosen": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": "string"
+                },
+                "program": {
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ],
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "leader",
+                    "worker",
+                    "verifier"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "chosen",
+                "model",
+                "program",
+                "able"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "programs",
+          "roles"
+        ],
+        "type": "object"
+      }
+    },
+    "agents.choose": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "role",
+          "model"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "model": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "leader",
+              "worker",
+              "verifier"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "model"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "programs": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "program": {
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ],
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "signed_in",
+                    "signed_out",
+                    "missing",
+                    "unknown"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "program",
+                "state"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "able": {
+                  "items": {
+                    "enum": [
+                      "claude",
+                      "codex"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "chosen": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": "string"
+                },
+                "program": {
+                  "enum": [
+                    "claude",
+                    "codex"
+                  ],
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "leader",
+                    "worker",
+                    "verifier"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "chosen",
+                "model",
+                "program",
+                "able"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "programs",
+          "roles"
+        ],
+        "type": "object"
+      }
     }
   },
   "events": {

@@ -453,6 +453,9 @@ impl Session {
             self.cdp
                 .call("Page.captureScreenshot", p.clone(), Some(session))
         };
+        if self.headed {
+            self.drawing(session)?;
+        }
         // A window's picture sometimes never came, and the next one at once.
         let front = || {
             if !self.headed {
@@ -505,6 +508,25 @@ impl Session {
         Some((items, t.console_seq))
     }
 
+    /// Has Chrome draw a tab for a while, also behind another one, until `stop_unwatched`. In a
+    /// window it stops drawing such a tab: a picture took 6 s, or never came.
+    fn drawing(&self, session: &str) -> Result<(), CaptainError> {
+        let mut s = self.lock();
+        let t = s
+            .tabs
+            .values_mut()
+            .find(|t| t.session == session)
+            .ok_or_else(|| err(ErrorCode::NotFound, "the browser tab is closed"))?;
+        t.viewed_at = Instant::now();
+        if !t.screencast {
+            t.screencast = true;
+            // Sent under the lock: a stop that comes later is sent later too.
+            let p = json!({ "format": "jpeg", "quality": 70, "maxWidth": 1600, "maxHeight": 1200, "everyNthFrame": 1 });
+            self.cdp.send("Page.startScreencast", p, Some(session));
+        }
+        Ok(())
+    }
+
     /// The newest frame after `after`, waiting up to `wait` for one; starts the screencast.
     pub async fn frame(
         &self,
@@ -512,26 +534,8 @@ impl Session {
         after: u64,
         wait: Duration,
     ) -> Result<Option<Frame>, CaptainError> {
-        let (session, start) = {
-            let mut s = self.lock();
-            let t = s
-                .tabs
-                .get_mut(id)
-                .ok_or_else(|| err(ErrorCode::NotFound, format!("no browser tab {id}")))?;
-            t.viewed_at = Instant::now();
-            let start = !t.screencast;
-            t.screencast = true;
-            (t.session.clone(), start)
-        };
-        if start {
-            self.cdp
-                .call(
-                    "Page.startScreencast",
-                    json!({ "format": "jpeg", "quality": 70, "maxWidth": 1600, "maxHeight": 1200, "everyNthFrame": 1 }),
-                    Some(&session),
-                )
-                .await?;
-        }
+        let (session, _) = self.tab_session(id)?;
+        self.drawing(&session)?;
         let deadline = Instant::now() + wait;
         loop {
             let notified = self.changed.notified();

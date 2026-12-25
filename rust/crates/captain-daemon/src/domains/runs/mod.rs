@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use captain_adapters::{Adapter, AgentEvent, ClaudeCode, Origin};
+use captain_adapters::{Adapter, AgentEvent, Origin, pick};
 use captain_core::domains::tasks::SetLeaderParams;
 use captain_core::{RunListParams, RunRole, Task, TaskPhase, TaskTreeParams};
 use captain_protocol::{CaptainError, ErrorCode, Role};
@@ -119,7 +119,13 @@ impl RunsOptions {
             worktrees_dir: cfg.worktrees_dir.clone(),
             backups_dir: cfg.backups_dir.clone(),
             cap_path,
-            agent_path: cfg.var("CAPTAIN_CLAUDE_PATH").map(str::to_owned),
+            agent_paths: pick::all()
+                .into_keys()
+                .filter_map(|id| {
+                    let path = cfg.var(pick::path_variable(&id))?.to_owned();
+                    Some((id, path))
+                })
+                .collect(),
             // The fake agent ignores Claude's settings; a sandbox block there would only mislead.
             sandbox: if fake_agent.is_some() { None } else { sandbox },
             host_env,
@@ -148,11 +154,10 @@ impl RunsOptions {
     }
 }
 
-/// The adapters v1 ships: Claude Code only.
+/// The adapters Quoll ships.
 #[must_use]
 pub fn default_adapters() -> HashMap<String, Arc<dyn Adapter>> {
-    let claude: Arc<dyn Adapter> = Arc::new(ClaudeCode::new());
-    HashMap::from([(claude.id().to_owned(), claude)])
+    pick::all().into_iter().collect()
 }
 
 /// The domain: `run.*` methods, the reaper, startup reconciliation.
@@ -340,8 +345,13 @@ impl RunsDomain {
         } else {
             brief
         };
-        let (tree_model, tree_effort) =
-            crate::domains::tasks::inherit::model_and_effort(&self.store, &task, role)?;
+        let (tree_model, tree_effort) = crate::domains::tasks::inherit::model_and_effort(
+            self.runs.rt(),
+            &self.store,
+            &task,
+            role,
+        )
+        .await?;
         let effort = p.effort.or(tree_effort);
         let model = p
             .model

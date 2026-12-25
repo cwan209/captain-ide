@@ -4,24 +4,43 @@
 //! the person named it in the chat. What an agent chose is the size of that one task (Luke 12/24), so it holds for
 //! that task's worker only: a follow-up under a one-command task is not a one-command task, and
 //! neither is leading it. Read at run start, so a choice made on the root after the plan was written
-//! still reaches its tree.
+//! still reaches its tree. Where nobody chose, the person's choice for the role holds
+//! ([`super::role_models`]).
 
+use captain_adapters::AgentRole;
+use captain_adapters::pick::{agent_of, can_be};
 use captain_core::{Core, Event, RunRole, Task};
 use captain_protocol::{CaptainError, Role};
 
 use super::decided::events;
+use super::role_models::{ANY_CLAUDE, chosen, unless_begun};
+use crate::config::DaemonConfig;
+use crate::domains::programs::Programs;
+use crate::runtime::Runtime;
 use crate::store::Store;
 
 /// Deeper than any real tree: a cycle in bad data must not hang a run start.
 const MAX_DEPTH: usize = 64;
 
 /// The model and the effort for a `role` run of `task`, each on its own; `None` is the default.
-pub fn model_and_effort(
+pub async fn model_and_effort(
+    rt: &Runtime,
     store: &Store,
     task: &Task,
     role: RunRole,
 ) -> Result<(Option<String>, Option<String>), CaptainError> {
-    store.query(|c| {
+    let found = rt.programs.known(&rt.config).await;
+    decided(&rt.config, found, store, task, role)
+}
+
+pub(super) fn decided(
+    cfg: &DaemonConfig,
+    found: Programs,
+    store: &Store,
+    task: &Task,
+    role: RunRole,
+) -> Result<(Option<String>, Option<String>), CaptainError> {
+    let (named, sized, effort) = store.query(|c| {
         let mut line = vec![task.clone()];
         while let Some(id) = line.last().and_then(|t| t.parent_id.clone()) {
             if line.len() > MAX_DEPTH {
@@ -29,28 +48,60 @@ pub fn model_and_effort(
             }
             line.push(c.task_row(&id)?);
         }
-        let sized = role != RunRole::Leader;
-        let model = pick(c, &line, "model", sized, |t| t.model.as_ref())?;
-        let effort = pick(c, &line, "effort", sized, |t| t.effort.as_ref())?;
-        Ok((model, effort))
-    })
+        let works = role != RunRole::Leader;
+        // A model for the work that cannot lead it: the leader keeps the default.
+        let by_person = named(c, &line, "model", |t| t.model.as_ref())?
+            .filter(|m| works || can_be(m, AgentRole::Leader));
+        let own = line.first().filter(|_| works);
+        let sized = own.and_then(|t| t.model.clone());
+        let effort = named(c, &line, "effort", |t| t.effort.as_ref())?
+            .or_else(|| own.and_then(|t| t.effort.clone()));
+        Ok::<_, CaptainError>((by_person, sized, effort))
+    })?;
+    if named.is_some() {
+        return Ok((named, effort));
+    }
+    let model = match (sized, chosen(cfg, found, role)) {
+        // An agent sizes with Claude's names; it names Codex only because the person asked for it.
+        (Some(size), Some(c))
+            if agent_of(&size) != agent_of(ANY_CLAUDE) || agent_of(&c) == agent_of(&size) =>
+        {
+            Some(size)
+        }
+        (_, Some(c)) => Some(unless_begun(store, &task.id, role, c)?),
+        (size, None) => size,
+    };
+    Ok((model, effort))
 }
 
 /// The model of a subtask that a leader makes without naming one. It used to run on the default,
 /// the dearest: in a real tree two pages of a website did, because their leader forgot to name one
 /// (12/25). Captain's sizing skill, which the person may edit, leaves it off for hard work. Hard work is named as such. It is set when the task is made, so the plan shows it, and
 /// tasks planned before, where no model meant hard work, keep the default.
-pub(super) fn ordinary(by: Role, default_model: &str) -> Option<String> {
-    (by == Role::Leader && default_model.contains("opus")).then(|| "sonnet".to_owned())
+pub(super) fn ordinary(by: Role, cfg: &DaemonConfig, found: Programs) -> Option<String> {
+    // Where the person chose Codex for the work, the plan must not say sonnet.
+    let claude = |m: String| agent_of(&m) == agent_of(ANY_CLAUDE);
+    (by == Role::Leader
+        && cfg.default_model.contains("opus")
+        && chosen(cfg, found, RunRole::Worker).is_none_or(claude))
+    .then(|| "sonnet".to_owned())
 }
 
-/// The nearest value the person set on `line` (a task, then those above it); else, when `sized`, the
-/// task's own.
-fn pick(
+/// The effort alone.
+pub fn effort(
+    cfg: &DaemonConfig,
+    store: &Store,
+    task: &Task,
+    role: RunRole,
+) -> Result<Option<String>, CaptainError> {
+    Ok(decided(cfg, Programs::default(), store, task, role)?.1)
+}
+
+/// The nearest value the person set on `line` (a task, then those above it).
+fn named(
     c: &Core,
     line: &[Task],
     field: &str,
-    sized: bool,
     get: impl Fn(&Task) -> Option<&String>,
 ) -> Result<Option<String>, CaptainError> {
     for task in line {
@@ -60,7 +111,7 @@ fn pick(
             return Ok(Some(value.clone()));
         }
     }
-    Ok(line.first().filter(|_| sized).and_then(get).cloned())
+    Ok(None)
 }
 
 /// Whether an agent chose the value `field` has now by the size of the task, not the person.
@@ -108,18 +159,52 @@ mod tests {
         )
         .await;
         let leaf = create(&h, json!({"title": "l", "brief": "b", "parentId": mid.id})).await;
-        let got = model_and_effort(&h.store, &leaf, RunRole::Worker).unwrap();
+        let got = decided(
+            &h.rt.config,
+            Programs::default(),
+            &h.store,
+            &leaf,
+            RunRole::Worker,
+        )
+        .unwrap();
         assert_eq!(got, (Some("haiku".into()), Some("low".into())));
         let own = create(
             &h,
             json!({"title": "o", "brief": "b", "parentId": mid.id, "model": "opus"}),
         )
         .await;
-        let got = model_and_effort(&h.store, &own, RunRole::Worker).unwrap();
+        let got = decided(
+            &h.rt.config,
+            Programs::default(),
+            &h.store,
+            &own,
+            RunRole::Worker,
+        )
+        .unwrap();
         assert_eq!(got, (Some("opus".into()), Some("low".into())));
+        // Codex does the work and cannot lead it.
+        let codex = create(
+            &h,
+            json!({"title": "c", "brief": "b", "model": "gpt-6.2-sol"}),
+        )
+        .await;
+        let of = |role| {
+            decided(&h.rt.config, Programs::default(), &h.store, &codex, role)
+                .unwrap()
+                .0
+        };
+        assert_eq!(of(RunRole::Worker).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(of(RunRole::Leader), None);
         let alone = create(&h, json!({"title": "a", "brief": "b"})).await;
         assert_eq!(
-            model_and_effort(&h.store, &alone, RunRole::Worker).unwrap(),
+            decided(
+                &h.rt.config,
+                Programs::default(),
+                &h.store,
+                &alone,
+                RunRole::Worker
+            )
+            .unwrap(),
             (None, None)
         );
     }
@@ -140,7 +225,8 @@ mod tests {
         let light =
             by_captain(json!({"title": "a", "brief": "b", "phase": "approved", "model": "haiku", "effort": "low"})).await;
         let next = by_captain(json!({"title": "n", "brief": "b", "parentId": light.id})).await;
-        let of = |t: &Task, role| model_and_effort(&h.store, t, role).unwrap();
+        let of =
+            |t: &Task, role| decided(&h.rt.config, Programs::default(), &h.store, t, role).unwrap();
         assert_eq!(of(&light, RunRole::Worker), (set("haiku"), set("low")));
         assert_eq!(of(&light, RunRole::Leader), (None, None));
         assert_eq!(of(&next, RunRole::Worker), (None, None));
@@ -177,9 +263,15 @@ mod tests {
         // The person's word on the tree still wins, given later too.
         let p = json!({"id": root.id, "expectVersion": root.version, "patch": {"model": "haiku"}});
         h.ok("task.update", p).await;
-        let got = model_and_effort(&h.store, &plain, RunRole::Worker).unwrap();
+        let got = decided(
+            &h.rt.config,
+            Programs::default(),
+            &h.store,
+            &plain,
+            RunRole::Worker,
+        )
+        .unwrap();
         assert_eq!(got.0.as_deref(), Some("haiku"));
-        assert_eq!(ordinary(Role::Leader, "gpt-5"), None);
     }
 
     /// "Do all of this on sonnet": Captain puts that on the draft of the plan.
@@ -192,7 +284,8 @@ mod tests {
         let plan: Task = serde_json::from_value(out.await.unwrap()["task"].clone()).unwrap();
         let part = create(&h, json!({"title": "q", "brief": "b", "parentId": plan.id})).await;
         let sonnet = (Some("sonnet".to_owned()), None);
-        let of = |t: &Task, role| model_and_effort(&h.store, t, role).unwrap();
+        let of =
+            |t: &Task, role| decided(&h.rt.config, Programs::default(), &h.store, t, role).unwrap();
         assert_eq!(of(&plan, RunRole::Leader), sonnet);
         assert_eq!(of(&part, RunRole::Worker), sonnet);
     }

@@ -157,7 +157,8 @@ impl PlanCheck {
             "{}\n\n## Start here: the split is there already\n\nThe person split this task by hand and had it checked. Keep their split: change only what a finding needs, and do not start over or add options.{submit}\n\n{head}\n{steps}",
             leader_brief(&brief, id, draft)
         );
-        let (model, effort) = model_and_effort(&self.store, &root.task, RunRole::Leader)?;
+        let (model, effort) =
+            model_and_effort(&self.rt, &self.store, &root.task, RunRole::Leader).await?;
         let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(id, RunRole::Leader, brief, model);
         req.effort = effort;

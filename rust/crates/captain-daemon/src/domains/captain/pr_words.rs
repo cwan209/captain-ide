@@ -11,19 +11,23 @@ use regex::Regex;
 use serde::Deserialize;
 
 use beside::without_kept_back;
+use except::without_left_out;
 use given::is_given_to;
 use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
 pub use agreed::{about, agrees_to};
+pub use awaits::awaits_checks;
 use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
 
 mod agreed;
+mod awaits;
 mod beside;
+mod except;
 mod given;
 mod own;
 mod ranges;
@@ -78,7 +82,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|很好|好的|我?(?:都|已经)?看过了|[好行]",
+        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|[好行]",
     ))
 });
 /// The words around a comment or a label.
@@ -385,7 +389,9 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     } else {
         words
     };
-    let words = without_solving(&words, action);
+    let Some(words) = without_left_out(&without_solving(&words, action), url) else {
+        return Some("the person's words leave this PR out, or may do so".to_owned());
+    };
     if action == Action::Merge && own::is_ordered(&words, said, url) {
         return None;
     }
@@ -431,6 +437,9 @@ pub fn card_refusal(
         );
     }
     let answer = &in_full(answer, &urls(question));
+    let Some(answer) = &without_left_out(answer, url) else {
+        return Some("their answer to the card leaves this PR out, or may do so".to_owned());
+    };
     let answer = without_kept_back(&without_solving(answer, action), action, url);
     let Some(answer) = answered(question, &answer) else {
         return Some(UNCLEAR.to_owned());

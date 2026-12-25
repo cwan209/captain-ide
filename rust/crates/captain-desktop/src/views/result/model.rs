@@ -85,6 +85,16 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             };
             Headline { text, tone, by }
         }
+        // Such a part gets no check of its own: "no check on record" read as something forgotten.
+        None if n.display_state == "done" && is_part(d, n) => Headline {
+            text: t!(
+                "做完了，和整个任务一起验收",
+                "Done. It is checked with the whole task"
+            )
+            .to_owned(),
+            tone: Tone::Text,
+            by: None,
+        },
         None => {
             // As its row says it: a subtask that waits for the person makes the whole task wait.
             let status = Rollup::new(d).status(d, n);
@@ -103,6 +113,14 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             }
         }
     }
+}
+
+/// Whether its subtasks do the work of `n`, a subtask itself: it has no agent and no last words.
+#[must_use]
+pub fn is_part(d: &Data, n: &Node) -> bool {
+    n.parent_id.is_some()
+        && d.run_of(n).is_none()
+        && d.children(&n.id).any(|k| k.display_state != "cancelled")
 }
 
 /// Under the answer: who wrote it, when, and what it is while the task goes on.
@@ -384,6 +402,23 @@ mod tests {
         let waits = Status::NeedsYou.label();
         assert_eq!(headline(&d, &root).text, format!("还没做完：{waits}"));
         assert_eq!(subtasks(&d, "t", &[])[0].status, Status::NeedsYou);
+    }
+
+    #[test]
+    fn a_part_is_done_with_its_subtasks_and_misses_no_check() {
+        let below = |id: &str, parent: &str, state: &str| Node {
+            id: id.into(),
+            parent_id: Some(parent.into()),
+            ..node(state, "")
+        };
+        let mut d = Data {
+            nodes: vec![below("part", "t", "done"), below("leaf", "part", "done")],
+            ..Data::default()
+        };
+        assert_eq!(headline(&d, &d.nodes[0]).text, "做完了，和整个任务一起验收");
+        assert_eq!(headline(&d, &d.nodes[1]).text, "做完了，没有验收记录");
+        d.nodes[1].display_state = "cancelled".into();
+        assert!(!is_part(&d, &d.nodes[0]));
     }
 
     #[test]

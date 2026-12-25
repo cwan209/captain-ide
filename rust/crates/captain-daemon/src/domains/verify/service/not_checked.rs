@@ -33,7 +33,8 @@ pub(super) fn is_ours(a: &Ask) -> bool {
 }
 
 impl Verify {
-    /// [`Verify::verify`] for a caller no person waits on: a failure is a card too. `by`: what
+    /// For a caller no person waits on: a failure is a card, and tests can be enough.
+    /// `by`: what
     /// asks for the check, for the log.
     pub async fn verify_or_tell(
         self: &Arc<Self>,
@@ -41,7 +42,9 @@ impl Verify {
         by: &'static str,
     ) -> Result<VerifyOut, CaptainError> {
         self.about_to_check(task_id, by);
-        let out = self.verify(task_id, None, None).await;
+        let out = self
+            .verify_since(task_id, None, None, self.log_head(), false)
+            .await;
         if let Err(err) = &out {
             self.not_checked(task_id, Failed::ToStart, err);
         }

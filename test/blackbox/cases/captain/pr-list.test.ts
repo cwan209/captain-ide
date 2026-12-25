@@ -117,6 +117,54 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     expect(await told()).not.toContain('Merged or closed on GitHub');
   });
 
+  // Real Claude, 12/25: "#5 can be merged once its checks pass", and nobody said when they had.
+  test('Quoll hears that the checks passed on the PR the person waits for', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { captain: 'captain-pr-list-hash' },
+    });
+    const pr = async (number: number) => {
+      const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
+      const url = `https://github.com/acme/app/pull/${String(number)}`;
+      await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
+      return { repo: 'acme/app', number, headRef: branchOf(task) };
+    };
+    const [seven, eight, nine] = [await pr(7), await pr(8), await pr(9)];
+    await w.capJson`source add gh-mine --kind github-pr`;
+    type Checks = 'PENDING' | 'SUCCESS';
+    const seen = async (first: Checks, second: Checks, third: Checks) => {
+      w.github?.set([
+        { ...seven, checks: first },
+        { ...eight, checks: second },
+        { ...nine, checks: third },
+      ]);
+      await w.capJson`source poll gh-mine`;
+    };
+    await seen('PENDING', 'PENDING', 'PENDING');
+    await w.capJson`captain send ${'hello'}`;
+    const history = async () =>
+      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items;
+    await expect
+      .poll(async () => (await history()).some((m) => m.body === 'Up.'), { timeout: 30_000 })
+      .toBe(true);
+    const told = async () =>
+      (await history()).filter((m) => m.kind === 'user_text' && m.body.includes('list of PRs'));
+    await seen('SUCCESS', 'PENDING', 'PENDING');
+    await expect.poll(async () => (await told()).length, { timeout: 40_000 }).toBe(1);
+    expect((await told())[0]?.body).toContain('The checks of acme/app#7 have passed');
+    // Now there is one to merge: the next one that passes is no news, unless the person asked.
+    await seen('SUCCESS', 'SUCCESS', 'PENDING');
+    await new Promise((r) => setTimeout(r, 25_000));
+    expect(await told()).toHaveLength(1);
+    await w.capJson`captain send ${'#9 检查通过后告诉我'}`;
+    await seen('SUCCESS', 'SUCCESS', 'SUCCESS');
+    const asked = async () =>
+      (await history()).filter((m) => m.body.includes('and the person waits for that'));
+    await expect.poll(async () => (await asked()).length, { timeout: 40_000 }).toBe(1);
+    expect((await asked())[0]?.body).toContain('The checks of acme/app#9 have passed');
+    expect((await asked())[0]?.body).toContain('#9 检查通过后告诉我');
+  });
+
   // Real Claude, 12/25: a list sent 19 seconds after a merge called the merged PRs ready to merge.
   // The daemon may have read the news by itself while Quoll wrote (exploratory test, 12/25).
   test.each([

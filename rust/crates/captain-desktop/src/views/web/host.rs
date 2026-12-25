@@ -53,6 +53,14 @@ impl Host {
     pub fn reload(&self) {
         self.0.reload();
     }
+
+    pub fn go(&self, at: &str) {
+        self.0.go(at);
+    }
+
+    pub fn width(&self, width: u32) {
+        self.0.width(width);
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -69,6 +77,14 @@ impl Host {
     }
 
     pub fn reload(&self) {
+        match *self {}
+    }
+
+    pub fn go(&self, _: &str) {
+        match *self {}
+    }
+
+    pub fn width(&self, _: u32) {
         match *self {}
     }
 }
