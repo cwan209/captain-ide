@@ -4,7 +4,7 @@
 //! for as long as no file changes.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_adapters::CheckEnd;
@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 
 use super::super::in_flight::InFlightFile;
+use super::super::shell::CommandResult;
 use crate::bus::{Bus, Subscription};
 use crate::domains::git::worktrees::{FilesNow, Worktrees};
 use crate::domains::text::clip;
@@ -41,6 +42,13 @@ enum Ended {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Check {
     command: String,
+    /// The checks of that line alone (`CheckCall::again`), and where it began.
+    #[serde(default)]
+    again: Option<String>,
+    #[serde(default)]
+    dir: PathBuf,
+    #[serde(default)]
+    tests: bool,
     /// By an earlier verifier, not the worker.
     by_verifier: bool,
     /// `FilesNow::id`.
@@ -53,6 +61,13 @@ pub(super) struct Check {
     /// The end of what it printed.
     output: String,
     at: i64,
+}
+
+/// A line of checks to run once more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Again {
+    pub line: String,
+    pub dir: PathBuf,
 }
 
 #[derive(Debug)]
@@ -80,7 +95,7 @@ fn end_of(text: &str, lines: usize) -> String {
 }
 
 /// Whether `place` is part of the worktree `own`. A copy of the repository inside it is not.
-fn belongs(place: &Path, own: &Path) -> bool {
+pub(super) fn belongs(place: &Path, own: &Path) -> bool {
     let Ok(real_own) = std::fs::canonicalize(own) else {
         return false;
     };
@@ -142,12 +157,12 @@ impl Proven {
         started.retain(|(r, _), _| *r != run.id);
         drop(started);
         let after = files();
-        let (me, command) = (Arc::clone(self), call.command.clone());
+        let (me, call) = (Arc::clone(self), call.clone());
         let by_verifier = run.role == RunRole::Verifier;
         let edits = call.edits;
         // It may be the edit that failed, and no test ever ran.
         if edits && !end.ok {
-            return self.forget(&task, &command);
+            return self.forget(&task, &call.command);
         }
         tokio::spawn(async move {
             let was = before.files.await.ok().flatten();
@@ -159,7 +174,10 @@ impl Proven {
                 me.keep(
                     &task,
                     Check {
-                        command,
+                        command: call.command,
+                        again: call.again,
+                        dir: call.dir,
+                        tests: call.tests,
                         by_verifier,
                         files: is.id,
                         commit: is.commit,
@@ -198,6 +216,47 @@ impl Proven {
                 }
             }
         });
+    }
+
+    /// The newest line of tests a worker of `task` ran, to run again.
+    pub(super) fn tests_of(&self, task: &str) -> Option<Again> {
+        let seen = self.file.get(task)?;
+        let theirs = seen.into_iter().filter(|c| c.tests && !c.by_verifier);
+        let newest = theirs.max_by_key(|c| c.at)?;
+        Some(Again {
+            line: newest.again?,
+            dir: newest.dir,
+        })
+    }
+
+    /// The daemon ran `again` itself, on the files now in `dir`.
+    pub(super) async fn ran(
+        &self,
+        task: &str,
+        dir: &Path,
+        again: Again,
+        run: &CommandResult,
+        since: i64,
+    ) {
+        let Some(files) = self.worktrees.files_now(dir).await else {
+            return;
+        };
+        let now = self.rt.clock.now_ms();
+        let check = Check {
+            command: again.line.clone(),
+            again: Some(again.line),
+            dir: again.dir,
+            tests: true,
+            by_verifier: false,
+            files: files.id,
+            commit: files.commit,
+            clean: files.clean,
+            ended: if run.ok { Ended::Passed } else { Ended::Failed },
+            seconds: (now - since) / 1000,
+            output: end_of(&run.output, LINES),
+            at: now,
+        };
+        self.keep(task, check);
     }
 
     /// The checks seen on the files now in `dir`, also those of other tasks: a parent that took in
@@ -280,6 +339,18 @@ impl Ended {
     }
 }
 
+/// The tests among `seen` that show the files to work, for a sentence. `None`: one of them failed,
+/// or none is sure to have passed.
+pub(super) fn tests_passed(seen: &[Check]) -> Option<String> {
+    let tests = || seen.iter().filter(|c| c.tests);
+    if tests().any(|c| c.ended == Ended::Failed) {
+        return None;
+    }
+    tests()
+        .rfind(|c| c.ended == Ended::Passed)
+        .map(|c| c.command.clone())
+}
+
 impl Check {
     fn line(&self) -> String {
         let words: Vec<&str> = self.command.split_whitespace().collect();
@@ -312,4 +383,4 @@ impl Check {
 
 #[cfg(test)]
 #[path = "proven_tests.rs"]
-mod tests;
+pub(super) mod tests;

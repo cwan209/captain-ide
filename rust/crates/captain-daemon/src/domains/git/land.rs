@@ -361,19 +361,7 @@ pub(super) async fn published(
     );
     if worktrees.local_origin_dir(repo).await.is_some() {
         let remote = worktrees.remote_name(repo).await;
-        let push = Box::pin(git(
-            repo,
-            &[
-                "push",
-                &remote,
-                &format!("refs/heads/{base}:refs/heads/{base}"),
-            ],
-            &GitOptions {
-                network: true,
-                ..worktrees.git_options(repo)
-            },
-        ))
-        .await;
+        let push = worktrees.push(repo, base).await;
         if push.code == 0 {
             let _ = write!(note, ". Pushed {base} to {remote}");
         } else {

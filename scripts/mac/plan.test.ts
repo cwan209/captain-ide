@@ -112,12 +112,13 @@ describe('Mac mini check', () => {
     expect(gateAction({ check_runs: [] })).toBe('none');
   });
 
-  it('writes no incremental data, which filled the disk', () => {
+  it('writes no incremental data and no line numbers, which filled the disk', () => {
     const steps = [false, true].flatMap((bless) =>
       cargoSteps(scopeOf('all'), { ...opts, bless }).filter((s) => s.cmd[0] === 'cargo'),
     );
     expect(steps.length).toBeGreaterThan(0);
-    for (const { env } of steps) expect(env).toMatchObject({ CARGO_INCREMENTAL: '0' });
+    for (const { env } of steps)
+      expect(env).toMatchObject({ CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: '0' });
   });
 
   it('calls only a commit it refuses an error, not trouble on the Mac', () => {
@@ -133,8 +134,8 @@ describe('Mac mini check', () => {
   });
 
   it('leaves room on the disk', () => {
-    expect(diskProblem(25e9, BUILD_BYTES.check)).toBe('');
-    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*25\.0 GB needed/);
+    expect(diskProblem(23e9, BUILD_BYTES.check)).toBe('');
+    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*23\.0 GB needed/);
     expect(diskProblem(14e9, 0)).not.toBe('');
     expect(keepBuild(16e9, 25e9)).toBe(true);
     expect(keepBuild(16e9, 24e9)).toBe(false);

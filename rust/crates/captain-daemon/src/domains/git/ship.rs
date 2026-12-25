@@ -15,7 +15,7 @@ use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, Task
 use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use regex::Regex;
 
-use super::cmd::{GhOptions, GitOptions, git, run_gh};
+use super::cmd::{GhOptions, git, run_gh};
 use super::integration::finished;
 use super::land::{NOTHING_NOTE, has_no_origin, which_remote};
 use super::worktrees::{Locks, Remote, Worktrees};
@@ -316,13 +316,7 @@ impl ShipTrees {
     /// Never forced: commits on origin that the branch lacks make it fail, with git's reason.
     async fn push_branch(&self, repo_p: &Path, branch: &str) -> Result<(), String> {
         self.upload_lfs(repo_p, branch).await?;
-        let opts = GitOptions {
-            network: true,
-            ..self.worktrees.git_options(repo_p)
-        };
-        let remote = self.worktrees.remote_name(repo_p).await;
-        let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        let pushed = Box::pin(git(repo_p, &["push", &remote, &refspec], &opts)).await;
+        let pushed = self.worktrees.push(repo_p, branch).await;
         if pushed.code == 0 {
             return Ok(());
         }

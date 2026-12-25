@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::Runs;
 use crate::domains::app_language::{answer_in, app_language};
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::subscriptions::answered::close_answered;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::trials::start::is_yes;
 
@@ -292,6 +293,10 @@ impl Runs {
         let out = run_gh(&args, &opts).await;
         if out.code == 0 {
             tracing::info!(ask = ask.id, url, "posted after the person's yes");
+            let pr = url.split('#').next().unwrap_or(&url);
+            if let Err(e) = close_answered(&self.store, pr) {
+                tracing::warn!(error = %e, "could not close the card about the comment");
+            }
             return;
         }
         let why = out.stderr.trim();
