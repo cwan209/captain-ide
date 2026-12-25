@@ -15,6 +15,7 @@ captain-adapters = { path = "crates/captain-adapters" }
 captain-core = { path = "crates/captain-core" }
 captain-mux = { path = "crates/captain-mux" }
 captain-protocol = { path = "crates/captain-protocol" }
+captain-web = { path = "crates/captain-web" }
 captain-client = { path = "crates/captain-client" }
 captain-daemon = { path = "crates/captain-daemon" }
 jsonschema = { version = "0.66", default-features = false }
