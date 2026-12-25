@@ -8,6 +8,7 @@ pub mod closing_log;
 pub mod commands_log;
 pub mod context_log;
 mod draft;
+mod gh_post;
 mod gh_read;
 mod home_files;
 mod home_keys;
@@ -41,8 +42,8 @@ use serde_json::json;
 
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, ClosingReply, InboxFrame, InboxMessage,
-    LaunchKind, LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext, ScreenProbe,
-    SendAction, SessionCommand, SessionContext, SessionStep, SignalSource, SpawnSpec,
+    LaunchKind, LaunchPlan, MessageSource, PlanError, Posting, Priority, RawSignal, RunContext,
+    ScreenProbe, SendAction, SessionCommand, SessionContext, SessionStep, SignalSource, SpawnSpec,
 };
 
 /// What a program prints to colour text, move the cursor or set a title. Only the ESC taken off, a
@@ -284,6 +285,25 @@ impl Adapter for ClaudeCode {
             }
             _ => Vec::new(),
         }
+    }
+
+    fn posting(&self, signal: &str, payload: &serde_json::Value) -> Option<Posting> {
+        let is = |key: &str, what: &str| payload.get(key).and_then(|v| v.as_str()) == Some(what);
+        if signal != "PreToolUse" || !is("tool_name", "Bash") {
+            return None;
+        }
+        gh_post::posting(payload.pointer("/tool_input/command")?.as_str()?)
+    }
+
+    fn refusal_reply(&self, why: &str) -> Option<String> {
+        Some(
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": why,
+            }})
+            .to_string(),
+        )
     }
 
     fn runs_own_code(

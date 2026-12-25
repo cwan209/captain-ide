@@ -202,8 +202,11 @@ export function gateAction(checkRuns: unknown): 'none' | 'wait' | { rerun: numbe
 const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
 export const RESERVE = 15 * GB;
-/** The build of every crate with its tests came to 16 GB, a release build to 5.5 GB (12/22). */
-export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
+/**
+ * The build of every crate with its tests came to 12.2 GB, of which 4.5 were the incremental data a
+ * check no longer writes (12/25); a release build to 5.5 GB (12/22).
+ */
+export const BUILD_BYTES = { check: 10 * GB, release: 6 * GB } as const;
 
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
 export const KEPT_FREE = 25 * GB;
