@@ -69,15 +69,6 @@ impl PlanPage {
                 .child(crate::tf!("没有 mockup：{why}", "No mockup: {why}"))
                 .into_any_element();
         }
-        let pages = m.pages.into_iter().enumerate().map(|(i, page)| {
-            parts::secondary(
-                SharedString::from(format!("plan-mockup-{i}")),
-                page.title,
-                cx,
-            )
-            .on_click(cx.listener(move |p, _, _, cx| p.look_at(&page.at, cx)))
-        });
-        let pages: Vec<_> = pages.collect();
         card(cx)
             .id("plan-mockup")
             .test_support()
@@ -87,7 +78,7 @@ impl PlanPage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("做出来的样子", "How it will look")),
             )
-            .child(h_flex().flex_wrap().gap_2().children(pages))
+            .child(self.mockup_pages(m.pages, cx))
             .into_any_element()
     }
 
