@@ -76,7 +76,7 @@ impl Core {
             return Ok(None);
         }
         Ok(Some(format!(
-            "## What waits on this\n\n{}\n\nTheir agents see your merged code and their own brief, never your closing message. When they need something the code does not show at a glance (a function to call, a command, a limit), log it before you hand over: `capi task log {id} --text \"{MARK} <one to three short sentences>\"`, beginning with those words as they stand. Nothing to pass on: log nothing.",
+            "## What waits on this\n\n{}\n\nTheir agents see your merged code and their own brief, never your closing message. When they need something the code does not show at a glance (a function to call, a command, a limit), log it before you hand over: `capi task log {id} --kind note --text \"{MARK} <one to three short sentences>\"`, beginning with those English words as they stand, whatever language the rest is in: the next brief is found by them. Nothing to pass on: log nothing.",
             next.iter()
                 .map(|t| format!("- {t}"))
                 .collect::<Vec<_>>()
