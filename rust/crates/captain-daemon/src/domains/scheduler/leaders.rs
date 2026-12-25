@@ -674,7 +674,8 @@ impl Leaders {
             brief.push_str("\n\n");
             brief.push_str(&e);
         }
-        let (model, effort) = model_and_effort(&self.store, &root.task, RunRole::Leader)?;
+        let (model, effort) =
+            model_and_effort(&self.rt, &self.store, &root.task, RunRole::Leader).await?;
         let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(&root.task.id, RunRole::Leader, brief, model);
         req.effort = effort;

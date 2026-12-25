@@ -7,6 +7,9 @@ use std::path::Path;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::Worktrees;
+use super::restack::BY_PUSH;
+use crate::domains::git::cmd::{GitOptions, git};
+use crate::domains::proc::Output;
 
 const ORIGIN: &str = "origin";
 
@@ -84,6 +87,45 @@ impl Worktrees {
     /// The ref for the remote's copy of `branch`, as last seen.
     pub async fn remote_ref(&self, repo: &Path, branch: &str) -> String {
         format!("refs/remotes/{}/{branch}", self.remote_name(repo).await)
+    }
+
+    /// Pushes `branch`, never forced. A clone of one branch (`git clone --depth 1`) notes no other
+    /// one it pushes, and what Quoll has sent is known by that note only: it could not tell that a
+    /// version picked from an eval had gone out (exploratory test 12/25).
+    pub async fn push(&self, repo: &Path, branch: &str) -> Output {
+        let opts = GitOptions {
+            network: true,
+            ..self.git_options(repo)
+        };
+        let (full, theirs) = (
+            format!("refs/heads/{branch}"),
+            self.remote_ref(repo, branch).await,
+        );
+        let at = async |r#ref: &str| {
+            let r = self
+                .raw(repo, &["rev-parse", "--verify", "--quiet", r#ref])
+                .await;
+            r.stdout.trim().to_owned()
+        };
+        let (tip, before) = (at(&full).await, at(&theirs).await);
+        let remote = self.remote_name(repo).await;
+        let spec = format!("{full}:{full}");
+        let out = Box::pin(git(repo, &["push", &remote, &spec], &opts)).await;
+        if out.code == 0 && before != tip && at(&theirs).await == before {
+            let args = [
+                "update-ref",
+                "--create-reflog",
+                "-m",
+                BY_PUSH,
+                &theirs,
+                &tip,
+            ];
+            let set = self.raw(repo, &args).await;
+            if set.code != 0 {
+                tracing::warn!(branch, why = set.stderr.trim(), "a push was not noted");
+            }
+        }
+        out
     }
 
     /// `gh`'s name of the repository (`GH_REPO`), where its own guess between several remotes could

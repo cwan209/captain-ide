@@ -13,6 +13,7 @@
 1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
 1.84.0（12/25）：加 `browser.check`（一次看完一个网页：按每个尺寸重新打开，等它安静下来，把整页从上到下存成几张图，并说出问题：控制台报错、没加载出来的图、能横着滚多少；带 `mockup` 时看的是计划里的 mockup，不需要服务器）。verifier 也能用它，也能 `browser.open` 和 `browser.close`。
 1.81.0（12/25）：经验多一种 `kind`：`script`（做完的任务里反复出现、可以换成脚本的步骤）。次数、时间和花费由规则从记录里数，够多了才问一次模型；不发给 agent，由人把它变成任务，或者丢掉。
+1.82.0（12/25）：加 `agents.list`（这台电脑上 Claude 和 Codex 装没装、登没登录，leader、worker、verifier 各用什么模型、现在能用哪个程序）和 `agents.choose`（给一个角色选模型：模型名、`claude`、`codex`，或 `auto` 交给 Quoll；写进 `config.json` 的 `agents.models`）。只有人能调用。1.77.0 到 1.81.0 留给别的 PR。
 1.76.0（12/25）：加 `task.improve`（从同一个仓库的任务里找出最多 3 个可以改进的地方：先看人被叫回来几次，再看时间，最后看 token；数字由规则从记录里数，模型只判断哪些值得改）。只有人和 Captain 能调用；带 `saved` 时只读上次的结果，不问模型。
 1.75.0（12/25）：评论可以落在 mockup 上：`comment.add` 的 `field` 加 `mockup`，加可选 `spot`（哪一页、哪个元素、元素里的哪一点、当时多宽、看的是哪一版），评论的 thread 也带 `spot`。1.74.0 留给 `report.improve`。
 1.72.0（12/24）：`captain.say` 加可选 `prList`：这条消息是等人处理的 PR 的完整清单，取代上一张。聊天记录里多一行 `event`：`pr-list <新消息 id> <旧消息 id>`，客户端不再显示旧的那条。

@@ -8,7 +8,6 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Captain;
-use super::reviewed::no_answer_yet;
 use crate::domains::asks::goes_on::still_asked;
 
 /// The task and the top-level one, when it is a subtask with its own PR.
@@ -27,7 +26,7 @@ fn part(c: &Core, id: &str) -> Result<Option<(Task, Task)>, CaptainError> {
 /// What Captain reads when a part is done that has a PR already: it was taken up again, for a
 /// conflict or a change. Told "do not merge it yet", the person never heard that they could
 /// (real Claude, 12/23). Told every time, they got the same list five times in a quarter of an hour
-/// (real Claude, 12/25).
+/// (real Claude, 12/25). `left_open` adds the comments without an answer.
 fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
     let Some((task, top)) = part(c, id)? else {
         return Ok(None);
@@ -41,10 +40,8 @@ fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
         return Ok(None);
     };
     Ok(Some(format!(
-        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nSend a new list of PRs (`capi captain say --pr-list`) only when something is different for the person: a PR can be merged now that your last list called not ready, another one goes first (`capi source pr {url} --json`), or what they get with this one changed; then say in a few words what. Else say nothing: new commits, adjusted tests, a merge of main or checks that still run change nothing they can do, and you hear when its checks pass or a reviewer approves. Say nothing either if that PR is merged already. No other step.{}",
-        task.title,
-        top.title,
-        no_answer_yet(c, id)?
+        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nSend a new list of PRs (`capi captain say --pr-list`) only when something is different for the person: a PR can be merged now that your last list called not ready, another one goes first (`capi source pr {url} --json`), or what they get with this one changed; then say in a few words what. Else say nothing: new commits, adjusted tests, a merge of main or checks that still run change nothing they can do, and you hear when its checks pass or a reviewer approves. Say nothing either if that PR is merged already. No other step, except for what stands below.",
+        task.title, top.title
     )))
 }
 

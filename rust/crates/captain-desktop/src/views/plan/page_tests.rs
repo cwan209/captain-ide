@@ -24,6 +24,7 @@ pub(super) fn plan() -> PlanData {
         nodes: vec![root, node("t_0002", Some("t_0001"), "后端")],
         doc: Some(PlanDoc {
             plan: Some(Plan {
+                mockup: None,
                 prose: "先做后端，重试三次再报错".into(),
                 version: 1,
                 parts: None,
@@ -407,6 +408,7 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
     let mut d = plan();
     d.threads = (0..15)
         .map(|i| Thread {
+            spot: None,
             id: format!("th_{i}"),
             task_id: "t_0001".into(),
             field: Field::PlanProse,
@@ -563,6 +565,7 @@ fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext
     let (handle, page, _) = open(cx);
     let mut d = plan();
     d.threads = vec![super::data::Thread {
+        spot: None,
         id: "th_1".into(),
         task_id: "t_0001".into(),
         field: Field::PlanProse,

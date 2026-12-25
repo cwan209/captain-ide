@@ -116,7 +116,8 @@ impl Verify {
         }
         let models = (!models.is_empty()).then_some(models);
         self.about_to_check(task_id, "reworded");
-        self.verify_since(task_id, None, models, since).await?;
+        self.verify_since(task_id, None, models, since, true)
+            .await?;
         Ok(())
     }
 }

@@ -16,6 +16,8 @@ use serde_json::Value;
 
 use super::dropped;
 use super::model::{self, Criterion, Replies, Sub};
+use super::tables::Drawn;
+use super::tables_view::{self, TablesView};
 use super::words::split;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -56,6 +58,7 @@ struct Read {
     dropped: Option<String>,
     /// The task was reopened after its verdict, which is then an earlier round's.
     old_verdict: bool,
+    tables: Option<Drawn>,
     failed: Option<String>,
 }
 
@@ -73,6 +76,8 @@ pub struct ResultTab {
     read: Option<Read>,
     /// The words shown, laid out.
     body: Option<Body>,
+    /// The tables it made, drawn.
+    tables: Option<TablesView>,
     /// Why the last check did not pass, laid out.
     why: Option<(String, Entity<TextViewState>)>,
     /// What the person unfolded.
@@ -107,6 +112,7 @@ impl ResultTab {
             files,
             read: None,
             body: None,
+            tables: None,
             why: None,
             all_words: false,
             all_checks: false,
@@ -128,6 +134,7 @@ impl ResultTab {
             task.clone_into(&mut self.task);
             self.read = None;
             self.body = None;
+            self.tables = None;
             self.why = None;
             self.all_words = false;
             self.all_checks = false;
@@ -160,7 +167,7 @@ impl ResultTab {
         let result = self.call(&model::result_call(&self.task), cx);
         let (method, params) = verdicts::fetch(&self.task);
         let judged = self.call(&Call::new(method, params, ""), cx);
-        let task = self.task.clone();
+        let (store, task) = (self.store.clone(), self.task.clone());
         let cancelled = self.cancelled.clone();
         self.reading = Some(cx.spawn(async move |this, cx| {
             let mut read = Read::default();
@@ -193,6 +200,7 @@ impl ResultTab {
                 .outcome
                 .filter(|_| !way.outcome_old)
                 .map(|(text, tone, _)| (text, tone));
+            read.tables = tables_view::read(&store, &task, cx).await;
             let _ = this.update(cx, |this, cx| this.show(read, cx));
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
@@ -222,7 +230,8 @@ impl ResultTab {
         Some(items)
     }
 
-    fn show(&mut self, read: Read, cx: &mut Context<Self>) {
+    fn show(&mut self, mut read: Read, cx: &mut Context<Self>) {
+        self.tables = TablesView::next(self.tables.take(), read.tables.take(), cx);
         let words = match &read.replies.reply {
             Some(r) => Some(&r.text),
             None => read.note.as_ref(),
@@ -275,6 +284,13 @@ impl ResultTab {
         let Some(body) = &self.body else {
             if self.store.read(cx).data().waits_for_pick(&self.task) {
                 return Some(self.to_pick(cx));
+            }
+            let data = self.store.read(cx).data();
+            let part = data
+                .node(&self.task)
+                .is_some_and(|n| model::is_part(data, n));
+            if part && read.failed.is_none() {
+                return None;
             }
             let text = match (&read.failed, done) {
                 (Some(e), _) => e.clone(),
@@ -553,6 +569,13 @@ impl Render for ResultTab {
         } else {
             (None, checks)
         };
+        let tables = self.tables.as_ref().map(TablesView::show);
+        // Of a task with parts they are one thing among others.
+        let (tables, more_tables) = if subs.is_empty() {
+            (tables, None)
+        } else {
+            (None, tables)
+        };
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
         scroll::page(
             "result-scroll",
@@ -585,7 +608,9 @@ impl Render for ResultTab {
                     )
                     .children(why)
                     .children(first)
+                    .children(tables)
                     .children(answer)
+                    .children(more_tables)
                     .when(!self.files.read(cx).is_empty(), |c| {
                         c.child(self.files.clone())
                     })
