@@ -4,7 +4,7 @@
 use captain_client::CallOptions;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, rems};
 use serde_json::{Value, json};
 
 use super::agents::{Agents, PROGRAMS, RoleAgent, model_label, parse};
@@ -99,10 +99,14 @@ impl AgentsBox {
             .py_2()
             .gap_2()
             .child(
+                // With large letters in a small window the choices go below the role's name, which
+                // was left with room for one letter a line.
                 h_flex()
-                    .gap_3()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_2()
                     .child(
-                        v_flex().flex_1().min_w_0().child(r.label()).child(
+                        v_flex().flex_1().min_w(rems(11.)).child(r.label()).child(
                             div()
                                 .id(SharedString::from(format!("agent-{role}-now")))
                                 .test_support()
@@ -112,7 +116,16 @@ impl AgentsBox {
                                 .child(now),
                         ),
                     )
-                    .child(h_flex().flex_none().gap_1().child(auto).children(programs)),
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("agent-{role}-programs")))
+                            .test_support()
+                            .max_w_full()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(auto)
+                            .children(programs),
+                    ),
             )
             .when(!models.is_empty(), |d| {
                 d.child(h_flex().flex_wrap().justify_end().gap_1().children(models))

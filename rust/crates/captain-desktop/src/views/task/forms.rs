@@ -9,8 +9,9 @@ use super::menu::{led, live_run, open_below};
 use crate::store::model::{Data, Node};
 use crate::{t, tf};
 
-/// What `claude --model` takes short names for; a full model id typed by hand is kept as is.
-pub const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
+/// Short names: Claude's, and the other programs with their own default model. A full model id typed
+/// by hand is kept as is.
+pub const MODELS: [&str; 5] = ["haiku", "sonnet", "opus", "codex", "gemini"];
 /// What `claude --effort` takes.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
