@@ -9,8 +9,8 @@
 
 mod access;
 mod checkout;
-mod codex;
 mod machine;
+mod other_agents;
 mod prs;
 mod runs;
 mod standing;
@@ -97,8 +97,8 @@ pub fn said(a: &Ask) -> Option<Said> {
     if a.kind == "permission" {
         return runs::waits_in_terminal(b).or_else(|| access::permission(a));
     }
-    if let Some(codex) = codex::codex(b) {
-        return Some(codex);
+    if let Some(other) = other_agents::other_agents(b) {
+        return Some(other);
     }
     // First: some start like the shapes in `work`.
     standing::standing(b)

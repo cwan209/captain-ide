@@ -28,6 +28,11 @@ fn a_card_about_codex_names_codex_and_keeps_its_words() {
         assert!(!text.replace(words, "").contains("Claude"), "{text}");
         assert!(!text.contains(HOLE), "{text}");
     }
+    // The same card about Gemini says Gemini in the same places.
+    let gemini = cards[2].0.replace("Codex", "Gemini");
+    let said = said(&ask("stuck", run, &gemini)).unwrap();
+    assert_eq!(said.label, "Gemini 打不开");
+    assert!(said.text.contains("Claude is no argument") && !said.text.contains("Codex"));
     reads_well(
         cards
             .into_iter()
