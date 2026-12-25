@@ -129,6 +129,16 @@ describe('ahead', () => {
       ),
     ).toEqual([]);
   });
+  it('counts a merge that was started again from its new start', () => {
+    const again = new Date('2026-12-23T09:58:00Z');
+    expect(
+      of(
+        run(labelOf(['3', '7'], ['5'], again, 1), 'in_progress', null),
+        run(labelOf(['3', '7'], [], older, 1), 'completed', 'success'),
+        run(labelOf(['4'], [], older, 1), 'in_progress', null),
+      ),
+    ).toEqual(['4']);
+  });
   it('waits for older merges only, so that two never wait for each other', () => {
     const younger = new Date('2026-12-23T09:56:00Z');
     expect(of(run(labelOf(['7'], [], younger, 1), 'in_progress', null))).toEqual([]);
