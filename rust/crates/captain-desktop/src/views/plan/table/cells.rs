@@ -342,8 +342,13 @@ impl TaskTable {
 
     /// Everything else about the task: when it is done, what its agent is told, how it runs.
     fn details(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = Tone::Muted.hsla(cx);
-        let head = |text: &'static str| div().text_xs().text_color(muted).child(text);
+        // Over its text, so larger and stronger than it (Luke 12/25: "标题反而小了").
+        let head = |text: &'static str| {
+            div()
+                .text_base()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(text)
+        };
         v_flex()
             .w_full()
             .gap_1()
@@ -359,7 +364,7 @@ impl TaskTable {
                     .child(head(t!("给 agent 的说明", "What its agent is told")))
                     .child(div().id(id("told", &r.id)).test_support().child(b))
             }))
-            .child(head(t!("怎样算做完", "Done when")))
+            .child(head(t!("Acceptance Criteria", "Acceptance Criteria")))
             .child(self.lines(r, cx))
             .child(div().pt_1().child(Self::settings(r, cx)))
     }
@@ -433,7 +438,10 @@ impl TaskTable {
                     .text_xs()
                     .text_color(muted)
                     .child(if r.lines.is_empty() {
-                        t!("+ 写验收条（还没有）", "+ Add done-when (none yet)")
+                        t!(
+                            "+ 写 Acceptance Criteria（还没有）",
+                            "+ Add Acceptance Criteria (none yet)"
+                        )
                     } else {
                         t!("+ 一条", "+ line")
                     })
@@ -466,7 +474,7 @@ impl TaskTable {
         };
         let tid = r.id.clone();
         can_break_down(&self.data, n).then(|| {
-            parts::quiet(id("down", &r.id), label)
+            parts::secondary(id("down", &r.id), label, cx)
                 .xsmall()
                 .disabled(asked)
                 .flex_none()
