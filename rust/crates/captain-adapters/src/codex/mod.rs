@@ -64,6 +64,10 @@ impl Adapter for Codex {
         }
     }
 
+    fn tools_outlive_turns(&self) -> bool {
+        true
+    }
+
     fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         launch::plan(spec)
     }
