@@ -101,6 +101,23 @@ async fn a_page_passes_once_the_check_used_it() {
     let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
     assert!(e.body.message.contains("only looked"), "{e}");
     does("acted", "click", "http://localhost:3000/list");
+    // What `capi browser check` leaves when a table is wider than its box.
+    let cut = json!({"tabId": "b_1", "url": "http://localhost:3000/list", "action": "check",
+        "widths": [1280], "cutOff": [{"element": "table", "px": 491, "width": 1280}]});
+    let look = BrowserRecordParams {
+        kind: "browser.acted".into(),
+        root_task_id: id.clone(),
+        payload: serde_json::from_value(cut).unwrap(),
+    };
+    h.store
+        .command_as(&format!("run:{run}"), |c, ctx| c.browser_record(ctx, &look))
+        .unwrap();
+    let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
+    assert!(e.body.message.contains("Cut off 1: `table`"), "{e}");
+    let p = RecordParams {
+        summary: "all 1 criteria hold\nCut off 1: meant so, it scrolls".into(),
+        ..p
+    };
     h.domains.verify.record_from_verifier(&run, &p).unwrap();
 }
 

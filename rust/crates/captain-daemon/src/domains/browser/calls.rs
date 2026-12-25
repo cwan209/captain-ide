@@ -162,14 +162,25 @@ impl Browser {
         s: &Session,
         tab: &str,
         action: &str,
-        (url, title): (String, String),
+        at: (String, String),
     ) -> Value {
-        self.record(
-            call,
-            "browser.acted",
-            &s.root,
-            json!({ "tabId": tab, "action": action, "url": url }),
-        );
+        self.acted_with(call, s, tab, action, at, json!({}))
+    }
+
+    /// With `more` in the event.
+    pub(super) fn acted_with(
+        &self,
+        call: &Call,
+        s: &Session,
+        tab: &str,
+        action: &str,
+        (url, title): (String, String),
+        mut more: Value,
+    ) -> Value {
+        more["tabId"] = json!(tab);
+        more["action"] = json!(action);
+        more["url"] = json!(url);
+        self.record(call, "browser.acted", &s.root, more);
         serde_json::to_value(Acted { url, title }).unwrap_or(Value::Null)
     }
 
