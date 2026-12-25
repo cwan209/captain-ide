@@ -13,7 +13,8 @@ use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::plan::split::Split;
-use crate::views::status::Status;
+use crate::views::standing::{held_by, no_one_at_it};
+use crate::views::status::{Status, done_of};
 use crate::views::status_mark::StatusMark;
 use crate::views::tree::items::Item;
 use crate::views::tree::shape::Rect;
@@ -203,8 +204,13 @@ impl TreeView {
             let open = note.after.iter().filter(|(id, _)| !done(id));
             return after(open.map(|(_, number)| number.as_str()));
         }
-        let progress = item.progress.map(|(done, of)| format!("{done}/{of}"));
-        item.held.clone().or(progress)
+        let n = self.data.node(&item.id)?;
+        let held = match item.status {
+            Status::Blocked => held_by(&self.data, n),
+            Status::Idle => no_one_at_it(&self.data, n),
+            _ => None,
+        };
+        held.or_else(|| done_of(&self.data, n).map(|(done, of)| format!("{done}/{of}")))
     }
 
     pub(super) fn scroll_to_row(&self, id: &str, p: &Picture) {
