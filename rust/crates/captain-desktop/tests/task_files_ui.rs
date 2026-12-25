@@ -77,7 +77,12 @@ fn a_page_it_made_stands_above_the_brief_and_opens_on_a_click(cx: &mut TestAppCo
     assert_eq!(at(cx, "REPORT.html"), Some(0));
     app.window(cx, |w, cx| w.click("task-file-open", cx));
     let real = dir.path().canonicalize().unwrap();
-    assert_eq!(cx.opened_path(), Some(real.join("REPORT.html")));
+    // In the app, not in the browser (Luke 12/25).
+    let page = real.join("REPORT.html").to_str().unwrap().to_owned();
+    let line = None;
+    assert_eq!(app.route(cx), Route::Reader { path: page, line });
+    assert_eq!(cx.opened_path(), None);
+    app.go(cx, Route::task("t_b"));
 
     // The rest is one click away, and a script never goes to the system.
     let edited = Arc::new(Mutex::new(Vec::new()));
@@ -95,7 +100,7 @@ fn a_page_it_made_stands_above_the_brief_and_opens_on_a_click(cx: &mut TestAppCo
     });
     cx.run_until_parked();
     assert_eq!(*edited.lock().unwrap(), [dir.path().join("build.py")]);
-    assert_eq!(cx.opened_path(), Some(real.join("REPORT.html")));
+    assert_eq!(cx.opened_path(), None);
 }
 
 #[gpui_kit::test]

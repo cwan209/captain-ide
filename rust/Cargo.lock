@@ -1151,6 +1151,7 @@ dependencies = [
  "captain-client",
  "captain-mux",
  "captain-protocol",
+ "captain-web",
  "gpui-kit",
  "image",
  "imagesize 0.15.0",

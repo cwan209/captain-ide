@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use captain_web::folder::is_page;
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::input::{Editor, EditorState, Position};
@@ -29,6 +30,7 @@ use crate::views::code::inner::is_patch;
 use crate::views::code::inner_draw::Inner;
 use crate::views::code::review::Side;
 use crate::views::code::tree::language;
+use crate::views::web::page::WebFile;
 
 /// How often the file is looked at while its page is on screen.
 const EVERY: Duration = Duration::from_secs(2);
@@ -41,6 +43,10 @@ pub fn page(route: &Route, _: &mut Window, cx: &mut App) -> AnyView {
         Route::Reader { path, line } => (PathBuf::from(path), *line),
         _ => Default::default(),
     };
+    // At a line, its source is meant.
+    if line.is_none() && is_page(&path) {
+        return WebFile::new(path, false, cx).into();
+    }
     cx.new(|cx| ReaderPage::new(path, line, cx)).into()
 }
 
