@@ -1,5 +1,5 @@
 {
-  "protocol": "1.73.0",
+  "protocol": "1.75.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -349,10 +349,11 @@
       "hidden": false
     },
     "comment.add": {
-      "summary": "Open a comment thread on quoted text of a task field (title, brief, acceptance, plan_prose) or on the whole node.",
+      "summary": "Open a comment thread on quoted text of a task field (title, brief, acceptance, plan_prose), on the whole node or on a spot of the mockup.",
       "examples": [
         "capi comment add t_9c1d --field brief --quote \"retry 3 times\" --body \"with backoff?\"",
-        "capi comment add t_9c1d --field node --body \"split this in two\""
+        "capi comment add t_9c1d --field node --body \"split this in two\"",
+        "capi comment add t_9c1d --field mockup --spot '{\"page\":\"#home\"}' --body \"calmer, please\""
       ],
       "hidden": false
     },

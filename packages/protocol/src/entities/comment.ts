@@ -1,12 +1,21 @@
 import { z } from 'zod';
 import { ActorSchema, TimestampSchema } from '../common.ts';
 import { CommentIdSchema, CommentThreadIdSchema, TaskIdSchema } from '../ids.ts';
+import { MockupPageRefSchema } from './plan.ts';
 
 /**
  * What a comment is on (§5.5): a field of a task, the plan prose of the task it is on
- * (`plan_prose`), or the whole node (`node`, from the plan tree; no quote).
+ * (`plan_prose`), the whole node (`node`, from the plan tree; no quote), or the mockup of its plan
+ * (`mockup`, see `spot`; 1.75.0).
  */
-export const CommentFieldSchema = z.enum(['title', 'brief', 'acceptance', 'plan_prose', 'node']);
+export const CommentFieldSchema = z.enum([
+  'title',
+  'brief',
+  'acceptance',
+  'plan_prose',
+  'node',
+  'mockup',
+]);
 export type CommentField = z.infer<typeof CommentFieldSchema>;
 
 /** What a thread is on: a plan comment's field, or `code`: lines of the task's diff (see `code`). */
@@ -24,6 +33,24 @@ export const CodeSpotSchema = z.object({
   endLine: z.int().positive(),
 });
 export type CodeSpot = z.infer<typeof CodeSpotSchema>;
+
+/** Where on a plan's mockup the person clicked to comment (1.75.0). */
+export const MockupSpotSchema = z.object({
+  page: MockupPageRefSchema,
+  /** The mockup they saw: a leader may have made another since. */
+  hash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  /** A CSS path to the element; without it, the whole page. */
+  at: z.string().min(1).max(1000).optional(),
+  /** The point in that element, in thousandths of its width and height. */
+  x: z.int().min(0).max(1000).optional(),
+  y: z.int().min(0).max(1000).optional(),
+  /** How wide the page was laid out, in CSS pixels: 390 is a phone. */
+  width: z.int().min(1).max(10_000).optional(),
+});
+export type MockupSpot = z.infer<typeof MockupSpotSchema>;
 
 /**
  * `orphaned` is never stored: an open thread whose quote no longer appears in its field, or whose
@@ -60,7 +87,9 @@ export const CommentThreadSchema = z.object({
   field: CommentThreadFieldSchema,
   /** Only on a `code` thread: where it was written. The lines may have moved since; `quote` has them. */
   code: CodeSpotSchema.optional(),
-  /** The text commented on; empty for `node`. */
+  /** Only on a `mockup` thread: where it was written (1.75.0). */
+  spot: MockupSpotSchema.optional(),
+  /** The text commented on; empty for `node`. On a `mockup`, the text of the element, if any. */
   quote: z.string(),
   /** A little text before and after the quote, to tell repeats apart. */
   prefix: z.string(),
@@ -68,7 +97,7 @@ export const CommentThreadSchema = z.object({
   state: CommentThreadStateSchema,
   /** A short category, e.g. a plan check's finding kind (`missing_work`); null for people's comments. */
   label: z.string().max(40).nullable(),
-  /** Where the quote is now; null when orphaned, resolved and unmatched, or a `node` or `code` thread. */
+  /** Where the quote is now; null when orphaned, resolved and unmatched, or a `node`, `code` or `mockup` thread. */
   anchor: CommentAnchorSchema.nullable(),
   /** Oldest first; the first one opened the thread. */
   comments: z.array(CommentSchema).min(1),
