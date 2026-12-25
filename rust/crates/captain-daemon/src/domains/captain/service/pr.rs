@@ -36,7 +36,7 @@ use crate::domains::subscriptions::own_words::remember;
 use crate::run_control::short_id;
 
 /// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
-const DONE: &str = "pr order ";
+pub(super) const DONE: &str = "pr order ";
 /// An older order may have been overtaken by what happened since.
 pub(super) const FRESH_MS: i64 = 2 * 60 * 60 * 1000;
 /// How many of the person's newest messages can hold the order.

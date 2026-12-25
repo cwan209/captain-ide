@@ -2,16 +2,16 @@
 //! clicking (`pr_words/agreed.rs`).
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::{Ask, AskListParams, AskState, CaptainMessage};
+use captain_core::{Ask, AskListParams, AskState, CaptainMessage, CaptainMessageKind};
 use captain_protocol::CaptainError;
 
 use super::Captain;
-use super::pr::{FRESH_MS, PrOrder, spoken, squeezed};
+use super::pr::{DONE, FRESH_MS, PrOrder, spoken, squeezed};
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, about, agrees_to};
+use crate::domains::captain::pr_words::{Action, about, agrees_in_chat, agrees_to, urls};
 
-/// The person's newest message, when it says to post what one of the `open` cards shows, and that is
-/// what `p` posts.
+/// The person's newest message, when it says to post what Quoll showed right before it, or one of the
+/// `open` cards shows, and that is what `p` posts.
 pub(super) fn agreed(
     items: &[CaptainMessage],
     open: &[Ask],
@@ -24,6 +24,20 @@ pub(super) fn agreed(
     let fresh = ms_from_iso(&said.created_at).is_some_and(|t| now_ms - t <= FRESH_MS);
     if !fresh || words.is_empty() || !squeezed(&said.body).contains(&words) {
         return None;
+    }
+    let known = items.iter().flat_map(|m| urls(&m.body)).collect();
+    let row = format!("{DONE}{} {} {}", p.action.name(), p.url, said.id);
+    let last = items
+        .iter()
+        .rev()
+        .skip_while(|m| m.id != said.id)
+        .skip(1)
+        .find(|m| spoken(m, items) || m.kind == CaptainMessageKind::AssistantText)
+        .filter(|m| m.kind == CaptainMessageKind::AssistantText);
+    if last.is_some_and(|m| agrees_in_chat(&said.body, &m.body, &p.url, text, &known))
+        && !items.iter().any(|m| m.body == row)
+    {
+        return Some(said.id.clone());
     }
     // One made after their words is not what they agreed to.
     let seen = |a: &&Ask| a.author == "captain" && a.created_at < said.created_at;
