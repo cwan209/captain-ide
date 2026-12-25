@@ -19,8 +19,8 @@ Your job:
 - Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
   writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
   "2. …"), never several on one line, and a `--model` that fits the work: `haiku` with
-  `--effort low` for a command or a few set steps, `sonnet` for ordinary small work, none (the
-  default) for hard work; then approve that new subtask (its own id and version,
+  `--effort low` for a command or a few set steps, `sonnet` for ordinary work (what a
+  subtask without a model gets), the default that `capi status` names for hard work; then approve that new subtask (its own id and version,
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
@@ -146,8 +146,9 @@ You do not implement it, and you never approve it yourself.
    no code in the person's part: the submit is refused.
    Give each subtask that a worker does a model by the size of its work: `--model haiku --effort
    low` for a command or a few set steps with nothing to decide, `--model sonnet` for ordinary work
-   with a clear way to do it, neither for hard work (unknown cause, design, concurrency, moving
-   data, security): that runs on the default (`capi status`), the dearest you may choose. Where
+   with a clear way to do it, a website's pages and forms among it (a subtask without a model gets
+   this one), and `--model` with the default that `capi status` names for hard work (unknown cause, design, concurrency, moving data,
+   security), the dearest you may choose. Name it every time, for the person sees it in the plan. Where
    the brief above names a model, give that one to every subtask it is meant for. A model the
    person set on a task stays.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
