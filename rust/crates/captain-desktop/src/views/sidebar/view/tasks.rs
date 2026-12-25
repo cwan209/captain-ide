@@ -336,6 +336,8 @@ impl Sidebar {
         let label = word(d, n, status);
         let (word, cost) = self.right(n, row, (status, label), width, window);
         let under = self.under(d, n, row.depth, below);
+        // What a screen reader says is what stands there.
+        let read = under.clone().unwrap_or_else(|| label.to_owned());
         let word = word.filter(|_| under.is_none());
         let words = under.as_ref().map_or(0., |_| UNDER);
         let title = row.place.height - words - bar(row.has_children) - 2. * MAIN_PAD;
@@ -363,7 +365,7 @@ impl Sidebar {
         let line = div()
             .id(SharedString::from(format!("task-{id}")))
             .test_support()
-            .aria_label(SharedString::from(format!("{} · {}", n.title, label)))
+            .aria_label(SharedString::from(format!("{} · {read}", n.title)))
             .w_full()
             .h(sized(row.place.height))
             .pl(sized(indent(row.depth)))
