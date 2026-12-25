@@ -38,6 +38,8 @@ fn env(spec: &SpawnSpec) -> BTreeMap<String, String> {
             env.insert(key.to_owned(), v.clone());
         }
     }
+    // Bash takes a command on a socket for a remote login, and reads ~/.bashrc, when this is unset.
+    env.insert("SHLVL".to_owned(), "1".to_owned());
     env
 }
 
@@ -83,6 +85,10 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
             "project_doc_fallback_filenames={}",
             array([string("CLAUDE.md")])
         ),
+        // Commands run with the PATH they are given. A login shell and Codex's copy of the person's
+        // shell put their own `capi` first, which talks to another Quoll (Mac mini, 12/25).
+        "allow_login_shell=false".to_owned(),
+        "features.shell_snapshot=false".to_owned(),
         "check_for_update_on_startup=false".to_owned(),
         // The person's own program for the end of a turn: Quoll tells them what they need to know.
         "notify=[]".to_owned(),

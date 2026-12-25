@@ -68,6 +68,9 @@ fn it_starts_with_the_brief_and_goes_on_with_a_note() {
     );
     assert_eq!(p.args.last(), Some(&spec.brief));
     assert!(p.env.keys().all(|k| !k.starts_with("CLAUDE")));
+    // Its commands find the `capi` of the Quoll that started it.
+    assert_eq!(config(&p, "allow_login_shell"), Some("false"));
+    assert_eq!(config(&p, "features.shell_snapshot"), Some("false"));
 
     spec.resume = Some(Resume {
         note: Some(String::new()),
