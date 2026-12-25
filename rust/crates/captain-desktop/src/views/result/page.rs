@@ -276,6 +276,13 @@ impl ResultTab {
             if self.store.read(cx).data().waits_for_pick(&self.task) {
                 return Some(self.to_pick(cx));
             }
+            let data = self.store.read(cx).data();
+            let part = data
+                .node(&self.task)
+                .is_some_and(|n| model::is_part(data, n));
+            if part && read.failed.is_none() {
+                return None;
+            }
             let text = match (&read.failed, done) {
                 (Some(e), _) => e.clone(),
                 (None, true) => t!(
