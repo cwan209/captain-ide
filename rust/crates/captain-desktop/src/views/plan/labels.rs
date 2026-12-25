@@ -214,6 +214,7 @@ fn facts(line: &str) -> Option<String> {
             match p {
                 "critical path" => Some("关键路径".to_owned()), // lang: as-is
                 "option" => Some("备选方案".to_owned()),        // lang: as-is
+                "checked by itself" => Some("单独验收".to_owned()), // lang: as-is
                 "draft" => Some("草稿".to_owned()),             // lang: as-is
                 _ => word("size ", "大小 ") // lang: as-is
                     .or_else(|| word("model ", "模型 ")) // lang: as-is

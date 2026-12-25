@@ -23,6 +23,9 @@ pub struct VerifyConfig {
     /// A repository's own list, keyed by its directory under the workspace or an absolute path.
     #[serde(default)]
     pub repos: BTreeMap<String, Vec<String>>,
+    /// The repositories, named the same way, whose new trees have every task checked by a verifier.
+    #[serde(default)]
+    pub all: Vec<String>,
 }
 
 /// How a new worktree is prepared (dogfood #346): a repository's own commands, else the lockfile's
@@ -212,6 +215,19 @@ pub fn setup_for(cfg: &SetupConfig, workspace: &Path, repo: &Path) -> SetupPlan 
     }
 }
 
+/// Whether the person wants every task checked in a new tree in `repo`.
+#[must_use]
+pub fn checks_every_task(cfg: &crate::config::DaemonConfig, repo: &Path) -> bool {
+    let (at, want) = (workspace(cfg), canonical(repo));
+    let all = load(&cfg.home).verify.all;
+    all.iter().any(|key| canonical(&dir_of(key, &at)) == want)
+}
+
+fn dir_of(key: &str, workspace: &Path) -> PathBuf {
+    // An absolute key replaces the workspace.
+    workspace.join(key)
+}
+
 fn repo_entry(
     repos: &BTreeMap<String, Vec<String>>,
     workspace: &Path,
@@ -219,12 +235,7 @@ fn repo_entry(
 ) -> Option<Vec<String>> {
     let want = canonical(repo);
     for (key, commands) in repos {
-        let dir = if key.starts_with('/') {
-            PathBuf::from(key)
-        } else {
-            workspace.join(key)
-        };
-        if canonical(&dir) == want {
+        if canonical(&dir_of(key, workspace)) == want {
             return Some(commands.clone());
         }
     }
