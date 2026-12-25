@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use captain_protocol::CaptainError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Session;
@@ -42,13 +42,47 @@ const SCROLL_THROUGH: &str = r"(async()=>{
   scrollTo({top:from,behavior:'instant'});
 })()";
 
+/// A box that scrolls by itself hides what does not fit, and the page as a whole looks right: the last
+/// column of a table was cut off and nobody saw it (real verifier, 12/25). What stands in such a box is
+/// not named again, nor a picture or an ornament that its box only cuts. A box of a few pixels is a text
+/// for screen readers.
 const MEASURE: &str = r"(async()=>{
   const d=document, e=d.scrollingElement||d.documentElement;
   const cut=[d.documentElement,d.body].some(x=>x&&/hidden|clip/.test(getComputedStyle(x).overflowX));
   const bad=await Promise.all([...d.images].filter(i=>i.complete&&i.currentSrc&&!i.naturalWidth).map(i=>i.decode().then(()=>0,()=>1)));
+  const inside=[], named=[];
+  const cutText=x=>{
+    const end=x.getBoundingClientRect().right+3, all=d.createTreeWalker(x,NodeFilter.SHOW_TEXT), r=d.createRange();
+    for(let n=0;n<300&&all.nextNode();n++){
+      if(!all.currentNode.data.trim()) continue;
+      r.selectNodeContents(all.currentNode);
+      if(r.getBoundingClientRect().right>end) return true;
+    }
+    return false;
+  };
+  for(const x of d.body?d.body.querySelectorAll('*'):[]){
+    const px=x.scrollWidth-x.clientWidth;
+    if(px<4||x.clientWidth<40||x.clientHeight<8||/^(input|textarea|select)$/i.test(x.tagName)) continue;
+    const how=getComputedStyle(x).overflowX;
+    if(how==='visible'||!x.checkVisibility({visibilityProperty:true,opacityProperty:true})||named.some(n=>n.contains(x))) continue;
+    if(/hidden|clip/.test(how)&&!cutText(x)) continue;
+    named.push(x);
+    const text=(x.getAttribute('aria-label')||x.innerText||'').replace(/\s+/g,' ').trim();
+    const mark=x.id?'#'+x.id:x.classList.length?'.'+x.classList[0]:'';
+    inside.push({element:x.tagName.toLowerCase()+mark+(text?' \''+(text.length>40?text.slice(0,40)+'…':text)+'\'':''),px});
+  }
+  inside.sort((a,b)=>b.px-a.px);
   return {pageHeight:Math.ceil(Math.max(e.scrollHeight,innerHeight)),
-    sideways:cut?0:Math.max(0,e.scrollWidth-e.clientWidth), brokenImages:bad.reduce((a,b)=>a+b,0)};
+    sideways:cut?0:Math.max(0,e.scrollWidth-e.clientWidth), brokenImages:bad.reduce((a,b)=>a+b,0),
+    sidewaysInside:inside.slice(0,8)};
 })()";
+
+/// An element with more in it than it shows at its width.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Inside {
+    pub element: String,
+    pub px: u32,
+}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -56,6 +90,7 @@ pub struct Measured {
     pub page_height: u32,
     pub sideways: u32,
     pub broken_images: u32,
+    pub sideways_inside: Vec<Inside>,
 }
 
 #[derive(Debug)]

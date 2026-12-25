@@ -136,6 +136,9 @@ impl Browser {
                 "pageHeight": m.page_height, "sideways": m.sideways,
                 "brokenImages": m.broken_images, "settled": settled,
             }));
+            if let (false, Some(v)) = (m.sideways_inside.is_empty(), views.last_mut()) {
+                v["sidewaysInside"] = json!(m.sideways_inside);
+            }
         }
         let (console, _) = s
             .console(tab, (!matches!(from, Source::Tab)).then_some(0))

@@ -27,6 +27,7 @@ async function shop(asked: string[]): Promise<{ server: Server; url: string }> {
       res.setHeader('content-type', 'text/html');
       res.end(`<title>Shop</title><body style="margin:0"><h1 id="h">Loading</h1>
         <div style="width:600px;height:2400px">wide</div>
+        <div class="prices" style="width:300px;overflow-x:auto"><table style="width:420px"><tr><td>Lesson<td>Price</table></div>
         <img loading="lazy" src="/lazy.svg" width="40" height="40"><img src="/gone.png">
         <script>fetch('/late').then((r) => r.text()).then((t) => { h.textContent = t; });
           console.error('price is missing');</script>`);
@@ -56,6 +57,7 @@ interface Check {
     pictures: string[];
     pageHeight: number;
     sideways: number;
+    sidewaysInside?: { element: string; px: number }[];
     brokenImages: number;
     settled: boolean;
   }[];
@@ -88,6 +90,7 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
       const [phone, desktop] = r.env.data?.views ?? [];
       expect(phone).toMatchObject({ width: 390, sideways: 210, brokenImages: 1, settled: true });
       expect(desktop).toMatchObject({ width: 1280, sideways: 0, brokenImages: 1, settled: true });
+      expect(desktop?.sidewaysInside).toEqual([{ element: "div.prices 'Lesson Price'", px: 120 }]);
       expect(phone?.pictures.slice(0, 2).map(pngSize)).toEqual([
         [390, 844],
         [390, 1600],

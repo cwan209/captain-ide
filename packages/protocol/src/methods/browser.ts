@@ -123,6 +123,11 @@ export const BrowserViewSchema = z.object({
   pageHeight: z.int(),
   /** Pixels the page can be scrolled sideways; 0 is right. */
   sideways: z.int(),
+  /**
+   * Visible elements that scroll sideways, or are cut off, inside themselves, and by how many
+   * pixels. Not always wrong: a carousel or a block of code does it on purpose.
+   */
+  sidewaysInside: z.array(z.object({ element: z.string(), px: z.int() })).optional(),
   /** Pictures of the page that did not load. */
   brokenImages: z.int(),
   /** False when it still loaded or changed after the wait. */
@@ -149,7 +154,7 @@ export const browserMethods = defineMethods('browser', {
 
   check: method({
     summary:
-      "Look at a page in one call: loads it at each size (phone and desktop unless --sizes says else), waits until it is quiet, saves pictures of all of it, and tells what is wrong: console errors, pictures that did not load, scrolling sideways. Opens a tab of its own and closes it; give a tab id to look at that tab as it is now. With --mockup the page is one of that task's mockup.",
+      "Look at a page in one call: loads it at each size (phone and desktop unless --sizes says else), waits until it is quiet, saves pictures of all of it, and tells what is wrong: console errors, pictures that did not load, scrolling sideways, and what is cut off or scrolls sideways inside its own box (a table's last column; a carousel does it on purpose). Opens a tab of its own and closes it; give a tab id to look at that tab as it is now. With --mockup the page is one of that task's mockup.",
     params: z.object({
       /** An address, an open tab, or with `mockup` the name of its page. */
       page: z.string().min(1).max(8192),
