@@ -48,10 +48,10 @@ fn each_digit_opens_the_tab_in_that_place(cx: &mut TestAppContext) {
     }
     // No tab in that place: nothing moves.
     app.window(cx, |w, cx| w.press(KEYS[8], cx));
-    assert_eq!(app.route(cx), at(TaskTab::Plan));
+    assert_eq!(app.route(cx), at(TaskTab::Work));
     // The same places on a main task.
     app.go(cx, Route::task("t_root"));
-    for (key, tab) in [(KEYS[5], TaskTab::Result), (KEYS[0], TaskTab::Plan)] {
+    for (key, tab) in [(KEYS[5], TaskTab::Result), (KEYS[1], TaskTab::Plan)] {
         app.window(cx, |w, cx| w.press(key, cx));
         let id = "t_root".into();
         assert_eq!(app.route(cx), Route::Task { id, tab });

@@ -11,10 +11,10 @@ use crate::views::library::{self, Shelf};
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TaskTab {
-    /// The plan beside the tree of its tasks.
-    Plan,
     #[default]
     Work,
+    /// The plan beside the tree of its tasks.
+    Plan,
     Code,
     Report,
     Trial,
@@ -25,8 +25,8 @@ pub enum TaskTab {
 impl TaskTab {
     /// In the order a page's bar shows them.
     pub const ALL: [Self; 6] = [
-        Self::Plan,
         Self::Work,
+        Self::Plan,
         Self::Code,
         Self::Report,
         Self::Trial,
