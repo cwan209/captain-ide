@@ -78,13 +78,10 @@ impl WebView {
     }
 
     /// Goes to `at` (`#home`) in the page, laid out `width` points wide and scaled to the room it has:
-    /// a phone's page wants no more room than its width.
+    /// a phone's page wants no more room than its width. For a press of the person, not for every draw:
+    /// it also brings back a page that has gone elsewhere by itself.
     pub fn show(&mut self, at: &str, width: u32, cx: &mut Context<Self>) {
-        let chosen = Some((at.to_owned(), width));
-        if self.chosen == chosen {
-            return;
-        }
-        self.chosen = chosen;
+        self.chosen = Some((at.to_owned(), width));
         if let Shown::Opening(host) | Shown::Open(host) = &self.shown {
             host.show(at, width);
         }

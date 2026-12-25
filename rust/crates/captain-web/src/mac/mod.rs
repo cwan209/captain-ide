@@ -126,11 +126,10 @@ impl WebPage {
         let Some(url) = parsed(&format!("{}{}", at.file, fragment(place))) else {
             return;
         };
-        if at.url == url {
-            return;
-        }
         at.url = url.clone();
-        let loading = at.loading;
+        // The page may have gone elsewhere by itself, so only `WebKit` knows where it is.
+        // SAFETY: see the module's comment.
+        let loading = at.loading && unsafe { self.view.URL() }.as_deref() != Some(&*url);
         // `WebKit` may ask the delegate at once.
         drop(at);
         if loading {
@@ -264,7 +263,8 @@ fn address(name: &str) -> String {
 /// `#home` or `home` as the end of an address. What is encoded already stays as it is.
 fn fragment(place: &str) -> String {
     match place.strip_prefix('#').unwrap_or(place) {
-        "" => String::new(),
+        // Without the `#` the file would be read again.
+        "" => "#".to_owned(),
         place => format!("#{}", encoded(place, b"/-_.~?=&!:,;+%")),
     }
 }
