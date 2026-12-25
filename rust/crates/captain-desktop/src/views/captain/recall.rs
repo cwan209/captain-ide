@@ -121,7 +121,8 @@ pub fn back_in_box(text: &str, typed: &str) -> String {
     if typed.trim().is_empty() {
         text.to_owned()
     } else {
-        let gap = if text.contains('\n') { '\n' } else { ' ' };
+        let lines = text.contains('\n') || typed.contains('\n');
+        let gap = if lines { '\n' } else { ' ' };
         format!("{text}{gap}{typed}")
     }
 }
@@ -161,6 +162,8 @@ mod tests {
         assert_eq!(back_in_box("改 README", ""), "改 README");
         assert_eq!(back_in_box("改 README", "标题"), "改 README 标题");
         assert_eq!(back_in_box("一\n二", "三"), "一\n二\n三");
+        // A new task's words came back on the end of the line that was typed.
+        assert_eq!(back_in_box("一", "二\n三"), "一\n二\n三");
     }
 
     #[test]
