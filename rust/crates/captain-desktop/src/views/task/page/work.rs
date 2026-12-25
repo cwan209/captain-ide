@@ -265,7 +265,7 @@ impl TaskPage {
                 self.talk(cx)
                     // Nobody writes to a verifier.
                     .filter(|_| !checking)
-                    .map(|t| talk_view::view(t, &self.input, &cx.entity(), cx)),
+                    .map(|t| talk_view::view(t, self.of_eval(cx), &self.input, &cx.entity(), cx)),
             );
         let right = self.right(cx);
         // The edge between them drags; the width is kept for every task page (Luke 12/21).

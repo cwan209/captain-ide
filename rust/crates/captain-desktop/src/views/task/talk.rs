@@ -25,7 +25,7 @@ pub enum Talk {
 #[must_use]
 pub fn talk(n: &Node, r: &Run, ended: bool) -> Option<Talk> {
     let agent = matches!(r.role.as_str(), "worker" | "leader")
-        && [&n.current_run_id, &n.leader_run_id].contains(&&Some(r.id.clone()));
+        && [&n.current_run_id, &n.leader_run_id, &n.picked_run_id].contains(&&Some(r.id.clone()));
     let open = n.archived_at.is_none() && n.phase == "approved";
     // Stopped while it wrote the plan, it goes on with that.
     let plans = n.archived_at.is_none() && n.phase == "draft" && r.role == "leader";
@@ -44,10 +44,19 @@ fn finished(n: &Node) -> bool {
     matches!(n.intent.as_str(), "done" | "cancelled")
 }
 
-/// What the line over the box says; a live run needs none.
+/// What the line over the box says; a live run needs none. `picked`: the run made the version picked
+/// from an eval, whose conversation cannot go on (`runs/service/follow_up.rs`).
 #[must_use]
-pub fn line(talk: Talk) -> Option<&'static str> {
+pub fn line(talk: Talk, picked: bool) -> Option<&'static str> {
     match talk {
+        Talk::Ask if picked => Some(t!(
+            "回车只是提问：新的 agent 看着选中的这份改动回答，不改文件，任务状态不变。要它再改，点右边。",
+            "Enter only asks: a new agent answers from the version you picked and changes nothing. To have it change something, use the button."
+        )),
+        Talk::Continue if picked => Some(t!(
+            "点「接着做」或发消息，新的 agent 会在选中的这份改动上继续做。",
+            "Go on, or a message, starts a new agent that works on from the version you picked."
+        )),
         Talk::Live => None,
         Talk::Ask => Some(t!(
             "回车只是提问：它接着原来的对话回答，不改文件，任务状态不变。要它再改，点右边。",
@@ -70,6 +79,9 @@ pub fn calls(talk: Talk, n: &Node, run: &str, text: &str, reopen: bool) -> Vec<C
             "已重新打开并发送，它做完会重新验收",
             "Reopened and sent; the task is verified again when it's done"
         ),
+        _ if n.picked_run_id.as_deref() == Some(run) => {
+            t!("已发送，新的 agent 会看", "Sent to a new agent")
+        }
         // Without "…": that marks a line as waiting for its outcome, and this one is the outcome.
         // It stayed up for good (exploratory test 12/23).
         _ => t!(
@@ -144,6 +156,25 @@ mod tests {
         assert_eq!(of("blocked", "worker", true), None);
         assert_eq!(of("verify", "worker", true), None);
         assert_eq!(of("done", "verifier", true), None);
+    }
+
+    #[test]
+    fn the_version_picked_from_an_eval_takes_a_message() {
+        let mut n = node("t_1", None);
+        n.intent = "done".into();
+        let run = Run {
+            id: "r_1".into(),
+            role: "worker".into(),
+            variant: Some(1),
+            ..Run::default()
+        };
+        assert_eq!(talk(&n, &run, true), None, "another version");
+        n.picked_run_id = Some("r_1".into());
+        assert_eq!(talk(&n, &run, true), Some(Talk::Ask));
+        for t in [Talk::Ask, Talk::Continue] {
+            assert!(line(t, true).is_some_and(|l| l.contains("新的 agent")));
+            assert!(line(t, false).is_some_and(|l| l.contains("原来的对话")));
+        }
     }
 
     #[test]

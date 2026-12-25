@@ -38,7 +38,18 @@ pub(in crate::domains) fn before_reopen(
     role: RunRole,
 ) -> Result<Option<Run>, CaptainError> {
     let worked = |r: &Run| r.role == role && !never_worked(r);
-    let Some(run) = last_run(c, task, worked)? else {
+    let mut last = last_run(c, task, worked)?;
+    // The version picked from an eval is the task's work, unless an agent went on with it since. One
+    // started anew was told neither that the work is there nor that it had passed.
+    if role == RunRole::Worker
+        && let Some(id) = c.task_get(task)?.task.task.picked_run_id
+    {
+        let picked = c.run_get(&id)?.run;
+        last = last
+            .filter(|r| r.created_at > picked.created_at)
+            .or(Some(picked));
+    }
+    let Some(run) = last else {
         return Ok(None);
     };
     Ok(c.reopened_since_run(task, &run.id)?.then_some(run))
