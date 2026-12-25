@@ -28,6 +28,7 @@ import {
   parsePull,
   type Pull,
   refusal,
+  takenBy,
   testedAt,
   titles,
   undecided,
@@ -236,9 +237,15 @@ async function merge(pr: string, sha: string): Promise<void> {
 }
 
 const prs = new Map<string, string>();
+const running = reTests();
 for (const pr of new Set(positionals)) {
   const pull = await readPull(pr);
-  const why = refusal(pull, OUR_NAMES);
+  const other = takenBy(running, pr, SINCE, new Date());
+  const why =
+    refusal(pull, OUR_NAMES) ??
+    (other === undefined
+      ? undefined
+      : `another merge.ts is landing it: ${other} (if that one was stopped, cancel its re-test and run this again)`);
   if (why === undefined) prs.set(pr, pull.sha);
   else leaveOut(pr, why);
 }

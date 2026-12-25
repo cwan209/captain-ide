@@ -7,6 +7,7 @@ import {
   notFrom,
   parsePull,
   refusal,
+  takenBy,
   testedAt,
   titles,
   undecided,
@@ -108,6 +109,7 @@ describe('ahead', () => {
     status,
     conclusion,
     updated_at: `2026-12-23T${ended}Z`,
+    html_url: 'its run',
   });
   const older = new Date('2026-12-23T09:50:00Z');
   const since = new Date('2026-12-23T09:55:00Z');
@@ -143,6 +145,14 @@ describe('ahead', () => {
     const younger = new Date('2026-12-23T09:56:00Z');
     expect(of(run(labelOf(['7'], [], younger, 1), 'in_progress', null))).toEqual([]);
     expect(of(run(labelOf(['7'], ['6'], older, 3), 'in_progress', null))).toEqual(['7']);
+  });
+  it('names the older merge that is landing a PR, not one that only tests beside it', () => {
+    const taken = (label: string, status = 'in_progress') =>
+      takenBy({ workflow_runs: [run(label, status, null)] }, '5', since, now);
+    expect(taken(labelOf(['4', '5'], [], older, 2))).toBe('its run');
+    expect(taken(labelOf(['4'], ['5'], older, 2))).toBeUndefined();
+    expect(taken(labelOf(['5'], [], now, 1))).toBeUndefined();
+    expect(taken(labelOf(['5'], [], older, 1), 'completed')).toBeUndefined();
   });
   it('reads the label of a script from before the attempts', () => {
     expect(of(run('#7 at 2026-12-23T09:50:00.000Z with #1', 'in_progress', null))).toEqual(['7']);
