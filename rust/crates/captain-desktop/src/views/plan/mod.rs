@@ -56,6 +56,8 @@ mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod merging_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod mockup_small;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod mockup_view;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod mockup_view_tests;
