@@ -97,6 +97,10 @@ impl PrComment {
                 .iter()
                 .any(|c| !c.reply || self.author != viewer)
     }
+
+    fn approves(&self) -> bool {
+        self.state.as_deref() == Some("APPROVED")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -559,6 +563,23 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
                 none(),
             );
         }
+        // GitHub gives no decision where the repository requires no review. An approval with words is
+        // told below.
+        None => {
+            let decides = |c: &&PrComment| {
+                matches!(c.state.as_deref(), Some("APPROVED" | "CHANGES_REQUESTED"))
+            };
+            let last = next.comments.iter().rev().find(decides);
+            if let Some(c) = last.filter(|c| c.approves() && !c.says_something(&next.viewer)) {
+                add(
+                    "pr.approved",
+                    format!("approved@{}", c.id),
+                    format!("approved by @{}", c.author),
+                    old(c) || before.comments.contains(&(c.kind.clone(), c.id.clone())),
+                    none(),
+                );
+            }
+        }
         _ => {}
     }
     for c in &next.comments {
@@ -574,10 +595,19 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
         extra.insert("commentId".into(), c.id.clone().into());
         extra.insert("commentUrl".into(), c.url.clone().into());
         extra.insert("self".into(), (c.author == next.viewer).into());
+        if c.approves() {
+            extra.insert("approves".into(), true.into());
+        }
+        // One that asks for something at a place in the code is work for its agent like any review.
+        let summary = if c.approves() && c.inline.is_empty() {
+            format!("approved by @{} with a comment", c.author)
+        } else {
+            format!("new {} by @{}", c.kind, c.author)
+        };
         add(
             "pr.commented",
             format!("{}@{}", c.kind, c.id),
-            format!("new {} by @{}", c.kind, c.author),
+            summary,
             // Shown by the last poll and still not reported: an older Captain chose not to.
             old(c) || before.comments.contains(&(c.kind.clone(), c.id.clone())),
             extra,

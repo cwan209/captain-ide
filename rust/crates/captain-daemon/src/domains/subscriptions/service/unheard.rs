@@ -19,15 +19,25 @@ pub(super) const LEADER_TOO: &str = ". you are handling this;";
 pub(super) const COPY: &str = ". FYI: run ";
 /// How GitHub's source words it (`github_pr`), before the short commit.
 const CI_FAILED: &str = ": CI failed on ";
+/// An approval, with words or without: Quoll hears of it (`captain/service/pr_list.rs`).
+const APPROVED: &str = ": approved";
+/// How the card ends.
+const NOBODY: &str = " ended before it heard this, and nobody is on it.";
+
+/// The news on such a card.
+pub(super) fn news_on(body: &str) -> Option<&str> {
+    let (news, last) = body.rsplit_once('\n')?;
+    (last.starts_with("The agent") && last.ends_with(NOBODY)).then_some(news)
+}
 
 impl Subscriptions {
-    /// `lines` without copies (who handles it has news of its own), without news of a PR that was
-    /// merged or closed since, and without failed CI of a commit that handed-over work has left
+    /// `lines` without copies (who handles it has news of its own), without approvals (there is
+    /// nothing to be on, real Claude 12/25), without news of a PR that was merged or closed since, and without failed CI of a commit that handed-over work has left
     /// behind: CI of the newer one is news of its own.
     pub(super) async fn still_true(&self, task: Option<&Task>, lines: &[String]) -> Vec<String> {
         let lines: Vec<String> = lines
             .iter()
-            .filter(|l| !l.contains(COPY) && !self.ended(l))
+            .filter(|l| !l.contains(COPY) && !l.contains(APPROVED) && !self.ended(l))
             .cloned()
             .collect();
         let handed_over = task.filter(|t| {
@@ -84,10 +94,7 @@ pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
         })
         .collect();
     let whose = task.map_or_else(String::new, |t| format!(" of \"{}\"", t.title));
-    format!(
-        "{}\nThe agent{whose} ended before it heard this, and nobody is on it.",
-        news.join("\n")
-    )
+    format!("{}\nThe agent{whose}{NOBODY}", news.join("\n"))
 }
 
 #[cfg(test)]
