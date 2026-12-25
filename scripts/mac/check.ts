@@ -139,6 +139,9 @@ function checkout(): Target[] {
       throw new Refused(`${sha} predates ${SAFE_SINCE} (#942): merge main into it first`);
     }
   }
+  // New pictures of a --bless stay behind untracked, and git merges nothing over them (12/25). What
+  // git ignores stays, the kept build above all.
+  git('clean', '--quiet', '-d', '--force');
   const [first] = wanted;
   if (!batch && first !== undefined) {
     git('checkout', '--quiet', '--force', '--detach', first.sha);
