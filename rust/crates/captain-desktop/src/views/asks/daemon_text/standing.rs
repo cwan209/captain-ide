@@ -26,7 +26,7 @@ const LET_IT: &str = " Let it go on where it stopped";
 const NOT_PLANNED: &str = "its leader ended before its plan was ready.";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
 const BLOCKED: &str = "its agent could not finish it and set it blocked, and nobody took it up.";
-const HELD_UP: &str = "an agent set it blocked, which holds up everything under it.";
+const HELD_UP: &str = "an agent set it blocked, so it does not go on.";
 const WAITING: &str = "its agent waits for something in its terminal.";
 
 const ONLY_DRAFTS: &str = "all that is left under it are drafts nobody approved.";
@@ -201,8 +201,8 @@ fn gone(why: &str) -> Option<&'static str> {
     }
     if why.starts_with(HELD_UP) {
         return Some(t!(
-            "agent 说这个任务做不下去，把它标成了卡住，下面的子任务也都跟着停了。打开任务看看原因，解决了就点「接着做」。",
-            "An agent marked this task blocked, so none of its subtasks can start. Open the task to see why; once that is settled, click “Go on”."
+            "agent 把这个任务标成了卡住，它和它下面的子任务都不会再开始。打开任务看看原因，解决了就点「接着做」。",
+            "An agent marked this task blocked, so neither it nor its subtasks start. Open the task to see why; once that is settled, click “Go on”."
         ));
     }
     why.starts_with(NOT_PLANNED).then(|| {

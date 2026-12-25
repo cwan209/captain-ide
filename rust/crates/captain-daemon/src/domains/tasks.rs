@@ -259,6 +259,9 @@ impl Tasks {
             }
         }
         self.ask_which_tree(&p, call).await?;
+        if p.model.is_none() && p.parent_id.is_some() && p.option != Some(true) {
+            p.model = inherit::ordinary(call.caller.kind, &self.rt.config.default_model);
+        }
         let out = self.store.command(call, |c, ctx| c.task_create(ctx, &p))?;
         to_json(&out)
     }
@@ -309,6 +312,7 @@ impl Tasks {
         let out = self.store.command(call, |c, ctx| {
             decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
             decided::refuse_dropping(c, &call.caller, &p.id, p.patch.intent)?;
+            decided::refuse_leaving_open(c, &call.caller, &p.id, p.patch.intent)?;
             c.task_update(ctx, &p)
         })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).

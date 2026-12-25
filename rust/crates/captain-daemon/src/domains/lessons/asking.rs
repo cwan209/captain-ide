@@ -1,4 +1,4 @@
-//! One question to a model, without tools, for what the daemon does with lessons by itself.
+//! One question to a model, without tools: for lessons and for `task.improve`.
 
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use super::super::runs::default_adapters;
 use super::super::text::clip;
 use crate::runtime::Runtime;
 
-pub(super) struct Asked<'a> {
+pub struct Asked<'a> {
     pub system: &'a str,
     pub prompt: String,
     pub model: &'a str,
@@ -17,7 +17,7 @@ pub(super) struct Asked<'a> {
     pub within: Duration,
 }
 
-pub(super) async fn ask(rt: &Runtime, asked: Asked<'_>) -> Result<Answer, NoAnswer> {
+pub async fn ask(rt: &Runtime, asked: Asked<'_>) -> Result<Answer, NoAnswer> {
     let cfg = &rt.config;
     let q = Question {
         system: asked.system.into(),
@@ -72,7 +72,7 @@ fn machine_fault(stderr: &str) -> bool {
 }
 
 /// The JSON object in a model's answer, whatever it wrote around it.
-pub(super) fn json(answer: &str) -> &str {
+pub fn json(answer: &str) -> &str {
     answer
         .find('{')
         .zip(answer.rfind('}'))

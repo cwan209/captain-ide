@@ -1,6 +1,6 @@
 //! The Claude Code adapter (TECH_DESIGN §8.2).
 
-mod activity;
+pub(crate) mod activity;
 pub mod approval;
 mod check_call;
 mod check_places;
@@ -12,7 +12,7 @@ mod gh_post;
 mod gh_read;
 mod home_files;
 mod home_keys;
-mod input;
+pub(crate) mod input;
 mod jq_read;
 pub mod launch;
 pub mod models;
@@ -42,8 +42,9 @@ use serde_json::json;
 
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, ClosingReply, InboxFrame, InboxMessage,
-    LaunchKind, LaunchPlan, MessageSource, PlanError, Posting, Priority, RawSignal, RunContext,
-    ScreenProbe, SendAction, SessionCommand, SessionContext, SessionStep, SignalSource, SpawnSpec,
+    Judged, LaunchKind, LaunchPlan, MessageSource, PlanError, Posting, Priority, RawSignal,
+    RunContext, ScreenProbe, SendAction, SessionCommand, SessionContext, SessionStep, SignalSource,
+    SpawnSpec,
 };
 
 /// What a program prints to colour text, move the cursor or set a title. Only the ESC taken off, a
@@ -114,6 +115,28 @@ fn inbox_path<'a>(ctx: &RunContext<'a>) -> Result<&'a str, PlanError> {
         .ok_or_else(|| PlanError(format!("run {} has no inbox socket", ctx.run_id)))
 }
 
+/// `PermissionRequest` decision control (code.claude.com/docs/en/hooks).
+pub(crate) fn approval_reply(decision: &ApprovalDecision) -> String {
+    let d = if decision.allow {
+        json!({ "behavior": "allow" })
+    } else {
+        json!({
+            "behavior": "deny",
+            "message": decision.message.clone().unwrap_or_else(|| "Denied by the user in Quoll.".into()),
+        })
+    };
+    json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } })
+        .to_string()
+}
+
+pub(crate) fn prompt_note_reply(note: &str) -> String {
+    json!({ "hookSpecificOutput": {
+        "hookEventName": "UserPromptSubmit",
+        "additionalContext": note,
+    } })
+    .to_string()
+}
+
 impl Adapter for ClaudeCode {
     fn id(&self) -> &'static str {
         "claude-code"
@@ -126,6 +149,7 @@ impl Adapter for ClaudeCode {
             tool_allow_list: true,
             approvals: Approvals::Decide,
             headless: true,
+            auto_judges: Judged::Every,
         }
     }
 
@@ -352,19 +376,7 @@ impl Adapter for ClaudeCode {
     }
 
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
-        // PermissionRequest decision control (code.claude.com/docs/en/hooks).
-        let d = if decision.allow {
-            json!({ "behavior": "allow" })
-        } else {
-            json!({
-                "behavior": "deny",
-                "message": decision.message.clone().unwrap_or_else(|| "Denied by the user in Quoll.".into()),
-            })
-        };
-        Some(
-            json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": d } })
-                .to_string(),
-        )
+        Some(approval_reply(decision))
     }
 
     fn stray_prompt_reply(&self, prompt: &str) -> Option<String> {
@@ -376,13 +388,7 @@ impl Adapter for ClaudeCode {
     }
 
     fn prompt_note_reply(&self, note: &str) -> Option<String> {
-        Some(
-            json!({ "hookSpecificOutput": {
-                "hookEventName": "UserPromptSubmit",
-                "additionalContext": note,
-            } })
-            .to_string(),
-        )
+        Some(prompt_note_reply(note))
     }
 
     fn question_plan(&self, q: &crate::types::Question) -> Option<crate::types::QuestionPlan> {

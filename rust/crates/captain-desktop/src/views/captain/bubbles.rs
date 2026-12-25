@@ -34,6 +34,7 @@ use super::still::Still;
 use crate::ui::diagram::page::PictureFile;
 use crate::ui::diagram::with_opening_diagrams;
 use crate::ui::motion;
+use crate::ui::parts;
 use crate::ui::pictures;
 use crate::ui::tone::Tone;
 use crate::views::home::beside as panel;
@@ -317,7 +318,10 @@ fn surface(who: Who, cx: &App) -> (BubbleVariant, BubbleContent) {
             BubbleVariant::Tinted,
             BubbleContent::new().bg(Tone::Series(0).hsla(cx).opacity(0.16)),
         ),
-        Who::Captain => (BubbleVariant::Outline, BubbleContent::new()),
+        Who::Captain => (
+            BubbleVariant::Outline,
+            BubbleContent::new().bg(parts::card_ground(cx)),
+        ),
     }
 }
 
@@ -464,6 +468,7 @@ fn has_table(text: &str) -> bool {
 /// Captain's answer before it has any words: a spinner, how long it has worked and its last step.
 fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
     let muted = Tone::Muted.hsla(cx);
+    let (variant, content) = surface(Who::Captain, cx);
     div()
         .id("captain-thinking")
         .test_support()
@@ -474,7 +479,8 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
         .child(
             Bubble::new()
                 .alignment(MessageAlignment::Start)
-                .with_variant(BubbleVariant::Outline)
+                .with_variant(variant)
+                .content(content)
                 .max_w(relative(WIDEST))
                 .child(
                     h_flex()
@@ -482,7 +488,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                         .child(motion::spinner(px(14.), muted))
                         .child(motion::thinking_text(
                             SharedString::from(thinking.text.clone()),
-                            Tone::Background.hsla(cx),
+                            parts::card_ground(cx),
                         )),
                 )
                 .children(thinking.step.clone().map(|step| {

@@ -88,7 +88,7 @@ impl Why {
             Self::Blocked(_) => {
                 "its agent could not finish it and set it blocked, and nobody took it up."
             }
-            Self::HeldUp => "an agent set it blocked, which holds up everything under it.",
+            Self::HeldUp => "an agent set it blocked, so it does not go on.",
             Self::Waiting(_) => "its agent waits for something in its terminal.",
             Self::OnlyDrafts(_) => "all that is left under it are drafts nobody approved.",
         }
