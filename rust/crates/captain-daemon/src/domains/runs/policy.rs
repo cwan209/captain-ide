@@ -89,6 +89,14 @@ const LANDING_BASH: &[&str] = &[
 /// Every role but Captain: Bash runs without asking, except [`DANGEROUS_BASH`].
 const OPEN_BASH_ALLOW: &[&str] = &["Bash", "Read", "Grep", "Glob"];
 
+/// What a verifier is started for. Without the blanket `Bash` only auto mode judged it, and it once
+/// refused the verdict: the check then ran a second time from the start (Mac mini, 12/25). The
+/// daemon takes a verdict only from the run that was asked for it.
+const VERDICT_BASH: &[&str] = &[
+    "Bash(capi verdict record *)",
+    "Bash(quoll verdict record *)",
+];
+
 /// The tools a worker starts with. Claude Code's default set also carries cron, artifacts,
 /// workflows, plugin and connector search and the like: about 27k tokens a session that a worker
 /// never uses (bench 12/21: 41.5k first-turn tokens, 14.7k with only the file tools). Subagents
@@ -153,7 +161,6 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
             let mut deny = owned(DANGEROUS_BASH);
             deny.extend(owned(STAY_ON_TASK_BRANCH));
             deny.extend(p.deny_rules.take().unwrap_or_default());
-            p.allow_rules = Some(allow);
             if role == RunRole::Worker && p.allowed_tools.is_none() {
                 p.allowed_tools = Some(owned(WORKER_TOOLS));
             }
@@ -162,10 +169,12 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
             // one started with `capi run start --role verifier` fell to the workers' auto mode.
             if role == RunRole::Verifier {
                 p.permission_mode = Some(PermissionMode::DontAsk);
+                allow.extend(owned(VERDICT_BASH));
                 // The sandbox holds only Bash. In auto mode (`agent_setup`) the edit tools wrote
                 // outside the worktree without a card (Mac mini, 12/22); a verifier changes nothing.
                 deny.extend(owned(EDIT_TOOLS));
             }
+            p.allow_rules = Some(allow);
             p.deny_rules = Some(deny);
             // Tests that start a local server run inside the sandbox (M4 acceptance, 12/17).
             p.local_binding = Some(true);
@@ -377,7 +386,13 @@ mod tests {
         assert_eq!(p.confine, Some(Confine::Personal));
         assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(p.deny_rules, before.deny_rules);
-        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+        let mut allow = owned(&["Read", "Grep", "Glob"]);
+        allow.extend(owned(VERDICT_BASH));
+        assert_eq!(
+            p.allow_rules,
+            Some(allow),
+            "its verdict is not left to auto mode"
+        );
     }
 
     #[test]
