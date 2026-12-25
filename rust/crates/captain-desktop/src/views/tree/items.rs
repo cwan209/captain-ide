@@ -57,7 +57,7 @@ pub fn items<S: std::hash::BuildHasher>(
             says: says(data, n, status, under, &rollup),
             kids: u32::try_from(under.len()).unwrap_or(u32::MAX),
             open,
-            meta: meta(n),
+            meta: meta(data, n),
         });
         if parent.is_none() || open {
             stack.extend(under.iter().rev().map(|k| (*k, Some(here))));
@@ -177,9 +177,13 @@ pub fn waits(data: &Data, items: &[Item]) -> Vec<(usize, usize)> {
     out.into_iter().map(|(pair, _)| pair).collect()
 }
 
-fn meta(n: &Node) -> String {
+fn meta(data: &Data, n: &Node) -> String {
     let mut parts: Vec<String> = Vec::new();
-    parts.extend(n.model.clone().filter(|m| !m.is_empty()));
+    // What it was planned with is not always what it ran on: the person may have chosen Codex.
+    let ran = n.current_run_id.as_ref().and_then(|r| data.runs.get(r));
+    let ran = ran.filter(|r| r.role == "worker").map(|r| r.model.clone());
+    let model = ran.filter(|m| !m.is_empty()).or_else(|| n.model.clone());
+    parts.extend(model.filter(|m| !m.is_empty()));
     if n.badges.cost_usd > 0.0 {
         parts.push(usd(n.badges.cost_usd, n.badges.cost_is_estimate));
     }
