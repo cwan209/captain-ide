@@ -7,6 +7,7 @@
 use crate::store::model::Data;
 use crate::t;
 use crate::views::library::{self, Shelf};
+use crate::views::status::Status;
 
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -131,12 +132,15 @@ impl Route {
         }
     }
 
-    /// Where a click on a task leads: a main task opens on its tree, any other one, or a main task
-    /// nothing was split off yet, on its work.
+    /// Where a click on a task leads: a finished one opens on its result (Luke 12/25), a main task
+    /// on its tree, any other one, or a main task nothing was split off yet, on its work.
     #[must_use]
     pub fn opening(data: &Data, id: &str) -> Self {
-        let main = data.node(id).is_some_and(|n| n.parent_id.is_none());
-        let tab = if main && data.children(id).next().is_some() {
+        let node = data.node(id);
+        let main = node.is_some_and(|n| n.parent_id.is_none());
+        let tab = if node.is_some_and(|n| Status::work(data, n) == Status::Done) {
+            TaskTab::Result
+        } else if main && data.children(id).next().is_some() {
             TaskTab::Tree
         } else {
             TaskTab::Work
@@ -357,6 +361,20 @@ mod tests {
             ..Data::default()
         };
         assert_eq!(Route::opening(&alone, "a"), Route::task("a"));
+        // A finished one on its result, until it is taken up again.
+        let mut done = data.clone();
+        for n in &mut done.nodes {
+            n.display_state = "done".into();
+        }
+        for id in ["a", "b"] {
+            let result = Route::Task {
+                id: id.into(),
+                tab: TaskTab::Result,
+            };
+            assert_eq!(Route::opening(&done, id), result);
+        }
+        done.nodes[1].display_state = "running".into();
+        assert_eq!(Route::opening(&done, "b"), Route::task("b"));
         // Unknown task (not loaded yet): no id on screen.
         let lost = Route::task("zzz").crumbs(&Data::default());
         assert_eq!(lost[1].0, "任务");
