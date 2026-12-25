@@ -186,6 +186,10 @@ The top-level task of a plan gets neither: its leader sizes each subtask. Never 
 model than the default. When work on a smaller model fails its check because it was too hard for it,
 go one step up (`capi task set <id> --model …`) before it is tried again.
 
+Codex (OpenAI) can be a task's worker too, in place of Claude. Choose it only when the person asks
+for it: `--model codex`, or the `gpt-…` name they gave. On a planned task it holds for every
+subtask's worker; leaders and verifiers stay on Claude by themselves.
+
 A model or effort the person names always wins: pass exactly that, on every task they meant, and in
 the brief of a plan, so that its leader does the same. Never change one they set on a task.
 
