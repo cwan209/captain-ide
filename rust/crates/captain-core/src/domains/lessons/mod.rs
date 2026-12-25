@@ -29,7 +29,7 @@ use crate::{CommandOutput, Core, Result};
 pub struct Lesson {
     pub id: String,
     pub repo: String,
-    /// `rule`, `pitfall` or `fact`.
+    /// `rule`, `pitfall`, `fact` or `script`.
     pub kind: String,
     pub title: String,
     pub body: String,

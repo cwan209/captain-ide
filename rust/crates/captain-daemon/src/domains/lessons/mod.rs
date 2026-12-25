@@ -7,6 +7,7 @@ use captain_core::domains::lessons::{KeepParams, LessonListParams, LessonRef};
 use captain_protocol::CaptainError;
 
 use super::git::worktrees::Worktrees;
+use super::report::Report;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -16,6 +17,7 @@ mod distil;
 pub mod giving;
 mod picking;
 mod reading;
+mod scripts;
 mod tidy;
 
 use reading::Reading;
@@ -37,15 +39,22 @@ pub struct LessonBook {
     rt: Arc<Runtime>,
     store: Arc<Store>,
     worktrees: Arc<Worktrees>,
+    report: Arc<Report>,
 }
 
 impl LessonBook {
     #[must_use]
-    pub fn new(rt: &Arc<Runtime>, store: &Arc<Store>, worktrees: &Arc<Worktrees>) -> Arc<Self> {
+    pub fn new(
+        rt: &Arc<Runtime>,
+        store: &Arc<Store>,
+        worktrees: &Arc<Worktrees>,
+        report: &Arc<Report>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             rt: Arc::clone(rt),
             store: Arc::clone(store),
             worktrees: Arc::clone(worktrees),
+            report: Arc::clone(report),
         })
     }
 }
@@ -71,8 +80,13 @@ impl Domain for LessonBook {
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         if here(&self.rt) {
-            let (rt, store) = (Arc::clone(&self.rt), Arc::clone(&self.store));
-            tokio::spawn(Reading::new(rt, store, Arc::clone(&self.worktrees)).run());
+            let reading = Reading {
+                rt: Arc::clone(&self.rt),
+                store: Arc::clone(&self.store),
+                worktrees: Arc::clone(&self.worktrees),
+                report: Arc::clone(&self.report),
+            };
+            tokio::spawn(reading.run());
         }
         Box::pin(async { Ok(()) })
     }
