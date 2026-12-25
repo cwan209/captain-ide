@@ -227,10 +227,12 @@ impl WatchDomains {
             Some(head_of),
         );
         let worktrees = Arc::clone(&tasks.worktrees);
-        let _ = service.solved_below.set(Arc::new(move |task_id: String| {
-            let w = Arc::clone(&worktrees);
-            Box::pin(async move { w.solved_below(&task_id).await })
-        }));
+        let _ = service
+            .solved_below
+            .set(Arc::new(move |task_id: String, base: String| {
+                let w = Arc::clone(&worktrees);
+                Box::pin(async move { w.solved_below(&task_id, &base).await })
+            }));
         // Same switch as an agent's hand-over.
         let verify: Option<VerifyFn> = tasks.verify.auto().then(|| {
             let v = Arc::clone(&tasks.verify);

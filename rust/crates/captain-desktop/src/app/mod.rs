@@ -72,11 +72,15 @@ fn open_main_window() {
         cx.set_global(crate::views::code::review::Drafts::load(
             crate::views::code::review::Drafts::path(&env.captain_home()),
         ));
+        let side = crate::views::task::side_width::path(&env.captain_home());
+        cx.set_global(crate::views::task::side_width::File(side));
         crate::views::problems::shelf::install(&env.captain_home(), cx);
         crate::ui::draft::install(&env.captain_home(), cx);
         crate::views::code::half::take_in(cx);
         let list = crate::views::code::test_files::path(&env.captain_home());
         cx.set_global(crate::views::code::test_files::HideTests::kept_in(list));
+        let split = crate::views::code::list_size::path(&env.captain_home());
+        cx.set_global(crate::views::code::list_edge::ListSize::kept_in(split));
         cx.set_global(closed::File(closed::path(&env.captain_home())));
         nav::install(|cx| crate::store::Store::live(env, cx), cx);
         shell::install(cx);

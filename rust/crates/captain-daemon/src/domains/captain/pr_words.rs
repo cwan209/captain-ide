@@ -4,7 +4,7 @@
 //! asks on a card, and a wrong no costs one click, a wrong yes a merge. So it knows what an order
 //! looks like, not what spoils one: a word it does not know ("tomorrow", "谁") makes it no order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -22,6 +22,7 @@ use solve::without_solving;
 
 mod beside;
 mod given;
+mod own;
 mod several;
 mod solve;
 
@@ -46,6 +47,8 @@ pub struct Said<'a> {
     pub open: BTreeSet<String>,
     /// The PRs Quoll opened.
     pub own: BTreeSet<String>,
+    /// The titles of those that are `open`.
+    pub titles: BTreeMap<String, String>,
 }
 
 /// The patterns are constants, checked by the tests; one that did not compile would match nothing.
@@ -238,8 +241,14 @@ fn spaced(text: &str) -> String {
     };
     // A single letter between two characters is one border at a time.
     let text = replaced(&GLUED, &once(&once(text)), "$1$3 $2$4");
+    let text = replaced(&IN_TURN, &text, "$1$2");
     replaced(&SHORT, &text, "合并 $1")
 }
+
+/// "先合 #6，再合 #7": in which order, and nothing about when.
+static IN_TURN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(r"(?i)(?:先|再|接着|然后|接下来)\s*(?:再\s*)?(合)|\b(?:and )?then (merge)\b")
+});
 
 /// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
 /// bare "合了", which names nothing it could report on. `clause` has `#` where it names a PR.
@@ -356,7 +365,16 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         };
         words = all_words.replacen(given, " ", 1);
     }
-    let words = without_kept_back(&without_solving(&words, action), action, url);
+    let words = if action == Action::Merge {
+        own::numbered(&words, said)
+    } else {
+        words
+    };
+    let words = without_solving(&words, action);
+    if action == Action::Merge && own::is_ordered(&words, said, url) {
+        return None;
+    }
+    let words = without_kept_back(&words, action, url);
     let (words, repo_named) = without_repo(&words, url);
     let (words, how_many) = match several(&spaced(&words)) {
         Some((words, how)) if text.is_none() => (words, Some(how)),
@@ -383,15 +401,10 @@ pub fn card_refusal(
     text: Option<&str>,
 ) -> Option<String> {
     let about = match text {
-        // What the comment itself names is not what the card is about.
-        Some(text) => {
-            let shown = shown(question);
-            let Some((card, text)) = shown.iter().find_map(|c| Some((c, find_text(c, text)?)))
-            else {
-                return Some("the card they answered does not show this text".to_owned());
-            };
-            card.replacen(text, " ", 1)
-        }
+        Some(text) => match around_text(question, text) {
+            Some(about) => about,
+            None => return Some("the card they answered does not show this text".to_owned()),
+        },
         None => question.to_owned(),
     };
     let of_it = is_card_of(&about, url)
@@ -409,6 +422,29 @@ pub fn card_refusal(
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
     let this = names_only_this_or_its(question, &answer, url) && is_given_to(&answer, action, url);
     (!plain || !this).then(|| UNCLEAR.to_owned())
+}
+
+/// What the card `question` says around `text`; `None` when it does not show it word for word. What
+/// a comment itself names is not what the card is about.
+fn around_text(question: &str, text: &str) -> Option<String> {
+    let found = |card: &String| Some(card.replacen(find_text(card, text)?, " ", 1));
+    shown(question).iter().find_map(found)
+}
+
+/// Whether the person clicked the one choice of the card `question` that posts `text` on the PR at
+/// `url`: it shows the text, and every other choice says no. Quoll words these buttons itself, and
+/// "就这样发" and "发表评论" were refused after the click (real Claude, 12/25): no list of words keeps
+/// up with that.
+#[must_use]
+pub fn is_the_yes(question: &str, options: &[String], answer: &str, url: &str, text: &str) -> bool {
+    let Some(about) = around_text(question, text).filter(|a| is_card_of(a, url)) else {
+        return false;
+    };
+    let answer = answer.trim();
+    let (no, yes): (Vec<&str>, Vec<&str>) =
+        (options.iter().map(|o| o.trim())).partition(|o| matches(&NOT, o));
+    let offers = |t: &str| Action::Comment.asked_for(&spaced(t));
+    !no.is_empty() && yes == [answer] && (offers(&about) || offers(answer))
 }
 
 /// Whether the card `question` is about the PR at `url` and no other.

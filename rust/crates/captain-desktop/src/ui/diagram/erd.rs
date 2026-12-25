@@ -123,6 +123,12 @@ fn closing(line: &str) -> Option<usize> {
 }
 
 impl Erd {
+    /// Which way the tables run: beside each other, unless the author says otherwise.
+    #[cfg(any(target_os = "macos", captain_desktop_linux))]
+    pub(super) fn across(&self) -> Dir {
+        self.dir.unwrap_or(Dir::Right)
+    }
+
     /// Reads one line outside a table; returns the table it opens.
     fn statement(&mut self, line: &str) -> Result<Option<usize>, String> {
         if SKIPPED.iter().any(|k| line.starts_with(k)) {
@@ -291,4 +297,4 @@ impl Erd {
 
 #[cfg(test)]
 #[path = "erd_tests.rs"]
-mod tests;
+pub(super) mod tests;

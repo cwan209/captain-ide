@@ -8,6 +8,7 @@
 pub mod agent_log;
 pub mod api;
 pub mod ask_reason;
+pub mod brief;
 pub mod error;
 pub mod frame;
 pub mod go_on;
@@ -20,6 +21,7 @@ pub mod version;
 
 pub use api::{Api, MethodSpec, Perm, Role};
 pub use ask_reason::AskReason;
+pub use brief::for_the_person;
 pub use error::{CaptainError, ErrorBody, ErrorCode};
 pub use go_on::only_go_on;
 pub use id::{Id, IdKind};

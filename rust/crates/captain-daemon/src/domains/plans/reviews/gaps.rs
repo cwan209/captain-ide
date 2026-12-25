@@ -10,8 +10,9 @@ use captain_core::domains::plans::{PlanOpening, PlanPicture};
 use captain_core::domains::tasks::TaskTreeParams;
 use captain_protocol::{CaptainError, ErrorCode};
 
+use super::briefs::hard_to_read;
 use super::{PlanReviews, is_live_node};
-use crate::domains::plans::levels::{one_by_one, too_wide};
+use crate::domains::plans::levels::{one_at_a_time, one_by_one, too_wide};
 use crate::run_control::short_id;
 
 /// Refused this often, a plan goes to the person as it is: better one with a gap than a leader
@@ -42,6 +43,8 @@ const NEEDS_OPENING: usize = 3;
 pub(super) struct Gaps {
     /// What the person needs to read the plan.
     opening: Vec<String>,
+    /// Tasks that the person cannot read easily.
+    briefs: Vec<String>,
     /// Levels with too many tasks.
     wide: Vec<String>,
     /// Worth a second look and maybe right: said with the first refusal, and never to the person.
@@ -50,7 +53,7 @@ pub(super) struct Gaps {
 
 impl Gaps {
     pub(super) fn all(&self) -> Vec<String> {
-        [&self.opening, &self.wide, &self.look]
+        [&self.opening, &self.briefs, &self.wide, &self.look]
             .into_iter()
             .flatten()
             .cloned()
@@ -61,8 +64,9 @@ impl Gaps {
 pub(super) fn find(c: &Core, root_id: &str) -> Result<Gaps, CaptainError> {
     Ok(Gaps {
         opening: no_opening(c, root_id)?,
+        briefs: hard_to_read(c, root_id)?,
         wide: too_wide(c, root_id)?,
-        look: one_by_one(c, root_id)?,
+        look: [one_by_one(c, root_id)?, one_at_a_time(c, root_id)?].concat(),
     })
 }
 
@@ -125,15 +129,18 @@ fn opening(o: Option<&PlanOpening>) -> Vec<String> {
     out
 }
 
-/// The two kinds the desktop app draws (`captain-desktop` `ui/diagram`); others show as code.
-fn drawable(drawing: &str) -> bool {
+/// The kinds the desktop app draws (`captain-desktop` `ui/diagram`); others show as code.
+pub(super) fn drawable(drawing: &str) -> bool {
     let first = drawing
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("%%"));
     first.is_some_and(|l| {
         let word = l.split([' ', ';']).next().unwrap_or(l);
-        matches!(word, "flowchart" | "graph" | "sequenceDiagram")
+        matches!(
+            word,
+            "flowchart" | "graph" | "sequenceDiagram" | "erDiagram"
+        )
     })
 }
 
@@ -165,7 +172,7 @@ impl PlanReviews {
     /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. Only too wide after the
     /// person sent it back, once: they may have asked for just that.
     pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &Gaps) -> Result<(), CaptainError> {
-        let only_wide = gaps.opening.is_empty() && !gaps.wide.is_empty();
+        let only_wide = gaps.opening.is_empty() && gaps.briefs.is_empty() && !gaps.wide.is_empty();
         let most = if only_wide && self.sent_backs(root_id) > 0 {
             1
         } else {
@@ -179,7 +186,7 @@ impl PlanReviews {
         let now = self.rt.clock.now_ms();
         let unread = told.times > 0 && now - told.at_ms < UNREAD_MS;
         let read = told.times - u32::from(unread);
-        let mut left = [&gaps.opening[..], &gaps.wide].concat();
+        let mut left = [&gaps.opening[..], &gaps.briefs, &gaps.wide].concat();
         if read == 0 {
             left.extend_from_slice(&gaps.look);
         }
