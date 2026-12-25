@@ -86,6 +86,8 @@ pub struct CaptainPanel {
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
+    /// The start of the box: messages that could not be sent, in the order they were.
+    not_sent: String,
     /// When a new task's words last came from its page.
     said_at: Option<Instant>,
     /// Since when Captain has been working, as far as this panel saw it.
@@ -221,6 +223,7 @@ impl CaptainPanel {
             pending: Vec::new(),
             notice: None,
             sent_at: None,
+            not_sent: String::new(),
             said_at: None,
             busy_since: None,
             step: None,
