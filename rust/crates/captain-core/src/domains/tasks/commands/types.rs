@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::json;
-use crate::model::{Size, Task, TaskDep, TaskIntent, TaskPhase};
+use crate::model::{Size, Task, TaskDep, TaskIntent, TaskPhase, TaskVerify};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +31,8 @@ pub struct TaskCreateParams {
     pub no_repo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_per_subtask: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<TaskVerify>,
     /// A plan option (#108).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<bool>,
@@ -81,6 +83,8 @@ pub struct TaskPatch {
     pub no_repo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_per_subtask: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<TaskVerify>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

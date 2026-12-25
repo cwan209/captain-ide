@@ -5,6 +5,7 @@ import {
   SizeSchema,
   TaskIntentSchema,
   TaskPhaseSchema,
+  TaskVerifySchema,
   VerdictResultSchema,
 } from '../enums.ts';
 import { RunIdSchema, TaskIdSchema } from '../ids.ts';
@@ -50,6 +51,8 @@ export const TaskSchema = z.object({
    * only; absent (one PR for the whole tree) on subtasks and where nobody chose it.
    */
   prPerSubtask: z.boolean().optional(),
+  /** What a verifier checks here (1.78.0); absent where nobody chose. */
+  verify: TaskVerifySchema.optional(),
   /** CAS version: every write increments it; writers must pass the version they read. */
   version: z.int().nonnegative(),
   createdAt: TimestampSchema,
@@ -133,6 +136,8 @@ export const TaskPatchSchema = z
     noRepo: z.boolean(),
     /** Top-level tasks only (1.41.0), and only before any subtask has a branch. */
     prPerSubtask: z.boolean(),
+    /** 1.78.0. In an approved tree an agent may only ask for more checks, never for fewer. */
+    verify: TaskVerifySchema,
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, 'patch is empty');

@@ -224,19 +224,7 @@ impl NewRepos {
             CaptainError::new(ErrorCode::Internal, format!("cannot write README.md: {e}"))
         })?;
         git_ok(path, &["add", "README.md"], &o).await?;
-        // The person's own identity when git has one; else the commit would fail outright.
-        let named = git_ok(path, &["config", "user.email"], &o)
-            .await
-            .is_ok_and(|s| !s.is_empty());
-        let mut args = Vec::new();
-        if !named {
-            args.extend([
-                "-c",
-                "user.name=Quoll",
-                "-c",
-                "user.email=captain@localhost",
-            ]);
-        }
+        let mut args = self.worktrees.identity(path).await;
         args.extend(["commit", "--quiet", "-m", "Initial commit"]);
         git_ok(path, &args, &o).await?;
         Ok(())

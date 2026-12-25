@@ -51,3 +51,31 @@ async fn work_that_goes_against_the_approved_plan_does_not_pass() {
     assert!(brief.contains(RULE), "{brief}");
     assert!(brief.contains("- In which order? → As they happened"));
 }
+
+/// Luke 12/25: a website passed every check of its features and was plain.
+#[tokio::test]
+async fn the_look_of_pages_with_a_mockup_is_judged_from_screenshots() {
+    const RULE: &str = "visibly plainer than the mockup";
+    let h = Harness::new(true).await;
+    for mockup in [false, true] {
+        let new =
+            json!({"title": "t", "brief": "b", "acceptance": "1. it works", "phase": "draft"});
+        let id = h.ok("task.create", new).await["task"]["id"].clone();
+        if mockup {
+            let p = json!({"id": id, "expectVersion": 0, "html": "<html>home",
+                "pages": [{"title": "Home", "at": "#home"}]});
+            h.ok("plan.setMockup", p).await;
+        }
+        let version = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+        h.ok("plan.approve", json!({"id": id, "expectVersion": version}))
+            .await;
+        h.domains
+            .worktrees
+            .ensure(id.as_str().unwrap())
+            .await
+            .unwrap();
+        h.ok("task.verify", json!({"id": id})).await;
+        let brief = started(&h).pop().unwrap().brief;
+        assert_eq!(brief.contains(RULE), mockup, "{brief}");
+    }
+}
