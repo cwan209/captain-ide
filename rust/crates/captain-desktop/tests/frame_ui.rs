@@ -564,3 +564,21 @@ fn the_title_bar_grows_with_the_text(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// ⌘W did nothing, in the frame, in a dialog or with the keyboard in a box; there was no menu for it.
+#[gpui_kit::test]
+fn the_window_closes_by_its_key(cx: &mut TestAppContext) {
+    use captain_desktop::app::window_keys::KEYS;
+    let app = support::open(cx, support::sample());
+    let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
+    {
+        assert_eq!(menus.last().unwrap().name.as_ref(), "窗口");
+    }
+    app.window(cx, |w, cx| {
+        w.click("captain-input", cx);
+        w.input("写到一半", cx);
+    });
+    app.window(cx, |w, cx| w.press(KEYS[0], cx));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+}
