@@ -1,5 +1,5 @@
 //! How the pages of a plan will look (protocol 1.73): one HTML file with a page for each hash. What
-//! the page needs to know of it, decided without GPUI; `mockup_view.rs` draws it.
+//! the page needs to know of it, decided without GPUI.
 
 use serde::{Deserialize, Serialize};
 

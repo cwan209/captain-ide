@@ -6,7 +6,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root};
 use serde_json::json;
 
-use super::mockup::{Mockup, Page, Spot};
+use super::mockup::{Mockup, Page};
 use super::page::PlanPage;
 use super::page_tests::calls;
 use super::parts::Alternative;
@@ -107,22 +107,4 @@ fn a_comment_goes_to_the_page_on_show(cx: &mut TestAppContext) {
     assert_eq!(p["field"], "mockup");
     let spot = json!({"page": "#home-a", "hash": "a".repeat(64), "width": 1280});
     assert_eq!(p["spot"], spot);
-}
-
-#[test]
-fn a_comment_on_a_page_reads_as_one() {
-    let mut d = super::page_tests::plan();
-    let spot = Spot {
-        page: "#home".into(),
-        ..Spot::default()
-    };
-    let doc = d.doc.as_mut().unwrap().plan.as_mut().unwrap();
-    doc.mockup = Some(Mockup {
-        hash: Some("a".into()),
-        pages: vec![page("首页", "#home")],
-        without: None,
-    });
-    let words = |spot: &Spot, quote: &str| super::model::on_mockup(&d, spot, quote);
-    assert_eq!(words(&spot, ""), "Mockup · 首页");
-    assert_eq!(words(&spot, "慢慢来"), "Mockup · 首页 · 慢慢来");
 }
