@@ -8,7 +8,7 @@ use captain_core::{
 };
 use serde_json::Value;
 
-use super::super::reduce::state_after;
+use super::super::reduce::{is_late, state_after};
 use super::RESTARTED_AT_TRUST;
 use super::failed_turn::not_started_on;
 use crate::files::keep;
@@ -242,8 +242,9 @@ impl Runs {
                 self.keep_early(&id, event, plan.idle_at_start);
             }
             // A child's question does not stop the run, and no later hook would set it going again.
+            let late = adapter.tools_outlive_turns() && is_late(run.state, event);
             let moved = state_after(run.state, event)
-                .filter(|_| !child)
+                .filter(|_| !child && !late)
                 .and_then(|next| self.transition(&id, next, confidence, &signal, None));
             // In an outage only what it gets done says that it is over, not one more try.
             if run.state == RunState::Errored && moved.is_some() && !self.in_outage(&id) {
