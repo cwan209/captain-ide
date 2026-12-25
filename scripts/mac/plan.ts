@@ -216,7 +216,13 @@ const FLOOR = 10 * GB;
  * The build of every crate with its tests came to 9.7 GB with line numbers, which a check no longer
  * writes and which are a third of it (12/25); a release build to 5.5 GB (12/22).
  */
-export const BUILD_BYTES = { check: 8 * GB, release: 6 * GB } as const;
+export const BUILD_BYTES = { check: 8 * GB, desktop: 5 * GB, release: 6 * GB } as const;
+
+/** What a check of `scope` writes: the daemon and its many test programs are the larger part of all. */
+export function buildOf(scope: Scope): number {
+  const small = scope.others.every((w) => w === '-p' || w === 'captain-web');
+  return small ? BUILD_BYTES.desktop : BUILD_BYTES.check;
+}
 
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
 export const KEPT_FREE = 25 * GB;
