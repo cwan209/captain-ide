@@ -25,6 +25,8 @@ pub struct PlanNode {
     pub is_option: bool,
     /// On the top-level task: each part opens a PR of its own, not one for all.
     pub pr_per_subtask: Option<bool>,
+    /// Whether a verifier checks it by itself (1.78.0): `own`, `all` with everything under it, `key`.
+    pub verify: Option<String>,
     pub wave: Option<u32>,
     pub on_critical_path: bool,
     pub child_count: u32,
