@@ -12,6 +12,7 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// SHA-256 of every default this file shipped before, TS included (git history of
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
+    "98239d481cbe6c3fbc695d1f7ceaaa4e500699396e415bc8b840108ebd675003",
     "4ed09e84752897fa8ce837922a07cd137d41200df94b1b326c8a3ea28c9a958e",
     "297c3e46d40b0031a2b5ad64eda9cbe632593455183d9062db6588a8cff6bfcc",
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
@@ -180,17 +181,22 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default before the plan followed what the person decides later (12/25).
+    fn old_without_plan_kept() -> String {
+        let now = TASK_SIZING_SKILL;
+        let start = now
+            .find("When it changes something an approved plan says")
+            .unwrap();
+        let end = now.find("A small, clear follow-up needs no talk").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
+    }
+
     /// The default as shipped until 12/24, when one command on a PR was a task too.
     fn old_without_pr_orders() -> String {
-        let start = TASK_SIZING_SKILL
-            .find("## No task: one thing on a PR")
-            .unwrap();
-        let end = TASK_SIZING_SKILL.find("## Simple: one task").unwrap();
-        format!(
-            "{}{}",
-            &TASK_SIZING_SKILL[..start],
-            &TASK_SIZING_SKILL[end..]
-        )
+        let now = old_without_plan_kept();
+        let start = now.find("## No task: one thing on a PR").unwrap();
+        let end = now.find("## Simple: one task").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
     }
 
     /// The default before that, when nothing said which model a task needs and Opus
@@ -352,9 +358,11 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "98239d481cbe6c3fbc695d1f7ceaaa4e500699396e415bc8b840108ebd675003",
+            "52f8d9ddd99c9876ae03e00f5a95423ece9a115d9cd2c70a9310dc002ab6252d",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
+        let before = sha256_hex(old_without_plan_kept().as_bytes());
+        assert!(EARLIER_DEFAULTS.contains(&before.as_str()), "{before}");
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),
             "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"
@@ -363,7 +371,7 @@ it waits for them. The
 
     #[test]
     fn the_default_before_pr_questions_is_an_earlier_one() {
-        let now = TASK_SIZING_SKILL;
+        let now = old_without_plan_kept();
         let start = now.find("### A question about a PR").unwrap();
         let end = now.find("## Simple: one task").unwrap();
         let old = format!("{}{}", &now[..start], &now[end..]).replace(

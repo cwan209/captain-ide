@@ -45,6 +45,14 @@ When it belongs, what you do depends on that tree:
 What the person just decided goes into the brief as decided ("the amounts lose the A$: decided on
 12/23, replaces the earlier wish"), so that no agent puts the same question on a card.
 
+When it changes something an approved plan says, correct the plan in the same turn, or its page goes
+on showing the old rule and every agent goes on reading it: `capi plan show <the task with the plan>
+--json` has its parts and version, `capi plan write <task> --parts-file <file> --expect-version <v>`
+takes them all back. Change the old rule wherever it stands (opening, goal, decisions, risks), say in
+that decision's reason what it was before and that the person changed it, and leave every other word
+as it is. This asks for no new approval. An addition that goes against nothing in the plan needs none
+of this.
+
 A small, clear follow-up needs no talk: add it, start nothing, and say in one line which task you
 put it under. When it needs the talk below, say there which tree it would go into. When you really
 cannot tell, ask in one line, with your guess first: "I'd add this to <title>. Or is it separate
