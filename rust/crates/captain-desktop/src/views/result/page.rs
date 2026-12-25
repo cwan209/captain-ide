@@ -6,7 +6,7 @@ use std::time::Duration;
 use captain_client::CallOptions;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::text::TextViewState;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AsyncApp, Context, Entity, FontWeight, SharedString, Subscription, Task,
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use super::dropped;
 use super::model::{self, Criterion, Replies, Sub};
+use super::words::split;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -58,6 +59,12 @@ struct Read {
     failed: Option<String>,
 }
 
+struct Body {
+    words: String,
+    first: Entity<TextViewState>,
+    rest: Option<Entity<TextViewState>>,
+}
+
 pub struct ResultTab {
     store: Entity<Store>,
     say: Say,
@@ -65,7 +72,10 @@ pub struct ResultTab {
     files: Entity<FilesPanel>,
     read: Option<Read>,
     /// The words shown, laid out.
-    body: Option<(String, Entity<TextViewState>)>,
+    body: Option<Body>,
+    /// What the person unfolded.
+    all_words: bool,
+    all_checks: bool,
     read_at: Option<u64>,
     /// The cancelled subtasks that read looked at.
     cancelled: Vec<(String, String)>,
@@ -95,6 +105,8 @@ impl ResultTab {
             files,
             read: None,
             body: None,
+            all_words: false,
+            all_checks: false,
             read_at: None,
             cancelled: Vec::new(),
             reading: None,
@@ -113,6 +125,8 @@ impl ResultTab {
             task.clone_into(&mut self.task);
             self.read = None;
             self.body = None;
+            self.all_words = false;
+            self.all_checks = false;
             self.read_at = None;
             self.reading = None;
         }
@@ -211,10 +225,12 @@ impl ResultTab {
         };
         let words = words.map(|w| model::without_images(w));
         // The same words stay laid out, so a selection in them survives a read.
-        if self.body.as_ref().map(|(w, _)| w) != words.as_ref() {
-            self.body = words.map(|w| {
-                let md = cx.new(|cx| TextViewState::markdown(&as_meant(&w), cx));
-                (w, md)
+        if self.body.as_ref().map(|b| &b.words) != words.as_ref() {
+            self.body = words.map(|words| {
+                let mut md = |text: &str| cx.new(|cx| TextViewState::markdown(&as_meant(text), cx));
+                let (first, rest) = split(&words);
+                let (first, rest) = (md(first), (!rest.is_empty()).then(|| md(rest)));
+                Body { words, first, rest }
             });
         }
         self.read = Some(read);
@@ -243,7 +259,7 @@ impl ResultTab {
             );
             return Some(muted("result-none", text.into(), cx));
         }
-        let Some((_, md)) = &self.body else {
+        let Some(body) = &self.body else {
             let text = match (&read.failed, done) {
                 (Some(e), _) => e.clone(),
                 (None, true) => t!(
@@ -269,29 +285,108 @@ impl ResultTab {
             },
             |r| model::signature(r, done, now_secs()),
         );
-        let this = cx.entity().downgrade();
+        let first = Self::words("result-answer", &body.first, cx);
+        let Some(rest) = &body.rest else {
+            let from = muted("result-from", from, cx);
+            return Some(v_flex().gap_2().child(first).child(from).into_any_element());
+        };
+        let title = t!("它写的其余部分", "The rest of what it wrote");
+        let open = self.all_words;
+        let line = fold_line("result-more", title, (from, Tone::Muted), open, cx).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.all_words = !this.all_words;
+                cx.notify();
+            }),
+        );
+        let rest = open.then(|| Self::words("result-rest", rest, cx));
         Some(
             v_flex()
-                .gap_2()
-                .child(
-                    div().id("result-answer").test_support().child(
-                        TextView::new(md)
-                            .style(text_style(cx))
-                            .selectable(true)
-                            .markdown_extensions(with_diagrams(
-                                MarkdownExtensions::default().raw_html(false),
-                            ))
-                            .on_link_click(move |url, ev, _, cx| {
-                                if !ev.is_right_click() {
-                                    let _ = this.update(cx, |t, cx| t.follow_link(url, cx));
-                                }
-                            }),
-                    ),
-                )
-                .child(muted("result-from", from, cx))
+                .gap_3()
+                .child(first)
+                .child(line)
+                .children(rest)
                 .into_any_element(),
         )
     }
+
+    fn words(id: &'static str, md: &Entity<TextViewState>, cx: &Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let view = TextView::new(md)
+            .style(text_style(cx))
+            .selectable(true)
+            .markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
+            .on_link_click(move |url, ev, _, cx| {
+                if !ev.is_right_click() {
+                    let _ = this.update(cx, |t, cx| t.follow_link(url, cx));
+                }
+            });
+        div().id(id).test_support().child(view).into_any_element()
+    }
+
+    /// The criteria in one line; what did not hold shows without a press.
+    fn checks(&self, list: &[Criterion], by: Option<String>, cx: &Context<Self>) -> AnyElement {
+        let (count, tone) = model::tally(list);
+        let note = by.map_or_else(|| count.clone(), |by| format!("{count} · {by}"));
+        let open = self.all_checks;
+        let rows = list
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| open || matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)))
+            .map(|(i, c)| criterion(i, c, cx));
+        v_flex()
+            .gap_2()
+            .child(
+                fold_line(
+                    "result-checks",
+                    "Acceptance Criteria",
+                    (note, tone),
+                    open,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.all_checks = !this.all_checks;
+                    cx.notify();
+                })),
+            )
+            .children(rows)
+            .into_any_element()
+    }
+}
+
+/// A title that opens what is under it, with what to know of that beside it.
+fn fold_line(
+    id: &'static str,
+    title: &'static str,
+    (note, tone): (String, Tone),
+    open: bool,
+    cx: &App,
+) -> impl StatefulInteractiveElement + IntoElement + use<> {
+    let mark = if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    parts::row(id, false, cx)
+        .test_support()
+        .aria_label(SharedString::from(format!("{title} {note}")))
+        .aria_expanded(open)
+        .gap_2()
+        .child(Icon::new(mark).small().text_color(Tone::Muted.hsla(cx)))
+        .child(
+            div()
+                .flex_none()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(tone.hsla(cx))
+                .child(note),
+        )
 }
 
 fn muted(id: &'static str, text: String, cx: &App) -> AnyElement {
@@ -404,15 +499,18 @@ impl Render for ResultTab {
         let checks = model::criteria(n, self.read.as_ref().map_or(&none, |r| &r.verdicts));
         let way = self.read.as_ref().and_then(|r| r.shipped.clone());
         let dropped = self.read.as_ref().and_then(|r| r.dropped.clone());
-        let title = SharedString::from(head.text);
+        // Beside the criteria when they all hold, which is where the count is.
+        let folded = head.tone == Tone::Success && !checks.is_empty();
+        let judge = head.by.clone().filter(|_| !folded);
+        let title = SharedString::from(head.text.clone());
         let answer = self.answer(&n.display_state, cx);
         // What did not pass is what the person has to act on: it may not wait under a long answer.
         let wrong = checks
             .iter()
             .any(|c| matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)));
-        let checks = checks.iter().enumerate();
-        let checks = checks.map(|(i, c)| criterion(i, c, cx)).collect();
-        let checks = section(t!("完成条件", "Done when"), checks, cx);
+        let passed = head.tone == Tone::Success;
+        let by = head.by.clone().filter(|_| passed);
+        let checks = (!checks.is_empty()).then(|| self.checks(&checks, by, cx));
         let (first, checks) = if wrong {
             (checks, None)
         } else {
@@ -442,7 +540,7 @@ impl Render for ResultTab {
                                     .text_color(head.tone.hsla(cx))
                                     .child(title),
                             )
-                            .children(head.by.map(|by| muted("result-by", by, cx)))
+                            .children(judge.map(|by| muted("result-by", by, cx)))
                             .children(
                                 way.map(|(text, tone)| line("result-shipped", text, tone, cx)),
                             )

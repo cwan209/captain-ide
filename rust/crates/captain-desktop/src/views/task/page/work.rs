@@ -2,12 +2,11 @@
 //! 12/24: whoever goes in there mostly wants to see the code). Its details take the same place, one
 //! click away, and come first where there is no code to show or no room for it.
 
-use captain_client::Env;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{InteractiveElementExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Pixels, SharedString, TestSupportExt as _, div, px,
+    AnyElement, App, Context, Div, Entity, Pixels, SharedString, TestSupportExt as _, div, px,
 };
 
 use super::super::rows::terminal_title;
@@ -15,8 +14,8 @@ use super::super::{empty, side_width, talk_view};
 use super::{QUEUED, TaskPage};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{grip, parts};
 use crate::views::asks::view::Cards;
 use crate::views::code::live::Watch;
 use crate::views::code::view::CodeView;
@@ -267,9 +266,16 @@ impl TaskPage {
                     .filter(|_| !checking)
                     .map(|t| talk_view::view(t, self.of_eval(cx), &self.input, &cx.entity(), cx)),
             );
+        self.side_by_side(main, cx)
+    }
+
+    /// `main` and the right column, with the line between them.
+    fn side_by_side(&mut self, main: Div, cx: &mut Context<Self>) -> Div {
         let right = self.right(cx);
         // The edge between them drags; the width is kept for every task page (Luke 12/21).
-        h_resizable("task-work")
+        let split = h_resizable("task-work")
+            .with_state(&self.split)
+            .with_handle_appearance(grip::appearance())
             .child(
                 resizable_panel()
                     .size_range(px(side_width::TERMINAL_MIN)..Pixels::MAX)
@@ -285,12 +291,45 @@ impl TaskPage {
                 let detail = self.detail.clone();
                 move |state, _, cx| {
                     if let Some(w) = state.read(cx).sizes().get(1).copied() {
-                        let file = side_width::path(&Env::from_process().captain_home());
-                        side_width::save(&file, f32::from(w));
+                        if let Some(f) = cx.try_global::<side_width::File>() {
+                            side_width::save(&f.0, f32::from(w));
+                        }
                         detail.update(cx, |d, cx| d.set_width(f32::from(w), cx));
                     }
                 }
-            })
+            });
+        div()
+            .relative()
+            .size_full()
+            .child(split)
+            .children(self.width_reset(cx))
+    }
+
+    /// A double click on the line goes back to the default width. gpui-kit's group has no such
+    /// thing, so this lies over its line and lets a drag through.
+    fn width_reset(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let width = self.split.read(cx).sizes().get(1).copied()?;
+        let edge = div()
+            .id("task-work-edge")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(width - px(4.))
+            .w(px(9.))
+            .on_double_click(cx.listener(|this, _, window, cx| {
+                let window_width = f32::from(window.viewport_size().width);
+                let width = side_width::fit(side_width::DEFAULT, window_width);
+                this.split.update(cx, |s, cx| {
+                    s.resize_panel(1, px(width), window, cx);
+                });
+                if let Some(f) = cx.try_global::<side_width::File>() {
+                    side_width::save(&f.0, side_width::DEFAULT);
+                }
+                this.detail.update(cx, |d, cx| d.set_width(width, cx));
+                cx.notify();
+            }))
+            .test_support();
+        Some(edge)
     }
 }
 

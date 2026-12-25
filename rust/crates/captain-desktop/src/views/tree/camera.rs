@@ -7,7 +7,7 @@ use super::shape::{Flow, Rect};
 pub const MIN_SCALE: f32 = 0.25;
 pub const MAX_SCALE: f32 = 2.;
 /// Aiming never shrinks past readable titles; a larger tree is moved around in instead.
-const SMALLEST: f32 = 0.65;
+pub const SMALLEST: f32 = 0.65;
 /// A small tree, or a task looked at, grows past its size to use the room.
 const LARGEST: f32 = 1.5;
 /// Kept free around the picture, both sides together: left and right, and above and below.
@@ -60,6 +60,8 @@ pub struct Scene {
     pub at: Option<Rect>,
     pub area: (f32, f32),
     pub flow: Flow,
+    /// The smallest it aims at by itself: [`SMALLEST`], or larger beside a plan.
+    pub least: f32,
     /// The app's text size, 1 when normal: how large a card is that has all the room it needs.
     pub text: f32,
 }
@@ -86,21 +88,18 @@ impl Camera {
     fn unheld(&self, s: &Scene) -> View {
         let eye = s.at.unwrap_or(s.all);
         let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - ENDS) / eye.h.max(1.));
-        let fits = room.clamp(SMALLEST * s.text, LARGEST * s.text);
+        let fits = room.clamp(s.least * s.text, LARGEST * s.text);
         let scale = (fits * self.zoom).clamp(MIN_SCALE, MAX_SCALE);
         let middle = eye.middle();
         let mut x = s.area.0 / 2. - middle.0 * scale;
         let mut y = s.area.1 / 2. - middle.1 * scale;
         // Too large even so: show where it starts, with the main task.
         let (wide, high) = (eye.w * scale, eye.h * scale);
-        match s.flow {
-            Flow::Across if wide > s.area.0 => {
-                x = SIDES / 2. - eye.x * scale;
-            }
-            Flow::Down if high > s.area.1 => {
-                y = ENDS / 2. - eye.y * scale;
-            }
-            _ => {}
+        if wide > s.area.0 {
+            x = SIDES / 2. - eye.x * scale;
+        }
+        if s.flow == Flow::Down && high > s.area.1 {
+            y = ENDS / 2. - eye.y * scale;
         }
         View {
             x: x + self.pan.0,
@@ -183,6 +182,7 @@ mod tests {
             at: None,
             area: (1000., 700.),
             flow: Flow::Across,
+            least: SMALLEST,
             text: 1.,
         }
     }

@@ -133,8 +133,8 @@ describe('Mac mini check', () => {
   });
 
   it('leaves room on the disk', () => {
-    expect(diskProblem(31e9, BUILD_BYTES.check)).toBe('');
-    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*31\.0 GB needed/);
+    expect(diskProblem(25e9, BUILD_BYTES.check)).toBe('');
+    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*25\.0 GB needed/);
     expect(diskProblem(14e9, 0)).not.toBe('');
     expect(keepBuild(16e9, 25e9)).toBe(true);
     expect(keepBuild(16e9, 24e9)).toBe(false);

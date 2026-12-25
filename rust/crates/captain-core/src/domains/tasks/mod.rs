@@ -2,6 +2,7 @@
 
 mod commands;
 pub mod derive;
+mod passed_on;
 mod pr_units;
 mod queries;
 mod rows;
