@@ -5,7 +5,7 @@
 use super::asks::card::Kind;
 use super::asks::daemon_text;
 use super::sidebar::rollup::awaits_word;
-use super::status::{Status, goes_on_below};
+use super::status::{Status, goes_on_below, only_planned};
 use super::task::rows::still_waits;
 use crate::store::model::{CheckNow, Data, Dep, Node, Run};
 use crate::ui::activity::Activity;
@@ -52,7 +52,7 @@ pub fn standing(
         }
         Status::Blocked => held_by(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
-        Status::Todo if d.run_of(n).is_some() => nobody(d, n).to_owned(),
+        Status::Todo if d.run_of(n).is_some_and(|r| !only_planned(n, r)) => nobody(d, n).to_owned(),
         Status::Verifying => checking(label, d.checking.get(&n.id)),
         // The person has it before them already: they wrote on it, or its check found something.
         Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),

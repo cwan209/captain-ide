@@ -472,7 +472,7 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     again(cx);
     assert_eq!(answer(cx), "", "sent words do not come back");
     write(cx, "ask-a_1-1", "算了");
-    app.window(cx, |w, cx| w.press("escape", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-cancel", cx));
     again(cx);
     assert_eq!(answer(cx), "", "nor cancelled ones");
     app.go(cx, Route::NewTask);

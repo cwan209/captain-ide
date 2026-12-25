@@ -264,3 +264,28 @@ fn a_plan_with_nobody_at_work_names_what_it_waits_for() {
     set(&mut d, "t_3", "ready");
     assert_eq!(word(&d, &n, Status::Idle), "等着开始");
 }
+
+/// Its plan was just approved, and it waits for a free place: the agent that wrote the plan is gone,
+/// and "Not running" read as if somebody had to do something.
+#[test]
+fn a_task_whose_plan_was_just_approved_has_not_started() {
+    let mut d = tree();
+    d.runs.clear();
+    let run = |role: &str| Run {
+        id: "r_1".into(),
+        task_id: Some("t_3".into()),
+        role: role.into(),
+        state: "exited".into(),
+        ..Run::default()
+    };
+    set(&mut d, "t_3", "ready");
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.leader_run_id = Some("r_1".into());
+        n.current_run_id = None;
+        n.child_count = 0;
+    }
+    d.runs.insert("r_1".into(), run("leader"));
+    says(&d, "t_3", "还没开始", "Not started");
+    d.runs.insert("r_1".into(), run("worker"));
+    says(&d, "t_3", "没人在做", "Not running");
+}
