@@ -17,13 +17,10 @@ use super::model::{Card, can_comment};
 use super::page::PlanPage;
 use super::round::Stage;
 use super::sections::sections;
-pub(super) use super::split::{LIST_W, RAIL_W};
+pub(super) use super::split::{LIST_W, RAIL_W, TEXT_W};
 use crate::ui::tone::Tone;
 use crate::ui::{parts, scroll};
 use crate::{t, tf};
-
-/// The text keeps at least this much; the list goes first.
-pub(super) const TEXT_W: f32 = 560.;
 
 /// The person shut the list. It belongs to the app: a page is made anew each time they come to it.
 #[derive(Default)]

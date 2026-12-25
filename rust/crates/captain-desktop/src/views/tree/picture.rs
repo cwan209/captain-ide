@@ -15,7 +15,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, FocusHandle, Focusable, Global, Pixels, Point, Subscription,
-    TestSupportExt as _, Window, div,
+    TestSupportExt as _, UniformListScrollHandle, Window, div,
 };
 
 use super::camera::{Camera, SMALLEST, Scene};
@@ -34,12 +34,13 @@ use crate::views::status::Status;
 use crate::views::task::detail_view::DetailPanel;
 
 mod input;
+mod list;
 mod node;
 mod overlay;
 mod plan;
 mod scene;
 
-pub use plan::{Note, TreeEvent};
+pub use plan::{Note, TreeEvent, after};
 
 /// The task [`show`] was last asked for and the tree of it has not shown yet.
 #[derive(Default)]
@@ -113,6 +114,8 @@ pub struct TreeView {
     /// What the chosen task waits on the person for.
     asks: Option<Entity<Cards>>,
     beside: plan::Beside,
+    /// Where the list is scrolled to.
+    rows: UniformListScrollHandle,
     _subs: [Subscription; 2],
 }
 
@@ -180,6 +183,7 @@ impl TreeView {
             detail,
             asks: None,
             beside: plan::Beside::default(),
+            rows: UniformListScrollHandle::new(),
             _subs: subs,
         };
         this.open_draft();
@@ -461,6 +465,8 @@ impl Render for TreeView {
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("这里还没有任务", "No tasks here yet"))
                 .into_any_element()
+        } else if self.lists(cx) {
+            self.list(&p, cx).into_any_element()
         } else {
             self.draw(&p, window, cx).into_any_element()
         };

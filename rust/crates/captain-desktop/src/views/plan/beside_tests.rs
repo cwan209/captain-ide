@@ -87,6 +87,55 @@ fn a_task_on_the_tree_and_the_plan_stay_together(cx: &mut TestAppContext) {
     cx.update(|cx| assert_eq!(page.read(cx).section(), Some(Section::Overview)));
 }
 
+#[gpui_kit::test]
+fn the_tasks_can_be_a_list_with_the_same_tasks_open_and_chosen(cx: &mut TestAppContext) {
+    let (handle, page) = open(1400., cx);
+    let (part, task) = (shop::id("10"), shop::id("12"));
+    click(handle, "tree-as-list", cx);
+    // What a task waits for is there by number, so that the title has the room.
+    let says = |id: &str, cx: &mut TestAppContext| {
+        let id = ElementId::from(SharedString::from(format!("tree-says-{id}")));
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window
+                .try_find(id)
+                .and_then(|e| e.label().map(str::to_owned))
+        })
+        .unwrap()
+    };
+    assert_eq!(says(&task, cx).as_deref(), Some("等 1.1"));
+    assert_eq!(says(&shop::id("11"), cx), None);
+    assert!(place(handle, "plan-tree", cx).size.width < px(400.));
+    assert!(there(handle, "tree-list", cx) && !there(handle, "tree-canvas", cx));
+    // Each level further in, and the plan follows a row as it does a card.
+    let left = |id: &str, cx: &mut TestAppContext| place(handle, id, cx).left();
+    let (outer, inner) = (format!("shut-{part}"), format!("node-{task}"));
+    assert!(left(&outer, cx) > left(&format!("node-{part}"), cx));
+    click(handle, &inner, cx);
+    assert!(there(handle, &row("12"), cx) && !there(handle, &row("11"), cx));
+    assert_eq!(chosen(&page, cx), Some(task.clone()));
+    // Shut, by the arrow and by the keys; choosing the part does not open it.
+    click(handle, &outer, cx);
+    assert!(!there(handle, &inner, cx));
+    click(handle, &format!("node-{part}"), cx);
+    assert!(!there(handle, &inner, cx) && there(handle, &row("12"), cx));
+    let press = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| window.press(key, cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    press("right", cx);
+    assert!(there(handle, &inner, cx));
+    press("down", cx);
+    assert_eq!(chosen(&page, cx), Some(shop::id("11")));
+    press("left", cx);
+    assert_eq!(chosen(&page, cx), Some(part.clone()));
+    // Back: what is chosen stays chosen.
+    click(handle, "tree-as-picture", cx);
+    assert!(there(handle, "tree-canvas", cx) && there(handle, &format!("node-{part}"), cx));
+    assert_eq!(chosen(&page, cx), Some(part));
+}
+
 /// Laid over the text, the comments hid the words they are about.
 #[gpui_kit::test]
 fn open_comments_stand_beside_the_text_and_the_tree_makes_room(cx: &mut TestAppContext) {

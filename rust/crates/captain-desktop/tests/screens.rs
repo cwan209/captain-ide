@@ -172,6 +172,9 @@ mod screens {
         run.line(&mut cx, &format!("click id:table-group-{}", shop::id("22")));
         run.line(&mut cx, "frame 2");
         run.shot(&mut cx, "05d-plan-levels");
+        run.line(&mut cx, "click id:tree-as-list");
+        run.settle(&mut cx);
+        run.shot(&mut cx, "05e-plan-task-list");
         run.shots
     }
 

@@ -207,6 +207,11 @@ impl TreeView {
         near
     }
 
+    /// Learns how much room there is where no picture is drawn.
+    pub(super) fn measure(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        self.lines(Vec::new(), cx)
+    }
+
     fn lines(&self, strokes: Vec<Stroke>, cx: &Context<Self>) -> impl IntoElement + use<> {
         let area = Rc::clone(&self.area);
         let me = cx.weak_entity();
