@@ -38,6 +38,8 @@ pub struct WebView {
     file: PathBuf,
     here: Here,
     shown: Shown,
+    /// The place in the page and the width it is laid out at, when its owner chose them.
+    chosen: Option<(String, u32)>,
     /// The file as the page has it.
     stamp: Option<Stamp>,
     seen: Instant,
@@ -52,6 +54,7 @@ impl WebView {
             file,
             here,
             shown: Shown::Closed,
+            chosen: None,
             seen: Instant::now(),
             events: Task::ready(()),
             _watch: cx.spawn(async move |this, cx| {
@@ -72,6 +75,26 @@ impl WebView {
     #[must_use]
     pub fn file(&self) -> &Path {
         &self.file
+    }
+
+    /// Goes to `at` (`#home`) in the page, laid out `width` points wide and scaled to the room it has:
+    /// a phone's page wants no more room than its width.
+    pub fn show(&mut self, at: &str, width: u32, cx: &mut Context<Self>) {
+        let chosen = Some((at.to_owned(), width));
+        if self.chosen == chosen {
+            return;
+        }
+        self.chosen = chosen;
+        if let Shown::Opening(host) | Shown::Open(host) = &self.shown {
+            host.show(at, width);
+        }
+        cx.notify();
+    }
+
+    /// Whether the page cannot be shown here.
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        matches!(self.shown, Shown::Failed(_))
     }
 
     /// Closes the page when nobody looks at it; else the file to look at.
@@ -118,6 +141,9 @@ impl WebView {
                 return;
             }
         };
+        if let Some((at, width)) = &self.chosen {
+            host.show(at, *width);
+        }
         self.shown = Shown::Opening(host);
         self.events = cx.spawn(async move |this, cx| {
             while let Ok(event) = events.recv().await {
