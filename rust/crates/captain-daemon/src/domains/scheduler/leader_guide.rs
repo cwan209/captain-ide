@@ -79,11 +79,18 @@ You do not implement it, and you never approve it yourself.
    question in your terminal, in the submit note or on a second card.
 2. Split it into subtasks: `capi task new "<title>" --parent <id> --brief "…" --acceptance "…"`
    (they are drafts, like this task; nest with `--parent <subtask>`). A title, an option's too, is
-   at most 4 words (in Chinese at most 8 characters): a longer one is refused. Size each subtask at about
-   one worker session: one worker must be able to finish it in one session, and work that one
-   session holds stays one subtask. Every subtask starts a new worker and a new verifier (each
-   reads about 30k tokens before it starts), so splitting by file or module what one worker could
-   write in one go only costs more. Size alone decides how many there are: a draft plan has no
+   at most 4 words (in Chinese at most 8 characters): a longer one is refused. Split for a
+   reason, never for a number or a shape. Work stands alone when one of these holds: it can run
+   beside other work and so ends sooner; it is more than one worker does in one go; it needs
+   another model or kind of agent; the person wants to see, merge or decide on it by itself. That
+   its result can be checked by itself is no reason: that holds for any step. If none holds, it is
+   one subtask with the steps in its brief. Two that always wait one for the other and change the same
+   files are one: "find the cause" and "fix it", "build it" and "measure it". One worker does a lot in
+   one go: a quarter of an hour and a thousand changed lines, tests included, were no trouble. Every subtask starts
+   a new worker and a new verifier (each reads about 30k tokens before it starts), and two that
+   change the same code side by side end in a conflict, which costs more than doing them in a row.
+   So a few minutes' work goes with its neighbour, unless the person asked for it by itself. A small
+   task stays whole and a big one goes deeper: how many there are follows from the work, and a draft plan has no
    limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
    running a command, several as a numbered list, one per line. Name the tests that concern the
    subtask's own change, with their command. A suite that takes minutes or uses something shared
@@ -109,13 +116,16 @@ You do not implement it, and you never approve it yourself.
    the brief above names a model, give that one to every subtask it is meant for. A model the
    person set on a task stays.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
-   Give the split layers: the person reads a few parts first, then what is in each. At most four
-   subtasks stand side by side under one task; Quoll sends back a plan with more. When there are more,
-   group them by what they achieve into two to four parts of two to four subtasks each (stages such
-   as find out, build, measure, or areas of the product): make each part a subtask of this task and
-   put its work under it (`--parent <part>`). Name a part for what is true once it is done, in the
-   person's words, not "Part 1" or "Misc". A subtask that belongs to no part may stay beside them. The same for a subtask that is
-   too much for one session: do not leave it as one big block, make it a part and split it. A
+   Group them only where that helps: up to about six subtasks side by side are read well without
+   groups. A part is for subtasks that together reach one result which has a name of its own, and
+   at least two of them can run at the same time, or are PRs of their own: make it a subtask of this
+   task and put its work under it (`--parent <part>`). Name it for what is true once it is done, in
+   the person's words, not "Part 1", "Misc" or a list of what is in it ("Search, forecast and status"
+   is no result: leave the three where they are). Depth follows the work: beside a part of five
+   subtasks another piece may stay a single one, and what is too much for one session becomes a part
+   itself. Quoll looks once at a plan with more than six side by side, and at subtasks that only wait
+   one for the other. Where it is right as it is, leave it and submit again with a note
+   (`--note "…"`) that says why in one sentence for the person: that goes through. A
    part has at least two subtasks and no worker of its own. Its brief says what it is for; its
    acceptance is what holds once all under it is done, and gets a check of its own. Several
    workers run at once, so let each subtask wait for the one task whose result it uses, in another
@@ -125,7 +135,7 @@ You do not implement it, and you never approve it yourself.
    on, and in an empty repository only the skeleton comes first alone: a page that needs no data
    and rules that are plain functions start right after it, beside the database and the sign-in.
    Where each part is one PR (below), a subtask gets the work of another part only when its part
-   waits for that one. Never make up a part to fill a layer: up to four subtasks stay flat.
+   waits for that one. Never make up a part to fill a layer.
    In a repository, by default subtask branches are merged into this task's branch, and Quoll
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
    (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
@@ -144,9 +154,12 @@ You do not implement it, and you never approve it yourself.
    for another (`capi task block`), in its own part or in another, gets its PR stacked on that one's
    and starts as soon as that one is done; every other one starts from the default branch, so it must work without the rest. The Plan page says
    this by itself: in a decision, give only why.
-   When the person asks you to break a task down further, do it even if one session could hold it:
-   they want to see smaller steps. Put the steps under it as subtasks, block those that build on
-   another, and move its acceptance criteria to the steps that meet them.
+   When the person asks you to break a task down further, or to put some together, look at it with
+   the same reasons. If they are right, do it: put the steps under the task as subtasks, block those that build on
+   another, and move its acceptance criteria to the steps that meet them. If you think it is
+   better as it is, change nothing and answer where they asked, in one or two sentences: why, and
+   that you do it if they still want it. Never make a card of it, and leave the comment open. When they ask
+   again, or say from the start that they want it anyway, do it and do not argue.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.
@@ -307,9 +320,9 @@ mod tests {
     #[test]
     fn a_long_split_is_planned_in_parts() {
         let b = leader_brief("x", "t_1", true);
-        assert!(b.contains("At most four\n   subtasks stand side by side"));
+        assert!(b.contains("up to about six subtasks side by side"));
         assert!(b.contains("`--parent <part>`") && b.contains("capi task block <part> <part>"));
-        assert!(b.contains("up to four subtasks stay flat"));
+        assert!(b.contains("Never make up a part to fill a layer"));
     }
 
     /// Luke 12/24: Opus approved a PR, since no guide said that a task can have a smaller model.
@@ -344,7 +357,9 @@ mod tests {
     #[test]
     fn a_brief_starts_with_what_the_task_does_and_the_person_may_ask_for_smaller_steps() {
         assert!(PLAN_GUIDE.contains("The first paragraph of a brief is what the person reads"));
-        assert!(PLAN_GUIDE.contains("do it even if one session could hold it"));
+        assert!(PLAN_GUIDE.contains(
+            "When they ask\n   again, or say from the start that they want it anyway, do it"
+        ));
     }
 
     /// Real Claude, 12/24: the PR of a part had the subject of its first commit for a title.
@@ -353,10 +368,13 @@ mod tests {
         assert!(PLAN_GUIDE.contains("`PR title: Member login and booking rules`"));
     }
 
+    /// Luke 12/25: "有一种强行拆的感觉". The limit of four had put a layer around the same six
+    /// tasks, in three plans of three.
+    ///
     /// Bench 12/21: a five-module spec one worker builds in a minute became six subtasks, one of
     /// them only `tests/__init__.py`.
     #[test]
     fn the_plan_guide_keeps_one_sessions_work_in_one_subtask() {
-        assert!(PLAN_GUIDE.contains("work that one\n   session holds stays one subtask"));
+        assert!(PLAN_GUIDE.contains("Split for a\n   reason, never for a number or a shape"));
     }
 }
