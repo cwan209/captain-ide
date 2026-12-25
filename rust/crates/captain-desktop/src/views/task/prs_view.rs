@@ -294,13 +294,23 @@ impl PrStrip {
         let id = |what: &str| SharedString::from(format!("pr-{what}-{n}"));
         let going = self.pressed.under_way(r);
         let r = going.as_ref().unwrap_or(r);
-        // The words beside it give way before the title does.
-        let beside = h_flex().min_w_0().flex_shrink(8.).gap_3().children(
-            std::iter::once(&(r.place.clone(), Tone::Muted))
-                .chain(&r.facts)
-                .filter(|(text, _)| !text.is_empty())
-                .map(|f| words(f, cx)),
-        );
+        let place = (r.place.clone(), Tone::Muted);
+        let facts: Vec<_> = std::iter::once(&place)
+            .chain(&r.facts)
+            .filter(|(text, _)| !text.is_empty())
+            .map(|f| words(f, cx))
+            .collect();
+        // Across the window there is room beside the title, and they give way before it does. In
+        // the box a common title left "C…" of them, next to the button that merges.
+        let (beside, below) = if self.boxed {
+            let below = h_flex().pl(rems(MARK_WIDE)).flex_wrap().gap_x_3();
+            let some = !facts.is_empty();
+            let below = below.id(id("facts")).test_support().children(facts);
+            (None, some.then_some(below))
+        } else {
+            let beside = h_flex().min_w_0().flex_shrink(8.).gap_3();
+            (Some(beside.children(facts)), None)
+        };
         let doing = r
             .doing
             .as_ref()
@@ -334,7 +344,7 @@ impl PrStrip {
                     .child(r.state.0.clone()),
             )
             .child(div().min_w_0().truncate().text_sm().child(r.title.clone()))
-            .child(beside)
+            .children(beside)
             .child(div().flex_1())
             .children(doing)
             .children(refresh)
@@ -359,6 +369,7 @@ impl PrStrip {
                 d.border_t_1().border_color(Tone::Border.hsla(cx))
             })
             .child(first)
+            .children(below)
             .children(note)
             .into_any_element()
     }

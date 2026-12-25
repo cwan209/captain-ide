@@ -215,3 +215,18 @@ fn a_narrow_window_keeps_the_button_in_sight(cx: &mut TestAppContext) {
     });
     assert!(clicked.get() && cx.opened_url().is_some());
 }
+
+/// Beside a common title the box had room for "C…" of them, next to the button that merges.
+#[gpui_kit::test]
+fn on_the_result_page_what_stands_about_a_pr_has_its_own_line(cx: &mut TestAppContext) {
+    let mut one = pr(7, "t_root", &state("OPEN"));
+    one["title"] = json!("Let visitors book a lesson online and pay for it");
+    let app = open(cx, json!({"items": [one], "failed": []}), 1280.);
+    app.window(cx, |w, _| assert!(w.try_find("pr-facts-0").is_none()));
+    app.window(cx, |w, cx| w.click("tab-result", cx));
+    app.window(cx, |w, _| {
+        let (facts, merge) = (w.find("pr-facts-0").bounds(), w.find("pr-merge-0").bounds());
+        assert!(facts.top() >= merge.bottom());
+        assert!(w.find("result-made").bounds().contains(&facts.center()));
+    });
+}
