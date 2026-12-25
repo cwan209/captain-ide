@@ -156,6 +156,33 @@ mod tests {
     }
 
     #[test]
+    fn one_of_a_range_may_be_left_out() {
+        let but_five = [3, 4, 6, 7, 8, 10, 11, 12];
+        for words in [
+            "#3 到 #12 除了 #5 都合了吧",
+            "除了 #5，#3 到 #12 都合了吧",
+            "#3 到 #12 都合了吧，#5 除外",
+            "#3 到 #12 都合了吧，#5 留着",
+            "#3 到 #12 都合了吧，跳过 #5",
+            "#3 到 #12 都合了吧。#5 我还要看",
+            "#5 有点问题，#3 到 #12 都合了吧",
+            "merge all of #3 to #12 except #5",
+            "merge all of #3-#12, #5 is broken",
+        ] {
+            assert_eq!(merged(words), but_five, "{words}");
+        }
+        assert_eq!(merged("除了 #5 和 #7，#3 到 #8 都合了吧"), [3, 4, 6, 8]);
+        assert_eq!(merged("#3 到 #5 都合了吧，#5 没问题"), [3, 4, 5]);
+        for words in [
+            "#5 之前的都合了吧",
+            "除了 #5 都合了吧",
+            "change the base of #3 to #5, then merge #3",
+        ] {
+            assert_eq!(merged(words), Vec::<u32>::new(), "{words}");
+        }
+    }
+
+    #[test]
     fn a_card_may_ask_for_eleven() {
         let eleven = || (1..=12).filter(|n| *n != 2);
         let list: Vec<String> = eleven().map(site).collect();

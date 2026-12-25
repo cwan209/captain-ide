@@ -11,8 +11,8 @@ use regex::Regex;
 
 use super::several::count_beside;
 use super::{
-    ACTIONS, Action, BARE, NOT, NUMBER, PRAISE, Said, URL, all, matches, regex, replaced, reports,
-    spaced, without,
+    ACTIONS, Action, BARE, FILLER, NOT, NUMBER, PRAISE, Said, URL, all, matches, regex, replaced,
+    reports, spaced, without,
 };
 
 /// What makes a sentence with "merge" in it a question, a condition, a report, a later time or a
@@ -21,9 +21,11 @@ static SPOILS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:if|once|when|whenever|after|before|unless|until|till|tomorrow|tonight|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day|",
         r"next week|who|how|why|what|where|should|would|could|can|may|might|will|let me|i['’]ll|my|myself|",
-        r"fix|tests?|checks?|green|pass(?:es)?|ask|tell|fail(?:s|ed)?|conflicts?|into|already|has|was|were|been|merge of|to merge|needs?|says?|said|revert)\b|",
+        r"fix|tests?|checks?|green|pass(?:es)?|ask|tell|fail(?:s|ed)?|conflicts?|into|already|has|was|were|been|merge of|to merge|needs?|says?|said|revert|except|besides|excluding|skip|minus|change|rebase|retarget|rename)\b|",
         r"吗|呢|么|谁|哪|怎|为啥|如果|要是|除非|万一|只要|以后|之后|时候|明天|今晚|晚上|下周|周[一二三四五六日末]|下午|早上|一会|待会|完了|好了\s*(?:就|合)|就绪|",
-        r"绿|通过|修|改|测|试试|问问|让|自己|我[来去合先]|说|后|告诉|通知|被|刚|失败|冲突|已经|会|能|可以|到|合并的|~~",
+        r"绿|通过|修|改|测|试试|问问|让|自己|我[来去合先]|说|后|告诉|通知|被|刚|失败|冲突|已经|会|能|可以|到|合并的|~~|除|跳过|排除|去掉|留|",
+        // "#5 之前的" are others than #5.
+        r"#\s*\d+\s*(?:[之以]前|以[上下内]|之内|往[前后上下])",
     ))
 });
 /// What makes the rest of its sentence wait, also when it stands with another PR: "如果 #42 没冲突，#41
@@ -36,6 +38,13 @@ static WAITS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// Several PRs, each merged by itself.
 static EACH: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(r"(?i)都|顺序|依次|挨个|逐个|\b(?:all|both|each|in order|one by one)\b")
+});
+/// "除了 #5", "except #5 and #6"; not "除了 #5 还有 #6", which is for both.
+static BUT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?:除了?|\b(?:except|excluding|apart from|other than)(?: for)?\b)\s*",
+        r"(#\s*\d+(?:(?:\s*(?:[、和跟与]|\band\b|\bor\b))+\s*#\s*\d+)*)\s*(?:[之以]?外)?\s*(还|也|又)?",
+    ))
 });
 /// Between the parts of a sentence.
 const PARTS: [char; 2] = [',', '，'];
@@ -129,6 +138,30 @@ fn named(part: &str, url: &str, said: &Said<'_>) -> Option<Vec<String>> {
     Some(found)
 }
 
+/// `words` without the PRs they leave out of several, as long as they still name others: "#3 到 #12
+/// 除了 #5 都合了吧" merged #5 as well (exploratory test 12/25). `None` when the one at `url` is left out.
+pub(super) fn without_left_out(words: &str, url: &str) -> Option<String> {
+    let number = url.rsplit('/').next().unwrap_or_default();
+    let mut left = words.to_owned();
+    for c in all(&BUT)?.captures_iter(words) {
+        if c.get(2).is_some() {
+            return Some(words.to_owned());
+        }
+        if all(&BARE)?.find_iter(&c[1]).any(|m| m.as_str() == number) {
+            return None;
+        }
+        left = left.replacen(&c[0], " ", 1);
+    }
+    let names = matches(&NUMBER, &left) || matches(&URL, &left);
+    Some(if names { left } else { words.to_owned() })
+}
+
+/// Whether a part of a sentence says something of its PR besides praise.
+fn says_more(plain: &str) -> bool {
+    let left = without(&FILLER, &without(&PRAISE, plain));
+    left.chars().any(char::is_alphanumeric)
+}
+
 /// Whether `words` tell Quoll to merge its own PR at `url`, by its number and now.
 pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
     let quolls = said.own.contains(url) && said.open.contains(url);
@@ -139,6 +172,8 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
     let spoiled = |part: &str| matches(&SPOILS, part) || matches(&NOT, &without(&PRAISE, part));
     let words = spaced(words);
     let mut ordered = false;
+    // "#3 到 #12 都合了，#5 留着我看": the order for several is not for the one they speak of alone.
+    let (mut by_itself, mut remarked) = (false, false);
     for sentence in words.split(ENDS) {
         if sentence.contains(['?', '？']) {
             return false;
@@ -173,6 +208,7 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
                 return false;
             }
             if about.is_empty() || !Action::Merge.asked_for(part) {
+                remarked |= !carried && about.len() == 1 && says_more(&plain);
                 continue;
             }
             // "把 42 和 41 合并" can ask to make one of the two.
@@ -187,9 +223,10 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
                 return false;
             }
             ordered = true;
+            by_itself |= about.len() == 1;
         }
     }
-    ordered
+    ordered && (by_itself || !remarked)
 }
 
 #[cfg(test)]
