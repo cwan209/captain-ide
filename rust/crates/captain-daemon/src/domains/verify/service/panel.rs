@@ -86,6 +86,7 @@ impl Verify {
                     seq: Some(seq),
                     by: None,
                     worded: Some(kept.worded),
+                    asked: true,
                 },
             );
             me.lock().in_flight.insert(

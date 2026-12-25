@@ -50,6 +50,27 @@ fn auto_mode_is_codexs_own_review_and_asks_nobody() {
 }
 
 #[test]
+fn the_persons_own_mcp_servers_stay_out() {
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("codex-servers");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("config.toml"),
+        "[mcp_servers.notion]\nurl = \"https://mcp.notion.com/mcp\"\n",
+    )
+    .unwrap();
+    let mut spec = worker_spec();
+    assert_eq!(config(&plan(&spec).unwrap(), "mcp_servers"), None);
+    let at = home.display().to_string();
+    spec.host_env.insert("CODEX_HOME".into(), at);
+    assert_eq!(
+        config(&plan(&spec).unwrap(), "mcp_servers"),
+        Some(r#"{"notion"={"enabled"=false}}"#)
+    );
+    spec.policy.no_user_mcp = Some(false);
+    assert_eq!(config(&plan(&spec).unwrap(), "mcp_servers"), None);
+}
+
+#[test]
 fn commands_that_are_always_refused_go_to_the_hook() {
     let p = plan(&worker_spec()).unwrap();
     let file = &p.setup_files[0];

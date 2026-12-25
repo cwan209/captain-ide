@@ -260,6 +260,7 @@ impl Scheduler {
         let started = async {
             let brief = giving::brief(&self.rt, &self.store, &task.task.id)?.brief;
             let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
+                &self.rt.config,
                 &self.store,
                 &task.task,
                 RunRole::Worker,

@@ -73,6 +73,56 @@ fn mysql_s_own_lines_are_no_columns() {
 }
 
 #[test]
+fn columns_dropped_renamed_or_changed_later() {
+    let t = one(
+        "CREATE TABLE \"a\" (id int, old text, gone text, n int, `m` int);
+        ALTER TABLE a DROP COLUMN gone, ADD COLUMN \"new\" text;
+        ALTER TABLE a RENAME COLUMN old TO title;
+        ALTER TABLE a ALTER COLUMN title SET NOT NULL, ALTER n TYPE bigint;
+        ALTER TABLE a ADD CONSTRAINT pk PRIMARY KEY (id), ALTER COLUMN \"new\" SET DEFAULT 'x';
+        ALTER TABLE a DROP CONSTRAINT pk2, CHANGE `m` `size` varchar(20) NOT NULL;",
+    );
+    let columns: Vec<_> = (t.columns.iter())
+        .map(|c| (c.name.as_str(), c.kind.as_str(), c.required))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("id", "int", true),
+            ("title", "text", true),
+            ("n", "bigint", false),
+            ("size", "varchar", true),
+            ("new", "text", false),
+        ]
+    );
+}
+
+#[test]
+fn brackets_that_hold_no_columns() {
+    let all = tables(["CREATE TABLE m (id int) PARTITION BY RANGE (id);
+         CREATE TABLE m_1 PARTITION OF m FOR VALUES FROM (2024) TO (2025);
+         CREATE TABLE counts AS SELECT count(id) FROM m;
+         CREATE TABLE b (id int); CREATE TABLE c (id int); DROP TABLE b, c CASCADE;"]);
+    assert_eq!(names(&all), ["m"]);
+}
+
+#[test]
+fn sql_server_and_texts_with_a_backslash() {
+    let all = tables([
+        "CREATE TABLE [dbo].[A] ([Id] [int] IDENTITY(1,1) NOT NULL,
+            CONSTRAINT [PK] PRIMARY KEY CLUSTERED ([Id] ASC))
+        GO
+        CREATE TABLE [dbo].[B] ([Id] int, go int)
+        GO",
+        "CREATE TABLE c (a text COMMENT 'the user\\'s, (own)', b text CHECK (b LIKE '\\'), d int);",
+    ]);
+    assert_eq!(names(&all), ["A", "B", "c"]);
+    assert!(all[0].columns[0].primary);
+    assert_eq!(all[1].columns.len(), 2);
+    assert_eq!(all[2].columns.len(), 3);
+}
+
+#[test]
 fn half_a_file_or_no_sql_is_no_tables() {
     for sql in [
         "",

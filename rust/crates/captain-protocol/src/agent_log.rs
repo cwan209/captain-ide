@@ -1,9 +1,12 @@
-//! What an agent said and ran, from Claude's log of it, one JSON object a line: a verifier's output,
+//! What an agent said and ran, from its log of it, one JSON object a line: a verifier's output,
 //! fed piece by piece while it works, or the session file of any agent. Not part of the protocol, but
 //! the daemon, `capi` and the desktop app read it, and this is the crate they share. The format is
-//! Claude's own, so every field is optional and a line that does not fit is skipped.
+//! the agent's own, Claude's here and Codex's in `codex`, so every field is optional and a line that
+//! does not fit is skipped.
 
 use serde_json::Value;
+
+mod codex;
 
 /// How much of one command's output is kept: its end, where a test run says how it went.
 const OUT: usize = 12_000;
@@ -182,6 +185,12 @@ impl Log {
         let inner = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
         if at.is_some_and(|at| at < self.since || self.until.is_some_and(|until| at > until)) {
             return false;
+        }
+        if let Some(payload) = v.get("payload") {
+            let item = codex::item(payload, at);
+            let news = item.is_some();
+            self.items.extend(item);
+            return news;
         }
         if inner || text(v, "parent_tool_use_id").is_some() {
             return false;

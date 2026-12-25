@@ -16,6 +16,7 @@ fn on(id: &str, task: &str, quote: &str, state: &str, d: &PlanData) -> Thread {
     let start = prose[..at].encode_utf16().count();
     let len = quote.encode_utf16().count();
     Thread {
+        spot: None,
         id: id.into(),
         task_id: task.into(),
         field: if len == 0 {
