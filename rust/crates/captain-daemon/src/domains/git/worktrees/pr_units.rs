@@ -124,6 +124,13 @@ impl Worktrees {
         r.code == 1
     }
 
+    /// Whether the task's branch is at `sha`: nobody else pushed to its PR, which is at that commit.
+    pub async fn is_tip(&self, repo: &Path, task_id: &str, sha: &str) -> bool {
+        let tip = format!("refs/heads/{}", self.branch_of(task_id));
+        let at = self.g(repo, &["rev-parse", "--verify", &tip]).await;
+        !sha.is_empty() && at.is_ok_and(|at| at.trim() == sha)
+    }
+
     pub(in crate::domains::git) async fn is_ancestor(
         &self,
         repo: &Path,
