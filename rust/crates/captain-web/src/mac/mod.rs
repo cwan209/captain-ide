@@ -44,6 +44,12 @@ pub struct WebPage {
     sheet: Sheet,
 }
 
+const SIGKILL: i32 = 9;
+
+unsafe extern "C" {
+    fn kill(process: i32, signal: i32) -> i32;
+}
+
 /// The page itself, wherever it is shown.
 struct Sheet {
     view: Retained<PageView>,
@@ -143,6 +149,27 @@ impl WebPage {
         // load there is nothing to do.
         // SAFETY: see the module's comment.
         unsafe { self.sheet.view.reload() };
+    }
+}
+
+impl Drop for Sheet {
+    /// `WebKit` asks a page's process to end, and a script that never returns does not hear it: the
+    /// process would keep a processor busy until the app quits (seen 12/26).
+    fn drop(&mut self) {
+        // SAFETY: the getter is called only when it is there, and returns a `pid_t`. Each page has a
+        // process of its own; 0 before it has one.
+        unsafe {
+            let there: bool =
+                msg_send![&*self.view, respondsToSelector: sel!(_webProcessIdentifier)];
+            let process: i32 = if there {
+                msg_send![&*self.view, _webProcessIdentifier]
+            } else {
+                0
+            };
+            if process > 0 {
+                kill(process, SIGKILL);
+            }
+        }
     }
 }
 
