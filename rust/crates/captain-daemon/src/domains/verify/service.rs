@@ -34,6 +34,7 @@ mod merged;
 mod not_checked;
 mod off_branch;
 mod only_merged;
+mod pages;
 mod panel;
 mod person;
 mod progress;

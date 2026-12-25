@@ -291,7 +291,7 @@ mod tests {
         );
         assert!(!b.contains("shot 00"), "only the newest: {b}");
         assert!(!b.contains(&"x".repeat(520)), "clipped: {b}");
-        assert!(b.contains("[unchecked], not [fail]"), "{b}");
+        assert!(b.contains("look yourself"), "{b}");
         let b = brief(&h, &child);
         assert!(!b.contains("the workers of its subtasks logged"), "{b}");
         assert!(b.contains("shot 00"), "{b}");
