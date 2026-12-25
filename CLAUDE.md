@@ -42,16 +42,17 @@ for Luke to approve. Never edit a snapshot in `packages/protocol/api/`.
 Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS daemon, core, adapters,
 CLI and TUI it replaced were deleted 12/23 (Luke). New work goes in the Cargo workspace under `rust/`.
 
-| crate              | may depend on                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `captain-protocol` | serde, jsonschema, uuid (no IO)                                                                                            |
-| `captain-mux`      | external crates only; knows nothing about tasks                                                                            |
-| `captain-core`     | protocol, rusqlite                                                                                                         |
-| `captain-adapters` | protocol                                                                                                                   |
-| `captain-daemon`   | core, adapters, mux, protocol                                                                                              |
-| `captain-client`   | protocol                                                                                                                   |
-| `captain-cli`      | client, protocol; links the daemon, never calls it from CLI code                                                           |
-| `captain-desktop`  | client, protocol, mux (`Screen` only), gpui-kit; GPUI code macOS-only (`--cfg captain_desktop_linux` to build it on Linux) |
+| crate              | may depend on                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `captain-protocol` | serde, jsonschema, uuid (no IO)                                                                                                 |
+| `captain-mux`      | external crates only; knows nothing about tasks                                                                                 |
+| `captain-core`     | protocol, rusqlite                                                                                                              |
+| `captain-adapters` | protocol                                                                                                                        |
+| `captain-daemon`   | core, adapters, mux, protocol                                                                                                   |
+| `captain-client`   | protocol                                                                                                                        |
+| `captain-cli`      | client, protocol; links the daemon, never calls it from CLI code                                                                |
+| `captain-web`      | gpui-kit, Apple's WebKit (macOS only); the only place besides mux with `unsafe`; knows nothing about tasks                      |
+| `captain-desktop`  | client, protocol, web, mux (`Screen` only), gpui-kit; GPUI code macOS-only (`--cfg captain_desktop_linux` to build it on Linux) |
 
 Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux, `mac-mini` on Luke's Mac):
 

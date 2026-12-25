@@ -21,6 +21,7 @@ on:
       - 'rust/crates/captain-client/**'
       - 'rust/crates/captain-mux/**'
       - 'rust/crates/captain-protocol/**'
+      - 'rust/crates/captain-web/**'
       - 'rust/Cargo.lock'
       - 'rust/rust-toolchain.toml'
       - 'rust/deny.toml'
@@ -80,7 +81,7 @@ jobs:
         run: |
           # shellcheck disable=SC2086 # one word per head
           .github/scripts/merge-heads.sh $RETEST
-          if ! grep -qE '^rust/(crates/captain-(desktop|client|mux|protocol)/|Cargo\.|rust-toolchain)' "$RUNNER_TEMP/changed-files"; then
+          if ! grep -qE '^rust/(crates/captain-(desktop|client|mux|protocol|web)/|Cargo\.|rust-toolchain)' "$RUNNER_TEMP/changed-files"; then
             echo "nothing here can break the app"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
