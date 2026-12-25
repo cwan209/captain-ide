@@ -16,10 +16,12 @@ use gpui_kit::{
 };
 
 use super::compound::layout;
+use super::erd::{self, Erd};
+use super::erd_view;
 use super::fit::{Fit, Open, Picture, scale, unit};
 use super::layout::{Placed, Rect};
 use super::parse::{Dir, Edge, Graph, Shape, Stroke, parse};
-use super::sequence::Sequence;
+use super::sequence::{self, Sequence};
 use super::sequence_view;
 use crate::ui::tone::Tone;
 
@@ -34,6 +36,7 @@ const ARROW: f32 = 8.;
 pub enum Drawing {
     Flow(Graph),
     Sequence(Sequence),
+    Erd(Erd),
 }
 
 /// A click on a diagram.
@@ -63,27 +66,36 @@ fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNod
         return None;
     }
     let source = cx.node_source(node).unwrap_or(&code.value).to_owned();
-    let drawing = match parse(&code.value) {
-        Ok(graph) => Drawing::Flow(graph),
-        Err(_) => Drawing::Sequence(super::sequence::parse(&code.value).ok()?),
-    };
+    let drawing = Drawing::read(&code.value)?;
     let node = MarkdownNode::new(NAME, Arc::new(drawing));
     Some(node.text(code.value.clone()).markdown(source))
 }
 
 impl Drawing {
+    fn read(src: &str) -> Option<Self> {
+        let flow = parse(src).map(Self::Flow);
+        flow.or_else(|_| sequence::parse(src).map(Self::Sequence))
+            .or_else(|_| erd::parse(src).map(Self::Erd))
+            .ok()
+    }
+
     /// As its author wrote it, however wide.
     pub(super) fn picture(&self, window: &Window, cx: &App) -> Picture {
         match self {
             Self::Flow(graph) => picture(graph, window, cx),
             Self::Sequence(seq) => sequence_view::picture(seq, window, cx),
+            Self::Erd(erd) => erd_view::picture(erd, erd.across(), window, cx),
         }
     }
 
     /// A row of boxes that is too wide for a narrow panel still fits as a column.
     fn turned(&self, window: &Window, cx: &App) -> Option<Picture> {
-        let Self::Flow(graph) = self else {
-            return None;
+        let graph = match self {
+            Self::Flow(graph) => graph,
+            Self::Erd(erd) if erd.across().sideways() => {
+                return Some(erd_view::picture(erd, Dir::Down, window, cx));
+            }
+            Self::Erd(_) | Self::Sequence(_) => return None,
         };
         let dir = match graph.dir {
             Dir::Right => Dir::Down,
@@ -333,7 +345,7 @@ fn node_box(shape: Shape, label: &[String], r: Rect, c: &Colours) -> gpui_kit::D
     b.child(text)
 }
 
-fn tag(text: &str, r: Rect, c: &Colours) -> impl IntoElement {
+pub(super) fn tag(text: &str, r: Rect, c: &Colours) -> impl IntoElement {
     place(r)
         .flex()
         .items_center()
