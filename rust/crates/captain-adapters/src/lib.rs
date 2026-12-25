@@ -5,6 +5,7 @@ pub mod claude_code;
 pub mod codex;
 pub mod marks;
 pub mod no_tests;
+pub mod pick;
 pub mod role_prompt;
 pub mod text;
 pub mod types;

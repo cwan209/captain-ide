@@ -208,6 +208,11 @@ const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
 export const RESERVE = 15 * GB;
 /**
+ * Below this a check that runs stops before its next step. Lower than RESERVE, because the build is on
+ * the disk by then: one that had passed all tests was thrown away for the last GB (12/25).
+ */
+const FLOOR = 10 * GB;
+/**
  * The build of every crate with its tests came to 9.7 GB with line numbers, which a check no longer
  * writes and which are a third of it (12/25); a release build to 5.5 GB (12/22).
  */
@@ -249,7 +254,16 @@ export function stopped(e: unknown): { state: 'pending' | 'error'; description: 
 
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */
 export function diskProblem(free: number, need: number): string {
-  if (free >= need + RESERVE) return '';
+  return short(free, need + RESERVE);
+}
+
+/** Why a check that runs may not go on with `free` bytes left, '' when it may. */
+export function stepProblem(free: number): string {
+  return short(free, FLOOR);
+}
+
+function short(free: number, need: number): string {
+  if (free >= need) return '';
   const gb = (n: number) => (n / GB).toFixed(1);
-  return `only ${gb(free)} GB free on this Mac, ${gb(need + RESERVE)} GB needed: free some space first`;
+  return `only ${gb(free)} GB free on this Mac, ${gb(need)} GB needed: free some space first`;
 }
