@@ -23,7 +23,8 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_named, is_of_others, is_pr, refusal, says_to_solve, takes_back,
+    Action, Said, card_refusal, is_named, is_of_others, is_pr, is_the_yes, refusal, says_to_solve,
+    takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
@@ -203,7 +204,9 @@ fn order(
         if !theirs || !squeezed(answer).contains(&words) {
             continue;
         }
-        let no = card_refusal(&a.body, answer, p.action, &p.url, text);
+        let clicked = p.action == Action::Comment
+            && text.is_some_and(|t| is_the_yes(&a.body, &a.options, answer, &p.url, t));
+        let no = card_refusal(&a.body, answer, p.action, &p.url, text).filter(|_| !clicked);
         match allowed(&a.id, at, no) {
             None => return Ok(a.id.clone()),
             Some(no) => why = no,

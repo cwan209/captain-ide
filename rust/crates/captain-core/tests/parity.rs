@@ -327,6 +327,7 @@ fn replay(file: &Path) -> Vec<String> {
                         }
                         if k == "plans" {
                             r.remove("parts");
+                            r.remove("mockup");
                         }
                         Value::Object(r)
                     })

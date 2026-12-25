@@ -7,7 +7,7 @@
 //! fix conflicts, they don't stop at them). Anything else, or a conflict that keeps coming back,
 //! is an ask.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use captain_protocol::{AskReason, CaptainError};
 
 use super::send_back::{SendBack, logged};
 use super::worktrees::{MergeProblem, Worktrees};
+use crate::archiving::Held;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
@@ -77,8 +78,8 @@ pub struct Integration {
     subs: Mutex<Vec<Subscription>>,
     /// Moved tasks whose work was brought along.
     pub(super) brought: Heard,
-    /// Tasks whose agent is in a merge of its own, which finished subtasks wait for.
-    waiting: Mutex<HashSet<String>>,
+    /// Tasks whose agent is in a merge of its own, and the finished subtasks that wait for it.
+    waiting: Mutex<HashMap<String, Held>>,
 }
 
 impl std::fmt::Debug for Integration {

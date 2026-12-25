@@ -627,3 +627,6 @@ mod lessons;
 
 #[path = "reopened_tests.rs"]
 mod reopened;
+
+#[path = "quiet_news_tests.rs"]
+mod quiet_news;

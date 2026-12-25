@@ -93,6 +93,17 @@ pub struct SessionStep {
     pub key: Option<String>,
 }
 
+/// One shell command of a session. Untrusted agent output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCommand {
+    /// ISO-8601 UTC, like `end`.
+    pub start: String,
+    pub end: String,
+    pub command: String,
+    /// `None`: it has no result yet.
+    pub ok: Option<bool>,
+}
+
 /// The words a session's last finished turn ended with. Untrusted agent output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosingReply {

@@ -61,6 +61,10 @@ mod breakdown;
 mod compare;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod compare_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod compose;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod compose_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod diagram_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
@@ -73,10 +77,6 @@ mod parts_view;
 mod parts_view_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod picks;
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod popover;
-#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
-mod popover_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod read_plans;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -98,6 +98,10 @@ mod table_place_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod threads;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod threads_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod toc;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod toc_tests;
@@ -105,7 +109,3 @@ mod toc_tests;
 mod unread;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod unread_tests;
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod whole;
-#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
-mod whole_tests;

@@ -33,6 +33,7 @@ use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
+use waking::News;
 
 pub(super) fn finished(intent: TaskIntent) -> bool {
     matches!(intent, TaskIntent::Done | TaskIntent::Cancelled)
@@ -61,7 +62,7 @@ async fn stop_leader(rt: &Runtime, run_id: &str, root_id: &str) {
 
 #[derive(Debug, Default)]
 pub(super) struct State {
-    notes: HashMap<String, Vec<String>>,
+    notes: HashMap<String, Vec<News>>,
     pub(super) told_done: HashSet<String>,
     /// Roots whose leader failed to start, at that version: retried once the task changes.
     failed: HashMap<String, i64>,
@@ -203,14 +204,14 @@ impl Leaders {
                 }
                 let before = intent_of(e, "before");
                 let more = self.about_move(entity_id, before.as_deref(), &intent, actor)?;
-                self.note(
-                    &root.task.id,
-                    format!(
-                        "Subtask {} \"{}\" is now {intent}.{more}",
-                        short_id(&task.task.id),
-                        task.task.title
-                    ),
+                let line = format!(
+                    "Subtask {} \"{}\" is now {intent}.{more}",
+                    short_id(&task.task.id),
+                    task.task.title
                 );
+                // Its verifier starts by itself, and the leader hears the result.
+                let wakes = intent != "verify" || self.verify.is_none();
+                self.keep(&root.task.id, News { line, wakes });
             } else if kind == "run.ended" {
                 let run = self.store.query(|c| c.run_get(entity_id))?.run;
                 // A run the daemon started again at once (trust dialog) did not stop the worker's
@@ -228,21 +229,21 @@ impl Leaders {
                     continue;
                 }
                 // Read as an accident, the leader started it again after 15 s (real Claude, 12/25).
-                let by = if self.rt.run_control().stopped_by_person(&run.id) {
+                let by_person = self.rt.run_control().stopped_by_person(&run.id);
+                let by = if by_person {
                     " The person stopped it themselves: do not start it again, and give its work to no other agent, until they say so. The rest of the tree goes on."
                 } else {
                     ""
                 };
-                self.note(
-                    &root.task.id,
-                    format!(
-                        "Worker {} on \"{}\" stopped ({}); the task is {}.{by}",
-                        short_id(&run.id),
-                        task.task.title,
-                        run.state.as_str(),
-                        task.task.intent.as_str()
-                    ),
+                let line = format!(
+                    "Worker {} on \"{}\" stopped ({}); the task is {}.{by}",
+                    short_id(&run.id),
+                    task.task.title,
+                    run.state.as_str(),
+                    task.task.intent.as_str()
                 );
+                let wakes = by_person || !self.work_is_over(task.task.intent);
+                self.keep(&root.task.id, News { line, wakes });
             }
         }
         Ok(())
@@ -603,10 +604,10 @@ impl Leaders {
             Err(e) => Err(e),
         };
         match res {
-            Ok(()) => self.note(
-                root_id,
-                format!("Every subtask of {which} is done or cancelled. Quoll set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
-            ),
+            Ok(()) => self.keep(root_id, News {
+                line: format!("Every subtask of {which} is done or cancelled. Quoll set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
+                wakes: false,
+            }),
             Err(err) => {
                 tracing::warn!(task = task.task.id, error = %err, "could not hand a finished tree to verification");
                 self.note(

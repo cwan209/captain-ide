@@ -5,6 +5,29 @@ import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 /** One line of plain text; line breaks in it become spaces. */
 const line = (max: number) => z.string().trim().min(1).max(max);
 
+/** A page of a mockup, as the hash of its address: `#home`. */
+const MockupPageRefSchema = z.string().regex(/^#[A-Za-z][A-Za-z0-9_-]{0,59}$/);
+
+/**
+ * What the pages this plan makes will look like (1.73.0): one HTML file that the person clicks
+ * through before they approve, or why there is none.
+ */
+export const PlanMockupSchema = z.object({
+  /** SHA-256 of the file, which never changes: another version is another file. */
+  hash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  /** The pages worth a look, in the order to show them. */
+  pages: z
+    .array(z.object({ title: line(40), at: MockupPageRefSchema }))
+    .max(8)
+    .optional(),
+  /** Why a plan that touches pages has no mockup. */
+  without: line(200).optional(),
+});
+export type PlanMockup = z.infer<typeof PlanMockupSchema>;
+
 /**
  * A few lines of code that help the reader decide: a signature, a config change, a before and after.
  * It is a sketch or existing code, never the finished change.
@@ -41,6 +64,8 @@ export const PlanAlternativeSchema = z.object({
   choice: line(120),
   ...compared,
   snippet: PlanSnippetSchema.optional(),
+  /** How this option looks, as a page of the plan's mockup (1.73.0). */
+  page: MockupPageRefSchema.optional(),
 });
 export type PlanAlternative = z.infer<typeof PlanAlternativeSchema>;
 
@@ -61,6 +86,8 @@ export const PlanDecisionSchema = z.object({
   alternativeSnippet: PlanSnippetSchema.optional(),
   /** How `choice` compares with `alternatives` (1.54.0). */
   details: PlanDetailsSchema.optional(),
+  /** How `choice` looks, as a page of the plan's mockup (1.73.0). */
+  page: MockupPageRefSchema.optional(),
   /** The other options, instead of `alternative` and `alternativeSnippet` (1.54.0). */
   alternatives: z.array(PlanAlternativeSchema).max(3).optional(),
 });
@@ -126,6 +153,8 @@ export const PlanSchema = z.object({
   prose: z.string(),
   /** What `prose` was made from; absent when it was written as one text. */
   parts: PlanPartsSchema.optional(),
+  /** Counts in `version`, so an approval covers the mockup that was seen (1.73.0). */
+  mockup: PlanMockupSchema.optional(),
   version: z.int().positive(),
   approvedAt: TimestampSchema.nullable(),
   approvedBy: ActorSchema.nullable(),

@@ -5,6 +5,7 @@ pub mod check;
 pub mod check_text;
 pub mod comments;
 mod levels;
+pub(crate) mod mockup;
 pub mod reshape;
 pub mod reviews;
 
