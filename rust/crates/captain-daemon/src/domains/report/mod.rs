@@ -315,19 +315,34 @@ impl Report {
     ) -> Option<T> {
         let adapter = self.adapters.get(&run.adapter)?;
         let session = run.session_ref.as_deref()?;
-        // The agent sees the resolved directory (macOS: /var → /private/var).
-        let mut paths = Vec::new();
-        if let Ok(real) = std::fs::canonicalize(&run.cwd) {
-            let real = real.display().to_string();
-            paths.extend(adapter.session_log_paths(self.rt.config.vars(), &real, session));
-        }
-        paths.extend(adapter.session_log_paths(self.rt.config.vars(), &run.cwd, session));
-        let text = read_log(&paths)?;
+        let text = log_of(&self.rt, adapter.as_ref(), run, session)?;
         parse(adapter.as_ref(), &text)
     }
 }
 
 /// The first of these logs that is there. A damaged byte costs its own line, not the whole log.
+fn log_of(rt: &Runtime, adapter: &dyn Adapter, run: &Run, session: &str) -> Option<String> {
+    // The agent sees the resolved directory (macOS: /var → /private/var).
+    let mut paths = Vec::new();
+    if let Ok(real) = std::fs::canonicalize(&run.cwd) {
+        let real = real.display().to_string();
+        paths.extend(adapter.session_log_paths(rt.config.vars(), &real, session));
+    }
+    paths.extend(adapter.session_log_paths(rt.config.vars(), &run.cwd, session));
+    read_log(&paths)
+}
+
+/// The shell commands of a run so far, also one still under way. `None`: its log cannot be read.
+pub(crate) fn commands_so_far(rt: &Runtime, run: &Run) -> Option<Vec<SessionCommand>> {
+    let adapter = ClaudeCode::new();
+    let session = run.session_ref.as_deref()?;
+    if run.adapter != adapter.id() {
+        return None;
+    }
+    let log = log_of(rt, &adapter, run, session)?;
+    Some(adapter.session_commands(&log))
+}
+
 fn read_log(paths: &[PathBuf]) -> Option<String> {
     let bytes = paths.iter().find_map(|p| std::fs::read(p).ok())?;
     Some(String::from_utf8_lossy(&bytes).into_owned())

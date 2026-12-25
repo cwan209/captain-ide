@@ -304,9 +304,18 @@ pub(super) fn noted(seen: &[Check]) -> String {
 /// Claude, 12/24).
 const NOT_YOURS: &str = "Tests that the brief leaves to another task, the slow part of a suite by itself too, are not yours to run: judge the criterion from the code and the other tests.";
 
+const TITLE: &str = "## Checks already run on these files";
+
+/// The commands that [`section`] told a verifier it need not run again.
+pub(super) fn told_in(brief: &str) -> Vec<String> {
+    let seen = brief.split_once(TITLE).map_or("", |(_, s)| s);
+    let seen = seen.split_once("\n## ").map_or(seen, |(s, _)| s);
+    let named = |l: &str| Some(l.strip_prefix("- `")?.split_once("`: ")?.0.to_owned());
+    seen.lines().filter_map(named).collect()
+}
+
 /// For the verifier's brief.
 pub(super) fn section(seen: &[Check]) -> String {
-    const TITLE: &str = "## Checks already run on these files";
     if seen.is_empty() {
         return format!(
             "{TITLE}\n\nQuoll has no record of any. What the evidence says about tests is the worker's word; where a criterion rests on it, run that check once, as narrowly as it allows. {NOT_YOURS}"
