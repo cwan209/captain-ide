@@ -145,6 +145,8 @@ impl Notes {
             .children(self.input.as_ref().map(|(i, _)| Textarea::new(i).w_full()))
             .child(
                 h_flex()
+                    // With large text the last button stuck out of a narrow window.
+                    .flex_wrap()
                     .gap_2()
                     .child(
                         parts::primary("code-note-send", label)
@@ -155,7 +157,7 @@ impl Notes {
                         d.child(
                             parts::secondary(
                                 "code-note-keep",
-                                t!("先存着，等会一起发", "Keep, send together later"),
+                                t!("先存着，等会一起发", "Keep for later"),
                                 cx,
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
