@@ -1,4 +1,4 @@
-// Protocol 1.77: `browser check` looks at a page at several sizes in one call, so that no
+// Protocol 1.79: `browser check` looks at a page at several sizes in one call, so that no
 // agent needs a sleep or a helper of its own for it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';

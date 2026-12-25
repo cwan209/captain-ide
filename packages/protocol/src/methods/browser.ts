@@ -79,7 +79,7 @@ const READ: PermRule = {
 /** Acting on a page: the tree's leader and workers, within allowHosts, and the person. */
 const WRITE: PermRule = { user: 'any', leader: 'subtree', worker: 'subtree' };
 
-/** The same for a verifier, who opens the page to see it work (1.77). */
+/** The same for a verifier, who opens the page to see it work (1.79). */
 const TRY: PermRule = { ...WRITE, verifier: 'subtree' };
 
 const TabParams = z.object({ tab: BrowserTabIdSchema });

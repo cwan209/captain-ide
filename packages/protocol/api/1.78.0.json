@@ -1,5 +1,5 @@
 {
-  "version": "1.77.0",
+  "version": "1.78.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -446,6 +446,14 @@
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
+          },
+          "verify": {
+            "enum": [
+              "key",
+              "own",
+              "all"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -594,6 +602,14 @@
               "updatedAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "verify": {
+                "enum": [
+                  "key",
+                  "own",
+                  "all"
+                ],
                 "type": "string"
               },
               "version": {
@@ -977,6 +993,14 @@
                     "type": "null"
                   }
                 ]
+              },
+              "verify": {
+                "enum": [
+                  "key",
+                  "own",
+                  "all"
+                ],
+                "type": "string"
               },
               "version": {
                 "maximum": 9007199254740991,
@@ -1402,6 +1426,14 @@
                       "type": "null"
                     }
                   ]
+                },
+                "verify": {
+                  "enum": [
+                    "key",
+                    "own",
+                    "all"
+                  ],
+                  "type": "string"
                 },
                 "version": {
                   "maximum": 9007199254740991,
@@ -1999,6 +2031,14 @@
                 "maxLength": 200,
                 "minLength": 1,
                 "type": "string"
+              },
+              "verify": {
+                "enum": [
+                  "key",
+                  "own",
+                  "all"
+                ],
+                "type": "string"
               }
             },
             "type": "object"
@@ -2176,6 +2216,14 @@
               "updatedAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "verify": {
+                "enum": [
+                  "key",
+                  "own",
+                  "all"
+                ],
                 "type": "string"
               },
               "version": {
@@ -2408,6 +2456,14 @@
               "updatedAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "verify": {
+                "enum": [
+                  "key",
+                  "own",
+                  "all"
+                ],
                 "type": "string"
               },
               "version": {
@@ -7521,6 +7577,14 @@
               "updatedAt": {
                 "format": "date-time",
                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "type": "string"
+              },
+              "verify": {
+                "enum": [
+                  "key",
+                  "own",
+                  "all"
+                ],
                 "type": "string"
               },
               "version": {
@@ -21940,8 +22004,7 @@
       "perm": {
         "user": "any",
         "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
+        "worker": "subtree"
       },
       "cli": {
         "path": null,
@@ -22010,130 +22073,6 @@
         },
         "required": [
           "tab"
-        ],
-        "type": "object"
-      }
-    },
-    "browser.check": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "page"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "hash": {
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
-          "mockup": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          },
-          "page": {
-            "maxLength": 8192,
-            "minLength": 1,
-            "type": "string"
-          },
-          "sizes": {
-            "items": {
-              "pattern": "^\\d{3,4}x\\d{3,4}$",
-              "type": "string"
-            },
-            "maxItems": 6,
-            "minItems": 1,
-            "type": "array"
-          },
-          "taskId": {
-            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "page"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "errors": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "views": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "brokenImages": {
-                  "maximum": 9007199254740991,
-                  "minimum": -9007199254740991,
-                  "type": "integer"
-                },
-                "height": {
-                  "maximum": 9007199254740991,
-                  "minimum": -9007199254740991,
-                  "type": "integer"
-                },
-                "pageHeight": {
-                  "maximum": 9007199254740991,
-                  "minimum": -9007199254740991,
-                  "type": "integer"
-                },
-                "pictures": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "settled": {
-                  "type": "boolean"
-                },
-                "sideways": {
-                  "maximum": 9007199254740991,
-                  "minimum": -9007199254740991,
-                  "type": "integer"
-                },
-                "width": {
-                  "maximum": 9007199254740991,
-                  "minimum": -9007199254740991,
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "width",
-                "height",
-                "pictures",
-                "pageHeight",
-                "sideways",
-                "brokenImages",
-                "settled"
-              ],
-              "type": "object"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "url",
-          "title",
-          "views"
         ],
         "type": "object"
       }
@@ -22845,8 +22784,7 @@
       "perm": {
         "user": "any",
         "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
+        "worker": "subtree"
       },
       "cli": {
         "path": null,
