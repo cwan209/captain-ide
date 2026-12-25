@@ -180,6 +180,24 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(writes(w).at(-1)).toEqual(['pr', 'comment', STACKED, '--body=Colours are too dark']);
   });
 
+  // Real Claude, 12/25: Quoll names its buttons itself, and three clicks posted nothing.
+  test('a comment goes out with one click, whatever its button says', async () => {
+    const w = await start();
+    const text = 'The second one gets a 409.';
+    const card = `ask create 'Post this on ${PR}?\n\n> ${text}' --route-to user --options 就这样发 --options 先不发`;
+    const post = (words: string) => order(w, `comment ${PR} --words ${words} --text '${text}'`);
+    for (const [answer, posted] of [
+      ['先不发', 0],
+      ['就这样发', 1],
+    ] as const) {
+      const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
+      await w.capJson`ask answer ${id} --text ${answer}`;
+      await post(answer);
+      expect(writes(w)).toHaveLength(posted);
+    }
+    expect(writes(w)).toEqual([['pr', 'comment', PR, `--body=${text}`]]);
+  });
+
   test('one card is enough for several PRs when it counts and lists them', async () => {
     const w = await start();
     const other = 'https://github.com/acme/app/pull/43';
@@ -247,6 +265,33 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     await say(w, `merge ${PR}`);
     expect(await order(w, `merge ${PR} --words merge`)).toContain('did not open');
     expect(writes(w).at(-1)?.[2]).toBe('https://github.com/acme/app/pull/53');
+  });
+
+  // Real Claude, 12/25: each of these cost a card although it was plain what the person wanted.
+  test("Quoll's own PR is merged for everyday words, another's is not", async () => {
+    const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new Greeting --phase approved --brief hi --acceptance ok`;
+    await w.capJson`run start ${task.id}`;
+    const now = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    await until('the task to pass', async () => (await now()).intent === 'done');
+    const mine = { repo: 'acme/app', number: 1, headRef: branchOf(task), title: 'Greeting page' };
+    const theirs = { repo: 'acme/app', number: 2, title: 'Colours' };
+    w.github?.set([mine, theirs]);
+    const [url, other] = [1, 2].map((n) => `https://github.com/acme/app/pull/${n}`);
+
+    await say(w, '把 Colours 那个 PR 合掉');
+    expect(await order(w, `merge ${other} --words '合掉'`)).toContain('Not done');
+    await say(w, 'Greeting 那个我还要再想想，别合');
+    expect(await order(w, `merge ${url} --words '别合'`)).toContain('Not done');
+    await say(w, 'Greeting 那个想好了，合了吧，别的先放着');
+    expect(await order(w, `merge ${url} --words '合了吧'`)).toContain('已合并');
+    expect(
+      writes(w)
+        .filter((a) => a[1] === 'merge')
+        .map((a) => a[2]),
+    ).toEqual([url]);
   });
 
   test('a stacked PR is merged once it goes against main', async () => {

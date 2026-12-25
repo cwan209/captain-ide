@@ -23,6 +23,7 @@ use crate::testkit::{FakeRuns, RunCall, create, runtime_with, settle};
 
 mod approvals;
 mod conflict_card;
+mod foreign;
 mod restart;
 mod task_prs;
 mod unheard;

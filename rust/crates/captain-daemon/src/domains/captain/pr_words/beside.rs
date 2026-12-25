@@ -22,7 +22,7 @@ pub(super) fn plain_question(asked: &str) -> String {
 static KEPT_BACK: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)^\s*(?:但是?|而|and |but )?\s*(?:",
-        r"#(?:\s*(?:、|和|&|and)?\s*#)*\s*(?:都|就)?\s*(?:先|暂时)?\s*(?:放着|放一放|放一下|留着|不合并?|别合并?|不要合并?|不动|别动|等等|等一等)|",
+        r"#(?:\s*(?:、|和|&|and)?\s*#)*\s*(?:都|就|还是)?\s*(?:先|暂时)?\s*(?:放着|放一放|放一下|留着|不合并?|别合并?|不要合并?|不动|别动|等等|等一等|我?\s*(?:还|要|想|再|得|需要)*\s*(?:想想|想一想|看看|看一看|考虑(?:一下)?))|",
         r"(?:先|暂时)?\s*(?:放着|留着|不合并?|别合并?|不要合并?|别动)\s*#(?:\s*(?:、|和|&|and)?\s*#)*|",
         r"(?:leave|hold|keep|skip) #(?: and #)*(?: (?:open|alone|for now|for later|back|as is))*|",
         r"(?:don['’]?t|do not) merge #(?: (?:and|or) #)*(?: yet| for now)?|",
@@ -104,6 +104,21 @@ mod tests {
                 assert_eq!(given(q, none), [false; 3], "{q} {none}");
             }
         }
+    }
+
+    #[test]
+    fn a_card_may_say_in_which_order_and_what_stays() {
+        let (six, seven) = (site(6), site(7));
+        // The card of the real run, refused after the click.
+        let q = format!(
+            "先合并 #6，再合并 #7 吗？ {six} （notice close）还开着，冲突已解，可以合； {seven} （notice list --csv）叠在 #6 上，跟着合。#4 不动。"
+        );
+        let given = |answer: &str| {
+            [&six, &seven].map(|u| card_refusal(&q, answer, Action::Merge, u, None).is_none())
+        };
+        assert_eq!(given("合并 #6 和 #7"), [true, true]);
+        assert_eq!(given("只合并 #6"), [true, false]);
+        assert_eq!(given("都先不合"), [false, false]);
     }
 
     #[test]

@@ -441,15 +441,15 @@ fn label_lines(text: &str) -> Vec<String> {
         .replace("<br />", "\n")
         .replace("<br>", "\n")
         .replace("\\n", "\n");
-    t.lines().flat_map(|l| wrapped(l.trim())).collect()
+    t.lines().flat_map(|l| wrapped(l.trim(), WIDEST)).collect()
 }
 
 /// About the 200 px at which Mermaid breaks a label. In one line, a sentence in one box made the
 /// whole picture so wide that nothing in it could be read (12/24).
 const WIDEST: usize = 36;
 
-/// `line` in lines of at most [`WIDEST`] columns, broken between words where there are any.
-fn wrapped(line: &str) -> Vec<String> {
+/// `line` in lines of at most `widest` columns, broken between words where there are any.
+pub(super) fn wrapped(line: &str, widest: usize) -> Vec<String> {
     let push = |out: &mut Vec<String>, c| {
         if let Some(last) = out.last_mut() {
             last.push(c);
@@ -458,7 +458,7 @@ fn wrapped(line: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut used = 0;
     for word in line.split(' ') {
-        if used > 0 && used + 1 + word.width() > WIDEST {
+        if used > 0 && used + 1 + word.width() > widest {
             out.push(String::new());
             used = 0;
         } else if used > 0 {
@@ -467,7 +467,7 @@ fn wrapped(line: &str) -> Vec<String> {
         }
         for c in word.chars() {
             let wide = c.width().unwrap_or(0);
-            if used + wide > WIDEST {
+            if used + wide > widest {
                 out.push(String::new());
                 used = 0;
             }

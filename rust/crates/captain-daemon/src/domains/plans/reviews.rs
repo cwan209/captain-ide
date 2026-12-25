@@ -18,6 +18,7 @@
 //! Answering a review instead of approving it is "send back": the note goes to Captain, the tree
 //! stays a draft until it submits again.
 
+mod briefs;
 mod drafts;
 mod gaps;
 mod sent_back;

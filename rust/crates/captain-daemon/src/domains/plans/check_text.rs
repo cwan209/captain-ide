@@ -301,6 +301,8 @@ pub fn checker_brief(
         "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" or \"waits with its parent for\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",
         // Real Claude, 12/24: such a plan was approved, and built as the brief had it.
         "- unclear, and the worst of all: a brief or a criterion that goes against something the plan's prose tells the person (a decision, what will be true then, what is left out), or against another subtask's. The person approves the prose and hardly reads the briefs, so nobody else notices. Go through the prose sentence by sentence, think of the cases it covers (a retry, an old entry, two at once), and quote the words that break it.",
+        // Real Claude, 12/25: a form that says "sent" and drops the request stood only there.
+        "- unclear, and as bad: a choice that stands only below a brief's line `## For the agent`. The person sees no more than what is above it. Read each part below the line for what a user will see (also when something is refused or fails), what happens to data, and which library is used; when nothing above the line, no criterion and no sentence of the prose says it, quote it and ask for a row above. File names, commands and ways to check belong below.",
         if plain {
             "This work has no repository; you start in its shared folder, which may be empty. Judge the plan from what it says."
         } else {

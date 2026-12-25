@@ -8,6 +8,7 @@ pub mod hook;
 pub mod hook_bash;
 pub mod hook_keep_out;
 mod hook_mcp;
+mod hook_refuse;
 pub mod hook_writes;
 pub mod mcp;
 pub mod task_open;

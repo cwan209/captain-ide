@@ -436,3 +436,30 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     assert!(brief.contains("## What the person asked for"), "{brief}");
     assert!(brief.ends_with("- no groups"), "{brief}");
 }
+
+/// Luke 12/25: the page showed him a data model in code and a paragraph of library names.
+#[tokio::test]
+async fn a_brief_the_person_cannot_read_goes_back_to_its_leader() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "KV cache", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    let task = draft(&h, Some(&l), "engine", &root).await;
+    draft(&h, Some(&l), "bench", &root).await;
+    let prose = json!({"id": root, "prose": "ship it", "expectVersion": 0});
+    as_leader(&h, &l, "plan.setProse", prose).await;
+    let brief = async |text: &str| {
+        let now = h.ok("task.get", json!({"id": task})).await["task"]["version"].clone();
+        let p = json!({"id": task, "patch": {"brief": text}, "expectVersion": now});
+        as_leader(&h, &l, "task.update", p).await;
+    };
+    brief("Reads are fast.\n\n```rust\nfn get() {}\n```").await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(
+        e.message.contains("the brief of \"engine\""),
+        "{}",
+        e.message
+    );
+    assert!(e.message.contains("## For the agent"), "{}", e.message);
+    brief("Reads are fast.\n\n## For the agent\n\n```rust\nfn get() {}\n```").await;
+    submit(&h, &l, &root).await.unwrap();
+}

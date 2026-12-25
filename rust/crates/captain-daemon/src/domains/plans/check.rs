@@ -408,6 +408,7 @@ impl PlanCheck {
             quote,
             prefix: None,
             suffix: None,
+            spot: None,
             body: p.body,
             label: Some(if reshape {
                 format!("{RESHAPE_LABEL}:{}", p.kind)
