@@ -327,7 +327,7 @@ fn what_it_made_stands_above_its_words(cx: &mut TestAppContext) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()
     };
-    let words = format!("网站做好了，在 http://localhost:{port} 打开。");
+    let words = format!("网站做好了，运行 `npm start`，在 http://localhost:{port} 打开。");
     let app = open(cx, json!({}));
     let root = dir.path().to_owned();
     cx.update(|cx| {
@@ -359,7 +359,21 @@ fn what_it_made_stands_above_its_words(cx: &mut TestAppContext) {
         assert_eq!(w.find("task-file-0").label(), Some("REPORT.md"));
         assert_eq!(w.find("task-picture-1").label(), Some("home.png"));
     });
-    app.window(cx, |w, cx| w.click("result-site-open-0", cx));
+    // A dead address is not offered; what brings it back is.
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("result-site-open-0").is_none());
+        w.click("result-start-copy", cx);
+    });
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    let there = format!("cd '{}' && npm start", dir.path().display());
+    assert_eq!(copied, Some(there));
+
+    let _server = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    support::wait(cx, 6_000);
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("result-start").is_none());
+        w.click("result-site-open-0", cx);
+    });
     assert_eq!(cx.opened_url(), Some(format!("http://localhost:{port}")));
 
     // On every other page the PRs stand across the top.

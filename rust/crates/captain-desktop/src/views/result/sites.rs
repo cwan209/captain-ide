@@ -3,6 +3,7 @@
 //! whether anything answers there. Platform-free.
 
 use std::net::{TcpStream, ToSocketAddrs as _};
+use std::path::Path;
 use std::time::Duration;
 
 const MOST: usize = 3;
@@ -76,6 +77,55 @@ fn site(text: &str) -> Option<Site> {
     })
 }
 
+/// Programs that serve a page by themselves, given a file or a subcommand.
+const SERVERS: [&str; 12] = [
+    "node", "deno", "bun", "python", "python3", "uvicorn", "flask", "ruby", "php", "java", "go",
+    "cargo",
+];
+/// Programs that run what a project named.
+const RUNNERS: [&str; 7] = ["npm", "pnpm", "yarn", "make", "just", "docker", "npx"];
+const STARTS: [&str; 7] = ["start", "serve", "server", "dev", "preview", "up", "run"];
+/// What a runner does besides starting: `npm run build`.
+const NO_START: [&str; 9] = [
+    "test", "tests", "lint", "build", "install", "migrate", "seed", "check", "init",
+];
+
+/// The command in backticks that starts the page, among the agent's words.
+#[must_use]
+pub fn start(text: &str) -> Option<String> {
+    let spans = text.split('`').skip(1).step_by(2).map(str::trim);
+    spans.filter(|s| starts(s)).map(str::to_owned).next()
+}
+
+fn starts(command: &str) -> bool {
+    // It is copied into a terminal: one line, nothing hidden after it.
+    if command.contains(['\n', '\r', ';', '|', '&', '$', '>', '<']) {
+        return false;
+    }
+    // `PORT=3000 npm start`
+    let mut words = command.split_whitespace().skip_while(|w| w.contains('='));
+    let Some(program) = words.next() else {
+        return false;
+    };
+    let rest: Vec<&str> = words.collect();
+    let parts = || rest.iter().flat_map(|w| w.split([':', '-', '.', '/']));
+    if parts().any(|w| NO_START.contains(&w)) || rest.is_empty() {
+        return false;
+    }
+    SERVERS.contains(&program)
+        || (RUNNERS.contains(&program) && parts().any(|w| STARTS.contains(&w)))
+}
+
+/// `command` for a terminal that is anywhere.
+#[must_use]
+pub fn from_anywhere(command: &str, dir: &Path) -> String {
+    let dir = dir.to_string_lossy();
+    if dir.is_empty() {
+        return command.to_owned();
+    }
+    format!("cd '{}' && {command}", dir.replace('\'', r"'\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +151,42 @@ mod tests {
             read("http://localhost:3000/a")[0].name(),
             "localhost:3000/a"
         );
+    }
+
+    #[test]
+    fn the_command_that_starts_it() {
+        let found = |t: &str| start(t);
+        let of = |c: &str| {
+            found(&format!(
+                "先 `npm run db:migrate`，再跑 `{c}`，打开 `index.html`。"
+            ))
+        };
+        for c in [
+            "npm start",
+            "npm run dev",
+            "node server.js",
+            "PORT=1 pnpm dev",
+            "docker compose up",
+        ] {
+            assert_eq!(of(c).as_deref(), Some(c));
+        }
+        for c in [
+            "npm test",
+            "npm run build",
+            "npm ci",
+            "node",
+            "npm start; rm -rf x",
+            "getDb()",
+            "X=1",
+        ] {
+            assert_eq!(of(c), None, "{c}");
+        }
+        assert_eq!(found("npm start"), None);
+        assert_eq!(
+            from_anywhere("npm start", Path::new("/a/it's")),
+            r"cd '/a/it'\''s' && npm start"
+        );
+        assert_eq!(from_anywhere("npm start", Path::new("")), "npm start");
     }
 
     #[test]
