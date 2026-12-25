@@ -2,6 +2,8 @@
 // time turned the person's "cancelled", "blocked" or "done" back into "verify": the task was checked,
 // marked done and merged. The same after `run stop` (D22). And a subtask whose turn to start came after
 // its parent was cancelled started all the same (D23). Rust only: the TS daemon is frozen.
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -86,6 +88,35 @@ describe.skipIf(!realDaemonAvailable())(
         return !all.some(live);
       });
       expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
+    // A leader that read the tree a moment before (exploratory C34, 12/25).
+    test('a leader starts no work in a part the person cancelled or paused', async () => {
+      const w = await world({ agents: { worker: 'idle', leader: 'captain-exec' } });
+      const { root, kids } = await approvedTree(w, ['A', 'B']);
+      await approve(w, root);
+      const [a, b] = Object.values(kids).map((k) => k.id);
+      if (!a || !b) throw new Error('two subtasks');
+      const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+      const byLeader = async (id: string) => {
+        const said = join(w.home, `said-${id}`);
+        const sh = `capi run start ${id} --json > ${said}.part 2>&1; mv ${said}.part ${said}`;
+        await w.capJson`run send ${run.id} --text ${`RUN ${sh}`}`;
+        await until('the leader to try', () => Promise.resolve(existsSync(said)));
+        return readFileSync(said, 'utf8');
+      };
+
+      for (const state of ['cancelled', 'blocked']) {
+        await setIntent(w, a, state);
+        expect(await byLeader(a)).toContain('was cancelled or paused');
+        rmSync(join(w.home, `said-${a}`));
+      }
+      expect(await workers(w, a)).toEqual([]);
+      await byLeader(b);
+      expect(await workers(w, b)).toHaveLength(1);
+      // The person may, whatever the state.
+      await w.capJson`run start ${a}`;
+      expect(await workers(w, a)).toHaveLength(1);
     });
   },
 );

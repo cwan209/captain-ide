@@ -439,10 +439,10 @@ impl LessonsView {
                     .gap_2()
                     .when(l.waits() || l.removed(), |d| {
                         d.child(
-                            parts::primary("lesson-keep", keep_label).on_click(cx.listener(
-                                move |this, _, _, cx| {
+                            parts::primary("lesson-keep", keep_label).on_click(parts::once(
+                                cx.listener(move |this, _, _, cx| {
                                     this.decide(&keep, keeping, cx);
-                                },
+                                }),
                             )),
                         )
                     })
@@ -451,8 +451,9 @@ impl LessonsView {
                             .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
                     )
                     .child(
-                        parts::lesser("lesson-drop", drop_label, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.press_drop(cx))),
+                        parts::lesser("lesson-drop", drop_label, cx).on_click(parts::once(
+                            cx.listener(|this, _, _, cx| this.press_drop(cx)),
+                        )),
                     ),
             )
             .into_any_element()

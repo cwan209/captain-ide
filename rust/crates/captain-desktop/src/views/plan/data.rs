@@ -2,7 +2,7 @@
 //! generates it, the comment threads, and the open plan review. Parsed leniently from results
 //! already checked against the snapshot. Same rules as the TUI's `panel/task/plandata.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::store::order::InTree;
 use crate::{t, tf};
@@ -214,6 +214,8 @@ pub struct PlanData {
     pub runs: HashMap<String, RunInfo>,
     /// The daemon's model for tasks that set none (`system.status`, 1.28.0); older daemons omit it.
     pub default_model: Option<String>,
+    /// The tasks being archived, by the store's marks (`PlanPage::show_archiving`).
+    pub archiving: HashSet<String>,
     pub loaded: bool,
     pub error: Option<String>,
 }
@@ -371,7 +373,7 @@ impl PlanData {
     pub fn summary(&self) -> Summary {
         let all: Vec<&PlanNode> = self.nodes.iter().filter(|n| n.live()).collect();
         let options = all.iter().filter(|n| n.is_option).count();
-        let mut in_option: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut in_option: HashSet<&str> = HashSet::new();
         for n in &all {
             if n.is_option
                 || n.parent_id
@@ -385,8 +387,7 @@ impl PlanData {
             .iter()
             .filter(|n| !in_option.contains(n.id.as_str()))
             .collect();
-        let parents: std::collections::HashSet<&str> =
-            live.iter().filter_map(|n| n.parent_id.as_deref()).collect();
+        let parents: HashSet<&str> = live.iter().filter_map(|n| n.parent_id.as_deref()).collect();
         let drafts: Vec<&&&PlanNode> = live.iter().filter(|n| n.phase == "draft").collect();
         let missing = drafts
             .iter()

@@ -308,7 +308,14 @@ impl RunsDomain {
         } else {
             None
         };
-        let since = self.runs.rt().clock.now_iso();
+        // An agent may act on what it read before the person cancelled or paused the task, or a part
+        // above it: its worker did the work, which was checked and merged into the cancelled part
+        // (exploratory C34, 12/25). For the person and Quoll only what comes from now on counts.
+        let since = if call.caller.run.is_some() && call.caller.kind != Role::Captain {
+            String::new()
+        } else {
+            self.runs.rt().clock.now_iso()
+        };
         let brief = match p.brief {
             Some(b) => b,
             None => giving::hand(self.runs.rt(), &self.store, &task.id, role).await?,
@@ -319,10 +326,11 @@ impl RunsDomain {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,
                 format!(
-                    "{} was cancelled or paused meanwhile: no agent was started",
+                    "{} was cancelled or paused, or a task above it: no agent was started",
                     task.id
                 ),
-            ));
+            )
+            .with_hint("leave it, unless the person asks for this work again"));
         }
         // A leader started by hand gets the job a scheduled one gets; on a draft top-level task
         // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).

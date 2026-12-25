@@ -1,0 +1,23 @@
+# In an eval's own directory it commits its work, like trial-work. On the task itself it writes down
+# every message and whether the daemon let it log on the task, like writes-back.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sh: |
+                  case "$PWD" in
+                    *-try-*)
+                      echo work > work.txt
+                      git add -A
+                      git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work"
+                      ;;
+                    *)
+                      mkdir -p "$FAKE_AGENT_LOG_DIR/../told"
+                      if capi task log "$CAPTAIN_TASK_ID" --kind note --text "from the agent" --json > /dev/null 2>&1
+                      then W=allowed; else W=refused; fi
+                      printf 'write %s\n%s\n=====\n' "$W" "$FAKE_AGENT_INPUT" >> "$FAKE_AGENT_LOG_DIR/../told/$CAPTAIN_TASK_ID"
+                      ;;
+                  esac
+              - stop: 'Answered.'

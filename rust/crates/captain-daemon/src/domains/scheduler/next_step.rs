@@ -38,7 +38,18 @@ pub(in crate::domains) fn before_reopen(
     role: RunRole,
 ) -> Result<Option<Run>, CaptainError> {
     let worked = |r: &Run| r.role == role && !never_worked(r);
-    let Some(run) = last_run(c, task, worked)? else {
+    let mut last = last_run(c, task, worked)?;
+    // The version picked from an eval is the task's work, unless an agent went on with it since. One
+    // started anew was told neither that the work is there nor that it had passed.
+    if role == RunRole::Worker
+        && let Some(id) = c.task_get(task)?.task.task.picked_run_id
+    {
+        let picked = c.run_get(&id)?.run;
+        last = last
+            .filter(|r| r.created_at > picked.created_at)
+            .or(Some(picked));
+    }
+    let Some(run) = last else {
         return Ok(None);
     };
     Ok(c.reopened_since_run(task, &run.id)?.then_some(run))
@@ -249,14 +260,16 @@ impl<'a> Look<'a> {
         self.runs_of(id).iter().any(at_work) || (self.out.checking)(id)
     }
 
-    /// Whether an agent is at work on the task, or leads it or is about to.
+    /// Whether an agent is at work on the task or under it, a finished subtask included, or leads it
+    /// or is about to.
     pub(super) fn busy(&self, n: &TaskNode) -> bool {
         let leads = |p: &&TaskNode| {
             let mut runs = self.runs_of(&p.task.id).iter();
             (self.out.preparing)(&p.task.id)
                 || runs.any(|r| r.role == RunRole::Leader && at_work(r))
         };
-        self.at_work_on(&n.task.id) || self.above(n).iter().any(leads)
+        let under = self.tree(&n.task.id);
+        under.iter().any(|t| self.at_work_on(&t.task.id)) || self.above(n).iter().any(leads)
     }
 
     /// A card about the task or its subtree, or a question an agent above asked: the person has

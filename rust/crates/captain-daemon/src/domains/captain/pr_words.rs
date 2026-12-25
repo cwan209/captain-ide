@@ -15,8 +15,13 @@ use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
+pub use several::{is_named, is_of_others};
+pub use solve::says_to_solve;
+use solve::without_solving;
+
 mod given;
 mod several;
+mod solve;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,7 +61,7 @@ static FILLER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:can|could) you|you can|go ahead(?: and)?|for me|thank you|(?:the |this |that )?(?:prs?|pull requests?)|",
         r"please|pls|thanks|thx|ok|okay|yes|yep|as is|only|just|now|again|it|this|that|them|both|and)\b|",
-        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只都]|👍",
+        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只都也]|👍",
     ))
 });
 /// What a sentence of its own may say about the PR beside the order.
@@ -290,7 +295,7 @@ fn is_plain(words: &str, action: Action) -> bool {
 /// again" or one more order of the same kind holds them up.
 #[must_use]
 pub fn takes_back(later: &str, action: Action) -> bool {
-    let own = own_lines(later);
+    let own = without_solving(&own_lines(later), action);
     if matches!(action, Action::Merge | Action::Close) {
         let other = ACTIONS
             .iter()
@@ -333,7 +338,7 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         };
         words = all_words.replacen(given, " ", 1);
     }
-    let (words, repo_named) = without_repo(&words, url);
+    let (words, repo_named) = without_repo(&without_solving(&words, action), url);
     let (words, how_many) = match several(&spaced(&words)) {
         Some((words, how)) if text.is_none() => (words, Some(how)),
         _ => (words, None),
@@ -369,7 +374,7 @@ pub fn card_refusal(
     if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
     }
-    let Some(answer) = answered(question, answer) else {
+    let Some(answer) = answered(question, &without_solving(answer, action)) else {
         return Some(UNCLEAR.to_owned());
     };
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
@@ -381,12 +386,6 @@ pub fn card_refusal(
 #[must_use]
 pub fn is_card_of(question: &str, url: &str) -> bool {
     urls(question) == BTreeSet::from([url.to_owned()])
-}
-
-/// Whether the card `question` names the PR at `url`, alone or among others.
-#[must_use]
-pub fn is_named(question: &str, url: &str) -> bool {
-    urls(question).contains(url)
 }
 
 /// How `own` names PRs without a URL: `#41`, `PR 41`, `acme/site#41`, or a bare `41` when that is
@@ -556,6 +555,7 @@ mod tests {
             ("合一下", Action::Merge),
             ("直接合了", Action::Merge),
             ("41 直接合了", Action::Merge),
+            ("41 也合了吧", Action::Merge),
             ("没问题，合了吧", Action::Merge),
             ("那个 PR 我看过了，合了吧。", Action::Merge),
             ("关了吧", Action::Close),

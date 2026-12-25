@@ -52,8 +52,13 @@ impl Runs {
         self.store
             .query(|c| c.check_role_free(&id, prev.role, false))?;
         // Not open any more: a plain start says why it is refused.
-        if self.answers_for(&prev)?.is_none() {
+        let Some(task) = self.answers_for(&prev)? else {
             return self.start_run(req, "system").await;
+        };
+        // The person picked this model's version of the work.
+        if prev.trial_id.is_some() && task.model.is_none() {
+            req.model.clone_from(&prev.model);
+            req.effort.clone_from(&prev.effort);
         }
         lock(&self.st).briefed_again.insert(id.clone(), now);
         let _on = Preparing::new(self, id.clone());

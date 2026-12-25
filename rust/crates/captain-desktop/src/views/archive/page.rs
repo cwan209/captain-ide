@@ -296,10 +296,12 @@ impl ArchivePage {
                             t!("恢复", "Restore"),
                             cx,
                         )
-                        .on_click(cx.listener(move |p, _, window, cx| {
-                            let act = p.state.restore(&rid);
-                            p.act(act, window, cx);
-                        })),
+                        .on_click(parts::once(cx.listener(
+                            move |p, _, window, cx| {
+                                let act = p.state.restore(&rid);
+                                p.act(act, window, cx);
+                            },
+                        ))),
                     )
                     .child(
                         parts::secondary(
@@ -365,15 +367,20 @@ impl ArchivePage {
     }
 }
 
-/// 撤销 after a restore, with what the sidebar's archive sends. The page follows the store's event.
+/// Undo after a restore, with what the sidebar's archive sends; the task is back there, and shows it.
+/// The page follows the store's event.
 fn archive_again(id: &str, cx: &mut App) {
     let params = json!({"id": id, "stopRuns": true});
     let store = nav::store(cx);
+    store.update(cx, |s, cx| s.archiving(id, cx));
     let sent = store
         .read(cx)
         .call("task.archive", &params, &CallOptions::default(), cx);
-    cx.spawn(async move |cx| {
-        if let Err(e) = sent.await {
+    let id = id.to_owned();
+    cx.spawn(async move |cx| match sent.await {
+        Ok(_) => store.update(cx, |s, cx| s.archived(&id, cx)),
+        Err(e) => {
+            store.update(cx, |s, cx| s.archive_failed(&id, cx));
             cx.update(|cx| strip::failed(failed(t!("归档", "Archive"), &e), cx));
         }
     })

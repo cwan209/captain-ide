@@ -108,6 +108,31 @@ pub fn wait(cx: &mut TestAppContext, ms: u64) {
     }
 }
 
+/// The second half of a double click on `id`, for a test that lets the first half take effect.
+pub fn second_click(window: &mut Window, id: &'static str, cx: &mut gpui_kit::App) {
+    let position = window.find(id).bounds().center();
+    let (button, modifiers, click_count) = (MouseButton::Left, window.modifiers(), 2);
+    window.dispatch_event(
+        gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        }),
+        cx,
+    );
+}
+
 /// Clicks the element whose accessibility label is `label` (menu items have no ids).
 pub fn click_label(window: &mut Window, label: &str, cx: &mut gpui_kit::App) {
     let at = window.find_by_label(label).bounds().center();

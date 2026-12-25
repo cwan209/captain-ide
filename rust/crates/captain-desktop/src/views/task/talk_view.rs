@@ -14,11 +14,12 @@ use crate::ui::tone::Tone;
 #[must_use]
 pub fn view(
     talk: Talk,
+    picked: bool,
     input: &Entity<TermInput>,
     page: &Entity<TaskPage>,
     cx: &App,
 ) -> AnyElement {
-    let head = line(talk).map(|text| {
+    let head = line(talk, picked).map(|text| {
         let says = div()
             .id("talk-line")
             .test_support()

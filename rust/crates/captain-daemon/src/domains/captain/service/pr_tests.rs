@@ -234,3 +234,45 @@ fn the_rest_leaves_out_what_the_person_held_up() {
     };
     assert!(merges(other, quoll));
 }
+
+#[test]
+fn a_click_about_one_pr_does_not_hold_up_the_others() {
+    let other = "https://github.com/acme/site/pull/42";
+    let both: BTreeSet<String> = [PR, other].map(str::to_owned).into();
+    let merges = |question: &str, answer: &str| {
+        let card: Ask = serde_json::from_value(json!({
+            "id": "a_1", "author": "captain", "kind": "question", "body": question,
+            "options": ["Merge", "Leave it"],
+            "routeTo": "user", "state": "answered", "answer": answer, "closedBy": "user",
+            "createdAt": crate::clock::iso_from_ms(NOW - 8 * 60_000),
+            "answeredAt": crate::clock::iso_from_ms(NOW - 5 * 60_000),
+        }))
+        .unwrap();
+        let ready = row(
+            "m_0",
+            30,
+            Origin::CaptainSay,
+            CaptainMessageKind::AssistantText,
+            &format!("{PR} and {other} are ready"),
+        );
+        let click = format!("Answer to your question a_1:\n> {question}\n{answer}");
+        let items = [
+            ready,
+            said("m_1", 10, "剩下的 PR 都合并了吧"),
+            said("m_2", 5, &click),
+        ];
+        let p = PrOrder {
+            url: other.into(),
+            action: Action::Merge,
+            words: "剩下的 PR 都合并了吧".into(),
+            text: None,
+        };
+        order(&items, &[card], &p, NOW, &both, &both).is_ok()
+    };
+    let first = format!("Merge {PR}?");
+    assert!(merges(&first, "Merge") && merges(&first, "Leave it"));
+    // Typed, it may be about all of them; and one about this PR counts.
+    assert!(!merges(&first, "Merge it, and wait with the others"));
+    assert!(!merges(&format!("Merge {other}?"), "Leave it"));
+    assert!(!merges("Is the site down?", "wait"));
+}

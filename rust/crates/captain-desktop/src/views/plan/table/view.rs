@@ -237,6 +237,15 @@ impl TaskTable {
         cx.notify();
     }
 
+    pub(in crate::views::plan) fn show_archiving(
+        &mut self,
+        now: HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.data.archiving = now;
+        cx.notify();
+    }
+
     /// Keeps the cell being typed over, or drops what was kept once it is sent or closed.
     fn keep_cell(&self, cx: &mut Context<Self>) {
         // Not read yet: the editor already holds its words, but nothing is open.

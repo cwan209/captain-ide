@@ -31,8 +31,12 @@ export const FakePrSchema = z.object({
   headAt: z.string().default('2026-01-01T00:00:00Z'),
   /** When that was pushed; left out, GitHub does not tell. */
   pushedAt: z.string().optional(),
+  /** What its newest commit was made on; two for a merge. */
+  parents: z.array(z.string()).default([]),
   /** Commits it was at before, and when each was made and pushed. */
-  earlier: z.array(z.object({ sha: z.string(), at: z.string() })).default([]),
+  earlier: z
+    .array(z.object({ sha: z.string(), at: z.string(), parents: z.array(z.string()).default([]) }))
+    .default([]),
   /** What merging it made on the base. */
   mergeSha: z.string().nullable().default(null),
   headRef: z.string().default('feature'),

@@ -494,6 +494,13 @@ impl TaskPage {
         )
     }
 
+    /// The terminal shows a version from an eval.
+    fn of_eval(&self, cx: &App) -> bool {
+        let run = self.pane.as_ref().map(|p| &p.run);
+        run.and_then(|r| self.store.read(cx).data().runs.get(r))
+            .is_some_and(|r| r.variant.is_some())
+    }
+
     /// Sends the box's message; one that did not go through comes back into the box (12/22).
     pub(super) fn send_input(
         &mut self,

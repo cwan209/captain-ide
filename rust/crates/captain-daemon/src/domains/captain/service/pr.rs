@@ -4,7 +4,6 @@
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use captain_adapters::ReplyLanguage;
 use captain_core::domains::wiki::ArtifactListParams;
@@ -18,16 +17,16 @@ use serde_json::{Value, json};
 
 use super::Captain;
 use super::pr_begun::went_through;
+use super::pr_grew::grew;
 use super::pr_stacked::pointed_at_main;
 use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_named, is_pr, refusal, takes_back,
+    Action, Said, card_refusal, is_named, is_of_others, is_pr, refusal, says_to_solve, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
-use crate::domains::git::worktrees::before_main_came_in;
 use crate::domains::proc::Output;
 use crate::run_control::short_id;
 
@@ -54,25 +53,25 @@ pub(super) struct Seen {
     state: String,
     title: String,
     is_draft: bool,
-    head_ref_oid: String,
+    pub(super) head_ref_oid: String,
     pub(super) base_ref_name: String,
     #[serde(default)]
-    head_ref_name: String,
+    pub(super) head_ref_name: String,
     /// Of the repository it comes from, a fork maybe. None once that is deleted.
     #[serde(default)]
-    head_repository: Option<Named>,
+    pub(super) head_repository: Option<Named>,
     #[serde(default)]
-    head_repository_owner: Option<Login>,
+    pub(super) head_repository_owner: Option<Login>,
 }
 
 #[derive(Debug, Deserialize)]
-struct Named {
-    name: String,
+pub(super) struct Named {
+    pub(super) name: String,
 }
 
 #[derive(Debug, Deserialize)]
-struct Login {
-    login: String,
+pub(super) struct Login {
+    pub(super) login: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +102,10 @@ fn spoken(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     m.origin == Origin::User && m.kind == CaptainMessageKind::UserText && !is_recalled(items, &m.id)
 }
 
+fn is_choice(card: &Ask, answer: &str) -> bool {
+    card.options.iter().any(|o| o.trim() == answer.trim())
+}
+
 /// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
 /// repository, empty where GitHub was not asked.
 fn order(
@@ -125,11 +128,18 @@ fn order(
         .take(NEWEST)
         .collect();
     // The person's click on a card also stands in the chat, a moment later and with the question
-    // around it, which is no plain order: the card is judged below, by the answer alone.
+    // around it, which is no plain order: the card is judged below, by the answer alone. One about
+    // other PRs says nothing of this one, unless they typed more than a choice: "Merge" for #1 held
+    // up the rest (real Claude, 12/25).
     let of_card = |m: &CaptainMessage| {
         cards.iter().any(|a| {
             let start = format!("Answer to your question {}:", short_id(&a.id));
-            is_named(&a.body, &p.url) && m.body.starts_with(&start)
+            let answer = a.answer.as_deref().unwrap_or_default();
+            let of_others = || {
+                is_of_others(&a.body, &p.url)
+                    && (is_choice(a, answer) || !takes_back(answer, p.action))
+            };
+            m.body.starts_with(&start) && (is_named(&a.body, &p.url) || of_others())
         })
     };
     let held_since = |at: &str| {
@@ -278,42 +288,6 @@ pub(super) async fn gh(args: &[&str]) -> Result<Output, CaptainError> {
     }
 }
 
-/// Whether the PR's newest commit came after `since_ms`: the person has not seen it then. The
-/// daemon's own merges of the default branch change nothing of what they saw.
-async fn grew(home: &Path, url: &str, head: &Seen, since_ms: i64) -> Result<bool, CaptainError> {
-    let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
-    // `host/o/r` where it is not github.com.
-    let (host, repo) = match repo.split_once('/') {
-        Some((host, rest)) if rest.contains('/') => (host, rest),
-        _ => ("github.com", repo),
-    };
-    let sha = &before_main_came_in(home, &head.head_ref_oid, since_ms);
-    let passed_over = *sha != head.head_ref_oid;
-    let path = format!("repos/{repo}/commits/{sha}");
-    let date = ".commit.committer.date";
-    let out = gh(&["api", &path, "--hostname", host, "--jq", date]).await?;
-    let made_later = ms_from_iso(out.stdout.trim()).is_none_or(|t| t > since_ms);
-    let pushed = pushed(host, head, sha).await;
-    // Under such a merge, one GitHub never had as the newest went out along with it.
-    Ok(made_later || pushed.map_or(passed_over, |t| t > since_ms))
-}
-
-/// When `sha` was pushed as the PR's newest commit. An agent commits, tests and only then pushes, so a
-/// commit older than the person's words may still be one they never saw. None where GitHub does not
-/// tell: the commit's own date has to do, or no order for such a PR would ever be carried out.
-async fn pushed(host: &str, seen: &Seen, sha: &str) -> Option<i64> {
-    let (owner, repo) = (&seen.head_repository_owner, &seen.head_repository);
-    let (owner, repo) = (&owner.as_ref()?.login, &repo.as_ref()?.name);
-    let path = format!("repos/{owner}/{repo}/activity");
-    let branch = format!("ref=refs/heads/{}", seen.head_ref_name);
-    let of_it = format!(".[] | select(.after == \"{sha}\") | .timestamp");
-    let get = ["api", "--method", "GET", &path, "--hostname", host];
-    let what = ["-f", &branch, "-f", "per_page=100", "--jq", &of_it];
-    let out = gh(&[&get[..], &what[..]].concat()).await.ok()?;
-    // Newest first.
-    ms_from_iso(out.stdout.lines().next()?.trim())
-}
-
 pub(super) async fn look(url: &str) -> Result<Seen, CaptainError> {
     let fields =
         "state,title,isDraft,headRefOid,baseRefName,headRefName,headRepository,headRepositoryOwner";
@@ -391,7 +365,7 @@ impl Captain {
             ));
         }
         let begun = self.pr_orders.lock().await;
-        let (source, said_at) = self.ordered(p).await?;
+        let (source, said_at, solves) = self.ordered(p).await?;
         let seen = look(&p.url).await?;
         let (action, url) = (p.action.name(), p.url.as_str());
         let row = format!("{DONE}{action} {url} {source}");
@@ -410,7 +384,8 @@ impl Captain {
             seen
         };
         let judged = !done && matches!(p.action, Action::Merge | Action::Approve);
-        if judged && grew(&self.opts.home, url, &seen, said_at).await? {
+        let since = (said_at, solves && own);
+        if judged && grew(&self.opts.home, url, &seen, since).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
         }
@@ -472,8 +447,9 @@ impl Captain {
             .ok_or_else(|| CaptainError::new(ErrorCode::Forbidden, no))
     }
 
-    /// The person's message or card that asks for `p`, and when they wrote it.
-    async fn ordered(&self, p: &PrOrder) -> Result<(String, i64), CaptainError> {
+    /// The person's message or card that asks for `p`, when they wrote it, and whether it says to
+    /// solve conflicts first.
+    async fn ordered(&self, p: &PrOrder) -> Result<(String, i64, bool), CaptainError> {
         let page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(200),
@@ -508,7 +484,11 @@ impl Captain {
         let at = message
             .map(|m| m.created_at.as_str())
             .or_else(|| card.and_then(|a| a.answered_at.as_deref()));
-        Ok((id, at.and_then(ms_from_iso).unwrap_or_default()))
+        let said = message
+            .map(|m| m.body.as_str())
+            .or_else(|| card.and_then(|a| a.answer.as_deref()));
+        let at = at.and_then(ms_from_iso).unwrap_or_default();
+        Ok((id, at, said.is_some_and(says_to_solve)))
     }
 }
 

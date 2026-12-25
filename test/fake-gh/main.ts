@@ -105,12 +105,19 @@ function main(): number {
   }
   const commit = /^repos\/(.+)\/commits\/([^/]+)$/.exec(args[1] ?? '');
   if (args[0] === 'api' && commit !== null) {
-    const at = state.prs
+    const of = state.prs
       .filter((p) => p.repo === commit[1])
-      .flatMap((p) => [{ sha: p.headSha, at: p.headAt }, ...p.earlier])
-      .find((c) => c.sha === commit[2])?.at;
-    process.stdout.write(`${at ?? ''}\n`);
-    return at === undefined ? 1 : 0;
+      .flatMap((p) => [{ sha: p.headSha, at: p.headAt, parents: p.parents }, ...p.earlier])
+      .find((c) => c.sha === commit[2]);
+    const parents = args.at(-1)?.includes('.parents') === true ? (of?.parents ?? []) : [];
+    process.stdout.write(`${[of?.at ?? '', ...parents].join(' ')}\n`);
+    return of === undefined ? 1 : 0;
+  }
+  const compare = /^repos\/(.+)\/compare\/main\.\.\.(.+)$/.exec(args[1] ?? '');
+  if (args[0] === 'api' && compare !== null) {
+    const landed = state.prs.some((p) => p.mergeSha === compare[2]);
+    process.stdout.write(landed ? '0\n' : '1\n');
+    return 0;
   }
   const activity = /^repos\/(.+)\/activity$/.exec(args[3] ?? '');
   if (args[0] === 'api' && activity !== null) {

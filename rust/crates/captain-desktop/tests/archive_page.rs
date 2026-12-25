@@ -107,12 +107,13 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
     });
-    app.window(cx, |w, cx| w.click("restore-t_old", cx));
+    app.window(cx, |w, cx| w.double_click("restore-t_old", cx));
     let restored: Vec<_> = app
         .calls(cx)
         .into_iter()
         .filter(|c| c.method == "task.unarchive")
         .collect();
+    assert_eq!(restored.len(), 1, "a double click is one press");
     assert_eq!(restored[0].params["id"], "t_old");
     // One press takes the restore back.
     app.window(cx, |w, cx| {

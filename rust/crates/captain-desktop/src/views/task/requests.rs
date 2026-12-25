@@ -13,6 +13,7 @@ const CAPTAIN: &str = "note: Quoll passed on a request to ";
 
 /// The messages to its agents, oldest first. A question about the finished task asks for nothing,
 /// and what was typed in a terminal can be anything.
+/// Nor does 接着做, which the button of a stopped agent sends.
 #[must_use]
 pub fn requests(history: &[Item]) -> Vec<String> {
     history
@@ -29,7 +30,8 @@ pub fn requests(history: &[Item]) -> Vec<String> {
                 let rest = i.text.strip_prefix(CAPTAIN).or_else(old)?;
                 rest.split_once(": ")?.1
             };
-            Some(said.trim().to_owned()).filter(|s| !s.is_empty())
+            Some(said.trim().to_owned())
+                .filter(|s| !s.is_empty() && !captain_protocol::only_go_on(s))
         })
         .collect()
 }
@@ -61,6 +63,7 @@ mod tests {
                 "task.logged",
                 &format!("{person} (message): 只写到 c.txt 就行"),
             ),
+            item("task.logged", &format!("{person} (message): 接着做")),
             item("task.updated", "intent: verify → done"),
             item(
                 "task.logged",
@@ -97,7 +100,7 @@ mod tests {
             text(&requests(&h)),
             "· 只写到 c.txt 就行\n· 输出改成 hi: 全部\n· add a README\n· say Captain"
         );
-        assert_eq!(requests(&h[..3]).len(), 1);
-        assert!(requests(&h[1..4]).is_empty());
+        assert_eq!(requests(&h[..4]).len(), 1);
+        assert!(requests(&h[1..5]).is_empty());
     }
 }

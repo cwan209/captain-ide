@@ -321,7 +321,9 @@ impl ConnectorsPage {
             },
             cx,
         )
-        .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx)));
+        .on_click(parts::once(
+            cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx)),
+        ));
         // Wraps rather than overflows: at a narrow page the role chips and sign-in drop to their
         // own line instead of running under the Captain panel.
         let head = h_flex()
