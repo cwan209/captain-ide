@@ -84,6 +84,19 @@ async function wished(wish: string) {
   return { w, task, show, finish, told };
 }
 
+/**
+ * What comes of the merge once Quoll's own check of the PR is over: a conflict seen on GitHub makes
+ * it look at the PR again, and the merge waits for that.
+ */
+async function mergeAfterCheck(w: World): Promise<string> {
+  let out = '';
+  await until('the check to end', async () => {
+    out = await asQuoll(w, MERGE);
+    return !out.includes('is not done and checked');
+  });
+  return out;
+}
+
 describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 120_000 }, () => {
   test('holds for that task, once GitHub has nothing against it', async () => {
     const { w, show, finish, told } = await wished(WISH);
@@ -109,11 +122,11 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
 
     // A commit the check did not see.
     await show({ checks: 'SUCCESS', headSha: 'f'.repeat(40) });
-    expect(await asQuoll(w, MERGE)).toContain('Not done');
+    expect(await mergeAfterCheck(w)).toContain('Not done');
     expect(merges(w)).toEqual([]);
 
     await show({ checks: 'SUCCESS' });
-    expect(await asQuoll(w, MERGE)).toContain('已合并');
+    expect(await mergeAfterCheck(w)).toContain('已合并');
     expect(merges(w)).toEqual([URL]);
   });
 
