@@ -23,7 +23,9 @@ use serde_json::json;
 
 use crate::domains::tasks::{TaskTreeParams, load_task};
 use crate::error::{ErrorExt, OrInternal, conflict, internal, not_found};
-use crate::model::{CommentField, Plan, PlanSection, TaskDep, TaskIntent, TaskNode, TaskPhase};
+use crate::model::{
+    CommentField, Plan, PlanSection, TaskDep, TaskIntent, TaskNode, TaskPhase, TaskVerify,
+};
 use crate::sql::{execute, object, query_one, resolve_id};
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
@@ -234,6 +236,7 @@ pub fn plan_markdown(
             n.task.is_option.then(|| "option".to_owned()),
             (n.task.phase == TaskPhase::Draft).then(|| "draft".to_owned()),
             (n.task.pr_per_subtask == Some(true)).then(|| "a PR per task".to_owned()),
+            (n.task.verify == Some(TaskVerify::Own)).then(|| "checked by itself".to_owned()),
         ]
         .into_iter()
         .flatten()

@@ -312,6 +312,7 @@ impl Tasks {
         let out = self.store.command(call, |c, ctx| {
             decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
             decided::refuse_dropping(c, &call.caller, &p.id, p.patch.intent)?;
+            fewer_checks::refuse(c, &call.caller, &p.id, p.patch.verify)?;
             decided::refuse_leaving_open(c, &call.caller, &p.id, p.patch.intent)?;
             c.task_update(ctx, &p)
         })?;
@@ -556,6 +557,7 @@ impl Domain for Tasks {
 mod archive;
 pub(crate) mod decided;
 mod deleting;
+mod fewer_checks;
 pub mod inherit;
 pub mod input;
 mod moves;
