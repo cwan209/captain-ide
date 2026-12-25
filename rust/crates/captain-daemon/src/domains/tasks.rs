@@ -309,6 +309,7 @@ impl Tasks {
         let out = self.store.command(call, |c, ctx| {
             decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
             decided::refuse_dropping(c, &call.caller, &p.id, p.patch.intent)?;
+            fewer_checks::refuse(c, &call.caller, &p.id, p.patch.verify)?;
             c.task_update(ctx, &p)
         })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).
@@ -552,6 +553,7 @@ impl Domain for Tasks {
 mod archive;
 pub(crate) mod decided;
 mod deleting;
+mod fewer_checks;
 pub mod inherit;
 pub mod input;
 mod moves;

@@ -5,7 +5,7 @@ import { TaskReportSchema } from '../entities/report.ts';
 import { TaskResultSchema } from '../entities/result.ts';
 import { FailedPrSchema, TaskPrSchema } from '../entities/source.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
-import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
+import { SizeSchema, TaskPhaseSchema, TaskVerifySchema } from '../enums.ts';
 import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY, USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
@@ -59,6 +59,8 @@ export const taskMethods = defineMethods('task', {
       noRepo: z.boolean().optional(),
       /** Top-level only (1.41.0): each direct subtask gets its own draft PR, the task itself none. */
       prPerSubtask: z.boolean().optional(),
+      /** What a verifier checks here (1.78.0). */
+      verify: TaskVerifySchema.optional(),
     }),
     result: z.object({ task: TaskSchema }),
     mutates: true,
