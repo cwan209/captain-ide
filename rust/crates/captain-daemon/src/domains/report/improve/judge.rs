@@ -17,7 +17,7 @@ const MOST_EVIDENCE: usize = 6;
 const RULES: &str = r#"Below are facts that were counted over the finished and running tasks of one repository. A program called Quoll runs the tasks: a leader splits each into subtasks, workers do them, verifiers check them, and the person approves the plan at the start and should then be left alone.
 Name at most 3 things to change. What counts, in this order:
 1. The person's attention: being called back to a task after they approved its plan. Which of these calls needed a decision that only they could make? What else could Quoll have settled itself, asked in the plan, or left unsaid?
-2. Time.
+2. Time: what waited for something it did not need, what was done twice, what ran one after the other.
 3. Tokens and money.
 
 One point for each cause, not for each call: put calls with the same cause together, and every fact it rests on in "facts". Look above all for work that is the same each time and needs no thinking, such as starting the site, making test data, signing in and opening a page: that can be ONE script in the repository, with the agent left to judge what it sees. Say so only when the commands of several runs show the same steps.
@@ -107,7 +107,12 @@ fn steps(given: Vec<String>) -> Vec<String> {
 fn saves(on: &[&Fact]) -> Saves {
     if on.iter().any(|f| f.kind == FactKind::CalledBack) {
         Saves::Attention
-    } else if on.iter().any(|f| f.kind == FactKind::Repeated) {
+    } else if on.iter().any(|f| {
+        matches!(
+            f.kind,
+            FactKind::Pace | FactKind::Again | FactKind::Repeated
+        )
+    }) {
         Saves::Time
     } else {
         Saves::Tokens
