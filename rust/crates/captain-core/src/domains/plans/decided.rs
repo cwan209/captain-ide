@@ -56,7 +56,7 @@ pub(crate) fn section(lines: &[String], since: &[String]) -> Option<String> {
         String::new()
     } else {
         format!(
-            "\n\nAfter the approval the person wrote this in the chat, word for word. Where it says something else than a line above, it is the newer decision and holds instead, and a later one here holds before an earlier one: no need to ask them again.\n\n{}",
+            "\n\nAfter the approval the person wrote this, word for word. Where it says something else than a line above, it is the newer decision and holds instead, and a later one here holds before an earlier one: no need to ask them again.\n\n{}",
             since.join("\n")
         )
     };
