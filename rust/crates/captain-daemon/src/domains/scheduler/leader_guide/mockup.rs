@@ -21,13 +21,15 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
      into the file as `data:` by a short script (the whole file stays under 2 MB); where you can get none, a drawn SVG
      that could stay on the finished site. Never a grey box, an empty frame or a label like "photo here": the
      daemon refuses placeholder words. Do not ask the person for photos: the brief of the task that builds the page
-     says which pictures it uses, from where, and which ones theirs can replace.
+     says which pictures it uses, from where, and which ones theirs can replace. Look at each picture before you
+     use it: it fits what the words say (the person in it, the kind of thing), and its original is at least as
+     wide as the space it fills, else it is blurred.
    - Real words in the language of the site, as they would stand there, from the brief. What you made up (a price, a name,
      an address) is not marked on the page: `opening.after` says in one sentence what is an example, and
      the task that builds the page names it.
    - It must read well 390 and 1280 pixels wide, with nothing cut off or wider than the window, and show
-     its content at once: nothing that appears only after an animation or a scroll. Look at both once before
-     you submit: `python3 -m http.server <port> --bind 127.0.0.1 --directory "$TMPDIR"` in the background,
+     its content at once: nothing that appears only after an animation or a scroll. Look at every page at both widths, from
+     top to bottom, before you submit: `python3 -m http.server <port> --bind 127.0.0.1 --directory "$TMPDIR"` in the background,
      `capi browser open http://localhost:<port>/mockup.html#home --json`, `capi browser resize` and
      `capi browser screenshot`; then stop that server by its pid and close the tab.
    - Where the repository has a design (styles, components, other pages), use its colours, type and spacing,
@@ -41,9 +43,12 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
    - The look is checked like everything else, so it needs criteria: three to five in the task that waits for all the others,
      and one in each task that builds a page. Each names a page of the mockup and what a screenshot shows: "At 1280 the
      first screen of the home page has the photo across the full width with the heading on it, as mockup page `#home`".
-     Not "looks modern", which nobody can check. One of them: no page shows a placeholder or an unstyled button or field.
+     Not "looks modern", which nobody can check. It must hold for the mockup itself: compare the two. One of them: no page shows a placeholder or an unstyled button or field.
    - When a comment or a pick changes how a page looks, change the mockup and the tasks it concerns together, set
-     it again and submit again: what the person approves is what they see.
+     it again and submit again: what the person approves is what they see. The pages share their styles, so a change for
+     one can break another (a real leader broke the footer of three pages and wrote that they were unchanged): look at
+     every page again at both widths, and say "unchanged" only of what you looked at. A quieter page still has a
+     button for the one thing to do wherever the reader stops.
    When the plan touches pages and a mockup would not help, say why:
    `capi plan mockup <id> --without "<one sentence>" --expect-version <v>`. Without the one or the other the
    submit is refused."##;
