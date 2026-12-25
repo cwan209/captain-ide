@@ -22,6 +22,7 @@ fn data() -> (PlanData, PlanDoc) {
     };
     let doc = PlanDoc {
         plan: Some(Plan {
+            mockup: None,
             prose: "目标：两周内上线".into(),
             version: 1,
             parts: None,
@@ -45,6 +46,7 @@ fn range_of(doc: &PlanDoc, s: &str) -> Range<usize> {
 
 fn thread(id: &str, field: Field, anchor: Option<Anchor>, state: &str) -> Thread {
     Thread {
+        spot: None,
         id: id.into(),
         task_id: "t_a".into(),
         field,
@@ -121,6 +123,7 @@ fn context_is_cut_at_32_utf16_units() {
     let (mut d, mut doc) = data();
     let long = "甲".repeat(40);
     doc.plan = Some(Plan {
+        mockup: None,
         prose: format!("{long}乙{long}"),
         version: 1,
         parts: None,
