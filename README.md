@@ -13,8 +13,8 @@ A personal tool, early, and in daily use by its author. Agents are
 
 - **Quoll.app**: the native macOS app, with real terminals inside. English by default; 中文 is in the
   Language menu.
-- **`capi`**: the command line, for macOS and Linux. It does everything the app does. After v0.3.3 it is
-  also called `quoll`.
+- **`capi`**: the command line, for macOS and Linux. It does everything the app does, and
+  is also called `quoll`.
 
 A background daemon owns the agents, so closing the app never stops the work.
 
@@ -31,9 +31,8 @@ less install.sh && sh install.sh --workspace ~/repos   # the folder your reposit
 It checks the release signature and needs no sudo. Then open the app. On Linux there is no app: keep
 `CAPTAIN_WORKSPACE=~/repos capi daemon run` running.
 
-This page describes `main`. The latest release, v0.3.3, is older: it installs as `Captain.app`, opens in
-Chinese, and runs workers in a strict sandbox. Quoll was called Captain until December 2026, and folders
-and settings keep that name (`~/.captain`, `CAPTAIN_*`).
+Quoll was called Captain until December 2026, and folders and settings keep that name (`~/.captain`,
+`CAPTAIN_*`).
 
 > **Agents have your access.** They load your Claude Code settings, and Claude's auto mode is all that
 > checks their commands: it is a model's judgement, not a wall. To close your keys and personal settings
