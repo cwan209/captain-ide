@@ -2,7 +2,7 @@ use super::{End, parse};
 use crate::ui::diagram::parse::Dir;
 
 /// The tables of the plan Luke read as a block of made-up code (12/25).
-const SCHOOL: &str = r#"erDiagram
+pub(in crate::ui::diagram) const SCHOOL: &str = r#"erDiagram
   teachers ||--o{ sessions : "logs in"
   students ||--o{ lessons : ""
   students ||--o{ payments : ""

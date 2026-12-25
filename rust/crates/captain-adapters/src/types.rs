@@ -28,8 +28,8 @@ pub use check_call::{CheckCall, CheckEnd};
 pub use posting::{Post, Posting};
 pub use question::{Answer, NoAnswer, Question, QuestionPlan};
 pub use session::{
-    ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
-    StepKind, StepTokens,
+    ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionCommand, SessionContext,
+    SessionStep, StepKind, StepTokens,
 };
 pub use step::ToolStep;
 pub use tool_talk::ToolTalk;
@@ -745,6 +745,10 @@ pub trait Adapter: Send + Sync {
     /// What the agent said at the end of its last finished turn.
     fn session_closing(&self, _log: &str) -> Option<ClosingReply> {
         None
+    }
+    /// Every shell command of the session, whole, without what looks like a secret.
+    fn session_commands(&self, _log: &str) -> Vec<SessionCommand> {
+        Vec::new()
     }
 }
 

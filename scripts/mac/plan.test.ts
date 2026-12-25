@@ -12,9 +12,12 @@ import {
   retryOf,
   keepBuild,
   macCheckPassed,
+  NoRoom,
   processTree,
   pullHead,
+  Refused,
   scopeOf,
+  stopped,
 } from './plan.ts';
 
 const opts = { jobs: 4, screens: '/r/screens', bless: false };
@@ -107,6 +110,18 @@ describe('Mac mini check', () => {
     expect(gateAction(gate('completed', 'success'))).toBe('none');
     expect(gateAction(gate('in_progress', null))).toBe('wait');
     expect(gateAction({ check_runs: [] })).toBe('none');
+  });
+
+  it('calls only a commit it refuses an error, not trouble on the Mac', () => {
+    expect(stopped(new Refused('on no branch'))).toEqual({
+      state: 'error',
+      description: 'on no branch',
+    });
+    expect(stopped(new NoRoom('only 20 GB free\nmore'))).toEqual({
+      state: 'pending',
+      description: 'waits for disk space: only 20 GB free',
+    });
+    expect(stopped('git fetch failed').state).toBe('pending');
   });
 
   it('leaves room on the disk', () => {

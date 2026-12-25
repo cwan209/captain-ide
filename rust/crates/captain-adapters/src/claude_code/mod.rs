@@ -5,6 +5,7 @@ pub mod approval;
 mod check_call;
 mod check_places;
 pub mod closing_log;
+pub mod commands_log;
 pub mod context_log;
 mod draft;
 mod gh_post;
@@ -42,7 +43,7 @@ use serde_json::json;
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, ClosingReply, InboxFrame, InboxMessage,
     LaunchKind, LaunchPlan, MessageSource, PlanError, Posting, Priority, RawSignal, RunContext,
-    ScreenProbe, SendAction, SessionContext, SessionStep, SignalSource, SpawnSpec,
+    ScreenProbe, SendAction, SessionCommand, SessionContext, SessionStep, SignalSource, SpawnSpec,
 };
 
 /// What a program prints to colour text, move the cursor or set a title. Only the ESC taken off, a
@@ -415,6 +416,10 @@ impl Adapter for ClaudeCode {
 
     fn session_closing(&self, log: &str) -> Option<ClosingReply> {
         closing_log::closing(log)
+    }
+
+    fn session_commands(&self, log: &str) -> Vec<SessionCommand> {
+        commands_log::commands(log)
     }
 
     fn session_unchecked(&self, log: &str, since: &str) -> bool {
