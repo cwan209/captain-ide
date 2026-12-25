@@ -24,7 +24,7 @@ pub use awaits::awaits_checks;
 pub use both::agrees_in_chat;
 use both::only_about;
 use ranges::{TWO_OR_MORE, in_full};
-use said_yes::without_their_yes;
+use said_yes::{their_yes, waited_for};
 pub use several::{is_named, is_of_others};
 use solve::without_solving;
 pub use solve::{promises_to_solve, says_to_solve};
@@ -391,8 +391,11 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     if text.is_none() {
         words = only_about(&words, action);
     }
-    if action == Action::Merge {
-        without_their_yes(&words.clone()).clone_into(&mut words);
+    let mut said_yes = None;
+    if action == Action::Merge
+        && let Some((who, rest)) = their_yes(&words)
+    {
+        (said_yes, words) = (Some(who), rest);
     }
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.
@@ -427,6 +430,14 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     }
     if !is_plain(&words, action) {
         return Some("the person's words say more than a plain order to do this now".to_owned());
+    }
+    let names_none = how_many.is_none() && numbers(&words, &BTreeSet::new()).is_empty();
+    if names_none
+        && urls(&words).is_empty()
+        && said.own.contains(url)
+        && said_yes.is_some_and(|who| waited_for(&said.before, &who, url))
+    {
+        return None;
     }
     which(said, &words, (repo_named, how_many), action, url)
 }

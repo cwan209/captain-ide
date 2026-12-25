@@ -6,15 +6,15 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{all, matches, regex};
+use super::{all, matches, regex, urls};
 
-/// Somebody's yes at the start of the words, up to the pause behind it. Nothing about what it was
-/// for: "Rosa 说 #4 可以了" may be about another PR.
+/// Somebody's yes at the start of the words, up to the pause behind it. What it was for may stand
+/// there only as a number: "Rosa 说 names 可以了，合吧" says which one in words nobody reads here.
 static YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)^\s*(?:(?:好[了的]?|嗯|对了|ok(?:ay)?|good news)[,，\s]+)?(?:",
         r"([\p{Han}a-z][\p{Han}\w .'’-]{0,20}?)\s*(?:看过?了?[,，\s]*)?",
-        r"(?:(?:回复|回我|回)?说(?:是)?\s*(?:可以|行|没问题|没意见|同意|ok)|点头|同意|批准|签字|拍板)\s*(?:了|啦|的)*|",
+        r"(?:(?:回复|回我|回)?说(?:是)?\s*(#\s*\d+\s*)?(?:可以|行|没问题|没意见|同意|ok)|点头|同意|批准|签字|拍板)\s*(?:了|啦|的)*|",
         r"([a-z][\w .'’-]{0,20}?)\s+(?:(?:just|has|have|already|also)\s+)*(?:",
         r"(?:says?|said)\s+(?:(?:it|that|this)(?:['’]s|\s+is|\s+looks?)\s+)?(?:all\s+)?(?:fine|ok(?:ay)?|good|yes|lgtm)|",
         r"(?:signed|signs) (?:it )?off(?: on (?:it|this))?|approved(?: (?:it|this))?|agreed|is (?:fine|ok|okay|happy) with (?:it|this))",
@@ -29,19 +29,42 @@ static NO_YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
-/// `words` without a yes of somebody else that comes before them, when there is more than that.
-pub(super) fn without_their_yes(words: &str) -> &str {
-    let Some(found) = all(&YES).and_then(|r| r.captures(words)) else {
-        return words;
-    };
-    let whole = found.get(0).map_or("", |m| m.as_str());
-    let rest = words.get(whole.len()..).unwrap_or_default();
+/// A yes of somebody else at the start of `words`: whose, and the words without it. `None` when there
+/// is none, or nothing more than that.
+pub(super) fn their_yes(words: &str) -> Option<(String, String)> {
+    let found = all(&YES)?.captures(words)?;
+    let rest = words.get(found.get(0)?.end()..)?;
     // "没问题" is a yes with a "no" in it, so only what stands before the verb is looked at.
-    let who = found.get(1).or_else(|| found.get(2));
-    if rest.trim().is_empty() || who.is_none_or(|w| matches(&NO_YES, w.as_str())) {
-        return words;
+    let who = found.get(1).or_else(|| found.get(3))?.as_str();
+    if rest.trim().is_empty() || matches(&NO_YES, who) {
+        return None;
     }
-    rest
+    // "Rosa 说 #4 可以了，合吧" orders the merge of #4, unless the order names one itself.
+    let rest = match found.get(2) {
+        Some(_) if rest.contains(['#', '/']) => return None,
+        Some(pr) => format!("{} {rest}", pr.as_str().trim()),
+        None => rest.to_owned(),
+    };
+    Some((who.trim().trim_end_matches("那边").trim().to_owned(), rest))
+}
+
+/// Whether the last message in the chat with PRs in it says of the PR at `url`, and of no other, that
+/// it has to do with `who`: a list with "#4 等 Rosa 点头" and "#5 waits for Ines" (real Claude, 12/25).
+pub(super) fn waited_for(before: &[&str], who: &str, url: &str) -> bool {
+    if who.chars().count() < 2 {
+        return false;
+    }
+    let name = regex::escape(who);
+    let Some(name) = regex(&format!(r"(?i)(?:^|[^a-z0-9]){name}(?:$|[^a-z0-9])")) else {
+        return false;
+    };
+    let Some(last) = before.iter().rev().find(|t| !urls(t).is_empty()) else {
+        return false;
+    };
+    let lines = last.split(['\n', '。', '；', ';']);
+    let mut of_them = lines.filter(|l| name.is_match(l)).map(urls).peekable();
+    // A line that names them and no PR may be about any.
+    of_them.peek().is_some() && of_them.all(|prs| prs.len() == 1 && prs.contains(url))
 }
 
 #[cfg(test)]
@@ -56,11 +79,12 @@ mod tests {
             ("Tomas 看过了，说行，合吧", "合吧"),
             ("设计那边点头了，#4 合了吧", "#4 合了吧"),
             ("好了，Rosa 同意了。合并吧", "合并吧"),
+            ("Rosa 说 #4 可以了，合吧", "#4 合吧"),
             ("Ines says it's fine, merge it", "merge it"),
             ("Ines signed off, merge #4", "merge #4"),
             ("Ines has approved it, so merge it", "merge it"),
         ] {
-            assert_eq!(without_their_yes(words), rest, "{words}");
+            assert_eq!(their_yes(words).unwrap().1, rest, "{words}");
         }
     }
 
@@ -75,7 +99,8 @@ mod tests {
             "等 Rosa 说可以了，合吧",
             "要 Rosa 同意，合并前问问",
             "Rosa 明天说可以，合吧",
-            "Rosa 说 #4 可以了，合吧",
+            "Rosa 说 #4 可以了，#5 合吧",
+            "Rosa 说 names 可以了，合吧",
             "names 那个 Rosa 同意了，合吧",
             "names 可以了，合吧",
             "没人同意，合吧",
@@ -87,7 +112,29 @@ mod tests {
             "Nobody said yes, merge it",
             "Ines says it's fine but slow, merge it",
         ] {
-            assert_eq!(without_their_yes(words), words, "{words}");
+            assert_eq!(their_yes(words), None, "{words}");
         }
+    }
+
+    #[test]
+    fn whose_yes_it_is_says_which_pr_was_waited_for() {
+        let pr = |n: u8| format!("https://github.com/acme/app/pull/{n}");
+        let list = format!(
+            "两个都做完了：\n- [#4 Money]({}) 等 Rosa 点头\n- [#5 Names]({}) waits for Ines",
+            pr(4),
+            pr(5)
+        );
+        let chat = ["早", list.as_str(), "好的"];
+        assert!(waited_for(&chat, "Rosa", &pr(4)));
+        assert!(waited_for(&chat, "ines", &pr(5)));
+        for (who, n) in [("Rosa", 5), ("Ines", 4), ("Tom", 4), ("Ros", 4)] {
+            assert!(!waited_for(&chat, who, &pr(n)), "{who} {n}");
+        }
+        let both = format!("{list}\nRosa 还想看一下第二个");
+        assert!(!waited_for(&[&both], "Rosa", &pr(4)), "a line with no PR");
+        let one_line = format!("{} 等 Rosa，{} 等 Ines", pr(4), pr(5));
+        assert!(!waited_for(&[&one_line], "Rosa", &pr(4)), "which is whose");
+        let newer = format!("{} 做完了", pr(6));
+        assert!(!waited_for(&[&list, &newer], "Rosa", &pr(4)), "older news");
     }
 }
