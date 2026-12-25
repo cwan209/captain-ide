@@ -24,6 +24,8 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
      says which pictures it uses, from where, and which ones theirs can replace. Look at each picture before you
      use it: it fits what the words say (the person in it, the kind of thing), and its original is at least as
      wide as the space it fills, else it is blurred.
+     When the person asks for visible placeholders, that wins: still a fitting picture, with a small tag on it in the
+     page's own style ("example photo"), and a criterion that says so.
    - Real words in the language of the site, as they would stand there. Headings and descriptions are yours to write. What a
      visitor takes for a fact about the person or their business (a name, years of experience, a price, an address,
      a review, a recording said to be theirs) comes from the person, or you leave it out. Where the page needs it
