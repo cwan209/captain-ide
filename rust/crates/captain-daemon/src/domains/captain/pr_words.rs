@@ -4,7 +4,7 @@
 //! asks on a card, and a wrong no costs one click, a wrong yes a merge. So it knows what an order
 //! looks like, not what spoils one: a word it does not know ("tomorrow", "谁") makes it no order.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -22,6 +22,7 @@ use solve::without_solving;
 
 mod beside;
 mod given;
+mod own;
 mod several;
 mod solve;
 
@@ -46,6 +47,8 @@ pub struct Said<'a> {
     pub open: BTreeSet<String>,
     /// The PRs Quoll opened.
     pub own: BTreeSet<String>,
+    /// The titles of those that are `open`.
+    pub titles: BTreeMap<String, String>,
 }
 
 /// The patterns are constants, checked by the tests; one that did not compile would match nothing.
@@ -238,8 +241,14 @@ fn spaced(text: &str) -> String {
     };
     // A single letter between two characters is one border at a time.
     let text = replaced(&GLUED, &once(&once(text)), "$1$3 $2$4");
+    let text = replaced(&IN_TURN, &text, "$1$2");
     replaced(&SHORT, &text, "合并 $1")
 }
+
+/// "先合 #6，再合 #7": in which order, and nothing about when.
+static IN_TURN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(r"(?i)(?:先|再|接着|然后|接下来)\s*(?:再\s*)?(合)|\b(?:and )?then (merge)\b")
+});
 
 /// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
 /// bare "合了", which names nothing it could report on. `clause` has `#` where it names a PR.
@@ -356,7 +365,16 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         };
         words = all_words.replacen(given, " ", 1);
     }
-    let words = without_kept_back(&without_solving(&words, action), action, url);
+    let words = if action == Action::Merge {
+        own::numbered(&words, said)
+    } else {
+        words
+    };
+    let words = without_solving(&words, action);
+    if action == Action::Merge && own::is_ordered(&words, said, url) {
+        return None;
+    }
+    let words = without_kept_back(&words, action, url);
     let (words, repo_named) = without_repo(&words, url);
     let (words, how_many) = match several(&spaced(&words)) {
         Some((words, how)) if text.is_none() => (words, Some(how)),

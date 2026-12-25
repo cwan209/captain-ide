@@ -151,8 +151,20 @@ pub fn held_by(d: &Data, n: &Node) -> Option<String> {
 /// model picks the lessons of the next, "Not running" read as if somebody had to (exploratory, 12/24).
 #[must_use]
 pub fn no_one_at_it(d: &Data, n: &Node) -> Option<String> {
-    waits_in(d, n)
-        .or_else(|| goes_on_below(d, n).then(|| t!("等着开始", "About to start").to_owned()))
+    waits_in(d, n).or_else(|| goes_on_below(d, n).then(|| word(d, n, Status::Idle).to_owned()))
+}
+
+/// The one word for a row with no room for the reason. "Not running" on a part whose tasks only
+/// waited for other tasks read as if it were stuck (Luke's tree, 12/25).
+#[must_use]
+pub fn word(d: &Data, n: &Node, status: Status) -> &'static str {
+    if status == Status::Idle && waits_in(d, n).is_some() {
+        Status::Blocked.label()
+    } else if status == Status::Idle && goes_on_below(d, n) {
+        t!("等着开始", "About to start")
+    } else {
+        status.label()
+    }
 }
 
 /// What holds up a task where nobody works: what it waits for, or else the first of its subtasks
