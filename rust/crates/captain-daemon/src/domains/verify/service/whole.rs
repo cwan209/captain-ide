@@ -19,7 +19,7 @@ const TRY_IT: &str = "## Why this task is checked by itself\n\nMost subtasks are
 
 /// A test that failed on Python 3.11 reached main while every check had run on the machine's 3.9
 /// (real Claude, 12/25).
-const VERSIONS: &str = "## Which versions this holds for\n\nWhere the project promises versions of its language or runtime (README, `requires-python`, `engines`, a CI matrix), compare them with the one the tests ran on. Is another promised version installed on this computer already, run the tests once with the oldest and the newest of those too; install nothing for it. Under Details name the versions the tests ran on, and the promised ones nobody ran. A version that is not installed never lowers the result; a test that fails on a promised one does.";
+const VERSIONS: &str = "## Which versions this holds for\n\nWhere the project promises versions of its language or runtime (README, `requires-python`, `engines`, a CI matrix), compare them with the one the tests ran on. Is another promised version installed on this computer already, run the tests once with the oldest and the newest of those too; install nothing for it. Under Details name the versions the tests ran on, and the promised ones that this final code was not run on. A version that is not installed never lowers the result; a test that fails on a promised one does.";
 
 fn newest(all: &[Verdict]) -> Option<&Verdict> {
     all.iter().find(|v| v.stage == VerdictStage::Verifier)
