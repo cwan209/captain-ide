@@ -366,7 +366,7 @@ impl Worktrees {
 
     /// One `git merge --no-ff` of `from`, named `branch` in the message; `None` when it merged, else the conflicting files and git's output
     /// (the merge is aborted).
-    async fn merge_one(
+    pub(super) async fn merge_one(
         &self,
         task_id: &str,
         cwd: &Path,
