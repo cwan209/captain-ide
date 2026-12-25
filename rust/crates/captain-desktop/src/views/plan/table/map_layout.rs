@@ -1,11 +1,11 @@
 //! Where the boxes of the picture of waits stand (`map.rs`): each task in the first column after
-//! all it waits for, so tasks of one column can run at once; each group in rows of its own, so its
-//! frame never covers a task that is not in it. The layout of Mermaid diagrams
+//! all it waits for, so tasks of one column can run at once; a group and what waits for all of it
+//! side by side, everything else in rows of its own, so no frame covers a task that is not in it. The layout of Mermaid diagrams
 //! (`ui/diagram/compound.rs`) puts a group as one box in one column: then a task stood far right of
 //! others it runs beside, and lines tangled at the frames.
 
 use crate::ui::diagram::layout::{Placed, Rect};
-use crate::ui::diagram::parse::Graph;
+use crate::ui::diagram::parse::{Edge, Graph};
 
 /// Between two columns: room for the arrows.
 const GUTTER: f32 = 56.;
@@ -55,12 +55,12 @@ pub fn place(g: &Graph, sizes: &[(f32, f32)]) -> Placed {
             h: height,
         })
         .collect();
-    let groups = frames
+    let groups: Vec<Rect> = frames
         .iter()
         .enumerate()
         .map(|(i, &(top, end))| frame(g, i, top, end, &nodes))
         .collect();
-    let routes = routes(g, &columns, &nodes, &left, &widths, bottom);
+    let routes = routes(g, &columns, (&nodes, &groups), &left, &widths, bottom);
     // Only an arrow that goes round below the last row needs room there.
     let lowest = routes.iter().flatten().map(|p| p.1).fold(bottom, f32::max);
     Placed {
@@ -118,45 +118,122 @@ struct Placing<'a> {
     y: f32,
 }
 
+/// A task, or a group with all in it, as one thing to place.
+struct Item {
+    group: Option<usize>,
+    nodes: Vec<usize>,
+    /// Its first and last column.
+    from: usize,
+    to: usize,
+}
+
 impl Placing<'_> {
-    /// The groups in `group`, each in its own rows, then the tasks that are only in `group`.
-    fn level(&mut self, group: Option<usize>, deep: usize) {
-        for i in 0..self.g.groups.len() {
-            // Bad data with a circle must not hang a render.
-            if self.g.groups[i].parent != group || deep > self.g.groups.len() {
-                continue;
-            }
-            let top = self.y;
-            self.y += TITLE;
-            self.level(Some(i), deep + 1);
-            self.y += PAD - GAP;
-            self.frames[i] = (top, self.y);
-            self.y += GAP;
-        }
-        let mut own: Vec<usize> = (0..self.g.nodes.len())
-            .filter(|&i| self.g.nodes[i].group == group)
-            .collect();
-        own.sort_by_key(|&i| self.columns[i]);
-        // The last task of each row so far.
-        let mut rows: Vec<usize> = Vec::new();
-        let start = self.y;
-        for i in own {
-            // Beside a task it does not wait for, it would look as if it did.
-            let row = rows.iter().position(|&last| {
-                self.columns[last] < self.columns[i]
-                    && self.g.edges.iter().any(|e| e.from == last && e.to == i)
-            });
-            let row = if let Some(r) = row {
-                rows[r] = i;
-                r
-            } else {
-                rows.push(i);
-                rows.len() - 1
-            };
-            self.tops[i] = start + f(row) * (self.height + GAP);
-        }
-        self.y = start + f(rows.len()) * (self.height + GAP);
+    fn item(&self, group: Option<usize>, nodes: Vec<usize>) -> Option<Item> {
+        let columns = || nodes.iter().map(|&n| self.columns[n]);
+        let (from, to) = (columns().min()?, columns().max()?);
+        Some(Item {
+            group,
+            nodes,
+            from,
+            to,
+        })
     }
+
+    /// What stands right in `group`: from left to right, then in the order of the plan.
+    fn items(&self, group: Option<usize>) -> Vec<Item> {
+        let own = (0..self.g.nodes.len())
+            .filter(|&i| self.g.nodes[i].group == group)
+            .filter_map(|i| self.item(None, vec![i]));
+        let groups = (0..self.g.groups.len())
+            .filter(|&i| self.g.groups[i].parent == group)
+            .filter_map(|i| self.item(Some(i), members(self.g, i)));
+        let mut all: Vec<Item> = own.chain(groups).collect();
+        all.sort_by_key(|i| (i.from, i.nodes.first().copied()));
+        all
+    }
+
+    /// Places what is in `group`. A thing stands beside the one it waits for, else in a row of its
+    /// own: beside one it does not wait for, it would look as if it did.
+    fn level(&mut self, group: Option<usize>, deep: usize) {
+        // Bad data with a circle must not hang a render.
+        if deep > self.g.groups.len() {
+            return;
+        }
+        let mut rows: Vec<Vec<Item>> = Vec::new();
+        for item in self.items(group) {
+            let beside = rows.iter().position(|row| {
+                row.last().is_some_and(|last| {
+                    last.to < item.from
+                        && (self.g.edges.iter())
+                            .any(|e| last.nodes.contains(&e.from) && item.nodes.contains(&e.to))
+                })
+            });
+            match beside {
+                Some(r) => rows[r].push(item),
+                None => rows.push(vec![item]),
+            }
+        }
+        for row in rows {
+            let top = self.y;
+            let mut heights = Vec::with_capacity(row.len());
+            for item in &row {
+                self.y = top;
+                if let Some(g) = item.group {
+                    self.y += TITLE;
+                    self.level(Some(g), deep + 1);
+                    self.y += PAD - GAP;
+                    self.frames[g] = (top, self.y);
+                } else {
+                    for &n in &item.nodes {
+                        self.tops[n] = top;
+                    }
+                    self.y += self.height;
+                }
+                heights.push(self.y - top);
+            }
+            let tallest = heights.iter().copied().fold(0., f32::max);
+            for (item, h) in row.iter().zip(heights) {
+                self.lower(item, (tallest - h) / 2.);
+            }
+            self.y = top + tallest + GAP;
+        }
+    }
+
+    fn lower(&mut self, item: &Item, by: f32) {
+        for &n in &item.nodes {
+            self.tops[n] += by;
+        }
+        for g in 0..self.g.groups.len() {
+            if item
+                .group
+                .is_some_and(|i| i == g || within(self.g, Some(g), i))
+            {
+                self.frames[g].0 += by;
+                self.frames[g].1 += by;
+            }
+        }
+    }
+}
+
+/// Whether `group` is `i` or in it.
+fn within(g: &Graph, group: Option<usize>, i: usize) -> bool {
+    let mut at = group;
+    // Bad data with a circle must not hang a render.
+    for _ in 0..=g.groups.len() {
+        match at {
+            Some(p) if p == i => return true,
+            Some(p) => at = g.groups[p].parent,
+            None => return false,
+        }
+    }
+    false
+}
+
+fn members(g: &Graph, i: usize) -> Vec<usize> {
+    let all = g.nodes.iter().enumerate();
+    all.filter(|(_, n)| within(g, n.group, i))
+        .map(|(n, _)| n)
+        .collect()
 }
 
 /// A group's frame: around its tasks from side to side, a little wider for each frame in it.
@@ -185,11 +262,41 @@ fn frame(g: &Graph, i: usize, top: f32, end: f32, nodes: &[Rect]) -> Rect {
     }
 }
 
+/// The frame at which the arrow between `inner`, a task in a group, and `outer`, one outside it,
+/// ends: the widest group all of whose first (or, `leaving`, last) tasks have that same arrow. One
+/// arrow to the frame then says what one to each of them would (Luke 12/25: diagrams have to be
+/// quick to take in).
+fn port(g: &Graph, inner: usize, outer: usize, leaving: bool) -> Option<usize> {
+    let ends = |e: &Edge| {
+        if leaving {
+            (e.from, e.to)
+        } else {
+            (e.to, e.from)
+        }
+    };
+    (0..g.groups.len())
+        .filter(|&i| within(g, g.nodes[inner].group, i) && !within(g, g.nodes[outer].group, i))
+        .filter_map(|i| {
+            let all = members(g, i);
+            // Nothing in the group comes before these (after them, `leaving`).
+            let mut edge = all.iter().filter(|&&n| {
+                let further = |e: &Edge| ends(e).0 == n && all.contains(&ends(e).1);
+                !g.edges.iter().any(further)
+            });
+            let (count, same) = (edge.clone().count(), |n: &usize| {
+                g.edges.iter().any(|e| ends(e) == (*n, outer))
+            });
+            (count > 1 && edge.all(same)).then_some((all.len(), i))
+        })
+        .max()
+        .map(|(_, i)| i)
+}
+
 /// Each arrow: straight to the next column; further, along a height that is free on the way.
 fn routes(
     g: &Graph,
     columns: &[usize],
-    nodes: &[Rect],
+    (nodes, frames): (&[Rect], &[Rect]),
     left: &[f32],
     widths: &[f32],
     bottom: f32,
@@ -201,9 +308,13 @@ fn routes(
     let mut taken: Vec<(f32, usize, usize)> = Vec::new();
     let mut out = Vec::with_capacity(g.edges.len());
     for e in &g.edges {
-        let (start, end) = (&nodes[e.from], &nodes[e.to]);
+        let (out_of, into) = (port(g, e.from, e.to, true), port(g, e.to, e.from, false));
+        let start = out_of.map_or(&nodes[e.from], |i| &frames[i]);
+        let end = into.map_or(&nodes[e.to], |i| &frames[i]);
         let (from, to) = ((start.right(), mid(start)), (end.x, mid(end)));
-        let (first, last) = (columns[e.from], columns[e.to]);
+        let of = |i: usize| members(g, i).into_iter().map(|n| columns[n]);
+        let first = out_of.and_then(|i| of(i).max()).unwrap_or(columns[e.from]);
+        let last = into.and_then(|i| of(i).min()).unwrap_or(columns[e.to]);
         if last <= first + 1 {
             out.push(vec![from, to]);
             continue;

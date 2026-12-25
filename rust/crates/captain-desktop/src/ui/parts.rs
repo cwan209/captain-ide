@@ -14,7 +14,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, ClickEvent, Div, ElementId, KeyBinding, Keystroke, NoAction, SharedString,
+    AnyView, App, ClickEvent, Div, ElementId, Hsla, KeyBinding, Keystroke, NoAction, SharedString,
     Stateful, Window, div,
 };
 
@@ -210,6 +210,13 @@ pub fn whole(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) ->
         Tooltip::element(move |_, _| div().id("whole-text").test_support().child(text.clone()))
             .build(window, cx)
     }
+}
+
+/// The fill of Captain's chat bubbles: as the task page's cards. Fainter than [`card`], so that the
+/// boxes of a diagram still show on it.
+pub fn card_ground(cx: &App) -> Hsla {
+    let card = Tone::Surface.hsla(cx).opacity(0.6);
+    Tone::Background.hsla(cx).blend(card)
 }
 
 /// A bordered block on the surface colour.
