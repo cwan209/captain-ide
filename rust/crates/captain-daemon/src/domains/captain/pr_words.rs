@@ -18,6 +18,7 @@ use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
+pub use after_checks::once_passed;
 pub use agreed::{about, agrees_to};
 pub use awaits::awaits_checks;
 pub use both::agrees_in_chat;
@@ -28,6 +29,7 @@ use solve::without_solving;
 pub use solve::{promises_to_solve, says_to_solve};
 pub use when_done::{WhenDone, holds_up, is_go_ahead, merges_when_done};
 
+mod after_checks;
 mod agreed;
 mod awaits;
 mod beside;

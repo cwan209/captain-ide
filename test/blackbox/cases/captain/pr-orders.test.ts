@@ -180,6 +180,35 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(writes(w).at(-1)).toEqual(['pr', 'comment', STACKED, '--body=Colours are too dark']);
   });
 
+  // Real Claude, 12/25: the checks were green, and a card asked for the same once more.
+  test('a merge asked for once the checks have passed is done then, without a card', async () => {
+    const w = await start();
+    await w.capJson`source add gh-mine --kind github-pr`;
+    const seen = async (pr: { checks: 'PENDING' | 'SUCCESS' | 'FAILURE'; headSha?: string }) => {
+      w.github?.set([{ repo: 'acme/app', number: 41, title: 'Spacing', ...pr }]);
+      await w.capJson`source poll gh-mine`;
+    };
+    const merge = () => order(w, `merge ${PR} --words '检查通过后就可以合'`);
+    await seen({ checks: 'PENDING' });
+    await say(w, `${PR} 这个`);
+    await say(w, '#41 检查通过后就可以合');
+    const early = await merge();
+    expect(early).toContain('have not yet');
+    expect(early).toContain('You get a message');
+    expect(early).not.toContain('ask create');
+    await seen({ checks: 'FAILURE' });
+    expect(await merge()).toContain('one has failed');
+    await seen({ checks: 'SUCCESS' });
+    // Pushed since Quoll looked: those checks were another commit's.
+    const pushed = { headSha: 'f'.repeat(40), checks: 'PENDING' } as const;
+    w.github?.set([{ repo: 'acme/app', number: 41, title: 'Spacing', ...pushed }]);
+    expect(await merge()).toContain('have not yet');
+    expect(writes(w)).toEqual([]);
+    await seen({ ...pushed, checks: 'SUCCESS' });
+    expect(await merge()).toContain('已合并');
+    expect(writes(w).map((a) => a.slice(0, 3))).toEqual([['pr', 'merge', PR]]);
+  });
+
   // Real Claude, 12/25: Quoll names its buttons itself, and three clicks posted nothing.
   test('a comment goes out with one click, whatever its button says', async () => {
     const w = await start();
