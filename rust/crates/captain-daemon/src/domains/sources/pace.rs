@@ -14,6 +14,11 @@ use crate::domains::captain::prs_at_hand;
 use crate::domains::scheduler::after_merge;
 use crate::domains::subscriptions::pr_links::prs_in;
 
+/// Quoll merged, closed or readied a PR itself. What it learned there is read at once: the title bar
+/// said "3 PRs to review" for 56 s after the last one was merged (real Claude, 12/25).
+#[derive(Debug, Clone, Copy)]
+pub struct PrMoved;
+
 /// GitHub allows 5000 such requests an hour; one poll is one request, however many PRs it reads.
 pub(super) const QUICK_MS: f64 = 60_000.0;
 /// GitHub says nothing of a new PR's checks until the first one has begun.

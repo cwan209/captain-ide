@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use captain_core::{Source, SourceState};
+use captain_core::{Core, Source, SourceKindName, SourceState};
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinHandle};
 
 use super::broken::Failures;
-use super::pace::{QUICK_MS, is_awaited};
+use super::pace::{PrMoved, QUICK_MS, is_awaited};
 use super::service::{Sources, waits_for_a_look};
 use crate::bus::Subscription;
 use crate::events::Committed;
@@ -38,8 +38,17 @@ struct State {
     timers: HashMap<String, (u64, AbortHandle)>,
     generation: u64,
     failures: HashMap<String, Failures>,
-    sub: Option<Subscription>,
+    subs: Vec<Subscription>,
     worker: Option<JoinHandle<()>>,
+}
+
+/// Why the worker looks at its timers.
+enum Poke {
+    Replan,
+    /// A task got a PR: its page should not wait a whole interval to say how the PR stands.
+    NewPr,
+    /// See [`PrMoved`].
+    Moved,
 }
 
 impl std::fmt::Debug for SourceScheduler {
@@ -61,7 +70,6 @@ fn replans(e: &crate::events::PublishedEvent) -> bool {
     )
 }
 
-/// A task got a PR: its page should not wait a whole interval to say how the PR stands.
 fn names_a_pr(e: &crate::events::PublishedEvent) -> bool {
     e.json.get("type").and_then(serde_json::Value::as_str) == Some("artifact.added")
 }
@@ -90,25 +98,43 @@ impl SourceScheduler {
     /// Needs a tokio runtime: timers are tasks.
     pub fn start(self: &Arc<Self>, bus: &crate::bus::Bus) {
         // The listener runs under the store lock: it only pokes a worker that re-reads later.
-        let (tx, mut rx) = mpsc::unbounded_channel::<bool>();
-        let sub = bus.on(move |b: &Committed| {
-            let new_pr = b.0.iter().any(names_a_pr);
-            if new_pr || b.0.iter().any(replans) {
-                let _ = tx.send(new_pr);
-            }
-        });
+        let (tx, mut rx) = mpsc::unbounded_channel::<Poke>();
+        let moved = tx.clone();
+        let subs = vec![
+            bus.on(move |b: &Committed| {
+                if b.0.iter().any(names_a_pr) {
+                    let _ = tx.send(Poke::NewPr);
+                } else if b.0.iter().any(replans) {
+                    let _ = tx.send(Poke::Replan);
+                }
+            }),
+            bus.on(move |_: &PrMoved| {
+                let _ = moved.send(Poke::Moved);
+            }),
+        ];
         let me = Arc::clone(self);
         let worker = tokio::spawn(async move {
-            while let Some(new_pr) = rx.recv().await {
-                me.replan();
-                if new_pr {
-                    me.look_soon();
+            while let Some(poke) = rx.recv().await {
+                match poke {
+                    Poke::Replan => me.replan(),
+                    Poke::NewPr => {
+                        me.replan();
+                        me.look_soon(waits_for_a_look);
+                    }
+                    // Not at one that cannot be read: a refusal asks for longer pauses.
+                    Poke::Moved => {
+                        // Never both locks at once.
+                        let failing: HashSet<String> = me.lock().failures.keys().cloned().collect();
+                        me.look_soon(|_, s| {
+                            Ok(!failing.contains(&s.id) && s.kind == SourceKindName::GithubPr)
+                        });
+                    }
                 }
             }
         });
         let mut st = self.lock();
         st.stopped = false;
-        st.sub = Some(sub);
+        st.subs = subs;
         st.worker = Some(worker);
         drop(st);
         self.replan();
@@ -117,7 +143,7 @@ impl SourceScheduler {
     pub fn stop(&self) {
         let mut st = self.lock();
         st.stopped = true;
-        st.sub = None;
+        st.subs.clear();
         if let Some(w) = st.worker.take() {
             w.abort();
         }
@@ -186,14 +212,14 @@ impl SourceScheduler {
         }
     }
 
-    /// Brings the next poll forward for every used source that has yet to see a task's PR. One that
-    /// is polling right now has no timer and gets one: that poll did not ask for the PR yet.
-    fn look_soon(self: &Arc<Self>) {
+    /// Brings the next poll forward for every used source that is `due`. One that is polling right
+    /// now has no timer and gets one: that poll did not ask for the news yet.
+    fn look_soon(self: &Arc<Self>, is_due: impl Fn(&Core, &Source) -> Result<bool, CaptainError>) {
         let due = self.used().and_then(|used| {
             self.service.store().query(|c| {
                 let mut due = Vec::new();
                 for s in c.source_list()? {
-                    if s.enabled && used.contains(&s.id) && waits_for_a_look(c, &s)? {
+                    if s.enabled && used.contains(&s.id) && is_due(c, &s)? {
                         due.push(s.id);
                     }
                 }
@@ -209,7 +235,7 @@ impl SourceScheduler {
                     self.plan(&id, LOOK_AFTER_MS);
                 }
             }
-            Err(err) => tracing::warn!(error = %err, "could not look for new PRs"),
+            Err(err) => tracing::warn!(error = %err, "could not look for news of PRs"),
         }
     }
 

@@ -7,7 +7,7 @@ pub mod defaults;
 pub mod failing;
 pub mod github_pr;
 mod known;
-mod pace;
+pub(crate) mod pace;
 pub mod pr_checks;
 pub mod pr_status;
 pub mod reads;
