@@ -205,6 +205,9 @@ impl Tasks {
             self.guard_repo(call, None, repo).await?;
             self.worktrees.resolve_repo(Some(repo)).await?;
         }
+        if p.parent_id.is_none() && p.verify.is_none() && p.no_repo != Some(true) {
+            p.verify = self.verify_in(p.repo.as_deref()).await;
+        }
         // What Captain plans is a plan until the person approves it (Luke 12/16): that holds
         // under an approved task too (12/17). Captain asks for `approved` itself when it judges
         // the work simple enough. Leaders' and the person's tasks join their parent's phase.
@@ -277,6 +280,10 @@ impl Tasks {
                 self.guard_repo(call, Some(&task), repo).await?;
             }
             self.worktrees.resolve_repo(Some(repo)).await?;
+            // Its creation could not know where it runs.
+            if task.parent_id.is_none() && task.verify.is_none() && p.patch.verify.is_none() {
+                p.patch.verify = self.verify_in(Some(repo)).await;
+            }
         }
         // Taking an approved tree's place away (back to the workspace) must still leave it one.
         let repo_cleared = matches!(p.patch.repo, Some(None));

@@ -76,15 +76,16 @@ const KEYS: [(&str, &[&str]); 10] = [
             "agentMaxBudgetUsd",
         ],
     ),
-    ("verify", &["commands", "repos"]),
+    ("verify", &["commands", "repos", "all"]),
 ];
 
 /// Settings of one kind of value, and how that kind is called.
 type Kind = (&'static str, &'static str, &'static str, fn(&Value) -> bool);
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
     ("trials", "agentMaxBudgetUsd", "a number", Value::is_number),
     ("trials", "dailyBudgetUsd", "a number", Value::is_number),
     ("verify", "commands", "[\"command\", …]", is_commands),
+    ("verify", "all", "[\"repository\", …]", is_commands),
     (
         "verify",
         "repos",
