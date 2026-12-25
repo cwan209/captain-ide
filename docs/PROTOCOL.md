@@ -11,6 +11,7 @@
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
 1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
+1.85.0（12/25）：加 `browser.do`（在一个标签页里连续做几步，每步按人看到的名字找元素：`click Save`、`type Email = …`、`see Saved`；自己等，第一步失败就停）。verifier 也能用它。
 1.84.0（12/25）：加 `browser.check`（一次看完一个网页：按每个尺寸重新打开，等它安静下来，把整页从上到下存成几张图，并说出问题：控制台报错、没加载出来的图、能横着滚多少；带 `mockup` 时看的是计划里的 mockup，不需要服务器）。verifier 也能用它，也能 `browser.open` 和 `browser.close`。
 1.81.0（12/25）：经验多一种 `kind`：`script`（做完的任务里反复出现、可以换成脚本的步骤）。次数、时间和花费由规则从记录里数，够多了才问一次模型；不发给 agent，由人把它变成任务，或者丢掉。
 1.82.0（12/25）：加 `agents.list`（这台电脑上 Claude 和 Codex 装没装、登没登录，leader、worker、verifier 各用什么模型、现在能用哪个程序）和 `agents.choose`（给一个角色选模型：模型名、`claude`、`codex`，或 `auto` 交给 Quoll；写进 `config.json` 的 `agents.models`）。只有人能调用。1.77.0 到 1.81.0 留给别的 PR。

@@ -49,6 +49,17 @@ const SKIP: [&str; 8] = [
 pub struct Snapshot {
     pub text: String,
     pub refs: HashMap<u32, i64>,
+    /// The elements that have a ref, in the order of the page.
+    pub named: Vec<Named>,
+}
+
+/// An element as a person would call it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Named {
+    pub n: u32,
+    pub role: String,
+    /// Its name, or the words in it when it has none.
+    pub name: String,
 }
 
 const MAX_LINES: usize = 3000;
@@ -159,8 +170,10 @@ pub fn render<S: BuildHasher>(nodes: &[Value], hands_on: &HashSet<i64, S>) -> Sn
     // Depth-first, children in order; an explicit stack keeps deep pages off the call stack.
     // Each entry carries the name of the nearest shown ancestor: a text that only repeats it
     // (a link's own label) adds nothing.
-    let mut stack: Vec<(&Value, usize, String)> = vec![(root, 0, String::new())];
-    while let Some((node, depth, parent_name)) = stack.pop() {
+    // Last comes the nearest element above without a name, which its words then name.
+    let mut stack: Vec<(&Value, usize, String, Option<usize>)> =
+        vec![(root, 0, String::new(), None)];
+    while let Some((node, depth, parent_name, mut nameless)) = stack.pop() {
         if lines.len() >= MAX_LINES {
             lines.push("… (snapshot cut: page too large)".into());
             break;
@@ -181,14 +194,19 @@ pub fn render<S: BuildHasher>(nodes: &[Value], hands_on: &HashSet<i64, S>) -> Sn
             let mut line = format!("{}- ", "  ".repeat(depth));
             if role == "StaticText" {
                 let _ = write!(line, "text \"{name}\"");
+                if let Some(of) = nameless.and_then(|i: usize| snap.named.get_mut(i)) {
+                    let gap = if of.name.is_empty() { "" } else { " " };
+                    let _ = write!(of.name, "{gap}{name}");
+                }
             } else {
-                line.push_str(if !skipped {
+                let kind = if !skipped {
                     role
                 } else if is_editable(node) {
                     "editable"
                 } else {
                     "clickable"
-                });
+                };
+                line.push_str(kind);
                 if !name.is_empty() {
                     let _ = write!(line, " \"{name}\"");
                 }
@@ -207,6 +225,12 @@ pub fn render<S: BuildHasher>(nodes: &[Value], hands_on: &HashSet<i64, S>) -> Sn
                 {
                     snap.refs.insert(next_ref, backend);
                     let _ = write!(line, " [ref=e{next_ref}]");
+                    nameless = name.is_empty().then_some(snap.named.len());
+                    snap.named.push(Named {
+                        n: next_ref,
+                        role: kind.to_owned(),
+                        name: name.clone(),
+                    });
                     next_ref += 1;
                 }
             }
@@ -226,7 +250,7 @@ pub fn render<S: BuildHasher>(nodes: &[Value], hands_on: &HashSet<i64, S>) -> Sn
             .collect();
         let pass_name = if shown { name } else { parent_name };
         for c in children.into_iter().rev() {
-            stack.push((c, child_depth, pass_name.clone()));
+            stack.push((c, child_depth, pass_name.clone(), nameless));
         }
     }
     snap.text = lines.join("\n");
@@ -315,6 +339,7 @@ mod tests {
             "- clickable [ref=e1]\n  - text \"Archive\"\n- row \"Order 7\" [ref=e2]"
         );
         assert_eq!(s.refs.get(&1), Some(&2));
+        assert_eq!(s.named[0].name, "Archive");
     }
 
     #[test]

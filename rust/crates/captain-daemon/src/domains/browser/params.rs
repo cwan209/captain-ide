@@ -23,6 +23,12 @@ pub(super) struct CheckParams {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct DoParams {
+    pub(super) tab: String,
+    pub(super) steps: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TaskOpt {
     pub(super) task_id: Option<String>,
