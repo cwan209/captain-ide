@@ -65,7 +65,8 @@ pub fn at_once(root_id: &str, title: &str, approved: i64, workers: &[Span]) -> O
     edges.dedup();
 
     let mut by_count = [0_i64; 4];
-    let mut alone: BTreeMap<&str, (&str, i64)> = BTreeMap::new();
+    // Title, how long, and how many had not begun when it was first alone.
+    let mut alone: BTreeMap<&str, (&str, i64, usize)> = BTreeMap::new();
     let mut held = 0;
     for slice in edges.windows(2) {
         let &[from, to] = slice else { continue };
@@ -74,10 +75,11 @@ pub fn at_once(root_id: &str, title: &str, approved: i64, workers: &[Span]) -> O
             .collect();
         by_count[now.len().min(3)] += to - from;
         // Alone at the very end, there was nothing left to do beside it.
-        if now.len() < 2 && begun.values().any(|b| *b >= to) {
+        let left = begun.values().filter(|b| **b >= to).count();
+        if now.len() < 2 && left > 0 {
             held += to - from;
             if let [one] = now[..] {
-                alone.entry(&one.task_id).or_insert((&one.title, 0)).1 += to - from;
+                alone.entry(&one.task_id).or_insert((&one.title, 0, left)).1 += to - from;
             }
         }
     }
@@ -88,11 +90,19 @@ pub fn at_once(root_id: &str, title: &str, approved: i64, workers: &[Span]) -> O
         duration(ms(end - approved)),
         duration(ms(held)),
     );
-    let mut alone: Vec<_> = alone.into_values().filter(|(_, t)| *t >= LONG_MS).collect();
-    alone.sort_by_key(|(_, t)| -t);
-    for (i, (title, t)) in alone.into_iter().take(MOST_ALONE).enumerate() {
+    let mut alone: Vec<_> = alone
+        .into_values()
+        .filter(|(_, t, _)| *t >= LONG_MS)
+        .collect();
+    alone.sort_by_key(|(_, t, _)| -t);
+    for (i, (title, t, left)) in alone.into_iter().take(MOST_ALONE).enumerate() {
         let start = if i == 0 { " Worked alone then:" } else { "," };
-        let _ = write!(text, "{start} \"{}\" {}", clip(title, 40), duration(ms(t)));
+        let _ = write!(
+            text,
+            "{start} \"{}\" {} with {left} still to begin",
+            clip(title, 40),
+            duration(ms(t))
+        );
     }
     Some(Fact {
         kind: FactKind::Pace,
@@ -176,7 +186,7 @@ mod tests {
         let f = at_once("root", "Site", 0, &workers).unwrap();
         assert_eq!(
             f.text,
-            "\"Site\": 30 min from the approval to the end of its last subtask. Workers at once: none for 3 min, one for 23 min, two for 4 min, three or more for 0 s. For 17 min at most one worked while other subtasks had not begun. Worked alone then: \"A\" 10 min, \"B\" 4 min"
+            "\"Site\": 30 min from the approval to the end of its last subtask. Workers at once: none for 3 min, one for 23 min, two for 4 min, three or more for 0 s. For 17 min at most one worked while other subtasks had not begun. Worked alone then: \"A\" 10 min with 3 still to begin, \"B\" 4 min with 1 still to begin"
         );
         assert_eq!(f.cost.ms, ms(17 * MIN));
         // Two subtasks have nothing to share out.
