@@ -105,6 +105,7 @@ fn commented(said: &[(&str, i64)]) -> Thread {
         created_at: ago(*secs),
     });
     Thread {
+        spot: None,
         id: "ct_1".into(),
         task_id: "t_0001".into(),
         field: Field::Node,

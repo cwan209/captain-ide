@@ -20,6 +20,7 @@ fn data() -> PlanData {
         nodes: vec![root, a, a1, b, c],
         doc: Some(PlanDoc {
             plan: Some(Plan {
+                mockup: None,
                 prose: String::new(),
                 version: 1,
                 parts: None,
@@ -46,6 +47,7 @@ fn data() -> PlanData {
 
 fn thread(id: &str, field: Field, anchor: Option<Anchor>, state: &str) -> Thread {
     Thread {
+        spot: None,
         id: id.into(),
         task_id: "t_a".into(),
         field,
@@ -175,6 +177,35 @@ fn cards_follow_the_document_with_settled_ones_last() {
 }
 
 /// Mac mini check: the bar signed a leader's note "agent" while its comments said 负责人.
+/// The daemon anchors it to no words of the plan, so nothing may call it lost for that.
+#[test]
+fn a_comment_on_the_mockup_names_its_page_and_what_was_clicked() {
+    let mut d = data();
+    d.doc.as_mut().unwrap().plan.as_mut().unwrap().mockup =
+        serde_json::from_value(serde_json::json!({
+            "hash": "a", "pages": [{"title": "首页", "at": "#home"}],
+        }))
+        .unwrap();
+    let on = |page: &str, quote: &str| {
+        let mut t = thread("m", Field::Mockup, None, "open");
+        t.quote = quote.into();
+        t.spot = Some(Spot {
+            page: page.into(),
+            ..Spot::default()
+        });
+        t
+    };
+    d.threads = vec![on("#home", ""), on("#home", "慢慢来"), on("#prices", "")];
+    let cards = cards(&d);
+    let quotes: Vec<_> = cards.iter().map(|c| c.quote.as_str()).collect();
+    // `#prices` is a page that a newer mockup has no more.
+    assert_eq!(
+        quotes,
+        ["Mockup · 首页", "Mockup · 首页 · 慢慢来", "Mockup · prices"]
+    );
+    assert!(cards.iter().all(|c| !c.orphaned && !c.loose));
+}
+
 #[test]
 fn a_leaders_note_is_signed_as_in_its_comments() {
     let mut d = data();

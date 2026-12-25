@@ -10,7 +10,7 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::Integration;
-use crate::domains::git::cmd::{GitOptions, git, git_ok};
+use crate::domains::git::cmd::{GitOptions, git_ok};
 use crate::domains::git::ship::again::delivered;
 use crate::domains::git::ship::recheck::UNCHECKED;
 use crate::domains::git::worktrees::{MergeProblem, Restacked};
@@ -205,8 +205,7 @@ impl Integration {
             );
             return Ok(None);
         }
-        let refspec = format!("{full}:{full}");
-        let pushed = Box::pin(git(repo, &["push", "origin", &refspec], &opts)).await;
+        let pushed = self.worktrees.push(repo, &branch).await;
         let sent = if pushed.code == 0 {
             "and pushed".to_owned()
         } else {

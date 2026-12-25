@@ -3,10 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::says::says;
 use crate::store::model::{Data, Node, usd};
 use crate::views::sidebar::rollup::Rollup;
-use crate::views::standing::{held_by, no_one_at_it};
-use crate::views::status::{Status, done_of};
+use crate::views::status::Status;
 
 /// One card.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,17 +16,13 @@ pub struct Item {
     /// Index of the task it is a part of; parents come first. None only for the main task.
     pub parent: Option<usize>,
     pub status: Status,
-    /// What a waiting one waits for, or that it goes on by itself, in words.
-    pub held: Option<String>,
-    /// It is something under it that waits for the person, not the task itself.
-    pub needs_inside: bool,
-    /// How many of its own subtasks are done, and of how many.
-    pub progress: Option<(u32, u32)>,
+    /// What goes on in it now or what it waits for, in one sentence; None once it is done.
+    pub says: Option<String>,
     /// How many subtasks it can open to; 0 for a task without any.
     pub kids: u32,
     /// Its subtasks are drawn, too.
     pub open: bool,
-    /// Verdict, size, model and cost, joined by ` · `.
+    /// Its model and what it cost so far: `sonnet · ~$3.26`.
     pub meta: String,
 }
 
@@ -58,13 +54,7 @@ pub fn items<S: std::hash::BuildHasher>(
             title: n.title.clone(),
             parent,
             status,
-            held: match status {
-                Status::Blocked => held_by(data, n),
-                Status::Idle => no_one_at_it(data, n),
-                _ => None,
-            },
-            needs_inside: status == Status::NeedsYou && Status::of(data, n) != status,
-            progress: done_of(data, n),
+            says: says(data, n, status, under, &rollup),
             kids: u32::try_from(under.len()).unwrap_or(u32::MAX),
             open,
             meta: meta(n),
@@ -188,11 +178,7 @@ pub fn waits(data: &Data, items: &[Item]) -> Vec<(usize, usize)> {
 }
 
 fn meta(n: &Node) -> String {
-    let mut parts = Vec::new();
-    if let Some(v) = &n.verdict {
-        parts.push(crate::views::score::words(&v.result, v.passed, v.total));
-    }
-    parts.extend(n.size.clone().filter(|m| !m.is_empty()));
+    let mut parts: Vec<String> = Vec::new();
     parts.extend(n.model.clone().filter(|m| !m.is_empty()));
     if n.badges.cost_usd > 0.0 {
         parts.push(usd(n.badges.cost_usd, n.badges.cost_is_estimate));

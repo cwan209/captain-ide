@@ -74,6 +74,7 @@ mod tests {
             nodes: vec![node("t_1", "笔记"), node("t_2", "存")],
             doc: Some(PlanDoc {
                 plan: Some(Plan {
+                    mockup: None,
                     prose: "标签放在文字后面".into(),
                     version: 1,
                     parts: None,

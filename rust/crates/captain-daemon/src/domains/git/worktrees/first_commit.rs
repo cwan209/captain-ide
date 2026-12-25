@@ -7,7 +7,6 @@ use std::path::Path;
 use captain_protocol::CaptainError;
 
 use super::{Remote, Worktrees};
-use crate::domains::git::cmd::{GitOptions, git};
 
 /// How many of the person's files are named; the rest is a number.
 const NAMED: usize = 20;
@@ -73,7 +72,9 @@ impl Worktrees {
         }
         tracing::info!(repo = %repo.display(), "made an empty first commit");
         if has_remote {
-            self.push_first(repo, branch.trim()).await;
+            let name = branch.trim();
+            let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+            self.push_first(repo, name).await;
         }
         Ok(())
     }
@@ -81,13 +82,7 @@ impl Worktrees {
     /// To a remote that has nothing either. No pull request can be opened against a branch that is
     /// not there, and the first branch an agent pushes would become GitHub's default one.
     async fn push_first(&self, repo: &Path, branch: &str) {
-        let opts = GitOptions {
-            network: true,
-            ..self.git_options(repo)
-        };
-        let remote = self.remote_name(repo).await;
-        let spec = format!("{branch}:{branch}");
-        let out = Box::pin(git(repo, &["push", "--quiet", &remote, &spec], &opts)).await;
+        let out = self.push(repo, branch).await;
         if out.code != 0 {
             tracing::warn!(why = out.stderr.trim(), "could not push the first commit");
         }

@@ -4,6 +4,7 @@
 //! itself that nobody else has written on. Else it does not run: the person gets one card with the
 //! words, the agent goes on, and on a yes the daemon posts them.
 
+mod agreed;
 mod asked;
 
 use std::time::Duration;
@@ -111,17 +112,6 @@ fn quoll_asks(ask: &Ask, place: &str, number: u64) -> bool {
         && named
         && (body.lines().any(|l| l.trim_start().starts_with('>'))
             || asked::asks_to_write(body, number, false))
-}
-
-/// Where GitHub's API takes the words for `url`.
-fn endpoint(url: &str) -> Option<String> {
-    let mut parts = url.strip_prefix("https://github.com/")?.split('/');
-    let (owner, name) = (parts.next()?, parts.next()?);
-    let (_, place) = (parts.next()?, parts.next()?);
-    Some(match place.split_once("#discussion_r") {
-        Some((n, id)) => format!("repos/{owner}/{name}/pulls/{n}/comments/{id}/replies"),
-        None => format!("repos/{owner}/{name}/issues/{place}/comments"),
-    })
 }
 
 #[derive(Deserialize)]
@@ -277,47 +267,6 @@ impl Runs {
         let args = ["pr", "view", url, "--json", "author,comments,reviews"];
         let out = run_gh(&args, &opts).await;
         out.code == 0 && only_ours(&out.stdout)
-    }
-
-    /// The person agreed on a card: the words go out as they stood there.
-    pub async fn post_agreed(&self, ask: &Ask) {
-        let Some((url, text)) = read(ask) else { return };
-        let Some(path) = endpoint(&url) else { return };
-        let input = serde_json::json!({ "body": text }).to_string();
-        let args = ["api", "-X", "POST", &path, "--input", "-"];
-        let opts = GhOptions {
-            input: Some(&input),
-            ..GhOptions::default()
-        };
-        let out = run_gh(&args, &opts).await;
-        if out.code == 0 {
-            tracing::info!(ask = ask.id, url, "posted after the person's yes");
-            return;
-        }
-        let why = out.stderr.trim();
-        tracing::warn!(
-            ask = ask.id,
-            url,
-            why,
-            "could not post after the person's yes"
-        );
-        let p = CreateAskParams {
-            body: format!(
-                "Quoll could not post your words on GitHub ({url}): {}\n\n{}",
-                if why.is_empty() { "no answer" } else { why },
-                ask.body.split_once("\n\n").map_or("", |(_, t)| t)
-            ),
-            task_id: ask.task_id.clone(),
-            kind: Some(AskKind::Stuck),
-            route_to: Some("user".into()),
-            ..CreateAskParams::default()
-        };
-        if let Err(e) = self
-            .store
-            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
-        {
-            tracing::error!(error = %e, "could not file an ask");
-        }
     }
 }
 

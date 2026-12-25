@@ -740,6 +740,15 @@ pub trait Adapter: Send + Sync {
     ) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+    /// Folders that hold the session's log under a name that ends in `<session_ref>.jsonl`, for an
+    /// agent whose log has more in its name than can be known.
+    fn session_log_dirs(
+        &self,
+        _env: &BTreeMap<String, String>,
+        _session_ref: &str,
+    ) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
     /// Whether the agent refused its own calls after `since` because nothing could check them.
     fn session_unchecked(&self, _log: &str, _since: &str) -> bool {
         false

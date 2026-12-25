@@ -176,7 +176,7 @@ impl Verify {
         self.saved.forget(task_id);
         let models = (!saved.models.is_empty()).then_some(saved.models);
         self.about_to_check(task_id, "restart");
-        self.verify_since(task_id, None, models.as_deref(), since)
+        self.verify_since(task_id, None, models.as_deref(), since, saved.asked)
             .await
             .map(|_| ())
     }

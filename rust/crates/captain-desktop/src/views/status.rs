@@ -120,6 +120,12 @@ impl Status {
         }
     }
 
+    /// Not begun, or held up by something else: nothing to look at yet, so its name is quiet.
+    #[must_use]
+    pub fn is_later(self) -> bool {
+        matches!(self, Self::Blocked | Self::Draft | Self::Todo)
+    }
+
     #[must_use]
     pub fn tone(self) -> Tone {
         match self {

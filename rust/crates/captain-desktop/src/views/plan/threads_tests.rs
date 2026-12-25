@@ -33,6 +33,7 @@ pub(super) fn with_thread(
     let (handle, page, store) = open(cx);
     let mut d = plan();
     d.threads = vec![Thread {
+        spot: None,
         id: "th_1".into(),
         task_id: "t_0001".into(),
         field: Field::PlanProse,

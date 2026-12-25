@@ -37,6 +37,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "1023e6cec2d824a6785182130dd264750aa0ac91446919a7d66d993da671f5a9",
     "36f21090e4ee71db1b1c9b825dd3f2836fb0eefc7ff07806898d04b61ced3c56",
     "b9b18a3ddaa57b16a1d97e12538f62ef01c7ca517318bad6a3faf34bd72bf7b4",
+    "52f8d9ddd99c9876ae03e00f5a95423ece9a115d9cd2c70a9310dc002ab6252d",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -181,9 +182,19 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default before Codex could be a task's worker (12/25).
+    fn old_without_codex() -> String {
+        let now = TASK_SIZING_SKILL;
+        let start = now
+            .find("Codex (OpenAI) can be a task's worker too")
+            .unwrap();
+        let end = now.find("A model or effort the person names").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
+    }
+
     /// The default before the plan followed what the person decides later (12/25).
     fn old_without_plan_kept() -> String {
-        let now = TASK_SIZING_SKILL;
+        let now = old_without_codex();
         let start = now
             .find("When it changes something an approved plan says")
             .unwrap();
@@ -358,10 +369,10 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "52f8d9ddd99c9876ae03e00f5a95423ece9a115d9cd2c70a9310dc002ab6252d",
+            "3825e0949f4c3c8c99ec84758d0181f222b14fc8ec5f2cc30a21f85e85fd3360",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
-        let before = sha256_hex(old_without_plan_kept().as_bytes());
+        let before = sha256_hex(old_without_codex().as_bytes());
         assert!(EARLIER_DEFAULTS.contains(&before.as_str()), "{before}");
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),

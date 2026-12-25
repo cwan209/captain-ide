@@ -5,6 +5,10 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, IntoElement, Pixels, RenderOnce, Window, div, px, relative};
 
+mod ring;
+
+pub use ring::ring;
+
 use super::motion;
 use super::tone::Tone;
 

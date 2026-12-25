@@ -109,7 +109,16 @@ fn rewritten(
         return None;
     }
     let kept = (title.is_some() && !mine.0) || (text.is_some() && !mine.1);
-    let title = title.filter(|_| mine.0).unwrap_or(&now.title).to_owned();
+    // A subtask added later is no reason to count commits in a title that says what the PR is
+    // (real Claude, 12/25).
+    let counted = |t: &str| {
+        t.strip_prefix(now.title.as_str())
+            .is_some_and(|rest| rest.starts_with(" (and "))
+    };
+    let title = title
+        .filter(|t| mine.0 && !counted(t))
+        .unwrap_or(&now.title)
+        .to_owned();
     // The digest of a part that is the person's goes on not fitting.
     let title_sum = if mine.0 { digest(&title) } else { was.title };
     let body = if mine.1 {
@@ -362,6 +371,21 @@ mod tests {
         let again = with_check(&new, "Three.", true).unwrap();
         assert_eq!(again.body, pr_checked::below("All new.", "Three."));
         assert_eq!(with_check(&anew, "Two.", false), None, "the person's PR");
+    }
+
+    #[test]
+    fn a_title_does_not_begin_to_count_commits() {
+        let now = pr(
+            "Export the list",
+            &signed(By::Captain, "Export the list", "One."),
+        );
+        let to = |title: &str| {
+            let (new, kept) = rewritten(&now, By::Captain, Some(title), Some("Two.")).unwrap();
+            assert!(!kept);
+            new.title
+        };
+        assert_eq!(to("Export the list (and 2 more)"), "Export the list");
+        assert_eq!(to("Export the list as CSV"), "Export the list as CSV");
     }
 
     #[test]
