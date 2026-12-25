@@ -6,8 +6,8 @@
 //! room again the daemon restarts itself, since a restart is what looks at everything anew
 //! (runs, checks, landing), and leaves one card that says so.
 //!
-//! Before that, at ten times the space that counts as low, the build output of finished tasks goes
-//! (`git/worktrees/build_output.rs`).
+//! Long before that, at a hundred times the space that counts as low, the build output of finished
+//! tasks goes (`git/worktrees/build_output.rs`).
 //!
 //! A disk that fails for a moment without being full (`SQLITE_IOERR`) loses the same things, so it
 //! is handled the same way, only not more often than every ten minutes: such a disk may be dying.
@@ -57,9 +57,10 @@ const MIN_UPTIME: Duration = Duration::from_secs(30);
 /// The same for a disk that fails without being full.
 const MIN_UPTIME_FAILED: Duration = Duration::from_secs(600);
 
-/// Times the low mark: below it, build output of finished tasks is deleted. The next build of a
-/// Rust task needs several GB, so waiting for the low mark would be too late.
-const TIDY: u64 = 10;
+/// Times the low mark, so about 50 GB: below it, build output of finished tasks is deleted. One
+/// subtask of this repository builds 14 to 16 GB (12/25) and several build at once, so at 5 GB, as
+/// it was, the disk was full before the next look.
+const TIDY: u64 = 100;
 /// Between two such rounds: each looks through every finished worktree.
 const TIDY_AGAIN: Duration = Duration::from_secs(600);
 

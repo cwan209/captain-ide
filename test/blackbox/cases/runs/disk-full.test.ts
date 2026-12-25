@@ -57,7 +57,7 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
 
   // #581: every finished Rust task kept about 11 GB of build output until it was archived.
   test('getting full: the build output of a finished task goes, an open one keeps its own', async () => {
-    const { w, free } = await worldOnDisk(9000);
+    const { w, free } = await worldOnDisk(90_000);
     const { root, kids } = await approvedTree(w, ['A', 'B']);
     const [a, b] = Object.values(kids);
     if (!a || !b) throw new Error('no subtasks');
@@ -79,7 +79,8 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
       (await runs(w)).every((r) => r.taskId !== a.id || r.endedAt !== null),
     );
     expect(existsSync(built(a.id))).toBe(true);
-    free(4000);
+    // Room for about two more builds of a large Rust workspace.
+    free(40_000);
     await until('it to go', () => Promise.resolve(!existsSync(built(a.id))));
     expect(existsSync(built(b.id))).toBe(true);
     // Far from low: nobody is asked for anything.
