@@ -11,6 +11,8 @@ use super::shape::{Flow, Rect};
 use crate::store::order;
 
 pub const CARD_W: f32 = 300.;
+/// Beside a plan, in half a window: a third level has to fit there (Luke 12/25).
+pub const CARD_SLIM: f32 = 190.;
 /// With room for two lines of title, and for one.
 pub const CARD_H: f32 = 90.;
 pub const CARD_LOW: f32 = 60.;
@@ -21,11 +23,13 @@ const APART: f32 = 28.;
 const APART_LOW: f32 = 18.;
 /// Between two columns: the lines fan out here, and waits run around cards.
 const GAP: f32 = 96.;
+const GAP_SLIM: f32 = 56.;
 /// How much further in the next level stands in a narrow window.
 const INDENT: f32 = 44.;
-/// How far a wait that passes other cards runs beside them; each further one a bit more.
+/// How far a wait that passes other cards runs beside them; each further one more, so that the eye
+/// can follow one of two long ones.
 const OUT: f32 = 20.;
-const OUT_MORE: f32 = 10.;
+const OUT_MORE: f32 = 16.;
 const OUT_MOST: f32 = 60.;
 /// Clear of the parts of a card it passes in a narrow window, and of their own waits.
 const PAST: f32 = INDENT + 24.;
@@ -61,6 +65,15 @@ pub struct Layout {
 /// Lays out `items` with who `waits` for whom among them ([`super::items::waits`]).
 #[must_use]
 pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
+    laid_out(items, waits, flow, (CARD_W, GAP))
+}
+
+fn laid_out(
+    items: &[Item],
+    waits: &[(usize, usize)],
+    flow: Flow,
+    (wide, gap): (f32, f32),
+) -> Layout {
     if items.is_empty() {
         return Layout::default();
     }
@@ -90,6 +103,8 @@ pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
     let mut plan = Plan {
         kids,
         flow,
+        wide,
+        gap,
         high,
         apart,
         boxes: vec![Rect::default(); items.len()],
@@ -118,6 +133,36 @@ pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
     Layout { boxes, lines, all }
 }
 
+/// Beside a plan cards are never drawn smaller than this share of their size.
+pub const AT_LEAST: f32 = 0.78;
+
+/// How many columns of narrow cards show at once in a tree this wide beside a plan.
+#[must_use]
+pub fn columns(width: f32) -> usize {
+    const SIDES: f32 = 40.;
+    let columns = |n: &usize| {
+        let n = f32::from(u8::try_from(*n).unwrap_or(u8::MAX));
+        (n * (CARD_SLIM + GAP_SLIM) - GAP_SLIM) * AT_LEAST + SIDES <= width
+    };
+    (1..=12).take_while(columns).count()
+}
+
+/// The tree beside a plan: left to right as everywhere (Luke 12/25: "looking good"), with narrower
+/// cards when it would not fit `width` at a glance. What still does not fit is moved to. Only where
+/// not even two columns fit do the tasks stand below each other.
+#[must_use]
+pub fn beside(items: &[Item], waits: &[(usize, usize)], width: f32) -> (Flow, Layout) {
+    let slim = |flow| (flow, laid_out(items, waits, flow, (CARD_SLIM, GAP_SLIM)));
+    if columns(width) < 2 {
+        return slim(Flow::Down);
+    }
+    let full = layout(items, waits, Flow::Across);
+    if full.all.w * AT_LEAST <= width {
+        return (Flow::Across, full);
+    }
+    slim(Flow::Across)
+}
+
 /// What holds all of `boxes`.
 #[must_use]
 pub fn around(boxes: &[Rect]) -> Rect {
@@ -137,6 +182,8 @@ struct Plan {
     /// The parts of each item, in the order they are drawn.
     kids: Vec<Vec<usize>>,
     flow: Flow,
+    wide: f32,
+    gap: f32,
     high: f32,
     apart: f32,
     boxes: Vec<Rect>,
@@ -148,12 +195,12 @@ impl Plan {
         let mut card = Rect {
             x,
             y: top,
-            w: CARD_W,
+            w: self.wide,
             h: self.high,
         };
         let kids = self.kids[i].clone();
         let (beside, mut at) = match self.flow {
-            Flow::Across => (x + CARD_W + GAP, top),
+            Flow::Across => (x + self.wide + self.gap, top),
             Flow::Down => (x + INDENT, top + self.high + self.apart),
         };
         for k in &kids {

@@ -262,6 +262,11 @@ pub trait RunControl: Send + Sync {
         Box::pin(async {})
     }
 
+    /// The person agreed to words an agent wanted to post on GitHub. Default: nothing is posted.
+    fn post_agreed<'a>(&'a self, _ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// Whether a network prompt the sandbox drew sits under the run's ended turn (#636); its card
     /// is filed if so. Waits briefly for Claude to draw it. Default: none.
     fn sandbox_prompt<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, bool> {

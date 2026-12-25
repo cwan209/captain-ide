@@ -143,6 +143,14 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     // 3. Daemon
     let sock = l.home.join("captaind.sock");
     let err_log = l.home.join("logs").join("captaind.err.log");
+    // What nobody but the person started, `daemon restart` does not know.
+    let restart = if d.macos && !plist.is_empty() {
+        format!("{CLI_NAME} daemon restart")
+    } else {
+        format!(
+            "{CLI_NAME} daemon stop, then start it again the way you did, e.g. {CLI_NAME} daemon run"
+        )
+    };
     if (d.probe)() {
         match (d.status)() {
             Ok(st) => {
@@ -154,17 +162,14 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
                         CheckStatus::Fail,
                         "running in safe mode after repeated crashes: nothing is resumed or scheduled",
                     )
-                    .fix(format!(
-                        "read {}, then {CLI_NAME} daemon restart",
-                        err_log.display()
-                    ))
+                    .fix(format!("read {}, then {restart}", err_log.display()))
                 } else if hash != cli_hash {
                     Check::new(
                         "daemon",
                         CheckStatus::Warn,
                         format!("running build {hash}, but this {CLI_NAME} is {cli_hash}"),
                     )
-                    .fix(format!("{CLI_NAME} daemon restart (once no run is working)"))
+                    .fix(format!("once no run is working: {restart}"))
                 } else {
                     Check::new(
                         "daemon",

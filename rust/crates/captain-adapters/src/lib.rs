@@ -1,7 +1,8 @@
-//! Agent adapters (TECH_DESIGN §8.1). v1 has one: Claude Code.
+//! Agent adapters (TECH_DESIGN §8.1). Claude Code, and the Codex CLI as a worker.
 //! Adapters only translate; the daemon's supervisor owns processes.
 
 pub mod claude_code;
+pub mod codex;
 pub mod marks;
 pub mod role_prompt;
 pub mod text;

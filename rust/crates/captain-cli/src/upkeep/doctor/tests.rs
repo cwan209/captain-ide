@@ -120,6 +120,9 @@ fn a_running_daemon_on_another_build_and_a_stale_backup() {
         by("daemon").summary,
         "running build old, but this capi is new"
     );
+    // Started by hand: launchd, and with it `daemon restart`, knows nothing of it.
+    let fix = by("daemon").fix.unwrap();
+    assert!(fix.contains("capi daemon stop"), "{fix}");
     assert_eq!(by("db-backup").status, CheckStatus::Warn);
     assert_eq!(by("db-backup").summary, "last DB backup 5h ago: /b/d.db");
     assert_eq!(by("connectors").status, CheckStatus::Warn);

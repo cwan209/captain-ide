@@ -557,6 +557,7 @@ mod tests {
             let mut before = vec![ready.as_str()];
             before.extend(mine);
             let said = Said {
+                titles: std::collections::BTreeMap::new(),
                 words,
                 before,
                 mine: mine.to_vec(),
