@@ -73,7 +73,9 @@ impl Runs {
             u.text == text
                 && u.origin == origin
                 && (u.run == run.id
-                    || u.task.is_some() && u.task == run.task_id && u.role == run.role)
+                    || u.task.is_some() && u.task == run.task_id && u.role == run.role
+                    // There is one Quoll, and it has a new run after each restart.
+                    || u.role == RunRole::Captain && run.role == RunRole::Captain)
         };
         let Some(id) = left.iter().find(|(_, u)| same(u)).map(|(id, _)| id.clone()) else {
             return false;

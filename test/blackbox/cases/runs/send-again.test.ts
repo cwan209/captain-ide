@@ -57,5 +57,54 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await send()).envelope).toMatchObject({ ok: true });
       await until('the new message', () => seen() === before + 1);
     });
+
+    // Quoll has a new run after a restart and no task to be known by; the app may still name the old one.
+    test.each(['the old run', 'the new run'] as const)(
+      'reaches Quoll once, sent to %s',
+      async (to) => {
+        const w = await world({
+          agents: { captain: 'captain-long' },
+          env: { CAPTAIN_CAPTAIN_TERMINAL: '1' },
+        });
+        const quoll = async () => (await w.capJson<{ run: Run | null }>`captain status`).run;
+        const idle = async (other?: string) => {
+          const end = Date.now() + 40_000;
+          for (;;) {
+            const run = await quoll();
+            if (run?.state === 'idle' && run.id !== other) return run;
+            if (Date.now() > end) throw new Error('timed out waiting for Quoll');
+            await pause(100);
+          }
+        };
+        await w.capJson`captain send ${'hello'}`;
+        const old = await idle();
+        await w.daemon.kill9();
+        // Staged, as above.
+        const entry = { run: old.id, task: null, role: 'captain', text: TEXT, origin: 'user' };
+        writeFileSync(join(w.home, 'unanswered-sends.json'), JSON.stringify({ m1: entry }));
+        await w.daemon.start();
+        const now = await idle(old.id);
+        const send = () =>
+          w.capArgv([
+            'run',
+            'send',
+            to === 'the old run' ? old.id : now.id,
+            '--text',
+            TEXT,
+            '--json',
+          ]);
+        const seen = () =>
+          w.agentLog().filter((e) => e.t === 'input' && String(e['text']).includes(TEXT)).length;
+
+        expect((await send()).envelope).toMatchObject({ ok: true, data: { outcome: 'delivered' } });
+        await pause(2000);
+        expect(seen()).toBe(0);
+
+        expect((await send()).envelope).toMatchObject({ ok: true });
+        const end = Date.now() + 20_000;
+        while (seen() === 0 && Date.now() < end) await pause(50);
+        expect(seen()).toBe(1);
+      },
+    );
   },
 );
