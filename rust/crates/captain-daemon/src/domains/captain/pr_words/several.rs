@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::beside::plain_question;
 use super::{
     Action, BARE, NOT, NUMBER, PRAISE, Said, URL, all, is_plain, matches, own_lines, regex, spaced,
     urls, without,
@@ -288,7 +289,8 @@ pub(super) fn is_list(question: &str, action: Action) -> bool {
     let prs = asked_about(question);
     let asked = asked_sentence(question);
     let in_question = asked.map(urls).unwrap_or_default();
-    let asked = without(&MAY_I, &without(&URL, asked.unwrap_or(question)));
+    let asked = plain_question(asked.unwrap_or(question));
+    let asked = without(&MAY_I, &without(&URL, &asked));
     let asked =
         asked.trim_end_matches(|c: char| c.is_whitespace() || "-*、,，.。;；:：?？吗".contains(c));
     let asked = spaced(asked);
@@ -677,10 +679,10 @@ mod tests {
         }
         assert_eq!(given("只合并 #2"), (true, false));
         assert_eq!(given("只合并 #3"), (false, true));
+        assert_eq!(given("合并 #2，#3 先等等"), (true, false));
         for none in [
             "都先不合并",
             "#2 和 #3 都先别合并",
-            "合并 #2，#3 先等等",
             "#2 和 #4 都合并",
             "合并 #4",
         ] {

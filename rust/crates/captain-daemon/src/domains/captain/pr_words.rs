@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Deserialize;
 
+use beside::without_kept_back;
 use given::is_given_to;
 use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
@@ -19,6 +20,7 @@ pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
 
+mod beside;
 mod given;
 mod several;
 mod solve;
@@ -94,6 +96,10 @@ static GLUED: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?i)(\d)(approve|lgtm|merge|close|comment|reply|label|tag)\b|\b(approve|lgtm|merge|close|comment|reply|label|tag)(\d)",
     )
 });
+/// "只合 #3", "两个都合": 合 alone is a merge there. In another word ("符合 #3") the rest of that is left
+/// over, and makes it no order.
+static SHORT: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)合\s*(#\s*\d|\d|prs?\b|$|[，,。;；！!\n])"));
 /// Takes back or holds up what was said before.
 static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
@@ -220,7 +226,8 @@ fn spaced(text: &str) -> String {
         )
     };
     // A single letter between two characters is one border at a time.
-    replaced(&GLUED, &once(&once(text)), "$1$3 $2$4")
+    let text = replaced(&GLUED, &once(&once(text)), "$1$3 $2$4");
+    replaced(&SHORT, &text, "合并 $1")
 }
 
 /// "41 合并了" reports that it is merged. "合了吧", "直接合了" and "把 41 合了" ask for it, and so does a
@@ -338,7 +345,8 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         };
         words = all_words.replacen(given, " ", 1);
     }
-    let (words, repo_named) = without_repo(&without_solving(&words, action), url);
+    let words = without_kept_back(&without_solving(&words, action), action, url);
+    let (words, repo_named) = without_repo(&words, url);
     let (words, how_many) = match several(&spaced(&words)) {
         Some((words, how)) if text.is_none() => (words, Some(how)),
         _ => (words, None),
@@ -374,7 +382,8 @@ pub fn card_refusal(
     if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
     }
-    let Some(answer) = answered(question, &without_solving(answer, action)) else {
+    let answer = without_kept_back(&without_solving(answer, action), action, url);
+    let Some(answer) = answered(question, &answer) else {
         return Some(UNCLEAR.to_owned());
     };
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
