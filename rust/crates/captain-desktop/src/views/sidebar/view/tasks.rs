@@ -351,7 +351,10 @@ impl Sidebar {
                 main,
                 scale,
             ))
-            .child(self.title(n, two))
+            .child(
+                self.title(n, two)
+                    .when(status.is_later(), |t| t.text_color(Tone::Muted.hsla(cx))),
+            )
             .children(word.map(|w| small(format!("task-state-{id}"), w.into(), tone(status), cx)))
             .children(cost.map(|c| small(format!("task-cost-{id}"), c.into(), Tone::Muted, cx)))
             .when(row.has_children, |h| {
@@ -417,7 +420,7 @@ impl Sidebar {
         )
     }
 
-    fn title(&self, n: &Node, two_lines: bool) -> impl IntoElement + use<> {
+    fn title(&self, n: &Node, two_lines: bool) -> impl Styled + IntoElement + use<> {
         div()
             .id(SharedString::from(format!("title-{}", n.id)))
             .test_support()

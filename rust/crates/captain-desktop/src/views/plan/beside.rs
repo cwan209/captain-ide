@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use super::page::PlanPage;
 use super::sections::{Section, page_of, part_of, way};
-use super::split::Split;
+use super::split::{Split, given};
 use super::table::rows::{TaskRow, rows};
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::Say;
@@ -28,6 +28,9 @@ pub(super) struct Beside {
     tree: Option<(String, Entity<TreeView>, [Subscription; 2])>,
     /// Its width at the last paint.
     width: f32,
+    /// What it gives the comments while they are open and there is no other room for them. Laid over
+    /// the text, they hid the very words they are about (seen 12/25).
+    gives: f32,
     /// The line between is being dragged: where the pointer went down, and the width then.
     drag: Option<(Pixels, f32)>,
     /// A task to go to once the plan has been read.
@@ -68,7 +71,17 @@ impl PlanPage {
         self.tree(cx).map_or(0., |_| self.beside.width)
     }
 
-    /// The tree's width on a page with this much room.
+    /// Its width at the last paint, with what it gave the comments.
+    pub(super) fn tree_wants(&self) -> f32 {
+        self.beside.width + self.beside.gives
+    }
+
+    /// The tree gives the open comments room, so they stand beside the text.
+    pub(super) fn tree_gives(&self) -> bool {
+        self.beside.gives > 0.
+    }
+
+    /// The tree's width on a page with this much room, before it gives any to the comments.
     pub(super) fn tree_width(&self, room: Pixels, cx: &App) -> f32 {
         let room = f32::from(room);
         self.tree(cx).map_or(0., |_| {
@@ -276,7 +289,7 @@ impl PlanPage {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|p, ev: &MouseDownEvent, _, cx| {
-                    p.beside.drag = Some((ev.position.x, p.beside.width));
+                    p.beside.drag = Some((ev.position.x, p.tree_wants()));
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -313,8 +326,16 @@ impl PlanPage {
         }
     }
 
-    pub(super) fn set_tree_width(&mut self, width: f32) {
-        self.beside.width = width;
+    /// Shares the page out: the plan keeps its width when the comments open, the tree goes narrow.
+    pub(super) fn share_out(&mut self, room: Pixels, cx: &App) {
+        let own = self.tree_width(room, cx);
+        let crowded = self.crowded(room, cx) && self.list_over && self.has_list();
+        self.beside.gives = if crowded && self.tree(cx).is_some() {
+            given(own, f32::from(room))
+        } else {
+            0.
+        };
+        self.beside.width = own - self.beside.gives;
     }
 }
 

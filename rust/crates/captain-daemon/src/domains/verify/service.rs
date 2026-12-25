@@ -33,6 +33,7 @@ mod light;
 mod merged;
 mod not_checked;
 mod off_branch;
+mod only_merged;
 mod panel;
 mod person;
 mod progress;

@@ -12,6 +12,13 @@ use crate::ui::saved;
 pub const MIN: f32 = 200.;
 /// What the plan's text and the comments' rail keep.
 pub const REST: f32 = 500.;
+/// The comments' width, and that of the rail that is left when they are shut.
+pub const LIST_W: f32 = 340.;
+pub const RAIL_W: f32 = 48.;
+/// The plan's text beside open comments and the tree has at least this much.
+const TEXT: f32 = 400.;
+/// With this much it is wide enough.
+pub const TEXT_W: f32 = 560.;
 
 /// A list of the tasks needs less than the picture; the plan gets the rest.
 const LIST: f32 = 340.;
@@ -23,6 +30,20 @@ pub fn fit(own: Option<f32>, list: bool, room: f32) -> f32 {
     own.filter(|w| w.is_finite())
         .unwrap_or(if list { half.min(LIST) } else { half })
         .clamp(MIN, (room - REST).max(MIN))
+}
+
+/// What a tree `width` wide gives the comments that open on a page with no other room: no more than
+/// the text needs to stay as wide as it was, or wide enough. 0 where it would get too narrow even
+/// so, and they go over it.
+#[must_use]
+pub fn given(width: f32, room: f32) -> f32 {
+    let text = (room - width - RAIL_W).min(TEXT_W);
+    let gives = (text + LIST_W + width - room).clamp(0., (width - MIN).max(0.));
+    if room - (width - gives) - LIST_W < TEXT {
+        0.
+    } else {
+        gives
+    }
 }
 
 /// What the person chose, for every plan, and where it is kept. Tests keep none, so they never
@@ -113,6 +134,18 @@ mod tests {
         assert!(near(at(None, 860.), 360.));
         assert!(near(at(None, 600.), MIN) && near(at(Some(f32::NAN), 1200.), 600.));
         assert!(near(fit(None, true, 1200.), LIST) && near(fit(None, true, 760.), 260.));
+    }
+
+    #[test]
+    fn the_tree_makes_room_for_the_comments() {
+        // The text keeps its width while the tree has it to give.
+        assert!(near(given(590., 1180.), LIST_W - RAIL_W));
+        // A list has little to give, and the text enough.
+        assert!(near(given(LIST, 1180.), 60.));
+        // Down to the least the tree needs.
+        assert!(near(given(450., 1000.), 250.));
+        // Too little even so.
+        assert!(near(given(400., 900.), 0.));
     }
 
     #[test]

@@ -8,7 +8,6 @@ use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, EventEmitter, SharedString, TestSupportExt as _, div, px};
 
-use super::node::standing;
 use super::{Picture, TreeView};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -162,10 +161,11 @@ impl TreeView {
             cx.notify();
             return;
         }
-        if let Some(near) = p.near(id) {
+        // Not all of that may have room: its subtasks come before the task above it, the task itself
+        // first of all.
+        for near in [p.near(id, true), p.near(id, false)].into_iter().flatten() {
             self.camera.show(near, 0., &scene);
         }
-        // Not all of that may have room: the task itself comes first.
         self.reveal(id);
         cx.notify();
     }
@@ -237,7 +237,7 @@ impl TreeView {
         } else {
             t!("详情", "Details")
         };
-        let words = standing(item, None);
+        let words = (item.says.clone()).unwrap_or_else(|| item.status.label().to_owned());
         let of = id.clone();
         Some(
             h_flex()
@@ -291,14 +291,18 @@ impl TreeView {
 }
 
 impl Picture {
-    /// The task's card with its subtasks, from where the card of the task above it begins.
-    fn near(&self, id: &str) -> Option<Rect> {
+    /// The task's card with its subtasks; `above`: from where the card of the task above it begins.
+    fn near(&self, id: &str, above: bool) -> Option<Rect> {
         let at = self.items.iter().position(|x| x.id == id)?;
         let mine = |i: usize| i == at || self.items[i].parent == Some(at);
         let boxes = self.layout.boxes.iter().enumerate();
         let boxes: Vec<_> = boxes.filter(|(i, _)| mine(*i)).map(|(_, b)| *b).collect();
         let mut near = around(&boxes);
-        if let Some(above) = self.items[at].parent.map(|p| self.layout.boxes[p]) {
+        if let Some(above) = self.items[at]
+            .parent
+            .filter(|_| above)
+            .map(|p| self.layout.boxes[p])
+        {
             near.w += near.x - above.x;
             near.x = above.x;
         }

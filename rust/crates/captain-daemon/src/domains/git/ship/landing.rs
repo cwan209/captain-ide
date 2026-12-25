@@ -27,7 +27,7 @@ use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{
     LANDED_NOTE, Landing, by_hand, checkout_on, kept, land, no_host, ready,
 };
-use crate::domains::git::send_back::{SendBack, logged};
+use crate::domains::git::send_back::{SendBack, after_conflict, logged};
 use crate::domains::git::worktrees::{CatchUp, lock_for};
 use crate::domains::verify::service::worker_jail;
 use crate::domains::verify::shell::{CommandResult, shell_command};
@@ -360,9 +360,14 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
             "Add one subtask for it (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` the new one: this task is approved already) with this brief: \"{fix}\" Quoll starts it and has the task verified once it is done."
         )
     } else {
-        format!(
-            "{fix} Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
-        )
+        let then = if matches!(problem, Problem::Conflicts(_)) {
+            after_conflict(id)
+        } else {
+            format!(
+                "Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
+            )
+        };
+        format!("{fix} {then}")
     };
     format!(
         "[capi] Task {} \"{}\" was done, but {what} The task is open again; resolving this is your job. {job} It is verified again and lands when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",

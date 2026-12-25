@@ -136,6 +136,11 @@ impl TreeView {
                     // The upper levels stand out without a look at the indent (Luke 12/25: three
                     // levels looked alike in the contents list).
                     .when(depth < 2, |d| d.font_weight(FontWeight::MEDIUM))
+                    // As in the sidebar; in a plan to approve nothing has begun, so it says nothing.
+                    .when(
+                        item.status.is_later() && item.status != Status::Draft,
+                        |d| d.text_color(Tone::Muted.hsla(cx)),
+                    )
                     .child(item.title.clone()),
             )
             .children(note.and_then(|n| n.talk_short.clone()).map(quiet(cx)))
