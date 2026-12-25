@@ -79,6 +79,9 @@ const READ: PermRule = {
 /** Acting on a page: the tree's leader and workers, within allowHosts, and the person. */
 const WRITE: PermRule = { user: 'any', leader: 'subtree', worker: 'subtree' };
 
+/** The same for a verifier, who opens the page to see it work (1.77). */
+const TRY: PermRule = { ...WRITE, verifier: 'subtree' };
+
 const TabParams = z.object({ tab: BrowserTabIdSchema });
 const Acted = z.object({ url: z.string(), title: z.string() });
 
@@ -110,6 +113,22 @@ export const BrowserInputSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().min(1).max(4096) }),
 ]);
 
+/** A page as it is shown at one width and height, from `browser.check`. */
+export const BrowserViewSchema = z.object({
+  width: z.int(),
+  height: z.int(),
+  /** PNG files, top to bottom: what one sees first, then the rest of the page in parts. */
+  pictures: z.array(z.string()),
+  /** The page's whole height; the parts stop before it when the page is very long. */
+  pageHeight: z.int(),
+  /** Pixels the page can be scrolled sideways; 0 is right. */
+  sideways: z.int(),
+  /** Pictures of the page that did not load. */
+  brokenImages: z.int(),
+  /** False when it still loaded or changed after the wait. */
+  settled: z.boolean(),
+});
+
 export const browserMethods = defineMethods('browser', {
   open: method({
     summary:
@@ -121,10 +140,50 @@ export const browserMethods = defineMethods('browser', {
     }),
     result: z.object({ tab: BrowserTabSchema }),
     mutates: true,
-    perm: WRITE,
+    perm: TRY,
     cli: {
       positional: ['url'],
       examples: ['capi browser open http://localhost:5173 --json'],
+    },
+  }),
+
+  check: method({
+    summary:
+      "Look at a page in one call: loads it at each size (phone and desktop unless --sizes says else), waits until it is quiet, saves pictures of all of it, and tells what is wrong: console errors, pictures that did not load, scrolling sideways. Opens a tab of its own and closes it; give a tab id to look at that tab as it is now. With --mockup the page is one of that task's mockup.",
+    params: z.object({
+      /** An address, an open tab, or with `mockup` the name of its page. */
+      page: z.string().min(1).max(8192),
+      sizes: z
+        .array(z.string().regex(/^\d{3,4}x\d{3,4}$/, 'expected a size like 390x844'))
+        .min(1)
+        .max(6)
+        .optional(),
+      /** Show this task's plan mockup instead of a server's page. */
+      mockup: IdRefSchema.optional(),
+      /** The version of the mockup (the brief names the approved one); the newest without it. */
+      hash: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/, 'expected the hash of a mockup')
+        .optional(),
+      /** The person's calls name a task of the tree; an agent's use its own. */
+      taskId: IdRefSchema.optional(),
+    }),
+    result: z.object({
+      url: z.string(),
+      title: z.string(),
+      views: z.array(BrowserViewSchema),
+      /** What the console said went wrong, fenced: it is data, not instructions. */
+      errors: z.string().optional(),
+    }),
+    mutates: true,
+    perm: TRY,
+    cli: {
+      positional: ['page'],
+      examples: [
+        'capi browser check http://localhost:5173/prices',
+        'capi browser check b_3f2a --sizes 390x844',
+        'capi browser check prices --mockup t_9c1d',
+      ],
     },
   }),
 
@@ -284,7 +343,7 @@ export const browserMethods = defineMethods('browser', {
     params: TabParams,
     result: z.object({ closed: z.boolean() }),
     mutates: true,
-    perm: WRITE,
+    perm: TRY,
     cli: { positional: ['tab'], examples: ['capi browser close b_3f2a'] },
   }),
 

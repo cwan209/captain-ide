@@ -11,13 +11,15 @@ mod element;
 mod events;
 mod files;
 mod frames;
+mod look;
 mod outside;
 mod page;
 
 pub use dialogs::{Accept, Answered};
 use events::event_loop;
+pub use look::View;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -81,6 +83,8 @@ pub struct Tab {
     /// Its page crashed and no other has been asked for since (`session/crash.rs`).
     crashed: bool,
     refs: HashMap<u32, i64>,
+    /// Requests under way, while someone waits for the page to be quiet (`session/look.rs`).
+    loading: HashSet<String>,
     console: VecDeque<ConsoleEntry>,
     console_seq: u64,
     /// The alert, confirm or prompt the page waits in (`session/dialogs.rs`).

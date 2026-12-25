@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.75.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.77.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -366,6 +366,7 @@ pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
         }
         "^[0-9a-f]{64}$" => "a full SHA-256 (64 hex digits)",
         "^b_[0-9a-f]{4,8}$" => "a browser tab id such as b_1a2b3c4d (b_ and 4 to 8 hex digits)",
+        r"^\d{3,4}x\d{3,4}$" => "a width and height such as 390x844",
         r"^e\d{1,6}$" => "an element ref from the snapshot, such as e12",
         r"^[a-z0-9.-]+(:\d{1,5})?$" => "a host name, optionally with :port (example.com:8443)",
         "^[A-Za-z0-9_-][A-Za-z0-9._-]*$" => "letters, digits, ., _ or -, not starting with .",

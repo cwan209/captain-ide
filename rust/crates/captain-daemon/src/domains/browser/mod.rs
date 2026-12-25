@@ -13,6 +13,7 @@
 
 mod calls;
 pub mod cdp;
+mod check;
 pub mod chrome;
 pub mod guards;
 pub mod host_ask;
@@ -565,6 +566,7 @@ impl Domain for Browser {
 
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
         handler!(reg, &self, "browser.open", OpenParams, open);
+        handler!(reg, &self, "browser.check", params::CheckParams, check);
         handler!(reg, &self, "browser.list", TaskOpt, list);
         handler!(reg, &self, "browser.snapshot", TabParams, snapshot);
         handler!(reg, &self, "browser.screenshot", ShotParams, screenshot);

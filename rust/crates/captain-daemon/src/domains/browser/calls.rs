@@ -1,6 +1,7 @@
 //! The `browser.*` calls: what agents and the person do in a tab.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
@@ -17,25 +18,33 @@ use super::{
 use crate::domain::Call;
 
 impl Browser {
-    pub(super) async fn open(&self, mut p: OpenParams, call: &Call) -> Result<Value, CaptainError> {
-        p.url = guards::address(&p.url);
-        let root = self.tree_of_call(call, p.task_id.as_deref())?;
+    /// Check before Chrome starts: a refused address should not cost a browser.
+    fn may_open(&self, call: &Call, root: &str, url: &str) -> Result<(), CaptainError> {
         let ports = self.ports();
-        // Check before Chrome starts: a refused URL should not cost a browser.
         let pre = if is_agent(call) {
-            guards::check_agent_url(&p.url, &self.load_allow(&root), &ports)
+            guards::check_agent_url(url, &self.load_allow(root), &ports)
         } else {
-            guards::check_user_url(&p.url, &ports)
+            guards::check_user_url(url, &ports)
         };
-        if let Err(e) = pre {
+        pre.map(|_| ()).map_err(|e| {
             let host_refusal = e.0.contains("allowed hosts");
-            let mut ce = err(ErrorCode::Forbidden, e.0);
+            let ce = err(ErrorCode::Forbidden, e.0);
             if is_agent(call) && host_refusal {
-                ce = ce.with_hint(self.ask_to_allow(call, &root, host_ask::refused_host(&p.url)));
+                return ce.with_hint(self.ask_to_allow(call, root, host_ask::refused_host(url)));
             }
-            return Err(ce);
-        }
-        let mut s = self.session(&root).await?;
+            ce
+        })
+    }
+
+    /// A new tab of the caller's in the tree's browser, for `url` if it may go there.
+    pub(super) async fn new_tab(
+        &self,
+        call: &Call,
+        root: &str,
+        url: &str,
+    ) -> Result<(Arc<Session>, TabInfo), CaptainError> {
+        self.may_open(call, root, url)?;
+        let mut s = self.session(root).await?;
         if is_agent(call) && s.control() == Control::User {
             return Err(taken_over());
         }
@@ -46,7 +55,7 @@ impl Browser {
             self.record(
                 call,
                 "browser.control_changed",
-                &root,
+                root,
                 json!({ "control": "user" }),
             );
         }
@@ -57,7 +66,7 @@ impl Browser {
             Err(e) if unanswered(&e) => {
                 if s.is_sick().await {
                     s.give_up();
-                    s = self.session(&root).await?;
+                    s = self.session(root).await?;
                 }
                 s.new_tab(run_id, front).await?
             }
@@ -66,6 +75,13 @@ impl Browser {
         if is_agent(call) {
             s.mark_agent_action();
         }
+        Ok((s, tab))
+    }
+
+    pub(super) async fn open(&self, mut p: OpenParams, call: &Call) -> Result<Value, CaptainError> {
+        p.url = guards::address(&p.url);
+        let root = self.tree_of_call(call, p.task_id.as_deref())?;
+        let (s, tab) = self.new_tab(call, &root, &p.url).await?;
         let tab = if p.url == "about:blank" {
             tab
         } else {

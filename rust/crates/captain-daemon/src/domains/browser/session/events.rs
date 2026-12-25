@@ -1,6 +1,6 @@
 //! What Chrome reports: tabs that open and close, requests to decide on, console lines.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -282,6 +282,7 @@ impl Session {
                         opened_at: (me.now_iso)(),
                         crashed: false,
                         refs: HashMap::new(),
+                        loading: HashSet::new(),
                         console: VecDeque::new(),
                         console_seq: 0,
                         dialog: None,
@@ -371,6 +372,9 @@ impl Session {
             "Page.javascriptDialogOpening" => self.on_dialog(ev),
             "Page.javascriptDialogClosed" => self.on_dialog_closed(ev),
             "Runtime.bindingCalled" => self.on_outside(ev),
+            "Network.requestWillBeSent" | "Network.loadingFinished" | "Network.loadingFailed" => {
+                self.on_request(ev);
+            }
             "Page.fileChooserOpened" => self.on_file_chooser(ev),
             "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded" => {
                 if let (Some(sid), Some((level, text))) =

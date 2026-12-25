@@ -14,6 +14,16 @@ pub(super) struct OpenParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct CheckParams {
+    pub(super) page: String,
+    pub(super) sizes: Option<Vec<String>>,
+    pub(super) mockup: Option<String>,
+    pub(super) hash: Option<String>,
+    pub(super) task_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct TaskOpt {
     pub(super) task_id: Option<String>,
 }
