@@ -173,12 +173,9 @@ pub struct Criterion {
 #[must_use]
 pub fn criteria(n: &Node, verdicts: &Value) -> Vec<Criterion> {
     let list: Verdicts = serde_json::from_value(verdicts.clone()).unwrap_or_default();
-    // After a failed command no verifier looks: what the last one saw is an earlier round's.
-    let failed = |v: &&Verdict| v.stage == "commands" && v.result != "pass";
-    let newest = match list.items.first() {
-        Some(v) if failed(&v) => None,
-        _ => list.items.iter().find(|v| v.stage != "commands"),
-    };
+    // After commands that failed, or whose tests finished a subtask, no verifier looks: what the last
+    // one saw is an earlier round's.
+    let newest = list.items.first().filter(|v| v.stage != "commands");
     // The row's verdict is newer than any here, or was withdrawn: these are an old round's.
     let newest = newest.filter(|_| n.verdict.is_some());
     let checks: Vec<Check> = newest
@@ -390,9 +387,9 @@ mod tests {
     fn criteria_carry_what_the_verifier_saw() {
         let list = |summary: &str, result: &str, passed: u32| {
             json!({"items": [
-                {"stage": "commands", "result": "pass", "summary": "ok"},
                 {"stage": "verifier", "result": result, "passed": passed, "total": 2,
-                 "summary": summary}]})
+                 "summary": summary},
+                {"stage": "commands", "result": "pass", "summary": "ok"}]})
         };
         let n = judged("partial", 1, 2);
         let c = criteria(
@@ -422,8 +419,15 @@ mod tests {
             {"stage": "commands", "result": "fail", "summary": "`make lint` failed:\nbad line 3"},
             {"stage": "verifier", "result": "pass", "passed": 2, "total": 2,
              "summary": "- [pass] 有报告\n- [pass] 数字有出处"}]});
-        let marks = criteria(&judged("fail", 0, 2), &list);
-        assert!(marks.len() == 2 && marks.iter().all(|c| c.mark.is_none()));
+        let mut by_tests = list.clone();
+        by_tests["items"][0]["result"] = json!("pass");
+        for (n, list) in [
+            (judged("fail", 0, 2), &list),
+            (judged("pass", 0, 2), &by_tests),
+        ] {
+            let marks = criteria(&n, list);
+            assert!(marks.len() == 2 && marks.iter().all(|c| c.mark.is_none()));
+        }
         let said = "检查命令 `make lint` 没过，最后输出：\n`bad line 3`";
         assert_eq!(why(&list).as_deref(), Some(said));
         let one = |result: &str, summary: &str| {
