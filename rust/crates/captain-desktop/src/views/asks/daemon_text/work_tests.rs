@@ -345,6 +345,7 @@ fn the_daemon_still_writes_every_marker() {
             "git/ship/unverified.rs",
             &[UNVERIFIED, OFFER, OPEN_PR, MERGE_IT],
         ),
+        ("git/ship/branch_gone.rs", &[BRANCH_GONE, PUT_BACK]),
         ("git/ship/rewritten.rs", &[REWRITTEN, BACK]),
         ("git/ship/borrowed.rs", &[BORROWED, BRINGS, NEVER]),
         ("subscriptions/pr_links.rs", &[PR_CLOSED]),
