@@ -2,19 +2,22 @@
 //! changes, in place of the last one. While somebody merged four stacked PRs one by one, twelve
 //! messages came in twelve minutes, "do not merge #8 yet" three times (real Claude, 12/24).
 
-use std::sync::Mutex;
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use captain_core::domains::captain::CaptainHistoryParams;
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{CaptainMessage, CaptainMessageKind, Core, Origin};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::Captain;
 use crate::clock::ms_from_iso;
 use crate::domains::captain::chat::ChatRow;
 use crate::domains::sources::pr_checks::last_seen;
-use crate::domains::sources::pr_status::NO_CHECKS;
+use crate::domains::sources::pr_status::{NO_CHECKS, PrStatus};
+use crate::domains::sources::service::Sources;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::subscriptions::service::Observed;
 use crate::own_lock;
@@ -30,6 +33,8 @@ const LOOK_BACK: i64 = 5000;
 /// The person merges several one after the other; the list is sent anew once.
 const QUIET_MS: i64 = 15_000;
 const AT_MOST_MS: i64 = 60_000;
+/// How long a list waits for GitHub's word on its PRs.
+const LOOK: Duration = Duration::from_secs(8);
 const AT_HAND_MS: i64 = 2 * 3_600_000;
 
 /// The list that stands in the chat now.
@@ -98,6 +103,23 @@ pub(in crate::domains) fn prs_at_hand(c: &Core, now_ms: i64) -> Result<Vec<Strin
     }
 }
 
+/// How a PR stands, for the chat agent.
+fn how(pr: &PrStatus) -> &'static str {
+    match (
+        pr.state.as_str(),
+        pr.mergeable.as_str(),
+        pr.checks.as_deref(),
+    ) {
+        ("MERGED", ..) => "is merged",
+        ("CLOSED", ..) => "is closed without merging",
+        (_, "CONFLICTING", _) => "has conflicts, so it cannot be merged yet; Quoll sees to them",
+        (.., Some("SUCCESS")) => "its checks passed",
+        (.., Some("FAILURE" | "ERROR")) => "its checks failed, so it is not to be merged yet",
+        (.., Some(_)) => "its checks still run",
+        (.., None) => NO_CHECKS,
+    }
+}
+
 /// What the chat agent reads when PRs of its list were merged or closed on GitHub; `None` when it
 /// names none of them. It called three merged PRs ready to merge for eight minutes, and never said
 /// that a fourth had conflicts (real Claude, 12/25).
@@ -128,14 +150,7 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
         if pr.state != "OPEN" {
             continue;
         }
-        let how = match (pr.mergeable.as_str(), pr.checks.as_deref()) {
-            ("CONFLICTING", _) => "has conflicts, so it cannot be merged yet; Quoll sees to them",
-            (_, Some("SUCCESS")) => "its checks passed",
-            (_, Some("FAILURE" | "ERROR")) => "its checks failed, so it is not to be merged yet",
-            (_, Some(_)) => "its checks still run",
-            (_, None) => NO_CHECKS,
-        };
-        left.push(format!("- {key}: {how}"));
+        left.push(format!("- {key}: {}", how(&pr)));
     }
     let left = if left.is_empty() {
         "None of the others in it is open.".to_owned()
@@ -155,6 +170,7 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
 #[derive(Debug, Default)]
 pub(super) struct Ended {
     keys: Mutex<Vec<(String, i64)>>,
+    sources: OnceLock<Arc<Sources>>,
 }
 
 /// Those to tell of now: nothing more came for a while, or the first has waited long enough.
@@ -172,6 +188,45 @@ fn due(ended: &mut Vec<(String, i64)>, now_ms: i64) -> Vec<String> {
 }
 
 impl Captain {
+    pub fn plug_sources(&self, sources: &Arc<Sources>) {
+        let _ = self.ended_prs.sources.set(Arc::clone(sources));
+    }
+
+    /// The PRs of `list` that stand otherwise on GitHub than when Quoll wrote it, each with how.
+    /// Nineteen seconds after a merge a new list said that the merged two can be merged, and
+    /// another named a conflict that was solved (real Claude, 12/25). A GitHub that does not answer
+    /// in time holds up no list.
+    async fn moved_meanwhile(&self, list: &str) -> Result<Vec<String>, CaptainError> {
+        let Some(sources) = self.ended_prs.sources.get() else {
+            return Ok(Vec::new());
+        };
+        let mut open = Vec::new();
+        let mut ask = BTreeSet::new();
+        for key in self.store.query(|c| prs_named(c, list))? {
+            let seen = sources.pr(&key)?;
+            if let Some(status) = seen.status.filter(|s| s.state == "OPEN") {
+                ask.extend(seen.source);
+                open.push((key, how(&status)));
+            }
+        }
+        let looks = async {
+            for source in &ask {
+                if let Err(e) = sources.poll(source, false).await {
+                    tracing::warn!(source, error = %e, "a list of PRs goes out as last seen");
+                }
+            }
+        };
+        let _ = tokio::time::timeout(LOOK, looks).await;
+        let mut moved = Vec::new();
+        for (key, was) in open {
+            let now = sources.pr(&key)?.status.map(|s| how(&s));
+            if let Some(now) = now.filter(|now| *now != was) {
+                moved.push(format!("- {key}: {now}"));
+            }
+        }
+        Ok(moved)
+    }
+
     /// A `source.observed` event.
     pub(super) fn pr_seen(&self, event: &Value) {
         let Some(o) = Observed::of_event(event) else {
@@ -202,10 +257,20 @@ impl Captain {
     }
 
     /// `capi captain say --pr-list`. The same words again are no news: nothing moves in the chat.
-    pub fn say_pr_list(&self, caller_run: &str, text: &str) -> Result<Value, CaptainError> {
+    pub async fn say_pr_list(&self, caller_run: &str, text: &str) -> Result<Value, CaptainError> {
         let last = self.store.query(last_list)?;
         if let Some(same) = last.as_ref().filter(|m| m.body.trim() == text.trim()) {
             return Ok(json!({ "message": same }));
+        }
+        let moved = self.moved_meanwhile(text).await?;
+        if !moved.is_empty() {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                format!(
+                    "Not sent: GitHub has news of PRs in this list:\n{}\nIf the list says otherwise, correct it. Then send it again.",
+                    moved.join("\n")
+                ),
+            ));
         }
         let said = self.say(caller_run, text)?;
         let of = |key: &str| said["message"][key].as_str().unwrap_or_default().to_owned();

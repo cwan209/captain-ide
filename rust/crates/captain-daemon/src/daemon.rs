@@ -11,6 +11,7 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::dispatch::Dispatcher;
 use crate::domain::{Domain, Registry};
+use crate::domains::captain::{CaptainDomain, CaptainOptions};
 use crate::domains::connectors::{Connectors, role_of};
 use crate::domains::runs::{RunsDomain, RunsOptions};
 use crate::domains::sources::WatchDomains;
@@ -499,14 +500,11 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     )?;
     daemon.add(Arc::clone(&runs) as Arc<dyn Domain>);
     // After runs: it resumes Captain once runs are reconciled, and stops before runs stop.
-    let captain = crate::domains::captain::CaptainDomain::build(
-        rt,
-        &store,
-        &runs,
-        crate::domains::captain::CaptainOptions::from_config(&rt.config),
-        safe_mode,
-    );
+    let opts = CaptainOptions::from_config(&rt.config);
+    let captain = CaptainDomain::build(rt, &store, &runs, opts, safe_mode);
     captain.captain.plug_worktrees(&tasks.worktrees);
+    let watch = WatchDomains::build(rt, &store, &tasks, None);
+    captain.captain.plug_sources(&watch.sources.service);
     daemon.add(captain);
     daemon.add(crate::domains::events::Events::new(
         Arc::clone(rt),
@@ -556,7 +554,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     );
     daemon.add(connectors);
     // Not in safe mode, as in TS: polling and waking agents are background work.
-    for d in WatchDomains::build(rt, &store, &tasks, None).domains() {
+    for d in watch.domains() {
         daemon.add_background(d);
     }
     Ok((daemon, store))

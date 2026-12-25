@@ -71,4 +71,35 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     expect(body).toContain('- acme/app#10: not read yet');
     expect(body).not.toContain('#9');
   });
+
+  // Real Claude, 12/25: a list sent 19 seconds after a merge called the merged PRs ready to merge.
+  test('a list that GitHub has news about is not sent', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { captain: 'captain-pr-list-moved' },
+    });
+    const pr = async (number: number) => {
+      const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
+      const url = `https://github.com/acme/app/pull/${String(number)}`;
+      await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
+      return { repo: 'acme/app', number, headRef: branchOf(task) };
+    };
+    const [seven, eight] = [await pr(7), await pr(8)];
+    w.github?.set([
+      { ...seven, state: 'OPEN' },
+      { ...eight, state: 'OPEN' },
+    ]);
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    w.github?.set([
+      { ...seven, state: 'MERGED' },
+      { ...eight, state: 'OPEN' },
+    ]);
+    await w.capJson`captain send ${'hello'}`;
+    const said = async () =>
+      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items
+        .filter((m) => m.origin === 'captain_say' && m.kind === 'assistant_text')
+        .map((m) => m.body);
+    await expect.poll(said, { timeout: 30_000 }).toEqual(['1. #8, and #7 is merged']);
+  });
 });
