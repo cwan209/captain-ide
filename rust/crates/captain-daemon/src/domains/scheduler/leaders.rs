@@ -370,6 +370,7 @@ impl Leaders {
                         "## Checked again: it no longer holds\n\nThis task was finished, then checked again, and it no longer holds:\n{}\n\nAdd subtasks for what is missing (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new subtask: this task is approved already); Quoll checks the task again once they are done. {tail}",
                         fc.body
                     )),
+                    None,
                 )
                 .await;
                 continue;
@@ -390,7 +391,7 @@ impl Leaders {
                 if self.blocked(root)? {
                     continue;
                 }
-                self.start(root, None).await;
+                self.start(root, None, None).await;
                 continue;
             };
             if !is_alive {
@@ -408,6 +409,7 @@ impl Leaders {
                     self.start(
                         root,
                         Some("## Reopened\n\nThis task was finished, paused or archived, and the person took it up again: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
+                        Some(&leader.id),
                     )
                     .await;
                 }
@@ -615,8 +617,9 @@ impl Leaders {
         }
     }
 
-    /// Whether the leader started; a failure is logged and filed as an ask.
-    async fn start(&self, root: &TaskNode, extra: Option<String>) -> bool {
+    /// Whether the leader started; a failure is logged and filed as an ask. `before`: the run
+    /// whose conversation it goes on in, when that is possible.
+    async fn start(&self, root: &TaskNode, extra: Option<String>, before: Option<&str>) -> bool {
         // A model takes seconds for it, so before the last look at whether a leader may still start
         // (exploratory HS160, 12/24).
         let id = &root.task.id;
@@ -632,7 +635,7 @@ impl Leaders {
         }) {
             return false;
         }
-        let started = self.start_inner(root, extra).await;
+        let started = self.start_inner(root, extra, before).await;
         match started {
             Ok(()) => true,
             // The person finished or paused the task meanwhile.
@@ -662,6 +665,7 @@ impl Leaders {
         &self,
         root: &TaskNode,
         extra: Option<String>,
+        before: Option<&str>,
     ) -> Result<(), CaptainError> {
         let brief = giving::brief(&self.rt, &self.store, &root.task.id)?.brief;
         let mut brief = leader_brief(&brief, &root.task.id, false);
@@ -673,7 +677,11 @@ impl Leaders {
         let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(&root.task.id, RunRole::Leader, brief, model);
         req.effort = effort;
-        let run = self.rt.run_control().start_run(req, "system").await?;
+        let rc = self.rt.run_control();
+        let run = match before {
+            Some(prev) => rc.take_up_again(prev, req).await?,
+            None => rc.start_run(req, "system").await?,
+        };
         self.set_leader(&root.task.id, &run.id)?;
         self.lock().notes.remove(&root.task.id);
         tracing::info!(task = root.task.id, run = run.id, "leader started");
