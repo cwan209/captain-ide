@@ -8,13 +8,12 @@ use std::sync::Arc;
 
 use captain_adapters::no_tests::ran_no_tests;
 use captain_core::domains::verdicts::RecordVerdictParams;
-use captain_core::{Task, VerdictResult, VerdictStage};
+use captain_core::{Task, TaskIntent, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 
 use super::super::shell::OUTPUT_TAIL;
 use super::super::uncommitted::sections;
-use super::proven::{self, Again};
-use super::{Flight, TaskPlace, Verify, VerifyOut};
+use super::{Flight, TaskPlace, Verify, VerifyOut, proven};
 use crate::domains::git::worktrees::OwnWork;
 
 /// What was handed over, with the person's own checks that passed on it.
@@ -115,16 +114,16 @@ impl Verify {
 
     async fn proof(&self, work: &Work<'_>) -> Result<Option<Proof>, CaptainError> {
         let (task, dir) = (work.task, Path::new(work.place.path()));
-        let node = self.store.query(|c| c.task_get(&task.id))?.task;
+        let split = self.is_split(&task.id)?;
         let Some(own) = work.own else {
-            return Ok((node.child_count > 0).then_some(Proof::Subtasks));
+            return Ok(split.then_some(Proof::Subtasks));
         };
         // Only commits reach the result.
         let left = sections(&self.worktrees, &task.id, work.place.path(), &own.base).await;
         if !left.is_empty() {
             return Ok(None);
         }
-        if node.child_count > 0 {
+        if split {
             return Ok(Some(Proof::Subtasks));
         }
         if self.worktrees.same_as(dir, &own.base).await {
@@ -134,28 +133,38 @@ impl Verify {
             return Ok(Some(Proof::OwnCommands));
         }
         let seen = self.proven.on(dir).await;
+        // Running a narrower one again would show nothing about the one that failed.
+        if proven::tests_failed(&seen) {
+            return Ok(None);
+        }
         if let Some(line) = proven::tests_passed(&seen) {
             return Ok(Some(Proof::Tests(line)));
         }
-        // One file that passes says nothing of the suite that failed on the same files.
-        let again = match proven::tests_failed(&seen).as_slice() {
-            [] => self.proven.tests_of(&task.id),
-            [one] => one.again(),
-            _ => None,
-        };
-        self.run_again(work, dir, again).await
+        self.run_again(work, dir).await
+    }
+
+    /// Whether subtasks do the work of `id`. With all of them cancelled it did the work itself.
+    fn is_split(&self, id: &str) -> Result<bool, CaptainError> {
+        self.store.query(|c| {
+            let nodes = c.task_nodes()?;
+            Ok(nodes.values().any(|n| {
+                let t = &n.task;
+                t.parent_id.as_deref() == Some(id)
+                    && t.archived_at.is_none()
+                    && t.intent != TaskIntent::Cancelled
+            }))
+        })
     }
 
     /// Runs the tests its worker ran, where a pipe hid how they ended or a file changed since. If
     /// they fail, a verifier finds out why: it may be this run's surroundings.
-    async fn run_again(
-        &self,
-        work: &Work<'_>,
-        dir: &Path,
-        again: Option<Again>,
-    ) -> Result<Option<Proof>, CaptainError> {
+    async fn run_again(&self, work: &Work<'_>, dir: &Path) -> Result<Option<Proof>, CaptainError> {
         let id = &work.task.id;
-        let Some(again) = again.filter(|a| proven::belongs(&a.dir, dir)) else {
+        let Some(again) = self
+            .proven
+            .tests_of(id)
+            .filter(|a| proven::belongs(&a.dir, dir))
+        else {
             return Ok(None);
         };
         let tests = again.line.clone();
@@ -169,8 +178,7 @@ impl Verify {
         };
         // Of a long output only the end is here, which may be another runner's.
         let whole = result.output.len() < OUTPUT_TAIL;
-        let none = result.ok && whole && ran_no_tests(&tests, &result.output);
-        if none {
+        if result.ok && whole && ran_no_tests(&tests, &result.output) {
             return Ok(None);
         }
         self.proven.ran(id, dir, again, &result, began).await;

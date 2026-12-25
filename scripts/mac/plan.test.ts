@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   BUILD_BYTES,
+  buildOf,
   cargoSteps,
   cleanEnv,
   diskProblem,
@@ -138,6 +139,10 @@ describe('Mac mini check', () => {
     expect(diskProblem(23e9, BUILD_BYTES.check)).toBe('');
     expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*23\.0 GB needed/);
     expect(diskProblem(14e9, 0)).not.toBe('');
+    const room = (answer: string) => diskProblem(20e9, buildOf(scopeOf(answer)));
+    expect(room('-p captain-desktop -p captain-web')).toBe('');
+    expect(room('-p captain-daemon -p captain-desktop')).not.toBe('');
+    expect(room('all')).not.toBe('');
     // What it started with, less its build and what others write meanwhile (12/25).
     expect(stepProblem(23e9 - 10.3e9)).toBe('');
     expect(stepProblem(9e9)).toMatch(/10\.0 GB needed/);

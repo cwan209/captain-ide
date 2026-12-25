@@ -222,7 +222,11 @@ impl Proven {
     pub(super) fn tests_of(&self, task: &str) -> Option<Again> {
         let seen = self.file.get(task)?;
         let theirs = seen.into_iter().filter(|c| c.tests && !c.by_verifier);
-        theirs.max_by_key(|c| c.at)?.again()
+        let newest = theirs.max_by_key(|c| c.at)?;
+        Some(Again {
+            line: newest.again?,
+            dir: newest.dir,
+        })
     }
 
     /// The daemon ran `again` itself, on the files now in `dir`.
@@ -335,32 +339,20 @@ impl Ended {
     }
 }
 
-/// The tests among `seen` that show the files to work, for a sentence. `None`: one of them failed,
-/// or none is sure to have passed.
+/// Whether a line of tests ended in a failure on these files.
+pub(super) fn tests_failed(seen: &[Check]) -> bool {
+    seen.iter().any(|c| c.tests && c.ended == Ended::Failed)
+}
+
+/// The tests among `seen` that show the files to work, for a sentence. `None`: none is sure to have
+/// passed.
 pub(super) fn tests_passed(seen: &[Check]) -> Option<String> {
-    let tests = || seen.iter().filter(|c| c.tests);
-    if tests().any(|c| c.ended == Ended::Failed) {
-        return None;
-    }
-    tests()
-        .rfind(|c| c.ended == Ended::Passed)
+    seen.iter()
+        .rfind(|c| c.tests && c.ended == Ended::Passed)
         .map(|c| c.command.clone())
 }
 
-/// The tests among `seen` that failed.
-pub(super) fn tests_failed(seen: &[Check]) -> Vec<&Check> {
-    let failed = |c: &&Check| c.tests && c.ended == Ended::Failed;
-    seen.iter().filter(failed).collect()
-}
-
 impl Check {
-    pub(super) fn again(&self) -> Option<Again> {
-        Some(Again {
-            line: self.again.clone()?,
-            dir: self.dir.clone(),
-        })
-    }
-
     fn line(&self) -> String {
         let words: Vec<&str> = self.command.split_whitespace().collect();
         let command = clip(&words.join(" "), 300);

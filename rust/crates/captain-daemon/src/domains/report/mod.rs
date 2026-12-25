@@ -21,9 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use captain_adapters::{
-    Adapter, ClaudeCode, ClosingReply, SessionCommand, SessionContext, SessionStep,
-};
+use captain_adapters::{Adapter, ClosingReply, SessionCommand, SessionContext, SessionStep, pick};
 use captain_core::domains::asks::AskListParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
@@ -80,12 +78,10 @@ impl std::fmt::Debug for Report {
 impl Report {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
-        let claude: Arc<dyn Adapter> = Arc::new(ClaudeCode::new());
-        let adapters = BTreeMap::from([(claude.id().to_owned(), claude)]);
         Arc::new(Self {
             rt,
             store,
-            adapters,
+            adapters: pick::all(),
             subs: Mutex::new(Vec::new()),
             improving: tokio::sync::Mutex::new(()),
         })
@@ -322,9 +318,20 @@ impl Report {
             paths.extend(adapter.session_log_paths(self.rt.config.vars(), &real, session));
         }
         paths.extend(adapter.session_log_paths(self.rt.config.vars(), &run.cwd, session));
+        let dirs = adapter.session_log_dirs(self.rt.config.vars(), session);
+        paths.extend(dirs.iter().filter_map(|d| log_in(d, session)));
         let text = read_log(&paths)?;
         parse(adapter.as_ref(), &text)
     }
+}
+
+/// The log in `dir` whose name ends in the session's id.
+fn log_in(dir: &Path, session: &str) -> Option<PathBuf> {
+    let end = format!("{session}.jsonl");
+    let mut files = std::fs::read_dir(dir).ok()?.flatten();
+    files
+        .find(|f| f.file_name().to_string_lossy().ends_with(&end))
+        .map(|f| f.path())
 }
 
 /// The first of these logs that is there. A damaged byte costs its own line, not the whole log.
