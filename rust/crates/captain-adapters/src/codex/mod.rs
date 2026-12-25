@@ -6,6 +6,7 @@ pub mod launch;
 pub mod permissions;
 mod price;
 pub mod screen;
+mod servers;
 mod toml;
 mod translate;
 

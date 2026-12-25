@@ -11,6 +11,7 @@ use super::super::Runs;
 use super::{LOOK, read};
 use crate::clock::{iso_from_ms, ms_from_iso};
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::subscriptions::answered::close_answered;
 
 /// This computer's clock may be ahead of GitHub's.
 const CLOCKS_MS: i64 = 5 * 60 * 1000;
@@ -75,7 +76,7 @@ impl Runs {
             tokio::time::sleep(Duration::from_millis(left.unsigned_abs())).await;
             match stands_there(answered, &list, &text).await {
                 Ok(false) => {}
-                Ok(true) => return,
+                Ok(true) => return self.now_stands(&url),
                 Err(why) => return self.not_posted(ask, &url, &why),
             }
         }
@@ -88,8 +89,16 @@ impl Runs {
         let out = run_gh(&args, &opts).await;
         if out.code == 0 {
             tracing::info!(ask = ask.id, url, "posted after the person's yes");
+            self.now_stands(&url);
         } else if !self.rt.shutdown.is_cancelled() {
             self.not_posted(ask, &url, &out.stderr);
+        }
+    }
+
+    fn now_stands(&self, url: &str) {
+        let pr = url.split('#').next().unwrap_or(url);
+        if let Err(e) = close_answered(&self.store, pr) {
+            tracing::warn!(error = %e, "could not close the card about the comment");
         }
     }
 
