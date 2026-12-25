@@ -1,5 +1,5 @@
 {
-  "version": "1.79.0",
+  "version": "1.84.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -25287,7 +25287,8 @@
                   "enum": [
                     "rule",
                     "pitfall",
-                    "fact"
+                    "fact",
+                    "script"
                   ],
                   "type": "string"
                 },
@@ -25410,7 +25411,8 @@
                 "enum": [
                   "rule",
                   "pitfall",
-                  "fact"
+                  "fact",
+                  "script"
                 ],
                 "type": "string"
               },

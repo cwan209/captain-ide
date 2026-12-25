@@ -443,7 +443,13 @@ impl Worktrees {
                 return self.g(repo, &["rev-parse", &onto]).await;
             }
         }
-        self.default_sha(repo).await
+        match self.default_sha(repo).await {
+            Err(_) => {
+                self.first_commit(repo).await?;
+                self.default_sha(repo).await
+            }
+            found => found,
+        }
     }
 
     pub(super) async fn default_sha(&self, repo: &Path) -> Result<String, CaptainError> {

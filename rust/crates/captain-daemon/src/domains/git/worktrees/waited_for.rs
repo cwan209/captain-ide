@@ -22,6 +22,9 @@ impl Worktrees {
     /// What the agent of `task_id` is told about commits the person has on their default branch and
     /// did not push: the branch starts without them (`fresh_default_sha`).
     pub async fn persons_commits(&self, repo: &Path, task_id: &str) -> Option<String> {
+        if let Some(files) = self.never_committed(repo, &self.branch_of(task_id)).await {
+            return Some(files);
+        }
         if has_no_origin(self, repo).await.unwrap_or(true)
             || self.local_origin_dir(repo).await.is_some()
         {
