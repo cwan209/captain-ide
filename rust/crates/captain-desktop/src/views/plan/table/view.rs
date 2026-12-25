@@ -13,8 +13,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, MouseButton, Pixels, Point,
-    Subscription, TestSupportExt as _, Window, canvas, div, px,
+    AnyElement, App, Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, MouseButton,
+    Pixels, Point, Subscription, TestSupportExt as _, Window, canvas, div, px,
 };
 use serde::{Deserialize, Serialize};
 
@@ -127,8 +127,8 @@ pub struct TaskTable {
     pub(in crate::views::plan) menu_row: Option<String>,
     /// Rows opened to all there is to know about the task.
     pub(super) open: HashSet<String>,
-    /// Groups whose tasks are folded away.
-    pub(super) shut: HashSet<String>,
+    /// Whether a group is folded, where the person chose (`groups.rs` says how the others start).
+    pub(super) folds: HashMap<String, bool>,
     /// The section of the plan it shows; `None` shows every task.
     pub(super) only: Option<Section>,
     /// The tasks that changed since the person read the plan.
@@ -207,7 +207,7 @@ impl TaskTable {
             grown: false,
             menu_row: None,
             open: HashSet::new(),
-            shut: HashSet::new(),
+            folds: HashMap::new(),
             only: None,
             marks: Marks::default(),
             _subs: subs,
@@ -299,6 +299,9 @@ impl TaskTable {
             self.commit(window, cx);
         }
         self.resume = None;
+        if let Target::Child(id) = &target {
+            self.unfold(id);
+        }
         self.editing = Some(target);
         text.clone_into(&mut self.before);
         self.editor.update(cx, |s, cx| {
@@ -419,6 +422,45 @@ impl TaskTable {
     }
 }
 
+impl TaskTable {
+    /// The rows, each group in a frame around its tasks. The flag asks for a heading above a row.
+    fn nested(
+        &self,
+        rows: &[(bool, TaskRow)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        let mut rest = rows;
+        while let Some(((own, r), after)) = rest.split_first() {
+            rest = after;
+            if *own {
+                out.push(
+                    div()
+                        .px_2()
+                        .pt_4()
+                        .text_base()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(t!("其他", "Other tasks"))
+                        .into_any_element(),
+                );
+            }
+            let row = self.row(r, cx);
+            if r.leaf || self.heads(r) {
+                out.push(row);
+                out.extend(self.band(r, window, cx));
+                continue;
+            }
+            let n = after.iter().take_while(|(_, x)| x.depth > r.depth).count();
+            let (tasks, others) = after.split_at(n);
+            rest = others;
+            let tasks = self.nested(tasks, window, cx);
+            out.push(self.framed(r, row, tasks, cx));
+        }
+        out
+    }
+}
+
 impl Render for TaskTable {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
@@ -435,22 +477,7 @@ impl Render for TaskTable {
             })
             .filter(|(_, r)| !self.hidden(r))
             .collect();
-        let rows: Vec<_> = rows
-            .into_iter()
-            .flat_map(|(own, r)| {
-                let head = own.then(|| {
-                    div()
-                        .px_2()
-                        .pt_4()
-                        .text_base()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(t!("其他", "Other tasks"))
-                        .into_any_element()
-                });
-                let band = self.band(&r, window, cx);
-                head.into_iter().chain([self.row(&r, cx)]).chain(band)
-            })
-            .collect();
+        let rows = self.nested(&rows, window, cx);
         // A title typed there would turn the only task on the page into a group.
         let alone = matches!(&self.only, Some(Section::Part(id)) if self.alone(id));
         v_flex()
@@ -494,6 +521,8 @@ impl Render for TaskTable {
     }
 }
 
-pub(super) fn indent(depth: usize) -> Pixels {
-    px(14. * f32::from(u16::try_from(depth).unwrap_or(u16::MAX)))
+/// Room for a number: one like 3.1.1.2.1 needs more than 3.1.
+pub(super) fn number_w(depth: usize) -> f32 {
+    let further = u16::try_from(depth.saturating_sub(2)).unwrap_or(u16::MAX);
+    NUMBER_W + 14. * f32::from(further)
 }

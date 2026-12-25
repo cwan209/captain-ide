@@ -65,7 +65,13 @@ pub(super) fn tag(id: SharedString, spot: &Spot, open: bool, cx: &App) -> impl C
         .bg(Tone::Selected.hsla(cx))
         .text_xs()
         .text_color(muted)
-        .when(!spot.was.is_empty(), Styled::cursor_pointer)
+        // One that opens something looks like the buttons in the row, not like a label.
+        .when(!spot.was.is_empty(), |d| {
+            d.cursor_pointer()
+                .border_1()
+                .border_color(Tone::Text.hsla(cx).opacity(0.3))
+                .text_color(Tone::Text.hsla(cx))
+        })
         .child(words)
 }
 

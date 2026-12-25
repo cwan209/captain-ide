@@ -513,8 +513,7 @@ impl Render for ReportTab {
                         .pt_6()
                         .pb_12()
                         .gap_6()
-                        .children(super::summary_view::head(r, cx))
-                        .child(super::summary_view::tiles(r, cx))
+                        .children(super::summary_view::head(r))
                         .children(super::summary_view::hints(
                             &hints(r),
                             self.open.is_open("hints"),
