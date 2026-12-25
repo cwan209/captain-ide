@@ -73,6 +73,14 @@ pub(crate) fn is_offline(why: &str) -> bool {
     OFFLINE.iter().any(|w| why.contains(w)) && !ANSWERED.iter().any(|w| why.contains(w))
 }
 
+/// Starts the note on a finished task that could not be delivered for now.
+const AWAY_NOTE: &str = "GitHub did not answer, or the network was away: ";
+
+/// Whether a history entry says that the delivery of a task waits for the network.
+pub(crate) fn waits_for_network(note: &str) -> bool {
+    (note.strip_prefix("note: ")).is_some_and(|n| n.starts_with(AWAY_NOTE))
+}
+
 /// The last line of such a card. The desktop app reads it (`views/asks/quiet.rs`).
 const KEEPS_TRYING: &str =
     "Quoll keeps trying by itself, and this card closes once the work is out.";
@@ -187,7 +195,7 @@ impl ShipTrees {
                 if n == 1 {
                     self.note(
                         &task.id,
-                        format!("GitHub did not answer, or the network was away: Quoll tries again by itself. {why}"),
+                        format!("{AWAY_NOTE}Quoll tries again by itself. {why}"),
                     )?;
                 }
                 Ok(())

@@ -199,6 +199,8 @@ async fn a_tree_with_a_pr_per_subtask_waits_until_each_has_one() {
             .command_as("system", |c, ctx| c.task_log(ctx, &p))
             .unwrap();
     };
+    log("GitHub did not answer, or the network was away: Quoll tries again by itself. No route");
+    assert_eq!(how(&store, &dep, i64::MAX), Stand::Waits, "it comes later");
     log("Tests are written.");
     assert_eq!(missing(&root.id), Some(vec!["Tests".to_owned()]));
     // It changed nothing, so there is no PR to wait for.
