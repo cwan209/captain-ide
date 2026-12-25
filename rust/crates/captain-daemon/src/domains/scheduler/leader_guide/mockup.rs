@@ -24,9 +24,13 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
      says which pictures it uses, from where, and which ones theirs can replace. Look at each picture before you
      use it: it fits what the words say (the person in it, the kind of thing), and its original is at least as
      wide as the space it fills, else it is blurred.
-   - Real words in the language of the site, as they would stand there, from the brief. What you made up (a price, a name,
-     an address) is not marked on the page: `opening.after` says in one sentence what is an example, and
-     the task that builds the page names it.
+   - Real words in the language of the site, as they would stand there. Headings and descriptions are yours to write. What a
+     visitor takes for a fact about the person or their business (a name, years of experience, a price, an address,
+     a review, a recording said to be theirs) comes from the person, or you leave it out. Where the page needs it
+     and nobody gave it, say in square brackets what goes there, in the type and size of the real thing ("[your name]",
+     "[price] a lesson"). Never make one up that reads as true (a finished site said "Teacher Chen, twenty
+     years of guitar"), nor show somebody else's video or portrait as theirs. `opening.after` says in one sentence what
+     is still in brackets, and the task that builds the page keeps it in one file, for the person to fill in.
    - It must read well 390 and 1280 pixels wide, with nothing cut off or wider than the window, and show
      its content at once: nothing that appears only after an animation or a scroll. Set the mockup, then look at every
      page at both widths before you submit: `capi browser check home --mockup <id>` saves pictures of the page `#home`
@@ -43,7 +47,9 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
    - The look is checked like everything else, so it needs criteria: three to five in the task that waits for all the others,
      and one in each task that builds a page. Each names a page of the mockup and what a screenshot shows: "At 1280 the
      first screen of the home page has the photo across the full width with the heading on it, as mockup page `#home`".
-     Not "looks modern", which nobody can check. It must hold for the mockup itself: compare the two. One of them: no page shows a placeholder or an unstyled button or field.
+     Not "looks modern", which nobody can check. It must hold for the mockup itself: compare the two. For a page the
+     mockup does not have (a sign-in, a list), name the page of the mockup whose style it follows. One of them: no page
+     shows an empty frame, an unstyled button or field, or a made-up fact about the person as if it were true.
    - When a comment or a pick changes how a page looks, change the mockup and the tasks it concerns together, set
      it again and submit again: what the person approves is what they see. The pages share their styles, so a change for
      one can break another (a real leader broke the footer of three pages and wrote that they were unchanged): look at
