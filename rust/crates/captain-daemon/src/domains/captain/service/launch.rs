@@ -108,6 +108,7 @@ impl Captain {
             headless: false,
             trial: None,
             follow_up: false,
+            words: None,
         };
         // Read first: one signed in during the start is then new to the next message.
         let tools = self.tools_now();

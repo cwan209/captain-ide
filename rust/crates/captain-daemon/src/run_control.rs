@@ -41,6 +41,8 @@ pub struct StartRunRequest {
     pub trial: Option<captain_core::domains::runs::RunTrial>,
     /// Only answers about its finished task: read-only, whatever its role.
     pub follow_up: bool,
+    /// Words in its first prompt that the next daemon gives it, if this one dies first.
+    pub words: Option<(String, Origin)>,
 }
 
 impl StartRunRequest {
@@ -61,6 +63,7 @@ impl StartRunRequest {
             headless: false,
             trial: None,
             follow_up: false,
+            words: None,
         }
     }
 }

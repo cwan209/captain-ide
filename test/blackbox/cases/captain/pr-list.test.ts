@@ -30,47 +30,57 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
   });
 
   // Real Claude, 12/25: three merged PRs stood in the list as ready to merge for eight minutes.
-  test('Quoll hears that one of its PRs is merged, and how the others stand', async () => {
-    const w = await world({
-      github: { viewer: 'luke' },
-      agents: { captain: 'captain-pr-list-hash' },
-    });
-    const pr = async (number: number) => {
-      const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
-      const url = `https://github.com/acme/app/pull/${String(number)}`;
-      await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
-      const headRef = branchOf(task);
-      return { repo: 'acme/app', number, headRef, mergeable: 'CONFLICTING' as const };
-    };
-    const [seven, eight, nine] = [await pr(7), await pr(8), await pr(9)];
-    await pr(10);
-    await w.capJson`source add gh-mine --kind github-pr`;
-    const seen = async (state: 'OPEN' | 'MERGED') => {
-      w.github?.set([
-        { ...seven, state },
-        { ...eight, state: 'OPEN' },
-        { ...nine, state },
-      ]);
-      await w.capJson`source poll gh-mine`;
-    };
-    await seen('OPEN');
-    await w.capJson`captain send ${'hello'}`;
-    const history = async () =>
-      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items;
-    await expect
-      .poll(async () => (await history()).some((m) => m.body === 'Up.'), { timeout: 30_000 })
-      .toBe(true);
-    await seen('MERGED');
-    const told = async () =>
-      (await history()).filter((m) => m.kind === 'user_text' && m.body.includes('list of PRs'));
-    await expect.poll(async () => (await told()).length, { timeout: 40_000 }).toBe(1);
-    const body = (await told())[0]?.body ?? '';
-    expect(body).toContain('since your list of PRs: acme/app#7.');
-    expect(body).toContain('- acme/app#8: has conflicts');
-    // GitHub never showed this one: it was left out, and "none of the others" was said to be open.
-    expect(body).toContain('- acme/app#10: not read yet');
-    expect(body).not.toContain('#9');
-  });
+  test.each([
+    ['', false],
+    [', also after a restart right then', true],
+  ])(
+    'Quoll hears that one of its PRs is merged, and how the others stand%s',
+    async (_, restart) => {
+      const w = await world({
+        github: { viewer: 'luke' },
+        agents: { captain: 'captain-pr-list-hash' },
+      });
+      const pr = async (number: number) => {
+        const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
+        const url = `https://github.com/acme/app/pull/${String(number)}`;
+        await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
+        const headRef = branchOf(task);
+        return { repo: 'acme/app', number, headRef, mergeable: 'CONFLICTING' as const };
+      };
+      const [seven, eight, nine] = [await pr(7), await pr(8), await pr(9)];
+      await pr(10);
+      await w.capJson`source add gh-mine --kind github-pr`;
+      const seen = async (state: 'OPEN' | 'MERGED') => {
+        w.github?.set([
+          { ...seven, state },
+          { ...eight, state: 'OPEN' },
+          { ...nine, state },
+        ]);
+        await w.capJson`source poll gh-mine`;
+      };
+      await seen('OPEN');
+      await w.capJson`captain send ${'hello'}`;
+      const history = async () =>
+        (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items;
+      await expect
+        .poll(async () => (await history()).some((m) => m.body === 'Up.'), { timeout: 30_000 })
+        .toBe(true);
+      await seen('MERGED');
+      if (restart) {
+        await w.daemon.kill9();
+        await w.daemon.start();
+      }
+      const told = async () =>
+        (await history()).filter((m) => m.kind === 'user_text' && m.body.includes('list of PRs'));
+      await expect.poll(async () => (await told()).length, { timeout: 40_000 }).toBe(1);
+      const body = (await told())[0]?.body ?? '';
+      expect(body).toContain('since your list of PRs: acme/app#7.');
+      expect(body).toContain('- acme/app#8: has conflicts');
+      // GitHub never showed this one: it was left out, and "none of the others" was said to be open.
+      expect(body).toContain('- acme/app#10: not read yet');
+      expect(body).not.toContain('#9');
+    },
+  );
 
   // Real Claude, 12/25: a list sent 19 seconds after a merge called the merged PRs ready to merge.
   test('a list that GitHub has news about is not sent', async () => {

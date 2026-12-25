@@ -252,6 +252,7 @@ impl Captain {
         let untold = InFlightFile::named(&opts.home, "captain-answers-untold.json");
         untold.load();
         let unrecorded = unrecorded::Rows::new(&opts.home);
+        let ended_prs = pr_list::Ended::new(&opts.home);
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -286,7 +287,7 @@ impl Captain {
             subs: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
-            ended_prs: pr_list::Ended::default(),
+            ended_prs,
             untold,
             unrecorded,
             pr_orders,

@@ -202,7 +202,7 @@ impl Runs {
     }
 
     pub async fn start_run(&self, req: StartRunRequest, actor: &str) -> Result<Run, CaptainError> {
-        self.start_run_as(req, actor, None, None).await
+        self.start_run_as(req, actor, None).await
     }
 
     /// `restart`: this start repeats one that stopped at the trust dialog (#173); the run it
@@ -213,13 +213,12 @@ impl Runs {
         mut req: StartRunRequest,
         actor: &str,
         restart: Option<Restart>,
-        words: Option<(&str, Origin)>,
     ) -> Result<Run, CaptainError> {
         if req.role != RunRole::Captain {
             lock(&self.start_again).started(std::time::Instant::now());
         }
         // `words` and a restart have the held messages in them already.
-        let left = if words.is_none() && restart.is_none() {
+        let left = if req.words.is_none() && restart.is_none() {
             self.add_held(&mut req)
         } else {
             Vec::new()
@@ -230,9 +229,6 @@ impl Runs {
             let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
             self.prepare(req, actor, restart).await?
         };
-        if let Some((text, origin)) = words {
-            self.opens_with(&p.run.id, text, origin);
-        }
         // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
         // is the workspace, not a worktree whose trust another start is writing.
         if !(p.run.role == RunRole::Captain && p.interactive) {
@@ -312,7 +308,12 @@ impl Runs {
         let token = run_token();
         let id = Id::new(IdKind::Run).as_str().to_owned();
         let run_dir = self.sup.run_dir(&id);
-        let rec = self.create(
+        // Before the run is recorded: a daemon that died between the two left an agent that went on and
+        // never heard that its task was open again (exploratory round 123, 12/25).
+        if let Some((text, origin)) = &req.words {
+            self.opens_with(&id, text, *origin);
+        }
+        let made = self.create(
             &CreateRunParams {
                 task_id: req.task_id.clone(),
                 role: req.role,
@@ -335,7 +336,11 @@ impl Runs {
             },
             actor,
             halted.as_ref(),
-        )?;
+        );
+        if made.is_err() {
+            self.never_opened(&id);
+        }
+        let rec = made?;
         if req.follow_up {
             lock(&self.st).follow_ups.insert(id.clone());
         }
