@@ -6,7 +6,7 @@ use captain_core::{Task, TaskIntent};
 
 use super::Subscriptions;
 use crate::domains::git::ship::auto_pr;
-use crate::domains::sources::pr_status::pr_status_of;
+use crate::domains::sources::pr_status::{PrStatus, pr_status_of};
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::workspace_config::PullRequestMode;
 
@@ -61,8 +61,14 @@ impl Subscriptions {
     /// Whether the PR `line` is about is no longer open, as last polled. A review of a PR merged a
     /// minute before asked the person to look after it (exploratory LD50, 12/23).
     fn ended(&self, line: &str) -> bool {
+        let states = self.seen(line);
+        !states.is_empty() && states.iter().all(|s| s.state != "OPEN")
+    }
+
+    /// How the PR `line` is about stands, as each source last saw it.
+    pub(super) fn seen(&self, line: &str) -> Vec<PrStatus> {
         let Some((key, _)) = prs_in(line).into_iter().next() else {
-            return false;
+            return Vec::new();
         };
         let states = self.store.query(|c| {
             let mut states = Vec::new();
@@ -72,7 +78,7 @@ impl Subscriptions {
             }
             Ok(states)
         });
-        states.is_ok_and(|s| !s.is_empty() && s.iter().all(|s| s.state != "OPEN"))
+        states.unwrap_or_default()
     }
 }
 
