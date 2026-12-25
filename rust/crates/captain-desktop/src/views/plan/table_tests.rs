@@ -187,7 +187,7 @@ fn the_comment_cell_writes_a_task_comment(cx: &mut TestAppContext) {
     act(cx, h, |w, cx| w.click("table-talk-t_0003", cx));
     act(cx, h, |w, cx| {
         w.input("先别做", cx);
-        w.click("plan-pop-send", cx);
+        w.click("plan-note-send", cx);
     });
     let add = calls(cx, &store, "comment.add");
     assert_eq!(add.len(), 1, "{add:?}");

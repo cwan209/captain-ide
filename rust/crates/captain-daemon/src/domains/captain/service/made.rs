@@ -1,6 +1,9 @@
 //! Which message of the person's a task comes from, kept in the history so that the chat can mark
 //! the message once the task is done (Luke 12/22: ✅ only for work that really is). A wrong mark is
-//! worse than none, so a task whose message is in doubt gets no row.
+//! worse than none, so a task whose message is in doubt gets a row that marks nothing. The briefs
+//! read that one too: "all or nothing, no part payment", said five seconds after a question and read
+//! with it, stood in no brief, and the worker asked whether the person had said it (real Claude,
+//! 12/25).
 
 use captain_adapters::InputState;
 use captain_core::{CaptainMessageKind, Origin};
@@ -18,7 +21,7 @@ impl Captain {
         let Some(cause) = self.lock().chat.made(task_id, parent) else {
             return;
         };
-        self.came_from(cause, format!("task {task_id} created"));
+        self.came_from(&cause, task_id, "created");
     }
 
     /// Captain wrote a task's brief anew: `task <id> changed`, under the message's turn. The task's
@@ -36,32 +39,46 @@ impl Captain {
     pub(super) fn changed_for(&self, task_id: &str) {
         let cause = self.lock().chat.changed(task_id);
         if let Some(cause) = cause {
-            self.came_from(cause, format!("task {task_id} changed"));
+            self.came_from(&cause, task_id, "changed");
         }
     }
 
-    fn came_from(&self, cause: Cause, body: String) {
+    fn came_from(&self, cause: &Cause, task_id: &str, how: &str) {
         let (Some(me), Some(live)) = (self.me.upgrade(), self.live()) else {
             return;
         };
-        let row = ChatRow {
-            turn_id: cause.turn_id,
-            origin: Origin::User,
+        let row = |turn_id: &String, origin: Origin, how: &str| ChatRow {
+            turn_id: turn_id.clone(),
+            origin,
             kind: CaptainMessageKind::Event,
-            body,
+            body: format!("task {task_id} {how}"),
             ok: None,
         };
+        let sure: Vec<ChatRow> = (cause.turn_ids.iter().filter(|_| cause.sure))
+            .map(|t| row(t, Origin::User, how))
+            .collect();
+        let perhaps = |t: &String| row(t, Origin::System, "perhaps");
+        let own: Vec<ChatRow> = cause.turn_ids.iter().map(perhaps).collect();
+        let later: Vec<(String, ChatRow)> = (cause.later.iter())
+            .map(|(t, wire)| (wire.clone(), perhaps(t)))
+            .collect();
         // Claude's log can take a second: not inside the listener, which files its other output.
         tokio::spawn(async move {
-            for text in &cause.later {
-                if !matches!(
-                    me.runs.input_state(&live, text).await,
-                    Ok(InputState::Queued)
-                ) {
-                    return;
+            let mut read = Vec::new();
+            for (wire, row) in later {
+                let state = me.runs.input_state(&live, &wire).await;
+                if !matches!(state, Ok(InputState::Queued)) {
+                    read.push(row);
                 }
             }
-            me.record_logged(&live.id, &row);
+            let rows = if read.is_empty() && !sure.is_empty() {
+                sure
+            } else {
+                own.into_iter().chain(read).collect()
+            };
+            for row in &rows {
+                me.record_logged(&live.id, row);
+            }
         });
     }
 }

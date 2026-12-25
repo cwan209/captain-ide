@@ -8,10 +8,10 @@ use gpui_kit::{
     Window, WindowHandle, base::Root,
 };
 
+use super::compose::About;
 use super::data::{Comment, Field, Thread};
 use super::page::PlanPage;
 use super::page_tests::{calls, open, plan};
-use super::popover::Pop;
 use crate::store::Store;
 use crate::store::model::{Ask, Data, Node};
 
@@ -78,10 +78,10 @@ impl Page {
             self.view.update(cx, |p, cx| {
                 let md = &p.data.doc.as_ref().unwrap().markdown;
                 let at = md.find("重试三次").unwrap();
-                p.open_new(at..at + "重试三次".len(), None, w, cx);
+                p.open_new(at..at + "重试三次".len(), w, cx);
             });
         });
-        assert!(cx.update(|cx| matches!(self.view.read(cx).pop, Some(Pop::New(_)))));
+        assert!(cx.update(|cx| matches!(self.view.read(cx).about, Some(About::Words(_)))));
     }
 }
 
@@ -165,7 +165,7 @@ fn cmd_enter_in_an_empty_box_approves_nothing(cx: &mut TestAppContext) {
 fn cmd_enter_while_composing_neither_sends_nor_approves(cx: &mut TestAppContext) {
     let p = Page::new(cx);
     p.open_comment(cx);
-    let input = cx.update(|cx| p.view.read(cx).pop_input.clone());
+    let input = cx.update(|cx| p.view.read(cx).note.clone());
     p.window(cx, |w, cx| compose(&input, "xianbie", w, cx));
     p.press(cx, SEND);
     assert!(calls(cx, &p.store, "comment.add").is_empty());
@@ -191,7 +191,7 @@ fn unsent_text_holds_back_every_key_and_says_why(cx: &mut TestAppContext) {
     assert_eq!(p.approved(cx), 0);
     assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
     // Dropping the words lets the key approve again.
-    let input = cx.update(|cx| p.view.read(cx).pop_input.clone());
+    let input = cx.update(|cx| p.view.read(cx).note.clone());
     p.window(cx, |w, cx| input.update(cx, |s, cx| s.set_value("", w, cx)));
     p.leave_box(cx);
     p.press(cx, SEND);
@@ -302,16 +302,15 @@ fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {
     p.open_comment(cx);
     p.window(cx, |w, cx| w.input("五次吧", cx));
     p.press(cx, "enter");
-    let boxed = |cx: &mut TestAppContext| {
-        cx.update(|cx| p.view.read(cx).pop_input.read(cx).value().to_string())
-    };
+    let boxed =
+        |cx: &mut TestAppContext| cx.update(|cx| p.view.read(cx).note.read(cx).value().to_string());
     assert_eq!(boxed(cx), "五次吧");
     assert!(!p.notice(cx).is_empty(), "and the page says why");
     answer(&p, cx, true);
     p.press(cx, "enter");
     assert_eq!(calls(cx, &p.store, "comment.add").len(), 2);
     assert_eq!(boxed(cx), "");
-    assert!(cx.update(|cx| p.view.read(cx).pop.is_none()));
+    assert!(cx.update(|cx| p.view.read(cx).about.is_none()));
 }
 
 /// The page built again (a language switch) gives the words back, and they still hold approval.
@@ -389,7 +388,7 @@ fn what_was_wrong_with_one_box_does_not_show_in_the_next(cx: &mut TestAppContext
     p.window(cx, |w, cx| w.input("五次吧", cx));
     p.window(cx, |w, cx| w.click("plan-approve", cx));
     assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
-    p.window(cx, |w, cx| p.view.update(cx, |v, cx| v.close_pop(w, cx)));
+    p.window(cx, |w, cx| p.view.update(cx, |v, cx| v.drop_note(w, cx)));
     assert_eq!(p.notice(cx), "");
     p.window(cx, |w, cx| w.click("table-talk-t_0002", cx));
     assert_eq!(p.notice(cx), "");

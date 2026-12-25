@@ -58,11 +58,14 @@ impl Core {
                    WHERE t.parent_id IS NULL
                    UNION SELECT t.id, t.title FROM tasks t JOIN tree ON t.parent_id = tree.id
                  )
-                 SELECT m.created_at, m.body, min(tree.title), min(made.body LIKE '% changed')
+                 SELECT m.created_at, m.body, min(tree.title), min(CASE
+                          WHEN made.body LIKE '% created' THEN 0
+                          WHEN made.body LIKE '% changed' THEN 1 ELSE 2 END)
                  FROM tree
                  JOIN captain_messages made
                    ON made.kind = 'event' AND made.body IN
-                     ('task ' || tree.id || ' created', 'task ' || tree.id || ' changed')
+                     ('task ' || tree.id || ' created', 'task ' || tree.id || ' changed',
+                      'task ' || tree.id || ' perhaps')
                  JOIN captain_messages m
                    ON m.turn_id = made.turn_id AND m.origin = 'user' AND m.kind = 'user_text'
                  WHERE m.created_at > ?2
@@ -72,12 +75,13 @@ impl Core {
             |r| {
                 let body: String = r.get(1).or_internal()?;
                 let title: String = r.get(2).or_internal()?;
-                let what = if r.get(3).or_internal()? {
-                    "was told of this"
-                } else {
-                    "comes from this"
+                let how: i64 = r.get(3).or_internal()?;
+                let how = match how {
+                    0 => format!("the task “{title}” comes from this"),
+                    1 => format!("the task “{title}” was told of this"),
+                    // Read together with something else.
+                    _ => format!("perhaps for the task “{title}”"),
                 };
-                let how = format!("the task “{title}” {what}");
                 Ok((r.get(0).or_internal()?, line(&body, &how)))
             },
         )

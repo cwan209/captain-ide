@@ -14,9 +14,9 @@ use gpui_kit::{
 };
 
 use super::anchor::highlights;
+use super::compose::About;
 use super::document::Row;
 use super::page::PlanPage;
-use super::popover::Pop;
 use super::sections::of_task;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
@@ -50,7 +50,6 @@ impl PlanPage {
             changed = (0..now.len())
                 .filter(|i| was.get(*i) != now.get(*i))
                 .collect();
-            self.pending = None;
             // The words a new comment is about may have moved; a thread finds its words again.
             self.follow_words(&before, cx);
         }
@@ -98,15 +97,29 @@ impl PlanPage {
         rows
     }
 
+    /// The words a comment is being written about, before it is one. Not while they are selected: the
+    /// two colours over each other made a muddy green.
+    pub(super) fn words_to_mark(&self, cx: &App) -> Option<Range<usize>> {
+        let Some(About::Words(r)) = &self.about else {
+            return None;
+        };
+        let selected = self.doc.selected(cx);
+        let under = selected.is_some_and(|s| s.start < r.end && r.start < s.end);
+        (!r.is_empty() && !under).then(|| r.clone())
+    }
+
     /// Marks wait for the Markdown to finish parsing; render calls this until they land.
     pub(super) fn paint_highlights(&mut self, cx: &mut Context<Self>) {
         if !self.highlights_stale {
             return;
         }
         let tint = Tone::Caution.hsla(cx);
-        let open = match &self.pop {
-            Some(Pop::Thread(id)) => Some(id.as_str()),
-            _ => None,
+        let mine = self.words_to_mark(cx);
+        // Marks may not overlap.
+        let free = |r: &Range<usize>| {
+            !mine
+                .as_ref()
+                .is_some_and(|m| m.start < r.end && r.start < m.end)
         };
         let marks: Vec<(Range<usize>, Hsla)> = self
             .data
@@ -115,11 +128,13 @@ impl PlanPage {
             .map(|doc| highlights(&self.data, doc))
             .unwrap_or_default()
             .into_iter()
+            .filter(|(_, r)| free(r))
             // The words of the open thread stand out from the other marked ones.
             .map(|(id, r)| {
-                let strong = open == Some(id.as_str());
+                let strong = self.thread.as_ref() == Some(&id);
                 (r, tint.opacity(if strong { 0.5 } else { 0.25 }))
             })
+            .chain(mine.clone().map(|r| (r, tint.opacity(0.5))))
             .collect();
         self.highlights_stale = !self.doc.highlight(&marks, cx);
     }
@@ -240,13 +255,16 @@ impl PlanPage {
                 })
                 .link_tooltip(|url, window, cx| parts::whole(url.clone())(window, cx))
                 .on_selection_change(move |sel, window, cx| {
-                    let Some(sel) = sel.filter(|s| s.source_range.is_some()) else {
+                    if sel.is_none_or(|s| s.source_range.is_none()) {
+                        let _ = this.update(cx, |p, cx| {
+                            p.highlights_stale |= p.about.is_some();
+                            cx.notify();
+                        });
                         return;
-                    };
-                    let at = sel.position;
+                    }
                     let _ = this.update(cx, |p, cx| {
                         if let Some(r) = p.doc.selected(cx) {
-                            p.open_new(r, at, window, cx);
+                            p.open_new(r, window, cx);
                         }
                     });
                 })
@@ -288,6 +306,7 @@ impl PlanPage {
             // Long lines wrap inside the document instead of pushing the column off the window.
             .min_w_0()
             .h_full()
+            .on_mouse_down(MouseButton::Left, cx.listener(|p, _, _, cx| p.let_go(cx)))
             .child(scroll::with_bar(
                 list(
                     self.doc.list.clone(),

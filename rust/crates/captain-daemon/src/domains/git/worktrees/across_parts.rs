@@ -1,0 +1,223 @@
+//! Work of another part of the tree that a subtask waited for. A subtask's work reaches the others
+//! through its part, once all of that is done. So a subtask that waited for one task of another
+//! part started without its work, leaders let whole parts wait for whole parts instead, and one
+//! agent worked where three could have (Luke 12/25).
+
+use std::path::Path;
+
+use captain_core::{Task, TaskIntent, WorktreeRecord};
+use captain_protocol::CaptainError;
+
+use super::Worktrees;
+use crate::domains::git::land::has_no_origin;
+
+impl Worktrees {
+    /// Merges the finished work that `task` waited for into the branch of its part, `parent_id`,
+    /// which the task's branch is cut from: there its own merge brings only its own change.
+    /// What does not merge stays out, and the agent is told (`waited_for.rs`).
+    pub(super) async fn bring_waited(
+        &self,
+        repo: &Path,
+        task: &Task,
+        parent_id: &str,
+        parent_path: &Path,
+    ) -> Result<(), CaptainError> {
+        let waited = self.waited_across(repo, task).await?;
+        if waited.is_empty() {
+            return Ok(());
+        }
+        let lock = super::lock_for(&self.merging, parent_id);
+        let _held = lock.lock().await;
+        for t in waited {
+            let branch = self.branch_of(&t.id);
+            let tip = format!("refs/heads/{branch}");
+            if !self.branch_exists(repo, &branch).await
+                || self.is_ancestor(parent_path, &tip, "HEAD").await
+            {
+                continue;
+            }
+            if let Some((files, why)) = self
+                .merge_one(parent_id, parent_path, &branch, &tip)
+                .await?
+            {
+                tracing::warn!(
+                    task = task.id,
+                    waited = t.id,
+                    ?files,
+                    why,
+                    "work a subtask waited for does not merge into its part"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The finished tasks that `task`, or a part it is in, waits for and that go out with it.
+    async fn waited_across(&self, repo: &Path, task: &Task) -> Result<Vec<Task>, CaptainError> {
+        let root = self.root_of(&task.id)?;
+        let mut out: Vec<Task> = Vec::new();
+        let mut at = Some(task.id.clone());
+        while let Some(id) = at {
+            let got = self.store().query(|c| c.task_get(&id))?;
+            for id in got.blockers {
+                let t = self.task(&id)?;
+                // Of its own part: there already, or on its way with a word about a conflict.
+                if t.intent == TaskIntent::Done
+                    && t.parent_id != task.parent_id
+                    && t.id != root.id
+                    && self.root_of(&t.id)?.id == root.id
+                    && !out.iter().any(|o| o.id == t.id)
+                {
+                    out.push(t);
+                }
+            }
+            at = got.task.task.parent_id;
+        }
+        if out.is_empty() || has_no_origin(self, repo).await? {
+            return Ok(out);
+        }
+        // Another PR's work would go out in this one's too.
+        let pr_of = |id: &str| {
+            let units = self.store().query(|c| c.pr_units_of(id))?;
+            Ok::<_, CaptainError>(units.into_iter().map(|u| u.id).collect::<Vec<_>>())
+        };
+        let mine = pr_of(&task.id)?;
+        let mut same = Vec::new();
+        for t in out {
+            if pr_of(&t.id)? == mine {
+                same.push(t);
+            }
+        }
+        Ok(same)
+    }
+
+    /// Where a part's own work starts when `base` is where its branch does: after what was brought
+    /// in from other parts before anything of its own.
+    pub(super) async fn after_brought_in(
+        &self,
+        rec: &WorktreeRecord,
+        mut base: String,
+    ) -> Result<String, CaptainError> {
+        if self.task(&rec.task_id)?.parent_id.is_none() {
+            return Ok(base);
+        }
+        let range = format!("{base}..refs/heads/{}", rec.branch);
+        let log = [
+            "log",
+            "--first-parent",
+            "--reverse",
+            "--format=%H %s",
+            &range,
+        ];
+        let log = self.raw(Path::new(&rec.repo), &log).await.stdout;
+        if !log.contains(" Merge ") {
+            return Ok(base);
+        }
+        let all = self.store().query(captain_core::Core::worktrees_all)?;
+        for line in log.lines() {
+            let from = line
+                .split_once(" Merge ")
+                .and_then(|(sha, branch)| Some((sha, all.iter().find(|w| w.branch == branch)?)));
+            let Some((sha, from)) = from else { break };
+            if from.task_id == rec.task_id
+                || self.task(&from.task_id)?.parent_id.as_deref() == Some(&rec.task_id)
+            {
+                break;
+            }
+            sha.clone_into(&mut base);
+        }
+        Ok(base)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::domains::tasks::AddDepParams;
+    use serde_json::json;
+
+    use super::super::tests::{Fx, fx};
+    use super::*;
+    use crate::testkit::{commit_file, create, set_intent, sh_git};
+
+    fn waits(f: &Fx, later: &str, first: &str) {
+        let dep = AddDepParams {
+            blocker_id: first.to_owned(),
+            blocked_id: later.to_owned(),
+        };
+        f.store
+            .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+            .unwrap();
+    }
+
+    fn sub(f: &Fx, title: &str, parent: &str) -> String {
+        create(&f.store, json!({"title": title, "parentId": parent})).id
+    }
+
+    async fn works(f: &Fx, id: &str, file: &str, text: &str) -> String {
+        let w = f.wt.ensure(id).await.unwrap();
+        commit_file(Path::new(&w.path), file, text);
+        w.path
+    }
+
+    /// "base" holds "skeleton" and "tables"; "pages" holds "courses", which waits for the skeleton.
+    async fn site(f: &Fx) -> [String; 5] {
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let base = sub(f, "base", &root);
+        let skeleton = sub(f, "skeleton", &base);
+        let pages = sub(f, "pages", &root);
+        let courses = sub(f, "courses", &pages);
+        waits(f, &courses, &skeleton);
+        works(f, &skeleton, "app.txt", "app\n").await;
+        set_intent(&f.store, &skeleton, TaskIntent::Done);
+        [root, base, skeleton, pages, courses]
+    }
+
+    #[tokio::test]
+    async fn a_subtask_starts_with_the_one_task_of_another_part_it_waited_for() {
+        let f = fx();
+        let [root, base, _, pages, courses] = site(&f).await;
+        let path = works(&f, &courses, "courses.txt", "x\n").await;
+        assert!(Path::new(&path).join("app.txt").exists());
+        assert_eq!(f.wt.work_not_here(Path::new(&path), &courses).await, None);
+
+        // Neither the subtask nor its part is judged by the other part's file.
+        let changed = async |id: &str| {
+            let own = f.wt.own_work_of(id).await.unwrap().unwrap();
+            let at = f.wt.ensure(id).await.unwrap().path;
+            assert!(own.landed.is_empty(), "{own:?}");
+            sh_git(Path::new(&at), &["diff", "--name-only", &own.base, "HEAD"])
+        };
+        assert_eq!(changed(&courses).await.trim(), "courses.txt");
+        set_intent(&f.store, &courses, TaskIntent::Done);
+        assert!(f.wt.integrate(&pages).await.unwrap().is_empty());
+        assert_eq!(changed(&pages).await.trim(), "courses.txt");
+
+        // The other part goes on, and both go into the whole without a conflict.
+        let tables = sub(&f, "tables", &base);
+        works(&f, &tables, "app.txt", "app\ntables\n").await;
+        for t in [&tables, &pages] {
+            set_intent(&f.store, t, TaskIntent::Done);
+        }
+        assert!(f.wt.integrate(&base).await.unwrap().is_empty());
+        set_intent(&f.store, &base, TaskIntent::Done);
+        assert!(f.wt.integrate(&root).await.unwrap().is_empty());
+        let whole = f.wt.ensure(&root).await.unwrap().path;
+        let app = std::fs::read_to_string(Path::new(&whole).join("app.txt")).unwrap();
+        assert_eq!(app, "app\ntables\n");
+        assert!(Path::new(&whole).join("courses.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn what_does_not_merge_stays_out_and_the_agent_is_told() {
+        let f = fx();
+        let [_, _, skeleton, pages, courses] = site(&f).await;
+        let first = sub(&f, "first", &pages);
+        works(&f, &first, "app.txt", "mine\n").await;
+        set_intent(&f.store, &first, TaskIntent::Done);
+        let path = f.wt.ensure(&courses).await.unwrap().path;
+        let app = std::fs::read_to_string(Path::new(&path).join("app.txt")).unwrap();
+        assert_eq!(app, "mine\n");
+        let told = f.wt.work_not_here(Path::new(&path), &courses).await;
+        assert!(told.unwrap().contains(&f.wt.branch_of(&skeleton)));
+    }
+}
