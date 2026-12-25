@@ -212,6 +212,9 @@ mod tests {
         let f = fx();
         let [_, base, skeleton, pages, courses] = site(&f).await;
         assert_eq!(f.wt.still_ships(&base).await.unwrap(), None);
+        // Both parts are empty here: merged within one second, the same subtask made the same commit
+        // in each of them, which counts once.
+        works(&f, &pages, "pages.txt", "x\n").await;
         works(&f, &courses, "courses.txt", "x\n").await;
         let ships = f.wt.still_ships(&base).await.unwrap().unwrap();
         assert_eq!((&ships.task_id, ships.title.as_str()), (&pages, "pages"));
