@@ -11,6 +11,7 @@ use super::{Action, all, own_lines, regex, without};
 static SOLVE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)(?:如果|要是|若)?还?有(?:合并)?冲突(?:的话)?[，, ]*(?:你|就|请|先|自己|直接)*(?:解决|处理|修|解)(?:一下|掉|好|了)?[，, ]*(?:(?:之?后)?再)?|",
+        r"解(?:决)?完(?:了|之?后)?(?:就|再)?(?:接着|继续)合并?|",
         r"(?:你|请|先|自己)*(?:把冲突|解决冲突|处理冲突)(?:解决|处理)?(?:一下|掉|好|了)?[，, ]*(?:然后)?(?:(?:之?后)?再)?|",
         r"\b(?:and |but )?if (?:there (?:is|are)|there['’]s|it has|they have) (?:an?y? )?(?:merge )?conflicts?,? (?:please |just |first )*(?:resolve|fix|solve) (?:it|them|those|that)\b(?: first)?|",
         r"\b(?:and |then |but )?(?:please )?(?:resolve|fix|solve) (?:any |the |all )?(?:merge )?conflicts?\b(?: first)?(?: if (?:there are )?any\b)?(?:,? (?:and )?then\b)?",

@@ -60,7 +60,7 @@ static REST: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// How the several are to be done; nothing about whether or when.
 static ORDERLY: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:in (?:that |this )?order|one by one|one after (?:the other|another))\b|按照?\s*(?:这个|该有的|正确的|上面的)?\s*顺序|依次|挨个|逐个|一个个|一起|都",
+        r"(?i)\b(?:in (?:that |this )?order|one by one|one after (?:the other|another))\b|按照?\s*(?:这个|该有的|正确的|上面的|你(?:说|列|给|排)的|你的)?\s*顺序|依次|挨个|逐个|一个个|一起|都",
     )
 });
 /// One PR beside the several.

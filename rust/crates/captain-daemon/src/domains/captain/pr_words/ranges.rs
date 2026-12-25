@@ -141,12 +141,17 @@ mod tests {
         }
         // The order of the real run, with three PRs named last.
         let three = [site(2), site(3), site(4)].join(" ");
-        let said = Said {
-            words: "三个都合了吧，有冲突就解掉，不用再问我",
-            before: vec![&three],
-            ..Said::default()
-        };
-        assert_eq!(refusal(&said, Action::Merge, &site(3), None), None);
+        for words in [
+            "三个按你说的顺序都合了吧，有冲突就解掉，解完接着合，不用再问我。",
+            "三个都合了吧，有冲突就解掉，不用再问我",
+        ] {
+            let said = Said {
+                words,
+                before: vec![&three],
+                ..Said::default()
+            };
+            assert_eq!(refusal(&said, Action::Merge, &site(3), None), None);
+        }
         assert_eq!(merged("#4 和 #5 这 2 个都合了吧"), [4, 5]);
     }
 
