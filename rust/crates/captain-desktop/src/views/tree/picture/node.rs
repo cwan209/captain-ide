@@ -105,6 +105,10 @@ impl TreeView {
                     .flex_1()
                     .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
+                    // In a plan to approve every name is there to be read.
+                    .when(item.status.is_later() && note.is_none(), |d| {
+                        d.text_color(Tone::Muted.hsla(cx))
+                    })
                     .line_clamp(if look.low { 1 } else { 2 })
                     .text_ellipsis()
                     .child(item.title.clone()),
@@ -125,13 +129,15 @@ impl TreeView {
             .flex()
             .items_center()
             .justify_center();
-        // A full ring says no more than the tick.
-        if item.kids == 0 || item.status == Status::Done {
+        let parts = steps(&self.data, &item.id);
+        // A full ring says no more than the tick, and an empty one no more than the dot.
+        let empty = item.status.is_later() && parts.iter().all(|p| p.filled <= 0.);
+        if item.kids == 0 || item.status == Status::Done || empty {
             return slot.child(mark(17.)).into_any_element();
         }
         let ring = progress::ring(
             SharedString::from(format!("tree-ring-{}", item.id)),
-            steps(&self.data, &item.id),
+            parts,
             size,
         );
         let quiet = matches!(
