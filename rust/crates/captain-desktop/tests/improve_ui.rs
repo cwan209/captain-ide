@@ -90,3 +90,44 @@ fn looks_only_when_asked_and_folds_the_evidence(cx: &mut TestAppContext) {
     });
     cx.update(|cx| assert_eq!(store.read(cx).fake_calls().len(), 2));
 }
+
+/// A finding goes to Quoll in the chat with one click.
+#[gpui_kit::test]
+fn a_finding_is_handed_to_quoll(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let store = cx.new(|_| {
+        let mut s = Store::fake(Data::default());
+        s.answer_with(|_, _| Ok(found()));
+        s
+    });
+    let mut block = None;
+    let window = cx.open_window(
+        size(px(900.), px(700.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|_| Improve::new(store));
+            block = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let block = block.expect("built");
+    cx.update(|cx| block.update(cx, |b, cx| b.open("t_a", cx)));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("improve-do-0", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    app.window(cx, |_, _| ());
+    cx.run_until_parked();
+    let said = cx.update(|cx| {
+        let calls = app.store.read(cx).fake_calls();
+        let sent = calls.iter().find(|c| c.method == "captain.send");
+        sent.map(|c| c.params["text"].as_str().unwrap_or_default().to_owned())
+    });
+    let said = said.unwrap();
+    assert!(
+        said.starts_with("照这条改进来做：关演示网站不再问你\n自己启动的程序可以直接关。"),
+        "{said}"
+    );
+}

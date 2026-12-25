@@ -430,8 +430,8 @@ impl LessonsView {
             (
                 t!("修改", "Edit"),
                 t!(
-                    "点了以后 Quoll 直接开工，做好了给你看 PR。",
-                    "Quoll starts at once and shows you the pull request when it is done."
+                    "点了以后 Quoll 直接开工，做完了告诉你。",
+                    "Quoll starts at once and tells you when it is done."
                 ),
             )
         } else if l.waits() {

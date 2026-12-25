@@ -51,7 +51,8 @@ pub struct ReportTab {
     seen: u64,
     _watch: Subscription,
     task: Option<String>,
-    /// What could go better in the task's repository: the last block of the page.
+    /// What could go better in the task's repository: above the long list of runs, where a person
+    /// still reads.
     improve: Entity<Improve>,
     report: Option<Result<Shown, String>>,
     last: Option<Instant>,
@@ -525,8 +526,8 @@ impl Render for ReportTab {
                             &tab,
                             cx,
                         ))
-                        .child(list)
-                        .child(self.improve.clone()),
+                        .child(self.improve.clone())
+                        .child(list),
                 ),
             &self.scroll,
         )

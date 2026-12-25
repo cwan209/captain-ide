@@ -16,6 +16,7 @@ use super::model::{Found, Point, parse};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts};
+use crate::views::captain::mode;
 use crate::{t, tf};
 
 pub struct Improve {
@@ -222,7 +223,18 @@ impl Improve {
                                 }
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .children(self.task.clone().map(|task| {
+                        let words = p.words(&task);
+                        parts::secondary(
+                            SharedString::from(format!("improve-do-{i}")),
+                            t!("让 Quoll 做", "Let Quoll do it"),
+                            cx,
+                        )
+                        .small()
+                        .flex_none()
+                        .on_click(parts::once(move |_, _, cx| mode::say(words.clone(), cx)))
+                    })),
             )
             .child(motion::fold(
                 SharedString::from(format!("improve-reasons-{i}")),

@@ -50,7 +50,7 @@ impl Lesson {
     }
 
     /// What Quoll is told when the person wants the script: it starts at once, since they have
-    /// decided and look at the pull request.
+    /// decided.
     #[must_use]
     pub fn as_task(&self) -> Option<String> {
         let words = tf!(

@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::views::report::fmt::{dur, money};
+use crate::views::report::fmt::money;
 use crate::{t, tf};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -95,6 +95,19 @@ impl Found {
 }
 
 impl Point {
+    /// What Quoll is told when the person wants it. Not as a new task: some of it is about how the
+    /// work is split, and Quoll knows which it is.
+    #[must_use]
+    pub fn words(&self, task: &str) -> String {
+        tf!(
+            "照这条改进来做：{}\n{}\n\n原因：{}\n（来自任务 {task} 的报告，改的是它所在的仓库）",
+            "Make this improvement: {}\n{}\n\nWhy: {}\n(From the report of task {task}; it is about that task's repository.)",
+            self.title,
+            self.change,
+            self.problem
+        )
+    }
+
     /// What it could save, in the one thing that counts most for it. An estimate, and it says so.
     #[must_use]
     pub fn saving(&self) -> String {
@@ -108,12 +121,21 @@ impl Point {
         if self.saves == "attention" && back > 0 {
             return tf!("约少叫你 {back} 次", "about {back} fewer calls");
         }
-        let time = dur(part(self.now.ms));
-        let cash = money(self.now.usd * self.share, false);
+        let usd = self.now.usd * self.share;
+        let cash = money(usd, false);
         if self.saves == "tokens" {
             return tf!("约省 {cash}", "about {cash} less");
         }
-        tf!("约省 {time}，{cash}", "about {time} and {cash} less")
+        // Seconds would claim more than an estimate knows.
+        let min = (part(self.now.ms) / 60_000).max(1);
+        if usd < 0.01 {
+            tf!("约省 {min} 分钟", "about {min} minutes less")
+        } else {
+            tf!(
+                "约省 {min} 分钟，{cash}",
+                "about {min} minutes and {cash} less"
+            )
+        }
     }
 }
 
@@ -152,7 +174,10 @@ mod tests {
         };
         assert_eq!(p.saving(), "约少叫你 6 次");
         p.saves = "time".into();
-        assert_eq!(p.saving(), "约省 8m00s，$3.20");
+        assert_eq!(p.saving(), "约省 8 分钟，$3.20");
+        p.now.usd = 0.0;
+        assert_eq!(p.saving(), "约省 8 分钟");
+        p.now.usd = 4.0;
         p.saves = "tokens".into();
         assert_eq!(p.saving(), "约省 $3.20");
     }
