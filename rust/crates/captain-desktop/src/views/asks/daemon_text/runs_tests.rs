@@ -242,7 +242,8 @@ fn the_daemon_still_writes_every_marker() {
                 "Claude stopped with an error on \\\"",
                 TRIES_AGAIN,
                 "The task could not start again on the model \\\"",
-                "Claude says: ",
+                // With the name of the agent, Claude or Codex, before it.
+                "says: ",
                 "to verify ",
                 " Start it by hand.",
             ],

@@ -10,8 +10,8 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, Subscription,
-    TestSupportExt as _, Window, div, px,
+    App, Context, Entity, FocusHandle, Focusable as _, MouseButton, Pixels, Point, ScrollHandle,
+    Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::actions::{Action, refusal};
@@ -21,7 +21,7 @@ use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
 use super::round_bar::Watch;
-use super::side::{LIST_W, RAIL_W, TEXT_W};
+use super::side::{LIST_W, TEXT_W};
 use super::table::TaskTable;
 use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
@@ -98,8 +98,8 @@ pub struct PlanPage {
     pub(super) chosen: super::sections::Section,
     /// The task that the person just gave a subtask: the page goes with it (`toc.rs`).
     pub(super) split: Option<String>,
-    /// The contents have room for every task's name.
-    pub(super) wide_contents: bool,
+    /// The tree of tasks at the left (`beside.rs`).
+    pub(super) beside: super::beside::Beside,
     /// Too narrow for the comments beside the text.
     pub(super) narrow: bool,
     /// They are open over it.
@@ -141,11 +141,6 @@ impl std::fmt::Debug for PlanPage {
 
 /// The least width for the comments beside the text.
 const BESIDE: Pixels = px(LIST_W + TEXT_W);
-
-/// Whether the contents have room to name every task, beside the text and the list's rail.
-fn roomy(room: Pixels) -> bool {
-    room >= px(super::toc::WIDE + TEXT_W + RAIL_W)
-}
 
 impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -212,7 +207,7 @@ impl PlanPage {
             talk: Vec::new(),
             chosen: super::sections::Section::default(),
             split: None,
-            wide_contents: true,
+            beside: super::beside::Beside::default(),
             narrow: false,
             list_over: false,
             lent: false,
@@ -236,8 +231,10 @@ impl PlanPage {
     /// Lets ⌘↵ work as soon as the page shows: a page reached from a card's 去计划页 had no focus
     /// anywhere (#649).
     #[must_use]
-    pub fn focus_handle(&self) -> FocusHandle {
-        self.focus.clone()
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        // The arrows go from task to task at once; ⌘↵ comes through to the page.
+        self.tree(cx)
+            .map_or_else(|| self.focus.clone(), |t| t.read(cx).focus_handle(cx))
     }
 
     /// The rendered PLAN.md, for tests and driver scripts that place the pointer on its text.
@@ -269,6 +266,7 @@ impl PlanPage {
                 d.connects + d.bumps.values().sum::<u64>(),
             )
         };
+        self.grow_tree(&root, cx);
         if self.seen.as_ref() == Some(&(root.clone(), bumps)) {
             // Nothing to read again, but a run may have started or ended: the bar shows whether
             // a plan check still runs.
@@ -354,6 +352,7 @@ impl PlanPage {
         self.stay_with_tasks(cx);
         self.lay_out(cx);
         self.sort_talk();
+        self.tell_tree(cx);
         let newest = self.newest_answers().first().map(|c| c.id.clone());
         // In the list it may stand below the window. Not from under a thread that is being read.
         if newest != had
@@ -426,22 +425,17 @@ impl PlanPage {
 
     /// What the sidebar and other panels leave for this page. Counted from the window alone, the
     /// column cut the table's last ones off at 1100 px (12/23).
-    fn room(&self, window: &Window, cx: &App) -> Pixels {
+    pub(super) fn room(&self, window: &Window, cx: &App) -> Pixels {
         let text = self.doc.width();
         if text == px(0.) {
             return window.viewport_size().width - px(sidebar_width::DEFAULT);
         }
-        text + px(self.list_takes(cx) + self.contents_take())
+        text + px(self.list_takes(cx) + self.tree_takes(cx))
     }
 
-    /// No room for the comments beside the text: they go before the contents do.
-    fn crowded(&self, room: Pixels) -> bool {
-        let contents = if self.section().is_some() {
-            super::toc::WIDE
-        } else {
-            0.
-        };
-        room < BESIDE + px(contents)
+    /// No room for the comments beside the text: they go before the tree does.
+    pub(super) fn crowded(&self, room: Pixels, cx: &App) -> bool {
+        room < BESIDE + px(self.tree_width(room, cx))
     }
 
     /// Reads the tree again though the store did not move: a slow store may not have yet.
@@ -480,15 +474,17 @@ impl Render for PlanPage {
         self.paint_highlights(cx);
         let room = self.room(window, cx);
         cx.on_next_frame(window, move |p, window, cx| {
-            if p.crowded(p.room(window, cx)) != p.crowded(room)
+            let now = p.room(window, cx);
+            if p.crowded(now, cx) != p.crowded(room, cx)
                 || p.fits(window) != p.abreast
-                || roomy(p.room(window, cx)) != p.wide_contents
+                || (p.tree_width(now, cx) - p.tree_wants()).abs() > 0.5
             {
                 cx.notify();
             }
         });
-        self.wide_contents = roomy(room);
-        let narrow = self.crowded(room);
+        self.share_out(room, cx);
+        self.follow_tree(window, cx);
+        let narrow = self.crowded(room, cx);
         if std::mem::replace(&mut self.narrow, narrow) != narrow {
             self.lay_out(cx);
         }
@@ -517,6 +513,8 @@ impl Render for PlanPage {
                 }),
             )
             .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(Self::drag_line))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
             .size_full()
             .children(self.bar(cx))
             .children(
@@ -531,13 +529,27 @@ impl Render for PlanPage {
                     .min_h_0()
                     .items_start()
                     .map(|row| {
-                        if unread {
-                            row.child(self.not_read(cx))
-                        } else if let Some(large) = self.mockup_large(cx) {
-                            row.child(large)
-                        } else {
-                            row.children(self.contents(cx)).child(self.document(cx))
+                        // A page laid out for a whole window is hard to read in half of one: it
+                        // takes the tree's room too.
+                        if let Some(large) = self.mockup_large(cx).filter(|_| !unread) {
+                            return row.child(large);
                         }
+                        // The tree comes from the store, which has it before the plan is read.
+                        row.children(self.left(cx)).child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .children(self.strip(cx))
+                                .children(self.way_up(cx))
+                                .map(|col| {
+                                    if unread {
+                                        col.child(self.not_read(cx))
+                                    } else {
+                                        col.child(self.document(cx))
+                                    }
+                                }),
+                        )
                     })
                     .children(self.side(cx))
                     .children(self.toast(cx)),

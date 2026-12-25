@@ -429,14 +429,25 @@ impl Session {
         Ok(())
     }
 
+    async fn capture(&self, session: &str, p: Value) -> Result<Vec<u8>, CaptainError> {
+        let r = self.captured(session, &p).await?;
+        let data = r.get("data").and_then(Value::as_str).unwrap_or("");
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| err(ErrorCode::Internal, format!("screenshot: {e}")))
+    }
+
     /// Without a window, Chrome draws the front tab only: a picture of another one never came. The
     /// front is one for all tabs, so pictures wait for each other, and one whose tab went behind
     /// meanwhile (a link opened a tab) is taken again.
-    async fn capture(&self, session: &str, full_page: bool) -> Result<Value, CaptainError> {
+    async fn captured(&self, session: &str, p: &Value) -> Result<Value, CaptainError> {
         let take = || {
-            let p = json!({ "format": "png", "captureBeyondViewport": full_page });
-            self.cdp.call("Page.captureScreenshot", p, Some(session))
+            self.cdp
+                .call("Page.captureScreenshot", p.clone(), Some(session))
         };
+        if self.headed {
+            self.drawing(session)?;
+        }
         // A window's picture sometimes never came, and the next one at once.
         let front = || {
             if !self.headed {
@@ -460,24 +471,52 @@ impl Session {
 
     pub async fn screenshot(&self, id: &str, full_page: bool) -> Result<Vec<u8>, CaptainError> {
         let (session, _) = self.ready(id)?;
-        let r = self.capture(&session, full_page).await?;
-        let data = r.get("data").and_then(Value::as_str).unwrap_or("");
-        base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .map_err(|e| err(ErrorCode::Internal, format!("screenshot: {e}")))
+        let p = json!({ "format": "png", "captureBeyondViewport": full_page });
+        self.capture(&session, p).await
     }
 
+    /// A part of the page, `clip` in its own coordinates.
+    pub(super) async fn picture_of(
+        &self,
+        session: &str,
+        clip: Value,
+    ) -> Result<Vec<u8>, CaptainError> {
+        let p = json!({ "format": "png", "captureBeyondViewport": true, "clip": clip });
+        self.capture(session, p).await
+    }
+
+    /// Without `since`, what the page there now said: after a fix and a reload the error of before
+    /// still stood there (real Claude, 12/25).
     #[must_use]
-    pub fn console(&self, id: &str, since: u64) -> Option<(Vec<ConsoleEntry>, u64)> {
+    pub fn console(&self, id: &str, since: Option<u64>) -> Option<(Vec<ConsoleEntry>, u64)> {
         let s = self.lock();
         let t = s.tabs.get(id)?;
         let items: Vec<ConsoleEntry> = t
             .console
             .iter()
-            .filter(|e| e.seq > since)
+            .filter(|e| e.seq > since.unwrap_or(t.console_before))
             .cloned()
             .collect();
         Some((items, t.console_seq))
+    }
+
+    /// Has Chrome draw a tab for a while, also behind another one, until `stop_unwatched`. In a
+    /// window it stops drawing such a tab: a picture took 6 s, or never came.
+    fn drawing(&self, session: &str) -> Result<(), CaptainError> {
+        let mut s = self.lock();
+        let t = s
+            .tabs
+            .values_mut()
+            .find(|t| t.session == session)
+            .ok_or_else(|| err(ErrorCode::NotFound, "the browser tab is closed"))?;
+        t.viewed_at = Instant::now();
+        if !t.screencast {
+            t.screencast = true;
+            // Sent under the lock: a stop that comes later is sent later too.
+            let p = json!({ "format": "jpeg", "quality": 70, "maxWidth": 1600, "maxHeight": 1200, "everyNthFrame": 1 });
+            self.cdp.send("Page.startScreencast", p, Some(session));
+        }
+        Ok(())
     }
 
     /// The newest frame after `after`, waiting up to `wait` for one; starts the screencast.
@@ -487,26 +526,8 @@ impl Session {
         after: u64,
         wait: Duration,
     ) -> Result<Option<Frame>, CaptainError> {
-        let (session, start) = {
-            let mut s = self.lock();
-            let t = s
-                .tabs
-                .get_mut(id)
-                .ok_or_else(|| err(ErrorCode::NotFound, format!("no browser tab {id}")))?;
-            t.viewed_at = Instant::now();
-            let start = !t.screencast;
-            t.screencast = true;
-            (t.session.clone(), start)
-        };
-        if start {
-            self.cdp
-                .call(
-                    "Page.startScreencast",
-                    json!({ "format": "jpeg", "quality": 70, "maxWidth": 1600, "maxHeight": 1200, "everyNthFrame": 1 }),
-                    Some(&session),
-                )
-                .await?;
-        }
+        let (session, _) = self.tab_session(id)?;
+        self.drawing(&session)?;
         let deadline = Instant::now() + wait;
         loop {
             let notified = self.changed.notified();

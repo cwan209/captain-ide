@@ -11,7 +11,7 @@ use super::changed::{Change, Read};
 use super::document::Row;
 use super::marks::{Place, Spot, blocks, spots};
 use super::page::PlanPage;
-use super::sections::{Section, of_decision, of_task};
+use super::sections::decided_for;
 use crate::t;
 use crate::ui::tone::Tone;
 
@@ -179,16 +179,17 @@ impl PlanPage {
         )
     }
 
-    /// How many places changed in a section: the others do not show.
-    pub(super) fn marks_in(&self, section: &Section) -> usize {
+    /// How many places changed in a task, or outside of them all for the root.
+    pub(super) fn marks_on(&self, task: &str) -> usize {
         let of = |place: &Place| match place {
-            Place::Task(id) => of_task(&self.data, id),
+            Place::Task(id) => id.clone(),
             Place::Decision(i) => self
                 .parts()
-                .map_or(Section::Overview, |p| of_decision(&self.data, p, *i)),
-            _ => Section::Overview,
+                .and_then(|p| decided_for(&self.data, p, *i))
+                .unwrap_or_else(|| self.data.root_id.clone()),
+            _ => self.data.root_id.clone(),
         };
         let spots = self.marks.spots.iter();
-        spots.filter(|s| of(&s.place) == *section).count()
+        spots.filter(|s| of(&s.place) == *task).count()
     }
 }

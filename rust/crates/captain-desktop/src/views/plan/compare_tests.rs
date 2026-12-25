@@ -20,7 +20,7 @@ fn at(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) -> Bounds<P
 
 #[gpui_kit::test]
 fn options_are_columns_and_go_below_each_other_when_narrow(cx: &mut TestAppContext) {
-    let (wide, _, _) = open_demo(1200., 2400., cx);
+    let (wide, _, _) = open_demo(2400., 2400., cx);
     let [a, b, c] = [0, 1, 2].map(|k| at(wide, &format!("plan-side-0-{k}"), cx));
     assert!(
         a.top() == b.top() && b.top() == c.top(),
@@ -32,7 +32,7 @@ fn options_are_columns_and_go_below_each_other_when_narrow(cx: &mut TestAppConte
     assert!(ends.iter().all(|e| *e == ends[0]), "{ends:?}");
 
     // Two and one, then one at a time; never cut off.
-    for (width, second_beside) in [(640., true), (440., false)] {
+    for (width, second_beside) in [(1240., true), (640., false)] {
         let (narrow, _, _) = open_demo(width, 4000., cx);
         let [a, b, c] = [0, 1, 2].map(|k| at(narrow, &format!("plan-side-0-{k}"), cx));
         assert_eq!(a.top() == b.top(), second_beside, "{a:?} {b:?}");
@@ -43,7 +43,7 @@ fn options_are_columns_and_go_below_each_other_when_narrow(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn the_code_opens_for_every_option_at_once(cx: &mut TestAppContext) {
-    let (handle, _, _) = open_demo(1200., 3000., cx);
+    let (handle, _, _) = open_demo(2000., 3000., cx);
     let mut code = |click: bool| {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
@@ -64,7 +64,7 @@ fn the_code_opens_for_every_option_at_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn every_option_can_be_commented_on(cx: &mut TestAppContext) {
-    let (_, page, _) = open_demo(1200., 2400., cx);
+    let (_, page, _) = open_demo(2000., 2400., cx);
     cx.update(|cx| {
         let p = page.read(cx);
         let doc = p.data.doc.as_ref().unwrap();
@@ -82,7 +82,7 @@ fn every_option_can_be_commented_on(cx: &mut TestAppContext) {
 /// A comment on an option that is not picked: marked in its column, its card under the decision.
 #[gpui_kit::test]
 fn a_comment_shows_in_the_column_of_its_option(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let (handle, page, _) = open_demo(2000., 2400., cx);
     let words = "关掉终端也会继续重试";
     let from = cx.update(|cx| {
         page.update(cx, |p, cx| {
