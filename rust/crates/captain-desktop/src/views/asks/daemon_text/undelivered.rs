@@ -188,6 +188,13 @@ mod tests {
             ),
             (
                 card(
+                    "The branch quoll/x-1 was deleted before its work was delivered. If you know its last commit, put the branch back and try again. Otherwise reopen the task to have the work done again. To put it back: git -C /w/a branch quoll/x-1 <commit>",
+                ),
+                "\ngit -C /w/a branch quoll/x-1 <commit>\n",
+                Next::Deliver,
+            ),
+            (
+                card(
                     "This repository has several remotes (fork, upstream) and none is called origin, so Quoll does not know where to push the work and open its pull request. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Say which one: git -C /w/a config remote.pushDefault <name>, then try again. Or merge it into main without a pull request: git -C /w/a merge --no-edit captain/t_1",
                 ),
                 "- fork\n- upstream\n",

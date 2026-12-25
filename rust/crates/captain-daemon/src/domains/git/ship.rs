@@ -40,6 +40,7 @@ pub(super) mod again;
 mod arrived;
 mod below_first;
 mod borrowed;
+mod branch_gone;
 mod cards;
 mod gh_read;
 mod heard;
@@ -231,7 +232,7 @@ impl ShipTrees {
         // even the card can be written (the daemon is stopping), the next daemon tries again.
         let told = match &out {
             Ok(_) => true,
-            Err(e) => self.failed(&task, &e.body.message).is_ok(),
+            Err(e) => self.broke_off(&task, &repo, &e.body.message).await.is_ok(),
         };
         if !self.waits.is_waiting(&task.id) && told {
             self.saved.forget(&task.id);

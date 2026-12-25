@@ -54,6 +54,8 @@ const UNDELIVERED: &str = "Quoll could not deliver it: ";
 /// The answer that has the daemon deliver the work again.
 pub const RETRY: &str = "Try again";
 const ARCHIVED: &str = "the task was archived before its turn came";
+const BRANCH_GONE: &str = " was deleted before its work was delivered.";
+const PUT_BACK: &str = "To put it back: ";
 const REWRITTEN: &str = " was rewritten while the task ran.";
 const BACK: &str = "merging would bring them back: ";
 const BORROWED: &str = "its branch also holds work of a tree that is not finished; ";
@@ -353,6 +355,16 @@ fn rewritten(back: &str, by_hand: &str) -> String {
     }
 }
 
+/// Somebody deleted the task's branch while its work was still only there.
+fn branch_gone(rest: &str) -> Option<String> {
+    let branch = between(rest, "The branch ", BRANCH_GONE)?;
+    let back = rest.split_once(PUT_BACK)?.1;
+    Some(tf!(
+        "任务做完了，但它的分支 {branch} 在交付之前被删掉了，所以没有东西可以交付。\n知道它最后一次提交的编号：把分支加回来，再点「再试一次」：\n{back}\n不知道：重新打开任务，让 agent 重做。",
+        "The work is done, but its branch {branch} was deleted before it was delivered, so there is nothing to deliver.\nIf you know its last commit, put the branch back and click “Try again”:\n{back}\nIf not, reopen the task to have it done again."
+    ))
+}
+
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
     if let Some(said) = undelivered(rest) {
@@ -369,7 +381,7 @@ fn delivery(rest: &str) -> Option<Said> {
             "任务做完了，但代码没能交付：{why}。\n代码还在任务的分支上。",
             "The work is done, but it could not be delivered: {why}.\nIt is still on the task's branch."
         )
-    } else if let Some(text) = theirs::rewritten(rest) {
+    } else if let Some(text) = branch_gone(rest).or_else(|| theirs::rewritten(rest)) {
         text
     } else if let Some(text) = theirs::conflicting(rest) {
         next = Next::OpenTask;
