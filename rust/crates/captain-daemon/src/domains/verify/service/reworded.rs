@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use captain_core::{Core, ReadEventsParams, RunRole};
+use captain_core::{Core, Event, ReadEventsParams, RunRole};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -16,7 +16,8 @@ fn rewords(after: Option<&Value>) -> bool {
     after.is_some_and(|a| a.get("acceptance").is_some() || a.get("brief").is_some())
 }
 
-/// Whether `task_id`'s criteria or brief changed after event `worded`.
+/// Whether `task_id`'s criteria or brief changed after event `worded`, or a decision of a plan it
+/// is part of, which it is held against too.
 pub(crate) fn reworded_since(c: &Core, task_id: &str, worded: i64) -> Result<bool, CaptainError> {
     let events = c.read_events(&ReadEventsParams {
         since: worded,
@@ -25,9 +26,19 @@ pub(crate) fn reworded_since(c: &Core, task_id: &str, worded: i64) -> Result<boo
         entity_id: Some(task_id.to_owned()),
         ..ReadEventsParams::default()
     })?;
-    Ok(events
-        .iter()
-        .any(|e| e.kind == "task.updated" && rewords(e.payload.get("after"))))
+    let own = |e: &Event| e.kind == "task.updated" && rewords(e.payload.get("after"));
+    if events.iter().any(own) {
+        return Ok(true);
+    }
+    let mut at = Some(task_id.to_owned());
+    while let Some(id) = at {
+        let (gone, new) = c.plan_redecided(&id, worded)?;
+        if !gone.is_empty() || !new.is_empty() {
+            return Ok(true);
+        }
+        at = c.task_get(&id)?.task.task.parent_id;
+    }
+    Ok(false)
 }
 
 impl Verify {

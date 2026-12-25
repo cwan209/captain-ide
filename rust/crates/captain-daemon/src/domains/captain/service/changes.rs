@@ -64,6 +64,7 @@ impl Captain {
             match kind {
                 "task.created" => self.made(&e.entity_id, j),
                 "task.updated" => self.reworded(&e.entity_id, j),
+                "plan.prose_set" => self.changed_for(&e.entity_id),
                 _ => {}
             }
             return;
