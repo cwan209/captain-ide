@@ -90,9 +90,11 @@ impl RoleAgent {
             .iter()
             .find(|(id, ..)| *id == self.program)
             .map_or(self.program.as_str(), |(_, name, _)| name);
-        let model = if own { "" } else { self.model.as_str() };
-        let runs = format!("{name} {model}");
-        let runs = runs.trim_end();
+        let runs = if own {
+            tf!("{name}（它的默认模型）", "{name} (its default model)")
+        } else {
+            format!("{name} {}", self.model)
+        };
         if self.chosen.is_none() {
             tf!("自动：现在用 {runs}", "Automatic: {runs} for now")
         } else {
@@ -211,7 +213,7 @@ mod tests {
                 "Claude 现在用不了，这些做不了：计划和带队、验收、聊天。在终端运行 claude auth login。"
             ]
         );
-        assert_eq!(a.roles[1].now(), "自动：现在用 Codex");
+        assert_eq!(a.roles[1].now(), "自动：现在用 Codex（它的默认模型）");
         assert_eq!(a.programs()[0], ("Claude：没登录".to_owned(), false));
         let all = agents(
             "signed_in",

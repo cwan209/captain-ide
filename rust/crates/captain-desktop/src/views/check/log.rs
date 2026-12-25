@@ -1,6 +1,6 @@
 //! A verifier's log, read by `captain_protocol::agent_log`, in the app's words.
 
-pub use captain_protocol::agent_log::{Item, Log, Step};
+pub use captain_protocol::agent_log::{Item, Log, Step, told};
 
 use crate::{t, tf};
 
