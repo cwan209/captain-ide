@@ -1,10 +1,14 @@
 //! `Task.verify` as an agent may set it. The person agreed to a plan with its marks, so an agent at
 //! work may have more checked, never less; what holds for the whole tree is the person's switch.
 
+use std::path::Path;
+
 use captain_core::{Core, TaskPhase, TaskVerify};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 
+use super::Tasks;
 use crate::caller::Caller;
+use crate::domains::workspace_config::checks_every_task;
 
 const fn weight(v: Option<TaskVerify>) -> u8 {
     match v {
@@ -39,6 +43,15 @@ pub(super) fn refuse(
         );
     }
     Ok(())
+}
+
+impl Tasks {
+    /// What a new tree in `repo` starts with, from config.json (`verify.all`): its page shows the
+    /// switch as it stands, and the person can turn it for this tree alone.
+    pub(super) async fn verify_in(&self, repo: Option<&str>) -> Option<TaskVerify> {
+        let dir = self.worktrees.resolve_repo(repo).await.ok()?;
+        checks_every_task(&self.rt.config, Path::new(&dir)).then_some(TaskVerify::All)
+    }
 }
 
 #[cfg(test)]
@@ -93,5 +106,20 @@ mod tests {
             h.ok("task.update", set(sub, "key")).await["task"]["verify"],
             "key"
         );
+    }
+
+    #[tokio::test]
+    async fn a_repository_can_have_every_task_checked() {
+        let h = Harness::new(true).await;
+        let repo = h.domains.worktrees.resolve_repo(None).await.unwrap();
+        let verify = async || {
+            let new = json!({"title": "Shop", "phase": "draft", "repo": repo});
+            h.ok("task.create", new).await["task"]["verify"].clone()
+        };
+        assert!(verify().await.is_null());
+        std::fs::create_dir_all(&h.rt.config.home).unwrap();
+        let cfg = json!({"verify": {"all": [repo]}});
+        std::fs::write(h.rt.config.home.join("config.json"), cfg.to_string()).unwrap();
+        assert_eq!(verify().await, "all");
     }
 }
