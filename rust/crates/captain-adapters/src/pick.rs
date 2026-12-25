@@ -23,10 +23,23 @@ pub fn agent_of(model: &str) -> &'static str {
     }
 }
 
+/// What a person calls the agent with this id.
+#[must_use]
+pub fn called(agent: &str) -> &'static str {
+    if agent == "codex" { "Codex" } else { "Claude" }
+}
+
 /// Whether the agent of `model` can do `role` at all.
 #[must_use]
 pub fn can_be(model: &str, role: AgentRole) -> bool {
-    role == AgentRole::Worker || !codex::is_codex_model(model)
+    role != AgentRole::Captain || !codex::is_codex_model(model)
+}
+
+/// Whether the agent of `model` can run without a terminal. One that cannot also keeps no budget of
+/// its own and sends no bill at the end of a turn.
+#[must_use]
+pub fn runs_headless(model: &str) -> bool {
+    !codex::is_codex_model(model)
 }
 
 /// The variable that names an agent's program, when it is not the one on the `PATH`.
@@ -54,7 +67,11 @@ mod tests {
             assert_eq!(agent_of(model), agent);
             assert!(all().contains_key(agent));
         }
-        assert!(can_be("codex", AgentRole::Worker) && !can_be("codex", AgentRole::Leader));
+        assert!(can_be("codex", AgentRole::Verifier) && can_be("codex", AgentRole::Leader));
+        assert!(can_be("codex", AgentRole::Worker) && !can_be("codex", AgentRole::Captain));
         assert!(can_be("opus", AgentRole::Leader));
+        for (model, agent) in [("opus", "claude-code"), ("codex", "codex")] {
+            assert_eq!(runs_headless(model), all()[agent].capabilities().headless);
+        }
     }
 }

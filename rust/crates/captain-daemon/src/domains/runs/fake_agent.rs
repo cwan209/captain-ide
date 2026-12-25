@@ -41,6 +41,9 @@ impl Adapter for FakeAgent {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
     }
+    fn tools_outlive_turns(&self) -> bool {
+        self.inner.tools_outlive_turns()
+    }
     fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         let mut plan = self.inner.plan(spec)?;
         let role = serde_json::to_value(spec.role)

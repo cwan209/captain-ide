@@ -414,7 +414,16 @@ pub fn short_id(id: &str) -> String {
 /// Claude opened the git directory on its own) still leaves a read-only run unable to commit.
 #[must_use]
 pub fn git_writes() -> Vec<String> {
-    [
+    // Not `git merge*`: `merge-tree` and `merge-base` only read. A leader that looked whether a
+    // branch merges cleanly was refused, and asked the person instead (real Claude, 12/25).
+    let merges = [
+        "merge",
+        "merge *",
+        "merge-file*",
+        "merge-index*",
+        "mergetool*",
+    ];
+    let all = [
         "add",
         "am",
         "apply",
@@ -423,7 +432,6 @@ pub fn git_writes() -> Vec<String> {
         "cherry-pick",
         "clean",
         "commit",
-        "merge",
         "mv",
         "pull",
         "push",
@@ -437,8 +445,8 @@ pub fn git_writes() -> Vec<String> {
         "tag",
         "update-ref",
         "worktree",
-    ]
-    .iter()
-    .map(|c| format!("Bash(git {c}*)"))
-    .collect()
+    ];
+    let all = all.iter().map(|c| format!("Bash(git {c}*)"));
+    all.chain(merges.iter().map(|c| format!("Bash(git {c})")))
+        .collect()
 }

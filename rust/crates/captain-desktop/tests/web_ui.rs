@@ -5,10 +5,11 @@
 
 mod support;
 
-use captain_desktop::app::routes::Route;
+use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::views::home::beside;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use serde_json::json;
 
 #[gpui_kit::test]
 fn a_page_that_cannot_show_here_opens_in_the_browser(cx: &mut TestAppContext) {
@@ -68,4 +69,49 @@ fn on_home_it_stands_beside_the_chat(cx: &mut TestAppContext) {
     });
     app.window(cx, |w, cx| w.click("beside-close", cx));
     app.window(cx, |w, _| assert!(w.try_find("web-view").is_none()));
+}
+
+#[gpui_kit::test]
+fn a_task_shows_the_page_it_made_above_its_words(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("report.html"), "<h1>Disk").unwrap();
+    let mut data = support::sample();
+    for n in &mut data.nodes {
+        n.no_repo = true;
+        n.display_state = "done".into();
+    }
+    let app = support::open(cx, data);
+    let path = dir.path().to_str().unwrap().to_owned();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    "code.tree" => json!({"files": ["report.html"], "truncated": false}),
+                    "code.dir" => {
+                        json!({"path": path, "kind": "plain", "taskId": "t_root", "note": null})
+                    }
+                    "task.result" => json!({"reply": {"taskId": "t_root", "runId": "r_1",
+                        "role": "worker", "model": "opus", "text": "The disk is full.",
+                        "at": "2026-12-22T00:00:00Z"}, "subtasks": []}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    let at = Route::Task {
+        id: "t_root".into(),
+        tab: TaskTab::Result,
+    };
+    app.go(cx, at);
+    app.window(cx, |w, _| {
+        let page = w.find("result-web");
+        assert_eq!(page.label(), Some("report.html"));
+        let words = w.find("result-answer").bounds();
+        assert!(w.find("result-head").bounds().bottom() <= page.bounds().top());
+        assert!(page.bounds().bottom() <= words.top());
+    });
+    app.window(cx, |w, cx| w.click("result-web-large", cx));
+    let file = dir.path().join("report.html");
+    let path = file.to_str().unwrap().to_owned();
+    assert_eq!(app.route(cx), Route::Reader { path, line: None });
 }
