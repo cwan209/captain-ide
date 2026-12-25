@@ -3,6 +3,19 @@ use super::*;
 const PR: &str = "https://github.com/acme/site/pull/41";
 const NOW: i64 = 1_800_000_000_000;
 
+/// PRs without titles.
+fn order(
+    items: &[CaptainMessage],
+    cards: &[Ask],
+    p: &PrOrder,
+    now_ms: i64,
+    open: &BTreeSet<String>,
+    own: &BTreeSet<String>,
+) -> Result<String, String> {
+    let open = open.iter().map(|u| (u.clone(), String::new())).collect();
+    super::order(items, cards, p, now_ms, &open, own)
+}
+
 fn row(
     id: &str,
     min_ago: i64,

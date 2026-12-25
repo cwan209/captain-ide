@@ -377,6 +377,9 @@ impl RunsDomain {
         if let Some(reply) = unasked.await {
             return Ok(json!({ "reply": reply }));
         }
+        if let Some(reply) = self.runs.hold_post(&run.id, &p.event, &p.payload).await {
+            return Ok(json!({ "reply": reply }));
+        }
         let exact = self.runs.exact_call(&run.id, &p.event, &p.payload);
         let events = self
             .runs

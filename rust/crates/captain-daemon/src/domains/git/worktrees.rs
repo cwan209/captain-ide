@@ -706,6 +706,7 @@ pub use remote::Remote;
 pub use restack::{Restacked, Theirs};
 mod saved;
 mod scan;
+mod shared_deps;
 mod solved_below;
 mod squashed;
 pub use brought_in::before_main_came_in;

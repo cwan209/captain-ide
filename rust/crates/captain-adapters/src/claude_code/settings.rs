@@ -26,6 +26,9 @@ const TOOL_EVENTS: [&str; 3] = ["PostToolUse", "PostToolUseFailure", "Permission
 /// `capi hook` gives up after 1 s and spools; the agent-side timeout is only a backstop.
 const HOOK_TIMEOUT_S: u64 = 5;
 
+/// More than `capi hook` waits for the daemon's word on a command that writes on GitHub.
+const POST_TIMEOUT_S: u64 = 60;
+
 /// `PermissionRequest` holds the hook open while the person decides in Captain: only while it is
 /// open can Needs you answer (a 5 min wait failed on the Mac mini, 12/17). The daemon gives up a
 /// minute before this.
@@ -188,7 +191,8 @@ pub fn build_settings(
     if !watched && !matches!(writes, Writes::OnlyIn(_)) {
         // The hook above also says that a command starts. The daemon counts tests as run on some
         // files only when it saw them start (`verify/service/proven.rs`).
-        pre.push(before_bash(&cap, " --starts", HOOK_TIMEOUT_S));
+        // It also waits for the daemon's word on what an agent writes on GitHub.
+        pre.push(before_bash(&cap, " --starts", POST_TIMEOUT_S));
     }
     if !pre.is_empty() {
         hooks.insert("PreToolUse".into(), Value::Array(pre));

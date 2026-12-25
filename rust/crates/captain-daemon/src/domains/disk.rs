@@ -7,7 +7,7 @@
 //! (runs, checks, landing), and leaves one card that says so.
 //!
 //! Long before that, at a hundred times the space that counts as low, the build output of finished
-//! tasks goes (`git/worktrees/build_output.rs`).
+//! tasks goes and their dependencies share their files (`git/worktrees/build_output.rs`).
 //!
 //! A disk that fails for a moment without being full (`SQLITE_IOERR`) loses the same things, so it
 //! is handled the same way, only not more often than every ten minutes: such a disk may be dying.
@@ -339,14 +339,21 @@ impl Domain for Disk {
             let me = Arc::clone(&self);
             let timer = tokio::spawn(async move {
                 let (mut looks, started) = (Looks::default(), Instant::now());
-                let mut tidied: Option<Instant> = None;
+                let mut tidied: Option<(Instant, tokio::task::JoinHandle<()>)> = None;
                 loop {
                     let tight = me.free().is_some_and(|f| f < low.saturating_mul(TIDY));
-                    if tight && tidied.is_none_or(|t| t.elapsed() >= TIDY_AGAIN) {
-                        tidied = Some(Instant::now());
-                        if let Err(e) = me.worktrees.drop_build_output().await {
-                            tracing::warn!(error = %e, "could not look for build output");
-                        }
+                    let due = tidied
+                        .as_ref()
+                        .is_none_or(|(at, work)| at.elapsed() >= TIDY_AGAIN && work.is_finished());
+                    if tight && due {
+                        // On its own: it may take minutes, and the disk may run full meanwhile.
+                        let worktrees = Arc::clone(&me.worktrees);
+                        let work = tokio::spawn(async move {
+                            if let Err(e) = worktrees.drop_build_output().await {
+                                tracing::warn!(error = %e, "could not look for build output");
+                            }
+                        });
+                        tidied = Some((Instant::now(), work));
                     }
                     if let Some(free) = me.free() {
                         // Before a restart, which reads these files.
