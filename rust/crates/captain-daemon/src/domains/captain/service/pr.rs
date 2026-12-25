@@ -3,7 +3,7 @@
 //! need opus to just approve a pr"). It rests on their own message or on their answer to a card
 //! that names the PR ([`refusal`]), once per message, and leaves a line in the chat.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use captain_adapters::ReplyLanguage;
 use captain_core::domains::wiki::ArtifactListParams;
@@ -23,7 +23,8 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_named, is_of_others, is_pr, refusal, says_to_solve, takes_back,
+    Action, Said, card_refusal, is_named, is_of_others, is_pr, is_the_yes, refusal, says_to_solve,
+    takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
@@ -114,10 +115,11 @@ fn order(
     cards: &[Ask],
     p: &PrOrder,
     now_ms: i64,
-    open: &BTreeSet<String>,
+    open: &BTreeMap<String, String>,
     own: &BTreeSet<String>,
 ) -> Result<String, String> {
     let words = squeezed(&p.words);
+    let numbers: BTreeSet<String> = open.keys().cloned().collect();
     let fresh = |at: &str| ms_from_iso(at).is_some_and(|t| now_ms - t <= FRESH_MS);
     let text = p.text.as_deref();
     let mut why = "the person did not say this lately".to_owned();
@@ -187,8 +189,9 @@ fn order(
                 .filter(|m| spoken(m, items))
                 .map(|m| m.body.as_str())
                 .collect(),
-            open: with_done(items, open, &m.id),
+            open: with_done(items, &numbers, &m.id),
             own: own.clone(),
+            titles: open.clone(),
         };
         match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
             None => return Ok(m.id.clone()),
@@ -203,7 +206,9 @@ fn order(
         if !theirs || !squeezed(answer).contains(&words) {
             continue;
         }
-        let no = card_refusal(&a.body, answer, p.action, &p.url, text);
+        let clicked = p.action == Action::Comment
+            && text.is_some_and(|t| is_the_yes(&a.body, &a.options, answer, &p.url, t));
+        let no = card_refusal(&a.body, answer, p.action, &p.url, text).filter(|_| !clicked);
         match allowed(&a.id, at, no) {
             None => return Ok(a.id.clone()),
             Some(no) => why = no,
@@ -297,21 +302,27 @@ pub(super) async fn look(url: &str) -> Result<Seen, CaptainError> {
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))
 }
 
-/// The open PRs of the repository of the one at `url`; none when there are too many to be meant.
-async fn open_prs(url: &str) -> Result<BTreeSet<String>, CaptainError> {
+/// The open PRs of the repository of the one at `url`, with their titles; none when there are too many to be meant.
+async fn open_prs(url: &str) -> Result<BTreeMap<String, String>, CaptainError> {
     #[derive(Deserialize)]
     struct Open {
         url: String,
+        #[serde(default)]
+        title: String,
     }
     const MANY: usize = 10;
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     let limit = MANY.to_string();
     let args = ["pr", "list", "--repo", repo, "--state", "open"];
-    let out = gh(&[&args[..], &["--json", "url", "--limit", &limit]].concat()).await?;
+    let out = gh(&[&args[..], &["--json", "url,title", "--limit", &limit]].concat()).await?;
     let prs: Vec<Open> = serde_json::from_str(&out.stdout)
         .map_err(|_| CaptainError::new(ErrorCode::Internal, "GitHub's answer could not be read"))?;
     let all = prs.len() < MANY;
-    Ok(prs.into_iter().filter(|_| all).map(|p| p.url).collect())
+    Ok(prs
+        .into_iter()
+        .filter(|_| all)
+        .map(|p| (p.url, p.title))
+        .collect())
 }
 
 /// Merges `url` the way its repository does; whether it is merged now (a merge queue takes longer).
@@ -470,7 +481,7 @@ impl Captain {
             &cards,
             p,
             now,
-            &BTreeSet::new(),
+            &BTreeMap::new(),
             &BTreeSet::new(),
         );
         // Only of a repository Quoll works in: its name alone does not say whose it is.

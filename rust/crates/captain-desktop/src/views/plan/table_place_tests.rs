@@ -124,7 +124,7 @@ fn the_count_of_comments_opens_the_newest_one(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_closes_the_box_for_a_task(cx: &mut TestAppContext) {
+fn escape_lets_go_of_a_task(cx: &mut TestAppContext) {
     let (h, page, _) = open_demo(1200., 2400., cx);
     cx.update(|cx| {
         page.update(cx, |p, cx| {
@@ -135,11 +135,10 @@ fn escape_closes_the_box_for_a_task(cx: &mut TestAppContext) {
     });
     act(cx, h, |w, cx| w.click(LAST_TALK, cx));
     act(cx, h, |w, cx| {
-        // Beside the row that was clicked, not at the top of the page (12/23).
-        let (pop, row) = (w.find("plan-pop").bounds(), w.find(LAST_TALK).bounds());
-        let gap = pop.top() - row.bottom();
-        assert!(gap > px(-20.) && gap < px(40.), "{pop:?} for {row:?}");
+        assert!(w.find("plan-note-cancel").visible());
         w.press("escape", cx);
     });
-    act(cx, h, |w, _| assert!(w.try_find("plan-pop").is_none()));
+    act(cx, h, |w, _| {
+        assert!(w.try_find("plan-note-cancel").is_none());
+    });
 }

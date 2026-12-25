@@ -219,7 +219,7 @@ async fn the_news_of_a_conflict_names_the_subtask_that_solved_it() {
         json!({}),
     );
     h.observe(
-        &[("acme/app#12", json!({"state": "OPEN"}))],
+        &[("acme/app#12", json!({"state": "OPEN", "baseRef": "main"}))],
         &[("acme/app#12", c)],
     );
     for _ in 0..40 {

@@ -148,3 +148,21 @@ fn bad_data_still_draws() {
     let alone = layout(&wide(0), &[], Flow::Across);
     assert!((alone.all.w - CARD_W).abs() < 0.01 && alone.lines.is_empty());
 }
+
+#[test]
+fn beside_a_plan_the_columns_stay_and_the_cards_get_narrower() {
+    // The main task, a group in it, a group in that and a task.
+    let items = [
+        item("r", None),
+        item("a", Some(0)),
+        item("b", Some(1)),
+        item("c", Some(2)),
+    ];
+    let at = |width: f32| beside(&items, &[], width);
+    let (flow, wide) = at(1200.);
+    assert!(flow == Flow::Across && (wide.boxes[0].w - CARD_W).abs() < 0.01);
+    let (flow, half) = at(600.);
+    assert!(flow == Flow::Across && (half.boxes[0].w - CARD_SLIM).abs() < 0.01);
+    assert!(half.boxes[2].x > half.boxes[1].x + CARD_SLIM);
+    assert_eq!(at(300.).0, Flow::Down);
+}

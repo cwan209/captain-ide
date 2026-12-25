@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failedTests } from './plan.ts';
+import { failedTests, NoRoom, Refused, stopped } from './plan.ts';
 import { eligible, linuxGreen, nextCheck, wanted } from './watch-plan.ts';
 
 const now = Date.parse('2026-12-22T20:00:00Z');
@@ -47,8 +47,13 @@ describe('Mac mini watcher', () => {
     const how = (...a: Parameters<typeof status>) => wanted(status(...a), now)?.how;
     expect(how('pending', 'running on the Mac mini')).toBeUndefined();
     expect(how('pending', 'running on the Mac mini', '2026-12-22T19:00:00Z')).toBe('batch');
-    expect(how('error', 'only 20 GB free')).toBeUndefined();
-    expect(how('error', 'only 20 GB free', '2026-12-22T19:00:00Z')).toBe('alone');
+    for (const e of [new Error('network lost'), new Refused('on no branch')]) {
+      const { state, description } = stopped(e);
+      expect(how(state, description)).toBeUndefined();
+      expect(how(state, description, '2026-12-22T19:00:00Z')).toBe('alone');
+    }
+    const { state, description } = stopped(new NoRoom('only 20 GB free'));
+    expect(how(state, description)).toBe('batch');
   });
 
   it('waits for the Linux checks, except the one that waits for the Mac', () => {

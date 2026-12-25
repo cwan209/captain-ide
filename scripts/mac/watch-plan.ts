@@ -1,6 +1,6 @@
 // Which pull requests the Mac mini's watcher (watch.ts) checks next, apart from asking GitHub and
 // starting the check.
-import { STATUS } from './plan.ts';
+import { STATUS, WAITS } from './plan.ts';
 
 /** Whose pull requests may run on Luke's machine without anyone starting them. */
 export const AUTHORS: readonly string[] = ['cwan209'];
@@ -9,7 +9,7 @@ export const BATCH = 8;
 const MINUTE = 60_000;
 /** The watcher looks only while no check runs, so "running" was left by one that was killed. */
 const STALE_MS = 5 * MINUTE;
-/** A full disk or a lost network passes by itself; a commit that cannot be checked costs seconds. */
+/** A lost network passes by itself; a commit that cannot be checked costs seconds. */
 const RETRY_MS = 30 * MINUTE;
 
 export interface Candidate {
@@ -54,6 +54,11 @@ export function wanted(combined: unknown, now: number): Omit<Candidate, 'number'
       if (said.startsWith('run scripts/mac/check.ts')) return { since, how: 'batch' };
       if (said.startsWith('running')) {
         return now - since > STALE_MS ? { since, how: 'batch' } : undefined;
+      }
+      // The watcher starts nothing without room, so there is some again.
+      if (said.startsWith(WAITS.room)) return { since, how: 'batch' };
+      if (said.startsWith(WAITS.retry)) {
+        return now - since > RETRY_MS ? { since, how: 'alone' } : undefined;
       }
       // The other one may be merged or gone by now; the one waiting longest is merged in first.
       if (said.startsWith('conflicts with')) return { since, how: 'batch' };

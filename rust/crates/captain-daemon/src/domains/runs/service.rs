@@ -46,6 +46,7 @@ mod outage;
 mod own_process;
 mod own_tmp;
 mod popups;
+pub mod posts;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
 pub use new_tools::{Tools, lacks};

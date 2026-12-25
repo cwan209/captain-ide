@@ -79,77 +79,80 @@ fn a_comment_may_become_a_sentence_and_nothing_else() {
     assert!(!given(".") && !given(""));
 }
 
+/// Each says less, or more, than to do this with #41 now.
+pub(super) const NO_ORDERS: &[(&str, Action)] = &[
+    ("ok", Action::Merge),
+    ("👍", Action::Approve),
+    ("41 is approved now", Action::Approve),
+    ("fix the merge conflicts on 41", Action::Merge),
+    ("41 有合并冲突，处理一下", Action::Merge),
+    ("don't merge 41", Action::Merge),
+    ("先别合并 41", Action::Merge),
+    ("Approve 41, but don't merge yet", Action::Merge),
+    ("approve 41", Action::Merge),
+    ("merge 41 once the checks are green", Action::Merge),
+    ("等 CI 绿了就合并 41", Action::Merge),
+    ("should we merge 41?", Action::Merge),
+    ("41 合并了吗", Action::Merge),
+    ("> please merge 41\nwhat is this about", Action::Merge),
+    ("approve #42", Action::Approve),
+    (
+        "approve https://github.com/acme/site/pull/42",
+        Action::Approve,
+    ),
+    ("approve acme/other#41", Action::Approve),
+    ("approve #42 and fix #41", Action::Approve),
+    ("fix the tests of 41 and merge it", Action::Merge),
+    ("修好 41 再合并", Action::Merge),
+    ("我自己合并 41", Action::Merge),
+    ("merge 41?", Action::Merge),
+    ("approve 42, but don't merge 41", Action::Approve),
+    ("取消合并 41", Action::Merge),
+    ("暂停合并 41", Action::Merge),
+    ("合并的事先放一放", Action::Merge),
+    ("谁合并的 41", Action::Merge),
+    ("为什么合并 41", Action::Merge),
+    ("41 怎么合并", Action::Merge),
+    ("合并 41 会怎样", Action::Merge),
+    ("41 合并失败", Action::Merge),
+    ("41 合并了", Action::Merge),
+    ("它合并了", Action::Merge),
+    ("合了吗", Action::Merge),
+    ("我看过了", Action::Merge),
+    ("那个 PR 我还没看过，合了吧", Action::Merge),
+    ("合了吧？", Action::Merge),
+    ("合了吧?", Action::Merge),
+    ("已经合了吧", Action::Merge),
+    ("先别合了", Action::Merge),
+    ("你把 41 合并了", Action::Merge),
+    ("41 好了就合并吧", Action::Merge),
+    ("明天合并 41", Action::Merge),
+    ("晚点合并 41", Action::Merge),
+    ("cancel the merge of 41", Action::Merge),
+    ("revert the merge of 41", Action::Merge),
+    ("who can merge 41", Action::Merge),
+    ("how do I merge 41", Action::Merge),
+    ("merge 41 failed", Action::Merge),
+    ("merge 41 tomorrow", Action::Merge),
+    ("merge 41, tomorrow", Action::Merge),
+    ("ask Bob to merge 41", Action::Merge),
+    ("~~merge 41~~", Action::Merge),
+    ("merge 41...", Action::Merge),
+    ("41 can merge", Action::Merge),
+    ("would you merge 41", Action::Merge),
+    ("合并 acme/other#41吧", Action::Merge),
+    ("取消关闭 41", Action::Close),
+    ("who can close 41", Action::Close),
+    ("approve 41 tomorrow", Action::Approve),
+    ("谁批准的 41", Action::Approve),
+];
+
 #[test]
 fn anything_short_of_an_order_is_refused() {
     let link = format!("[#41 Spacing]({PR}) has no bugs");
     let chat = [link.as_str()];
-    for (words, action) in [
-        ("ok", Action::Merge),
-        ("👍", Action::Approve),
-        ("41 is approved now", Action::Approve),
-        ("fix the merge conflicts on 41", Action::Merge),
-        ("41 有合并冲突，处理一下", Action::Merge),
-        ("don't merge 41", Action::Merge),
-        ("先别合并 41", Action::Merge),
-        ("Approve 41, but don't merge yet", Action::Merge),
-        ("approve 41", Action::Merge),
-        ("merge 41 once the checks are green", Action::Merge),
-        ("等 CI 绿了就合并 41", Action::Merge),
-        ("should we merge 41?", Action::Merge),
-        ("41 合并了吗", Action::Merge),
-        ("> please merge 41\nwhat is this about", Action::Merge),
-        ("approve #42", Action::Approve),
-        (
-            "approve https://github.com/acme/site/pull/42",
-            Action::Approve,
-        ),
-        ("approve acme/other#41", Action::Approve),
-        ("approve #42 and fix #41", Action::Approve),
-        ("fix the tests of 41 and merge it", Action::Merge),
-        ("修好 41 再合并", Action::Merge),
-        ("我自己合并 41", Action::Merge),
-        ("merge 41?", Action::Merge),
-        ("approve 42, but don't merge 41", Action::Approve),
-        ("取消合并 41", Action::Merge),
-        ("暂停合并 41", Action::Merge),
-        ("合并的事先放一放", Action::Merge),
-        ("谁合并的 41", Action::Merge),
-        ("为什么合并 41", Action::Merge),
-        ("41 怎么合并", Action::Merge),
-        ("合并 41 会怎样", Action::Merge),
-        ("41 合并失败", Action::Merge),
-        ("41 合并了", Action::Merge),
-        ("它合并了", Action::Merge),
-        ("合了吗", Action::Merge),
-        ("我看过了", Action::Merge),
-        ("那个 PR 我还没看过，合了吧", Action::Merge),
-        ("合了吧？", Action::Merge),
-        ("合了吧?", Action::Merge),
-        ("已经合了吧", Action::Merge),
-        ("先别合了", Action::Merge),
-        ("你把 41 合并了", Action::Merge),
-        ("41 好了就合并吧", Action::Merge),
-        ("明天合并 41", Action::Merge),
-        ("晚点合并 41", Action::Merge),
-        ("cancel the merge of 41", Action::Merge),
-        ("revert the merge of 41", Action::Merge),
-        ("who can merge 41", Action::Merge),
-        ("how do I merge 41", Action::Merge),
-        ("merge 41 failed", Action::Merge),
-        ("merge 41 tomorrow", Action::Merge),
-        ("merge 41, tomorrow", Action::Merge),
-        ("ask Bob to merge 41", Action::Merge),
-        ("~~merge 41~~", Action::Merge),
-        ("merge 41...", Action::Merge),
-        ("41 can merge", Action::Merge),
-        ("would you merge 41", Action::Merge),
-        ("合并 acme/other#41吧", Action::Merge),
-        ("取消关闭 41", Action::Close),
-        ("who can close 41", Action::Close),
-        ("approve 41 tomorrow", Action::Approve),
-        ("谁批准的 41", Action::Approve),
-    ] {
-        assert!(!ok(words, &chat, action, None), "{words}");
+    for (words, action) in NO_ORDERS {
+        assert!(!ok(words, &chat, *action, None), "{words}");
     }
     assert!(!ok(
         "comment on 41 that it is fine",
@@ -325,4 +328,31 @@ fn a_later_word_takes_it_back() {
     assert!(!takes_back("merge 42", Action::Merge));
     assert!(takes_back("close 41", Action::Merge));
     assert!(is_pr(PR) && !is_pr(&format!("{PR}/files")) && !is_pr("--help"));
+}
+
+#[test]
+fn the_only_choice_that_posts_it_needs_no_known_words() {
+    let reply = "Two people at once: the second one gets a 409.";
+    let q = format!("在 [#41 Spacing]({PR}) 上用你的账号发这条回复？\n\n> {reply}");
+    let click = |question: &str, options: &[&str], answer: &str| {
+        let options: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
+        is_the_yes(question, &options, answer, PR, reply)
+    };
+    for yes in ["就这样发", "发表评论", "可以", "OK, go", "Sounds right"] {
+        assert!(click(&q, &[yes, "先不发"], yes), "{yes}");
+        assert!(click(&q, &[yes, "Leave it"], yes), "{yes}");
+        // The other choice, or words of their own.
+        assert!(!click(&q, &[yes, "先不发"], "先不发"), "{yes}");
+        assert!(!click(&q, &[yes, "先不发"], "短一点"), "{yes}");
+    }
+    // Which of two means it as it stands is a guess, and so is a card without a no.
+    assert!(!click(&q, &["就这样发", "改短再说", "先不发"], "改短再说"));
+    assert!(!click(&q, &["就这样发"], "就这样发"));
+    // Another text, another PR, or a card that does not offer to post.
+    let other = q.replace("409", "410");
+    assert!(!click(&other, &["就这样发", "先不发"], "就这样发"));
+    let two = format!("{q}\n\nhttps://github.com/acme/site/pull/42");
+    assert!(!click(&two, &["就这样发", "先不发"], "就这样发"));
+    let true_or_not = format!("[#41]({PR}): 这句对吗？\n\n> {reply}");
+    assert!(!click(&true_or_not, &["对", "不对"], "对"));
 }

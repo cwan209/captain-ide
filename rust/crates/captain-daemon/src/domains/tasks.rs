@@ -23,6 +23,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::heard::Heard;
 use crate::domains::lessons::giving;
+use crate::domains::plans::mockup;
 use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
@@ -494,6 +495,7 @@ impl Domain for Tasks {
         })?;
         sync_cmd!(reg, self, "plan.setProse", SetProseParams, plan_set_prose);
         sync_cmd!(reg, self, "plan.setParts", SetPartsParams, plan_set_parts);
+        mockup::register(reg, &self.store, &self.rt.config.home)?;
         let me = Arc::clone(&self);
         reg.sync("plan.pick", move |p: ApproveParams, call: &Call| {
             me.refuse_own(call, &p.id, true)?;

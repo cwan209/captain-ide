@@ -426,11 +426,11 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         page.update(cx, |p, cx| {
-            p.start(super::comments::Draft::Node("t_0002".into()), window, cx);
+            p.open_task("t_0002", window, cx);
         });
         window.render_frame(cx);
-        let draft = window.find("plan-pop-input").bounds();
-        let send = window.find("plan-pop-send").bounds();
+        let draft = window.find("plan-note-input").bounds();
+        let send = window.find("plan-note-send").bounds();
         let height = window.viewport_size().height;
         assert!(draft.bottom() <= height, "box {draft:?} below {height:?}");
         assert!(send.bottom() <= height, "发送 {send:?} below {height:?}");

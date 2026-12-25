@@ -88,6 +88,7 @@ impl Why {
             Self::Blocked(_) => {
                 "its agent could not finish it and set it blocked, and nobody took it up."
             }
+            Self::HeldUp => "an agent set it blocked, which holds up everything under it.",
             Self::Waiting(_) => "its agent waits for something in its terminal.",
             Self::OnlyDrafts(_) => "all that is left under it are drafts nobody approved.",
         }
@@ -122,6 +123,9 @@ impl Why {
                 "Tell the agent how to go on (`capi run send {} --text \"…\"`), or verify the task if the work is there (`capi task verify {task}`).",
                 short_id(run)
             ),
+            Self::HeldUp => format!(
+                "If what it waited for is settled, let it go on (`capi task set {task} --intent todo`)."
+            ),
             Self::Waiting(run) => format!(
                 "Look at its terminal (`capi run attach {}`).",
                 short_id(run)
@@ -145,7 +149,7 @@ impl Why {
     /// What the daemon does itself when the card is answered with it (`go_on.rs`).
     fn options(&self) -> Vec<String> {
         match self {
-            Self::Ended(_) | Self::NotPlanned(_) => vec![GO_ON.into()],
+            Self::Ended(_) | Self::NotPlanned(_) | Self::HeldUp => vec![GO_ON.into()],
             _ => Vec::new(),
         }
     }

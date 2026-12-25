@@ -100,6 +100,7 @@ impl PicturePage {
             Shown::Drawing(drawing) => match **drawing {
                 Drawing::Flow(_) => t!("流程图", "Flowchart").into(),
                 Drawing::Sequence(_) => t!("时序图", "Sequence diagram").into(),
+                Drawing::Erd(_) => t!("数据模型", "Data model").into(),
             },
             Shown::File(file) => {
                 let name = file.path.file_name().unwrap_or_default();

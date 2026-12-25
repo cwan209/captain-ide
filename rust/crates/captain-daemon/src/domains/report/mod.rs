@@ -6,6 +6,9 @@ pub mod build;
 pub mod context;
 pub mod english;
 pub mod hints;
+pub mod improve;
+#[cfg(test)]
+mod kept_tests;
 pub mod model;
 pub mod result;
 pub mod startup;
@@ -18,7 +21,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use captain_adapters::{Adapter, ClaudeCode, ClosingReply, SessionContext, SessionStep};
+use captain_adapters::{
+    Adapter, ClaudeCode, ClosingReply, SessionCommand, SessionContext, SessionStep,
+};
 use captain_core::domains::asks::AskListParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
@@ -51,6 +56,9 @@ const STEPS_FILE: &str = "steps.json";
 const CONTEXT_FILE: &str = "context.json";
 /// And its closing words (1.48.0).
 const CLOSING_FILE: &str = "closing.json";
+/// And its commands, whole: Claude deletes its logs after 30 days, and `steps.json` has only the
+/// start of each, too little to find the steps that many tasks repeat.
+const COMMANDS_FILE: &str = "commands.json";
 const PAGE: i64 = 200;
 
 pub struct Report {
@@ -90,6 +98,7 @@ impl Report {
             let _ = me.steps_of(&run);
             let _ = me.context_of(&run);
             let _ = me.closing_of(&run);
+            let _ = me.commands_of(&run);
         });
     }
 
@@ -267,6 +276,11 @@ impl Report {
     /// What the run's agent said last, kept like its steps.
     fn closing_of(&self, run: &Run) -> Option<ClosingReply> {
         self.kept_or_read(run, CLOSING_FILE, |a, log| a.session_closing(log))
+    }
+
+    /// The run's shell commands, kept like its steps.
+    fn commands_of(&self, run: &Run) -> Option<Vec<SessionCommand>> {
+        self.kept_or_read(run, COMMANDS_FILE, |a, log| Some(a.session_commands(log)))
     }
 
     fn kept_or_read<T: serde::Serialize + serde::de::DeserializeOwned>(

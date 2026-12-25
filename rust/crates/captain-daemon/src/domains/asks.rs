@@ -2,6 +2,7 @@
 //! question goes to the live leader of its tree; a leader that can't answer hands it to the user.
 //! Answers go back to the asking run as a message, because the agent is waiting for them.
 
+use super::runs::service::posts;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -209,6 +210,12 @@ impl Asks {
             return Ok(self.store.command(call, |c, ctx| c.ask_advise(ctx, p))?.ask);
         }
         super::verify::service::answers::only_the_person_accepts(&before, p, &call.caller.actor)?;
+        if posts::is_to_post(&before) && call.caller.actor != "user" {
+            return Err(CaptainError::new(
+                ErrorCode::Forbidden,
+                "these words would stand on GitHub under the person's name: only they decide",
+            ));
+        }
         // Before it is recorded: once the task is done, Quoll hears it instead.
         let late = before.state == AskState::Open && self.too_late(&before, p)?;
         if late && call.caller.actor != "user" {
@@ -229,6 +236,13 @@ impl Asks {
                 && let Some(run) = ask.run_id.clone()
             {
                 self.start_on_model(run, p.text.trim().to_owned(), call.caller.actor.clone());
+            }
+            return Ok(ask);
+        }
+        if before.state == AskState::Open && posts::is_agreed(&ask) {
+            if !call.opts.dry_run {
+                let (rt, ask) = (Arc::clone(&self.rt), ask.clone());
+                tokio::spawn(async move { rt.run_control().post_agreed(&ask).await });
             }
             return Ok(ask);
         }
