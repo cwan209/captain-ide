@@ -35,6 +35,24 @@ fn a_yes_that_one_of_two_prs_waited_for_says_which() {
 }
 
 #[test]
+fn a_button_may_say_whose_yes_it_was() {
+    let card = format!("[#41 Spacing]({PR}) 可以合并了吗？");
+    let no = |answer: &str| card_refusal(&card, answer, Action::Merge, PR, None);
+    assert_eq!(no("Ines 已同意，合并 #41"), None);
+    assert_eq!(no("Ines signed off, merge #41"), None);
+    for answer in [
+        "先不合并 #41",
+        "Ines 已同意",
+        "Ines 已同意，合并 #42",
+        "Ines 不同意，合并 #41",
+        "等 Ines 同意，合并 #41",
+        "Ines 已同意，先不合并 #41",
+    ] {
+        assert!(no(answer).is_some(), "{answer}");
+    }
+}
+
+#[test]
 fn an_order_of_somebody_else_or_a_yes_to_come_is_none() {
     let link = format!("[#41 Spacing]({PR}) has no bugs");
     for words in [

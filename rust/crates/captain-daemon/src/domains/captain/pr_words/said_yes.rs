@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{all, matches, regex, urls};
+use super::{all, matches, regex, urls, without};
 
 /// Somebody's yes at the start of the words, up to the pause behind it. What it was for may stand
 /// there only as a number: "Rosa 说 names 可以了，合吧" says which one in words nobody reads here.
@@ -29,6 +29,10 @@ static NO_YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
+/// What stands between a name and the yes: "设计那边已经点头了".
+static BEHIND_A_NAME: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?:那边|这边|刚刚|刚才|刚|已经|已|今天|也|都|\s)+$"));
+
 /// A yes of somebody else at the start of `words`: whose, and the words without it. `None` when there
 /// is none, or nothing more than that.
 pub(super) fn their_yes(words: &str) -> Option<(String, String)> {
@@ -45,7 +49,7 @@ pub(super) fn their_yes(words: &str) -> Option<(String, String)> {
         Some(pr) => format!("{} {rest}", pr.as_str().trim()),
         None => rest.to_owned(),
     };
-    Some((who.trim().trim_end_matches("那边").trim().to_owned(), rest))
+    Some((without(&BEHIND_A_NAME, who).trim().to_owned(), rest))
 }
 
 /// Whether the last message in the chat with PRs in it says of the PR at `url`, and of no other, that
@@ -127,6 +131,10 @@ mod tests {
         let chat = ["早", list.as_str(), "好的"];
         assert!(waited_for(&chat, "Rosa", &pr(4)));
         assert!(waited_for(&chat, "ines", &pr(5)));
+        for words in ["Rosa 那边已经同意了，合吧", "Rosa 刚刚说可以了，合吧"] {
+            let (who, _) = their_yes(words).unwrap();
+            assert!(waited_for(&chat, &who, &pr(4)), "{words}: {who}");
+        }
         for (who, n) in [("Rosa", 5), ("Ines", 4), ("Tom", 4), ("Ros", 4)] {
             assert!(!waited_for(&chat, who, &pr(n)), "{who} {n}");
         }
