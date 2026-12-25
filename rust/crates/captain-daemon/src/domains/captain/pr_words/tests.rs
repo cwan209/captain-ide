@@ -12,6 +12,29 @@ pub(super) fn ok(words: &str, before: &[&str], action: Action, text: Option<&str
 }
 
 #[test]
+fn a_yes_that_one_of_two_prs_waited_for_says_which() {
+    let other = "https://github.com/acme/site/pull/42";
+    let list = format!("- [#41 Spacing]({PR}) 等 Rosa 点头\n- [#42 Names]({other}) 等 Ines 点头");
+    let own: BTreeSet<String> = [PR, other].map(str::to_owned).into();
+    let no = |words: &str, url: &str| {
+        let said = Said {
+            words,
+            before: vec![&list],
+            open: own.clone(),
+            own: own.clone(),
+            ..Said::default()
+        };
+        refusal(&said, Action::Merge, url, None)
+    };
+    assert_eq!(no("Rosa 说可以了，合吧", PR), None);
+    assert_eq!(no("Ines says it's fine, merge it", other), None);
+    assert!(no("Rosa 说可以了，合吧", other).is_some());
+    assert!(no("Tomas 说可以了，合吧", PR).is_some());
+    assert!(no("合吧", PR).is_some());
+    assert!(no("Rosa 说可以了，明天合吧", PR).is_some());
+}
+
+#[test]
 fn an_order_of_somebody_else_or_a_yes_to_come_is_none() {
     let link = format!("[#41 Spacing]({PR}) has no bugs");
     for words in [
