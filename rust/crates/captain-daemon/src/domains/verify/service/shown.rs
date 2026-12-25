@@ -1,0 +1,212 @@
+//! What runs cannot pass a check in which nobody ran it. Twice a verifier passed "walk through the
+//! site in a browser", once with `curl` and once from the workers' own screenshots, each of its own
+//! part; a third passed a new script from reading it (real Claude, 12/25). Telling them was not
+//! enough, so the verdict is held to what the check did.
+
+use captain_core::{ReadEventsParams, Run, RunRole, Task, VerdictResult, VerdictStage};
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::{Flight, RecordParams, Verify, only_merged, proven, whole};
+use crate::domains::report::commands_so_far;
+
+/// Words of a criterion that only an open page shows. "page" alone is also one of a manual or a list.
+const PAGE: [&str; 11] = [
+    "mockup",
+    "browser",
+    "web page",
+    "webpage",
+    "website",
+    "home page",
+    "homepage",
+    "浏览器",
+    "网页",
+    "网站",
+    "页面",
+];
+
+/// Programs that start something of the repository's.
+const RUNNERS: [&str; 20] = [
+    "npm", "pnpm", "yarn", "npx", "bun", "make", "just", "cargo", "go", "python", "python3",
+    "node", "uv", "poetry", "pytest", "bash", "sh", "deno", "ruby", "docker",
+];
+const SCRIPTS: [&str; 8] = ["sh", "py", "ts", "mjs", "js", "rb", "bash", "zsh"];
+/// They show what is in a file, not that it works.
+const READERS: [&str; 20] = [
+    "cat", "head", "tail", "sed", "grep", "rg", "ls", "less", "wc", "git", "test", "[", "file",
+    "stat", "awk", "diff", "capi", "echo", "find", "cd",
+];
+
+fn about_a_page(text: &str) -> bool {
+    let text = text.to_lowercase();
+    PAGE.iter().any(|w| text.contains(w))
+}
+
+/// The words that a run of what a criterion names must have; without any, any run will do.
+type Wanted = Vec<String>;
+
+/// The command a quoted piece of a criterion is.
+fn command(quoted: &str) -> Option<Wanted> {
+    let words: Vec<&str> = quoted.split_whitespace().collect();
+    let kind = |w: &str| w.rsplit_once('.').map(|(_, e)| e.to_owned());
+    let script = |w: &&str| w.starts_with("./") || kind(w).is_some_and(|k| SCRIPTS.contains(&&*k));
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_owned();
+    match words.as_slice() {
+        // The name of a file is no command: `src/app.ts`. One that says how to start it is.
+        [one] => {
+            (one.starts_with("./") || kind(one).as_deref() == Some("sh")).then(|| vec![base(one)])
+        }
+        [first, rest @ ..] if RUNNERS.contains(first) => {
+            if let Some(s) = rest.iter().copied().find(|w| script(w)) {
+                return Some(vec![base(s)]);
+            }
+            let named = rest.iter().find(|w| !w.starts_with('-') && **w != "run")?;
+            Some(if rest.contains(&"run") {
+                vec![(*named).to_owned()]
+            } else {
+                vec![(*first).to_owned(), (*named).to_owned()]
+            })
+        }
+        [first, ..] => script(first).then(|| vec![base(first)]),
+        [] => None,
+    }
+}
+
+/// The commands a criterion names in backticks, or one it does not name: "the script signs in".
+fn wanted(line: &str) -> Vec<Wanted> {
+    let named: Vec<Wanted> = line
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter_map(command)
+        .collect();
+    let words = line.to_lowercase();
+    let script = words.contains("脚本")
+        || words
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "script");
+    if named.is_empty() && script {
+        return vec![Wanted::new()];
+    }
+    named
+}
+
+/// Whether `line` of a shell starts `wanted`, not only reads it.
+fn runs(line: &str, wanted: &Wanted) -> bool {
+    line.split(['\n', ';', '|', '&']).any(|part| {
+        let mut words = part
+            .split_whitespace()
+            .skip_while(|w| w.contains('=') || *w == "(");
+        words.next().is_some_and(|w| !READERS.contains(&w))
+            && wanted.iter().all(|w| part.contains(w))
+    })
+}
+
+/// The lines this verdict says are right.
+fn passed<'a>(acceptance: &'a str, p: &'a RecordParams) -> impl Iterator<Item = &'a str> {
+    let all = if p.result == VerdictResult::Pass {
+        acceptance
+    } else {
+        ""
+    };
+    let own = p.summary.lines().map(str::trim_start);
+    all.lines().chain(own.filter(|l| l.starts_with("- [pass]")))
+}
+
+fn refused(what: String, hint: &str) -> CaptainError {
+    CaptainError::new(ErrorCode::Validation, what).with_hint(format!(
+        "nothing was recorded: {hint}, then record the verdict again. Where that cannot be done here, the criterion is [unchecked], with why, and the result partial"
+    ))
+}
+
+impl Verify {
+    /// A look at a mockup is none at the work: it opens no address.
+    fn opened_a_page(&self, run_id: &str) -> Result<bool, CaptainError> {
+        let events = self.store.query(|c| {
+            c.read_events(&ReadEventsParams {
+                since: 0,
+                limit: Some(10_000),
+                actor: Some(format!("run:{run_id}")),
+                entity: Some("task".into()),
+                ..ReadEventsParams::default()
+            })
+        })?;
+        Ok(events.iter().any(|e| {
+            let url = e.payload.get("url").and_then(|u| u.as_str());
+            matches!(e.kind.as_str(), "browser.opened" | "browser.acted")
+                && url.is_some_and(|u| u.starts_with("http"))
+        }))
+    }
+
+    /// What this check ran, and what the daemon ran or saw run on the same files.
+    /// `None`: nobody can tell.
+    fn ran(&self, task: &Task, run: &Run) -> Result<Option<Vec<String>>, CaptainError> {
+        let Some(own) = commands_so_far(&self.rt, run) else {
+            return Ok(None);
+        };
+        let mut all: Vec<String> = own.into_iter().map(|c| c.command).collect();
+        if let Some(Flight::Panel(f)) = self.lock().in_flight.get(&task.id) {
+            all.extend(proven::told_in(&f.brief));
+        }
+        // The person's own commands, which passed just before.
+        let verdicts = self.store.query(|c| c.verdict_list(&task.id))?;
+        let latest = verdicts
+            .into_iter()
+            .find(|v| v.stage == VerdictStage::Commands);
+        if let Some(v) = latest.filter(|v| v.result == VerdictResult::Pass) {
+            let list = v.summary.split_once(": ").map_or("", |(_, l)| l);
+            all.extend(list.split(", ").map(str::to_owned));
+        }
+        Ok(Some(all))
+    }
+
+    pub(super) fn accounts_for_what_runs(
+        &self,
+        task: &Task,
+        run: &Run,
+        p: &RecordParams,
+    ) -> Result<(), CaptainError> {
+        // A subtask that its tests finished: this is the first look at its pages.
+        let below = if p.result == VerdictResult::Pass {
+            self.store.query(|c| whole::unseen(c, task))?
+        } else {
+            Vec::new()
+        };
+        let page = passed(&task.acceptance, p).any(about_a_page)
+            || below.iter().any(|t| about_a_page(&t.acceptance));
+        let all: Vec<Wanted> = passed(&task.acceptance, p).flat_map(wanted).collect();
+        if run.role != RunRole::Verifier
+            || !page && all.is_empty()
+            // It only took in other work, and is told to run and open nothing.
+            || self.store.query(|c| only_merged::still_holds(c, &task.id))?.is_some()
+        {
+            return Ok(());
+        }
+        if page && !self.opened_a_page(&run.id)? {
+            return Err(refused(
+                "a criterion of this task or a subtask is about a page, and this check opened none"
+                    .into(),
+                "start the work's server and look with `capi browser check http://localhost:<port>/<path>`",
+            ));
+        }
+        let Some(ran) = self.ran(task, run)? else {
+            return Ok(());
+        };
+        let not = |w: &&Wanted| !ran.iter().any(|line| runs(line, w));
+        match all.iter().find(not) {
+            Some(w) => Err(refused(
+                if w.is_empty() {
+                    "a criterion is about a script, and nobody ran one in this check".into()
+                } else {
+                    let w = w.join(" ");
+                    format!("a criterion is about `{w}`, and nobody ran it in this check")
+                },
+                "run it",
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "shown_tests.rs"]
+mod tests;
