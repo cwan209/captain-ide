@@ -33,6 +33,7 @@ pub mod refs;
 pub mod rich;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run_block;
+mod step;
 pub mod still;
 pub mod title;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
