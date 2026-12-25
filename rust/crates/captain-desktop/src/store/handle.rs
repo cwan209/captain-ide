@@ -39,6 +39,14 @@ struct Fake {
     held: HashMap<String, async_channel::Receiver<Reply>>,
 }
 
+/// A task that the person is archiving.
+struct Leaving {
+    /// How often it had been restored by then; `None` while the list does not have it yet.
+    restored: Option<u64>,
+    /// What is under it stays: a merge moves that to another task first.
+    alone: bool,
+}
+
 enum Backend {
     Live(Arc<Live>),
     Fake(Rc<RefCell<Fake>>),
@@ -54,9 +62,8 @@ pub struct Store {
     texts: HashMap<String, Node>,
     checking: HashMap<String, CheckNow>,
     between: HashSet<String>,
-    /// The tasks the person archived here, until the list no longer has them, and how often each
-    /// had been restored by then.
-    archiving: HashMap<String, u64>,
+    /// The tasks the person archived here, until the list no longer has them.
+    archiving: HashMap<String, Leaving>,
     backend: Backend,
     /// The daemon is there but answers nothing.
     silent: bool,
@@ -249,9 +256,27 @@ impl Store {
     /// The person archives task `id`: it shows so at once, and until the list no longer has it. A
     /// list read before the daemon was done still has it, and would bring it back for a moment.
     pub fn archiving(&mut self, id: &str, cx: &mut Context<Self>) {
-        let restored = self.data.restored.get(id).copied().unwrap_or(0);
-        self.archiving.insert(id.to_owned(), restored);
+        self.leaving(id, false, cx);
+    }
+
+    /// As [`Store::archiving`], for a task whose subtasks go elsewhere first.
+    pub fn archiving_alone(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.leaving(id, true, cx);
+    }
+
+    fn leaving(&mut self, id: &str, alone: bool, cx: &mut Context<Self>) {
+        let restored = None;
+        self.archiving
+            .insert(id.to_owned(), Leaving { restored, alone });
         self.set_data(self.data.clone(), cx);
+    }
+
+    /// The daemon archived task `id`. One restored a moment ago may never have come into the list, so
+    /// no list without it ends its mark.
+    pub fn archived(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.archiving.get(id).is_some_and(|l| l.restored.is_none()) {
+            self.archive_failed(id, cx);
+        }
     }
 
     /// Task `id` was not archived after all: it is again what it was.
@@ -266,10 +291,21 @@ impl Store {
         data.fill_texts(&self.texts);
         data.checking.clone_from(&self.checking);
         data.between.clone_from(&self.between);
-        self.archiving.retain(|id, restored| {
-            data.node(id).is_some() && data.restored.get(id).copied().unwrap_or(0) == *restored
+        self.archiving.retain(|id, l| {
+            let restored = data.restored.get(id).copied().unwrap_or(0);
+            if data.node(id).is_none() {
+                return l.restored.is_none();
+            }
+            *l.restored.get_or_insert(restored) == restored
         });
-        data.archiving = self.archiving.keys().cloned().collect();
+        data.archiving.clear();
+        data.archiving_alone.clear();
+        for (id, l) in &self.archiving {
+            data.archiving.insert(id.clone());
+            if l.alone {
+                data.archiving_alone.insert(id.clone());
+            }
+        }
         if data != self.data {
             self.data = data;
             cx.emit(Changed);

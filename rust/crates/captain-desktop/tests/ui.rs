@@ -12,6 +12,8 @@
 mod appearance_ui;
 #[path = "archive_page.rs"]
 mod archive_page;
+#[path = "archiving_plan_ui.rs"]
+mod archiving_plan_ui;
 #[path = "archiving_ui.rs"]
 mod archiving_ui;
 #[path = "artifacts_view.rs"]

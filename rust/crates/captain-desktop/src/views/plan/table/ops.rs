@@ -23,6 +23,18 @@ pub struct Edit {
     pub merges: Option<Merge>,
 }
 
+impl Edit {
+    /// The task it archives, always in its last step. A draft is deleted instead.
+    #[must_use]
+    pub fn archives(&self) -> Option<&str> {
+        let last = self
+            .steps
+            .last()
+            .filter(|a| a.call.method == "task.archive");
+        last.and_then(|a| a.call.params["id"].as_str())
+    }
+}
+
 /// Waits to add around a task that does not exist yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wires {
