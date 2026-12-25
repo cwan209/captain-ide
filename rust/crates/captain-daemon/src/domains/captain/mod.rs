@@ -121,8 +121,7 @@ impl Domain for CaptainDomain {
         handler!(reg, self, "captain.recall", |c, p: RecallParams, _call| c
             .recall(p.text.as_deref())
             .await);
-        let c = Arc::clone(&self.captain);
-        reg.sync("captain.say", move |p: SayParams, call: &Call| {
+        handler!(reg, self, "captain.say", |c, p: SayParams, call| {
             let Some(run) = &call.caller.run else {
                 return Err(CaptainError::new(
                     ErrorCode::Forbidden,
@@ -130,10 +129,10 @@ impl Domain for CaptainDomain {
                 ));
             };
             if p.pr_list {
-                return c.say_pr_list(&run.id, &p.text);
+                return c.say_pr_list(&run.id, &p.text).await;
             }
             c.say(&run.id, &p.text)
-        })?;
+        });
         handler!(reg, self, "captain.readPr", |c, p: ReadPr, call| {
             c.read_pr(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
                 .await
