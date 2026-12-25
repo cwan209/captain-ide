@@ -1,0 +1,5 @@
+# Quoll writes its list anew when GitHub has news of a PR in it.
+reply: 'Quoll: {input}'
+steps:
+  - sh: 'capi captain say --pr-list "1. #7, 2. #8" || capi captain say --pr-list "1. #8, and #7 is merged"'
+  - stop: 'Up.'
