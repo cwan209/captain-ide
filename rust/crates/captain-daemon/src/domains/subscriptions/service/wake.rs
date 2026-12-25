@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::unheard::{self, COPY, HANDLING, LEADER_TOO, LEADING};
 use super::{Handling, Observed, Subscriptions, closed, event_ask, todo};
-use crate::domains::git::ship::outgrown::hears_later;
+use crate::domains::git::ship::outgrown::{CONFLICTS, hears_later};
 use crate::run_control::{Resume, StartRunRequest, short_id};
 use crate::runtime::Phase;
 
@@ -200,7 +200,7 @@ impl Subscriptions {
                 }
             }
         });
-        let text = if let [one] = lines.as_slice() {
+        let mut text = if let [one] = lines.as_slice() {
             format!("[Quoll] {one}")
         } else {
             let list: Vec<String> = lines.iter().map(|l| format!("- {l}")).collect();
@@ -209,6 +209,9 @@ impl Subscriptions {
         let target = target.to_owned();
         let me = Arc::clone(&self);
         tokio::spawn(async move {
+            if let Some(more) = me.solved_already(&run, &lines).await {
+                text = format!("{text}\n{more}");
+            }
             let sent = if run.state.is_live() {
                 let rc = me.rt.run_control();
                 rc.send_to_run(&run.id, &text, Origin::System)
@@ -226,6 +229,15 @@ impl Subscriptions {
                 }
             }
         });
+    }
+
+    /// What an agent that hears of a conflict must know first: somebody below it solved it.
+    async fn solved_already(&self, run: &Run, lines: &[String]) -> Option<String> {
+        let told = |l: &String| l.contains(CONFLICTS) && l.contains(HANDLING);
+        if !lines.iter().any(told) {
+            return None;
+        }
+        self.solved_below.get()?(run.task_id.clone()?).await
     }
 
     fn later(&self, target: &str, lines: &[String]) {
