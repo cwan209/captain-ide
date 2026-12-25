@@ -21,6 +21,7 @@ use crate::run_control::short_id;
 const MAX_LISTED: usize = 30;
 /// Up to so many commits are listed with their whole messages; of more, only the first is.
 const MAX_TOLD: usize = 5;
+const LATER: &str = "Later commits, oldest first. Where one says something else than the text above it, the later one holds:\n";
 /// A longer line of a brief is no title.
 const MAX_TITLE: usize = 100;
 
@@ -98,6 +99,10 @@ pub(super) fn changes(commits: &[Commit]) -> Option<String> {
                 .enumerate()
                 .map(|(i, c)| listed(c, i == 0 || many.len() <= MAX_TOLD))
                 .collect();
+            // "The exit code stays 2" stood above the commit that made it 1 (real Claude, 12/25).
+            if many.first().is_some_and(|c| !c.body.is_empty()) {
+                lines.insert(1, LATER.to_owned());
+            }
             if let Some(last) = lines.last_mut() {
                 last.truncate(last.trim_end().len());
             }
@@ -137,14 +142,24 @@ pub(super) fn for_reviewers(summary: &str) -> String {
             .or_else(|| s.strip_prefix("Decision "))
             .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
     };
-    let mut lines: Vec<&str> = summary
-        .lines()
-        .filter(|l| !account(l))
-        .map(|l| match l.strip_prefix(DETAILS) {
+    let mut lines: Vec<&str> = Vec::new();
+    for l in summary.lines() {
+        if account(l) {
+            // The heading of such a list goes with it: "决定核对：" stood alone (real Claude, 12/25).
+            let heads = |l: &&str| {
+                let l = l.trim();
+                l != DETAILS && (l.ends_with(COLONS) || l.starts_with('#'))
+            };
+            if lines.last().is_some_and(heads) {
+                lines.pop();
+            }
+            continue;
+        }
+        lines.push(match l.strip_prefix(DETAILS) {
             Some(rest) if account(rest) => DETAILS,
             _ => written_on(l, &account),
-        })
-        .collect();
+        });
+    }
     while lines
         .last()
         .is_some_and(|l| l.trim().is_empty() || l.trim() == DETAILS)
@@ -154,14 +169,28 @@ pub(super) fn for_reviewers(summary: &str) -> String {
     lines.join("\n")
 }
 
-/// The line up to where such an account begins behind other sentences (real Claude, 12/25).
+const COLONS: [char; 2] = [':', '：'];
+
+/// The line up to where such an account begins behind other sentences, without the words that lead
+/// to it ("Decisions: Decision 1: kept"; real Claude, 12/25).
 fn written_on<'a>(line: &'a str, account: &impl Fn(&str) -> bool) -> &'a str {
     let ends = ['.', '。', ';', '；'];
     line.char_indices()
         .filter(|(_, c)| matches!(c, 'L' | 'D'))
         .map(|(at, _)| line.split_at(at))
-        .find(|(before, rest)| before.trim_end().ends_with(ends) && account(rest))
-        .map_or(line, |(before, _)| before.trim_end())
+        .map(|(before, rest)| (before.trim_end(), rest))
+        .filter(|(_, rest)| account(rest))
+        .find_map(|(before, _)| {
+            if before.ends_with(COLONS) {
+                let end = before.rfind(ends);
+                return Some(end.map_or("", |at| {
+                    let len = before[at..].chars().next().map_or(0, char::len_utf8);
+                    &before[..at + len]
+                }));
+            }
+            before.ends_with(ends).then_some(before)
+        })
+        .unwrap_or(line)
 }
 
 /// The line `PR title: …` of a brief, which the leader's guide asks for. A part that brought member
