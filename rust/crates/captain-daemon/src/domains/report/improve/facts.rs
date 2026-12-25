@@ -3,6 +3,8 @@
 
 use std::fmt::Write as _;
 
+use super::shown::Shown;
+
 /// Declared in the order of what matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FactKind {
@@ -82,8 +84,11 @@ impl Cost {
 pub struct Fact {
     pub kind: FactKind,
     pub cost: Cost,
-    /// One line, then what shows it. Holds words of agents and of the person: data only.
+    /// One line, then what shows it, for the model. Holds words of agents and of the person: data
+    /// only.
     pub text: String,
+    /// For the person, as evidence.
+    pub shown: Shown,
     /// The task it was seen in, when it is one.
     pub task_id: Option<String>,
 }

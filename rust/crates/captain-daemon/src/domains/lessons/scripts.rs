@@ -11,6 +11,7 @@ use captain_core::domains::lessons::{FinishedTree, NewLesson};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
+use super::super::report::hints::Lang;
 use super::super::report::improve::steps::Step;
 use super::super::text::clip;
 use super::asking::json;
@@ -66,6 +67,15 @@ struct Script {
     body: String,
 }
 
+/// The language the model wrote in.
+fn lang_of(text: &str) -> Lang {
+    if text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)) {
+        Lang::Zh
+    } else {
+        Lang::En
+    }
+}
+
 fn is_new(step: &Step, asked: &BTreeMap<String, Asked>) -> bool {
     asked
         .get(&step.name)
@@ -105,11 +115,7 @@ fn scripts(answer: &str, steps: &[Step]) -> Result<Vec<(String, NewLesson)>, Cap
                 kind: "script".into(),
                 title: clip(title, 120),
                 body: clip(body, 500),
-                evidence: step.counted(
-                    title
-                        .chars()
-                        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)),
-                ),
+                evidence: step.counted(lang_of(title)),
             };
             out.push((step.name.clone(), new));
         }
@@ -220,7 +226,7 @@ mod tests {
             (l.kind.as_str(), l.evidence.as_str()),
             (
                 "script",
-                "b in 3 agent runs, 0 minutes in all, looking and judging included"
+                "b in 3 agent runs, 0 seconds in all, looking and judging included"
             )
         );
         assert!(scripts("none", &steps).is_err());
