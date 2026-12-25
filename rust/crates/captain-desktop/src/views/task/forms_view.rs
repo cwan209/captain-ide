@@ -314,7 +314,7 @@ pub fn open_edit(
                     .child(label(t!("任务说明", "Brief"), cx))
                     .child(div().id("form-brief").child(Textarea::new(&f.brief)))
                     .child(label(
-                        t!("完成条件（验收）", "Done when (verification)"),
+                        t!("Acceptance Criteria", "Acceptance Criteria"),
                         cx,
                     ))
                     .child(
