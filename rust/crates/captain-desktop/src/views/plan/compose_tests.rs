@@ -324,3 +324,33 @@ fn a_press_in_the_plan_lets_go_of_words_nothing_was_written_about(cx: &mut TestA
         assert_eq!(about.is_some(), written, "{about:?}");
     }
 }
+
+/// While the words are selected the selection shows them; the mark takes over when it goes.
+#[gpui_kit::test]
+fn the_words_are_marked_once_their_selection_is_gone(cx: &mut TestAppContext) {
+    let (h, page, _) = open(cx);
+    select(h, &page, cx);
+    cx.run_until_parked();
+    let marked = |cx: &mut TestAppContext| {
+        // Drawn: nothing is left to paint.
+        cx.update_window(h.into(), |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        cx.update(|cx| {
+            let p = page.read(cx);
+            assert!(!p.highlights_stale);
+            p.words_to_mark(cx).is_some()
+        })
+    };
+    assert!(!marked(cx));
+    cx.update_window(h.into(), |_, w, cx| {
+        w.render_frame(cx);
+        w.input("五次吧", cx);
+        let (from, _) = quote_points(&page, w, cx);
+        let beside = point(from.x, from.y + px(60.));
+        w.pointer_down(beside, MouseButton::Left, cx);
+        w.pointer_up(beside, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(marked(cx));
+}

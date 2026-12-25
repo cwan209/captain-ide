@@ -97,17 +97,24 @@ impl PlanPage {
         rows
     }
 
+    /// The words a comment is being written about, before it is one. Not while they are selected: the
+    /// two colours over each other made a muddy green.
+    pub(super) fn words_to_mark(&self, cx: &App) -> Option<Range<usize>> {
+        let Some(About::Words(r)) = &self.about else {
+            return None;
+        };
+        let selected = self.doc.selected(cx);
+        let under = selected.is_some_and(|s| s.start < r.end && r.start < s.end);
+        (!r.is_empty() && !under).then(|| r.clone())
+    }
+
     /// Marks wait for the Markdown to finish parsing; render calls this until they land.
     pub(super) fn paint_highlights(&mut self, cx: &mut Context<Self>) {
         if !self.highlights_stale {
             return;
         }
         let tint = Tone::Caution.hsla(cx);
-        // The words a comment is being written about, before it is one.
-        let mine = match &self.about {
-            Some(About::Words(r)) if !r.is_empty() => Some(r.clone()),
-            _ => None,
-        };
+        let mine = self.words_to_mark(cx);
         // Marks may not overlap.
         let free = |r: &Range<usize>| {
             !mine
@@ -249,6 +256,10 @@ impl PlanPage {
                 .link_tooltip(|url, window, cx| parts::whole(url.clone())(window, cx))
                 .on_selection_change(move |sel, window, cx| {
                     if sel.is_none_or(|s| s.source_range.is_none()) {
+                        let _ = this.update(cx, |p, cx| {
+                            p.highlights_stale |= p.about.is_some();
+                            cx.notify();
+                        });
                         return;
                     }
                     let _ = this.update(cx, |p, cx| {
