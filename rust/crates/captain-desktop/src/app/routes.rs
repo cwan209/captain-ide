@@ -33,9 +33,25 @@ impl TaskTab {
         Self::Trial,
     ];
 
+    /// The pages inside 结果 (Luke 12/25), what the task made first. Each stays a place of its own,
+    /// so every link to a report or an eval still leads there.
+    pub const RESULTS: [Self; 3] = [Self::Result, Self::Report, Self::Trial];
+
     /// The tabs a page has, in the order its bar shows them.
     pub fn shown(main: bool) -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(move |t| t.on(main) == *t)
+        Self::ALL
+            .into_iter()
+            .filter(move |t| t.on(main) == *t && t.in_bar() == *t)
+    }
+
+    /// The tab of the bar this page is under.
+    #[must_use]
+    pub fn in_bar(self) -> Self {
+        if Self::RESULTS.contains(&self) {
+            Self::Result
+        } else {
+            self
+        }
     }
 
     /// The tab itself where the page has it: only a main task's has the tree.
@@ -58,6 +74,15 @@ impl TaskTab {
             Self::Code => t!("代码", "Code"),
             Self::Report => t!("报告", "Report"),
             Self::Trial => t!("评测", "Eval"),
+        }
+    }
+
+    /// Its name in the row inside 结果, where the first page needs one of its own.
+    #[must_use]
+    pub fn inner_label(self) -> &'static str {
+        match self {
+            Self::Result => t!("产出", "Output"),
+            other => other.label(),
         }
     }
 }
@@ -336,6 +361,25 @@ mod tests {
         assert_eq!(lost[1].0, "任务");
         assert_eq!(r.key(), "task-c-plan");
         assert_eq!(r.slot(), Route::task("c").slot());
+    }
+
+    #[test]
+    fn the_report_and_the_eval_are_under_the_result() {
+        for main in [true, false] {
+            let bar: Vec<_> = TaskTab::shown(main).collect();
+            assert!(bar.contains(&TaskTab::Result));
+            assert!(!bar.contains(&TaskTab::Report) && !bar.contains(&TaskTab::Trial));
+            // Every page lights a tab the bar has.
+            assert!(
+                TaskTab::ALL
+                    .iter()
+                    .all(|t| bar.contains(&t.on(main).in_bar()))
+            );
+        }
+        assert_eq!(
+            TaskTab::RESULTS.map(TaskTab::inner_label),
+            ["产出", "报告", "评测"]
+        );
     }
 
     #[test]

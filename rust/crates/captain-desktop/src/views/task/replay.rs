@@ -62,7 +62,7 @@ pub fn events(
     }
     if headless {
         out.push(TermEvent::Output(
-            t!("这是无头运行，没有终端画面：过程见「报告」页。\r\n", "This was a headless run with no terminal screen: see the Report page for what happened.\r\n")
+            t!("这是无头运行，没有终端画面：过程见「结果 › 报告」。\r\n", "This was a headless run with no terminal screen: see Result › Report for what happened.\r\n")
                 .as_bytes()
                 .to_vec(),
         ));

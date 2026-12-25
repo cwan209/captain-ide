@@ -41,8 +41,11 @@ fn page_shows_terminal_and_tabs_and_no_second_tree(cx: &mut TestAppContext) {
             tab: TaskTab::Plan,
         }
     );
-    // Every tab shows its line's view, and 工作区 comes back with its terminal column.
-    for tab in ["tab-code", "tab-report", "tab-trial", "tab-work"] {
+    // Every tab shows its line's view, and 工作区 comes back with its terminal column. The report
+    // and the eval are pages of the result.
+    app.window(cx, |w, _| assert!(w.try_find("tab-report").is_none()));
+    let tabs = ["tab-code", "tab-result", "tab-report", "tab-trial"];
+    for tab in tabs.into_iter().chain(["result-output", "tab-work"]) {
         app.window(cx, |w, cx| w.click(tab, cx));
     }
     app.window(cx, |w, _| assert!(w.try_find("term-empty").is_some()));
