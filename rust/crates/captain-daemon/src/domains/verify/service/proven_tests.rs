@@ -10,10 +10,10 @@ use super::end_of;
 use crate::run_control::CheckSeen;
 use crate::testkit::{Harness, commit_file, live_run};
 
-struct Seen {
-    h: Harness,
-    id: String,
-    worker: Run,
+pub(in super::super) struct Seen {
+    pub h: Harness,
+    pub id: String,
+    pub worker: Run,
 }
 
 const NONE: &str = "Quoll has no record of any.";
@@ -21,6 +21,11 @@ const NONE: &str = "Quoll has no record of any.";
 async fn work() -> Seen {
     let h = Harness::new(true).await;
     let id = task(&h).await;
+    seen(h, id).await
+}
+
+/// A worker on task `id`.
+pub(in super::super) async fn seen(h: Harness, id: String) -> Seen {
     let mut worker = live_run(&h.store, Some(&id), RunRole::Worker);
     worker.cwd = h.domains.worktrees.ensure(&id).await.unwrap().path;
     Seen { h, id, worker }
@@ -48,7 +53,7 @@ impl Seen {
     }
 
     /// `during`: what happens to the files while the command runs.
-    async fn runs(&self, command: &str, ok: bool, sure: bool, during: impl FnOnce(&str)) {
+    pub async fn runs(&self, command: &str, ok: bool, sure: bool, during: impl FnOnce(&str)) {
         self.emit(command, None);
         // Its look at the files is git's, on another thread.
         let looked = || {
