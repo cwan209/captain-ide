@@ -321,3 +321,45 @@ fn a_click_about_one_pr_does_not_hold_up_the_others() {
     assert!(!merges(&format!("Merge {other}?"), "Leave it"));
     assert!(!merges("Is the site down?", "wait"));
 }
+
+/// Real Claude, 12/25: both were refused, and the person had two cards to click.
+#[test]
+fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
+    let two = PR.replace("41", "2");
+    let quoll = format!(
+        "[#41]({PR}) 的检查已通过。给 Mira 的回复草稿：\n\n> Yes, it stays.\n\n要我把这段回复到 [#2]({two}) 吗？"
+    );
+    let shown = |id: &str, body: &str| {
+        let kind = CaptainMessageKind::AssistantText;
+        row(id, 2, Origin::CaptainSay, kind, body)
+    };
+    let mut items = vec![
+        shown("m_1", &quoll),
+        said("m_2", 1, "可以，发。把 #41 合了"),
+    ];
+    let merge = PrOrder {
+        url: PR.into(),
+        action: Action::Merge,
+        words: "把 #41 合了".into(),
+        text: None,
+    };
+    let none = BTreeSet::new();
+    let merge = order(&items, &[], &merge, NOW, &none, &none);
+    assert_eq!(merge, Ok("m_2".to_owned()));
+    let post = |text: &str| PrOrder {
+        url: two.clone(),
+        action: Action::Comment,
+        words: "可以，发".into(),
+        text: Some(text.into()),
+    };
+    let agreed = |items: &[CaptainMessage], text: &str| {
+        super::super::pr_agreed::agreed(items, &[], &post(text), NOW)
+    };
+    assert_eq!(agreed(&items, "Yes, it stays.").as_deref(), Some("m_2"));
+    assert_eq!(agreed(&items, "Yes, it goes."), None);
+    items.push(event(0, &format!("{DONE}comment {two} m_2")));
+    assert_eq!(agreed(&items, "Yes, it stays."), None, "once");
+    items.truncate(2);
+    items.insert(1, shown("m_3", "还有一件事。"));
+    assert_eq!(agreed(&items, "Yes, it stays."), None, "not the last");
+}
