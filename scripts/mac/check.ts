@@ -26,15 +26,18 @@ import { acquireRun, lockForRun } from '../../test/runs/runs.ts';
 import { OUR_NAMES, RELEASE_REPO } from '../release/ci-run.ts';
 import { buildBytes, CHECK_DIR, dropBuild, freeBytes } from './kept-build.ts';
 import {
+  BUILD_BYTES,
   buildOf,
   cargoSteps,
   cleanEnv,
+  DESKTOP_FIRST,
   diskProblem,
   driverProblems,
   failedTests,
   gateAction,
   allPassed,
   hangingTests,
+  inTwoHalves,
   retryOf,
   keepBuild,
   NoRoom,
@@ -243,13 +246,18 @@ try {
   );
   if (tested.length === 0) throw new Error('nothing left to test');
   const what = scope();
-  needBuildRoom(buildOf(what));
+  const halves = inTwoHalves(what, freeBytes() + buildBytes(dir));
+  needBuildRoom(halves ? BUILD_BYTES.desktop : buildOf(what));
   say(
     `${tested.map((t) => `${t.name} (${t.sha})`).join(', ')}: ${what.label}; logs and screenshots in ${report}`,
   );
   const jobs = Math.max(2, Math.floor(availableParallelism() / 2));
   const steps = cargoSteps(what, { jobs, screens: join(report, 'screens'), bless: values.bless });
   for (const step of steps) {
+    if (halves && step.name === DESKTOP_FIRST) {
+      dropBuild(dir);
+      say('deleted the build of the other crates, to have room for the desktop');
+    }
     const log = join(report, `${step.name}.log`);
     // The driver writes its screenshots and recording to the directory it runs in.
     const cwd = step.stdin === undefined ? join(dir, 'rust') : join(report, 'real');
