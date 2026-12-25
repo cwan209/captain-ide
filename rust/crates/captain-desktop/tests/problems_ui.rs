@@ -230,7 +230,7 @@ fn packing_makes_one_pdf_and_a_change_throws_it_away(cx: &mut TestAppContext) {
         assert!(name.starts_with("Quoll问题报告-20"), "{name}");
     });
     // Deleting asks once, on the button itself.
-    app.window(cx, |w, cx| w.click("problem-delete-0", cx));
+    app.window(cx, |w, cx| w.double_click("problem-delete-0", cx));
     assert_eq!(kept(cx).len(), 2);
     app.window(cx, |w, cx| w.click("problem-delete-0", cx));
     assert_eq!(kept(cx).len(), 1);

@@ -262,9 +262,9 @@ impl ProblemsPage {
                                         },
                                         cx,
                                     )
-                                    .on_click(
+                                    .on_click(parts::once(
                                         cx.listener(move |this, _, _, cx| this.delete(&id, cx)),
-                                    ),
+                                    )),
                                 ),
                         ),
                 ),

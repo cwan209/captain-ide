@@ -70,6 +70,33 @@ fn title(app: &support::TestApp, cx: &mut TestAppContext) -> String {
 }
 
 #[gpui_kit::test]
+fn a_double_click_decides_one_lesson(cx: &mut TestAppContext) {
+    let items = vec![
+        lesson("l_1", "一", "proposed"),
+        lesson("l_2", "二", "proposed"),
+        lesson("l_3", "三", "kept"),
+    ];
+    let (app, book) = open(cx, items);
+    for id in ["lesson-drop", "lesson-keep"] {
+        click(&app, id, cx);
+        // Now the next one is under the pointer.
+        if app.window(cx, |w, _| w.try_find(id).is_some()) {
+            app.window(cx, |w, cx| support::second_click(w, id, cx));
+        }
+        cx.run_until_parked();
+    }
+    let left = || -> Vec<Value> {
+        let book = book.lock().unwrap();
+        book.iter().map(|l| l["id"].clone()).collect()
+    };
+    assert_eq!(left(), ["l_2", "l_3"], "l_2 was never dropped");
+    // The question on the button of a kept one is not answered by it.
+    app.window(cx, |w, cx| w.double_click("lesson-drop", cx));
+    cx.run_until_parked();
+    assert_eq!(left(), ["l_2", "l_3"]);
+}
+
+#[gpui_kit::test]
 fn one_decision_leads_to_the_next(cx: &mut TestAppContext) {
     let items = vec![
         lesson("l_1", "价格带 A$", "proposed"),
