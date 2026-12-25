@@ -7,7 +7,7 @@ pub mod permissions;
 mod price;
 pub mod screen;
 mod servers;
-mod session_log;
+pub(crate) mod session_log;
 mod toml;
 mod translate;
 

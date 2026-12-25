@@ -92,7 +92,7 @@ impl Log {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::super::{Item, Log};
+    use super::super::{Item, Log, unix_seconds};
 
     fn read(lines: &[Value]) -> Vec<Item> {
         let mut log = Log::default();
@@ -138,6 +138,22 @@ mod tests {
         assert_eq!(test.end.unwrap() - test.start.unwrap(), 3);
         assert_eq!((file.what.as_str(), file.out.as_str()), ("/w/a", "hello"));
         assert_eq!((file.ok, why.as_str()), (Some(true), "429 (attempt 2)"));
+    }
+
+    /// agy writes a result's times in the computer's time zone (a Mac in Melbourne).
+    #[test]
+    fn a_results_times_are_in_the_persons_time_zone() {
+        let items = read(&[
+            json!({ "step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-12-25T20:47:59Z",
+                "tool_calls": [{ "name": "run_command", "args": { "CommandLine": "ls" } }] }),
+            json!({ "step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "exit_code": 0, "created_at": "2026-12-25T20:48:01Z",
+                "content": "Created At: 2026-12-26T07:48:01+11:00\nCompleted At: 2026-12-26T07:48:03+11:00\nx" }),
+        ]);
+        let Item::Step(s) = &items[0] else {
+            panic!("{items:?}");
+        };
+        let from = unix_seconds("2026-12-25T20:48:01Z");
+        assert_eq!((s.start, s.end), (from, from.map(|t| t + 2)));
     }
 
     #[test]

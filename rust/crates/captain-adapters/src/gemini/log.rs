@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::claude_code::commands_log::{MAX_COMMANDS, kept};
 use crate::claude_code::tool_summary::one_line;
+use crate::codex::session_log::iso;
 use crate::types::{ClosingReply, SessionCommand, SessionStep, StepKind, StepTokens};
+use captain_protocol::agent_log::unix_seconds;
 use captain_protocol::gemini_call::{self, Call};
 
 const REQUEST: [&str; 2] = ["<USER_REQUEST>", "</USER_REQUEST>"];
@@ -89,7 +91,8 @@ fn entries(log: &str) -> impl Iterator<Item = (Value, String)> + '_ {
 fn time(content: &str, name: &str) -> Option<String> {
     let mut head = content.lines().take(2);
     let at = head.find_map(|l| l.strip_prefix(name)?.strip_prefix(" At: "))?;
-    Some(ms(at.trim()))
+    // In the computer's time zone, unlike the rest of the log.
+    Some(iso(unix_seconds(at.trim())? * 1000))
 }
 
 fn plain(kind: StepKind, start: &str, end: &str, label: &str) -> SessionStep {
@@ -242,7 +245,7 @@ mod tests {
         "\n",
         r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-25T18:17:25Z","model":"gemini-4-neon-high","input_tokens":200,"cache_read_tokens":1000,"output_tokens":60,"tool_calls":[{"name":"run_command","args":{"CommandLine":"make test"}},{"name":"read_file","args":{"Path":"/w/a.rs"}}]}"#,
         "\n",
-        r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","exit_code":2,"created_at":"2026-12-25T18:17:25Z","content":"Created At: 2026-12-25T18:17:25Z\nCompleted At: 2026-12-25T18:17:29Z\nCommand exited with code 2."}"#,
+        r#"{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","exit_code":2,"created_at":"2026-12-25T18:17:25Z","content":"Created At: 2026-12-26T05:17:25+11:00\nCompleted At: 2026-12-26T05:17:29+11:00\nCommand exited with code 2."}"#,
         "\nnot json\n",
         r#"{"step_index":3,"source":"MODEL","type":"GENERIC","status":"ERROR","error":"permission check failed","created_at":"2026-12-25T18:17:29Z","content":"Created At: 2026-12-25T18:17:29Z"}"#,
         "\n",

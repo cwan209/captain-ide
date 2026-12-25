@@ -109,7 +109,8 @@ fn numbers(why: &str) -> Option<(Vec<usize>, &str)> {
     Some((all, rest.trim_start_matches([':', '.', ' ', '-'])))
 }
 
-/// Seconds since 1970 of a protocol timestamp (`2026-12-19T06:56:23.866Z`, always UTC).
+/// Seconds since 1970 of a timestamp: the protocol's (`2026-12-19T06:56:23.866Z`), or an agent's own
+/// with the offset of its time zone (`2026-12-19T17:56:23+11:00`).
 #[must_use]
 pub fn unix_seconds(t: &str) -> Option<i64> {
     let num = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
@@ -122,7 +123,23 @@ pub fn unix_seconds(t: &str) -> Option<i64> {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss - offset(t.get(19..)?)?)
+}
+
+/// The seconds that `+11:00` behind a time, and maybe behind its fraction, is ahead of UTC.
+fn offset(rest: &str) -> Option<i64> {
+    let zone = rest.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    if zone.is_empty() {
+        return Some(0);
+    }
+    let (sign, zone) = match zone.split_at_checked(1)? {
+        ("Z", "") => return Some(0),
+        ("+", zone) => (1, zone),
+        ("-", zone) => (-1, zone),
+        _ => return None,
+    };
+    let (h, m) = zone.split_once(':')?;
+    Some(sign * (h.parse::<i64>().ok()? * 3600 + m.parse::<i64>().ok()? * 60))
 }
 
 /// What was read of one log so far.
