@@ -100,7 +100,9 @@ fn scripts(answer: &str, steps: &[Step]) -> Result<Vec<(String, NewLesson)>, Cap
         .map_err(|e| failed(format!("the model's answer has no scripts in it: {e}")))?;
     let mut out: Vec<(String, NewLesson)> = Vec::new();
     for s in all.scripts {
-        let (title, body) = (s.title.trim(), s.body.trim());
+        // The Library shows the words as they are, with the marks of code in them.
+        let (title, body) = (s.title.replace('`', ""), s.body.replace('`', ""));
+        let (title, body) = (title.trim(), body.trim());
         let step = s
             .step
             .trim()
@@ -215,13 +217,14 @@ mod tests {
         let steps = [step("a", 1), step("b", 1)];
         let answer = r#"```json
 {"scripts": [{"step": "S9", "title": "x", "body": "x"}, {"step": "S0", "title": "x", "body": "x"},
- {"step": "S2", "title": " Sign in ", "body": "One script."}, {"step": "S2", "title": "again", "body": "x"},
+ {"step": "S2", "title": " Sign in ", "body": "Runs `npm start` first."}, {"step": "S2", "title": "again", "body": "x"},
  {"step": "S1", "title": "", "body": "x"}]}
 ```"#;
         let found = scripts(answer, &steps).unwrap();
         assert_eq!(found.len(), 1);
         let (name, l) = &found[0];
         assert_eq!((name.as_str(), l.title.as_str()), ("b", "Sign in"));
+        assert_eq!(l.body, "Runs npm start first.");
         assert_eq!(
             (l.kind.as_str(), l.evidence.as_str()),
             (
