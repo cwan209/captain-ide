@@ -6,6 +6,7 @@
 #![allow(unsafe_code)]
 
 mod delegate;
+mod picture;
 mod view;
 
 use std::cell::RefCell;
@@ -34,11 +35,17 @@ use crate::fence::{HOST, SCHEME, rules};
 use crate::folder::Folder;
 use crate::pick;
 use delegate::Delegate;
+pub use picture::picture;
 use view::PageView;
 
 /// A page in a window. Gone from the window, and its process with it, when dropped.
 pub struct WebPage {
     native: NativeView,
+    sheet: Sheet,
+}
+
+/// The page itself, wherever it is shown.
+struct Sheet {
     view: Retained<PageView>,
     /// The view holds it weakly.
     delegate: Retained<Delegate>,
@@ -71,28 +78,11 @@ impl WebPage {
         cx: &mut App,
     ) -> Result<(Self, Receiver<Event>), String> {
         let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
-        let (folder, name) = Folder::of(file).ok_or("no such file")?;
-        let file = address(&name);
-        let url = parsed(&file).ok_or("the file's name makes no address")?;
-        let (tell, events) = async_channel::unbounded();
-        let delegate = Delegate::new(folder, tell.clone(), mtm);
-        let view = make_view(&delegate, mtm)?;
-        view.listen(tell);
-        let ptr = NonNull::from(&*view).cast();
+        let (sheet, events) = Sheet::open(file, mtm)?;
+        let ptr = NonNull::from(&*sheet.view).cast();
         // SAFETY: a live view that is in no window; only GPUI moves it from here on.
         let native = unsafe { NativeView::new(ptr, window, cx) }.map_err(|e| format!("{e:#}"))?;
-        let page = Self {
-            native,
-            view,
-            delegate,
-            at: Rc::new(RefCell::new(At {
-                file,
-                url,
-                loading: false,
-            })),
-        };
-        page.fence_then_load(mtm)?;
-        Ok((page, events))
+        Ok((Self { native, sheet }, events))
     }
 
     /// The element that shows it.
@@ -113,22 +103,70 @@ impl WebPage {
 
     /// Text and all else this many times its size.
     pub fn zoom(&self, times: f32) {
-        self.view.zoom(times.into());
+        self.sheet.view.zoom(times.into());
     }
 
     /// Lays the page out `width` points wide, whatever room it has, and scales it to fit. It then
     /// takes no size from [`Self::zoom`].
     pub fn width(&self, width: u32) {
-        self.view.lay_out(width.into());
+        self.sheet.view.lay_out(width.into());
     }
 
     /// While on, a click says which element it is on ([`Event::Picked`]) and does nothing in the page.
     pub fn pick(&self, on: bool) {
-        self.view.pick(on);
+        self.sheet.view.pick(on);
     }
 
     /// Goes to `place` in the page (`#home`), without reading the file again.
     pub fn go(&self, place: &str) {
+        self.sheet.go(place);
+    }
+
+    /// Whether a page that has dark colours of its own shows them.
+    pub fn dark(&self, dark: bool) {
+        // SAFETY: both names are constants of `AppKit`.
+        let name = unsafe {
+            if dark {
+                NSAppearanceNameDarkAqua
+            } else {
+                NSAppearanceNameAqua
+            }
+        };
+        self.sheet
+            .view
+            .setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+    }
+
+    /// Reads the file again.
+    pub fn reload(&self) {
+        // Loading the address again would only go to its place in the page as it is. Before the first
+        // load there is nothing to do.
+        // SAFETY: see the module's comment.
+        unsafe { self.sheet.view.reload() };
+    }
+}
+
+impl Sheet {
+    /// It begins to load by itself once the content rules stand.
+    fn open(file: &Path, mtm: MainThreadMarker) -> Result<(Self, Receiver<Event>), String> {
+        let (folder, name) = Folder::of(file).ok_or("no such file")?;
+        let file = address(&name);
+        let url = parsed(&file).ok_or("the file's name makes no address")?;
+        let (tell, events) = async_channel::unbounded();
+        let delegate = Delegate::new(folder, tell.clone(), mtm);
+        let view = make_view(&delegate, mtm)?;
+        view.listen(tell);
+        let at = Rc::new(RefCell::new(At {
+            file,
+            url,
+            loading: false,
+        }));
+        let sheet = Self { view, delegate, at };
+        sheet.fence_then_load(mtm)?;
+        Ok((sheet, events))
+    }
+
+    fn go(&self, place: &str) {
         let mut at = self.at.borrow_mut();
         let Some(url) = parsed(&format!("{}{}", at.file, fragment(place))) else {
             return;
@@ -142,28 +180,6 @@ impl WebPage {
         if loading {
             load(&self.view, &url);
         }
-    }
-
-    /// Whether a page that has dark colours of its own shows them.
-    pub fn dark(&self, dark: bool) {
-        // SAFETY: both names are constants of `AppKit`.
-        let name = unsafe {
-            if dark {
-                NSAppearanceNameDarkAqua
-            } else {
-                NSAppearanceNameAqua
-            }
-        };
-        self.view
-            .setAppearance(NSAppearance::appearanceNamed(name).as_deref());
-    }
-
-    /// Reads the file again.
-    pub fn reload(&self) {
-        // Loading the address again would only go to its place in the page as it is. Before the first
-        // load there is nothing to do.
-        // SAFETY: see the module's comment.
-        unsafe { self.view.reload() };
     }
 
     /// Nothing is loaded before the content rules stand: without them the page could reach this
