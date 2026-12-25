@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, SharedString, TestSupportExt as _, div, px,
@@ -29,14 +29,10 @@ impl TreeView {
         let note = self.note(&item.id);
         let (tone, strength) = edge(item, note);
         let selected = self.selected.as_deref() == Some(item.id.as_str());
-        let bar = (item.kids > 0 && item.parent.is_some()).then(|| {
-            progress::segments(
-                SharedString::from(format!("tree-bar-{}", item.id)),
-                steps(&self.data, &item.id),
-                px((4. * s).max(2.)),
-            )
-        });
-        let el = v_flex()
+        let lines = s >= LINES_FROM;
+        // Before any work there is nothing to mark, and the plan's number stands there.
+        let mark = (note.is_none() || item.status != Status::Draft).then(|| self.state(item, look));
+        let el = h_flex()
             .id(SharedString::from(format!("node-{}", item.id)))
             .test_support()
             .aria_label(said(item))
@@ -46,8 +42,7 @@ impl TreeView {
             .w(px(look.r.w))
             .h(px(look.r.h))
             .px(px(12. * s))
-            .py(px(if look.low { 6.5 } else { 10. } * s))
-            .justify_between()
+            .gap(px(if look.low { 9. } else { 12. } * s))
             .overflow_hidden()
             .rounded(px(10. * s))
             .opacity(if item.status == Status::Archiving {
@@ -70,104 +65,186 @@ impl TreeView {
                     .border_color(part.hsla(cx))
                     .bg(Tone::Selected.hsla(cx))
             })
+            .children(mark)
             .child(
-                h_flex()
-                    .items_start()
-                    .gap(px(8. * s))
-                    .text_size(look.text(if note.is_some() { 15. } else { 13.5 }))
-                    .line_height(px(19.5 * s))
-                    // Before any work there is nothing to mark, and the plan's number stands there.
-                    .when(note.is_none() || item.status != Status::Draft, |d| {
-                        d.child(div().pt(px(2.5 * s)).child(mark(item, look)))
-                    })
-                    .children(note.filter(|n| !n.number.is_empty()).map(|n| {
-                        div()
-                            .flex_none()
-                            .text_color(n.part.map_or(Tone::Muted, Tone::Part).hsla(cx))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(n.number.clone())
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .font_weight(FontWeight::MEDIUM)
-                            .line_clamp(if look.low { 1 } else { 2 })
-                            .text_ellipsis()
-                            .child(item.title.clone()),
-                    ),
-            )
-            .when(s >= LINES_FROM, |d| {
-                d.child(
-                    v_flex()
-                        .gap(px(if look.low { 4. } else { 6. } * s))
-                        .child(Self::under_title(item, note, look, cx))
-                        .children(bar),
-                )
-            });
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(if look.low { 0. } else { 2. } * s))
+                    .child(Self::title(item, note, look, cx))
+                    .when(lines, |d| {
+                        d.children(Self::under_title(item, note, look, cx))
+                            .children(Self::foot(item, note, look, cx))
+                    }),
+            );
         let el = Self::takes_rows(Self::press(el, item, cx), &item.id, cx);
         self.hang_menu(el, item)
     }
 
-    /// The line under the title: how it stands, and the button that shows or hides its subtasks.
-    fn under_title(
+    fn title(
         item: &Item,
         note: Option<&Note>,
         look: &Look,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let s = look.scale;
+        h_flex()
+            .items_start()
+            .gap(px(7. * s))
+            .text_size(look.text(if note.is_some() { 15. } else { 13.5 }))
+            .line_height(px(19.5 * s))
+            .children(note.filter(|n| !n.number.is_empty()).map(|n| {
+                div()
+                    .flex_none()
+                    .text_color(n.part.map_or(Tone::Muted, Tone::Part).hsla(cx))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(n.number.clone())
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_clamp(if look.low { 1 } else { 2 })
+                    .text_ellipsis()
+                    .child(item.title.clone()),
+            )
+    }
+
+    /// Its state; a task with subtasks has them around it as a ring. Work going on needs no mark
+    /// in there: the ring is light blue where it goes on.
+    fn state(&self, item: &Item, look: &Look) -> AnyElement {
+        let s = look.scale;
+        let size = px(if look.low { 28. } else { 34. } * s);
+        let id = SharedString::from(format!("tree-mark-{}", item.id));
+        let mark = |wide: f32| StatusMark::new(id, item.status).size(px(wide * s));
+        let slot = div()
+            .relative()
+            .flex_none()
+            .size(size)
+            .flex()
+            .items_center()
+            .justify_center();
+        // A full ring says no more than the tick.
+        if item.kids == 0 || item.status == Status::Done {
+            return slot.child(mark(17.)).into_any_element();
+        }
+        let ring = progress::ring(
+            SharedString::from(format!("tree-ring-{}", item.id)),
+            steps(&self.data, &item.id),
+            size,
+        );
+        let quiet = matches!(
+            item.status.tone(),
+            Tone::Running | Tone::Text if item.status != Status::Paused
+        );
+        slot.child(div().absolute().inset_0().child(ring))
+            .when(!quiet, |d| d.child(mark(13.)))
+            .into_any_element()
+    }
+
+    /// The last line, quieter: model and cost, and the button for its subtasks.
+    fn foot(
+        item: &Item,
+        note: Option<&Note>,
+        look: &Look,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let nested = item.kids > 0 && item.parent.is_some();
+        // A plan to approve is about what is done and when: models are in its table.
+        let plan = note.is_some() && item.status == Status::Draft;
+        let meta = (!plan && !item.meta.is_empty()).then(|| item.meta.clone());
+        if meta.is_none() && !nested {
+            return None;
+        }
+        let s = look.scale;
+        Some(
+            h_flex()
+                .gap(px(8. * s))
+                .text_size(look.text(11.))
+                .line_height(px(15. * s))
+                .text_color(Tone::Muted.hsla(cx))
+                .child(div().flex_1().min_w_0().truncate().children(meta))
+                .when(nested, |d| d.child(Self::opener(item, look, cx))),
+        )
+    }
+
+    /// The line under the title: what goes on, and what was said about it in the plan.
+    fn under_title(
+        item: &Item,
+        note: Option<&Note>,
+        look: &Look,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let tone = match item.status {
             Status::NeedsYou => Tone::Waiting,
             Status::Failed => Tone::Failed,
             Status::Draft if note.is_some_and(|n| n.ready) => Tone::Success,
             _ => Tone::Muted,
         };
-        let nested = item.kids > 0 && item.parent.is_some();
+        let words = words(item, note);
+        let talk = note.and_then(|n| n.talk.clone());
+        if words.is_none() && talk.is_none() {
+            return None;
+        }
+        let s = look.scale;
+        Some(
+            h_flex()
+                .gap(px(8. * s))
+                .text_size(look.text(if note.is_some() { 13. } else { 12. }))
+                .line_height(px(17. * s))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(tone.hsla(cx))
+                        .children(words),
+                )
+                .children(talk.map(|talk| {
+                    div()
+                        .flex_none()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(talk)
+                })),
+        )
+    }
+
+    /// Shows or hides its subtasks: `›`, and `‹` once they show. How many there are says the ring; a
+    /// number here cut the cost off on a narrow card.
+    fn opener(item: &Item, look: &Look, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let s = look.scale;
         let (id, open) = (item.id.clone(), item.open);
-        let (name, says) = if open {
-            ("shut", t!("收起", "Close").to_owned())
+        let (name, says, icon) = if open {
+            (
+                "shut",
+                t!("收起", "Close").to_owned(),
+                IconName::ChevronLeft,
+            )
         } else {
-            ("open", tf!("展开 {}", "Open {}", item.kids))
+            let says = tf!("展开 {}", "Open {}", item.kids);
+            ("open", says, IconName::ChevronRight)
         };
         h_flex()
-            .gap(px(8. * s))
-            .text_size(look.text(if note.is_some() { 13. } else { 12. }))
-            .line_height(px(17. * s))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(tone.hsla(cx))
-                    .child(standing(item, note)),
-            )
-            .children(note.and_then(|n| n.talk.clone()).map(|talk| {
-                div()
-                    .flex_none()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(talk)
-            }))
-            .when(nested, |d| {
-                d.child(
-                    div()
-                        .id(SharedString::from(format!("{name}-{}", item.id)))
-                        .test_support()
-                        .flex_none()
-                        .px(px(7. * s))
-                        .rounded(px(6. * s))
-                        .border_1()
-                        .border_color(Tone::Text.hsla(cx).opacity(0.3))
-                        .hover(|d| d.bg(Tone::Background.hsla(cx)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            if !this.dragged() {
-                                this.toggle(&id, cx);
-                            }
-                        }))
-                        .child(says),
-                )
+            .id(SharedString::from(format!("{name}-{}", item.id)))
+            .test_support()
+            .aria_label(SharedString::from(says))
+            .flex_none()
+            // Easier to hit than it looks, without moving the title.
+            .px(px(6. * s))
+            .mr(px(-6. * s))
+            .rounded(px(6. * s))
+            .hover(|d| {
+                d.bg(Tone::Background.hsla(cx))
+                    .text_color(Tone::Text.hsla(cx))
             })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                if !this.dragged() {
+                    this.toggle(&id, cx);
+                }
+            }))
+            .child(Icon::new(icon).size(px(14. * s)))
     }
 
     /// Click, double-click and pointer over a card.
@@ -218,11 +295,6 @@ fn said(item: &Item) -> SharedString {
     format!("{} {}", item.title, item.status.label()).into()
 }
 
-fn mark(item: &Item, look: &Look) -> StatusMark {
-    let id = SharedString::from(format!("tree-mark-{}", item.id));
-    StatusMark::new(id, item.status).size(px(14. * look.scale))
-}
-
 /// The border's colour and how strong it is.
 fn edge(item: &Item, note: Option<&Note>) -> (Tone, f32) {
     if let Some(part) = note
@@ -239,20 +311,10 @@ fn edge(item: &Item, note: Option<&Note>) -> (Tone, f32) {
     }
 }
 
-/// `进行中 · 3/7 · opus · $1.20`; what waits for the person says so first.
-pub(super) fn standing(item: &Item, note: Option<&Note>) -> String {
-    if item.needs_inside {
-        return t!("里面有事等你", "Something inside needs you").into();
+/// A plan to approve is about what is done and when; after that, what goes on.
+fn words(item: &Item, note: Option<&Note>) -> Option<String> {
+    match note.filter(|_| item.status == Status::Draft) {
+        Some(note) => note.when.clone(),
+        None => item.says.clone(),
     }
-    // A plan to approve is about what is done and when: size and model are in its table.
-    if let Some(note) = note.filter(|_| item.status == Status::Draft) {
-        return note.when.clone().unwrap_or_default();
-    }
-    let label = item.status.label();
-    let mut parts = vec![item.held.clone().unwrap_or_else(|| label.to_owned())];
-    parts.extend(item.progress.map(|(done, of)| format!("{done}/{of}")));
-    if !item.meta.is_empty() {
-        parts.push(item.meta.clone());
-    }
-    parts.join(" · ")
 }
