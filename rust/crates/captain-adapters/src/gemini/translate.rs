@@ -204,7 +204,16 @@ fn ended(data: &Value) -> AgentEvent {
 
 fn failed(said: &str) -> AgentEvent {
     let has = |words: &[&str]| words.iter().any(|w| said.contains(w));
-    let busy = has(&["Error 5", "UNAVAILABLE", "connection", "timeout"]);
+    // The last two: no answer at all. A computer without network cannot even look up the name, and
+    // the task waited for the person after the network was back (exploratory, 12/25).
+    let busy = has(&[
+        "Error 5",
+        "UNAVAILABLE",
+        "connection",
+        "timeout",
+        "error sending request",
+        "dial tcp",
+    ]);
     let kind = if has(&["Error 401", "Error 403", "API key", "sign in"]) {
         ErrorKind::Auth
     } else if has(&["Error 404"]) && has(&["models/"]) {

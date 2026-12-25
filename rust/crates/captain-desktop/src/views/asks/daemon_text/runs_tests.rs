@@ -189,6 +189,13 @@ fn a_question_of_claudes_before_it_starts_says_that_once_is_enough() {
         "{}",
         s.text
     );
+    // Not only for this repository, and nothing that Claude keeps.
+    let gemini = body.replace(ANSWER_ONCE, &format!("Gemini{ASKED_ONCE}"));
+    let text = said(&ask("stuck", Some("r_1"), &gemini)).unwrap().text;
+    assert!(
+        !text.contains("Claude") && text.contains("\n只用回答一次"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -262,6 +269,7 @@ fn the_daemon_still_writes_every_marker() {
                 "to sign in again",
                 "to allow something",
                 ANSWER_ONCE,
+                ASKED_ONCE,
                 FIX_FILE,
             ],
         ),

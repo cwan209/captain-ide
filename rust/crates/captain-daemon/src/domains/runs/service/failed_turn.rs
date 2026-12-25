@@ -57,6 +57,12 @@ fn offers(default: &str, bad: &str) -> Vec<String> {
     out
 }
 
+/// `message` without the name an adapter puts before it: the card says "Gemini says: …" itself.
+fn own_words<'a>(agent: &str, message: &'a str) -> &'a str {
+    let rest = message.strip_prefix(agent);
+    rest.and_then(|m| m.strip_prefix(": ")).unwrap_or(message)
+}
+
 impl Runs {
     pub(super) fn on_failed_turn(&self, run: &Run, kind: ErrorKind, message: &str, passes: bool) {
         if kind == ErrorKind::RateLimit {
@@ -95,10 +101,14 @@ impl Runs {
             .query(|c| c.task_get(task_id))
             .map(|t| t.task.task.title)
             .unwrap_or_default();
-        let said: String = message.trim().chars().take(MAX_SAID).collect();
         let model = &run.model;
         // The desktop app reads these sentences, with either name.
         let agent = pick::called(&run.adapter);
+        let said: String = own_words(agent, message)
+            .trim()
+            .chars()
+            .take(MAX_SAID)
+            .collect();
         let restartable = matches!(run.role, RunRole::Worker | RunRole::Leader);
         let (body, options) = match (kind, restartable) {
             (ErrorKind::Model, true) => (
@@ -242,7 +252,13 @@ impl Runs {
 
 #[cfg(test)]
 mod tests {
-    use super::offers;
+    use super::{offers, own_words};
+
+    #[test]
+    fn a_card_names_the_agent_once() {
+        assert_eq!(own_words("Gemini", "Gemini: Error 500"), "Error 500");
+        assert_eq!(own_words("Claude", "API Error: 500"), "API Error: 500");
+    }
 
     #[test]
     fn the_default_comes_first_and_the_refused_model_is_not_offered() {

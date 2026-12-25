@@ -25,6 +25,8 @@ const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 const SAYS: &str = " It says: \"";
 const ANSWER_ONCE: &str =
     "Claude keeps the answer for this repository: later agents do not ask again.";
+/// After the name of another program.
+const ASKED_ONCE: &str = " keeps the answer: later agents do not ask again.";
 pub(super) const TOO_OLD: &str =
     "This Claude Code is most likely too old for Quoll: update it (`claude update`).";
 const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
@@ -214,6 +216,11 @@ pub(super) fn waits_in_terminal(b: &str) -> Option<Said> {
         t!(
             "\n只用回答一次：Claude 会为这个仓库记住，以后的 agent 不再问。",
             "\nOnce is enough: Claude keeps the answer for this repository, and later agents do not ask."
+        )
+    } else if rest.ends_with(ASKED_ONCE) {
+        t!(
+            "\n只用回答一次，以后的 agent 不再问。",
+            "\nOnce is enough: later agents do not ask."
         )
     } else if rest.ends_with(TOO_OLD) {
         too_old()

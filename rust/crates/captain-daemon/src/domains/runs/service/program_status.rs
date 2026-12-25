@@ -9,6 +9,7 @@
 
 use std::time::Duration;
 
+use captain_adapters::pick;
 use captain_core::{AgentStatus, AgentStatusKind, AskKind, Run, RunState, UpdateRunParams};
 use captain_mux::status::{ProgramStatus, StatusKind, StatusState};
 use captain_protocol::AskReason;
@@ -23,6 +24,8 @@ const BLOCKED_IN_TERMINAL: &str = "The agent is waiting for you in its terminal"
 const OWN_SETTINGS: &str = "/claude-settings.json ";
 const ANSWER_ONCE: &str =
     "Claude keeps the answer for this repository: later agents do not ask again.";
+/// After the name of a program that asks once for the whole computer (Gemini: signing in).
+const ASKED_ONCE: &str = " keeps the answer: later agents do not ask again.";
 const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
 
 /// Hooks and the agent's own report race by up to a turn's last hook; past this a difference is
@@ -121,11 +124,14 @@ impl Runs {
     /// person heard of it after two minutes, and not what it was about (exploratory I95, 12/23).
     pub(super) fn ask_start_dialog(&self, run: &Run, asked: &str) {
         let once = if asked.contains(OWN_SETTINGS) {
-            TOO_OLD
+            TOO_OLD.to_owned()
         } else if asked.starts_with("Settings ") {
-            FIX_FILE
+            FIX_FILE.to_owned()
         } else {
-            ANSWER_ONCE
+            match pick::called(&run.adapter) {
+                "Claude" => ANSWER_ONCE.to_owned(),
+                other => format!("{other}{ASKED_ONCE}"),
+            }
         };
         let body = format!(
             "{BLOCKED_IN_TERMINAL}, to answer it. It says: \"{asked}\" {ANSWER_IN_TERMINAL} {once}"
