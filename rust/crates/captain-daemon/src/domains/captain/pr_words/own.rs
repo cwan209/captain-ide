@@ -21,9 +21,11 @@ static SPOILS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:if|once|when|whenever|after|before|unless|until|till|tomorrow|tonight|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day|",
         r"next week|who|how|why|what|where|should|would|could|can|may|might|will|let me|i['’]ll|my|myself|",
-        r"fix|tests?|checks?|green|pass(?:es)?|ask|tell|fail(?:s|ed)?|conflicts?|into|already|has|was|were|been|merge of|to merge|needs?|says?|said|revert)\b|",
+        r"fix|tests?|checks?|green|pass(?:es)?|ask|tell|fail(?:s|ed)?|conflicts?|into|already|has|was|were|been|merge of|to merge|needs?|says?|said|revert|change|rebase|retarget|rename)\b|",
         r"吗|呢|么|谁|哪|怎|为啥|如果|要是|除非|万一|只要|以后|之后|时候|明天|今晚|晚上|下周|周[一二三四五六日末]|下午|早上|一会|待会|完了|好了\s*(?:就|合)|就绪|",
-        r"绿|通过|修|改|测|试试|问问|让|自己|我[来去合先]|说|后|告诉|通知|被|刚|失败|冲突|已经|会|能|可以|到|合并的|~~",
+        r"绿|通过|修|改|测|试试|问问|让|自己|我[来去合先]|说|后|告诉|通知|被|刚|失败|冲突|已经|会|能|可以|到|合并的|~~|",
+        // "#5 之前的" are others than #5.
+        r"#\s*\d+\s*(?:[之以]前|以[上下内]|之内|往[前后上下])",
     ))
 });
 /// What makes the rest of its sentence wait, also when it stands with another PR: "如果 #42 没冲突，#41
