@@ -59,6 +59,11 @@ fn methods(cx: &mut TestAppContext, store: &Entity<Store>) -> Vec<String> {
 #[gpui_kit::test]
 fn rows_show_and_size_steps_on_click(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
+    // Tall enough for two opened tasks.
+    cx.simulate_window_resize(
+        h.into(),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)),
+    );
     open_rows(cx, h);
     act(cx, h, |w, cx| {
         assert_eq!(w.find("table-row-t_0002").label(), Some("1 后端"));

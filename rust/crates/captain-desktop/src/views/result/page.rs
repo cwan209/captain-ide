@@ -412,7 +412,7 @@ impl Render for ResultTab {
             .any(|c| matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)));
         let checks = checks.iter().enumerate();
         let checks = checks.map(|(i, c)| criterion(i, c, cx)).collect();
-        let checks = section(t!("完成条件", "Done when"), checks, cx);
+        let checks = section(t!("Acceptance Criteria", "Acceptance Criteria"), checks, cx);
         let (first, checks) = if wrong {
             (checks, None)
         } else {
