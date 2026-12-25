@@ -95,8 +95,52 @@ pub fn gist(c: &Card) -> Option<String> {
         Kind::Note => return said(first().next().filter(|l| l.starts_with("PR #"))?),
         _ => return None,
     };
-    let line = line.replace("**", "").replace('`', "");
-    said(line.trim_start_matches(['#', '-', '>', ' ']))
+    let line = plain(&line);
+    let line = line.trim_start_matches(['#', '-', '>', ' ']);
+    // "Comment on #3:" left out the comment the person says yes to (real Claude, 12/25).
+    if line.trim_end().ends_with([':', '：']) {
+        let told = c
+            .asked
+            .as_ref()
+            .map(|q| q.notes.lines().collect::<Vec<_>>());
+        let told = told.unwrap_or_else(|| {
+            first()
+                .skip_while(|l| l.trim().is_empty())
+                .skip(1)
+                .collect()
+        });
+        let mut next = told
+            .into_iter()
+            .map(|l| plain(l.trim_start_matches(['>', '-', '#', ' '])));
+        if let Some(next) = next.find(|l| !l.trim().is_empty()) {
+            return said(&format!("{line} {next}"));
+        }
+    }
+    said(line)
+}
+
+/// Without Markdown marks, a link by its text: for the line of a closed card, and for a quote above
+/// the input box of the chat.
+#[must_use]
+pub fn plain(quote: &str) -> String {
+    let mut rest = quote.strip_prefix("> ").unwrap_or(quote);
+    let mut out = String::new();
+    while let Some((before, link)) = rest.split_once('[') {
+        out.push_str(before);
+        let whole = link
+            .split_once("](")
+            .filter(|(text, _)| !text.contains(['[', ']']))
+            .and_then(|(text, to)| to.split_once(')').map(|(_, after)| (text, after)));
+        if let Some((text, after)) = whole {
+            out.push_str(text);
+            rest = after;
+        } else {
+            out.push('[');
+            rest = link;
+        }
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace('`', "")
 }
 
 fn said(line: &str) -> Option<String> {
@@ -352,6 +396,15 @@ mod tests {
         assert_eq!(gist("question", asks).as_deref(), Some("用哪一份？"));
         let told = "\n## 数据库  没有\n细节";
         assert_eq!(gist("question", told).as_deref(), Some("数据库 没有"));
+        // A link by its text, and what is to be posted (real Claude, 12/25).
+        let url = "https://github.com/acme/site/pull/3";
+        let post = format!("在 [#3 批准或拒绝]({url}) 上发这条评论，可以吗？\n\n> 已改。");
+        let line = "在 #3 批准或拒绝 上发这条评论，可以吗？";
+        assert_eq!(gist("question", &post).as_deref(), Some(line));
+        let post = format!("评论到 [#3]({url})：\n\n> 已改，**谢谢**。\n> 第二行");
+        let line = "评论到 #3： 已改，谢谢。";
+        assert_eq!(gist("question", &post).as_deref(), Some(line));
+        assert_eq!(gist("question", "选一个：").as_deref(), Some("选一个："));
         // A command keeps its own marks.
         let runs = "Deletes `*` in **build**";
         assert_eq!(gist("permission", runs).as_deref(), Some(runs));

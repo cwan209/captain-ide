@@ -7,6 +7,7 @@
 use crate::store::model::Data;
 use crate::t;
 use crate::views::library::{self, Shelf};
+use crate::views::status::Status;
 
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -33,6 +34,25 @@ impl TaskTab {
         Self::Result,
     ];
 
+    /// The pages inside 结果 (Luke 12/25), what the task made first. Each stays a place of its own,
+    /// so every link to a report or an eval still leads there.
+    pub const RESULTS: [Self; 3] = [Self::Result, Self::Report, Self::Trial];
+
+    /// The tabs a page has, in the order its bar shows them.
+    pub fn shown() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|t| t.in_bar() == *t)
+    }
+
+    /// The tab of the bar this page is under.
+    #[must_use]
+    pub fn in_bar(self) -> Self {
+        if Self::RESULTS.contains(&self) {
+            Self::Result
+        } else {
+            self
+        }
+    }
+
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -42,6 +62,15 @@ impl TaskTab {
             Self::Code => t!("代码", "Code"),
             Self::Report => t!("报告", "Report"),
             Self::Trial => t!("评测", "Eval"),
+        }
+    }
+
+    /// Its name in the row inside 结果, where the first page needs one of its own.
+    #[must_use]
+    pub fn inner_label(self) -> &'static str {
+        match self {
+            Self::Result => t!("产出", "Output"),
+            other => other.label(),
         }
     }
 }
@@ -89,12 +118,15 @@ impl Route {
         }
     }
 
-    /// Where a click on a task leads: a main task opens on its plan and tree, any other one, or a
-    /// main task nothing was split off yet, on its work.
+    /// Where a click on a task leads: a finished one opens on its result (Luke 12/25), a main task
+    /// on its plan and tree, any other one, or a main task nothing was split off yet, on its work.
     #[must_use]
     pub fn opening(data: &Data, id: &str) -> Self {
-        let main = data.node(id).is_some_and(|n| n.parent_id.is_none());
-        let tab = if main && data.children(id).next().is_some() {
+        let node = data.node(id);
+        let main = node.is_some_and(|n| n.parent_id.is_none());
+        let tab = if node.is_some_and(|n| Status::work(data, n) == Status::Done) {
+            TaskTab::Result
+        } else if main && data.children(id).next().is_some() {
             TaskTab::Plan
         } else {
             TaskTab::Work
@@ -315,11 +347,38 @@ mod tests {
             ..Data::default()
         };
         assert_eq!(Route::opening(&alone, "a"), Route::task("a"));
+        // A finished one on its result, until it is taken up again.
+        let mut done = data.clone();
+        for n in &mut done.nodes {
+            n.display_state = "done".into();
+        }
+        for id in ["a", "b"] {
+            let result = Route::Task {
+                id: id.into(),
+                tab: TaskTab::Result,
+            };
+            assert_eq!(Route::opening(&done, id), result);
+        }
+        done.nodes[1].display_state = "running".into();
+        assert_eq!(Route::opening(&done, "b"), Route::task("b"));
         // Unknown task (not loaded yet): no id on screen.
         let lost = Route::task("zzz").crumbs(&Data::default());
         assert_eq!(lost[1].0, "任务");
         assert_eq!(r.key(), "task-c-plan");
         assert_eq!(r.slot(), Route::task("c").slot());
+    }
+
+    #[test]
+    fn the_report_and_the_eval_are_under_the_result() {
+        let bar: Vec<_> = TaskTab::shown().collect();
+        assert!(bar.contains(&TaskTab::Result));
+        assert!(!bar.contains(&TaskTab::Report) && !bar.contains(&TaskTab::Trial));
+        // Every page lights a tab the bar has.
+        assert!(TaskTab::ALL.iter().all(|t| bar.contains(&t.in_bar())));
+        assert_eq!(
+            TaskTab::RESULTS.map(TaskTab::inner_label),
+            ["产出", "报告", "评测"]
+        );
     }
 
     #[test]

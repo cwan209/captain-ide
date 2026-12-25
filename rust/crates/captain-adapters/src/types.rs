@@ -18,16 +18,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod check_call;
+mod posting;
 mod question;
 mod session;
 mod step;
 mod tool_talk;
 
 pub use check_call::{CheckCall, CheckEnd};
+pub use posting::{Post, Posting};
 pub use question::{Answer, NoAnswer, Question, QuestionPlan};
 pub use session::{
-    ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
-    StepKind, StepTokens,
+    ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionCommand, SessionContext,
+    SessionStep, StepKind, StepTokens,
 };
 pub use step::ToolStep;
 pub use tool_talk::ToolTalk;
@@ -668,6 +670,14 @@ pub trait Adapter: Send + Sync {
     fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
         Vec::new()
     }
+    /// What the call that `signal` announces would write on a PR or an issue on GitHub.
+    fn posting(&self, _signal: &str, _payload: &Value) -> Option<Posting> {
+        None
+    }
+    /// The reply that keeps the call whose hook is waiting from running and says why.
+    fn refusal_reply(&self, _why: &str) -> Option<String> {
+        None
+    }
     /// Whether `signal` asks to run only what belongs to the repository at
     /// `folder` (its make targets, scripts, tests and builds) or to read what holds no secrets.
     fn runs_own_code(
@@ -735,6 +745,10 @@ pub trait Adapter: Send + Sync {
     /// What the agent said at the end of its last finished turn.
     fn session_closing(&self, _log: &str) -> Option<ClosingReply> {
         None
+    }
+    /// Every shell command of the session, whole, without what looks like a secret.
+    fn session_commands(&self, _log: &str) -> Vec<SessionCommand> {
+        Vec::new()
     }
 }
 

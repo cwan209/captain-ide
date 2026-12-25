@@ -73,6 +73,30 @@ fn a_mermaid_block_draws_and_comments_after_it_keep_their_quote(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_data_model_draws_as_tables(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = doc.markdown.replace(
+            "先做后端",
+            "```mermaid\nerDiagram\nusers ||--o{ logins : \"\"\nusers {\n int id PK\n}\n```\n\n先做后端",
+        );
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("diagram-canvas").bounds().size.height > px(50.));
+        let texts = gpui_kit::base::test_support::texts(window);
+        assert!(
+            !texts.iter().any(|t| t.text().contains("||--o{")),
+            "{texts:?}"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn a_block_that_does_not_parse_stays_code(cx: &mut TestAppContext) {
     let (handle, page, _) = open(cx);
     let mut d = plan();

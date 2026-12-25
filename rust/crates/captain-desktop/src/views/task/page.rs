@@ -621,6 +621,7 @@ impl Render for TaskPage {
             .test_support()
             .size_full()
             .child(self.tabs(cx))
+            .children(self.result_pages(cx))
             .child(self.prs.clone())
             .child(div().flex_1().min_h_0().child(body))
     }

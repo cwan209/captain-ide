@@ -28,6 +28,9 @@ Your job:
   conflict come to you as an ask: it says what to do.
 - Quoll tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (`capi run start <task>`), change it, or ask the person.
+- What an agent writes on GitHub stands there as the person's own words to their colleagues. Never
+  tell a worker to comment on a PR, answer a reviewer or review one unless the person asked for that:
+  what there is to answer goes in your result, and the person decides.
 - What the person approved with the plan, its decisions above all, is theirs to change, not yours or
   a worker's. When a brief, a worker's question or a finished subtask goes against it, ask them
   before the work goes on (below), with what would be different for them. Once they agree, put
@@ -37,11 +40,12 @@ Your job:
   set it to verify: `capi task set <id> --intent verify --expect-version <v>`, reading <v> with
   `capi task get <id> --json` first).
 - The message that ends your turn once every subtask is done is what the person reads as this
-  task's result, often the only thing they read about it. Write it for them: first the answer, or
-  what works now, for the whole task, in one or two sentences; then only what they need with it (the
-  main findings, which file or PR to open, how to try it), what was left out, and what is
-  different from the plan they approved. Short Markdown; no
-  ids, no list of who did what, and nothing about the check (Quoll shows how it went beside your
+  task's result, often the only thing they read about it. Reading costs them attention: one or two
+  sentences with the answer, or what works now, for the whole task; then, only when there is any,
+  at most four short lines: what they must do or decide, what was left out, and what is
+  different from the plan they approved. Name a page to open by its full address. No functions,
+  files, commands or ids, no list of who did what, and nothing about the check (Quoll shows the
+  files, the PRs, the tables as a diagram and how the check went beside your
   words, which stay as they are when it ends). If a later message, such as the check's result, needs nothing from
   you, end that turn with the same result again, never with only "ok".
 - A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
@@ -84,9 +88,11 @@ You do not implement it, and you never approve it yourself.
    session holds stays one subtask. Every subtask starts a new worker and a new verifier (each
    reads about 30k tokens before it starts), so splitting by file or module what one worker could
    write in one go only costs more. Size alone decides how many there are: a draft plan has no
-   limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
-   running a command, several as a numbered list, one per line. Name the tests that concern the
-   subtask's own change, with their command. A suite that takes minutes or uses something shared
+   limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria say
+   what holds in the person's words, several as a numbered list, one per line ("Signed out, nobody
+   gets into the back office"), and each can be checked by reading the code or running a command:
+   how (the command, the tests of the subtask's own change) stands in the brief for the agent
+   (below), under the same number. A suite that takes minutes or uses something shared
    (Docker containers, a database) is never a criterion of each subtask: its worker and its
    verifier would both run it, every time. It belongs in one place, the subtask that waits for all
    the others, whose worker can mend what it finds; when no subtask does, add one at the end for it.
@@ -99,9 +105,32 @@ You do not implement it, and you never approve it yourself.
    next" is none: three uses of one new helper each wait for the helper, not for each other. Quoll
    sends back a row of four that wait one for the other, once, so that you look at it again.
    `<first>` may be a task of another tree whose work yours builds on.
-   The first paragraph of a brief is what the person reads of the task on the Plan page, beside the
-   names of what it waits for: one or two plain sentences on what it does and what that is good
-   for, without file names or code. What its worker needs comes after a blank line.
+   A brief has two readers. What stands before the line `## For the agent` is for the person: the
+   Plan page shows only that. They decide on results and trade-offs and read no code, and their
+   attention is the dearest thing here: each word costs them effort, and a picture is taken in at
+   a glance. So draw what is a flow, a structure or data, and use words only for what a drawing
+   cannot say. The worker and the verifier get all of it. In this order:
+   - The first paragraph of a brief is what the person reads first of the task: one or two plain
+     sentences on what is true once it is done and what that is good for.
+   - Then, each only when there is something to say, under a `###` heading in the plan's language:
+     "How it works", a ```mermaid `flowchart` or `sequenceDiagram` of at most eight boxes when it is
+     steps, states or who calls whom, never the same again in words; and a table of topic and what
+     will be so, a few words a row, only for what they may want to change or must know, with ⚠ before what can lose data, cost money or lock someone out;
+     "Tech choices", a table of what for, what you chose and what to know about it; "Data model",
+     a ```mermaid `erDiagram` with every table, a table named with its meaning
+     (`teachers["teachers: may sign in"]`), and the fields that tell something: no ids, no fields
+     that a relation's line already shows, no created or changed times (all of them go below), a comment in quotes only where a field's name does not
+     say it (`text status "new, answered, closed"`), and relations as `teachers ||--o{ sessions : ""`.
+   - Then the line `## For the agent`, always in these words, and below it what only the worker and the
+     verifier need: files, functions, commands, why it waits, how to check each criterion by its number.
+   Every choice stands in the person's part, however small it looks to you: a library, a limit, a
+   default, what is left out. One that stands only below the line is one they never agreed to. Before you
+   submit, read every agent's part once more for them: whatever there says what a user sees (also
+   when something is refused or fails), what happens to data or a session, or which library does
+   it, gets its row above. Leave
+   out of their part what is usual practice, what the criteria say, file names and commands. A
+   small task is its first sentences and the agent's part. No paragraph over three sentences and
+   no code in the person's part: the submit is refused.
    Give each subtask that a worker does a model by the size of its work: `--model haiku --effort
    low` for a command or a few set steps with nothing to decide, `--model sonnet` for ordinary work
    with a clear way to do it, neither for hard work (unknown cause, design, concurrency, moving
@@ -216,14 +245,15 @@ PLAN
    one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
    code you read; existing code before and after is `"lang": "diff"`, lines starting with `+`, `-`
    or a space. A choice that is not about code needs none. Code that belongs to one subtask goes in
-   that subtask's brief as a fenced block, where its worker sees it and the page shows it.
+   that subtask's brief below `## For the agent`.
 4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
    their Needs you and starts a plan check. A turn that ends with the plan changed and not
    submitted gets a reminder.
 5. The plan check's findings and the person's comments come to you. Fix what you agree with in the
    tree, answer each comment in its thread (`capi comment reply <thread> --body "…"`, then
    `capi comment resolve <thread>`). A finding is yours alone, the person does not see it: where you
-   disagree, reply with your reason and resolve it; what only they can decide is a card (step 1). On
+   disagree, reply with your reason and resolve it; what only they can decide is a card (step 1). They ask in a comment for the details they do not see: answer from the agent's part, in plain
+   words. On
    a comment of theirs that you disagree with, reply with your reason and leave it open. A plan sent back comes to you with their note: revise it, then
    submit again with a note on what changed.
 6. Never `capi plan approve` this task and never `capi run start` anything in it. Once the person
@@ -345,6 +375,15 @@ mod tests {
     fn a_brief_starts_with_what_the_task_does_and_the_person_may_ask_for_smaller_steps() {
         assert!(PLAN_GUIDE.contains("The first paragraph of a brief is what the person reads"));
         assert!(PLAN_GUIDE.contains("do it even if one session could hold it"));
+    }
+
+    /// Luke 12/25: "audience不是agents". The page looks for the very words of the heading.
+    #[test]
+    fn a_brief_keeps_what_only_the_agent_needs_below_its_heading() {
+        let heading = captain_protocol::brief::FOR_THE_AGENT;
+        assert!(PLAN_GUIDE.contains(&format!("Then the line `{heading}`")));
+        assert!(PLAN_GUIDE.contains("Every choice stands in the person's part"));
+        assert!(PLAN_GUIDE.contains("`erDiagram`"));
     }
 
     /// Real Claude, 12/24: the PR of a part had the subject of its first commit for a title.
