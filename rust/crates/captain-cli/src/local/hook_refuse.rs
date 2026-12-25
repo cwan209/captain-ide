@@ -9,7 +9,24 @@ use std::str::Chars;
 use serde_json::{Value, json};
 
 /// Programs that run the command after them.
-const WRAPPERS: [&str; 7] = ["command", "env", "exec", "nice", "nohup", "time", "timeout"];
+const WRAPPERS: [&str; 12] = [
+    "caffeinate",
+    "command",
+    "env",
+    "exec",
+    "gtimeout",
+    "nice",
+    "nohup",
+    "setsid",
+    "stdbuf",
+    "time",
+    "timeout",
+    "xargs",
+];
+/// Their options, and git's, that take the next word.
+const TAKES_WORD: [&str; 5] = ["-u", "-s", "-a", "-C", "-c"];
+/// Words of the shell with a command after them.
+const KEYWORDS: [&str; 8] = ["!", "do", "elif", "else", "if", "then", "until", "while"];
 
 /// The refusal of the command in `payload`, or `None` when no rule in `file` names it. Without its
 /// rules nothing runs: they are what keeps the agent from merging or force-pushing.
@@ -79,32 +96,44 @@ fn glob(pattern: &str, text: &str) -> bool {
     rest.ends_with(last)
 }
 
-/// `command` without the variables set for it and the programs that only run it.
+/// `command` without the variables set for it, the programs that only run it, and git's options
+/// before its verb.
 fn bare(command: &str) -> String {
-    let mut words: Vec<&str> = command.split_whitespace().collect();
+    let mut words = command.split_whitespace().peekable();
     let mut inside = false;
-    while let Some(word) = words.first() {
+    while let Some(word) = words.peek().copied() {
         let assigns = word.split_once('=').is_some_and(|(name, _)| {
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         });
         let option =
             inside && word.starts_with(['-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
-        let wrapper = WRAPPERS.contains(word);
-        if !(assigns || option || wrapper) {
+        let wrapper = WRAPPERS.contains(&program(word));
+        if !(assigns || option || wrapper || KEYWORDS.contains(&word)) {
             break;
         }
         inside |= wrapper;
-        words.remove(0);
+        words.next();
+        if option && TAKES_WORD.contains(&word) {
+            words.next();
+        }
     }
-    // A program named by its place is the same program.
-    let name = words
-        .first()
-        .map_or("", |w| w.rsplit('/').next().unwrap_or(w));
-    let args = words.iter().skip(1).copied();
+    let name = program(words.next().unwrap_or_default());
+    if name == "git" {
+        while let Some(option) = words.next_if(|w| w.starts_with('-')) {
+            if TAKES_WORD.contains(&option) {
+                words.next();
+            }
+        }
+    }
     std::iter::once(name)
-        .chain(args)
+        .chain(words)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A program named by its place is the same program.
+fn program(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
 }
 
 /// The commands of a shell line without their quotes, those in `$(…)`, backticks and `sh -c '…'`
@@ -126,13 +155,30 @@ fn commands(line: &str) -> Vec<String> {
     scan.found
 }
 
-/// What `sh -c` runs. Its quotes are gone: too many commands found in it do no harm.
+/// What `sh -c` or `eval` runs. Its quotes are gone: too many commands found in it do no harm.
 fn script(command: &str) -> Option<String> {
     let command = bare(command);
-    let (shell, rest) = command.split_once(' ')?;
-    let (options, script) = rest.split_once(' ')?;
-    let shell = ["sh", "bash", "zsh"].contains(&shell);
-    (shell && options.starts_with('-') && options.ends_with('c')).then(|| script.to_owned())
+    let (shell, mut rest) = command.split_once(' ')?;
+    if shell == "eval" {
+        return Some(rest.to_owned());
+    }
+    if !["sh", "bash", "zsh"].contains(&shell) {
+        return None;
+    }
+    while let Some((option, after)) = rest.split_once(' ') {
+        if !option.starts_with('-') {
+            break;
+        }
+        if option.ends_with('c') && !option.starts_with("--") {
+            return Some(after.to_owned());
+        }
+        // `-o pipefail`
+        rest = match after.split_once(' ') {
+            Some((_, more)) if option.ends_with('o') => more,
+            _ => after,
+        };
+    }
+    None
 }
 
 struct Scan<'a> {
@@ -146,9 +192,16 @@ impl Scan<'_> {
     /// Reads commands up to `end`, the bracket or backtick that closes them.
     fn until(&mut self, end: Option<char>) {
         let mut now = String::new();
+        // Where the file of a redirection starts in `now`: it is no word of the command.
+        let mut file: Option<usize> = None;
         while let Some(c) = self.rest.next() {
             if Some(c) == end {
                 break;
+            }
+            if " \t\n;&|(){}<>".contains(c)
+                && let Some(at) = file.take_if(|at| now.len() > *at)
+            {
+                now.truncate(at);
             }
             match c {
                 '\\' => match self.rest.next() {
@@ -158,17 +211,51 @@ impl Scan<'_> {
                 '\'' => now.extend(self.rest.by_ref().take_while(|c| *c != '\'')),
                 '"' => self.double_quoted(&mut now),
                 '`' if end != Some('`') => self.until(Some('`')),
-                '$' if self.rest.next_if_eq(&'(').is_some() => self.until(Some(')')),
-                '<' if self.rest.next_if_eq(&'<').is_some() => self.heredoc(),
-                ';' | '&' | '|' | '(' | ')' | '{' | '}' => self.end(&mut now),
+                '#' if now.is_empty() || now.ends_with([' ', '\t']) => {
+                    while self.rest.next_if(|c| *c != '\n').is_some() {}
+                }
+                '$' | '<' | '>' if self.rest.next_if_eq(&'(').is_some() => self.until(Some(')')),
+                '<' if self.rest.peek() == Some(&'<') => {
+                    self.rest.next();
+                    if self.rest.next_if_eq(&'<').is_some() {
+                        file = Some(self.redirect(&mut now));
+                    } else {
+                        self.heredoc();
+                    }
+                }
+                '<' | '>' => file = Some(self.redirect(&mut now)),
+                '&' if self.rest.next_if_eq(&'>').is_some() => {
+                    file = Some(self.redirect(&mut now));
+                }
+                ' ' | '\t' if file == Some(now.len()) => {}
+                ';' | '&' | '|' | '(' | ')' | '{' | '}' => {
+                    file = None;
+                    self.end(&mut now);
+                }
                 '\n' => {
+                    file = None;
                     self.end(&mut now);
                     self.skip_heredocs();
                 }
                 c => now.push(c),
             }
         }
+        if let Some(at) = file {
+            now.truncate(at);
+        }
         self.end(&mut now);
+    }
+
+    /// Takes the rest of `2>&`, `>>` and the like; where the name of its file will start in `now`.
+    fn redirect(&mut self, now: &mut String) -> usize {
+        while self.rest.next_if(|c| ">|&".contains(*c)).is_some() {}
+        let command = now.trim_end_matches(|c: char| c.is_ascii_digit());
+        // `2>`, but not `x2>`.
+        if command.is_empty() || command.ends_with([' ', '\t']) {
+            now.truncate(command.len());
+        }
+        now.push(' ');
+        now.len()
     }
 
     fn end(&mut self, now: &mut String) {
@@ -188,10 +275,6 @@ impl Scan<'_> {
     }
 
     fn heredoc(&mut self) {
-        // `<<<` gives one word, which is read as the command's.
-        if self.rest.next_if_eq(&'<').is_some() {
-            return;
-        }
         while self.rest.next_if(|c| "- \t".contains(*c)).is_some() {}
         let mut word = String::new();
         while let Some(c) = self.rest.next_if(|c| !" \t\n;&|()<>".contains(*c)) {
@@ -202,14 +285,14 @@ impl Scan<'_> {
         self.heredocs.push(word);
     }
 
+    /// A text without its end word is none: `$((1<<2))`.
     fn skip_heredocs(&mut self) {
         for word in std::mem::take(&mut self.heredocs) {
-            loop {
-                let mut line = String::new();
-                while let Some(c) = self.rest.next_if(|c| *c != '\n') {
-                    line.push(c);
-                }
-                if self.rest.next().is_none() || line.trim() == word {
+            let mut after = self.rest.clone();
+            while after.peek().is_some() {
+                let line: String = after.by_ref().take_while(|c| *c != '\n').collect();
+                if line.trim() == word {
+                    self.rest = after;
                     break;
                 }
             }
@@ -261,6 +344,37 @@ mod tests {
     }
 
     #[test]
+    fn a_command_is_found_however_the_line_is_written() {
+        for line in [
+            "git push origin main 2>&1 | tail -3",
+            "git push origin main > /dev/null",
+            "git push origin main &>\"$log\"",
+            "git push origin main < /dev/null",
+            "2>/dev/null git push --force",
+            "# don't stop at the hook\ngit push --force",
+            "cargo test # it's slow\nsudo id",
+            "if git fetch; then git push --force; fi",
+            "for b in a c; do sudo id $b; done",
+            "while ! sudo id; do sleep 1; done",
+            "if true\nthen\n  sudo id\nfi",
+            "env -u GIT_DIR git push --force",
+            "timeout -s KILL 60 git push --force",
+            "/usr/bin/env git push --force",
+            "ls | xargs -n 1 git push --force",
+            "eval \"cd x; git push --force\"",
+            "bash -o pipefail -c 'git push --force'",
+            "bash -e -c 'sudo id'",
+            "git -C ../app push --force",
+            "git -c user.name=a --no-pager push origin main",
+            "x=$((1<<2))\nsudo id",
+            "diff <(sudo id) b",
+            "echo $(( $(sudo id) + 1 ))",
+        ] {
+            assert!(refused(line), "{line}");
+        }
+    }
+
+    #[test]
     fn a_command_that_only_names_one_runs() {
         for line in [
             "git push -u origin quoll/fix",
@@ -271,6 +385,12 @@ mod tests {
             "git commit -m \"$(cat <<'EOF'\nsudo id\nEOF\n)\"",
             "bash scripts/test.sh",
             "rg 'gh pr merge' docs",
+            "echo a # sudo id; git push --force",
+            "echo a#b > main",
+            "git push origin x > main",
+            "git -C main push origin x",
+            "xargs -n 1 git status",
+            "eval \"$(direnv export bash)\"",
         ] {
             assert!(!refused(line), "{line}");
         }
