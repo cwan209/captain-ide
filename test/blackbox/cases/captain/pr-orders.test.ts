@@ -324,5 +324,30 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     const seen = { sha: old, at: '2026-01-01T00:00:00Z' };
     await poll({ headSha: head(), ...newest, earlier: [seen] });
     expect(await order(w, `merge ${url} --words merge`)).toContain('Merged');
+
+    w.github?.set([]);
+    const merges = writes(w).length;
+    // An agent solved a conflict: that needs their word, unless they said to do so.
+    const landed = {
+      repo: 'acme/app',
+      number: 2,
+      state: 'MERGED',
+      mergeSha: 'a'.repeat(40),
+    } as const;
+    const solved = (parent: string) => {
+      const by = { headSha: 'c'.repeat(40), parents: [old, parent], ...newest };
+      w.github?.set([{ ...pr, ...by, earlier: [seen] }, landed]);
+    };
+    solved(landed.mergeSha);
+    await say(w, `please merge ${url}`);
+    expect(await order(w, `merge ${url} --words 'please merge'`)).toContain('after the person');
+    await say(w, `merge ${url}, and resolve any conflicts first`);
+    // Something else than main was merged in.
+    solved('b'.repeat(40));
+    expect(await order(w, `merge ${url} --words 'resolve any'`)).toContain('after the person');
+    expect(writes(w)).toHaveLength(merges);
+    solved(landed.mergeSha);
+    await say(w, `merge ${url} now, and resolve any conflicts first`);
+    expect(await order(w, `merge ${url} --words 'merge ${url} now'`)).toContain('Merged');
   });
 });
