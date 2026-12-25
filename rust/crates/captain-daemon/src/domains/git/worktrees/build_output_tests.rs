@@ -164,3 +164,35 @@ async fn a_preview_started_from_elsewhere_keeps_its_build() {
     server.wait().unwrap();
     assert_eq!(f.wt.drop_build_output(&later()).await.unwrap(), 1);
 }
+
+/// `uv venv` and `virtualenv` mark what they make as a cache, and it held all a subtask had
+/// installed (exploratory, 12/25).
+#[tokio::test]
+async fn an_installed_python_environment_is_no_build_output() {
+    let f = fx();
+    let root = create(&f.store, json!({"title": "root"})).id;
+    f.wt.ensure(&root).await.unwrap();
+    let (_, dir) = merged_site(&f, &root, "a").await;
+    // direnv marks the folder around its environments.
+    for (marked, env) in [("api/.venv", ""), (".direnv", "python-3.14")] {
+        let env = dir.join(marked).join(env);
+        std::fs::create_dir_all(env.join("lib")).unwrap();
+        std::fs::write(env.join("pyvenv.cfg"), "home = /usr/bin").unwrap();
+        std::fs::write(dir.join(marked).join(TAG), SIGNATURE).unwrap();
+    }
+    std::fs::create_dir_all(dir.join(".ruff_cache")).unwrap();
+    std::fs::write(dir.join(".ruff_cache").join(TAG), SIGNATURE).unwrap();
+    let ignored = ".next\n.venv/\n.direnv/\n.ruff_cache/\n";
+    std::fs::write(dir.join(".gitignore"), ignored).unwrap();
+    // A link to a build of the person's is none of ours.
+    let person = tempfile::tempdir().unwrap();
+    std::fs::write(person.path().join("BUILD_ID"), "x").unwrap();
+    std::os::unix::fs::symlink(person.path(), dir.join(".next")).unwrap();
+
+    f.wt.drop_build_output(&later()).await.unwrap();
+    assert!(!dir.join("web/.next").exists(), "the build goes");
+    assert!(!dir.join(".ruff_cache").exists(), "a real cache goes");
+    assert!(person.path().join("BUILD_ID").exists());
+    assert!(dir.join(".direnv/python-3.14/pyvenv.cfg").exists());
+    assert!(dir.join("api/.venv/pyvenv.cfg").exists());
+}
