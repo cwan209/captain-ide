@@ -349,6 +349,19 @@ fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) ->
     }
 }
 
+/// The open ones by repository and number, the oldest first: a plan's PRs are opened from the
+/// bottom up, so that is the one to merge first, and the daemon's order (newest first) folded it
+/// away. Those that ended stay as they came.
+fn to_merge(p: &Pr) -> (bool, &str, u64) {
+    if (p.status.as_ref()).is_some_and(|s| matches!(s.state.as_str(), "MERGED" | "CLOSED")) {
+        return (true, "", 0);
+    }
+    let (repo, number) = (p.key.as_deref())
+        .and_then(|k| k.rsplit_once('#'))
+        .unwrap_or_default();
+    (false, repo, number.parse().unwrap_or(u64::MAX))
+}
+
 /// The rows for the page of `page`: what waits on the person, then what an agent is on, then the
 /// rest; those that ended last. `title` names a task.
 #[must_use]
@@ -359,11 +372,13 @@ pub fn rows(
     look: &Look,
     now_s: i64,
 ) -> Vec<Row> {
+    let mut items: Vec<&Pr> = prs.items.iter().collect();
+    items.sort_by_key(|p| to_merge(p));
     let mut rows: Vec<Row> = prs
         .failed
         .iter()
         .map(|f| failed_row(f, page, title))
-        .chain(prs.items.iter().map(|p| row(p, page, title, look, now_s)))
+        .chain(items.into_iter().map(|p| row(p, page, title, look, now_s)))
         .collect();
     rows.sort_by_key(|r| r.rank);
     rows

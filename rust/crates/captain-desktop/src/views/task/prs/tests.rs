@@ -314,3 +314,29 @@ fn the_persons_step_is_offered_where_github_would_do_it() {
     }
     assert_eq!(press(&open(&green), "working"), None);
 }
+
+#[test]
+fn the_pr_to_merge_first_is_not_folded_away() {
+    let ready = open(&json!({"mergeable": "MERGEABLE"}));
+    let watching = doing("watching", &Value::Null);
+    let of = |n| item(n, &ready, &watching);
+    let merged = |n| item(n, &open(&json!({"state": "MERGED"})), &watching);
+    // As the daemon gives them; #10 is after #9, not before #8.
+    let rows = rows_of(
+        &[of(10), of(9), merged(7), of(8), merged(4), of(5)],
+        &json!([]),
+    );
+    let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "#5 PR 5",
+            "#8 PR 8",
+            "#9 PR 9",
+            "#10 PR 10",
+            "#7 PR 7",
+            "#4 PR 4"
+        ]
+    );
+    assert_eq!(shown(&rows), 3);
+}
