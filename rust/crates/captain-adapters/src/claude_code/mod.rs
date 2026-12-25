@@ -40,8 +40,8 @@ use serde_json::json;
 
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, ClosingReply, InboxFrame, InboxMessage,
-    LaunchKind, LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext, ScreenProbe,
-    SendAction, SessionContext, SessionStep, SignalSource, SpawnSpec,
+    Judged, LaunchKind, LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext,
+    ScreenProbe, SendAction, SessionContext, SessionStep, SignalSource, SpawnSpec,
 };
 
 /// What a program prints to colour text, move the cursor or set a title. Only the ESC taken off, a
@@ -146,6 +146,7 @@ impl Adapter for ClaudeCode {
             tool_allow_list: true,
             approvals: Approvals::Decide,
             headless: true,
+            auto_judges: Judged::Every,
         }
     }
 

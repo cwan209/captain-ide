@@ -13,8 +13,9 @@ pub use launch::is_codex_model;
 use crate::claude_code::translate::Translator;
 use crate::claude_code::{approval_reply, bracketed_paste, prompt_note_reply};
 use crate::types::{
-    Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, LaunchPlan, MessageSource,
-    PlanError, RawSignal, RunContext, ScreenProbe, SendAction, SignalSource, SpawnSpec, ToolStep,
+    Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, Judged, LaunchPlan,
+    MessageSource, PlanError, RawSignal, RunContext, ScreenProbe, SendAction, SignalSource,
+    SpawnSpec, ToolStep,
 };
 
 /// Heads what the person did not write: Codex takes every message for theirs.
@@ -48,6 +49,7 @@ impl Adapter for Codex {
             tool_allow_list: false,
             approvals: Approvals::Decide,
             headless: false,
+            auto_judges: Judged::LeavingSandbox,
         }
     }
 
