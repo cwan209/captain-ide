@@ -329,6 +329,9 @@ struct State {
     claude_pids: HashMap<String, i32>,
     /// Runs whose process ended with this daemon: the next one resumes them.
     left_for_next: HashSet<String>,
+    /// Captain's ended runs: what they left unread is on disk for the next session (`unread.rs`),
+    /// and a send that was still under way may only add to it.
+    left_for_captain: HashSet<String>,
     /// Runs whose terminal cannot take the person's words now: they wait in `queued` (`drafts.rs`).
     holding: HashSet<String>,
     /// Runs whose agent said since its last turn's end that it does nothing (`on_its_queue`).

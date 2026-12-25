@@ -56,6 +56,27 @@ struct Kept {
     queued: Vec<Queued>,
 }
 
+impl Kept {
+    /// Adds what is not in it yet.
+    fn add(&mut self, more: Kept) {
+        for s in more.sent {
+            if !self.has(&s.message.msg_id) {
+                self.sent.push(s);
+            }
+        }
+        for m in more.queued {
+            if !self.has(&m.msg_id) {
+                self.queued.push(m);
+            }
+        }
+    }
+
+    fn has(&self, msg_id: &str) -> bool {
+        let sent = self.sent.iter().map(|s| &s.message);
+        sent.chain(&self.queued).any(|m| m.msg_id == msg_id)
+    }
+}
+
 impl Sent {
     /// Its prompt hook came, also when Claude only put it in its queue.
     fn taken(&self) -> bool {
@@ -107,10 +128,19 @@ impl Runs {
         if st.left_for_next.contains(run_id) {
             return;
         }
-        let kept = Kept {
+        let mut kept = Kept {
             sent: st.unread.get(run_id).cloned().unwrap_or_default(),
             queued: st.queued.get(run_id).cloned().unwrap_or_default(),
         };
+        if st.left_for_captain.contains(run_id) {
+            let mut left = self.kept(run_id).unwrap_or_default();
+            left.add(kept);
+            kept = left;
+        }
+        self.write_unread(run_id, &kept);
+    }
+
+    fn write_unread(&self, run_id: &str, kept: &Kept) {
         let file = self.unread_file(run_id);
         if kept.sent.is_empty() && kept.queued.is_empty() {
             let _ = keep(&file, None, false);
@@ -118,7 +148,7 @@ impl Runs {
         }
         // Without the directory `keep` fails too, and makes up for both later.
         let _ = private_dir(&self.sup.run_dir(run_id));
-        if let Err(e) = keep_json(&file, &kept, false) {
+        if let Err(e) = keep_json(&file, kept, false) {
             tracing::warn!(run_id, error = %e, "unread messages not kept for a restart");
         }
     }
@@ -231,11 +261,16 @@ impl Runs {
 
     /// The agent will not use this message: it is not lost words to pass on when the run ends.
     pub fn forget_unread(&self, run_id: &str, text: &str) {
+        let gone = |m: &Queued| same_message(&m.text, text) || same_message(text, &m.text);
         let mut st = lock(&self.st);
-        st.drop_sent(run_id, |s| {
-            same_message(&s.message.text, text) || same_message(text, &s.message.text)
-        });
-        self.save_unread(&st, run_id);
+        st.drop_sent(run_id, |s| gone(&s.message));
+        if !st.left_for_captain.contains(run_id) {
+            self.save_unread(&st, run_id);
+        } else if let Some(mut left) = self.kept(run_id) {
+            left.sent.retain(|s| !gone(&s.message));
+            left.queued.retain(|m| !gone(m));
+            self.write_unread(run_id, &left);
+        }
     }
 
     /// A prompt the agent submitted. Between turns it starts a turn: the messages in it reached the
@@ -427,5 +462,73 @@ impl Runs {
     /// `messages` are with another run now, or with Captain.
     pub(super) fn passed_on(&self, run_id: &str) {
         let _ = std::fs::remove_file(self.unread_file(run_id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use captain_core::RunRole;
+
+    use super::*;
+    use crate::config::DaemonConfig;
+    use crate::domains::runs::{RunsOptions, default_adapters};
+    use crate::supervisor::ExitInfo;
+    use crate::supervisor::backend::MuxBackend;
+    use crate::testkit::{live_run, runtime_at, store};
+
+    const ENDED: ExitInfo = ExitInfo {
+        exit_code: Some(0),
+        signal: None,
+        stopped_by_us: true,
+    };
+
+    fn message(text: &str) -> Queued {
+        Queued {
+            text: text.to_owned(),
+            msg_id: uuid_v4(),
+            origin: Origin::User,
+        }
+    }
+
+    /// The fresh session heard that nothing new had arrived: a flush that found the run gone kept
+    /// its empty list over the words that were left.
+    #[tokio::test]
+    async fn what_still_sends_as_quoll_ends_leaves_the_messages_for_the_next_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_at(dir.path());
+        let store = store(&rt);
+        let vars = [
+            ("CAPTAIN_HOME", dir.path().to_str().unwrap()),
+            ("CAPTAIN_TEST", "1"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()));
+        let cfg = DaemonConfig::from_vars(vars.to_vec(), dir.path()).unwrap();
+        let opts = RunsOptions::from_config(&cfg, BTreeMap::new());
+        let backend = Arc::new(MuxBackend);
+        let runs = Runs::new(rt, store.clone(), None, default_adapters(), backend, opts);
+        let id = live_run(&store, None, RunRole::Captain).id;
+        let (first, second) = (message("a second thought"), message("Tailscale then"));
+        {
+            let mut st = lock(&runs.st);
+            runs.sending(&mut st, &id, &first, false);
+            runs.sending(&mut st, &id, &second, false);
+            runs.save_unread(&st, &id);
+        }
+
+        runs.on_exited(&id, ENDED);
+        runs.sent(&id, &first.msg_id, true);
+        assert!(runs.take_queued(&id).is_empty());
+        assert_eq!(
+            runs.never_taken(&id),
+            ["a second thought", "Tailscale then"]
+        );
+
+        // The next session has the first.
+        runs.forget_unread(&id, "a second thought");
+        assert_eq!(runs.never_taken(&id), ["Tailscale then"]);
+        runs.forget_unread(&id, "Tailscale then");
+        assert!(!runs.unread_file(&id).exists());
     }
 }

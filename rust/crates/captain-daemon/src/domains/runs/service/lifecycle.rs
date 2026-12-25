@@ -44,7 +44,8 @@ impl Runs {
 
     pub fn on_exited(&self, run_id: &str, info: ExitInfo) {
         // Died before start_run recorded the spawn: queued → exited is not a legal step.
-        let was = self.get(run_id).ok().map(|r| r.state);
+        let row = self.get(run_id).ok();
+        let was = row.as_ref().map(|r| r.state);
         let queued_row = was == Some(RunState::Queued);
         {
             let mut st = lock(&self.st);
@@ -57,6 +58,9 @@ impl Runs {
         let left = self.leave_for_next(run_id);
         let (resuming, queued, retry, finished) = {
             let mut st = lock(&self.st);
+            if !left && row.is_some_and(|r| r.role == RunRole::Captain) {
+                st.left_for_captain.insert(run_id.to_owned());
+            }
             st.last_output.remove(run_id);
             st.probing.remove(run_id);
             st.typing.remove(run_id);
