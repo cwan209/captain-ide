@@ -1,4 +1,4 @@
-//! `agents.list` and `agents.choose`: Claude or Codex for each role, for the app's settings page and
+//! `agents.list` and `agents.choose`: Claude, Codex or Gemini for each role, for the app's settings page and
 //! the command line. The choice stands in `config.json`, where the person can also write it.
 
 use std::path::Path;
@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::programs::{Found, Programs};
 use super::system::Empty;
 use super::tasks::input::check_model;
-use super::tasks::role_models::{ANY_CLAUDE, ANY_CODEX, ROLES, chosen, usual, written};
+use super::tasks::role_models::{ANY_CLAUDE, ANY_CODEX, ANY_GEMINI, ROLES, chosen, usual, written};
 use crate::domain::{Call, Domain, Registry};
 use crate::files::write_private;
 use crate::runtime::Runtime;
@@ -49,7 +49,7 @@ struct RoleAgent {
 
 #[derive(Debug, Serialize)]
 struct Listed {
-    programs: [ProgramState; 2],
+    programs: [ProgramState; 3],
     roles: Vec<RoleAgent>,
 }
 
@@ -63,11 +63,10 @@ const fn state(found: Found) -> &'static str {
 }
 
 fn program(model: &str) -> &'static str {
-    if agent_of(model) == agent_of(ANY_CODEX) {
-        ANY_CODEX
-    } else {
-        ANY_CLAUDE
-    }
+    [ANY_CODEX, ANY_GEMINI]
+        .into_iter()
+        .find(|any| agent_of(any) == agent_of(model))
+        .unwrap_or(ANY_CLAUDE)
 }
 
 fn listed(rt: &Runtime, found: Programs) -> Listed {
@@ -77,7 +76,11 @@ fn listed(rt: &Runtime, found: Programs) -> Listed {
         state: state(found),
     };
     Listed {
-        programs: [of(ANY_CLAUDE, found.claude), of(ANY_CODEX, found.codex)],
+        programs: [
+            of(ANY_CLAUDE, found.claude),
+            of(ANY_CODEX, found.codex),
+            of(ANY_GEMINI, found.gemini),
+        ],
         roles: ROLES
             .iter()
             .map(|(name, role, able)| {
@@ -88,7 +91,7 @@ fn listed(rt: &Runtime, found: Programs) -> Listed {
                     chosen: said.remove(name),
                     program: program(&model),
                     model,
-                    able: [ANY_CLAUDE, ANY_CODEX]
+                    able: [ANY_CLAUDE, ANY_CODEX, ANY_GEMINI]
                         .into_iter()
                         .filter(|p| can_be(p, *able))
                         .collect(),
@@ -215,12 +218,20 @@ mod tests {
         assert_eq!(worker(&before)["role"], "worker");
         assert_eq!(worker(&before)["chosen"], Value::Null);
         assert_eq!(worker(&before)["program"], "claude");
-        assert_eq!(worker(&before)["able"], json!(["claude", "codex"]));
+        assert_eq!(
+            worker(&before)["able"],
+            json!(["claude", "codex", "gemini"])
+        );
 
         let p = json!({"role": "worker", "model": "gpt-6.2-sol"});
         let after = h.ok("agents.choose", p).await;
         assert_eq!(worker(&after)["chosen"], "gpt-6.2-sol");
         assert_eq!(worker(&after)["program"], "codex");
+        let p = json!({"role": "worker", "model": "gemini"});
+        assert_eq!(worker(&h.ok("agents.choose", p).await)["program"], "gemini");
+        let p = json!({"role": "leader", "model": "gemini"});
+        let no = h.user("agents.choose", p).await.unwrap_err();
+        assert!(no.message.contains("Gemini cannot be a leader yet"));
         let p = json!({"role": "worker", "model": "auto"});
         assert_eq!(h.ok("agents.choose", p).await, before);
     }

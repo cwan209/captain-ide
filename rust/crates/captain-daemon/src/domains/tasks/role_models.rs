@@ -1,5 +1,5 @@
-//! `agents.models` in `config.json`: the model the person chose for each role, and with it Claude
-//! or Codex (Luke 12/25). Read at each run start, so a change needs no restart. A role that is not
+//! `agents.models` in `config.json`: the model the person chose for each role, and with it Claude,
+//! Codex or Gemini (Luke 12/25). Read at each run start, so a change needs no restart. A role that is not
 //! named, or named with a program that cannot do it yet, is left to Quoll.
 
 use std::collections::BTreeMap;
@@ -23,6 +23,9 @@ pub const ANY_CLAUDE: &str = "claude";
 
 /// Codex without a model's name: the one set in Codex.
 pub const ANY_CODEX: &str = "codex";
+
+/// Gemini without a model's name: the one set in the Antigravity CLI.
+pub const ANY_GEMINI: &str = "gemini";
 
 /// The roles the person can choose for, as they are named in the file.
 pub const ROLES: [(&str, RunRole, AgentRole); 3] = [
@@ -201,7 +204,11 @@ mod tests {
     async fn without_a_choice_the_program_that_is_ready_gets_the_work() {
         let h = Harness::new(true).await;
         let cfg = &h.rt.config;
-        let found = |claude, codex| Programs { claude, codex };
+        let found = |claude, codex| Programs {
+            claude,
+            codex,
+            ..Programs::default()
+        };
         let codex_alone = found(Found::SignedOut, Found::SignedIn);
         let worker = |f| chosen(cfg, f, RunRole::Worker);
         assert_eq!(worker(codex_alone).as_deref(), Some("codex"));

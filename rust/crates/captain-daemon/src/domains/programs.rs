@@ -1,6 +1,6 @@
 //! Which agent programs are on this computer, and whether the person is signed in to them. Quoll
 //! takes the one that is ready where nobody chose (Luke 12/25: a new computer must not need a setup).
-//! Both programs answer from what they stored, without a call to a model.
+//! They answer from what they stored, without a call to a model.
 
 use std::time::Duration;
 
@@ -30,6 +30,8 @@ pub enum Found {
 pub struct Programs {
     pub claude: Found,
     pub codex: Found,
+    /// Through the Antigravity CLI. Never taken by itself: it cannot plan or check yet.
+    pub gemini: Found,
 }
 
 impl Programs {
@@ -91,13 +93,15 @@ async fn look(cfg: &DaemonConfig) -> Programs {
         })
         .await
     };
-    let (claude, codex) = tokio::join!(
+    let (claude, codex, gemini) = tokio::join!(
         ask("claude-code", "claude", &["auth", "status"]),
         ask("codex", "codex", &["login", "status"]),
+        ask("gemini", "agy", &["login", "--status"]),
     );
     Programs {
         claude: claude_says(&claude),
-        codex: codex_says(&codex),
+        codex: code_says(&codex),
+        gemini: code_says(&gemini),
     }
 }
 
@@ -113,7 +117,8 @@ fn claude_says(out: &Output) -> Found {
     }
 }
 
-fn codex_says(out: &Output) -> Found {
+/// Codex and agy say it with their exit code.
+fn code_says(out: &Output) -> Found {
     match out.code {
         NOT_STARTED => Found::Missing,
         0 => Found::SignedIn,
@@ -141,6 +146,7 @@ mod tests {
             ("CAPTAIN_SIGN_IN_CHECK", "1"),
             ("CAPTAIN_CLAUDE_PATH", claude),
             ("CAPTAIN_CODEX_PATH", codex),
+            ("CAPTAIN_GEMINI_PATH", codex),
             ("PATH", "/usr/bin:/bin"),
         ];
         let vars = vars.map(|(k, v)| (k.to_owned(), v.to_owned()));
@@ -159,8 +165,8 @@ exit 1"#,
         let on = program(d.path(), "codex", "echo 'Logged in using ChatGPT' >&2");
         let found = Looks::default().fresh(&config(d.path(), &out, &on)).await;
         assert_eq!(
-            (found.claude, found.codex),
-            (Found::SignedOut, Found::SignedIn)
+            (found.claude, found.codex, found.gemini),
+            (Found::SignedOut, Found::SignedIn, Found::SignedIn)
         );
         assert!(found.only_codex());
 
@@ -169,8 +175,8 @@ exit 1"#,
             .fresh(&config(d.path(), &on, "/nonexistent/codex"))
             .await;
         assert_eq!(
-            (found.claude, found.codex),
-            (Found::SignedIn, Found::Missing)
+            (found.claude, found.codex, found.gemini),
+            (Found::SignedIn, Found::Missing, Found::Missing)
         );
         assert!(!found.only_codex());
     }

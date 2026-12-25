@@ -1,8 +1,8 @@
 {
-  "protocol": "1.88.0",
+  "protocol": "1.89.0",
   "methods": {
     "agents.choose": {
-      "summary": "Choose the model of a role, and with it Claude or Codex: a model's name, claude or codex for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",
+      "summary": "Choose the model of a role, and with it Claude, Codex or Gemini: a model's name, claude, codex or gemini for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",
       "examples": [
         "capi agents choose worker codex",
         "capi agents choose worker auto"
@@ -10,7 +10,7 @@
       "hidden": false
     },
     "agents.list": {
-      "summary": "Which of Claude and Codex is installed and signed in on this computer, and which model each role runs on.",
+      "summary": "Which of Claude, Codex and Gemini is installed and signed in on this computer, and which model each role runs on.",
       "examples": [
         "capi agents list"
       ],
