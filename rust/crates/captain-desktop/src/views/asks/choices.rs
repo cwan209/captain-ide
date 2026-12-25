@@ -16,12 +16,18 @@ pub type Choice = (char, String);
 const QUIET: usize = 220;
 /// More than these are no answers to pick from.
 const MOST: usize = 6;
+/// A quote is what the person decides about: only a very long one is cut.
+const QUOTE: usize = 1600;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asked {
     pub question: String,
     /// What the question rests on.
     pub context: String,
+    /// What was said after the question with a quote in it, such as words to be posted in the
+    /// person's name: they stand above the buttons. One could agree to them unseen, below (real
+    /// Claude, 12/25).
+    pub quoted: String,
     /// The answers in the text, with their letter or number.
     pub choices: Vec<Choice>,
     /// What was said after the question or the answers.
@@ -38,7 +44,13 @@ impl Asked {
             clip(text, hidden + if links > 1 { 2 * QUIET } else { QUIET })
         };
         let ((context, a), (notes, b)) = (cut(&self.context), cut(&self.notes));
-        (context, notes, a || b)
+        (context, notes, a || b || self.quote().1)
+    }
+
+    /// The quote as it stands on a folded card, and whether it was cut.
+    #[must_use]
+    pub fn quote(&self) -> (String, bool) {
+        clip(&self.quoted, QUOTE)
     }
 }
 
@@ -62,21 +74,39 @@ pub fn read(text: &str) -> Option<Asked> {
         return None;
     }
     let after = lead[end..].trim();
+    let has_quote = after.lines().any(is_quote);
+    let (quoted, after) = if has_quote { (after, "") } else { ("", after) };
     let mut said = vec![after, notes.trim()];
     said.retain(|s| !s.is_empty());
     Some(Asked {
         question: question.to_owned(),
         context: lead[..at].trim().to_owned(),
+        quoted: quoted.to_owned(),
         choices,
         notes: said.join("\n\n"),
     })
 }
 
-/// Where the last question stands, with those right before it.
+fn is_quote(line: &str) -> bool {
+    line.trim_start().starts_with('>')
+}
+
+/// Where the last question stands, with those right before it. One in a quote is somebody else's.
 fn question(text: &str) -> Option<(usize, usize)> {
-    let all = sentences(text);
+    let own: String = text
+        .split_inclusive('\n')
+        .map(|l| {
+            if is_quote(l) {
+                let words = l.trim_end_matches('\n');
+                format!("{}{}", " ".repeat(words.len()), &l[words.len()..])
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect();
+    let all = sentences(&own);
     let asks = |s: &(usize, usize)| {
-        let s = text[s.0..s.1].trim_end_matches(['*', '`', ')', '"', ' ']);
+        let s = text[s.0..s.1].trim_end_matches(['*', '`', ')', '"', ' ', '\n']);
         s.ends_with(['?', '？'])
     };
     let last = all.iter().rposition(asks)?;
@@ -361,6 +391,18 @@ mod tests {
         );
         // A pair of marks around more than the question is not cut in two.
         assert_eq!(read("**Read this. Delete it?**"), None);
+    }
+
+    #[test]
+    fn words_to_be_posted_stand_right_under_the_question() {
+        let a = read("在 #4 上这样回复 chloewirth？\n\n> No. Shall I add a test?\n> It is kept.\n\n依据是 a.ts。")
+            .unwrap_or_default();
+        assert_eq!(a.question, "在 #4 上这样回复 chloewirth？");
+        assert_eq!(
+            a.quoted,
+            "> No. Shall I add a test?\n> It is kept.\n\n依据是 a.ts。"
+        );
+        assert_eq!((a.notes.as_str(), a.quote().1), ("", false));
     }
 
     #[test]

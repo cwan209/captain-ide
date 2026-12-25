@@ -571,6 +571,28 @@ fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
     );
 }
 
+/// The words to be posted stood under the buttons, and the card was agreed to without them in sight
+/// (real Claude, 12/25).
+#[gpui_kit::test]
+fn words_to_be_posted_stand_above_the_buttons(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.loose_asks[0].kind = "question".into();
+    d.loose_asks[0].body =
+        "Answer mira on #4 like this?\n\n> It is kept. Shall I add a test?".into();
+    d.loose_asks[0].options = vec!["Post it".into(), "Not now".into()];
+    let app = open(cx, d);
+    app.window(cx, |w, _| {
+        let body = w.find("ask-a_1-body");
+        let said = body.label().unwrap_or_default();
+        assert!(
+            said.contains("#4 like this?\n> It is kept. Shall I"),
+            "{said}"
+        );
+        assert!(body.bounds().bottom() <= w.find("ask-a_1-0").bounds().top());
+        assert!(w.try_find("ask-a_1-notes").is_none());
+    });
+}
+
 /// Luke 12/23: a worker wrote its answers into the text; the card cut it inside the first one and
 /// had only a box.
 #[gpui_kit::test]
