@@ -185,6 +185,8 @@ fn a_turn_that_failed_says_why() {
     let of = |rest: &str| failed(&format!("{e}{rest}"));
     let busy = of("500, Message: internal, Status: UNAVAILABLE, Details: []");
     assert_eq!(busy, (ErrorKind::Api, true));
+    let offline = "generating and executing: doRequest: error sending request: Post \"https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse\": dial tcp: lookup generativelanguage.googleapis.com: no such host";
+    assert_eq!(failed(offline), (ErrorKind::Api, true));
     let gone = of("404, Message: models/gemini-9 is not found, Status: NOT_FOUND, Details: []");
     assert_eq!(gone, (ErrorKind::Model, false));
     let key = of("400, Message: API key not valid. Please pass a valid API key.");
