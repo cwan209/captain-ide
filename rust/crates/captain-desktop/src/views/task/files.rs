@@ -80,6 +80,36 @@ pub fn documents(diff: &Value) -> Vec<String> {
     kept(files.map(|f| f.path).filter(|p| rank(p) <= NOTES).collect())
 }
 
+/// Folders a repository keeps the pictures of its own product in.
+const ASSET_DIRS: [&str; 7] = [
+    "public",
+    "assets",
+    "static",
+    "images",
+    "img",
+    "icons",
+    "resources",
+];
+
+/// The pictures `code.diff` says a task added to show its work, not to ship them.
+#[must_use]
+pub fn pictures(diff: &Value) -> Vec<String> {
+    let diff: Diff = serde_json::from_value(diff.clone()).unwrap_or_default();
+    let added = |f: &Changed| matches!(f.status.as_str(), "added" | "untracked");
+    let own = |p: &String| p.split('/').any(|part| ASSET_DIRS.contains(&part));
+    let files = diff.files.into_iter().filter(added).map(|f| f.path);
+    kept(files.filter(|p| is_picture(p) && !own(p)).collect())
+}
+
+/// One the app can draw small.
+#[must_use]
+pub fn is_picture(path: &str) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp"
+    )
+}
+
 fn kept(mut files: Vec<String>) -> Vec<String> {
     files.retain(|f| {
         !f.split('/')
@@ -184,6 +214,14 @@ mod tests {
         let diff = json!({"files": [f("REPORT.md", "added"), f("README.md", "modified"),
             f("src/lib.rs", "added"), f("out/page.html", "untracked"), f("old.md", "deleted")]});
         assert_eq!(documents(&diff), ["out/page.html", "REPORT.md"]);
+    }
+
+    #[test]
+    fn pictures_of_the_work_are_not_those_of_the_product() {
+        let f = |path: &str, status: &str| json!({"path": path, "status": status, "tasks": []});
+        let diff = json!({"files": [f("docs/Home.PNG", "added"), f("public/logo.png", "added"),
+            f("shots/a.jpg", "modified"), f("REPORT.md", "added"), f("app/icon.svg", "added")]});
+        assert_eq!(pictures(&diff), ["docs/Home.PNG"]);
     }
 
     #[test]
