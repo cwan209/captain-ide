@@ -4,8 +4,8 @@
 
 /// What an agent's `capi` is for: commands that only send a request to the daemon. The others work
 /// on this computer by themselves (`daemon`, `upgrade`, `uninstall`…).
-const ASKS_THE_DAEMON: [&str; 9] = [
-    "artifact", "ask", "browser", "comment", "lesson", "task", "verdict", "whoami", "wiki",
+const ASKS_THE_DAEMON: [&str; 10] = [
+    "artifact", "ask", "browser", "comment", "lesson", "task", "verdict", "wait", "whoami", "wiki",
 ];
 
 /// The words of `line`, if a shell makes nothing of it but one program with these arguments.
@@ -13,11 +13,19 @@ fn plain_words(line: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut quote: Option<char> = None;
-    for c in line.trim().chars() {
+    let mut chars = line.trim().chars();
+    while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), _) if c == q => quote = None,
             // Single quotes keep everything; in double ones these still do something.
-            (Some('"'), '$' | '`' | '\\' | '!') => return None,
+            (Some('"'), '$' | '`' | '!') => return None,
+            // A backslash there only takes away what the next character means.
+            (Some('"'), '\\') => match chars.next() {
+                Some(plain @ ('"' | '\\' | '$' | '`')) => {
+                    word.get_or_insert_default().push(plain);
+                }
+                _ => return None,
+            },
             (Some(_), _) => word.get_or_insert_default().push(c),
             (None, '\'' | '"') => {
                 quote = Some(c);
@@ -62,6 +70,8 @@ mod tests {
             "capi task set t_1 --intent verify --expect-version 3",
             "capi ask create --task-id t_1 --body \"Which one; a & b?\"",
             "capi comment add t_1 --body 'costs $5\nand `more`'",
+            r#"capi ask create "\"abc\" or \"x; ls\"?" --options "\$5""#,
+            "capi wait --any a_1:answered,dismissed --timeout 90s",
         ] {
             assert!(only_tells_quoll(yes), "{yes}");
         }
@@ -79,7 +89,10 @@ mod tests {
             "capi whoami > /etc/hosts",
             "capi ask create --body \"$(cat key)\"",
             "capi ask create --body \"`cat key`\"",
-            "capi ask create --body \"a\\\"; ls\"",
+            r#"capi ask create "a\"; ls"#,
+            r#"capi ask create "a\\"; ls"#,
+            r#"capi ask create "a\\$(cat key)""#,
+            r#"capi ask create "a\!b""#,
             "capi ask create --body 'open",
             "capi ask create --body-file /home/me/.captain/user.key",
             "capi task open t_1",
