@@ -323,7 +323,7 @@ pub(super) fn section(seen: &[Check]) -> String {
     }
     let all: Vec<String> = seen.iter().map(Check::told).collect();
     format!(
-        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite). {NOT_YOURS}\n\n{}",
+        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Only where the exit code was hidden and the output below does not say itself that everything passed, run that one once. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite). {NOT_YOURS}\n\n{}",
         all.join("\n")
     )
 }

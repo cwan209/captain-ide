@@ -15,6 +15,8 @@ fn only_what_passes_has_to_be_shown() {
     let page = |p: &RecordParams| passed(shop, p).any(about_a_page);
     assert!(page(&verdict("pass", "all 2 criteria hold")));
     assert!(!about_a_page("the man page names --json"));
+    assert!(about_using_it("在浏览器里从报名到登录走一遍"));
+    assert!(!about_using_it("the sign-in page is as in the mockup"));
     let no = "- [unchecked] 在浏览器里走一遍: 没有 Chrome\n- [pass] 测试通过";
     assert!(!page(&verdict("partial", no)));
     let yes = "- [pass] 在浏览器里走一遍\n- [fail] 测试通过: 2 个失败";
@@ -69,10 +71,10 @@ fn what_quoll_saw_run_needs_no_second_run() {
 }
 
 #[tokio::test]
-async fn a_page_passes_once_the_check_opened_it() {
+async fn a_page_passes_once_the_check_used_it() {
     let h = Harness::new(true).await;
     let new = json!({"title": "Shop", "brief": "b", "phase": "approved",
-        "acceptance": "1. the shop works in a browser"});
+        "acceptance": "1. a walk through the shop in a browser"});
     let id = h.ok("task.create", new).await["task"]["id"].clone();
     let id = id.as_str().unwrap().to_owned();
     h.domains.worktrees.ensure(&id).await.unwrap();
@@ -80,20 +82,25 @@ async fn a_page_passes_once_the_check_opened_it() {
     let run = out["verifierRunId"].as_str().unwrap().to_owned();
     let all = json!({"result": "pass", "passed": 1, "total": 1, "summary": "all 1 criteria hold"});
     let p: RecordParams = serde_json::from_value(all).unwrap();
-    let opens = |url: &str| {
+    let does = |kind: &str, action: &str, url: &str| {
+        let payload = json!({"tabId": "b_1", "url": url, "action": action});
         let p = BrowserRecordParams {
-            kind: "browser.opened".into(),
+            kind: format!("browser.{kind}"),
             root_task_id: id.clone(),
-            payload: serde_json::from_value(json!({"tabId": "b_1", "url": url})).unwrap(),
+            payload: serde_json::from_value(payload).unwrap(),
         };
         h.store
             .command_as(&format!("run:{run}"), |c, ctx| c.browser_record(ctx, &p))
             .unwrap();
     };
-    opens("about:blank");
+    does("opened", "", "about:blank");
     let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
     assert!(e.body.message.contains("opened none"), "{e}");
-    opens("http://localhost:3000/");
+    does("opened", "", "http://localhost:3000/");
+    does("acted", "goto", "http://localhost:3000/list");
+    let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
+    assert!(e.body.message.contains("only looked"), "{e}");
+    does("acted", "click", "http://localhost:3000/list");
     h.domains.verify.record_from_verifier(&run, &p).unwrap();
 }
 

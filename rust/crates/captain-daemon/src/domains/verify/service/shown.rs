@@ -24,6 +24,20 @@ const PAGE: [&str; 11] = [
     "页面",
 ];
 
+/// Of those, words of one that asks to use the page. With `curl` and a look at the first screen a
+/// verifier passed "walk through it", and a column was cut off behind the sign-in (real Claude, 12/25).
+const USE: [&str; 9] = [
+    "walk",
+    "click",
+    "走一遍",
+    "走完",
+    "走通",
+    "点击",
+    "点开",
+    "点一",
+    "操作一遍",
+];
+
 /// Programs that start something of the repository's.
 const RUNNERS: [&str; 20] = [
     "npm", "pnpm", "yarn", "npx", "bun", "make", "just", "cargo", "go", "python", "python3",
@@ -39,6 +53,11 @@ const READERS: [&str; 20] = [
 fn about_a_page(text: &str) -> bool {
     let text = text.to_lowercase();
     PAGE.iter().any(|w| text.contains(w))
+}
+
+fn about_using_it(text: &str) -> bool {
+    let words = text.to_lowercase();
+    about_a_page(text) && USE.iter().any(|w| words.contains(w))
 }
 
 /// The words that a run of what a criterion names must have; without any, any run will do.
@@ -118,9 +137,18 @@ fn refused(what: String, hint: &str) -> CaptainError {
     ))
 }
 
+/// What a check did with the work's pages.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Looked {
+    Not,
+    Opened,
+    /// Clicked, typed or pressed a key.
+    Used,
+}
+
 impl Verify {
     /// A look at a mockup is none at the work: it opens no address.
-    fn opened_a_page(&self, run_id: &str) -> Result<bool, CaptainError> {
+    fn looked(&self, run_id: &str) -> Result<Looked, CaptainError> {
         let events = self.store.query(|c| {
             c.read_events(&ReadEventsParams {
                 since: 0,
@@ -130,11 +158,18 @@ impl Verify {
                 ..ReadEventsParams::default()
             })
         })?;
-        Ok(events.iter().any(|e| {
-            let url = e.payload.get("url").and_then(|u| u.as_str());
-            matches!(e.kind.as_str(), "browser.opened" | "browser.acted")
-                && url.is_some_and(|u| u.starts_with("http"))
-        }))
+        let looks = events.iter().map(|e| {
+            let text = |key: &str| e.payload.get(key).and_then(|v| v.as_str());
+            if !text("url").is_some_and(|u| u.starts_with("http")) {
+                return Looked::Not;
+            }
+            match (e.kind.as_str(), text("action")) {
+                ("browser.acted", Some("click" | "type" | "press")) => Looked::Used,
+                ("browser.opened" | "browser.acted", _) => Looked::Opened,
+                _ => Looked::Not,
+            }
+        });
+        Ok(looks.max().unwrap_or(Looked::Not))
     }
 
     /// What this check ran, and what the daemon ran or saw run on the same files.
@@ -181,11 +216,22 @@ impl Verify {
         {
             return Ok(());
         }
-        if page && !self.opened_a_page(&run.id)? {
+        let looked = if page {
+            self.looked(&run.id)?
+        } else {
+            Looked::Used
+        };
+        if looked == Looked::Not {
             return Err(refused(
                 "a criterion of this task or a subtask is about a page, and this check opened none"
                     .into(),
                 "start the work's server and look with `capi browser check http://localhost:<port>/<path>`",
+            ));
+        }
+        if looked == Looked::Opened && passed(&task.acceptance, p).any(about_using_it) {
+            return Err(refused(
+                "a criterion is about using the pages, and this check only looked at them".into(),
+                "go through them with `capi browser open <address> --json` and `capi browser do <tab> \"click <name>\" \"see <text>\"`",
             ));
         }
         let Some(ran) = self.ran(task, run)? else {
