@@ -260,14 +260,16 @@ impl<'a> Look<'a> {
         self.runs_of(id).iter().any(at_work) || (self.out.checking)(id)
     }
 
-    /// Whether an agent is at work on the task, or leads it or is about to.
+    /// Whether an agent is at work on the task or under it, a finished subtask included, or leads it
+    /// or is about to.
     pub(super) fn busy(&self, n: &TaskNode) -> bool {
         let leads = |p: &&TaskNode| {
             let mut runs = self.runs_of(&p.task.id).iter();
             (self.out.preparing)(&p.task.id)
                 || runs.any(|r| r.role == RunRole::Leader && at_work(r))
         };
-        self.at_work_on(&n.task.id) || self.above(n).iter().any(leads)
+        let under = self.tree(&n.task.id);
+        under.iter().any(|t| self.at_work_on(&t.task.id)) || self.above(n).iter().any(leads)
     }
 
     /// A card about the task or its subtree, or a question an agent above asked: the person has

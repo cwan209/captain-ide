@@ -122,12 +122,14 @@ impl Runs {
 
     /// A new worker on a task that waits for its check: there is work to do again, and that work is
     /// what gets checked. Left at verify, handing it over would change nothing, so nobody checked it
-    /// and the task stood still (exploratory test, 12/23). A resumed worker only carries on.
+    /// and the task stood still (exploratory test, 12/23). Nor may it stay finished: a leader had a
+    /// new worker mend a done subtask, which kept its tick, and a card said that nobody had taken it
+    /// up (real use, 12/25). A resumed worker only carries on.
     fn back_to_work(&self, task_id: Option<&str>) {
         let Some(id) = task_id else { return };
         let moved = self.store.move_task(id, |_, t| {
             Ok(match t.intent {
-                TaskIntent::Verify => TaskIntent::Todo,
+                TaskIntent::Verify | TaskIntent::Done => TaskIntent::Todo,
                 other => other,
             })
         });
