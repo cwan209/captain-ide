@@ -1,4 +1,4 @@
-//! Settings page: a read-only view of the keys in `~/.captain/config.json` that change how
+//! Settings page: which AI does what ([`agents`]), and a read-only view of the keys in `~/.captain/config.json` that change how
 //! Captain behaves, and a button that opens the file in the editor. The file is the settings
 //! (decision 12/14: a config file, not a settings UI); the daemon reads it at each use, so an edit
 //! applies without a restart. Read here straight from disk, like `capi`: the app and the daemon
@@ -7,6 +7,9 @@
 //! Values that may hold secrets (MCP server commands, env and headers) are never shown: only
 //! names. What the page does not know is listed by name only, for the same reason ([`file`]).
 
+pub mod agents;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod agents_view;
 pub mod browser;
 pub mod file;
 mod keys;
