@@ -289,7 +289,7 @@ impl Core {
 
 /// A `decision` page from the person's answer to a question, linked to the question's task.
 pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Result<WikiPage> {
-    let question = without_trial(&ask.body);
+    let question = as_asked(&ask.body);
     let first = question
         .lines()
         .find(|l| !l.trim().is_empty())
@@ -350,10 +350,16 @@ fn with_line_breaks(text: &str) -> String {
     out
 }
 
-/// The question without the `[trial tr_…]` the daemon puts before what a version of an eval asks.
-fn without_trial(body: &str) -> &str {
-    body.strip_prefix("[trial ")
+/// The question without what the daemon puts before it: `[trial tr_…]` where a version of an eval
+/// asks, and a line that names the task where a leader ended its turn with a question
+/// (`scheduler/leader_questions.rs`). As the page's title that line hid what was decided.
+pub(crate) fn as_asked(body: &str) -> &str {
+    let body = body
+        .strip_prefix("[trial ")
         .and_then(|b| b.split_once("] "))
+        .map_or(body, |(_, rest)| rest);
+    body.split_once('\n')
+        .filter(|(l, _)| l.starts_with("The leader of ") && l.ends_with(" is waiting on you:"))
         .map_or(body, |(_, rest)| rest)
 }
 

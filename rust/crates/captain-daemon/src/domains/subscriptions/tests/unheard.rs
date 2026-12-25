@@ -184,3 +184,55 @@ async fn an_approval_is_no_card_and_a_merge_closes_the_card_about_a_review() {
     h.watch.subscriptions.service.retire_finished().unwrap();
     assert_eq!(about(&h), Vec::<String>::new());
 }
+
+/// Two agents solved one conflict, and the second result conflicted with the first (real Claude,
+/// 12/25).
+#[tokio::test]
+async fn the_news_of_a_conflict_names_the_subtask_that_solved_it() {
+    let h = H::new().await;
+    let ws = h.dir.path().join("ws");
+    init_repo(&ws);
+    let hub = h.dir.path().join("hub.git");
+    let hub = hub.to_str().unwrap();
+    sh_git(&ws, &["clone", "-q", "--bare", ".", hub]);
+    sh_git(&ws, &["remote", "add", "origin", hub]);
+    let root = create(
+        &h.store,
+        json!({"title": "Shop", "repo": ws.to_str().unwrap()}),
+    );
+    let wr = h.worktrees.ensure(&root.id).await.unwrap();
+    commit_file(Path::new(&wr.path), "a.txt", "mine\n");
+    let kid = create(&h.store, json!({"title": "Merge it", "parentId": root.id}));
+    let wk = h.worktrees.ensure(&kid.id).await.unwrap();
+    commit_file(&ws, "a.txt", "theirs\n");
+    sh_git(&ws, &["push", "-q", "origin", "HEAD:main"]);
+    let main = sh_git(&ws, &["rev-parse", "HEAD"]);
+    let solve = ["merge", "-q", "--no-edit", "-X", "ours", &main];
+    sh_git(Path::new(&wk.path), &solve);
+
+    let worker = live_run(&h.store, Some(&root.id), RunRole::Worker);
+    h.watch(json!({"taskId": root.id, "match": {"kind": {"eq": "pr.conflict"}}, "actions": [{"do": "wake_run"}]}));
+    let c = change(
+        "pr.conflict",
+        "conflict@abc",
+        "conflicts with its base",
+        json!({}),
+    );
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN"}))],
+        &[("acme/app#12", c)],
+    );
+    for _ in 0..40 {
+        wait().await;
+        if !h.sends().is_empty() {
+            break;
+        }
+    }
+    let sends = h.sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert_eq!(sends[0].0, worker.id);
+    assert!(
+        sends[0].1.contains("\"Merge it\" has this conflict"),
+        "{sends:?}"
+    );
+}

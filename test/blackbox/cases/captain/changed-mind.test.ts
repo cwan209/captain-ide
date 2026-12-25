@@ -1,6 +1,6 @@
 // Real Claude, 12/25: "until 18:00, not 23:00" became a task that quoted nobody. Its verifier held it
 // against the approved plan, and a card asked the person what they had said four minutes before.
-import type { Task, TaskNode } from '@captain/protocol';
+import type { Run, Task, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
@@ -40,6 +40,32 @@ describe.skipIf(!realDaemonAvailable())(
       };
       await expect.poll(brief, { timeout: 40_000 }).toContain(`“until 18:00, not 23:00” (${how})`);
       expect(await brief()).toContain('- Until 23:00');
+    });
+
+    // Said on the task's own page it reached only the leader (exploratory HS168, 12/25).
+    test('said to the leader or in a comment on the plan it stands in every brief below', async () => {
+      const w = await world({ agents: { leader: 'leader-waits', worker: 'idle' } });
+      const { task: root } = await w.capJson<{
+        task: Task;
+      }>`task new Booking --no-repo --phase draft`;
+      const { task: list } = await w.capJson<{
+        task: Task;
+      }>`task new List --parent ${root.id} --phase draft --brief b --acceptance ok`;
+      const parts = { goal: 'g', decisions: [{ choice: 'Until 23:00', why: 'w' }] };
+      await w.capJson`plan write ${root.id} --expect-version 0 --parts ${JSON.stringify(parts)}`;
+      const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+      await w.capJson`plan approve ${root.id} --expect-version ${now.version}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+      const state = async () => (await w.capJson<{ run: Run }>`run get ${run.id}`).run.state;
+      await expect.poll(state, { timeout: 40_000 }).toBe('idle');
+      await w.capJson`run send ${run.id} --text ${'until 18:00, not 23:00'}`;
+      await w.capJson`comment add ${root.id} --field plan_prose --quote ${'Until 23:00'} --body ${'and no Sundays'}`;
+
+      const brief = async () => (await w.capJson<{ brief: string }>`task brief ${list.id}`).brief;
+      await expect
+        .poll(brief, { timeout: 20_000 })
+        .toContain('“until 18:00, not 23:00” (said to the agent that leads “Booking”)');
+      expect(await brief()).toContain('“and no Sundays” (a comment on “Until 23:00” in the plan)');
     });
   },
 );

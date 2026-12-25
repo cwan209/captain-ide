@@ -28,6 +28,11 @@ impl Integration {
         {
             tracing::error!(task = parent, error = %e, "could not close the cards of merged subtasks");
         }
+        if let Err(e) = &res
+            && self.waits_for_agent(parent, e)
+        {
+            return;
+        }
         if let Err(e) = self.tell(parent, res.err().as_ref()) {
             tracing::error!(task = parent, error = %e, "could not tell that a merge failed");
         }

@@ -3,7 +3,7 @@
 //! by someone outside the repo) never wake an agent: they become an ask for the user (§22.4).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock, OnceLock, Weak};
 use std::time::Duration;
 
 use captain_adapters::text::js_prefix;
@@ -125,6 +125,9 @@ impl From<&DaemonConfig> for SubsConfig {
 /// The nearest live leader at or above a task (the asks domain's routing rule).
 pub type LeaderFor = Box<dyn Fn(&str) -> Option<Run> + Send + Sync>;
 
+/// What to tell a task's agent beside the news of a conflict: a subtask that solved it already.
+pub type SolvedBelow = HeadOf;
+
 /// The task worktree's HEAD, or none: a moved HEAD is work, merge commits included.
 pub type HeadOf = Arc<dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
@@ -193,6 +196,7 @@ pub struct Subscriptions {
     cfg: SubsConfig,
     leader_for: LeaderFor,
     head_of: Option<HeadOf>,
+    pub solved_below: OnceLock<SolvedBelow>,
     me: Weak<Self>,
     coalescer: Arc<Coalescer>,
     outbox: Outbox,
@@ -314,6 +318,7 @@ impl Subscriptions {
                 cfg,
                 leader_for,
                 head_of,
+                solved_below: OnceLock::new(),
                 me: me.clone(),
                 coalescer,
                 handling,
