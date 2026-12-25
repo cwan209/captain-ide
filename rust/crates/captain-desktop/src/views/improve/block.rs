@@ -98,7 +98,7 @@ impl Improve {
                         b.open.clear();
                     }
                     Ok(_) => {}
-                    // Nobody asked for the kept one, and a daemon before 1.74.0 has none.
+                    // Nobody asked for the kept one, and a daemon before 1.76.0 has none.
                     Err(_) if saved => {}
                     Err(e) => b.problem = Some(crate::views::problem::reason(&e)),
                 }
