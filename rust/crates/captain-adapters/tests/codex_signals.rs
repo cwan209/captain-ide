@@ -229,3 +229,29 @@ fn only_the_persons_words_pass_as_theirs() {
     assert_eq!(typed(MessageSource::User), "\u{1b}[200~go on\u{1b}[201~\r");
     assert!(typed(MessageSource::Relay).contains("[from Quoll, not typed by the person]\ngo on"));
 }
+
+/// Codex 0.169 has no hook for a request that failed, and the last attempt may come sooner than
+/// Quoll knows: the log says of the turn that it failed.
+#[test]
+fn a_turn_that_failed_is_read_in_the_log() {
+    let log = RawSignal::Log(
+        concat!(
+            r#"{"timestamp":"2026-12-25T14:31:29.197Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-25T14:32:02.619Z","type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,"error":{"message":"unexpected status 401 Unauthorized: bad key"}}}"#,
+            "\n",
+        )
+        .to_owned(),
+    );
+    let events = told(&log, RunState::Working, &plan(false));
+    let [AgentEvent::Error { kind, message, .. }] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(*kind, ErrorKind::Auth);
+    assert_eq!(
+        message,
+        "Codex: unexpected status 401 Unauthorized: bad key"
+    );
+    // A hook told it already.
+    assert_eq!(told(&log, RunState::Errored, &plan(false)), []);
+}
