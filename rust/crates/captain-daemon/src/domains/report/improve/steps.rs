@@ -6,8 +6,10 @@ use std::sync::Arc;
 use captain_core::TaskIntent;
 use captain_protocol::CaptainError;
 
+use super::super::hints::Lang;
 use super::super::{Report, off_thread};
 use super::gather::{MOST_TASKS, families, told};
+use super::shown::repeated;
 
 /// Below this, over all tasks, a script is not worth the person's look.
 const WORTH_MS: u64 = 10 * 60_000;
@@ -29,18 +31,10 @@ pub struct Step {
 }
 
 impl Step {
-    /// What was counted, for the person. Time the agents spent looking and thinking is in it, and
-    /// "× 50" was read as fifty commands (Mac mini 12/25).
+    /// What was counted, for the person.
     #[must_use]
-    pub fn counted(&self, chinese: bool) -> String {
-        let (name, runs, min) = (&self.name, self.runs, self.ms / 60_000);
-        if chinese {
-            format!("{runs} 次 agent 运行用到 {name}，共 {min} 分钟，包括看和判断的时间")
-        } else {
-            format!(
-                "{name} in {runs} agent runs, {min} minutes in all, looking and judging included"
-            )
-        }
+    pub fn counted(&self, lang: Lang) -> String {
+        repeated(&self.name, self.runs, self.ms).pick(lang)
     }
 }
 
