@@ -216,6 +216,27 @@ export function keepBuild(size: number, free: number): boolean {
   return size <= KEPT_MAX && free >= KEPT_FREE;
 }
 
+/** The Mac has no room for a check, which says nothing about the PR. */
+export class NoRoom extends Error {}
+/** The commit itself may not be checked here, until its PR gets a new one. */
+export class Refused extends Error {}
+
+/** How the status of a check that could not run begins; watch-plan.ts takes both again by itself. */
+export const WAITS = { room: 'waits for disk space', retry: 'could not run, tries again' } as const;
+
+/**
+ * The status after `e` stopped a check. Only a refused commit is an error: Quoll calls its owner
+ * for a red check (Luke 12/25), and nobody can mend a full disk or a lost network in a PR.
+ */
+export function stopped(e: unknown): { state: 'pending' | 'error'; description: string } {
+  const why = (e instanceof Error ? e.message : String(e)).split('\n')[0] ?? '';
+  if (e instanceof Refused) return { state: 'error', description: why };
+  return {
+    state: 'pending',
+    description: `${e instanceof NoRoom ? WAITS.room : WAITS.retry}: ${why}`,
+  };
+}
+
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */
 export function diskProblem(free: number, need: number): string {
   if (free >= need + RESERVE) return '';

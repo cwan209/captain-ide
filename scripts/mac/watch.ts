@@ -13,8 +13,8 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { waitingFor } from '../../test/runs/runs.ts';
 import { OUR_NAMES, RELEASE_REPO } from '../release/ci-run.ts';
-import { checkRuns, makeRoom } from './kept-build.ts';
-import { KEPT_FREE } from './plan.ts';
+import { buildBytes, CHECK_DIR, checkRuns, freeBytes, makeRoom } from './kept-build.ts';
+import { BUILD_BYTES, diskProblem, KEPT_FREE } from './plan.ts';
 import { eligible, linuxGreen, nextCheck, wanted, type Candidate } from './watch-plan.ts';
 
 const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false } } });
@@ -68,6 +68,13 @@ for (;;) {
   }
   // Whatever else filled the disk since the last check: other jobs come before a warm build.
   if (!values['dry-run'] && makeRoom(KEPT_FREE)) say('deleted the kept build: the disk runs short');
+  // Statuses stay as they are: PRs wait for the Mac, and one that ran into this would say no more.
+  // The kept build counts as free, because check.ts goes on from it or deletes it.
+  const full = diskProblem(freeBytes() + buildBytes(CHECK_DIR), BUILD_BYTES.check);
+  if (full !== '') {
+    say(full);
+    break;
+  }
   const next = nextCheck(candidates()).map(String);
   const names = next.join(' ');
   if (values['dry-run']) {
