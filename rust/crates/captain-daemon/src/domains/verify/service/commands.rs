@@ -3,6 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use captain_core::domains::verdicts::RecordVerdictParams;
+use captain_core::{Run, Task, Verdict, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 
 use super::super::shell::{CommandResult, Jail};
@@ -46,6 +48,45 @@ impl Verify {
             tracing::info!(task = task_id, "a commit came during the verify commands");
         }
         Ok(None)
+    }
+
+    /// Records how the person's commands ended. The verdict, if one failed: the check is over.
+    pub(super) async fn commands_ended(
+        &self,
+        task: &Task,
+        commands: &[String],
+        results: &[CommandResult],
+        worker: Option<&Run>,
+        live: &Live<'_>,
+    ) -> Result<Option<Verdict>, CaptainError> {
+        let failed = results.iter().find(|r| !r.ok);
+        // Before the verdict: whoever hears of it reads them at once.
+        if let (Some(_), Some(w)) = (failed, worker) {
+            live.keep(&self.rt.config.runs_dir, std::slice::from_ref(&w.id));
+        }
+        let verdict = self.record(&RecordVerdictParams {
+            task_id: task.id.clone(),
+            run_id: worker.map(|w| w.id.clone()),
+            verifier_run_id: None,
+            stage: VerdictStage::Commands,
+            result: if failed.is_none() {
+                VerdictResult::Pass
+            } else {
+                VerdictResult::Fail
+            },
+            passed: None,
+            total: None,
+            summary: failed.map_or_else(
+                || format!("verify commands passed: {}", commands.join(", ")),
+                |f| format!("`{}` failed:\n{}", f.command, f.output),
+            ),
+        })?;
+        if failed.is_none() {
+            return Ok(None);
+        }
+        self.lock().in_flight.remove(&task.id);
+        self.failed(task, &verdict, worker).await?;
+        Ok(Some(verdict))
     }
 
     /// Whether the check that began at event `since` is still the task's, and at its commands.
