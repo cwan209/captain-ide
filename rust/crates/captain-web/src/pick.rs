@@ -48,7 +48,7 @@ impl Pick {
 /// What switches it on or off in a page.
 #[must_use]
 pub fn switch(on: bool) -> String {
-    format!("globalThis.quollPicking = {on}; dispatchEvent(new Event('quollpick')); null")
+    format!("globalThis.quollPicking = {on}; globalThis.quollSwitched?.(); null")
 }
 
 #[cfg(test)]
