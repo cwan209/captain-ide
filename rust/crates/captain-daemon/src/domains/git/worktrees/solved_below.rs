@@ -9,10 +9,10 @@ use super::Worktrees;
 use crate::run_control::short_id;
 
 impl Worktrees {
-    /// What the agent of `task_id` is told beside the news of a conflict with the default branch:
-    /// that an open subtask's branch has it solved. `None`: none has, or git could not tell.
-    pub async fn solved_below(&self, task_id: &str) -> Option<String> {
-        match self.solver_below(task_id).await {
+    /// What the agent of `task_id` is told beside the news that its PR conflicts with `base`: that an
+    /// open subtask's branch has it solved. `None`: none has, or git could not tell.
+    pub async fn solved_below(&self, task_id: &str, base: &str) -> Option<String> {
+        match self.solver_below(task_id, base).await {
             Ok(text) => text,
             Err(e) => {
                 tracing::warn!(task_id, error = %e, "could not look for a subtask that solved a conflict");
@@ -21,7 +21,11 @@ impl Worktrees {
         }
     }
 
-    async fn solver_below(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
+    async fn solver_below(
+        &self,
+        task_id: &str,
+        base: &str,
+    ) -> Result<Option<String>, CaptainError> {
         let mut open = Vec::new();
         for w in self.store().query(captain_core::Core::worktrees_all)? {
             let t = self.task(&w.task_id)?;
@@ -41,7 +45,9 @@ impl Worktrees {
             return Ok(None);
         };
         let repo = std::path::Path::new(&rec.repo);
-        let (default, onto) = self.fetch_default(repo).await?;
+        // A stacked PR conflicts with the one below it, and two agents solved that too (real Claude,
+        // 12/25).
+        let onto = self.fetch_branch(repo, base).await?;
         let merges = async |id: &str| {
             let tip = format!("refs/heads/{}", self.branch_of(id));
             let both = ["merge-tree", "--write-tree", &tip, &onto];
@@ -54,7 +60,7 @@ impl Worktrees {
         for t in open {
             if merges(&t.id).await == 0 {
                 return Ok(Some(format!(
-                    "Its open subtask {} \"{}\" has this conflict with {default} solved already, on its branch {}. Do not solve it a second time: that work comes into your branch when the subtask is done, and Quoll pushes it. Solve it yourself only if that subtask is given up.",
+                    "Its open subtask {} \"{}\" has this conflict with {base} solved already, on its branch {}. Do not solve it a second time: that work comes into your branch when the subtask is done, and Quoll pushes it. Solve it yourself only if that subtask is given up.",
                     short_id(&t.id),
                     t.title,
                     self.branch_of(&t.id)
@@ -89,22 +95,40 @@ mod tests {
         let kid = create(&f.store, json!({"title": "kid", "parentId": root.id}));
         let wk = f.wt.ensure(&kid.id).await.unwrap();
         let dir = Path::new(&wk.path);
-        assert_eq!(f.wt.solved_below(&root.id).await, None, "no conflict");
+        assert_eq!(
+            f.wt.solved_below(&root.id, "main").await,
+            None,
+            "no conflict"
+        );
 
         commit_file(&ws, "a.txt", "theirs\n");
         sh_git(&ws, &["push", "-q", "origin", "HEAD:main"]);
-        assert_eq!(f.wt.solved_below(&root.id).await, None, "nobody solved it");
+        assert_eq!(
+            f.wt.solved_below(&root.id, "main").await,
+            None,
+            "nobody solved it"
+        );
 
         // `ours` stands for a solution by hand.
         let main = sh_git(&ws, &["rev-parse", "HEAD"]);
         sh_git(dir, &["merge", "-q", "--no-edit", "-X", "ours", &main]);
-        let told = f.wt.solved_below(&root.id).await.unwrap();
+        let told = f.wt.solved_below(&root.id, "main").await.unwrap();
         assert!(
             told.contains("\"kid\"") && told.contains(&f.wt.branch_of(&kid.id)),
             "{told}"
         );
 
+        // Its PR is stacked on another one, which has other work in the same place.
+        sh_git(&ws, &["checkout", "-q", "-b", "lower", "HEAD~1"]);
+        commit_file(&ws, "a.txt", "below\n");
+        sh_git(&ws, &["push", "-q", "origin", "lower"]);
+        assert_eq!(f.wt.solved_below(&root.id, "lower").await, None);
+        let lower = sh_git(&ws, &["rev-parse", "HEAD"]);
+        sh_git(dir, &["merge", "-q", "--no-edit", "-X", "ours", &lower]);
+        let told = f.wt.solved_below(&root.id, "lower").await.unwrap();
+        assert!(told.contains("conflict with lower solved"), "{told}");
+
         set_intent(&f.store, &kid.id, TaskIntent::Cancelled);
-        assert_eq!(f.wt.solved_below(&root.id).await, None, "given up");
+        assert_eq!(f.wt.solved_below(&root.id, "main").await, None, "given up");
     }
 }

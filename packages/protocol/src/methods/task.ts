@@ -377,7 +377,7 @@ export const taskMethods = defineMethods('task', {
     },
   }),
 
-  /** Since 1.74.0. Asks a model once, unless `saved`. */
+  /** Since 1.76.0. Asks a model once, unless `saved`. */
   improve: method({
     summary:
       'What could go better, from the tasks of the same repository: at most three points, each with what was counted and what to change. First what saves you being called back, then time, then tokens. Takes up to two minutes; --saved shows the last answer.',

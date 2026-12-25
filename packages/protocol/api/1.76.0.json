@@ -1,5 +1,5 @@
 {
-  "version": "1.74.0",
+  "version": "1.76.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -8076,7 +8076,8 @@
               "brief",
               "acceptance",
               "plan_prose",
-              "node"
+              "node",
+              "mockup"
             ],
             "type": "string"
           },
@@ -8092,6 +8093,42 @@
           "quote": {
             "maxLength": 2000,
             "type": "string"
+          },
+          "spot": {
+            "properties": {
+              "at": {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "hash": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "page": {
+                "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                "type": "string"
+              },
+              "width": {
+                "maximum": 10000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "x": {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "y": {
+                "maximum": 1000,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "page"
+            ],
+            "type": "object"
           },
           "suffix": {
             "maxLength": 200,
@@ -8247,6 +8284,7 @@
                   "acceptance",
                   "plan_prose",
                   "node",
+                  "mockup",
                   "code"
                 ],
                 "type": "string"
@@ -8275,6 +8313,43 @@
               "rootId": {
                 "pattern": "^t_[0-9a-f]{32}$",
                 "type": "string"
+              },
+              "spot": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "hash": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "page": {
+                    "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                    "type": "string"
+                  },
+                  "width": {
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "page"
+                ],
+                "type": "object"
               },
               "state": {
                 "enum": [
@@ -8559,6 +8634,7 @@
                     "acceptance",
                     "plan_prose",
                     "node",
+                    "mockup",
                     "code"
                   ],
                   "type": "string"
@@ -8587,6 +8663,43 @@
                 "rootId": {
                   "pattern": "^t_[0-9a-f]{32}$",
                   "type": "string"
+                },
+                "spot": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "maxLength": 1000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "hash": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "page": {
+                      "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                      "type": "string"
+                    },
+                    "width": {
+                      "maximum": 10000,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 1000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 1000,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "page"
+                  ],
+                  "type": "object"
                 },
                 "state": {
                   "enum": [
@@ -8876,6 +8989,7 @@
                   "acceptance",
                   "plan_prose",
                   "node",
+                  "mockup",
                   "code"
                 ],
                 "type": "string"
@@ -8904,6 +9018,43 @@
               "rootId": {
                 "pattern": "^t_[0-9a-f]{32}$",
                 "type": "string"
+              },
+              "spot": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "hash": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "page": {
+                    "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                    "type": "string"
+                  },
+                  "width": {
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "page"
+                ],
+                "type": "object"
               },
               "state": {
                 "enum": [
@@ -9118,6 +9269,7 @@
                   "acceptance",
                   "plan_prose",
                   "node",
+                  "mockup",
                   "code"
                 ],
                 "type": "string"
@@ -9146,6 +9298,43 @@
               "rootId": {
                 "pattern": "^t_[0-9a-f]{32}$",
                 "type": "string"
+              },
+              "spot": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "hash": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "page": {
+                    "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                    "type": "string"
+                  },
+                  "width": {
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "page"
+                ],
+                "type": "object"
               },
               "state": {
                 "enum": [
@@ -9359,6 +9548,7 @@
                   "acceptance",
                   "plan_prose",
                   "node",
+                  "mockup",
                   "code"
                 ],
                 "type": "string"
@@ -9387,6 +9577,43 @@
               "rootId": {
                 "pattern": "^t_[0-9a-f]{32}$",
                 "type": "string"
+              },
+              "spot": {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "hash": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "type": "string"
+                  },
+                  "page": {
+                    "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                    "type": "string"
+                  },
+                  "width": {
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "x": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "y": {
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "page"
+                ],
+                "type": "object"
               },
               "state": {
                 "enum": [
@@ -9610,6 +9837,7 @@
                     "acceptance",
                     "plan_prose",
                     "node",
+                    "mockup",
                     "code"
                   ],
                   "type": "string"
@@ -9638,6 +9866,43 @@
                 "rootId": {
                   "pattern": "^t_[0-9a-f]{32}$",
                   "type": "string"
+                },
+                "spot": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "maxLength": 1000,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "hash": {
+                      "pattern": "^[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    "page": {
+                      "pattern": "^#[A-Za-z][A-Za-z0-9_-]{0,59}$",
+                      "type": "string"
+                    },
+                    "width": {
+                      "maximum": 10000,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "x": {
+                      "maximum": 1000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "y": {
+                      "maximum": 1000,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "page"
+                  ],
+                  "type": "object"
                 },
                 "state": {
                   "enum": [

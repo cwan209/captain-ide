@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { TaskIdSchema } from '../ids.ts';
 import { TimestampSchema } from '../common.ts';
 
-/** `task.improve` (1.74.0): what could go better across the tasks of one repository. */
+/** `task.improve` (1.76.0): what could go better across the tasks of one repository. */
 export const ImprovementSchema = z.object({
   /** What it saves first: the person's attention, else time, else tokens. */
   saves: z.enum(['attention', 'time', 'tokens']),

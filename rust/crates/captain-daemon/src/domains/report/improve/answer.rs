@@ -1,4 +1,4 @@
-//! `task.improve` (1.74.0): counts, asks, and keeps the answer, so that it can be looked at again
+//! `task.improve` (1.76.0): counts, asks, and keeps the answer, so that it can be looked at again
 //! without paying for it.
 
 use std::path::PathBuf;

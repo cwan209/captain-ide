@@ -64,6 +64,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(30, "lessons_tidied", "0030_lessons_tidied.sql"),
     migration!(31, "ask_goes_on_with", "0031_ask_goes_on_with.sql"),
     migration!(32, "plan_mockup", "0032_plan_mockup.sql"),
+    migration!(33, "mockup_comments", "0033_mockup_comments.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.

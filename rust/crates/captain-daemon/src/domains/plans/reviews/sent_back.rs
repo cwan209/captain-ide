@@ -3,7 +3,7 @@
 use std::sync::{Arc, PoisonError};
 
 use captain_adapters::Origin;
-use captain_core::{AskKind, CommentListParams, CommentThreadState, Core};
+use captain_core::{AskKind, CommentField, CommentListParams, CommentThreadState, Core};
 use captain_protocol::CaptainError;
 
 use super::{PLAN_REVIEW_SEND_BACK, PlanReviews, draft_roots, planner, reviews_of, was_sent_back};
@@ -37,14 +37,10 @@ impl PlanReviews {
                 .first()
                 .map(|c| c.body.replace('\n', " "))
                 .unwrap_or_default();
-            let on = if t.field == captain_core::CommentField::Node {
-                String::new()
-            } else {
-                format!(
-                    " on {} \"{}\"",
-                    t.field.as_str(),
-                    utf16_prefix(&t.quote, 60)
-                )
+            let on = match t.field {
+                CommentField::Node => String::new(),
+                CommentField::Mockup => format!(" on {}", t.on_mockup()),
+                field => format!(" on {} \"{}\"", field.as_str(), utf16_prefix(&t.quote, 60)),
             };
             out.push(format!(
                 "- {}{on}: {}",

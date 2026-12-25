@@ -56,7 +56,8 @@ pub struct CodeComments {
 }
 
 /// The agent that does this task: the leader of one with subtasks, else its worker. Its run may
-/// have ended. `None`: none yet, or only a trial's, which cannot be written to.
+/// have ended. Where a version was picked from an eval and nobody went on with it since, the agent of
+/// that version. `None`: none yet, or only versions nobody picked, which cannot be written to.
 pub fn agent(core: &Core, task_id: &str) -> Result<Option<Run>, CaptainError> {
     let node = core.task_get(task_id)?.task;
     for id in [&node.current_run_id, &node.task.leader_run_id]
@@ -68,7 +69,9 @@ pub fn agent(core: &Core, task_id: &str) -> Result<Option<Run>, CaptainError> {
             return Ok(Some(run));
         }
     }
-    Ok(None)
+    (node.task.picked_run_id.as_ref())
+        .map(|id| Ok(core.run_get(id)?.run))
+        .transpose()
 }
 
 /// What the agent reads. `replies`: further words in threads it has seen.
