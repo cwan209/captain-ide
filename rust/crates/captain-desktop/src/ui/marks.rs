@@ -1,5 +1,5 @@
-//! The two Markdown marks agents put in one-line and short texts, for places too small for a full
-//! Markdown view: `code` and `- ` bullets. Everything else stays as written.
+//! The Markdown marks agents put in short texts, for places too small for a full Markdown view:
+//! `code`, fenced code and `- ` bullets. Everything else stays as written.
 
 use std::ops::Range;
 
@@ -80,15 +80,47 @@ pub fn keep_names(line: &str) -> String {
     out
 }
 
+/// The lines of each fenced block, from its opening fence to its closing one. One without a closing
+/// fence, as in a text that was cut, is none.
+fn fences(lines: &[&str]) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut open = None;
+    for (n, line) in lines.iter().enumerate() {
+        let line = line.trim();
+        match open {
+            None if line.starts_with("```") => open = Some(n),
+            Some(from) if line == "```" => {
+                out.push(from..n);
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// `text` without its marks, and where its code is.
 #[must_use]
 pub fn marked(text: &str) -> (String, Vec<Range<usize>>) {
     let mut out = String::with_capacity(text.len());
     let mut code = Vec::new();
-    for (n, line) in text.lines().enumerate() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut fences = fences(&lines).into_iter().peekable();
+    let mut n = 0;
+    while let Some(line) = lines.get(n) {
         if n > 0 {
             out.push('\n');
         }
+        if let Some(fence) = fences.next_if(|f| f.start == n) {
+            let start = out.len();
+            out.push_str(&lines[fence.start + 1..fence.end].join("\n"));
+            if start < out.len() {
+                code.push(start..out.len());
+            }
+            n = fence.end + 1;
+            continue;
+        }
+        n += 1;
         let body = line.trim_start();
         let line = if let Some(rest) = body.strip_prefix("- ") {
             out.push_str(&line[..line.len() - body.len()]);
@@ -210,6 +242,14 @@ mod tests {
         let spans: Vec<&str> = code.into_iter().map(|r| &text[r]).collect();
         assert_eq!(spans, ["old-logs", "a"]);
         assert_eq!(marked("```\nx").0, "```\nx");
+    }
+
+    #[test]
+    fn fenced_code_loses_its_fences_and_is_shown_as_written() {
+        let (text, code) = marked("改了 `a`：\n```sql\nSELECT `x`\n- 1\n```\n好\n```\n```\n```odd");
+        assert_eq!(text, "改了 a：\nSELECT `x`\n- 1\n好\n\n```odd");
+        let spans: Vec<&str> = code.into_iter().map(|r| &text[r]).collect();
+        assert_eq!(spans, ["a", "SELECT `x`\n- 1"]);
     }
 
     #[test]

@@ -123,11 +123,28 @@ fn escape_closes_and_resolve_resolves(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+    let press = |cx: &mut TestAppContext, f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            f(window, cx);
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.update(|cx| {
+            let p = page.read(cx);
+            (p.thread.is_some(), p.reply.read(cx).value().to_string())
+        })
+    };
+    let written = press(cx, &|w, cx| w.input("半句", cx));
+    assert_eq!(written, (true, "半句".into()), "one key does not lose it");
     cx.update_window(handle.into(), |_, window, cx| {
-        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("plan-reply-cancel", cx);
+        window.render_frame(cx);
+        window.click("plan-card-th_1", cx);
+        window.render_frame(cx);
     })
     .unwrap();
-    assert!(cx.update(|cx| page.read(cx).thread.is_none()));
+    assert!(!press(cx, &|_, _| {}).0, "nothing written: it shuts");
     cx.update_window(handle.into(), |_, window, cx| {
         window.click("plan-card-th_1", cx);
         window.render_frame(cx);
