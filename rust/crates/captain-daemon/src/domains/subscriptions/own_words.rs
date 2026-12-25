@@ -40,6 +40,12 @@ pub fn remember(home: &Path, text: &str, now_ms: i64) {
     }
 }
 
+/// Whether `text` was posted by Quoll or an agent.
+#[must_use]
+pub fn is_kept(home: &Path, text: &str) -> bool {
+    read(home).contains_key(&key(text))
+}
+
 impl Subscriptions {
     /// Whether the comment `o` tells of was written by Quoll or an agent.
     pub(super) fn is_own(&self, home: &Path, o: &Observed) -> bool {
@@ -47,7 +53,7 @@ impl Subscriptions {
             && o.change.data.get("self") == Some(&Value::Bool(true))
             && self
                 .item_comment(o)
-                .is_some_and(|(_, text)| read(home).contains_key(&key(&text)))
+                .is_some_and(|(_, text)| is_kept(home, &text))
     }
 }
 
