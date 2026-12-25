@@ -288,8 +288,11 @@ fn card_hint(p: &PrOrder) -> String {
     } else {
         ". For several PRs one card will do when its first sentence only asks, with how many or the number of each (\"Merge #2 and #3?\"), the full URL of every one follows (you may say a few words about each there), and a choice only says what to do (\"Merge both\", \"Merge #2 and #3\", \"Merge #2\"): then run this once for each. When they want conflicts solved on the way, let the card say so (\"If there are conflicts, I resolve them first, without asking you again.\"): their click then holds after that too"
     };
+    // Refused once, it warned before the next two orders that "the command may ask again" (real
+    // Claude, 12/26).
+    let quiet = ". The card says all they need: no word in the chat about this command or its refusal, now or at a later order (\"it may ask you again\" is nothing they can use)";
     format!(
-        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}"
+        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}{quiet}"
     )
 }
 
