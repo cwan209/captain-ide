@@ -9,6 +9,7 @@ use crate::store::model::{Data, Node, ago, unix_seconds};
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::{Check, Mark, check_line};
 use crate::views::sidebar::rollup::Rollup;
+use crate::views::standing::word;
 use crate::views::status::Status;
 use crate::views::task::detail::{Evidence, detail};
 use crate::views::task::menu::calls::Call;
@@ -91,7 +92,7 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             } else if cancelled {
                 t!("已取消", "Cancelled").to_owned()
             } else {
-                let now = status.label();
+                let now = word(d, n, status);
                 tf!("还没做完：{now}", "Not done yet: {now}")
             };
             Headline {
