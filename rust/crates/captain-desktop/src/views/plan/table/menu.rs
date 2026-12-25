@@ -43,6 +43,8 @@ fn chip(label: &SharedString, cx: &App) -> impl IntoElement {
         .border_1()
         .border_color(Tone::Border.hsla(cx))
         .bg(Tone::Surface.hsla(cx))
+        // Drawn by itself, so it takes no colour from the page: it was black on black.
+        .text_color(Tone::Text.hsla(cx))
         .text_sm()
         .child(label.clone())
 }
