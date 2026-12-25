@@ -34,16 +34,15 @@ pub fn install(cx: &mut App) {
         let Route::Task { id, .. } = nav::navigator(cx).read(cx).current().clone() else {
             return;
         };
-        let main = nav::store(cx).read(cx).data().root_of(&id) == id;
-        if let Some(tab) = TaskTab::shown(main).nth(show.0) {
+        if let Some(tab) = TaskTab::ALL.into_iter().nth(show.0) {
             nav::go(Route::Task { id, tab }, cx);
         }
     });
 }
 
-/// What a tab's key does on a main task's page or a subtask's, for the tooltip that names the key.
+/// What a tab's key does on a task's page, for the tooltip that names the key.
 #[must_use]
-pub fn show(tab: TaskTab, main: bool) -> Option<ShowTab> {
-    let at = TaskTab::shown(main).position(|t| t == tab)?;
+pub fn show(tab: TaskTab) -> Option<ShowTab> {
+    let at = TaskTab::ALL.into_iter().position(|t| t == tab)?;
     (at < KEYS.len()).then_some(ShowTab(at))
 }

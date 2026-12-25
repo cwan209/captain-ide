@@ -15,8 +15,8 @@ use captain_client::Env;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable as _, SharedString,
-    Subscription, TestSupportExt as _, Window, div,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, SharedString, Subscription,
+    TestSupportExt as _, Window, div,
 };
 
 use super::detail::detail;
@@ -49,7 +49,6 @@ use crate::views::problem::was_offline;
 use crate::views::report::page::ReportTab;
 use crate::views::result::page::ResultTab;
 use crate::views::sidebar::menu::Say;
-use crate::views::tree::picture::TreeView;
 use crate::views::trial::page::TrialPage;
 
 mod check;
@@ -72,7 +71,6 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
 /// The tabs other lines build; each is made on first show and kept.
 #[derive(Default)]
 struct Tabs {
-    tree: Option<Entity<TreeView>>,
     plan: Option<Entity<PlanPage>>,
     result: Option<Entity<ResultTab>>,
     report: Option<Entity<ReportTab>>,
@@ -169,7 +167,6 @@ impl TaskPage {
     fn new(id: &str, tab: TaskTab, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let root = store.read(cx).data().root_of(id).to_owned();
-        let main = root == id;
         let links = cx.new(|_| LinksPanel::default());
         let prs = cx.new(|cx| PrStrip::new(store.clone(), id.to_owned(), cx));
         let detail = cx.new(|cx| DetailPanel::new(store.clone(), cx));
@@ -211,7 +208,7 @@ impl TaskPage {
             opened: id.to_owned(),
             away: false,
             seen: false,
-            tab: tab.on(main),
+            tab,
             focus: cx.focus_handle(),
             detail,
             side,
@@ -260,9 +257,8 @@ impl TaskPage {
     fn moved(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
             Route::Task { id, tab } if *id == self.opened => {
-                let tab = tab.on(self.is_main());
-                let back = tab == TaskTab::Work && self.tab != TaskTab::Work;
-                self.tab = tab;
+                let back = *tab == TaskTab::Work && self.tab != TaskTab::Work;
+                self.tab = *tab;
                 let returned = std::mem::take(&mut self.away);
                 if returned {
                     self.beside.again();
@@ -303,7 +299,6 @@ impl TaskPage {
         }
     }
 
-    /// A main task's page has the tree; a subtask's does not.
     fn is_main(&self) -> bool {
         self.opened == self.root
     }
@@ -323,8 +318,6 @@ impl TaskPage {
             return;
         }
         root.clone_into(&mut self.root);
-        self.tabs.tree = None;
-        self.tab = self.tab.on(self.is_main());
     }
 
     fn data_changed(&mut self, cx: &mut Context<Self>) {
@@ -341,7 +334,7 @@ impl TaskPage {
                 let to = if tree {
                     Route::Task {
                         id: self.root.clone(),
-                        tab: TaskTab::Tree,
+                        tab: TaskTab::Plan,
                     }
                 } else {
                     Route::Home
@@ -542,7 +535,7 @@ impl TaskPage {
         }
     }
 
-    /// The tree, R's plan tab and E's report and trial tabs, pointed at the selected task.
+    /// R's plan tab and E's report and trial tabs, pointed at the selected task.
     fn other_tab(
         &mut self,
         tab: TaskTab,
@@ -553,23 +546,6 @@ impl TaskPage {
         let data = self.store.read(cx).data().clone();
         let store = self.store.clone();
         match tab {
-            TaskTab::Tree => {
-                let page = cx.entity().downgrade();
-                let root = self.root.clone();
-                let v = self
-                    .tabs
-                    .tree
-                    .get_or_insert_with(|| {
-                        let say: Say = Rc::new(move |text, failed, cx| {
-                            let _ = page.update(cx, |p, cx| p.say(text, failed, cx));
-                        });
-                        cx.new(|cx| TreeView::new(store, root, say, cx))
-                    })
-                    .clone();
-                let focus = v.read(cx).focus_handle(cx);
-                self.take_keys(tab, focus, window, cx);
-                v.into_any_element()
-            }
             TaskTab::Plan => {
                 let v = self
                     .tabs
@@ -577,7 +553,7 @@ impl TaskPage {
                     // By its task, not its tree: the page follows a task that is moved.
                     .get_or_insert_with(|| cx.new(|cx| PlanPage::new(sel, window, cx)))
                     .clone();
-                let focus = v.read(cx).focus_handle();
+                let focus = v.read(cx).focus_handle(cx);
                 self.take_keys(tab, focus, window, cx);
                 v.into_any_element()
             }

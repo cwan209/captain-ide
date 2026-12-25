@@ -11,11 +11,10 @@ use crate::views::library::{self, Shelf};
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TaskTab {
-    /// The whole tree, on a main task's page only.
-    Tree,
+    /// The plan beside the tree of its tasks.
+    Plan,
     #[default]
     Work,
-    Plan,
     Code,
     Report,
     Trial,
@@ -24,35 +23,19 @@ pub enum TaskTab {
 }
 
 impl TaskTab {
-    pub const ALL: [Self; 7] = [
-        Self::Tree,
-        Self::Work,
+    /// In the order a page's bar shows them.
+    pub const ALL: [Self; 6] = [
         Self::Plan,
+        Self::Work,
         Self::Code,
         Self::Report,
         Self::Trial,
         Self::Result,
     ];
 
-    /// The tabs a page has, in the order its bar shows them.
-    pub fn shown(main: bool) -> impl Iterator<Item = Self> {
-        Self::ALL.into_iter().filter(move |t| t.on(main) == *t)
-    }
-
-    /// The tab itself where the page has it: only a main task's has the tree.
-    #[must_use]
-    pub fn on(self, main: bool) -> Self {
-        if self == Self::Tree && !main {
-            Self::Work
-        } else {
-            self
-        }
-    }
-
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Tree => t!("任务树", "Task tree"),
             Self::Work => t!("工作区", "Workspace"),
             Self::Result => t!("结果", "Result"),
             Self::Plan => t!("计划", "Plan"),
@@ -106,13 +89,13 @@ impl Route {
         }
     }
 
-    /// Where a click on a task leads: a main task opens on its tree, any other one, or a main task
-    /// nothing was split off yet, on its work.
+    /// Where a click on a task leads: a main task opens on its plan and tree, any other one, or a
+    /// main task nothing was split off yet, on its work.
     #[must_use]
     pub fn opening(data: &Data, id: &str) -> Self {
         let main = data.node(id).is_some_and(|n| n.parent_id.is_none());
         let tab = if main && data.children(id).next().is_some() {
-            TaskTab::Tree
+            TaskTab::Plan
         } else {
             TaskTab::Work
         };
@@ -323,7 +306,7 @@ mod tests {
         // A main task opens on its tree, a part of it on its work.
         let tree = Route::Task {
             id: "a".into(),
-            tab: TaskTab::Tree,
+            tab: TaskTab::Plan,
         };
         assert_eq!(r.crumbs(&data)[1].1, tree);
         assert_eq!(r.crumbs(&data)[2].1, Route::task("b"));

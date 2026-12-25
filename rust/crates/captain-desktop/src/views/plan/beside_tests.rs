@@ -1,0 +1,88 @@
+//! The tree of tasks beside the plan, over the demo's plan of three layers.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AppContext as _, Bounds, ElementId, Entity, Pixels, SharedString, TestAppContext, WindowHandle,
+    base::Root, point, px,
+};
+
+use super::page::PlanPage;
+use super::sections::Section;
+use super::split::{MIN, REST};
+use super::toc_tests::{click, open, row, there};
+use crate::demo::{plan::ROOT, shop};
+
+fn place(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    let id = ElementId::from(SharedString::from(id.to_owned()));
+    // The width follows what the last paint measured.
+    for _ in 0..3 {
+        cx.update_window(handle.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(handle.into(), |_, window, _| window.find(id).bounds())
+        .unwrap()
+}
+
+fn chosen(page: &Entity<PlanPage>, cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| {
+        let tree = page.read(cx).tree(cx).expect("the plan has parts");
+        tree.read(cx).chosen().map(str::to_owned)
+    })
+}
+
+#[gpui_kit::test]
+fn the_page_is_half_tree_and_half_plan(cx: &mut TestAppContext) {
+    let (handle, _) = open(1400., cx);
+    let tree = place(handle, "plan-tree", cx);
+    assert!((tree.size.width - px(700.)).abs() < px(2.), "{tree:?}");
+    let text = place(handle, "plan-doc", cx);
+    assert!((text.left() - tree.right()).abs() < px(1.));
+    // Neither goes below what it needs.
+    let (handle, _) = open(800., cx);
+    let tree = place(handle, "plan-tree", cx);
+    assert!(
+        (tree.size.width - px(800. - REST)).abs() < px(2.),
+        "{tree:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_line_between_them_drags(cx: &mut TestAppContext) {
+    let (handle, _) = open(1400., cx);
+    let drag = |to: f32, cx: &mut TestAppContext| {
+        let line = place(handle, "plan-tree-edge", cx).center();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.drag(line, point(px(to), line.y), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        place(handle, "plan-tree", cx).size.width
+    };
+    assert!((drag(500., cx) - px(500.)).abs() < px(4.));
+    assert!((drag(5., cx) - px(MIN)).abs() < px(1.));
+    assert!((drag(1390., cx) - px(1400. - REST)).abs() < px(1.));
+}
+
+#[gpui_kit::test]
+fn a_task_on_the_tree_and_the_plan_stay_together(cx: &mut TestAppContext) {
+    let (handle, page) = open(1400., cx);
+    let (part, task) = (shop::id("10"), shop::id("12"));
+    // One of its tasks is a page like the part itself (Luke 12/25: "recursive"): it alone, all open.
+    click(handle, &format!("node-{task}"), cx);
+    assert!(there(handle, &row("12"), cx) && !there(handle, &row("11"), cx));
+    assert!(there(handle, &format!("table-addline-{task}"), cx));
+    assert_eq!(chosen(&page, cx), Some(task));
+    // The way up is over it.
+    click(handle, &format!("plan-up-{part}"), cx);
+    assert!(there(handle, &row("12"), cx) && there(handle, &row("11"), cx));
+    click(handle, &format!("node-{part}"), cx);
+    cx.update(|cx| assert_eq!(page.read(cx).section(), Some(Section::Part(part.clone()))));
+    assert_eq!(chosen(&page, cx), Some(part));
+    // The plan goes somewhere by itself: the tree follows.
+    cx.update(|cx| page.update(cx, |p, cx| p.choose(Section::Part(shop::id("30")), cx)));
+    assert_eq!(chosen(&page, cx), Some(shop::id("30")));
+    click(handle, &format!("node-{ROOT}"), cx);
+    cx.update(|cx| assert_eq!(page.read(cx).section(), Some(Section::Overview)));
+}

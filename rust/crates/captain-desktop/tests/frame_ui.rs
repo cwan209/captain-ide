@@ -35,7 +35,7 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     // The parent crumb opens the main task, on its tree.
     let tree = Route::Task {
         id: "t_root".into(),
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     };
     app.window(cx, |w, cx| w.click("crumb-1", cx));
     assert_eq!(app.route(cx), tree);

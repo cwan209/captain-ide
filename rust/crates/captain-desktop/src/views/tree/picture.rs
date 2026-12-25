@@ -18,8 +18,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 
-use super::camera::{Camera, Scene};
-use super::flow::{Layout, around, layout};
+use super::camera::{Camera, SMALLEST, Scene};
+use super::flow::{AT_LEAST, Layout, around, beside, layout};
 use super::items::{Item, chain, items, nests, waits};
 use super::shape::{Flow, Rect};
 use crate::app::nav;
@@ -36,7 +36,10 @@ use crate::views::task::detail_view::DetailPanel;
 mod input;
 mod node;
 mod overlay;
+mod plan;
 mod scene;
+
+pub use plan::{Note, TreeEvent};
 
 /// The task [`show`] was last asked for and the tree of it has not shown yet.
 #[derive(Default)]
@@ -50,7 +53,7 @@ pub fn show(id: &str, cx: &mut App) {
     cx.set_global(Wanted(Some(id.to_owned())));
     let to = Route::Task {
         id: root,
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     };
     nav::go(to, cx);
 }
@@ -105,9 +108,11 @@ pub struct TreeView {
     store: Entity<Store>,
     /// Where the right-click menu says how it went.
     say: Say,
+    listens: bool,
     detail: Entity<DetailPanel>,
     /// What the chosen task waits on the person for.
     asks: Option<Entity<Cards>>,
+    beside: plan::Beside,
     _subs: [Subscription; 2],
 }
 
@@ -130,8 +135,15 @@ impl Focusable for TreeView {
 
 impl TreeView {
     /// The tree of the main task `root`: a plan still to be read with all its layers, any other one
-    /// with its subtasks shut.
-    pub fn new(store: Entity<Store>, root: String, say: Say, cx: &mut Context<Self>) -> Self {
+    /// with its subtasks shut. It `listens` to [`show`] on the page of the main task, where that goes:
+    /// the kept page of a subtask would take the word from it.
+    pub fn new(
+        store: Entity<Store>,
+        root: String,
+        say: Say,
+        listens: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subs = [
             cx.subscribe(&store, |this, store, _: &Changed, cx| {
                 let data = store.read(cx).data().clone();
@@ -164,8 +176,10 @@ impl TreeView {
             area: Rc::new(Cell::new(Rect::default())),
             store,
             say,
+            listens,
             detail,
             asks: None,
+            beside: plan::Beside::default(),
             _subs: subs,
         };
         this.open_draft();
@@ -190,7 +204,7 @@ impl TreeView {
     }
 
     fn show_wanted(&mut self, cx: &mut Context<Self>) {
-        let mine = |id: &String| self.data.root_of(id) == self.root;
+        let mine = |id: &String| self.listens && self.data.root_of(id) == self.root;
         let wanted = cx.try_global::<Wanted>().and_then(|w| w.0.clone());
         if let Some(id) = wanted.filter(mine) {
             cx.set_global(Wanted(None));
@@ -244,9 +258,15 @@ impl TreeView {
         {
             return Rc::clone(p);
         }
+        self.open_what_fits(width);
         let items = items(&self.data, &self.root, &self.opened);
-        let flow = Flow::of(width);
-        let layout = layout(&items, &waits(&self.data, &items), flow);
+        let waits = waits(&self.data, &items);
+        let (flow, layout) = if self.beside_plan() {
+            beside(&items, &waits, width)
+        } else {
+            let flow = Flow::of(width);
+            (flow, layout(&items, &waits, flow))
+        };
         let p = Rc::new(Picture {
             items,
             layout,
@@ -265,6 +285,11 @@ impl TreeView {
             at: self.looking.as_deref().and_then(|id| p.place(id)),
             area: (area.w, area.h),
             flow: p.flow,
+            least: if self.beside_plan() {
+                AT_LEAST
+            } else {
+                SMALLEST
+            },
             text: self.text,
         }
     }
@@ -286,11 +311,24 @@ impl TreeView {
 
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.choose(Some(id.to_owned()), cx);
+        self.clicked(id, cx);
+        if self.beside_plan() {
+            self.bring(id, cx);
+        } else {
+            self.reveal(id);
+        }
+    }
+
+    fn reveal(&mut self, id: &str) {
         let scene = self.scene();
         let p = self.picture();
         if let Some(r) = p.card_at(id) {
             // The least move that keeps it beside its details.
-            let covered = overlay::covers(scene.area.0);
+            let covered = if self.details_show() {
+                overlay::covers(scene.area.0)
+            } else {
+                0.
+            };
             self.camera.show(r, covered, &scene);
         }
     }
@@ -306,16 +344,27 @@ impl TreeView {
         self.opened.extend(chain(&self.data, id));
         self.opened.insert(id.to_owned());
         self.picture = None;
-        self.choose(None, cx);
+        if self.beside_plan() {
+            return self.bring(id, cx);
+        }
+        self.leave(cx);
         self.look(Some(id.to_owned()), cx);
     }
 
     fn fold(&mut self, id: &str, cx: &mut Context<Self>) {
         self.opened.remove(id);
         self.picture = None;
-        self.choose(None, cx);
+        if self.beside_plan() {
+            return self.shut_beside(id, cx);
+        }
+        self.leave(cx);
         let above = chain(&self.data, id).pop();
         self.look(above, cx);
+    }
+
+    /// The details make room for what opens or shuts.
+    fn leave(&mut self, cx: &mut Context<Self>) {
+        self.choose(None, cx);
     }
 
     fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -338,6 +387,7 @@ impl TreeView {
         } else {
             self.opened = nests(&self.data, &self.root).into_iter().collect();
         }
+        self.touched();
         self.picture = None;
         self.look(None, cx);
     }
@@ -347,6 +397,9 @@ impl TreeView {
     fn show(&mut self, id: &str, cx: &mut Context<Self>) {
         if id == self.root || self.data.node(id).is_none() {
             return self.look(None, cx);
+        }
+        if self.beside_plan() {
+            return self.select(id, cx);
         }
         if self.data.children(id).next().is_some() {
             return self.unfold(id, cx);
@@ -399,6 +452,7 @@ impl Picture {
 impl Render for TreeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.text = crate::ui::text_size::scale(window);
+        self.bring_due(cx);
         let p = self.picture();
         let empty = p.items.is_empty();
         let picture = if empty {

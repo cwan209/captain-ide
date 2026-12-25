@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
-use super::plan::{AT, ROOT, node, review, section, thread};
-use crate::store::{Store, model::Data};
+use super::plan::{AT, ROOT, known, node, review, section, thread};
+use crate::store::Store;
 
 /// `(id ending, parent's, title, brief, acceptance, wave)`, in the order of the plan.
 type Task = (
@@ -272,17 +272,21 @@ fn threads() -> [Value; 3] {
 /// A fake store that answers the plan page's reads with this plan.
 #[must_use]
 pub fn store() -> Store {
-    let mut s = Store::fake(Data::default());
+    let mut s = Store::fake(known(nodes(), &deps()));
     let threads = threads();
     s.answer_with(move |method, _| Ok::<_, CaptainError>(answer(method, &threads)));
     s
+}
+
+fn deps() -> Value {
+    json!(WAITS.map(|(a, b)| json!({"blockerId": id(a), "blockedId": id(b)})))
 }
 
 fn answer(method: &str, threads: &[Value]) -> Value {
     match method {
         "task.tree" => json!({
             "nodes": nodes(),
-            "deps": WAITS.map(|(a, b)| json!({"blockerId": id(a), "blockedId": id(b)})),
+            "deps": deps(),
         }),
         "plan.get" => doc(),
         "comment.list" => json!({"threads": threads}),

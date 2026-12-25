@@ -17,7 +17,6 @@ use super::anchor::highlights;
 use super::compose::About;
 use super::document::Row;
 use super::page::PlanPage;
-use super::sections::of_task;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -185,7 +184,8 @@ impl PlanPage {
     /// Scrolls to a task's row; `false` when the table was not drawn yet and only its top is known:
     /// then it is there to ask again on the next frame.
     pub(super) fn go_to_task(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        self.choose(of_task(&self.data, id), cx);
+        self.bring_up(Some(id), cx);
+        self.mark_on_tree(id, cx);
         let down = self.table.update(cx, |t, cx| t.point_at(id, cx));
         self.doc.go_to_task(down.unwrap_or_default());
         cx.notify();

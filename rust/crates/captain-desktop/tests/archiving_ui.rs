@@ -126,12 +126,18 @@ fn a_finished_task_says_it_without_moving_the_rows(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_page_title_and_the_tree_show_it_at_once(cx: &mut TestAppContext) {
-    for (tab, at, shown) in [
-        (TaskTab::Work, "detail-title", &["detail-title"][..]),
+    for (tab, at, shown, notice) in [
         (
-            TaskTab::Tree,
+            TaskTab::Work,
+            "detail-title",
+            &["detail-title"][..],
+            "task-notice",
+        ),
+        (
+            TaskTab::Plan,
             "node-t_root",
             &["node-t_root", "node-t_a", "node-t_b"],
+            "plan-notice",
         ),
     ] {
         let app = support::open(cx, data());
@@ -150,7 +156,7 @@ fn the_page_title_and_the_tree_show_it_at_once(cx: &mut TestAppContext) {
         send(cx, &answer, Err(no));
         let after: Vec<_> = shown.iter().map(|id| label(&app, cx, id)).collect();
         assert_eq!(after, before);
-        let why = label(&app, cx, "task-notice").unwrap();
+        let why = label(&app, cx, notice).unwrap();
         assert!(why.starts_with("归档不了："), "{why}");
     }
 }

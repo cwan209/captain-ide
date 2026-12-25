@@ -148,7 +148,7 @@ mod screens {
             out: out.to_owned(),
         };
         run.shot(&mut cx, "05-plan-parts-overview");
-        run.line(&mut cx, &format!("click id:plan-go-{}", shop::id("10")));
+        run.line(&mut cx, &format!("click id:node-{}", shop::id("10")));
         run.line(&mut cx, "frame 2");
         run.line(&mut cx, "scroll 700 500 0 900");
         run.shot(&mut cx, "05b-plan-one-part");

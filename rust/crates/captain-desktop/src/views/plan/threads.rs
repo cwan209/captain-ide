@@ -57,8 +57,8 @@ impl PlanPage {
             self.lay_out(cx);
         }
         let card = self.talk.iter().find(|c| c.id == id);
-        if let Some(s) = card.and_then(|c| self.section_of(c)) {
-            self.choose(s, cx);
+        if let Some(about) = card.and_then(|c| self.task_of(c)) {
+            self.bring_up(Some(&about), cx);
         }
         match words {
             Some(r) => self.doc.reveal(&r, cx),
