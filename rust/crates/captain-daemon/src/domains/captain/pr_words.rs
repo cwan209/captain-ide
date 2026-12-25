@@ -24,10 +24,11 @@ pub use awaits::awaits_checks;
 pub use both::agrees_in_chat;
 use both::only_about;
 use ranges::{TWO_OR_MORE, in_full};
+use said_yes::without_their_yes;
 pub use several::{is_named, is_of_others};
 use solve::without_solving;
 pub use solve::{promises_to_solve, says_to_solve};
-pub use when_done::{holds_up, names_no_task, no_leave, speaks_of_merging};
+pub use when_done::{WANTS_FIRST, holds_up, names_no_task, no_leave, speaks_of_merging};
 
 mod after_checks;
 mod agreed;
@@ -39,6 +40,7 @@ mod given;
 mod in_order;
 mod own;
 mod ranges;
+mod said_yes;
 mod several;
 mod solve;
 mod when_done;
@@ -388,6 +390,9 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     let mut words = in_full(&own_lines(said.words), &known);
     if text.is_none() {
         words = only_about(&words, action);
+    }
+    if action == Action::Merge {
+        without_their_yes(&words.clone()).clone_into(&mut words);
     }
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.

@@ -200,8 +200,18 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
     expect(await asQuoll(w, MERGE)).toContain('已合并');
   });
 
+  // Real Claude, 12/25: the one that was to be merged got a card as well.
+  test('is kept for the one of two tasks in a message that nobody wants to look at', async () => {
+    const other = '那个告别语做完我要自己看一眼';
+    const { keep } = await wished(`加一个问候语，做完直接合，${other}`);
+    expect(await keep(`--words '做完直接合'`)).toContain('--not-about');
+    const both = `--words '做完直接合' --not-about`;
+    expect(await keep(`${both} '我要自己看一眼'`)).toContain('names no other task');
+    expect(await keep(`${both} '${other}'`)).toContain('for this task only');
+  });
+
   test('is not kept with a condition', async () => {
     const { keep } = await wished('加一个问候语，做完直接合并，除非动到数据格式');
-    expect(await keep(`--words '做完直接合并'`)).toContain('Do not promise it');
+    expect(await keep(`--words '做完直接合并'`)).toMatch(/do not promise it/i);
   });
 });
