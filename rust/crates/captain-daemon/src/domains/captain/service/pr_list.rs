@@ -287,7 +287,7 @@ fn moved_on(
 #[derive(Debug)]
 pub(super) struct Ended {
     keys: InFlightFile<i64>,
-    /// Those whose checks passed.
+    /// Those whose checks passed or failed, or that ended before.
     passed: InFlightFile<i64>,
     sources: OnceLock<Arc<Sources>>,
     news: Mutex<News>,
@@ -454,7 +454,8 @@ impl Captain {
         if approves || matches!(kind, "pr.merged" | "pr.closed" | "pr.approved") {
             self.ended_prs.keys.set(&o.item_key, now);
         }
-        if kind == "pr.ci_passed" {
+        // They may have asked to hear of its checks: how those ended, or that nothing is left to wait for.
+        if ["pr.ci_passed", "pr.ci_failed", "pr.merged", "pr.closed"].contains(&kind) {
             self.ended_prs.passed.set(&o.item_key, now);
         }
     }
