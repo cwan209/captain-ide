@@ -1,20 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-  <rect width="96" height="96" fill="#14555A"/>
-  <path d="M58 60C66 65 72 72 86 75C90 76 90 82 86 82C72 84 60 78 50 68Z" fill="#9C6140"/>
-  <circle cx="50" cy="42" r="23" fill="none" stroke="#B5764C" stroke-width="20"/>
-  <g fill="#fff">
-    <circle cx="33" cy="27" r="3.6"/>
-    <circle cx="48" cy="18" r="3.6"/>
-    <circle cx="64" cy="24" r="3.6"/>
-    <circle cx="73" cy="38" r="3.6"/>
-    <circle cx="70" cy="54" r="3.2"/>
+  <rect width="96" height="96" fill="#A99BFF"/>
+  <circle cx="24" cy="36" r="15" fill="#2E2A3A"/>
+  <circle cx="24" cy="37" r="8.5" fill="#F79AA8"/>
+  <g transform="matrix(-1 0 0 1 96 0)">
+  <circle cx="24" cy="36" r="15" fill="#2E2A3A"/>
+  <circle cx="24" cy="37" r="8.5" fill="#F79AA8"/>
   </g>
-  <circle cx="23" cy="46" r="8.5" fill="#9C6140"/>
-  <circle cx="23" cy="47" r="4.6" fill="#F59AA6"/>
-  <circle cx="40" cy="44" r="9.5" fill="#C4845A"/>
-  <circle cx="40" cy="45" r="5.4" fill="#F59AA6"/>
-  <path d="M11 65C10 52 20 46 32 47C46 48 54 60 67 67C70 69 69 74 65 74C53 77 41 82 29 81C18 80 12 74 11 65Z" fill="#C4845A"/>
-  <path d="M17 77C28 71 46 73 67 67C70 69 69 74 65 74C53 77 41 82 29 81C24 80.5 20 79 17 77Z" fill="#FFF3E3"/>
-  <path d="M34 62Q40 68.5 46 64" stroke="#17141C" stroke-width="3.6" stroke-linecap="round" fill="none"/>
-  <circle cx="67" cy="70" r="4.8" fill="#F59AA6"/>
+  <path d="M48 27C68 27 83 41 83 60C83 72 74 80 66 86H30C22 80 13 72 13 60C13 41 28 27 48 27Z" fill="#2E2A3A"/>
+  <circle cx="48" cy="36" r="3.6" fill="#fff"/>
+  <circle cx="36" cy="40" r="2.8" fill="#fff"/>
+  <circle cx="60" cy="40" r="2.8" fill="#fff"/>
+  <circle cx="33" cy="57" r="9.5" fill="#fff"/>
+  <circle cx="63" cy="57" r="9.5" fill="#fff"/>
+  <circle cx="36" cy="56" r="5.6" fill="#17141C"/>
+  <circle cx="66" cy="56" r="5.6" fill="#17141C"/>
+  <circle cx="38" cy="54" r="1.8" fill="#fff"/>
+  <circle cx="68" cy="54" r="1.8" fill="#fff"/>
+  <ellipse cx="48" cy="70" rx="6.5" ry="5" fill="#F79AA8"/>
+  <rect y="78" width="96" height="30" fill="#FFF3E3"/>
+  <rect x="19" y="71" width="14" height="13" rx="6.5" fill="#F79AA8"/>
+  <g transform="matrix(-1 0 0 1 96 0)">
+  <rect x="19" y="71" width="14" height="13" rx="6.5" fill="#F79AA8"/>
+  </g>
 </svg>
