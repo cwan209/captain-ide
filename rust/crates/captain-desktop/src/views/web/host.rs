@@ -7,6 +7,7 @@ use async_channel::Receiver;
 use gpui_kit::{AnyElement, App, Window};
 
 pub use captain_web::Event;
+pub use captain_web::pick::Pick;
 
 #[cfg(target_os = "macos")]
 pub struct Host(captain_web::WebPage);
@@ -61,6 +62,10 @@ impl Host {
     pub fn width(&self, width: u32) {
         self.0.width(width);
     }
+
+    pub fn pick(&self, on: bool) {
+        self.0.pick(on);
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -85,6 +90,10 @@ impl Host {
     }
 
     pub fn width(&self, _: u32) {
+        match *self {}
+    }
+
+    pub fn pick(&self, _: bool) {
         match *self {}
     }
 }
