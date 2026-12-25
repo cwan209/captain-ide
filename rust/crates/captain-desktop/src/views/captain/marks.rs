@@ -9,7 +9,7 @@
 //! "应该是放了眼睛就不用回复了"): it shows while Captain has read a message and not answered it yet, and stays
 //! only when 👀 is all Captain says back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -164,25 +164,40 @@ fn given_back(items: &[Item]) -> HashMap<&str, Vec<&str>> {
 /// The turns of the person's messages that Captain has not answered and is on. One that waits behind
 /// another input is not seen yet: only a step in its own turn says so. `true` when the history
 /// itself says that Captain got it, `false` when that holds only while Captain works.
-fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
+///
+/// With them, whether what Captain does now is for the person: a message of theirs waits, or the
+/// newest step was in the turn of one. Captain also works on agents' reports and on the daemon's
+/// own errands.
+fn seen(history: &Value, rest: &Rest) -> (HashMap<String, bool>, bool) {
     let Ok(page) = Page::deserialize(history) else {
-        return HashMap::new();
+        return (HashMap::new(), false);
     };
     let back = given_back(&page.items);
     let mut open: Vec<(&str, bool)> = Vec::new();
     let mut seen = HashMap::new();
+    let mut theirs: HashSet<&str> = HashSet::new();
+    let mut now_on = "";
     for i in &page.items {
         let turn = i.turn_id.as_str();
+        if matches!(i.kind.as_str(), "tool_call" | "assistant_text") {
+            now_on = turn;
+        }
         match i.kind.as_str() {
             "user_text" if !unix_seconds(&i.created_at).is_none_or(|at| rest.open(at)) => {}
             "user_text" => {
+                if i.origin == "user" || back.get(turn).is_some_and(|b| !b.is_empty()) {
+                    theirs.insert(turn);
+                } else if open.is_empty() {
+                    // Everything before it is answered, so this is what Captain goes on with.
+                    now_on = turn;
+                }
                 if open.is_empty() && i.origin == "user" {
                     seen.insert(turn.to_owned(), false);
                 }
                 // Given back in this one: whatever came before is over.
-                if let Some(theirs) = back.get(turn) {
+                if let Some(given) = back.get(turn) {
                     open.clear();
-                    seen = theirs.iter().map(|t| ((*t).to_owned(), true)).collect();
+                    seen = given.iter().map(|t| ((*t).to_owned(), true)).collect();
                 }
                 open.push((turn, i.origin == "user"));
             }
@@ -198,6 +213,7 @@ fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
             // A task Captain created for it: the answer is still to come.
             "event" if made::created(&i.kind, &i.body).is_some() => {}
             "event" if gave_up(&i.body) => {
+                now_on = "";
                 open.clear();
                 seen.clear();
             }
@@ -219,6 +235,9 @@ fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
             // Answered, stopped or taken back. What came before it went into the same prompt or
             // was lost with an earlier session: nothing will answer it either.
             "assistant_text" | "event" => {
+                if i.kind == "event" && now_on == turn {
+                    now_on = "";
+                }
                 if let Some(at) = open.iter().position(|(t, _)| *t == turn) {
                     for (t, _) in open.drain(..=at) {
                         seen.remove(t);
@@ -234,7 +253,8 @@ fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
             _ => {}
         }
     }
-    seen
+    let waits = open.iter().any(|(t, _)| theirs.contains(t));
+    (seen, waits || theirs.contains(now_on))
 }
 
 /// Shorter than this Captain only went from one message to the next that waited.
@@ -279,6 +299,7 @@ pub struct Desk {
     rest: Rest,
     history: Rc<Value>,
     on: HashMap<String, bool>,
+    for_person: bool,
 }
 
 impl Desk {
@@ -303,7 +324,13 @@ impl Desk {
     }
 
     fn look(&mut self) {
-        self.on = seen(&self.history, &self.rest);
+        (self.on, self.for_person) = seen(&self.history, &self.rest);
+    }
+
+    /// Whether a Captain that works does so on a message of the person's.
+    #[must_use]
+    pub const fn for_person(&self) -> bool {
+        self.for_person
     }
 
     #[must_use]
@@ -430,7 +457,7 @@ mod tests {
     }
 
     fn seen_in(rows: &[(&str, &str, &str)]) -> Vec<String> {
-        let mut seen: Vec<_> = seen(&page(rows), &Rest::default()).into_keys().collect();
+        let mut seen: Vec<_> = seen(&page(rows), &Rest::default()).0.into_keys().collect();
         seen.sort_unstable();
         seen
     }
@@ -461,6 +488,52 @@ mod tests {
     }
 
     #[test]
+    fn captain_works_for_the_person_only_on_their_messages() {
+        let yes = |rows: &[(&str, &str, &str)]| seen(&page(rows), &Rest::default()).1;
+        let ask = ("t_1", "user", "user_text");
+        let did = ("t_1", "user", "tool_call");
+        let said = ("t_1", "user", "assistant_text");
+        let news = ("t_2", "agent", "user_text");
+        let news_did = ("t_2", "agent", "tool_call");
+        let news_said = ("t_2", "agent", "assistant_text");
+        assert!(yes(&[ask]) && yes(&[ask, did]));
+        // Words between two commands: it goes on.
+        assert!(yes(&[ask, did, said]) && yes(&[ask, did, said, did]));
+        // An agent's report, the daemon's errand.
+        assert!(!yes(&[news]) && !yes(&[news, news_did]));
+        assert!(!yes(&[ask, said, news]) && !yes(&[ask, said, news, news_did]));
+        assert!(!yes(&[ask, said, ("t_2", "system", "user_text")]));
+        // The report came in the middle of their turn.
+        assert!(yes(&[ask, did, news]) && yes(&[ask, did, news, did]));
+        assert!(yes(&[ask, said, news, did]), "still on theirs");
+        // Written during the work on a report, then behind its answer.
+        assert!(yes(&[news, news_did, ask]) && yes(&[news, ask, news_said]));
+        assert!(!yes(&[ask, did, ("t_1", "user", "event")]), "stopped");
+        assert!(!yes(&[]));
+    }
+
+    #[test]
+    fn a_turn_from_before_captain_rested_is_not_what_it_works_on() {
+        let at = |s: &str| format!("2026-12-25T21:00:{s}Z");
+        let row = |turn: &str, kind: &str, s: &str| json!({"turnId": turn, "origin": "user", "kind": kind, "body": "x", "createdAt": at(s)});
+        let mut desk = Desk::default();
+        let rows = [
+            row("t_1", "user_text", "01"),
+            row("t_1", "assistant_text", "05"),
+        ];
+        desk.read(Rc::new(json!({ "items": rows })));
+        assert!(
+            desk.for_person(),
+            "in the middle of it, as far as one can tell"
+        );
+        // At work again, and the history does not say on what yet.
+        let (start, unix) = (Instant::now(), unix_seconds(&at("06")).unwrap());
+        desk.observe(true, start, unix);
+        desk.observe(false, start + Duration::from_secs(9), unix + 9);
+        assert!(!desk.for_person());
+    }
+
+    #[test]
     fn taking_back_a_waiting_message_leaves_the_mark_on_the_one_before() {
         let row = |turn: &str, kind: &str, body: &str| json!({"turnId": turn, "origin": "user", "kind": kind, "body": body});
         let mut rows = vec![
@@ -470,6 +543,7 @@ mod tests {
         ];
         let on = |rows: &[Value]| -> Vec<String> {
             seen(&json!({"items": rows}), &Rest::default())
+                .0
                 .into_keys()
                 .collect()
         };
@@ -511,6 +585,7 @@ mod tests {
         let row = |turn: &str, origin: &str, kind: &str, body: &str| json!({"turnId": turn, "origin": origin, "kind": kind, "body": body});
         let on = |rows: &[Value]| {
             let mut all: Vec<_> = seen(&json!({"items": rows}), &Rest::default())
+                .0
                 .into_iter()
                 .collect();
             all.sort_unstable();

@@ -113,4 +113,20 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
             "both faces stand in one column"
         );
     });
+
+    // An agent's report: Quoll is at work, but the person waits for nothing (Luke 12/25).
+    let mut news = row("t_4", "user_text", "[done] tests pass");
+    news["origin"] = json!("agent");
+    rows.push(news);
+    chat(cx, &app, &rows, 4, "working");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("captain-thinking").is_none());
+        assert!(w.try_find("captain-avatar-4").is_none());
+    });
+    // They write in the middle of that: now they do.
+    rows.push(row("t_5", "user_text", "还要多久？"));
+    chat(cx, &app, &rows, 5, "working");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("captain-thinking").is_some());
+    });
 }

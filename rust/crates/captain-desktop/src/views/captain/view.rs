@@ -90,7 +90,7 @@ pub struct CaptainPanel {
     not_sent: String,
     /// When a new task's words last came from its page.
     said_at: Option<Instant>,
-    /// Since when Captain has been working, as far as this panel saw it.
+    /// Since when Captain has been working for the person, as far as this panel saw it.
     busy_since: Option<Instant>,
     /// The command the person last ran from a ▶ in the conversation.
     run: Option<Run>,
@@ -316,9 +316,17 @@ impl CaptainPanel {
         chat::thinking(self.store.read(cx).data(), just_sent)
     }
 
-    /// Starts and stops the clock in Captain's empty bubble; it ticks only while Captain works.
+    /// Whether the person waits for an answer. Captain also works on agents' reports and on the
+    /// daemon's errands, and a thinking Quoll nobody asked anything puzzled Luke (12/25).
+    fn answering(&self, cx: &Context<Self>) -> bool {
+        // A message on its way is not in the history the desk reads.
+        self.thinking(cx)
+            && (self.sent_at.is_some() || !self.pending.is_empty() || self.desk.for_person())
+    }
+
+    /// Starts and stops the clock in Captain's empty bubble; it ticks only while that shows.
     fn sync_clock(&mut self, cx: &mut Context<Self>) {
-        if !self.thinking(cx) {
+        if !self.answering(cx) {
             self.busy_since = None;
             return;
         }
@@ -367,7 +375,7 @@ impl CaptainPanel {
                 .into_any_element();
         }
         let lines: Vec<&Line> = rows.iter().map(|r| &r.line).collect();
-        let at = chat::recallable(&lines, thinking.is_some());
+        let at = chat::recallable(&lines, self.thinking(cx));
         let back = recall::Recall {
             at: at.map(|i| (i, lines[i].text.clone())),
             messages: lines.len(),
