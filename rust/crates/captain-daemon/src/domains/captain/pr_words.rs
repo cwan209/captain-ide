@@ -78,7 +78,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|很好|好的|我?(?:都|已经)?看过了|[好行]",
+        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|[好行]",
     ))
 });
 /// The words around a comment or a label.
