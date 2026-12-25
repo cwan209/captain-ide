@@ -23,7 +23,7 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_named, is_pr, refusal, takes_back,
+    Action, Said, card_refusal, is_named, is_of_others, is_pr, refusal, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
@@ -103,6 +103,10 @@ fn spoken(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     m.origin == Origin::User && m.kind == CaptainMessageKind::UserText && !is_recalled(items, &m.id)
 }
 
+fn is_choice(card: &Ask, answer: &str) -> bool {
+    card.options.iter().any(|o| o.trim() == answer.trim())
+}
+
 /// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
 /// repository, empty where GitHub was not asked.
 fn order(
@@ -125,11 +129,18 @@ fn order(
         .take(NEWEST)
         .collect();
     // The person's click on a card also stands in the chat, a moment later and with the question
-    // around it, which is no plain order: the card is judged below, by the answer alone.
+    // around it, which is no plain order: the card is judged below, by the answer alone. One about
+    // other PRs says nothing of this one, unless they typed more than a choice: "Merge" for #1 held
+    // up the rest (real Claude, 12/25).
     let of_card = |m: &CaptainMessage| {
         cards.iter().any(|a| {
             let start = format!("Answer to your question {}:", short_id(&a.id));
-            is_named(&a.body, &p.url) && m.body.starts_with(&start)
+            let answer = a.answer.as_deref().unwrap_or_default();
+            let of_others = || {
+                is_of_others(&a.body, &p.url)
+                    && (is_choice(a, answer) || !takes_back(answer, p.action))
+            };
+            m.body.starts_with(&start) && (is_named(&a.body, &p.url) || of_others())
         })
     };
     let held_since = |at: &str| {
