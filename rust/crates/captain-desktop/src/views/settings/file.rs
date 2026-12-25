@@ -36,7 +36,8 @@ pub fn lines(obj: &Map<String, Value>, rows: &[Row]) -> Vec<Line> {
                 for (i, (sub, v)) in m.iter().enumerate() {
                     let comma = if i < last { "," } else { "" };
                     let key = known(&format!("{name}.{sub}"));
-                    let shown = value(v, key);
+                    let path = (name.as_str(), sub.as_str());
+                    let shown = models(path, v).unwrap_or_else(|| value(v, key));
                     out.push(line(2, &format!("{}: {shown}{comma}", quoted(sub)), key));
                 }
                 out.push(line(1, &format!("}}{comma}"), None));
@@ -57,6 +58,16 @@ fn line(depth: usize, text: &str, key: Option<&'static str>) -> Line {
         text: format!("{}{text}", "  ".repeat(depth)),
         key,
     }
+}
+
+/// `agents.models` is chosen above the rows, so it has none; it holds the names of models.
+fn models(path: (&str, &str), v: &Value) -> Option<String> {
+    let all = v.as_object().filter(|_| path == ("agents", "models"))?;
+    let each = all
+        .iter()
+        .filter(|(_, m)| m.is_string())
+        .map(|(role, m)| format!("{}: {m}", quoted(role)));
+    Some(format!("{{ {} }}", each.collect::<Vec<_>>().join(", ")))
 }
 
 fn quoted(s: &str) -> String {

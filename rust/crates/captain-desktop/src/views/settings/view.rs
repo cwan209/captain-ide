@@ -7,10 +7,11 @@ use captain_client::Env;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, AnyElement, AnyView, App, Context, FontWeight, ScrollHandle, SharedString,
+    Action, AnyElement, AnyView, App, Context, Entity, FontWeight, ScrollHandle, SharedString,
     TestSupportExt as _, Window, div, px, relative,
 };
 
+use super::agents_view::AgentsBox;
 use super::file::{HIDDEN, Line};
 use super::{Row, Settings, config_path, ensure_file};
 use crate::app::nav::{self, Moved};
@@ -33,7 +34,15 @@ pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     let env = Env::from_process();
     let path = config_path(&env.captain_home());
     cx.new(|cx| {
-        let page = SettingsPage::new(Settings::load(&path).with_editor_env(&env));
+        let mut page = SettingsPage::new(Settings::load(&path).with_editor_env(&env));
+        page.with_agents(
+            cx.new(|cx| {
+                let mut agents = AgentsBox::default();
+                agents.load(cx);
+                agents
+            }),
+            cx,
+        );
         page.follow(window, cx);
         page
     })
@@ -51,6 +60,7 @@ pub struct SettingsPage {
     /// The row under the pointer, and the one clicked, which stays lit.
     over: Option<&'static str>,
     kept: Option<&'static str>,
+    agents: Option<Entity<AgentsBox>>,
 }
 
 impl SettingsPage {
@@ -63,7 +73,15 @@ impl SettingsPage {
             set_only: false,
             over: None,
             kept: None,
+            agents: None,
         }
+    }
+
+    /// A choice made there is a change of the file shown here.
+    pub fn with_agents(&mut self, agents: Entity<AgentsBox>, cx: &mut Context<Self>) {
+        cx.observe(&agents, |this, _, cx| this.read_file(cx))
+            .detach();
+        self.agents = Some(agents);
     }
 
     /// The page outlives a visit, so it reads the file again on the next one, and when the person
@@ -90,9 +108,17 @@ impl SettingsPage {
         self.over.or(self.kept)
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    fn read_file(&mut self, cx: &mut Context<Self>) {
         self.settings = Settings::load(&self.settings.path).with_editor_env(&Env::from_process());
+        cx.notify();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.read_file(cx);
         self.notice = None;
+        if let Some(agents) = &self.agents {
+            agents.update(cx, AgentsBox::load);
+        }
         // Back from the system settings, maybe.
         permission::look(cx);
         cx.notify();
@@ -458,7 +484,7 @@ impl SettingsPage {
     }
 }
 
-fn heading(text: &'static str, cx: &App) -> impl IntoElement + use<> {
+pub(super) fn heading(text: &'static str, cx: &App) -> impl IntoElement + use<> {
     div()
         .pb_1()
         .text_sm()
@@ -481,6 +507,7 @@ impl Render for SettingsPage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("设置", "Settings")),
             )
+            .children(self.agents.clone())
             .child(Self::window_group(cx))
             .child(self.filter(cx))
             .child(
