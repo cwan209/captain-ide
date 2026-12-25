@@ -461,13 +461,14 @@ impl<'a> Look<'a> {
     /// A subtask an agent set blocked. On a main task the person was told at once.
     fn blocked(&self, n: &TaskNode) -> Result<Next, CaptainError> {
         let t = &n.task;
-        if t.parent_id.is_none() || self.kids.contains_key(&t.id) || !self.tree_is_quiet(n) {
+        if t.parent_id.is_none() || !self.tree_is_quiet(n) || !self.set_by_agent(&t.id)? {
             return Ok(Next::Wait(Wait::Person));
         }
-        let by_agent = self
-            .last_set(&t.id)?
-            .is_some_and(|(who, _)| who.starts_with("run:"));
-        let Some(last) = last_worker(self.c, &t.id)?.filter(|_| by_agent) else {
+        // The person added subtasks to it since, or its leader set it: they all wait with it.
+        if self.kids.contains_key(&t.id) {
+            return Ok(Next::stuck_slow(Why::HeldUp));
+        }
+        let Some(last) = last_worker(self.c, &t.id)? else {
             return Ok(Next::Wait(Wait::Person));
         };
         // Stopped by someone since: on purpose, unless it was stopped to archive the tree, which is
@@ -620,6 +621,15 @@ impl<'a> Look<'a> {
     /// Who last set the task's status, and when.
     fn last_set(&self, task: &str) -> Result<Option<(String, String)>, CaptainError> {
         Ok(self.intents(task)?.pop().map(|(who, at, _)| (who, at)))
+    }
+
+    /// Whether an agent of the tree last set the task's status. The chat agent does it for the person.
+    fn set_by_agent(&self, task: &str) -> Result<bool, CaptainError> {
+        let last = self.last_set(task)?;
+        match last.as_ref().and_then(|(who, _)| who.strip_prefix("run:")) {
+            Some(run) => Ok(self.c.run_get(run)?.run.role != RunRole::Captain),
+            None => Ok(false),
+        }
     }
 
     /// Whether its last status change took it back from finished.

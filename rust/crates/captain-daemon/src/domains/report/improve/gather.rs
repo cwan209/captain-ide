@@ -1,0 +1,337 @@
+//! The facts of one repository's tasks, from Quoll's own records and what is kept of each run.
+
+// Percentages for people.
+#![allow(clippy::cast_precision_loss)]
+
+use std::collections::{BTreeMap, HashSet};
+
+use captain_core::{Ask, AskKind, AskState, Core, Run, RunPurpose, Task, TaskPhase};
+use captain_protocol::CaptainError;
+
+use super::super::build::{RunInput, build_run};
+use super::super::{Report, build::DEFAULT_MAX_SEGMENTS};
+use super::facts::{Cost, Fact, FactKind, Facts};
+use super::families::family;
+use super::turns::{Turn, turns};
+use crate::clock::ms_from_iso;
+use crate::domains::text::clip;
+
+/// The newest tasks say how Quoll works now; older ones were run by an older one.
+const MOST_TASKS: usize = 30;
+const MOST_CALLS: usize = 60;
+const MOST_CHECKS: usize = 30;
+const MOST_FAMILIES: usize = 6;
+/// In fewer runs, a repetition is chance.
+const RUNS_FOR_A_FAMILY: usize = 3;
+const EXAMPLE_RUNS: usize = 4;
+/// Of each: a few commands before the first of the kind, which often prepare it, then those from
+/// there on.
+const COMMANDS_BEFORE: usize = 2;
+const COMMANDS_FROM: usize = 5;
+const EXAMPLE_CHARS: usize = 400;
+
+/// One run's turns, and whose they are.
+struct RunTurns {
+    role: String,
+    model: String,
+    turns: Vec<Turn>,
+    usd: f64,
+}
+
+#[derive(Default)]
+struct Family {
+    runs: usize,
+    turns: usize,
+    cost: Cost,
+    /// One for each run.
+    examples: Vec<Vec<String>>,
+}
+
+fn role_of(run: &Run) -> String {
+    match run.purpose {
+        Some(RunPurpose::PlanCheck) => "plan check".into(),
+        _ => run.role.as_str().into(),
+    }
+}
+
+fn duration(ms: u64) -> String {
+    match ms / 1000 {
+        s @ 0..120 => format!("{s} s"),
+        s @ 120..7200 => format!("{} min", s / 60),
+        s => format!("{:.1} h", s as f64 / 3600.0),
+    }
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    let words: Vec<_> = text.split_whitespace().collect();
+    clip(&words.join(" "), max)
+}
+
+fn closed_by_itself(a: &Ask) -> bool {
+    a.state != AskState::Open && a.answer.is_none() && a.closed_by.as_deref() != Some("user")
+}
+
+fn waited(a: &Ask) -> Option<u64> {
+    let (from, to) = (
+        ms_from_iso(&a.created_at)?,
+        ms_from_iso(a.answered_at.as_deref()?)?,
+    );
+    u64::try_from(to - from).ok()
+}
+
+fn called_back(a: &Ask, task: &Task) -> Fact {
+    let ms = waited(a);
+    let after = ms.map_or_else(String::new, |ms| format!(" after {}", duration(ms)));
+    let end = if a.state == AskState::Open {
+        "still open".to_owned()
+    } else if closed_by_itself(a) {
+        let why = a.close_reason.as_deref().unwrap_or("no reason kept");
+        format!("closed by itself{after} ({})", one_line(why, 80))
+    } else {
+        let said = one_line(a.answer.as_deref().unwrap_or("closed it"), 120);
+        format!("the person said \"{said}\"{after}")
+    };
+    Fact {
+        kind: FactKind::CalledBack,
+        cost: Cost {
+            calls: 1,
+            ms: ms.unwrap_or(0),
+            usd: 0.0,
+        },
+        text: format!(
+            "[{}] in \"{}\": \"{}\" → {end}",
+            a.kind.as_str(),
+            clip(&task.title, 60),
+            one_line(&a.body, 220)
+        ),
+        task_id: Some(task.id.clone()),
+    }
+}
+
+/// What a run did around the command at `first`, the first of its kind.
+fn example(commands: &[&str], first: usize) -> Vec<String> {
+    let from = first.saturating_sub(COMMANDS_BEFORE);
+    let shown = commands.iter().take(first + COMMANDS_FROM).skip(from);
+    shown.map(|c| clip(c, EXAMPLE_CHARS)).collect()
+}
+
+fn repeated(all: &[RunTurns]) -> Vec<Fact> {
+    let mut families: BTreeMap<String, Family> = BTreeMap::new();
+    for run in all {
+        let commands: Vec<&str> = run
+            .turns
+            .iter()
+            .flat_map(|t| t.commands.iter().map(String::as_str))
+            .collect();
+        let mut firsts: BTreeMap<String, usize> = BTreeMap::new();
+        for (i, c) in commands.iter().enumerate() {
+            if let Some(k) = family(c) {
+                firsts.entry(k).or_insert(i);
+            }
+        }
+        for (k, first) in firsts {
+            let f = families.entry(k).or_default();
+            f.runs += 1;
+            f.examples.push(example(&commands, first));
+        }
+        // The first turn pays for reading the whole prompt, whatever it runs. A later one that
+        // runs several kinds is counted once, for the first of them.
+        for t in run.turns.iter().skip(1) {
+            if let Some(k) = t.commands.iter().find_map(|c| family(c)) {
+                let f = families.entry(k).or_default();
+                f.turns += 1;
+                f.cost.add(&t.cost);
+            }
+        }
+    }
+    let mut families: Vec<_> = families
+        .into_iter()
+        .filter(|(_, f)| f.runs >= RUNS_FOR_A_FAMILY && f.turns > 0)
+        .collect();
+    families.sort_by(|(_, a), (_, b)| b.cost.usd.total_cmp(&a.cost.usd));
+    families
+        .into_iter()
+        .take(MOST_FAMILIES)
+        .map(|(name, f)| {
+            let mut text = format!(
+                "`{name}` in {} runs: {} turns, {}, ${:.2}. How some of the runs began it:",
+                f.runs,
+                f.turns,
+                duration(f.cost.ms),
+                f.cost.usd
+            );
+            // Spread over all of them, so that they show what tasks far apart have in common.
+            let step = f.examples.len().div_ceil(EXAMPLE_RUNS).max(1);
+            for e in f.examples.iter().step_by(step) {
+                text.push_str("\n   one run:");
+                for c in e {
+                    text.push_str("\n     $ ");
+                    text.push_str(&c.replace('\n', "\n       "));
+                }
+            }
+            Fact {
+                kind: FactKind::Repeated,
+                cost: f.cost,
+                text,
+                task_id: None,
+            }
+        })
+        .collect()
+}
+
+fn woken(all: &[RunTurns]) -> Option<Fact> {
+    let idle: Vec<_> = all
+        .iter()
+        .flat_map(|r| r.turns.iter().filter(|t| t.idle).map(move |t| (&r.role, t)))
+        .collect();
+    let (role, example) = idle.first()?;
+    let mut cost = Cost::default();
+    for (_, t) in &idle {
+        cost.add(&t.cost);
+    }
+    let text = format!(
+        "{} turns, {}, ${:.2}. For example a {role}: \"{}\"",
+        idle.len(),
+        duration(cost.ms),
+        cost.usd,
+        clip(&example.label, 120)
+    );
+    Some(Fact {
+        kind: FactKind::Woken,
+        cost,
+        text,
+        task_id: None,
+    })
+}
+
+fn spent(all: &[RunTurns], usd: f64) -> Vec<Fact> {
+    let mut by: BTreeMap<(&str, &str), (usize, Cost)> = BTreeMap::new();
+    for r in all {
+        let (runs, cost) = by.entry((&r.role, &r.model)).or_default();
+        *runs += 1;
+        cost.usd += r.usd;
+        cost.ms += r.turns.iter().map(|t| t.cost.ms).sum::<u64>();
+    }
+    let mut by: Vec<_> = by.into_iter().collect();
+    by.sort_by(|(_, (_, a)), (_, (_, b))| b.usd.total_cmp(&a.usd));
+    by.into_iter()
+        .map(|((role, model), (runs, cost))| Fact {
+            kind: FactKind::Spent,
+            text: format!(
+                "{role} on {model}: {runs} runs, {} at work, ${:.2}, {:.0} % of all",
+                duration(cost.ms),
+                cost.usd,
+                100.0 * cost.usd / usd.max(f64::MIN_POSITIVE)
+            ),
+            cost,
+            task_id: None,
+        })
+        .collect()
+}
+
+impl Report {
+    /// The top-level task above `task_id`: only it knows its repository.
+    pub(super) fn top_of(&self, task_id: &str) -> Result<Task, CaptainError> {
+        let start = self.store.query(|c| c.task_get(task_id))?.task.task;
+        let nodes = self.store.query(Core::task_nodes)?;
+        let mut top = &start;
+        // A parent that goes round is refused in core.
+        while let Some(up) = top.parent_id.as_ref().and_then(|p| nodes.get(p)) {
+            top = &up.task;
+        }
+        Ok(top.clone())
+    }
+
+    /// Top-level tasks in the repository of `task_id`'s, newest first.
+    fn tasks_beside(&self, task_id: &str) -> Result<Vec<Task>, CaptainError> {
+        let like = self.top_of(task_id)?;
+        let nodes = self.store.query(Core::task_nodes)?;
+        let mut tasks: Vec<Task> = nodes
+            .values()
+            .map(|n| &n.task)
+            .filter(|t| t.parent_id.is_none() && t.repo == like.repo && t.no_repo == like.no_repo)
+            .cloned()
+            .collect();
+        tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.id.cmp(&a.id)));
+        Ok(tasks)
+    }
+
+    fn turns_of(&self, run: Run, now: i64) -> RunTurns {
+        let (role, model, usd) = (
+            role_of(&run),
+            run.model.clone(),
+            run.cost_usd.unwrap_or(0.0),
+        );
+        let commands = self.commands_of(&run).unwrap_or_default();
+        let steps = self.steps_of(&run);
+        let input = RunInput {
+            run,
+            steps,
+            asks: Vec::new(),
+        };
+        let (_, segs) = build_run(&input, now, DEFAULT_MAX_SEGMENTS);
+        RunTurns {
+            role,
+            model,
+            usd,
+            turns: turns(&input.run, &segs, &commands),
+        }
+    }
+
+    /// What the tasks of one repository have in common; `task_id` is any task of it.
+    pub fn facts(&self, task_id: &str) -> Result<Facts, CaptainError> {
+        let now = self.rt.clock.now_ms();
+        let mut out = Facts::default();
+        let mut all = Vec::new();
+        let mut checks = Vec::new();
+        for root in self.tasks_beside(task_id)? {
+            if out.tasks.len() == MOST_TASKS {
+                break;
+            }
+            let approved = self.store.query(|c| c.tree_approved_at(&root.id))?;
+            let approved = match (approved, root.phase) {
+                // While the plan is made, a question is what the person is there for.
+                (_, TaskPhase::Draft) => None,
+                (at, TaskPhase::Approved) => at.or_else(|| Some(root.created_at.clone())),
+            };
+            let after = |a: &Ask| approved.as_ref().is_some_and(|at| a.created_at > *at);
+            let mut started = false;
+            let mut seen = HashSet::new();
+            for t in self.subtree(&root.id)? {
+                for run in self.runs_of(&t.task.id)? {
+                    started = true;
+                    out.usd += run.cost_usd.unwrap_or(0.0);
+                    all.push(self.turns_of(run, now));
+                }
+                for a in self.asks_of(&t.task.id)? {
+                    if !seen.insert(a.id.clone()) {
+                        continue;
+                    }
+                    if a.route_to == "user" && a.author != "user" && after(&a) {
+                        out.called_back += 1;
+                        out.closed_by_themselves += u64::from(closed_by_itself(&a));
+                        out.facts.push(called_back(&a, &t.task));
+                    } else if a.kind == AskKind::VerifyFail && a.route_to != "user" {
+                        checks.push(Fact {
+                            kind: FactKind::CheckFailed,
+                            cost: Cost::default(),
+                            text: one_line(&a.body, 260),
+                            task_id: Some(t.task.id.clone()),
+                        });
+                    }
+                }
+            }
+            if started {
+                out.tasks.push((root.id, root.title));
+            }
+        }
+        out.facts.truncate(MOST_CALLS);
+        out.facts.extend(repeated(&all));
+        out.facts.extend(woken(&all));
+        checks.truncate(MOST_CHECKS);
+        out.facts.extend(checks);
+        let usd = out.usd;
+        out.facts.extend(spent(&all, usd));
+        Ok(out)
+    }
+}

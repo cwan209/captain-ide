@@ -92,6 +92,14 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
             Next::OpenTask,
         ),
         (
+            card(
+                HELD_UP,
+                " If what it waited for is settled, let it go on (`capi task set t_1 --intent todo`).",
+            ),
+            "",
+            Next::Resume,
+        ),
+        (
             card(WAITING, " Look at its terminal (`capi run attach r_01a`)."),
             "",
             Next::Terminal,
@@ -287,6 +295,7 @@ fn the_daemon_still_writes_every_marker() {
                 NOT_PLANNED,
                 QUIET,
                 BLOCKED,
+                HELD_UP,
                 WAITING,
                 ONLY_DRAFTS,
                 DRAFTS,

@@ -497,6 +497,13 @@ fn message(core: &Core, items: &[Item]) -> Option<String> {
          (capi comment resolve <id>). If you disagree or need more, reply and leave it open."
             .to_owned(),
     );
+    if threads.values().any(|t| t.field == CommentField::Mockup) {
+        out.push(
+            "What they say about the mockup, change in the mockup (its file: capi plan mockup-file <task>), with \
+             the tasks it concerns; set it again (capi plan mockup) and submit the plan again."
+                .to_owned(),
+        );
+    }
     Some(out.join("\n"))
 }
 
@@ -518,6 +525,9 @@ fn describe(core: &Core, t: &CommentThread) -> String {
     match t.field {
         CommentField::Node if whole => format!("the whole plan of {name}"),
         CommentField::Node => name,
+        CommentField::Mockup => {
+            (t.spot.as_ref()).map_or_else(|| "the mockup".into(), ToString::to_string)
+        }
         CommentField::PlanProse => format!("{name} · plan prose"),
         f => format!("{name} · {}", f.as_str()),
     }

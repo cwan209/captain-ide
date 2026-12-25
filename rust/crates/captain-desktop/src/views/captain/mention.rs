@@ -29,6 +29,8 @@ pub struct Target {
     pub of: String,
     /// The task a pull request is of, by id; empty for a task.
     task: String,
+    /// A task with no task above it.
+    main: bool,
     /// A task's state; none for a pull request.
     pub status: Option<Status>,
     /// Short enough to be typed: a task's id, a pull request's number.
@@ -66,8 +68,9 @@ pub fn query(text: &str, cursor: usize) -> Option<(Range<usize>, &str)> {
     (!in_word && name).then_some((at..cursor, typed))
 }
 
-/// The tasks and pull requests `typed` names, the best first; for a bare `@`, all, the latest
-/// first.
+/// The tasks and pull requests `typed` names: an exact number, then main tasks, then the best.
+/// For a bare `@`, the main tasks only, the latest first: one task's many subtasks filled the
+/// list (Luke 12/25). A bare `#` lists the pull requests.
 #[must_use]
 pub fn find(d: &Data, prs: &[Target], typed: &str) -> Vec<Target> {
     let want = typed.trim_start_matches('#').to_lowercase();
@@ -79,9 +82,14 @@ pub fn find(d: &Data, prs: &[Target], typed: &str) -> Vec<Target> {
     let tasks = tasks(d).filter(|_| !only_prs);
     let mut found: Vec<(u8, Target)> = tasks
         .chain(prs.iter().cloned())
+        .filter(|t| t.main || !typed.is_empty())
         .filter_map(|t| rank(&t, &want).map(|r| (r, t)))
         .collect();
-    found.sort_by(|(a, s), (b, t)| a.cmp(b).then_with(|| t.changed.cmp(&s.changed)));
+    let place = |r: u8, t: &Target| (r > 0, !t.main, r);
+    found.sort_by(|(a, s), (b, t)| {
+        let order = place(*a, s).cmp(&place(*b, t));
+        order.then_with(|| t.changed.cmp(&s.changed))
+    });
     found.into_iter().map(|(_, t)| t).collect()
 }
 
@@ -117,6 +125,7 @@ fn tasks(d: &Data) -> impl Iterator<Item = Target> + '_ {
             .map(|p| p.title.clone())
             .unwrap_or_default(),
         task: String::new(),
+        main: n.parent_id.is_none(),
         status: Some(Status::of(d, n)),
         number: n.id.to_lowercase(),
         changed: n.updated_at.clone().unwrap_or_default(),
@@ -160,6 +169,7 @@ pub fn prs(listed: &Value, d: &Data) -> Vec<Target> {
                 url: format!("https://github.com/{repo}/pull/{number}"),
                 of,
                 task: p.task_id,
+                main: false,
                 status: None,
                 number: number.to_owned(),
                 changed: p.created_at,
@@ -287,22 +297,15 @@ mod tests {
         };
         assert_eq!(
             f("LOGIN"),
-            ["#12 feat: login", "#120 Fix login", "Fix login"]
+            ["Fix login", "#12 feat: login", "#120 Fix login"]
         );
-        assert_eq!(f("fix login"), ["#120 Fix login", "Fix login"]);
+        assert_eq!(f("fix login"), ["Fix login", "#120 Fix login"]);
         assert_eq!(f("12"), ["#12 feat: login", "#120 Fix login"]);
         assert_eq!(f("#120"), ["#120 Fix login"]);
         assert_eq!(f("登录"), ["写登录测试"]);
         assert_eq!(f("bbbb3333"), ["写登录测试"]);
-        assert_eq!(
-            f(""),
-            [
-                "写登录测试",
-                "#12 feat: login",
-                "#120 Fix login",
-                "Fix login"
-            ]
-        );
+        assert_eq!(f(""), ["Fix login"], "main tasks only");
+        assert_eq!(f("#"), ["#12 feat: login", "#120 Fix login"]);
         for text in ["types/node", "bob hello", "fix login please"] {
             assert!(f(text).is_empty(), "{text}");
         }
