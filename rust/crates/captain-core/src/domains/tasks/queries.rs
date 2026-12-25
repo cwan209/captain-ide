@@ -11,7 +11,7 @@ use super::derive::{DeriveInput, RunBrief, derive_nodes};
 use super::rows::{children_of, deps_in, load_task, tasks_in};
 use super::scope::Scope;
 use crate::domains::comments;
-use crate::domains::plans::decided;
+use crate::domains::plans::{decided, mockup};
 use crate::domains::runs::session_costs;
 use crate::error::{OrInternal, not_found, validation};
 use crate::events::{ReadEventsParams, read_events};
@@ -444,6 +444,10 @@ impl Core {
         let decided = self.plan_decided(&task.task.id)?;
         let since = self.plan_said_since(&task.task.id)?;
         out.extend(decided::section(&decided, &since));
+        let up: Vec<&str> = std::iter::once(id.as_str())
+            .chain(path.iter().rev().map(|n| n.task.id.as_str()))
+            .collect();
+        out.extend(mockup::section(conn, &up)?);
 
         if self.is_pr_unit(&task.task)? {
             out.push("## Pull request\n\nThis subtask goes out as its own draft PR, which Quoll opens when it passes its check. Its branch holds only this subtask’s work, on top of the subtask it waits for: do not merge other `captain/` branches into it unless you are told to. If you are asked to open the PR yourself, `capi task pr` works for this subtask.".to_owned());
