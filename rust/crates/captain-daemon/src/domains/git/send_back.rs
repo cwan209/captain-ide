@@ -94,12 +94,9 @@ impl SendBack<'_> {
         }
 
         let prev = self.stopped(&task.id, role).await?;
-        let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
-            &self.rt.config,
-            self.store,
-            task,
-            role,
-        )?;
+        let (model, effort) =
+            crate::domains::tasks::inherit::model_and_effort(self.rt, self.store, task, role)
+                .await?;
         let model = model
             .or_else(|| prev.as_ref().map(|r| r.model.clone()))
             .unwrap_or_else(|| self.rt.config.default_model.clone());
