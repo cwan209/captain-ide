@@ -37,6 +37,7 @@ async function shop(asked: string[]): Promise<{ server: Server; url: string }> {
         <button id="go" disabled>Sign in</button><p id="out"></p>
         <button onclick="if (confirm('Sure?')) out.textContent = 'All gone'">Delete</button>
         <a href="/" target="_blank">Shop</a><button>Edit</button><button onclick="out.textContent = 'second'">Edit</button>
+        <div><h3>Fingerstyle</h3><p>Mon 18:00 <button>Book</button></p></div><div><h3>Blues</h3><button>Book</button></div>
         <script>e.oninput = () => setTimeout(() => { go.disabled = false; }, 700);
           go.onclick = () => { out.textContent = 'Wait'; setTimeout(() => { out.textContent = 'Welcome ' + e.value; }, 700); };
         </script>`);
@@ -139,6 +140,10 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
 
       const two = await sh(`browser do ${b} "click Edit"`);
       expect(two.env.error?.message).toContain('2 elements have that name');
+      const three = await sh(`browser do ${b} "click Book"`);
+      expect(three.env.error?.message).toContain(
+        '#1 button Fingerstyle Mon 18:00\n#2 button Blues',
+      );
       expect((await sh(`browser do ${b} "click Edit #2" "see second" "gone All gone"`)).code).toBe(
         0,
       );

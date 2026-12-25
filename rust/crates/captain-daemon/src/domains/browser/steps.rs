@@ -15,6 +15,8 @@ use crate::domain::Call;
 
 /// How long a step waits for its element or text.
 const WITHIN: Duration = Duration::from_secs(8);
+/// Several of one name stay several, unless the page is still being drawn.
+const SEVERAL_WITHIN: Duration = Duration::from_secs(2);
 const AGAIN: Duration = Duration::from_millis(150);
 
 /// Nothing to write in, whatever its name.
@@ -116,7 +118,8 @@ fn shows(words: &str, text: &str, gone: bool) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum Miss {
     None,
-    Several(usize),
+    /// In their order on the page.
+    Several(Vec<Named>),
 }
 
 /// The elements that `name` fits best: the whole name, else its beginning, else a part of it.
@@ -174,7 +177,7 @@ fn find(all: &[Named], what: &str, field: bool) -> Result<u32, Miss> {
     match (hits.as_slice(), real.as_slice()) {
         ([], _) => Err(Miss::None),
         ([one], _) | (_, [one]) => Ok(one.n),
-        (many, _) => Err(Miss::Several(many.len())),
+        (many, _) => Err(Miss::Several(many.iter().map(|e| (*e).clone()).collect())),
     }
 }
 
@@ -211,11 +214,13 @@ impl Browser {
         step: &Step<'_>,
         name: &str,
     ) -> Result<(), CaptainError> {
-        let deadline = Instant::now() + WITHIN;
+        let start = Instant::now();
         let field = matches!(step, Step::Type { .. });
         loop {
             let all = self.tab_session(call, tab).await?.named(tab).await?;
-            let e = match find(&all, name, field) {
+            let mut within = WITHIN;
+            let mut several = Vec::new();
+            let mut e = match find(&all, name, field) {
                 Ok(n) => match self.act(call, tab, step, format!("e{n}")).await {
                     Err(e) if not_yet(&e) => e,
                     r => return r,
@@ -227,12 +232,25 @@ impl Browser {
                         format!("the page has no {what} of that name"),
                     )
                 }
-                Err(Miss::Several(n)) => err(
-                    ErrorCode::Conflict,
-                    format!("{n} elements have that name: add which one, \"{name} #2\""),
-                ),
+                Err(Miss::Several(them)) => {
+                    within = SEVERAL_WITHIN;
+                    let n = them.len();
+                    several = them;
+                    err(
+                        ErrorCode::Conflict,
+                        format!("{n} elements have that name: add which one, \"{name} #2\""),
+                    )
+                }
             };
-            if Instant::now() >= deadline {
+            if start.elapsed() >= within {
+                if !several.is_empty() {
+                    let which = self
+                        .tab_session(call, tab)
+                        .await?
+                        .apart(tab, &several)
+                        .await;
+                    e.body.message = format!("{}\n{which}", e.body.message);
+                }
                 return Err(e);
             }
             tokio::time::sleep(AGAIN).await;
@@ -437,7 +455,10 @@ mod tests {
         assert_eq!(find(&p, "Save", false), Ok(2));
         assert_eq!(find(&p, "save the", false), Ok(1));
         assert_eq!(find(&p, "Email", true), Ok(3));
-        assert_eq!(find(&p, "Edit", false), Err(Miss::Several(2)));
+        assert_eq!(
+            find(&p, "Edit", false),
+            Err(Miss::Several(vec![p[4].clone(), p[5].clone()]))
+        );
         assert_eq!(find(&p, "Edit #2", false), Ok(6));
         assert_eq!(find(&p, "Edit #3", false), Err(Miss::None));
         assert_eq!(find(&p, "Order #7", false), Ok(7));
