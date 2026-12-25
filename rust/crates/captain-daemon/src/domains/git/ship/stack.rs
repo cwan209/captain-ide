@@ -18,7 +18,7 @@ use super::went_into::WentInto;
 use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
 use crate::domains::git::integration::asks_for_order;
-use crate::domains::git::send_back::SendBack;
+use crate::domains::git::send_back::{SendBack, after_conflict};
 use crate::domains::git::worktrees::{Restacked, is_task_branch};
 use crate::domains::subscriptions::service::Observed;
 use crate::run_control::short_id;
@@ -197,8 +197,9 @@ impl ShipTrees {
         );
         let id = &now.id;
         let remote = self.worktrees.remote_name(repo_p).await;
+        let after = after_conflict(id);
         let note = format!(
-            "[capi] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {into} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {into}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            "[capi] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {into} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {into}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. {after} Quoll updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
             short_id(id),
             now.title,
             lower.title

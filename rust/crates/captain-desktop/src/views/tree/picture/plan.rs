@@ -8,7 +8,6 @@ use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, EventEmitter, SharedString, TestSupportExt as _, div, px};
 
-use super::node::standing;
 use super::{Picture, TreeView};
 use crate::t;
 use crate::ui::parts;
@@ -220,7 +219,7 @@ impl TreeView {
         } else {
             t!("详情", "Details")
         };
-        let words = standing(item, None);
+        let words = (item.says.clone()).unwrap_or_else(|| item.status.label().to_owned());
         let of = id.clone();
         Some(
             h_flex()
