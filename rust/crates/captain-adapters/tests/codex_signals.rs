@@ -1,0 +1,214 @@
+//! What a Codex run's signals mean, from payloads recorded with codex-cli 0.180.0.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::BTreeMap;
+
+use captain_adapters::{
+    Adapter, AgentEvent, Codex, Cursor, ErrorKind, LaunchKind, LaunchPlan, MessageSource,
+    RawSignal, RunContext, RunState, ScreenProbe, SendAction, ToolStep,
+};
+use serde_json::{Value, json};
+
+fn plan(idle_at_start: bool) -> LaunchPlan {
+    LaunchPlan {
+        kind: LaunchKind::Pty,
+        file: "codex".into(),
+        args: Vec::new(),
+        env: BTreeMap::new(),
+        cwd: "/w".into(),
+        session_ref: "made-up".into(),
+        inbox_path: None,
+        idle_at_start,
+        stdin_lines: None,
+        setup_files: Vec::new(),
+        preconditions: Vec::new(),
+    }
+}
+
+fn told(raw: &RawSignal, state: RunState, plan: &LaunchPlan) -> Vec<AgentEvent> {
+    let run_id = "r_1";
+    Codex::new().translate(
+        raw,
+        &RunContext {
+            run_id,
+            state,
+            plan,
+        },
+    )
+}
+
+fn hook(name: &str, extra: &Value) -> RawSignal {
+    let mut data =
+        json!({ "session_id": "s1", "thread_id": "s1", "cwd": "/w", "model": "gpt-6.2-sol" });
+    let more = extra.as_object().unwrap().clone();
+    data.as_object_mut().unwrap().extend(more);
+    RawSignal::Hook {
+        name: name.into(),
+        data,
+    }
+}
+
+fn working(name: &str, extra: &Value) -> Vec<AgentEvent> {
+    told(&hook(name, extra), RunState::Working, &plan(false))
+}
+
+fn failed(attempt: u64, error: &str) -> Option<(ErrorKind, bool)> {
+    let sent = json!({ "status": "failed", "attempt_number": attempt, "error": error });
+    match working("PostModelRequest", &sent).as_slice() {
+        [] => None,
+        [
+            AgentEvent::Error {
+                kind,
+                message,
+                retryable,
+            },
+        ] => {
+            assert_eq!(message, &format!("Codex: {error}"));
+            Some((*kind, *retryable))
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_turn_fails_with_its_last_try() {
+    let busy = "We’re currently experiencing high demand, which may cause temporary errors.";
+    assert_eq!(failed(1, busy), None);
+    assert_eq!(failed(6, busy), Some((ErrorKind::Api, true)));
+    let no_key = "unexpected status 401 Unauthorized: Incorrect API key";
+    assert_eq!(failed(5, no_key), None);
+    assert_eq!(failed(6, no_key), Some((ErrorKind::Auth, false)));
+}
+
+#[test]
+fn an_error_that_no_try_mends_fails_the_turn_at_once() {
+    // Not a rate limit: that one stops Claude's agents too.
+    let limit = "You’ve hit your usage limit. Try again at 8:19 AM.";
+    assert_eq!(failed(1, limit), Some((ErrorKind::Other, false)));
+    let gone = "Your access token could not be refreshed. Please sign in again.";
+    assert_eq!(failed(1, gone), Some((ErrorKind::Auth, false)));
+    let model = "The 'gpt-9' model is not supported when using Codex with a ChatGPT account.";
+    assert_eq!(failed(1, model), Some((ErrorKind::Model, false)));
+}
+
+#[test]
+fn a_request_tells_the_context_and_a_subagents_tells_nothing() {
+    let usage = json!({ "input_tokens": 49_000, "output_tokens": 1_000 });
+    let done = json!({ "status": "completed", "token_usage": usage });
+    let events = working("PostModelRequest", &done);
+    let [
+        AgentEvent::Usage {
+            ctx_tokens,
+            ctx_pct,
+            cost_usd,
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(
+        (*ctx_tokens, *ctx_pct, *cost_usd),
+        (Some(50_000), Some(10.0), None)
+    );
+
+    let sub = json!({ "status": "failed", "attempt_number": 1, "error": "x", "agent_id": "a" });
+    assert_eq!(working("PostModelRequest", &sub), []);
+    assert_eq!(
+        working("PostModelRequest", &json!({ "status": "cancelled" })),
+        []
+    );
+}
+
+#[test]
+fn a_command_that_ended_is_not_called_a_success() {
+    let ran = json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": "cargo test" },
+        "tool_response": "test result: FAILED",
+    });
+    let events = working("PostToolUse", &ran);
+    let [AgentEvent::ToolCall { summary, ok, .. }] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!((summary.as_str(), *ok), ("Bash: cargo test", None));
+    let step = |name| Codex::new().tool_step(&hook(name, &ran));
+    assert_eq!(step("PreToolUse"), Some(ToolStep::TestsStart));
+    assert_eq!(step("PostToolUse"), Some(ToolStep::Other));
+}
+
+#[test]
+fn a_patch_is_an_edit_of_its_files() {
+    let patch = "*** Begin Patch\n*** Add File: a.md\n+x\n*** Update File: src/b.rs\n*** End Patch";
+    let sent = json!({
+        "tool_name": "apply_patch",
+        "tool_input": { "command": patch },
+        "tool_response": "Success",
+    });
+    let events = working("PostToolUse", &sent);
+    let [
+        AgentEvent::ToolCall {
+            name,
+            summary,
+            refs,
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
+    assert_eq!(
+        (name.as_str(), summary.as_str()),
+        ("Edit", "Edit: a.md, src/b.rs")
+    );
+    assert_eq!(refs.as_ref().unwrap()[1].value, "/w/src/b.rs");
+    let step = Codex::new().tool_step(&hook("PostToolUse", &sent));
+    assert_eq!(step, Some(ToolStep::Edit));
+}
+
+#[test]
+fn started_without_a_message_it_is_up_once_its_prompt_is_free() {
+    let rule = "────────────────";
+    let screen = RawSignal::Screen(ScreenProbe {
+        lines: vec![
+            rule.into(),
+            "› Ask Codex to do anything".into(),
+            rule.into(),
+        ],
+        cursor: Cursor { row: 1, col: 2 },
+        cols: 80,
+        rows: 24,
+    });
+    let starting = told(&screen, RunState::Starting, &plan(true));
+    assert!(matches!(
+        starting.as_slice(),
+        [AgentEvent::SessionStarted { session_ref, .. }] if session_ref == "made-up"
+    ));
+    assert_eq!(told(&screen, RunState::Starting, &plan(false)), []);
+    assert_eq!(told(&screen, RunState::Idle, &plan(true)), []);
+}
+
+#[test]
+fn only_the_persons_words_pass_as_theirs() {
+    let plan = plan(false);
+    let ctx = RunContext {
+        run_id: "r_1",
+        state: RunState::Idle,
+        plan: &plan,
+    };
+    let typed = |from| {
+        let sent = Codex::new().send(&ctx, "go on", "m_1", from).unwrap();
+        let [
+            SendAction::Pty {
+                bytes,
+                require_input_prompt: true,
+            },
+        ] = sent.as_slice()
+        else {
+            panic!("{sent:?}");
+        };
+        bytes.clone()
+    };
+    assert_eq!(typed(MessageSource::User), "\u{1b}[200~go on\u{1b}[201~\r");
+    assert!(typed(MessageSource::Relay).contains("[from Quoll, not typed by the person]\ngo on"));
+}
