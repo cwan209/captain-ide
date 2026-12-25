@@ -139,7 +139,7 @@ impl PlanPage {
         cx.notify();
     }
 
-    fn set_about(&mut self, about: Option<About>, cx: &mut Context<Self>) {
+    pub(super) fn set_about(&mut self, about: Option<About>, cx: &mut Context<Self>) {
         let key = kept_as(&self.task);
         // As a quote: when the page is built again the plan may have other words at those bytes.
         let quote = match &about {
@@ -160,6 +160,7 @@ impl PlanPage {
             None => kept::forget(&key, cx),
         }
         self.about = about;
+        self.mockup_picks(cx);
         self.highlights_stale = true;
         cx.notify();
     }
@@ -348,6 +349,10 @@ impl PlanPage {
                     }
                 }))
                 .child(line)
+                .children(
+                    self.pick_hint(cx)
+                        .map(|hint| div().text_xs().text_color(Tone::Muted.hsla(cx)).child(hint)),
+                )
                 .child(
                     div()
                         .id("plan-note-input")
