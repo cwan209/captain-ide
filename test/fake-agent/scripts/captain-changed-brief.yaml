@@ -1,0 +1,11 @@
+# The person changes a decision of an approved plan in the chat; Quoll puts it into a task there is.
+reply: 'Quoll: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task tree --json | $J data.nodes.0.id)
+      TASK=$(capi task tree "$ROOT" --json | $J data.nodes.1.id)
+      V=$(capi task get "$TASK" --json | $J data.task.version)
+      capi task set "$TASK" --brief "a new decision" --expect-version "$V" --json
+  - stop: 'Changed it.'

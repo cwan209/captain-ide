@@ -125,6 +125,8 @@ pub struct Chat {
     ahead: typed_ahead::TypedAhead,
     /// The turn Captain last created tasks in, and those tasks.
     made: (String, HashSet<String>),
+    /// The same for tasks that stood already and that Captain changed or passed something on to.
+    changed: (String, HashSet<String>),
 }
 
 /// The person's message a new task comes from.
@@ -149,6 +151,25 @@ impl Chat {
         if part {
             return None;
         }
+        self.cause()
+    }
+
+    /// Captain changed a task that stood already, or passed something on to its agent: from which
+    /// message of the person's. Once a turn, and not for a task made in it.
+    pub fn changed(&mut self, task_id: &str) -> Option<Cause> {
+        let (turn, _) = self.active_key()?;
+        if self.made.0 == turn && self.made.1.contains(task_id) {
+            return None;
+        }
+        if self.changed.0 != turn {
+            self.changed = (turn, HashSet::new());
+        }
+        let cause = self.cause()?;
+        self.changed.1.insert(task_id.to_owned()).then_some(cause)
+    }
+
+    /// The person's message that what Captain does now comes from, when there is no doubt.
+    fn cause(&self) -> Option<Cause> {
         let person = |t: &&Turn| t.origin == Origin::User;
         let Some(c) = &self.current else {
             // A message that waited in Claude's queue starts its turn unannounced. With others
@@ -640,6 +661,9 @@ mod tests {
         assert_eq!(c.made("t_1", None), cause(&fix, &[]));
         assert_eq!(c.made("t_2", Some("t_1")), None, "part of t_1");
         assert_eq!(c.made("t_3", Some("t_old")), cause(&fix, &[]));
+        assert_eq!(c.changed("t_3"), None, "made in this turn");
+        assert_eq!(c.changed("t_old"), cause(&fix, &[]));
+        assert_eq!(c.changed("t_old"), None, "once");
         // The next one waits: Captain may have read it already.
         let (next, wire, _) = c.input(Origin::User, "and the tests", None);
         assert_eq!(c.made("t_4", None), cause(&fix, &["and the tests"]));
@@ -655,6 +679,7 @@ mod tests {
         let (_, wire, _) = c.input(Origin::Agent, "task t_1 is now done", None);
         c.on_event(&input(&wire, false));
         assert_eq!(c.made("t_7", None), None);
+        assert_eq!(c.changed("t_1"), None);
     }
 
     #[test]

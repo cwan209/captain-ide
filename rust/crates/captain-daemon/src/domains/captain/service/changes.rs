@@ -61,8 +61,10 @@ impl Captain {
         }
         let own = current.as_ref().map(|id| format!("run:{id}"));
         if actor == "captain" || Some(actor) == own.as_deref() {
-            if kind == "task.created" {
-                self.made(&e.entity_id, j);
+            match kind {
+                "task.created" => self.made(&e.entity_id, j),
+                "task.updated" => self.reworded(&e.entity_id, j),
+                _ => {}
             }
             return;
         }

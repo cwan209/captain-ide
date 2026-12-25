@@ -495,7 +495,14 @@ impl Domain for RunsDomain {
             };
             // The person and Captain can write to a run that ended: its session is resumed.
             let outcome = if matches!(call.caller.kind, Role::User | Role::Captain) {
-                me.write(&p.id, &p.text, &p.text, origin).await?
+                let outcome = me.write(&p.id, &p.text, &p.text, origin).await?;
+                if call.caller.kind == Role::Captain
+                    && let (Some(captain), Some(task)) =
+                        (me.captain.get(), me.runs.get(&p.id)?.task_id)
+                {
+                    captain.passed_on(&task);
+                }
+                outcome
             } else if me.runs.sent_before(&p.id, &p.text, origin) {
                 SendOutcome::Delivered
             } else {
