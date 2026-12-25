@@ -12,7 +12,7 @@ mod gh_post;
 mod gh_read;
 mod home_files;
 mod home_keys;
-mod input;
+pub(crate) mod input;
 mod jq_read;
 pub mod launch;
 pub mod models;

@@ -1,0 +1,99 @@
+//! How a Codex worker starts: what it may touch, who decides about the rest, and what it is told.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use captain_adapters::codex::{is_codex_model, launch::plan};
+use captain_adapters::{AgentRole, LaunchPlan, PermissionMode, Resume, SpawnSpec};
+use serde_json::Value;
+
+fn worker_spec() -> SpawnSpec {
+    let g: Value = serde_json::from_str(include_str!("golden/claude-code.json")).unwrap();
+    let all = g["specs"].as_object().unwrap();
+    let of = all
+        .values()
+        .find(|s| s["role"] == "worker" && s["sandbox"].is_object())
+        .expect("a sandboxed worker");
+    let mut spec: SpawnSpec = serde_json::from_value(of.clone()).unwrap();
+    spec.model = "gpt-6.2-sol".into();
+    spec.policy.permission_mode = Some(PermissionMode::Auto);
+    spec
+}
+
+/// The value of a `-c key=value`.
+fn config<'a>(plan: &'a LaunchPlan, key: &str) -> Option<&'a str> {
+    let values = plan.args.windows(2).filter(|w| w[0] == "-c");
+    values
+        .filter_map(|w| w[1].split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v)
+}
+
+#[test]
+fn auto_mode_is_codexs_own_review_and_asks_nobody() {
+    let mut spec = worker_spec();
+    let p = plan(&spec).unwrap();
+    assert_eq!(config(&p, "approvals_reviewer"), Some("\"auto_review\""));
+    assert_eq!(config(&p, "hooks.PermissionRequest"), None);
+    let told = config(&p, "developer_instructions").unwrap();
+    assert!(told.contains("automatic review decides"));
+    for other in [
+        "dangerouslyDisableSandbox",
+        "session inbox",
+        "Claude Code’s",
+    ] {
+        assert!(!told.contains(other), "{other}");
+    }
+
+    spec.policy.permission_mode = Some(PermissionMode::AcceptEdits);
+    let p = plan(&spec).unwrap();
+    assert_eq!(config(&p, "approvals_reviewer"), Some("\"user\""));
+    assert!(config(&p, "hooks.PermissionRequest").is_some());
+}
+
+#[test]
+fn commands_that_are_always_refused_go_to_the_hook() {
+    let p = plan(&worker_spec()).unwrap();
+    let file = &p.setup_files[0];
+    assert!(file.content.contains("Bash(git push --force:*)"));
+    let hook = config(&p, "hooks.PreToolUse").unwrap();
+    assert!(hook.contains(&file.path), "{hook}");
+}
+
+#[test]
+fn it_starts_with_the_brief_and_goes_on_with_a_note() {
+    let mut spec = worker_spec();
+    let p = plan(&spec).unwrap();
+    assert_eq!(
+        (p.file.as_str(), p.args[0].as_str()),
+        ("codex", "--no-daemon")
+    );
+    assert_eq!(p.args.last(), Some(&spec.brief));
+    assert!(p.env.keys().all(|k| !k.starts_with("CLAUDE")));
+
+    spec.resume = Some(Resume {
+        note: Some(String::new()),
+    });
+    spec.model = "codex".into();
+    let p = plan(&spec).unwrap();
+    assert_eq!(p.args[..2], ["resume".to_owned(), spec.session_ref.clone()]);
+    assert!(p.idle_at_start && !p.args.iter().any(|a| a == "--" || a == "--model"));
+}
+
+#[test]
+fn only_a_worker_in_its_terminal_can_be_codex_so_far() {
+    let mut spec = worker_spec();
+    spec.interactive = Some(false);
+    assert!(plan(&spec).is_err());
+    spec.interactive = None;
+    spec.role = AgentRole::Leader;
+    assert!(plan(&spec).is_err());
+}
+
+#[test]
+fn the_models_name_says_whose_it_is() {
+    for m in ["codex", "gpt-6.2-sol", "GPT-6-luna"] {
+        assert!(is_codex_model(m), "{m}");
+    }
+    for m in ["opus", "claude-opus-5-6", "my.gateway/gpt-9", ""] {
+        assert!(!is_codex_model(m), "{m}");
+    }
+}
