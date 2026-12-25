@@ -361,7 +361,8 @@ impl TaskTable {
         Some(line.into_any_element())
     }
 
-    /// Everything else about the task: when it is done, what its agent is told, how it runs.
+    /// Everything else about the task that the person decides on: what is done and how, when it is
+    /// done, how it runs.
     fn details(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
         // Over its text, so larger and stronger than it (Luke 12/25: "标题反而小了").
         let head = |text: &'static str| {
@@ -382,7 +383,6 @@ impl TaskTable {
                     .w_full()
                     .gap_1()
                     .pb_1()
-                    .child(head(t!("给 agent 的说明", "What its agent is told")))
                     .child(div().id(id("told", &r.id)).test_support().child(b))
             }))
             .child(head(t!("Acceptance Criteria", "Acceptance Criteria")))
@@ -545,10 +545,11 @@ impl TaskTable {
         cx.notify();
     }
 
-    /// The whole brief, with the code it shows.
+    /// The brief as far as it is for the person. What only its agent needs is one comment away: the
+    /// plan's writer has it and answers.
     fn brief(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let whole = &self.data.node(&r.id)?.brief;
-        let brief = whole.trim();
+        let brief = captain_protocol::for_the_person(whole).0.trim();
         let left_out = whole.len() - whole.trim_start().len();
         let (this, picked) = (cx.entity().downgrade(), cx.entity().downgrade());
         let task = r.id.clone();

@@ -118,7 +118,7 @@ fn row(d: &PlanData, n: &PlanNode, parent: &str, number: &str, depth: usize) -> 
         number: number.to_owned(),
         depth,
         title: n.title.clone(),
-        says: says(&n.brief),
+        says: says(captain_protocol::for_the_person(&n.brief).0),
         size: n.size.clone(),
         model,
         effort,

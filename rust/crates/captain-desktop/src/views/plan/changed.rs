@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, for_the_person};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -164,7 +164,7 @@ impl Read {
                     kind: Kind::Added,
                     what: tf!("加了「{}」", "Added “{}”", n.title),
                     task: Some(n.id.clone()),
-                    lines: [&n.brief, &n.acceptance]
+                    lines: [for_the_person(&n.brief).0, &n.acceptance]
                         .into_iter()
                         .flat_map(|x| diff("", x, false))
                         .collect(),
@@ -222,13 +222,21 @@ impl Read {
 /// What differs between the same task then (`o`) and now (`n`).
 fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Change> {
     let mut lines = Vec::new();
-    for (was, now) in [
-        (&o.title, &n.title),
-        (&o.brief, &n.brief),
-        (&o.acceptance, &n.acceptance),
-    ] {
-        lines.extend(diff(was, now, false));
+    let (was, now) = (for_the_person(&o.brief), for_the_person(&n.brief));
+    lines.extend(diff(&o.title, &n.title, false));
+    lines.extend(diff(was.0, now.0, false));
+    // The page does not show them, so it says that they changed and not what.
+    if was.1 != now.1 {
+        lines.push((
+            Mark::Note,
+            t!(
+                "只给 agent 看的细节改过，想知道改了什么就在评论里问",
+                "Details only for its agent changed; ask in a comment what they are"
+            )
+            .to_owned(),
+        ));
     }
+    lines.extend(diff(&o.acceptance, &n.acceptance, false));
     let default = || t!("默认", "default").to_owned();
     for (name, was, now) in [
         (t!("模型", "model"), &o.model, &n.model),
