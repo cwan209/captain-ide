@@ -209,7 +209,9 @@ impl TreeView {
         let now = self.picture();
         for item in before.iter().flat_map(|p| &p.items) {
             let done = |i: &&Item| i.id == item.id && i.status == Status::Done;
-            if item.status != Status::Done && now.items.iter().any(|i| done(&i)) {
+            // One that could not be archived is done again, not just now.
+            let was = matches!(item.status, Status::Done | Status::Archiving);
+            if !was && now.items.iter().any(|i| done(&i)) {
                 self.run_dot(item.id.clone(), cx);
             }
         }

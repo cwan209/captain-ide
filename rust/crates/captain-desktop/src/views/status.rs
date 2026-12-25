@@ -26,6 +26,8 @@ pub enum Status {
     Cancelled,
     Option,
     Archived,
+    /// The person archived it here and the daemon is not done yet (`Store::archiving`).
+    Archiving,
 }
 
 impl Status {
@@ -33,6 +35,15 @@ impl Status {
     /// plan check or verifier, then an idle leaf, then the daemon's display state.
     #[must_use]
     pub fn of(d: &Data, n: &Node) -> Self {
+        if d.is_archiving(&n.id) {
+            return Self::Archiving;
+        }
+        Self::kept(d, n)
+    }
+
+    /// What it was before the person archived it, and is again if that fails.
+    #[must_use]
+    pub fn kept(d: &Data, n: &Node) -> Self {
         if d.asks()
             .any(|a| a.task_id.as_deref() == Some(n.id.as_str()))
         {
@@ -133,7 +144,7 @@ impl Status {
             Self::Done => "✓",
             Self::Cancelled => "⊘",
             Self::Option => "◇",
-            Self::Archived => "▣",
+            Self::Archived | Self::Archiving => "▣",
         }
     }
 
@@ -157,6 +168,7 @@ impl Status {
             Self::Cancelled => t!("已取消", "Cancelled"),
             Self::Option => t!("备选方案", "Option"),
             Self::Archived => t!("已归档", "Archived"),
+            Self::Archiving => t!("归档中", "Archiving"),
         }
     }
 }
@@ -248,10 +260,11 @@ pub fn done_of(d: &Data, n: &Node) -> Option<(u32, u32)> {
     (total > 0).then_some((done, total))
 }
 
-/// The status of a task that is part of the work, else none.
+/// The status of a task that is part of the work, else none. One being archived still counts as what
+/// it was, so that no bar or number moves before it is gone.
 #[must_use]
 pub fn counting(d: &Data, n: &Node) -> Option<Status> {
-    let status = Status::of(d, n);
+    let status = Status::kept(d, n);
     let gone = matches!(
         status,
         Status::Cancelled | Status::Option | Status::Archived

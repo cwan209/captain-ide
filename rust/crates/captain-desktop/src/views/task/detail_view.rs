@@ -30,7 +30,8 @@ use crate::ui::tone::Tone;
 use crate::views::lessons::given::GivenPanel;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::standing::tone;
-use crate::views::status_mark::StatusMark;
+use crate::views::status::Status;
+use crate::views::status_mark::{FADED, StatusMark};
 use crate::views::task::menu::Item;
 use crate::{t, tf};
 use captain_client::CallOptions;
@@ -644,6 +645,7 @@ impl Render for DetailPanel {
         let mut rows: Vec<AnyElement> = vec![
             h_flex()
                 .gap_1()
+                .when(x.status == Status::Archiving, |r| r.opacity(FADED))
                 // The verdict badge under it carries its own mark: two ✓ stacked read twice.
                 .children(x.evidence.is_none().then(|| {
                     StatusMark::new(

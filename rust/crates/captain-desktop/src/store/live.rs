@@ -88,6 +88,12 @@ impl Dirty {
                 hands.others += 1;
             }
         }
+        if kind == "task.unarchived" {
+            let ids = ev.pointer("/payload/ids").and_then(Value::as_array);
+            for id in ids.into_iter().flatten().filter_map(Value::as_str) {
+                *data.restored.entry(id.to_owned()).or_default() += 1;
+            }
+        }
         self.other = true;
         match entity {
             // New commits change only the code page, which refetches on its bump.
@@ -448,6 +454,10 @@ mod tests {
         let said = json!({"entity": "task", "type": "comment.added", "entityId": "t1", "actor": "run:r_1"});
         Dirty::default().note(&said, &mut data);
         assert_eq!(data.hands["t1"], Hands { own: 1, others: 2 });
+        let back = json!({"entity": "task", "type": "task.unarchived", "entityId": "t1",
+            "payload": {"ids": ["t1", "t2"]}});
+        Dirty::default().note(&back, &mut data);
+        assert_eq!((data.restored["t1"], data.restored["t2"]), (1, 1));
         let mut d = Dirty::default();
         d.note(&json!({"entity": "task", "type": "trial.done"}), &mut data);
         assert!(d.tree && d.trials);

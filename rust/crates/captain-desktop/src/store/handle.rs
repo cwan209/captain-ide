@@ -35,6 +35,8 @@ type Answer = Box<dyn FnMut(&str, &Value) -> Reply>;
 struct Fake {
     calls: Vec<FakeCall>,
     answer: Option<Answer>,
+    /// The methods whose answers a test sends itself ([`Store::hold`]).
+    held: HashMap<String, async_channel::Receiver<Reply>>,
 }
 
 enum Backend {
@@ -52,6 +54,9 @@ pub struct Store {
     texts: HashMap<String, Node>,
     checking: HashMap<String, CheckNow>,
     between: HashSet<String>,
+    /// The tasks the person archived here, until the list no longer has them, and how often each
+    /// had been restored by then.
+    archiving: HashMap<String, u64>,
     backend: Backend,
     /// The daemon is there but answers nothing.
     silent: bool,
@@ -96,6 +101,7 @@ impl Store {
             texts: HashMap::new(),
             checking: HashMap::new(),
             between: HashSet::new(),
+            archiving: HashMap::new(),
             backend: Backend::Live(live),
             silent: false,
             _pump: pump,
@@ -114,6 +120,7 @@ impl Store {
             texts: HashMap::new(),
             checking: HashMap::new(),
             between: HashSet::new(),
+            archiving: HashMap::new(),
             backend: Backend::Fake(Rc::default()),
             silent: false,
             _pump: Task::ready(()),
@@ -239,11 +246,30 @@ impl Store {
         }
     }
 
+    /// The person archives task `id`: it shows so at once, and until the list no longer has it. A
+    /// list read before the daemon was done still has it, and would bring it back for a moment.
+    pub fn archiving(&mut self, id: &str, cx: &mut Context<Self>) {
+        let restored = self.data.restored.get(id).copied().unwrap_or(0);
+        self.archiving.insert(id.to_owned(), restored);
+        self.set_data(self.data.clone(), cx);
+    }
+
+    /// Task `id` was not archived after all: it is again what it was.
+    pub fn archive_failed(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.archiving.remove(id).is_some() {
+            self.set_data(self.data.clone(), cx);
+        }
+    }
+
     pub fn set_data(&mut self, mut data: Data, cx: &mut Context<Self>) {
         data.keep_runs(&self.data, &self.runs_read);
         data.fill_texts(&self.texts);
         data.checking.clone_from(&self.checking);
         data.between.clone_from(&self.between);
+        self.archiving.retain(|id, restored| {
+            data.node(id).is_some() && data.restored.get(id).copied().unwrap_or(0) == *restored
+        });
+        data.archiving = self.archiving.keys().cloned().collect();
         if data != self.data {
             self.data = data;
             cx.emit(Changed);
@@ -264,6 +290,11 @@ impl Store {
                     confirmed: opts.confirmed,
                     dry_run: opts.dry_run,
                 });
+                if let Some(held) = f.held.get(method).cloned() {
+                    return cx.background_spawn(async move {
+                        held.recv().await.unwrap_or_else(|_| Err(lost()))
+                    });
+                }
                 let reply = f.answer.as_mut().map_or_else(
                     || Ok(Value::Object(serde_json::Map::new())),
                     |a| a(method, params),
@@ -275,17 +306,9 @@ impl Store {
                 // The reader thread answers on a std channel: wait for it off the UI thread.
                 Ok(rx) => {
                     let live = Arc::clone(live);
-                    cx.background_spawn(async move {
-                        live.wait(&rx).unwrap_or_else(|| {
-                            Err(CaptainError::new(
-                                ErrorCode::DaemonUnavailable,
-                                t!(
-                                    "和 Quoll 后台的连接断了",
-                                    "Lost the connection to the Quoll daemon"
-                                ),
-                            ))
-                        })
-                    })
+                    cx.background_spawn(
+                        async move { live.wait(&rx).unwrap_or_else(|| Err(lost())) },
+                    )
                 }
             },
         }
@@ -298,6 +321,16 @@ impl Store {
         }
     }
 
+    /// From now on a fake store's calls of `method` wait for what is sent here; dropping the sender
+    /// loses the connection.
+    pub fn hold(&mut self, method: &str) -> async_channel::Sender<Reply> {
+        let (answer, held) = async_channel::unbounded();
+        if let Backend::Fake(f) = &self.backend {
+            f.borrow_mut().held.insert(method.to_owned(), held);
+        }
+        answer
+    }
+
     /// The calls a fake store received, oldest first (empty for a live one).
     #[must_use]
     pub fn fake_calls(&self) -> Vec<FakeCall> {
@@ -306,4 +339,14 @@ impl Store {
             Backend::Live(_) => Vec::new(),
         }
     }
+}
+
+fn lost() -> CaptainError {
+    CaptainError::new(
+        ErrorCode::DaemonUnavailable,
+        t!(
+            "和 Quoll 后台的连接断了",
+            "Lost the connection to the Quoll daemon"
+        ),
+    )
 }

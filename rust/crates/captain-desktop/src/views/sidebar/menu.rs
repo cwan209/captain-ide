@@ -141,16 +141,37 @@ fn run(
     cx: &mut App,
 ) {
     let window = window.window_handle();
+    let archived: Vec<String> = (calls.iter())
+        .filter(|c| c.method == "task.archive")
+        .filter_map(|c| c.params["id"].as_str().map(str::to_owned))
+        .collect();
+    // Before the first request: the daemon stops the tree's agents first, and until then nothing
+    // showed that the click was taken.
+    store.update(cx, |s, cx| {
+        for id in &archived {
+            s.archiving(id, cx);
+        }
+    });
     // Claude gets a few seconds to close by itself, and nothing moved meanwhile (Mac mini 12/22).
     if calls.iter().any(|c| c.method == "run.stop") {
         say(t!("正在停止…", "Stopping…").to_owned(), false, cx);
-    } else if calls.iter().any(|c| c.method == "task.archive") {
-        // It stops the tree's agents first.
-        say(t!("正在归档…", "Archiving…").to_owned(), false, cx);
+    } else if !archived.is_empty() {
+        // Why the last try failed is no longer true.
+        say(String::new(), false, cx);
     }
     let task = outcome(&store, calls, cx);
     cx.spawn(async move |cx| {
         let outcome = task.await;
+        if matches!(
+            outcome,
+            Outcome::Notice(_, Tone::Failed) | Outcome::Leftovers(..)
+        ) {
+            store.update(cx, |s, cx| {
+                for id in &archived {
+                    s.archive_failed(id, cx);
+                }
+            });
+        }
         if let Some(tell) = tell {
             let how = match &outcome {
                 Outcome::Notice(why, Tone::Failed) => Err(why.clone()),

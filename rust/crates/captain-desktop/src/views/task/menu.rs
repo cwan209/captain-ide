@@ -299,11 +299,17 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         items.retain(|i| !i.draft_hidden());
     }
     let parent = d.children(&n.id).next().is_some();
+    let archiving = d.is_archiving(&n.id);
     items
         .into_iter()
         .map(|item| Entry {
             item,
             disabled: match item {
+                Item::Start | Item::Stop | Item::Resume | Item::Archive | Item::Delete
+                    if archiving =>
+                {
+                    Some(t!("正在归档", "It is being archived"))
+                }
                 Item::Start | Item::Rerun => {
                     (n.parent_id.is_some() && open_below(d, n)).then_some(t!(
                         "它由子任务来做：启动要跑的那个子任务",

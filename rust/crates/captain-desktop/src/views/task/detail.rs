@@ -260,10 +260,12 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
             .map(|x| refer(&x.blocked_id))
             .collect()
     };
-    // While a check runs the old verdict is hidden, so it is never read as the new one.
-    let evidence = if checking(d, n, false) {
+    // While a check runs the old verdict is hidden, so it is never read as the new one. An archive
+    // stops the check, which is no news about the task.
+    let archiving = d.is_archiving(&n.id);
+    let evidence = if !archiving && checking(d, n, false) {
         Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
-    } else if checking(d, n, true) {
+    } else if !archiving && checking(d, n, true) {
         Some((
             Evidence::Checking,
             t!(

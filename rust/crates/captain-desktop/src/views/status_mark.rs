@@ -8,6 +8,9 @@ use crate::ui::progress::Segment;
 use crate::ui::status_ring::{Ring, StatusRing};
 use crate::ui::tone::Tone;
 
+/// How strongly a task that is being archived still shows: its grey words must stay readable.
+pub const FADED: f32 = 0.65;
+
 /// The mark of a task's state, as large as the text beside it unless told otherwise. `id` names one mark on the page
 /// (`("sidebar-mark", task)`), so that its ✓ bounces when the task becomes done.
 #[derive(Debug, IntoElement)]
@@ -42,7 +45,7 @@ fn ring(status: Status) -> Ring {
         Status::Done => Ring::Done,
         Status::Cancelled => Ring::Cancelled,
         Status::Option => Ring::Option,
-        Status::Archived => Ring::Archived,
+        Status::Archived | Status::Archiving => Ring::Archived,
     }
 }
 
