@@ -18,12 +18,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod check_call;
+mod posting;
 mod question;
 mod session;
 mod step;
 mod tool_talk;
 
 pub use check_call::{CheckCall, CheckEnd};
+pub use posting::{Post, Posting};
 pub use question::{Answer, NoAnswer, Question, QuestionPlan};
 pub use session::{
     ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
@@ -667,6 +669,14 @@ pub trait Adapter: Send + Sync {
     /// empty for any other. Whose they are is the caller's to check.
     fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
         Vec::new()
+    }
+    /// What the call that `signal` announces would write on a PR or an issue on GitHub.
+    fn posting(&self, _signal: &str, _payload: &Value) -> Option<Posting> {
+        None
+    }
+    /// The reply that keeps the call whose hook is waiting from running and says why.
+    fn refusal_reply(&self, _why: &str) -> Option<String> {
+        None
     }
     /// Whether `signal` asks to run only what belongs to the repository at
     /// `folder` (its make targets, scripts, tests and builds) or to read what holds no secrets.
