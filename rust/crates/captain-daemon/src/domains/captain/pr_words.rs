@@ -16,6 +16,7 @@ use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
+use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
@@ -23,6 +24,7 @@ use solve::without_solving;
 mod beside;
 mod given;
 mod own;
+mod ranges;
 mod several;
 mod solve;
 
@@ -343,7 +345,7 @@ fn without_repo(words: &str, url: &str) -> (String, bool) {
     };
     let (name, owner) = (regex::escape(name), regex::escape(owner));
     let pattern = format!(
-        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull requests?)\b|[那这]?\s*[两俩二三四五六2-9]\s*个|[那这]?俩)"
+        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull requests?)\b|[那这]?\s*(?:{TWO_OR_MORE})\s*个|[那这]?俩)"
     );
     let Some(re) = regex(&pattern) else {
         return (words, false);
@@ -356,7 +358,9 @@ fn without_repo(words: &str, url: &str) -> (String, bool) {
 /// `text` is the comment or the label.
 #[must_use]
 pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -> Option<String> {
-    let mut words = own_lines(said.words);
+    let mut known: BTreeSet<String> = said.before.iter().flat_map(|t| urls(t)).collect();
+    known.extend(said.open.iter().cloned());
+    let mut words = in_full(&own_lines(said.words), &known);
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.
         let all_words = squeezed(&words);
@@ -415,6 +419,7 @@ pub fn card_refusal(
                 .to_owned(),
         );
     }
+    let answer = &in_full(answer, &urls(question));
     let answer = without_kept_back(&without_solving(answer, action), action, url);
     let Some(answer) = answered(question, &answer) else {
         return Some(UNCLEAR.to_owned());

@@ -83,7 +83,7 @@ async fn a_check_leaves_findings_and_a_note_and_never_runs_twice() {
     let req = &starts(&h)[0];
     assert_eq!(req.role, RunRole::Verifier);
     assert_eq!(req.purpose, Some(RunPurpose::PlanCheck));
-    assert_eq!(req.model, "haiku");
+    assert_eq!(req.model, "opus");
     let policy = req.policy.clone().unwrap();
     assert_eq!(policy.read_only_cwd, Some(true));
     assert!(

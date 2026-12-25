@@ -76,6 +76,8 @@ pub struct ResultTab {
     read: Option<Read>,
     /// The words shown, laid out.
     body: Option<Body>,
+    /// Why the last check did not pass, laid out.
+    why: Option<(String, Entity<TextViewState>)>,
     /// What the person unfolded.
     all_words: bool,
     all_checks: bool,
@@ -109,6 +111,7 @@ impl ResultTab {
             web: None,
             read: None,
             body: None,
+            why: None,
             all_words: false,
             all_checks: false,
             read_at: None,
@@ -129,6 +132,7 @@ impl ResultTab {
             task.clone_into(&mut self.task);
             self.read = None;
             self.body = None;
+            self.why = None;
             self.all_words = false;
             self.all_checks = false;
             self.read_at = None;
@@ -239,6 +243,15 @@ impl ResultTab {
                 Body { words, first, rest }
             });
         }
+        let why = model::why(&read.verdicts);
+        if self.why.as_ref().map(|(w, _)| w) != why.as_ref() {
+            self.why = why.map(|w| {
+                // Each line of a command's output on its own.
+                let lines = w.replace('\n', "  \n");
+                let md = cx.new(|cx| TextViewState::markdown(&as_meant(&lines), cx));
+                (w, md)
+            });
+        }
         self.read = Some(read);
         cx.notify();
     }
@@ -266,6 +279,9 @@ impl ResultTab {
             return Some(muted("result-none", text.into(), cx));
         }
         let Some(body) = &self.body else {
+            if self.store.read(cx).data().waits_for_pick(&self.task) {
+                return Some(self.to_pick(cx));
+            }
             let text = match (&read.failed, done) {
                 (Some(e), _) => e.clone(),
                 (None, true) => t!(
@@ -313,6 +329,24 @@ impl ResultTab {
                 .children(rest)
                 .into_any_element(),
         )
+    }
+
+    /// Its versions are done and none is picked yet: they are on the page beside this one.
+    fn to_pick(&self, cx: &Context<Self>) -> AnyElement {
+        let id = self.task.clone();
+        let text = t!(
+            "评测的几个版本做完了。选一个，它的结果就会显示在这里。",
+            "The versions of the eval are done. Pick one, and its result shows here."
+        );
+        let go = parts::primary("result-pick", t!("去选", "Pick one")).on_click(move |_, _, cx| {
+            let (id, tab) = (id.clone(), TaskTab::Trial);
+            nav::go(Route::Task { id, tab }, cx);
+        });
+        v_flex()
+            .gap_3()
+            .child(muted("result-none", text.into(), cx))
+            .child(h_flex().child(go))
+            .into_any_element()
     }
 
     fn words(id: &'static str, md: &Entity<TextViewState>, cx: &Context<Self>) -> AnyElement {
@@ -515,6 +549,9 @@ impl Render for ResultTab {
             .iter()
             .any(|c| matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)));
         let passed = head.tone == Tone::Success;
+        let why = (self.why.as_ref())
+            .filter(|_| n.verdict.as_ref().is_some_and(|v| v.result != "pass"))
+            .map(|(_, md)| Self::words("result-why", md, cx));
         let by = head.by.clone().filter(|_| passed);
         let checks = (!checks.is_empty()).then(|| self.checks(&checks, by, cx));
         let (first, checks) = if wrong {
@@ -551,6 +588,7 @@ impl Render for ResultTab {
             .py_6()
             .gap_6()
             .children(head)
+            .children(why)
             .children(first)
             .children(answer)
             .when(!self.files.read(cx).is_empty(), |c| {
