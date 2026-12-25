@@ -18,8 +18,9 @@ use super::pr_awaited::{asked_for, is_awaited};
 use crate::clock::ms_from_iso;
 use crate::domains::captain::chat::ChatRow;
 use crate::domains::sources::pr_checks::last_seen;
-use crate::domains::sources::pr_status::{NO_CHECKS, PrStatus};
+use crate::domains::sources::pr_status::{NO_CHECKS, PrStatus, wrote};
 use crate::domains::sources::service::Sources;
+use crate::domains::subscriptions::answered::waiting_on;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::subscriptions::service::{Observed, fence};
 use crate::domains::verify::in_flight::InFlightFile;
@@ -90,6 +91,15 @@ fn names(list: &str, key: &str) -> bool {
     } else {
         has(&format!("#{n}"))
     }
+}
+
+/// Whether `list` calls the person with this login by it, or by a name it begins with: Tom for
+/// `tomreyes`.
+fn speaks_of(list: &str, login: &str) -> bool {
+    let login = login.to_lowercase();
+    list.to_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|word| word.len() >= 3 && login.starts_with(word))
 }
 
 /// The PRs of tasks, each once.
@@ -291,6 +301,8 @@ struct News {
     at: HashMap<String, (i64, Option<&'static str>)>,
     /// What a refused list was told of each PR, and in which turn: it is not refused for that again.
     told: HashMap<String, (String, &'static str)>,
+    /// The same for who wrote on it.
+    wrote: HashMap<String, (String, String)>,
 }
 
 /// When the turn began that a list is written in.
@@ -388,6 +400,32 @@ impl Captain {
         Ok(now.iter().map(|(k, how)| format!("- {k}: {how}")).collect())
     }
 
+    /// The open PRs of `list` on which somebody wrote what waits for the person, where the list does
+    /// not name them. Said once in a turn: Quoll may have its reasons.
+    fn left_out(&self, list: &str) -> Result<Vec<String>, CaptainError> {
+        let waits = self.store.query(|c| {
+            let mut waits = Vec::new();
+            for key in prs_named(c, list)? {
+                let mut who = waiting_on(c, &key)?;
+                who.retain(|login| !speaks_of(list, login));
+                if !who.is_empty() && last_seen(c, &key)?.is_some_and(|pr| pr.state == "OPEN") {
+                    waits.push((key, who));
+                }
+            }
+            Ok(waits)
+        })?;
+        let turn = self.lock().chat.say_turn();
+        let mut news = own_lock::lock(&self.ended_prs.news);
+        let mut lines = Vec::new();
+        for (key, who) in waits {
+            let told = (turn.clone(), who.join(" "));
+            if news.wrote.insert(key.clone(), told.clone()) != Some(told) {
+                lines.push(format!("- {key}: {}", wrote(&who)));
+            }
+        }
+        Ok(lines)
+    }
+
     /// Those of `named` that moved since the turn began, and how they ended.
     fn came_since(
         &self,
@@ -471,7 +509,8 @@ impl Captain {
         if let Some(same) = last.as_ref().filter(|m| m.body.trim() == text.trim()) {
             return Ok(json!({ "message": same }));
         }
-        let moved = self.moved_meanwhile(text).await?;
+        let mut moved = self.moved_meanwhile(text).await?;
+        moved.extend(self.left_out(text)?);
         if !moved.is_empty() {
             return Err(CaptainError::new(
                 ErrorCode::Validation,
@@ -514,6 +553,14 @@ mod tests {
         assert!(!names("https://github.com/a/b/pull/34", "a/b#3"));
         // Another repository's PR of the same number is not in it.
         assert!(!names(list, "c/d#7") && !names(list, "b/b#7"));
+    }
+
+    #[test]
+    fn a_list_speaks_of_somebody_by_login_or_first_name() {
+        for list in ["Tom 问了一句", "@tomreyes asks", "等tom回复"] {
+            assert!(speaks_of(list, "tomreyes"), "{list}");
+        }
+        assert!(!speaks_of("两个现在都可以合 to merge", "tomreyes"));
     }
 
     #[test]
