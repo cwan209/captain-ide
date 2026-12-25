@@ -15,18 +15,20 @@ static PAUSE: LazyLock<Option<Regex>> =
     LazyLock::new(|| regex(r"[，,、。;；:：！!？?\n]+|\.(?:\s|$)|(?:\p{Han})(\s+)(?:\p{Han})"));
 static DONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)(?:全部|都)?(?:[做写改弄搞修][完好]|完成|搞定)(?:了)?(?:之后|以后|后)?|",
+        r"(?i)(?:全部|都)?(?:[做写改弄搞修][完好]|完成|搞定|好了|绿了)(?:了)?(?:之后|以后|后)?|",
         r"(?:验收|检查|测试|\bci\b)\s*(?:都|全)?(?:通过|过|变?绿|没问题)(?:了)?(?:之后|以后|后)?|",
-        r"\b(?:when|once|as soon as|after)\s+(?:(?:it|that|this|(?:the|this) task|everything)(?:['’]s|\s+is)?\s+)?(?:all\s+)?(?:done|finished|ready|verified|checked|green)\b|",
+        r"\b(?:when|once|as soon as|after)\s+(?:(?:it|that|this|(?:the|this) task|everything)(?:['’]s|\s+is)?\s+|you(?:['’]re|\s+are)\s+)?(?:all\s+)?(?:done|finished|ready|verified|checked|green)\b|",
         r"\b(?:when|once|as soon as|after)\s+(?:the\s+|its\s+)?(?:checks?|ci|tests?|verification)\s+(?:(?:all\s+)?pass(?:es)?|(?:is|are)\s+green)\b",
     ))
 });
 static MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(r"(?i)\bmerge\b|合并(?:掉|进去|进主分支)?|合了|合掉|合进去|合进主分支|合吧|合(?:$|\s)")
+    regex(
+        r"(?i)\bmerge\b|合并(?:掉|进去|进主分支)?|合了|合掉|合进去|合进主分支|合吧|合(?:$|[\s，,。.；;！!])",
+    )
 });
 static NO_ASKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)(?:不用|不必|不需要|不要|别|无需|没必要)再?来?(?:问我|找我|等我|跟我说|经过我|我确认|我点头|确认)(?:了)?|",
+        r"(?i)(?:不用|不必|不需要|不要|别|无需|没必要)再?来?(?:问我|找我|管我|等我|跟我说|经过我|我确认|我点头|确认)(?:了)?|我就?不看了|没(?:什么)?问题的话|",
         r"\b(?:(?:you\s+)?(?:don['’]?t|do not)\s+(?:need to\s+|have to\s+)?ask|no need to ask|without asking)(?:\s+me)?(?:\s+(?:again|first))?\b",
     ))
 });
@@ -42,7 +44,7 @@ static FIRST_THEN: LazyLock<Option<Regex>> =
 /// Words that take something out or put something before.
 static LIMITS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)除非|除了|但|不过|只|如果|要是|例外|先|等|别|不|没|再|让我|给我|回头|明天|后天|晚点|吗|\b(?:unless|but|except|if|only|until|wait|first|not|never|no|don['’]?t|before|show|let me|later|tomorrow|yet|instead)\b",
+        r"(?i)除非|除了|但|不过|只|如果|要是|例外|先|等|别|不|没|再|让我|给我|回头|明天|后天|晚点|吗|的话|小改动|下周|周[一二三四五六日末天]|星期|\b(?:small(?:er)? (?:ones|changes)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|weekend|next week|unless|but|except|if|only|until|wait|first|not|never|no|don['’]?t|before|show|let me|later|tomorrow|yet|instead)\b",
     )
 });
 /// A condition, wherever in the sentence or right behind it.
@@ -107,7 +109,7 @@ static AFTERWARDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// What introduces words that somebody else says, or that the wish is about: "加个选项，完成后自动合并".
 static SAID_OF: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)选项|开关|设置项|写[着上道]|加上?一?[句行条]|规则|说\s*$|\b(?:option|setting|toggle|switch|rule|says?|said)\b",
+        r"(?i)选项|开关|设置项|写[着上道]|加上?一?[句行条]|规则|改成\S*合|说\s*$|\b(?:option|setting|toggle|switch|rule|says?|said)\b",
     )
 });
 
@@ -258,6 +260,12 @@ mod tests {
             "加个搜索框，做完直接合并。有问题再问我",
             "加个深色模式开关。做完直接合并",
             "先去掉这句，再合并 #12",
+            "修一下手机上的菜单，好了直接合，别问我了",
+            "加导出 CSV，绿了就合",
+            "首页显示周一的数据，做完直接合并，我不看了",
+            "把按钮改成蓝色，做完直接合并",
+            "把侧边栏收窄一点，没问题的话好了就合，不用管我",
+            "Fix the menu on phones and merge it when you're done",
             "Add a search box; once the checks pass merge it without asking me",
             "Bump the deps. Once tests pass, merge it.",
         ] {
@@ -281,6 +289,10 @@ mod tests {
             "以后的小改动，做完都直接合并，不用问我",
             "为什么上次做完直接合并了",
             "加一个选项：完成后自动合并",
+            "把合并按钮改成做完自动合并",
+            "小改动的话做完直接合并",
+            "Merge it when it's done, on Monday",
+            "Small ones you can merge when done",
             "加个开关，验收通过后自动合并",
             "把 README 里的「做完，直接合并」删掉",
             "Tom 说，做完直接合并",
