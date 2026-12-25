@@ -525,17 +525,17 @@ impl Captain {
         self.deliver(p).await.map(|_| ())
     }
 
-    /// Input from agents or the daemon; dropped when Captain isn't running.
-    pub async fn notify(&self, origin: Origin, text: &str) {
+    /// Input from agents or the daemon; dropped when Captain isn't running. False when it was.
+    pub async fn notify(&self, origin: Origin, text: &str) -> bool {
         let _g = self.serial.lock().await;
         {
             let st = self.lock();
             if st.switching || st.shutting_down {
-                return;
+                return false;
             }
         }
         if self.live().is_none() {
-            return;
+            return false;
         }
         let p = Pending {
             origin,
@@ -543,11 +543,13 @@ impl Captain {
         };
         if self.held_for_person() {
             self.lock().backlog.push(p);
-            return;
+            return true;
         }
-        if let Err(e) = self.deliver(p).await {
+        let told = self.deliver(p).await;
+        if let Err(e) = &told {
             tracing::warn!(error = %e, "captain notify failed");
         }
+        told.is_ok()
     }
 
     /// Call with the serial lock held.
@@ -743,7 +745,9 @@ impl crate::run_control::CaptainInbox for Captain {
         origin: captain_adapters::Origin,
         text: &'a str,
     ) -> crate::domain::BoxFuture<'a, ()> {
-        Box::pin(Self::notify(self, core_origin(origin), text))
+        Box::pin(async move {
+            Self::notify(self, core_origin(origin), text).await;
+        })
     }
 
     fn beside<'a>(

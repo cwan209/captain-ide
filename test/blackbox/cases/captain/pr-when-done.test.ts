@@ -158,6 +158,28 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
     expect(merges(w)).toEqual([URL]);
   });
 
+  // Exploratory test 12/25: noted as told before it was told, so nobody ever merged it.
+  test('is still said when the daemon dies as it says so, and once', async () => {
+    const { w, show, finish, told, keep } = await wished(WISH);
+    await keep(`--words '${WORDS}'`);
+    await finish();
+    await until('the news', async () => (await told(MERGE)).length > 0);
+    await show({ checks: 'PENDING' });
+    expect(await asQuoll(w, MERGE)).toContain('not merged yet');
+    await show({ checks: 'SUCCESS' });
+    const noted = join(w.home, 'captain-merge-later.json');
+    // No pause between two looks: the moment is short.
+    const end = Date.now() + 30_000;
+    while (!readFileSync(noted, 'utf8').includes('"told":true')) {
+      if (Date.now() > end) throw new Error('it was never noted as told');
+    }
+    await w.daemon.kill9();
+    await w.daemon.start();
+    // It looks every 5 s: once more would have come by then.
+    await new Promise((r) => setTimeout(r, 7000));
+    expect(await told(`Nothing is in the way of merging ${URL} any more.`)).toHaveLength(1);
+  });
+
   test('does not hold for another task, nor once it is taken back', async () => {
     const { w, show, finish, told, keep } = await wished(WISH);
     expect(await keep(`--words '做完不用再问，自动合并'`)).toContain('did not say this');
