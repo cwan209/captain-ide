@@ -1,7 +1,8 @@
 // Runs in a world of its own: the page sees neither these names nor the way to the app. While
 // `quollPicking` is true, the element under the pointer is outlined and a click is told to the app
 // instead of the page.
-globalThis.quollPicking = false;
+// The app may have set it before this runs.
+globalThis.quollPicking ??= false;
 (() => {
   const box = document.createElement('div');
   box.style.cssText =
@@ -90,10 +91,10 @@ globalThis.quollPicking = false;
     true,
   );
   addEventListener('scroll', () => box.remove(), true);
-  addEventListener('quollpick', () => {
+  globalThis.quollSwitched = () => {
     box.remove();
     deaf.remove();
     if (globalThis.quollPicking) document.documentElement?.append(deaf);
-  });
+  };
   document.addEventListener('pointerleave', () => box.remove(), true);
 })();
