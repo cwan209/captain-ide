@@ -13,5 +13,6 @@ mod gather;
 pub(in crate::domains) mod gather_tests;
 pub mod judge;
 mod pace;
+mod shown;
 pub mod steps;
 mod turns;

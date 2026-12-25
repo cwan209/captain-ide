@@ -16,6 +16,7 @@ use super::super::{Report, build::DEFAULT_MAX_SEGMENTS};
 use super::facts::{Cost, Fact, FactKind, Facts};
 use super::families::family;
 use super::pace::{Span, again, at_once};
+use super::shown::{self, Shown};
 use super::turns::{Turn, turns};
 use crate::clock::ms_from_iso;
 use crate::domains::text::clip;
@@ -87,9 +88,33 @@ fn waited(a: &Ask) -> Option<u64> {
     u64::try_from(to - from).ok()
 }
 
+fn called_back_shown(a: &Ask, ms: Option<u64>) -> Shown {
+    let body = one_line(&a.body, 100);
+    let (zh, en) = shown::long(ms.unwrap_or(0));
+    if a.state == AskState::Open {
+        Shown::new(
+            format!("「{body}」还在等你"),
+            format!("“{body}” still waits for you"),
+        )
+    } else if closed_by_itself(a) {
+        Shown::new(
+            format!("「{body}」没等你处理就自己关了"),
+            format!("“{body}” closed before you did anything"),
+        )
+    } else if ms.is_none() {
+        Shown::quoted(&body)
+    } else {
+        Shown::new(
+            format!("「{body}」等了你 {zh}"),
+            format!("“{body}” waited {en} for you"),
+        )
+    }
+}
+
 fn called_back(a: &Ask, task: &Task) -> Fact {
     let ms = waited(a);
     let after = ms.map_or_else(String::new, |ms| format!(" after {}", duration(ms)));
+    let shown = called_back_shown(a, ms);
     let end = if a.state == AskState::Open {
         "still open".to_owned()
     } else if closed_by_itself(a) {
@@ -112,6 +137,7 @@ fn called_back(a: &Ask, task: &Task) -> Fact {
             clip(&task.title, 60),
             one_line(&a.body, 220)
         ),
+        shown,
         task_id: Some(task.id.clone()),
     }
 }
@@ -214,6 +240,7 @@ fn repeated(all: &[RunTurns]) -> Vec<Fact> {
             kind: FactKind::Repeated,
             cost: f.cost,
             text: told(&name, &f),
+            shown: shown::repeated(&name, f.runs, f.cost.ms),
             task_id: None,
         })
         .collect()
@@ -236,10 +263,18 @@ fn woken(all: &[RunTurns]) -> Option<Fact> {
         cost.usd,
         clip(&example.label, 120)
     );
+    let (zh, en) = shown::long(cost.ms);
     Some(Fact {
         kind: FactKind::Woken,
         cost,
         text,
+        shown: Shown::new(
+            format!("agent 被叫醒 {} 次，却没有事要做，共 {zh}", idle.len()),
+            format!(
+                "Agents were woken {} times with nothing to do, {en} in all",
+                idle.len()
+            ),
+        ),
         task_id: None,
     })
 }
@@ -263,6 +298,13 @@ fn spent(all: &[RunTurns], usd: f64) -> Vec<Fact> {
                 cost.usd,
                 100.0 * cost.usd / usd.max(f64::MIN_POSITIVE)
             ),
+            shown: {
+                let usd = cost.usd;
+                Shown::new(
+                    format!("{role}（{model}）运行 {runs} 次，${usd:.2}"),
+                    format!("{role} on {model}: {runs} runs, ${usd:.2}"),
+                )
+            },
             cost,
             task_id: None,
         })
@@ -385,6 +427,7 @@ impl Report {
                             kind: FactKind::CheckFailed,
                             cost: Cost::default(),
                             text: one_line(&a.body, 260),
+                            shown: Shown::quoted(&one_line(&a.body, 120)),
                             task_id: Some(t.task.id.clone()),
                         });
                     }
