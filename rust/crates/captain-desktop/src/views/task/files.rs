@@ -19,6 +19,16 @@ pub const SHOWN: usize = 3;
 /// Reading more than this from the disk would not help anyone find one.
 const MAX_READ: usize = 2000;
 
+/// Folders of pages that tests read; nobody made them to be looked at.
+const TEST_DIRS: [&str; 6] = [
+    "test",
+    "tests",
+    "__tests__",
+    "fixtures",
+    "__fixtures__",
+    "testdata",
+];
+
 /// Of a folder full of web pages, only the best few are looked into.
 const MAX_PAGES: usize = 20;
 /// An app's page is short; a report with all its data in it is not, and its start tells enough.
@@ -146,18 +156,26 @@ pub fn read(dir: &Path, names: Vec<String>, since: Option<i64>) -> Vec<File> {
     files
 }
 
-/// The page to show as the task's result: the best web page that needs nothing built first.
+/// The page to show as the task's result: the best web page that needs nothing built first, or the
+/// first page of the site it is part of.
 #[must_use]
 pub fn page(dir: &Path, files: &[File]) -> Option<PathBuf> {
     let web = |f: &&File| matches!(extension(&f.path).as_str(), "html" | "htm");
-    let mut pages = files.iter().filter(web).take(MAX_PAGES);
-    pages
-        .find(|f| stands_alone(&dir.join(&f.path)))
-        .map(|f| dir.join(&f.path))
+    let for_tests = |f: &&File| f.path.split('/').any(|part| TEST_DIRS.contains(&part));
+    let pages = files.iter().filter(|f| web(f) && !for_tests(f));
+    let pages: Vec<&Path> = pages.map(|f| Path::new(&f.path)).collect();
+    let shows = |path: &&Path| stands_alone(&dir.join(path));
+    let best = *pages.iter().take(MAX_PAGES).find(|p| shows(p))?;
+    let first = best.ancestors().skip(1).find_map(|folder| {
+        let index = folder.join("index.html");
+        pages.iter().find(|p| ***p == *index).filter(|p| shows(p))
+    });
+    Some(dir.join(first.unwrap_or(&best)))
 }
 
 /// Whether a browser can show the file as it is. The page of an app names sources that only its
-/// build turns into something a browser runs, and would stay blank.
+/// build turns into something a browser runs, and would stay blank. A template of Django, Jinja, PHP
+/// or Angular is not a page yet: it would show its marks.
 fn stands_alone(path: &Path) -> bool {
     let mut text = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(HEAD).read_to_end(&mut text));
@@ -171,7 +189,31 @@ fn stands_alone(path: &Path) -> bool {
             .iter()
             .any(|e| s.ends_with(e))
     };
-    read.is_ok() && !text.trim().is_empty() && !sources.any(built)
+    read.is_ok() && !text.trim().is_empty() && !sources.any(built) && !is_template(&text)
+}
+
+/// Whether `text`, in lower case, has marks that a server or a build fills in. Scripts are left out:
+/// they have braces of their own, and a page with one may fill in `{{ }}` by itself.
+fn is_template(text: &str) -> bool {
+    let mut words = String::new();
+    let mut rest = text;
+    let mut scripts = false;
+    while let Some((before, after)) = rest.split_once("<script") {
+        words.push_str(before);
+        scripts = true;
+        rest = after.split_once("</script").map_or("", |(_, after)| after);
+    }
+    words.push_str(rest);
+    let any = |marks: &[&str]| marks.iter().any(|m| words.contains(m));
+    any(&[
+        "{%",
+        "<%",
+        "<?php",
+        "<?=",
+        " *ngif=",
+        " *ngfor=",
+        "[(ngmodel)]",
+    ]) || (!scripts && any(&["{{"]))
 }
 
 fn seconds(t: SystemTime) -> i64 {
@@ -304,6 +346,51 @@ mod tests {
         let page = page(dir.path(), &files);
         assert_eq!(page, Some(dir.path().join("report.HTML")));
         assert_eq!(super::page(dir.path(), &files[..3]), None);
+    }
+
+    #[test]
+    fn a_template_or_a_page_of_the_tests_is_no_result() {
+        for text in [
+            r#"{% extends "base.html" %}{% block body %}<h1>Orders</h1>{% endblock %}"#,
+            "<ul><li>{{ order.name }}</li></ul>",
+            r#"<li *ngFor="let o of orders">{{ o.name }}</li>"#,
+            "<h1><?php echo $title ?></h1><script src=\"a.js\"></script>",
+        ] {
+            assert!(is_template(&text.to_ascii_lowercase()), "{text}");
+        }
+        for text in [
+            r#"<div id="app">{{ total }}</div><script src="vue.js"></script>"#,
+            "<h1>Disk</h1><script>const a = {b:{{}}, c: '{% x %}'}</script><p>80% {used}</p>",
+        ] {
+            assert!(!is_template(text), "{text}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("tests")).unwrap();
+        std::fs::write(dir.path().join("tests/login.html"), "<form>").unwrap();
+        assert_eq!(page(dir.path(), &made(&["tests/login.html"])), None);
+    }
+
+    #[test]
+    fn a_site_shows_its_first_page() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("site/about")).unwrap();
+        let names = ["site/about/me.html", "site/prices.html", "site/index.html"];
+        for name in names {
+            std::fs::write(dir.path().join(name), "<h1>x</h1>").unwrap();
+        }
+        let shown = |names: &[&str]| page(dir.path(), &made(names)).unwrap();
+        assert_eq!(shown(&names), dir.path().join(names[2]));
+        assert_eq!(shown(&names[1..]), dir.path().join(names[2]));
+        // A page added to a site that was there is what the task made.
+        assert_eq!(shown(&names[..2]), dir.path().join(names[0]));
+    }
+
+    fn made(names: &[&str]) -> Vec<File> {
+        let file = |name: &&str| File {
+            path: (*name).into(),
+            at: 0,
+        };
+        names.iter().map(file).collect()
     }
 
     #[test]
