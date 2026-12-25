@@ -105,13 +105,8 @@ fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
     settle(&app, cx);
     let large = place(&app, cx, "node-t_fix");
     assert!(large.right() < place(&app, cx, "node-t_a").left());
-    // The way back is on screen, and leads back.
-    app.window(cx, |w, cx| {
-        assert!(w.find("tree-look-t_fix").visible());
-        w.click("tree-look-all", cx);
-    });
+    app.window(cx, |w, cx| w.click("tree-fit", cx));
     settle(&app, cx);
-    assert!(!shows(&app, cx, "tree-path"));
     assert!(place(&app, cx, "node-t_fix").size.width < large.size.width);
     app.window(cx, |w, cx| w.click("shut-t_fix", cx));
     settle(&app, cx);
@@ -243,7 +238,7 @@ fn keys_work_as_soon_as_it_opens(cx: &mut TestAppContext) {
     app.window(cx, |_, _| {});
     app.window(cx, |w, cx| w.press("f", cx));
     settle(&app, cx);
-    assert!(!shows(&app, cx, "tree-path"));
+    assert!(place(&app, cx, "node-t_root").size.width < wide);
 }
 
 #[gpui_kit::test]
@@ -342,10 +337,4 @@ fn no_card_gets_under_the_buttons_however_the_tree_is_moved(cx: &mut TestAppCont
         assert!(bar.contains(&fit.origin) && bar.contains(&fit.bottom_right()));
         assert!(place(&app, cx, "node-t_root").top() >= canvas.top());
     }
-    // The way to a task looked at stands beside them.
-    app.window(cx, |w, cx| w.click("tree-open-all", cx));
-    app.window(cx, |w, cx| w.click("open-t_fix", cx));
-    settle(&app, cx);
-    let (path, canvas) = (place(&app, cx, "tree-path"), place(&app, cx, "tree-canvas"));
-    assert!(path.bottom() <= canvas.top());
 }

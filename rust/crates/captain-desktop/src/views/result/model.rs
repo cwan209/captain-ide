@@ -9,6 +9,7 @@ use crate::store::model::{Data, Node, ago, unix_seconds};
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::{Check, Mark, check_line};
 use crate::views::sidebar::rollup::Rollup;
+use crate::views::standing::word;
 use crate::views::status::Status;
 use crate::views::task::detail::{Evidence, detail};
 use crate::views::task::menu::calls::Call;
@@ -72,7 +73,8 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
                     "已取消（之前验收{verdict}）",
                     "Cancelled (earlier check: {verdict})"
                 ),
-                Evidence::Pass if done => tf!("做完了，验收{verdict}", "Done. Check: {verdict}"),
+                // The line of the criteria says how the check went.
+                Evidence::Pass if done => t!("做完了", "Done").to_owned(),
                 _ => tf!("验收{verdict}", "Check: {verdict}"),
             };
             let tone = match kind {
@@ -91,7 +93,7 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             } else if cancelled {
                 t!("已取消", "Cancelled").to_owned()
             } else {
-                let now = status.label();
+                let now = word(d, n, status);
                 tf!("还没做完：{now}", "Not done yet: {now}")
             };
             Headline {
@@ -196,6 +198,20 @@ pub fn criteria(n: &Node, verdicts: &Value) -> Vec<Criterion> {
             text: l.to_owned(),
         })
         .collect()
+}
+
+/// Beside the title of the criteria: `✓ 5/5`, or how many there are before anyone looked.
+#[must_use]
+pub fn tally(list: &[Criterion]) -> (String, Tone) {
+    let n = list.len();
+    let held = list.iter().filter(|c| c.mark == Some(Mark::Pass)).count();
+    if held == n {
+        (format!("✓ {held}/{n}"), Tone::Success)
+    } else if list.iter().all(|c| c.mark.is_none()) {
+        (n.to_string(), Tone::Muted)
+    } else {
+        (format!("{held}/{n}"), Tone::Caution)
+    }
 }
 
 /// `1. x`, `2) x`, `- x` → `x`.
@@ -315,7 +331,7 @@ mod tests {
     fn the_headline_says_whether_it_holds() {
         let d = Data::default();
         let say = |n: &Node| headline(&d, n).text;
-        assert_eq!(say(&judged("pass", 2, 2)), "做完了，验收通过 2/2");
+        assert_eq!(say(&judged("pass", 2, 2)), "做完了");
         assert_eq!(headline(&d, &judged("pass", 2, 2)).tone, Tone::Success);
         assert_eq!(headline(&d, &judged("fail", 1, 2)).tone, Tone::Caution);
         assert_eq!(say(&node("done", "")), "做完了，没有验收记录");
@@ -381,6 +397,21 @@ mod tests {
                 text: "有报告".into()
             }]
         );
+    }
+
+    #[test]
+    fn the_criteria_in_one_word() {
+        let list = |marks: &[Option<Mark>]| -> Vec<Criterion> {
+            let one = |m: &Option<Mark>| Criterion {
+                mark: *m,
+                text: "x".into(),
+            };
+            marks.iter().map(one).collect()
+        };
+        let (pass, fail) = (Some(Mark::Pass), Some(Mark::Fail));
+        assert_eq!(tally(&list(&[pass, pass])), ("✓ 2/2".into(), Tone::Success));
+        assert_eq!(tally(&list(&[pass, fail])), ("1/2".into(), Tone::Caution));
+        assert_eq!(tally(&list(&[None, None])), ("2".into(), Tone::Muted));
     }
 
     #[test]

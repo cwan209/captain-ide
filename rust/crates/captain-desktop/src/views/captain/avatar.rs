@@ -1,6 +1,6 @@
 //! Who is speaking, as a round picture beside their messages (Luke 12/22: "这个消息栏的 Captain
-//! 和你能不能做成头像那种？"): Captain is the app icon's sleeping quoll (Luke 12/24), the person the
-//! first letter of their account name on the blue of their bubbles.
+//! 和你能不能做成头像那种？"): Captain is the app icon's quoll peeking over an edge (Luke 12/25), the
+//! person the first letter of their account name on the blue of their bubbles.
 
 use std::sync::{Arc, LazyLock};
 
@@ -20,7 +20,7 @@ const SIZE: f32 = 30.;
 /// From the bubble's top, which puts it at the middle of a bubble of one line.
 const DROP: f32 = 5.;
 
-/// The app icon redrawn for this size: its small spots and the closed eye blur away at 30 px.
+/// The app icon's drawing, made for this size first: few, large shapes that stay apart at 30 px.
 static QUOLL: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
         ImageFormat::Svg,
