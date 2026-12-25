@@ -69,6 +69,8 @@ impl TaskTable {
         let open = self.data.root().is_some_and(|r| r.intent != "done");
         (several && open).then(|| {
             Checkbox::new("table-check-all")
+                // Its baseline would be the foot of the box, which puts the words below the heading.
+                .self_center()
                 .label(t!("全部验收", "Check every task"))
                 .checked(all(&self.data))
                 .tooltip(t!(
