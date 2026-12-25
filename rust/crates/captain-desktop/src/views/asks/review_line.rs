@@ -4,7 +4,9 @@
 use captain_client::CallOptions;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    App, AsyncApp, Context, Entity, SharedString, TestSupportExt as _, WeakEntity, Window, div,
+};
 use serde_json::json;
 
 use super::to_review;
@@ -21,8 +23,9 @@ pub struct ReviewLine {
     prs: Vec<Pr>,
     /// The news it has read up to.
     at: Option<u64>,
-    /// Counts the reads: only the newest one's answer is shown.
-    reads: usize,
+    /// A read is on its way. News that comes meanwhile waits for its end, so a busy hour costs one
+    /// read at a time.
+    reading: bool,
     unfolded: bool,
 }
 
@@ -33,51 +36,63 @@ impl ReviewLine {
             store: nav::store(cx),
             prs: Vec::new(),
             at: None,
-            reads: 0,
+            reading: false,
             unfolded: false,
         }
     }
 
-    /// Reads again if something about PRs happened. Called while the tray shows: it costs a call
-    /// for each tree with a PR.
+    /// How many wait.
+    #[must_use]
+    pub fn waiting(&self, cx: &App) -> usize {
+        to_review::ready(self.store.read(cx).data(), &self.prs).len()
+    }
+
+    /// Reads again if something about PRs happened. It costs a call for each tree with a PR.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let data = self.store.read(cx).data();
         let others = ["source", "subscription", "ask"].map(|kind| data.news(kind));
         let news = data.artifact_news() + others.iter().sum::<u64>();
-        if self.at.replace(news) == Some(news) {
+        if !data.connected || self.reading || self.at.replace(news) == Some(news) {
             return;
         }
-        self.reads += 1;
-        let read = self.reads;
-        let opts = CallOptions::default();
-        let store = self.store.read(cx);
-        let all = store.call("artifact.list", &json!({"kind": "pr"}), &opts, cx);
+        self.reading = true;
         cx.spawn(async move |this, cx| {
-            // What is up stays up when the daemon does not answer.
-            let Ok(all) = all.await else { return };
-            let trees = this.update(cx, |this, cx| {
-                to_review::trees(this.store.read(cx).data(), &all)
-            });
-            let mut found = Vec::new();
-            for tree in trees.unwrap_or_default() {
-                let c = prs::fetch(&tree);
-                let got = this.update(cx, |this, cx| {
-                    this.store.read(cx).call(c.method, &c.params, &opts, cx)
-                });
-                let Ok(got) = got else { return };
-                if let Ok(v) = got.await {
-                    found.extend(to_review::open_ones(&v));
-                }
-            }
+            let found = read(&this, cx).await;
             let _ = this.update(cx, |this, cx| {
-                if this.reads == read && this.prs != found {
+                this.reading = false;
+                // What is up stays up when the daemon does not answer.
+                if let Some(found) = found {
                     this.prs = found;
-                    cx.notify();
                 }
+                // Also for the news of meanwhile.
+                cx.notify();
             });
         })
         .detach();
     }
+}
+
+async fn read(this: &WeakEntity<ReviewLine>, cx: &mut AsyncApp) -> Option<Vec<Pr>> {
+    let opts = CallOptions::default();
+    let all = this.update(cx, |this, cx| {
+        let store = this.store.read(cx);
+        store.call("artifact.list", &json!({"kind": "pr"}), &opts, cx)
+    });
+    let all = all.ok()?.await.ok()?;
+    let trees = this.update(cx, |this, cx| {
+        to_review::trees(this.store.read(cx).data(), &all)
+    });
+    let mut found = Vec::new();
+    for tree in trees.ok()? {
+        let c = prs::fetch(&tree);
+        let got = this.update(cx, |this, cx| {
+            this.store.read(cx).call(c.method, &c.params, &opts, cx)
+        });
+        if let Ok(v) = got.ok()?.await {
+            found.extend(to_review::open_ones(&v));
+        }
+    }
+    Some(found)
 }
 
 impl Render for ReviewLine {

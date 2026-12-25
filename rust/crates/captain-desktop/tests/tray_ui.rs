@@ -451,10 +451,14 @@ fn finished_prs_are_a_quiet_line_under_the_cards(cx: &mut TestAppContext) {
             });
         });
     });
+    // Said before the tray was ever open; no card, so not "等你处理".
+    d.bumps.insert("artifact.updated".into(), 1);
+    app.set_data(cx, d.clone());
+    cx.run_until_parked();
+    assert_eq!(label(&app, cx, "needs-you"), "1 个 PR 等你看");
+    assert!(!shows(&app, cx, "tray"));
     app.window(cx, |w, cx| w.click("needs-you", cx));
     cx.run_until_parked();
-    // It is no card and is not counted.
-    assert_eq!(label(&app, cx, "needs-you"), "没有等你的事");
     let line = label(&app, cx, "prs-to-review");
     assert_eq!(line, "1 个 PR 等你看：标出部分付款");
 
@@ -464,6 +468,7 @@ fn finished_prs_are_a_quiet_line_under_the_cards(cx: &mut TestAppContext) {
     app.set_data(cx, d);
     cx.run_until_parked();
     assert_eq!(label(&app, cx, "prs-to-review"), "2 个 PR 等你看 ▾");
+    assert_eq!(label(&app, cx, "needs-you"), "2 个 PR 等你看");
     app.window(cx, |w, cx| w.click("prs-to-review", cx));
     app.window(cx, |w, cx| w.click("pr-to-review-1", cx));
     assert_eq!(app.route(cx), Route::task("t_b"));
