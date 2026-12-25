@@ -150,6 +150,8 @@ mod tray_ui;
 mod tree_page;
 #[path = "trial_ui.rs"]
 mod trial_ui;
+#[path = "web_ui.rs"]
+mod web_ui;
 #[path = "wiki_view.rs"]
 mod wiki_view;
 #[path = "work_code_ui.rs"]

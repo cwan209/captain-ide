@@ -211,6 +211,7 @@ captain_install() {
       chflags -h hidden "$old" 2>/dev/null || true
       say "Captain is called Quoll now: $old became $app"
     fi
+    icon=$(cksum 2>/dev/null <"$app/Contents/Resources/AppIcon.icns" || true)
     rm -rf "$apps/.Quoll.app.new" "$apps/.Quoll.app.old"
     mv "$1" "$apps/.Quoll.app.new"
     xattr -dr com.apple.quarantine "$apps/.Quoll.app.new" 2>/dev/null || true
@@ -226,6 +227,8 @@ captain_install() {
     # So Spotlight and `open -a Quoll` find it before Finder has looked at the folder.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
       -f "$app" >/dev/null 2>&1 || true
+    # Notifications would go on showing the old icon. (A build from before 12/25 has no such script.)
+    [ ! -f "$dest/refresh-icon.sh" ] || sh "$dest/refresh-icon.sh" "$icon" "$app" || true
     say "installed $app (quit and reopen it if it was running)"
   }
 

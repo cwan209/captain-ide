@@ -13,6 +13,7 @@ pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod marks;
+pub mod mockup;
 pub mod model;
 pub mod parts;
 pub mod pieces;

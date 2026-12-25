@@ -169,6 +169,7 @@ fn a_pick_is_for_the_decision_it_was_made_in() {
         ..Decision::default()
     };
     let thread = |quote: &str, at: &str, body: String| Thread {
+        spot: None,
         id: at.into(),
         task_id: "t".into(),
         field: super::super::data::Field::PlanProse,

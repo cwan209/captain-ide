@@ -134,6 +134,7 @@ fn cmd_enter_sends_the_comment(cx: &mut TestAppContext) {
 
 fn thread(comments: &[(&str, &str)], state: &str) -> Thread {
     Thread {
+        spot: None,
         id: "c_0001".into(),
         task_id: "t_0001".into(),
         field: Field::PlanProse,

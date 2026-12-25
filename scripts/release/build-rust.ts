@@ -133,6 +133,8 @@ if (values.version !== undefined) writeFileSync(join(stage, 'VERSION'), `${value
 // fresh install take the same steps, and the script is covered by the signature.
 cpSync(join(root, 'scripts', 'install.sh'), join(stage, 'install.sh'));
 chmodSync(join(stage, 'install.sh'), 0o755);
+// install.sh runs it after it replaced Quoll.app.
+if (desktop) cpSync(join(root, 'scripts', 'refresh-icon.sh'), join(stage, 'refresh-icon.sh'));
 
 mkdirSync(outDir, { recursive: true });
 const tarball = join(outDir, `${name}.tar.gz`);

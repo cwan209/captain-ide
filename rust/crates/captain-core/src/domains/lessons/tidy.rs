@@ -22,7 +22,7 @@ impl Core {
         query(
             &self.conn,
             "SELECT l.repo FROM lessons l LEFT JOIN lesson_tidies t ON t.repo = l.repo
-             WHERE l.state = 'kept' GROUP BY l.repo
+             WHERE l.state = 'kept' AND l.kind <> 'script' GROUP BY l.repo
              HAVING count(*) > 1 AND coalesce(max(t.tidied_at), min(l.created_at)) <= ?1
                AND max(l.created_at) > coalesce(max(t.tidied_at), '')
              ORDER BY l.repo",
@@ -31,14 +31,16 @@ impl Core {
         )
     }
 
-    /// Those later tasks of `repo` can get.
+    /// Those later tasks of `repo` can get. A `script` is for the person, who makes a task of it.
     pub fn lesson_kept(&self, repo: &str) -> Result<Vec<Lesson>> {
         let p = LessonListParams {
             state: Some("kept".into()),
             repo: Some(repo.to_owned()),
             given_to: None,
         };
-        Ok(self.lesson_list(&p)?.items)
+        let mut kept = self.lesson_list(&p)?.items;
+        kept.retain(|l| l.kind != "script");
+        Ok(kept)
     }
 
     /// Removes them and counts `repo` as tidied up at `read_at`, when its lessons were read. One

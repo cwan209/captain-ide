@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::beside::plain_question;
+use super::ranges::{TWO_OR_MORE, TWO_TO_TWELVE, counted, in_full};
 use super::{
     Action, BARE, NOT, NUMBER, PRAISE, Said, URL, all, is_plain, matches, own_lines, regex, spaced,
     urls, without,
@@ -22,15 +23,21 @@ pub(super) enum HowMany {
     Rest(Option<usize>),
 }
 
+fn with_numbers(pattern: &str) -> String {
+    pattern
+        .replace("%EN%", TWO_TO_TWELVE)
+        .replace("%N%", TWO_OR_MORE)
+}
+
 /// "those three", "2 PRs", "那三个 PR". A digit alone is the number of a PR: "merge #2" was an order
 /// for both of two PRs, and none at all for #2 when it was the only one.
 static COUNTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(concat!(
-        r"(?i)\b(?:all |both )?(?:of )?(?:the |these |those )?(two|three|four|five|six)(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
-        r"\b(?:(?:all|both) (?:of )?(?:(?:the|these|those) )?|(?:the|these|those) )([2-9])(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
-        r"\b([2-9])(?: of them| prs| pull requests)\b(?:\s*都)?|",
-        r"[那这]?\s*([两俩二三四五六2-9])\s*个\s*(?:prs?|pull requests?)?",
-    ))
+    regex(&with_numbers(concat!(
+        r"(?i)\b(?:all |both )?(?:of )?(?:the |these |those )?(%EN%)(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"\b(?:(?:all|both) (?:of )?(?:(?:the|these|those) )?|(?:the|these|those) )([2-9]|[1-9]\d)(?: of them)?(?: prs| pull requests)?\b(?:\s*都)?|",
+        r"\b([2-9]|[1-9]\d)(?: of them| prs| pull requests)\b(?:\s*都)?|",
+        r"[那这]?\s*(%N%)\s*个\s*(?:prs?|pull requests?)?",
+    )))
 });
 /// "both" also counts.
 static BOTH: LazyLock<Option<Regex>> =
@@ -42,18 +49,18 @@ static ALL: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 /// "The other PR" is one, so it counts only when one is left.
 static REST: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(concat!(
+    regex(&with_numbers(concat!(
         r"(?i)\b(?:the )?(remaining|other) (?:pr|pull request|one)\b|",
-        r"\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others)\b(?: (two|three|four|five|six|[2-9])\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
-        r"\b(?:all )?(?:of )?(?:the )?other (?:(two|three|four|five|six|[2-9])\b(?: ones| prs| pull requests)?|(?:ones|prs|pull requests))\b|",
+        r"\b(?:all )?(?:of )?(?:the )?(?:rest|remaining|others)\b(?: (%EN%|[2-9]|[1-9]\d)\b)?(?: of (?:them|the prs)| ones)?(?: prs| pull requests)?\b|",
+        r"\b(?:all )?(?:of )?(?:the )?other (?:(%EN%|[2-9]|[1-9]\d)\b(?: ones| prs| pull requests)?|(?:ones|prs|pull requests))\b|",
         r"\b(?:the )?(other)\b|",
-        r"(?:剩下|其余|余下|其他)的?\s*(?:([两俩二三四五六2-9])\s*个|几个)?\s*(?:prs?\b|pull requests?\b)?",
-    ))
+        r"(?:剩下|其余|余下|其他)的?\s*(?:(%N%)\s*个|几个)?\s*(?:prs?\b|pull requests?\b)?",
+    )))
 });
 /// How the several are to be done; nothing about whether or when.
 static ORDERLY: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:in (?:that |this )?order|one by one|one after (?:the other|another))\b|按照?\s*(?:这个|该有的|正确的|上面的)?\s*顺序|依次|挨个|逐个|一个个|一起|都",
+        r"(?i)\b(?:in (?:that |this )?order|one by one|one after (?:the other|another))\b|按照?\s*(?:这个|该有的|正确的|上面的|你(?:说|列|给|排)的|你的)?\s*顺序|依次|挨个|逐个|一个个|一起|都",
     )
 });
 /// One PR beside the several.
@@ -68,15 +75,10 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
     }
     let count = |c: &regex::Captures<'_>| {
         let word = c.iter().skip(1).flatten().next()?.as_str().to_lowercase();
-        Some(match word.as_str() {
-            "remaining" | "other" => 1,
-            "two" | "两" | "俩" | "二" => 2,
-            "three" | "三" => 3,
-            "four" | "四" => 4,
-            "five" | "五" => 5,
-            "six" | "六" => 6,
-            digit => digit.parse().ok()?,
-        })
+        match word.as_str() {
+            "remaining" | "other" => Some(1),
+            word => counted(word),
+        }
     };
     let mut found = None;
     let mut left = words.to_owned();
@@ -108,6 +110,14 @@ pub(super) fn several(words: &str) -> Option<(String, HowMany)> {
         return None;
     }
     found.map(|how| (left, how))
+}
+
+/// The count in `words` that stands beside the numbers of its PRs, and the words without it.
+pub(super) fn count_beside(words: &str) -> Option<(String, usize)> {
+    let re = all(&COUNTED)?;
+    let hit = re.captures(words)?;
+    let n = counted(&hit.iter().skip(1).flatten().next()?.as_str().to_lowercase())?;
+    Some((re.replace(words, " ").into_owned(), n))
 }
 
 /// The number of a point in a list: "4. ", "4) ", "4、".
@@ -178,7 +188,10 @@ pub(super) fn is_held(how: HowMany, said: &Said<'_>, url: &str) -> bool {
         let earlier = said.before.iter().take(at.unwrap_or(said.before.len()));
         earlier.into_iter().any(|b| urls(b).contains(url))
     };
-    said.mine.iter().rev().enumerate().any(|(ago, m)| {
+    let this = BTreeSet::from([url.to_owned()]);
+    said.mine.iter().rev().enumerate().any(|(ago, said)| {
+        let m = in_full(said, &this);
+        let m = m.as_str();
         if !matches(
             &NOT,
             &without(&PRAISE, &spaced(&without(&WHETHER, &own_lines(m)))),
@@ -195,7 +208,7 @@ pub(super) fn is_held(how: HowMany, said: &Said<'_>, url: &str) -> bool {
         }
         prs.contains(url)
             || prs_by_number(&rest).contains(number)
-            || (numbers.contains(number) && (merges || named_before(m)))
+            || (numbers.contains(number) && (merges || named_before(said)))
     })
 }
 
@@ -249,7 +262,8 @@ fn asked_sentence(question: &str) -> Option<&str> {
 /// for nothing (real Claude, 12/25). All of them where the question names none.
 pub(super) fn asked_about(question: &str) -> BTreeSet<String> {
     let every = urls(question);
-    let Some(asked) = asked_sentence(question) else {
+    let question = in_full(question, &every);
+    let Some(asked) = asked_sentence(&question) else {
         return every;
     };
     let by_address = urls(asked);
@@ -287,6 +301,7 @@ pub fn is_of_others(question: &str, url: &str) -> bool {
 /// matter: one that added that both were checked was refused after the click (real Claude, 12/25).
 pub(super) fn is_list(question: &str, action: Action) -> bool {
     let prs = asked_about(question);
+    let question = &in_full(question, &urls(question));
     let asked = asked_sentence(question);
     let in_question = asked.map(urls).unwrap_or_default();
     let asked = plain_question(asked.unwrap_or(question));
@@ -307,7 +322,12 @@ pub(super) fn is_list(question: &str, action: Action) -> bool {
             if numbers.len() != prs.len() || !(by_address || named == numbers) {
                 return false;
             }
-            asked
+            // "#1 和 #3 这 2 个 PR": both named and counted.
+            match count_beside(&asked) {
+                Some((words, n)) if n == prs.len() => without(&ORDERLY, &words),
+                Some(_) => return false,
+                None => without(&ORDERLY, &asked),
+            }
         }
     };
     let asked = words.replace(['?', '？'], " ").replace('吗', " ");
