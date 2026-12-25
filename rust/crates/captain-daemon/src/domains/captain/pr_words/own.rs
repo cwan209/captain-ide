@@ -17,7 +17,7 @@ use super::{
 
 /// What makes a sentence with "merge" in it a question, a condition, a report, a later time or a
 /// task for somebody.
-static SPOILS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+pub(super) static SPOILS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:if|once|when|whenever|after|before|unless|until|till|tomorrow|tonight|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day|",
         r"next week|who|how|why|what|where|should|would|could|can|may|might|will|let me|i['’]ll|my|myself|",

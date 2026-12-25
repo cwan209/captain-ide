@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, BARE, NUMBER, URL, all, regex, replaced};
+use super::own::SPOILS;
+use super::{ACTIONS, Action, BARE, NOT, NUMBER, URL, all, matches, regex, replaced, spaced};
 
 /// The question on a card in plain words: `[#3 Overdue 列](<url>)` is "#3", and "合不合" asks for a
 /// merge. Quoll wrote both, and the click on that card was refused (real Claude, 12/25).
@@ -15,7 +16,29 @@ pub(super) fn plain_question(asked: &str) -> String {
     });
     static WHETHER: LazyLock<Option<Regex>> =
         LazyLock::new(|| regex("(?:要不要|能不能|可不可以|是不是|该不该|合不|合并不)合并?"));
-    replaced(&WHETHER, &replaced(&TITLED, asked, " #$1 "), "合并")
+    let asked = without_remarks(&replaced(&TITLED, asked, " #$1 "));
+    replaced(&WHETHER, &asked, "合并")
+}
+
+/// "#1（逾期总数）和 #2（套装总价值）": what a PR is, beside its number. The click on that card was refused
+/// (real Claude, 12/25). A remark that could hold it up, or name another, stays and spoils the card.
+fn without_remarks(asked: &str) -> String {
+    static REMARK: LazyLock<Option<Regex>> =
+        LazyLock::new(|| regex(r"(#\d+)\s*[（(]([^（）()\n]*)[)）]"));
+    let Some(remark) = all(&REMARK) else {
+        return asked.to_owned();
+    };
+    let plain = remark.replace_all(asked, |c: &regex::Captures<'_>| {
+        let says = spaced(&c[2]);
+        let harmless = ![&SPOILS, &NOT, &BARE].iter().any(|re| matches(re, &says))
+            && !ACTIONS.iter().any(|a| a.asked_for(&says));
+        if harmless {
+            c[1].to_owned()
+        } else {
+            c[0].to_owned()
+        }
+    });
+    plain.into_owned()
 }
 
 /// One part of a sentence that only keeps PRs back; `#` for each of them.
@@ -65,6 +88,24 @@ mod tests {
 
     fn site(n: u32) -> String {
         format!("https://github.com/acme/site/pull/{n}")
+    }
+
+    #[test]
+    fn a_card_may_say_what_each_pr_is_and_name_a_third_below() {
+        let (one, two, seven) = (site(1), site(2), site(7));
+        let q = format!(
+            "现在合并 #1（逾期总数）和 #2（套装总价值）吗？\n\n- [#1]({one})：最后一行写一共逾期几件。\n- [#2]({two})：多一列 `Total value`。\n- 和 [#7]({seven}) 的关系：功能上没有，先合这两个不用等 #7。"
+        );
+        let given = |q: &str, answer: &str| {
+            [&one, &two, &seven].map(|u| card_refusal(q, answer, Action::Merge, u, None).is_none())
+        };
+        assert_eq!(given(&q, "#1 和 #2 都合并"), [true, true, false]);
+        assert_eq!(given(&q, "只合并 #2"), [false, true, false]);
+        assert_eq!(given(&q, "都先不合"), [false; 3]);
+        for held in ["等 #7", "先不合", "如果没冲突", "once green", "关掉"] {
+            let q = q.replace("套装总价值", held);
+            assert_eq!(given(&q, "#1 和 #2 都合并"), [false; 3], "{held}");
+        }
     }
 
     #[test]

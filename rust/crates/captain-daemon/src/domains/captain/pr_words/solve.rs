@@ -43,11 +43,56 @@ pub fn says_to_solve(words: &str) -> bool {
     all(&SOLVE).is_some_and(|r| r.is_match(&own_lines(words)))
 }
 
+/// Whether the card `question` told the person that conflicts are solved on the way, without asking
+/// them again: their yes is one to that too. A card said so, and they were asked again after the click
+/// (real Claude, 12/25).
+#[must_use]
+pub fn promises_to_solve(question: &str) -> bool {
+    static GOES_ON: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)(?:接着|继续)合|不(?:会|用|必)?再(?:来)?(?:问|找)你|\b(?:without asking|(?:won['’]t|will not|not) ask you)\b",
+        )
+    });
+    static ASKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)问你|找你|再点|要你再|你再|等你|\bask you\b|\byour (?:yes|ok|okay|word|click)\b|\bclick again\b",
+        )
+    });
+    static NO_ASKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)不(?:会|用|必)?再(?:来)?(?:问|找)你|\b(?:without asking you|(?:won['’]t|will not|not) ask you)\b",
+        )
+    });
+    let asks = all(&ASKS).is_none_or(|r| r.is_match(&without(&NO_ASKING, question)));
+    says_to_solve(question) && !asks && all(&GOES_ON).is_some_and(|r| r.is_match(question))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::takes_back;
     use super::super::tests::{PR, ok};
-    use super::{Action, says_to_solve};
+    use super::{Action, promises_to_solve, says_to_solve};
+
+    #[test]
+    fn a_card_may_promise_to_solve_conflicts() {
+        // The two cards of the real run.
+        let promised = "合并 #3、#12 和 #7 这三个 PR 吗？\n按这个顺序合。中途有冲突就先解掉，解完接着合，不再问你。你已经在聊天里说过要合，但合并命令认不出那句话指哪三个，所以要在这里点一次。";
+        let warned = "合并 #8、#9 和 #11 这三个 PR 吗？\n#9 有冲突，先解完\n按这个顺序合。解冲突会加新的提交，那之后合并命令可能还要你为那个 PR 再点一次。";
+        assert!(promises_to_solve(promised));
+        assert!(promises_to_solve(
+            "Merge #3 and #7? If there are conflicts, resolve them first, without asking you again."
+        ));
+        for q in [
+            warned,
+            "合并 #3 吗？",
+            "合并 #3 吗？有冲突就先解决，解完再问你。",
+            "合并 #3 吗？有冲突就先解决，解完接着合，要是解不好再来找你。",
+            "合并 #3 吗？没有冲突，不再问你。",
+            "Merge #3? If there are conflicts, resolve them first, then I ask you again.",
+        ] {
+            assert!(!promises_to_solve(q), "{q}");
+        }
+    }
 
     /// The order of the real run.
     #[test]
