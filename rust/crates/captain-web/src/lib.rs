@@ -16,13 +16,15 @@ mod mac;
 pub mod pick;
 
 #[cfg(target_os = "macos")]
-pub use mac::WebPage;
+pub use mac::{WebPage, picture};
 
 /// What a shown page has to say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The page has begun to show.
     Shown,
+    /// All it names is there.
+    Loaded,
     /// The page is now at this place (`#home`; empty for its top), by `go`, a link in it or its script.
     At(String),
     /// The person clicked a link that leads out of the page's folder.
