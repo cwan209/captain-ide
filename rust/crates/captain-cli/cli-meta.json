@@ -1,5 +1,5 @@
 {
-  "protocol": "1.89.0",
+  "protocol": "1.90.0",
   "methods": {
     "agents.choose": {
       "summary": "Choose the model of a role, and with it Claude, Codex or Gemini: a model's name, claude, codex or gemini for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",

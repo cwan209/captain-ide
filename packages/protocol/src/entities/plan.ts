@@ -5,6 +5,15 @@ import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 /** One line of plain text; line breaks in it become spaces. */
 const line = (max: number) => z.string().trim().min(1).max(max);
 
+/** A host as it stands in an address, without scheme, port or path. An IP address is none. */
+const HostSchema = z
+  .string()
+  .max(253)
+  .regex(
+    /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])$/,
+    'a host, such as www.example.com',
+  );
+
 /** A page of a mockup, as the hash of its address: `#home`. */
 export const MockupPageRefSchema = z.string().regex(/^#[A-Za-z][A-Za-z0-9_-]{0,59}$/);
 
@@ -140,6 +149,11 @@ export const PlanPartsSchema = z.object({
   opening: PlanOpeningSchema.optional(),
   /** Short facts on scope, e.g. "docs only", "no PR". */
   facts: z.array(line(60)).max(5).optional(),
+  /**
+   * Sites outside this machine that agents click and type on in the shared browser (1.90.0). When
+   * the person approves the plan, they are allowed for its tree.
+   */
+  browserHosts: z.array(HostSchema).max(5).optional(),
   decisions: z.array(PlanDecisionSchema).max(10).optional(),
   risks: z.array(PlanRiskSchema).max(8).optional(),
   /** Markdown for what fits nowhere above, such as a Mermaid diagram. */

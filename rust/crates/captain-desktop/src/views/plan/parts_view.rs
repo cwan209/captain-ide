@@ -177,6 +177,18 @@ impl PlanPage {
                 self.part(What::Facts, cx)
                     .map(|f| div().text_sm().text_color(muted).child(f)),
             )
+            .children(self.part(What::BrowserHosts, cx).map(|hosts| {
+                h_flex()
+                    .id("plan-browser-hosts")
+                    .test_support()
+                    .gap_1()
+                    .text_sm()
+                    .child(div().flex_none().text_color(muted).child(t!(
+                        "批准后，agent 可以在浏览器里操作",
+                        "Once approved, agents may use in the browser:"
+                    )))
+                    .child(div().flex_1().min_w_0().child(hosts))
+            }))
             .children(self.to_decisions(cx))
             .into_any_element()
     }

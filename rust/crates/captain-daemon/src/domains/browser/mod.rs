@@ -610,8 +610,13 @@ impl Domain for Browser {
             let weak = Arc::downgrade(&self);
             let answered = self.rt.bus.on(move |b: &Committed| {
                 let ids = host_ask::answered_by_user(b);
-                if let (false, Some(me)) = (ids.is_empty(), weak.upgrade()) {
+                let plans = host_ask::approved_by_user(b);
+                let nothing = ids.is_empty() && plans.is_empty();
+                if let (false, Some(me)) = (nothing, weak.upgrade()) {
                     tokio::spawn(async move {
+                        for task in plans {
+                            me.on_approved(&task).await;
+                        }
                         for id in ids {
                             me.on_answered(&id).await;
                         }

@@ -82,6 +82,7 @@ pub struct PlanRisk {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PlanParts {
     pub goal: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +91,9 @@ pub struct PlanParts {
     pub opening: Option<PlanOpening>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<String>,
+    /// Sites agents act on in the shared browser; the person allows them with the plan (1.90).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub browser_hosts: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<PlanDecision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -273,6 +277,7 @@ impl PlanParts {
                 .map(|f| one_line(f))
                 .filter(|f| !f.is_empty())
                 .collect(),
+            browser_hosts: self.browser_hosts.clone(),
             decisions: self.decisions.iter().map(PlanDecision::tidied).collect(),
             risks: self
                 .risks
@@ -329,6 +334,10 @@ impl PlanParts {
         if !self.facts.is_empty() {
             let _ = write!(o, "\n{}\n", self.facts.join(" · "));
         }
+        if !self.browser_hosts.is_empty() {
+            let hosts = self.browser_hosts.join(", ");
+            let _ = write!(o, "\nSites for the browser: {hosts}\n");
+        }
         if let Some(opening) = &self.opening {
             opening.write(&mut o);
         }
@@ -366,6 +375,7 @@ mod tests {
             background: Some("The net drops\noften.".into()),
             opening: None,
             facts: vec!["no PR".into()],
+            browser_hosts: vec!["www.example.com".into(), "a.test".into()],
             decisions: vec![PlanDecision {
                 question: None,
                 task: None,
@@ -395,7 +405,7 @@ mod tests {
         assert_eq!(p.risks[0].guard, None);
         assert_eq!(
             p.prose(),
-            "Retry calls that are safe to repeat.\n\nBackground: The net drops often.\n\nno PR\n\n### Decisions\n\n**Prototype in Python**\n\n\
+            "Retry calls that are safe to repeat.\n\nBackground: The net drops often.\n\nno PR\n\nSites for the browser: www.example.com, a.test\n\n### Decisions\n\n**Prototype in Python**\n\n\
              Quick to write.\n\n`src/retry.rs`\n\n```rust\nretry(|| {\n    call()\n})\n```\n\n\
              Alternative: Prototype in Rust\n\n### Risks\n\n**Done twice**\n\nTwo tasks appear.\n\n\
              ### Notes\n\n```mermaid\nflowchart TD\n```\n"
@@ -414,6 +424,7 @@ mod tests {
             background: None,
             opening: None,
             facts: vec!["  ".into(), "no PR".into()],
+            browser_hosts: Vec::new(),
             decisions: vec![PlanDecision {
                 question: None,
                 task: None,

@@ -205,9 +205,12 @@ impl Document {
         let what = self.pieces.get(i)?.what;
         let holds = |r: &Row| match what {
             What::Text | What::Notes | What::Brief => *r == Row::Piece(i),
-            What::Title | What::Goal | What::Background | What::Facts | What::Problem => {
-                *r == Row::Goal
-            }
+            What::Title
+            | What::Goal
+            | What::Background
+            | What::Facts
+            | What::BrowserHosts
+            | What::Problem => *r == Row::Goal,
             What::Today
             | What::TodayDrawing
             | What::After
