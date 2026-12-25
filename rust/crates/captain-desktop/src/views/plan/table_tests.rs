@@ -554,7 +554,8 @@ fn a_half_edited_cell_survives_a_restart(cx: &mut TestAppContext) {
 fn a_row_says_what_it_does_and_keeps_the_rest_behind_its_arrow(cx: &mut TestAppContext) {
     let (h, page, _) = open(cx);
     let mut d = plan();
-    d.nodes[1].brief = "接口改成先查缓存。\n\n细节：用现有的缓存库。".into();
+    d.nodes[1].brief =
+        "接口改成先查缓存。\n\n缓存十分钟。\n\n## For the agent\n\n用 `cache.rs`。".into();
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
     let shown = |cx: &mut TestAppContext| {
@@ -571,8 +572,14 @@ fn a_row_says_what_it_does_and_keeps_the_rest_behind_its_arrow(cx: &mut TestAppC
     };
     assert_eq!(shown(cx), [true, false, false]);
     act(cx, h, |w, cx| w.click("table-says-t_0002", cx));
-    // Opened, the whole brief stands there instead of its first words.
+    // Opened, the brief stands there instead of its first words, less what only its agent needs.
     assert_eq!(shown(cx), [false, true, true]);
+    cx.update_window(h.into(), |_, w, _| {
+        let texts = gpui_kit::base::test_support::texts(w);
+        let says = |what: &str| texts.iter().any(|t| t.text().contains(what));
+        assert!(says("缓存十分钟") && !says("cache.rs") && !says("For the agent"));
+    })
+    .unwrap();
 }
 
 /// Luke 12/24: how the tasks depend on each other.
