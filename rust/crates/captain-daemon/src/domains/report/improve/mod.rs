@@ -10,7 +10,8 @@ pub mod facts;
 mod families;
 mod gather;
 #[cfg(test)]
-mod gather_tests;
+pub(in crate::domains) mod gather_tests;
 pub mod judge;
 mod pace;
+pub mod steps;
 mod turns;

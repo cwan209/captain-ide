@@ -1,5 +1,5 @@
 {
-  "version": "1.80.0",
+  "version": "1.84.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -22202,71 +22202,6 @@
         "type": "object"
       }
     },
-    "browser.do": {
-      "mutates": true,
-      "destructive": false,
-      "perm": {
-        "user": "any",
-        "leader": "subtree",
-        "worker": "subtree",
-        "verifier": "subtree"
-      },
-      "cli": {
-        "path": null,
-        "positional": [
-          "tab",
-          "steps"
-        ],
-        "fileArgs": [],
-        "aliases": {}
-      },
-      "params": {
-        "properties": {
-          "steps": {
-            "items": {
-              "maxLength": 8192,
-              "minLength": 1,
-              "type": "string"
-            },
-            "maxItems": 40,
-            "minItems": 1,
-            "type": "array"
-          },
-          "tab": {
-            "pattern": "^b_[0-9a-f]{4,8}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tab",
-          "steps"
-        ],
-        "type": "object"
-      },
-      "result": {
-        "additionalProperties": false,
-        "properties": {
-          "pictures": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "title": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "title",
-          "pictures"
-        ],
-        "type": "object"
-      }
-    },
     "browser.list": {
       "mutates": false,
       "destructive": false,
@@ -25352,7 +25287,8 @@
                   "enum": [
                     "rule",
                     "pitfall",
-                    "fact"
+                    "fact",
+                    "script"
                   ],
                   "type": "string"
                 },
@@ -25475,7 +25411,8 @@
                 "enum": [
                   "rule",
                   "pitfall",
-                  "fact"
+                  "fact",
+                  "script"
                 ],
                 "type": "string"
               },
