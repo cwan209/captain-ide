@@ -45,8 +45,22 @@ fn a_task_to_break_down_goes_to_the_leader_at_once(cx: &mut TestAppContext) {
     assert!(is_asked(&d, "t_0002"));
     assert_eq!(said(&d.threads[0].comments[0].body), "你按了「继续拆分」");
     assert_eq!(said("先做\n后端"), "你说「先做 后端」");
-    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
     cx.run_until_parked();
     act(cx, h, |w, cx| w.click("table-down-t_0002", cx));
     assert_eq!(calls(cx, &store, "comment.add").len(), 1);
+
+    // The leader says why not; pressed again, the person wants it all the same.
+    d.threads[0].comments.push(Comment {
+        author: "agent:leader".into(),
+        body: "一个 agent 十分钟能做完，拆开反而多一次检查。".into(),
+        ..Comment::default()
+    });
+    assert!(!is_asked(&d, "t_0002"));
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    act(cx, h, |w, cx| w.click("table-down-t_0002", cx));
+    let sent = calls(cx, &store, "comment.add");
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].params["body"], insist());
 }

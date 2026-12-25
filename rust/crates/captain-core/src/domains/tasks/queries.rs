@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::derive::{DeriveInput, RunBrief, derive_nodes};
+use super::passed_on;
 use super::rows::{children_of, deps_in, load_task, tasks_in};
 use super::scope::Scope;
 use crate::domains::comments;
@@ -467,6 +468,7 @@ impl Core {
         if !blockers.is_empty() {
             out.push(format!("## Waits on\n\n{}", blockers.join("\n")));
         }
+        out.extend(passed_on::section(conn, &task.task.id)?);
 
         let mut siblings: Vec<&TaskNode> = all
             .values()

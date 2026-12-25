@@ -6,6 +6,7 @@ pub mod build;
 pub mod context;
 pub mod english;
 pub mod hints;
+pub mod improve;
 #[cfg(test)]
 mod kept_tests;
 pub mod model;

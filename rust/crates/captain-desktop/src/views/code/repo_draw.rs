@@ -9,12 +9,12 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, CursorStyle, Entity, SharedString, TestSupportExt as _, div, px, relative,
-    uniform_list,
+    AnyElement, CursorStyle, Entity, SharedString, TestSupportExt as _, div, px, uniform_list,
 };
 
 use super::super::inner_draw::Inner;
 use super::super::jump::Place;
+use super::super::list_edge::{Over, sized};
 use super::super::tree::TreeRow;
 use super::jump::Places;
 use super::{File, RepoView, Shown};
@@ -268,16 +268,8 @@ impl RepoView {
             Some(p) => self.places(p, cx),
             None => self.tree(cx),
         };
-        v_flex()
-            .flex_none()
-            .border_color(Tone::Border.hsla(cx))
-            .map(|d| {
-                if self.stacked {
-                    d.w_full().h(relative(0.35)).border_b_1()
-                } else {
-                    d.w(relative(0.36)).max_w(px(320.)).h_full().border_r_1()
-                }
-            })
+        let list = v_flex().id("repo-list").test_support();
+        sized(list, self.stacked, Over::Always(0.35), cx.entity_id(), cx)
             .children(self.filter.as_ref().map(|(input, _)| {
                 div()
                     .flex_none()
