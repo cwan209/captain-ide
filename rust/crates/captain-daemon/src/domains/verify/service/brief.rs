@@ -151,7 +151,7 @@ impl Verify {
         };
         let given = lessons::section(&self.given(task)?);
         let before = self.only_merged(task, own, path).await?;
-        Ok([brief, before, found, seen, given, Self::versions(task)]
+        Ok([brief, before, found, seen, given, Self::deeper(task)]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
