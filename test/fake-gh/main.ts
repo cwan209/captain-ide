@@ -15,10 +15,11 @@ const canPush = (c: z.infer<typeof CommentSchema>) =>
 function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   const url = `https://github.com/${pr.repo}/pull/${pr.number}`;
   const inline = (c: z.infer<typeof CommentSchema>['inline'][number]) => ({
+    databaseId: c.id,
     path: c.path,
     line: c.line,
     body: c.body,
-    replyTo: c.reply ? { id: 'PRRC_1' } : null,
+    replyTo: c.reply ? { databaseId: c.thread } : null,
   });
   const comment = (c: z.infer<typeof CommentSchema>) => ({
     databaseId: c.id,

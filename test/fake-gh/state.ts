@@ -8,6 +8,9 @@ const InlineSchema = z.object({
   line: z.number().nullable().default(null),
   body: z.string(),
   reply: z.boolean().default(false),
+  id: z.number().optional(),
+  /** The comment that its thread began with, for a reply. */
+  thread: z.number().optional(),
 });
 export const CommentSchema = z.object({
   id: z.number(),

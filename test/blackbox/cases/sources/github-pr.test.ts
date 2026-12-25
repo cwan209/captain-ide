@@ -241,7 +241,25 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     const ana = { id: 1, author: 'ana', association: 'MEMBER', body: 'Why?', at: at(0) };
     await poll(ana);
     expect(await openEventAsks(w)).toHaveLength(1);
-    await poll(ana, { id: 2, author: 'luke', association: 'OWNER', body: 'Since.', at: at(1) });
+    const luke = { author: 'luke', association: 'OWNER' };
+    const since = { ...luke, id: 2, body: 'Since.', at: at(1) };
+    await poll(ana, since);
+    expect(await openEventAsks(w)).toEqual([]);
+
+    // Two are waiting, and the thread says whose answer it is.
+    const line = { path: 'a.ts', line: 3 };
+    const review = { association: 'MEMBER', body: '', review: 'COMMENTED' };
+    const ben = { id: 3, author: 'ben', association: 'MEMBER', body: 'How many?', at: at(2) };
+    const tom = { ...review, id: 4, author: 'tom', at: at(3) };
+    const asked = { ...tom, inline: [{ ...line, id: 41, body: 'Why here?' }] };
+    await poll(ana, since, ben, asked);
+    expect(await openEventAsks(w)).toHaveLength(2);
+    const reply = [{ ...line, id: 51, thread: 41, reply: true, body: 'It is read there.' }];
+    const answer = { ...review, ...luke, id: 5, at: at(4), inline: reply };
+    await poll(ana, since, ben, asked, answer);
+    const left = await openEventAsks(w);
+    expect(left.map((a) => a.body)).toEqual([expect.stringContaining('@ben')]);
+    await poll(ana, since, ben, asked, answer, { ...luke, id: 6, body: 'Two.', at: at(5) });
     expect(await openEventAsks(w)).toEqual([]);
   });
 

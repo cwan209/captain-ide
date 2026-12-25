@@ -59,6 +59,11 @@ pub struct InlineComment {
     pub body: String,
     /// An answer in a thread that was already there.
     pub reply: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
+    /// The comment that thread began with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +172,7 @@ const PR_FIELDS: &str = "
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   comments(last: 20) { nodes { databaseId url body createdAt authorAssociation author { login } } }
   reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login }
-    authorCanPushToRepository submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
+    authorCanPushToRepository submittedAt comments(first: 10) { nodes { databaseId path line body replyTo { databaseId } } } } }";
 
 /// The exact query shape the source sends (the fake gh in test/fake-gh parses it).
 #[must_use]
@@ -227,6 +232,8 @@ fn inline_comment(v: &Value) -> InlineComment {
         line: v.get("line").and_then(Value::as_u64),
         body: str_or(v, "body", ""),
         reply: v.get("replyTo").is_some_and(|r| !r.is_null()),
+        id: v.get("databaseId").and_then(Value::as_u64),
+        thread: v.pointer("/replyTo/databaseId").and_then(Value::as_u64),
     }
 }
 
