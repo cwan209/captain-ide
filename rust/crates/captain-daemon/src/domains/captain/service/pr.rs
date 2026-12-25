@@ -30,6 +30,7 @@ use crate::domains::captain::pr_words::{
     refusal, says_to_solve, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::git::ship::is_offline;
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
 use crate::domains::sources::pace::PrMoved;
@@ -386,6 +387,13 @@ async fn merge(url: &str, seen: &Seen, own: bool) -> Result<bool, CaptainError> 
 
 impl Captain {
     pub async fn pr(&self, caller: Option<&str>, p: &PrOrder) -> Result<Value, CaptainError> {
+        match self.carry_out(caller, p).await {
+            Err(e) if is_offline(&e.body.message) => Err(self.when_back(p, e)),
+            done => done,
+        }
+    }
+
+    async fn carry_out(&self, caller: Option<&str>, p: &PrOrder) -> Result<Value, CaptainError> {
         let run = self.itself(caller, "only Quoll may pass on an order")?;
         if !is_pr(&p.url) {
             return Err(invalid("give the PR's full URL, https://…/pull/<number>"));
@@ -478,7 +486,7 @@ impl Captain {
     }
 
     /// What they said when they wished for the task: merge it once it is done (`pr_when_done.rs`).
-    fn standing_order(&self, p: &PrOrder) -> Result<Option<Standing>, CaptainError> {
+    pub(super) fn standing_order(&self, p: &PrOrder) -> Result<Option<Standing>, CaptainError> {
         if p.action != Action::Merge {
             return Ok(None);
         }

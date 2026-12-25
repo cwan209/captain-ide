@@ -3,7 +3,7 @@
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -131,6 +131,27 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
 
     await show({ checks: 'SUCCESS' });
     expect(await mergeAfterCheck(w)).toContain('已合并');
+    expect(merges(w)).toEqual([URL]);
+  });
+
+  // Exploratory test 12/25: the merge failed that once, and nothing brought it up again.
+  test('goes on when GitHub is back, when it was away just then', async () => {
+    const { w, show, finish, told } = await wished(WISH);
+    await finish();
+    await until('the news', async () => (await told(RUN)).length > 0);
+    await show({ checks: 'SUCCESS' });
+    const gh = join(dirname(w.home), 'bin', 'gh');
+    renameSync(gh, `${gh}.on`);
+    const away = "echo 'error connecting to api.github.com' >&2; exit 1";
+    writeFileSync(gh, `#!/bin/sh\n${away}\n`, { mode: 0o755 });
+    expect(await asQuoll(w, MERGE)).toContain("The person's words hold");
+    renameSync(`${gh}.on`, gh);
+    const free = `Nothing is in the way of merging ${URL} any more.`;
+    await until('the word that it can go on', async () => {
+      await show({ checks: 'SUCCESS' });
+      return (await told(free)).length > 0;
+    });
+    expect(await asQuoll(w, MERGE)).toContain('已合并');
     expect(merges(w)).toEqual([URL]);
   });
 
