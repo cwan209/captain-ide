@@ -203,7 +203,10 @@ impl PlanPage {
         let mut names = vec![(self.data.root_id.clone(), t!("总览", "Overview").to_owned())];
         names.extend(above.iter().filter(|id| **id != at).filter_map(|id| {
             let r = all.iter().find(|r| r.id == *id)?;
-            Some((id.clone(), format!("{} {}", r.number, r.title)))
+            // A group that waits holds up all in it: that would be out of sight below it.
+            let waits = (!r.after.is_empty()).then(|| when(r)).flatten();
+            let waits = waits.map_or_else(String::new, |w| format!(" · {w}"));
+            Some((id.clone(), format!("{} {}{waits}", r.number, r.title)))
         }));
         let muted = Tone::Muted.hsla(cx);
         let names = names.into_iter().map(|(id, name)| {
