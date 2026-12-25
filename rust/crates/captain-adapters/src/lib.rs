@@ -14,4 +14,5 @@ pub mod types;
 
 pub use claude_code::ClaudeCode;
 pub use codex::Codex;
+pub use gemini::Gemini;
 pub use types::*;
