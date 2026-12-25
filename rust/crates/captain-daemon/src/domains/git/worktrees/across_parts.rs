@@ -208,6 +208,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_work_of_a_cancelled_part_is_named_where_another_part_has_it() {
+        let f = fx();
+        let [_, base, skeleton, pages, courses] = site(&f).await;
+        assert_eq!(f.wt.still_ships(&base).await.unwrap(), None);
+        works(&f, &courses, "courses.txt", "x\n").await;
+        let ships = f.wt.still_ships(&base).await.unwrap().unwrap();
+        assert_eq!((&ships.task_id, ships.title.as_str()), (&pages, "pages"));
+
+        // One subtask alone: it is in its own part and in the other.
+        f.wt.integrate(&base).await.unwrap();
+        let ships = f.wt.still_ships(&skeleton).await.unwrap().unwrap();
+        assert_eq!(ships.title, "base, pages");
+        assert_eq!((&ships.task_id, &ships.also), (&base, &vec![pages.clone()]));
+        for undo in ships.undo.split(" && ") {
+            let args: Vec<&str> = undo.split(' ').skip(1).collect();
+            sh_git(&f.tmp.path().join("ws"), &args);
+        }
+        assert_eq!(f.wt.still_ships(&skeleton).await.unwrap(), None);
+        assert_eq!(f.wt.still_ships(&base).await.unwrap(), None);
+        let dir = f.wt.ensure(&pages).await.unwrap().path;
+        assert!(!Path::new(&dir).join("app.txt").exists());
+    }
+
+    #[tokio::test]
     async fn what_does_not_merge_stays_out_and_the_agent_is_told() {
         let f = fx();
         let [_, _, skeleton, pages, courses] = site(&f).await;
