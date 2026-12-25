@@ -104,8 +104,8 @@ fn by_itself(data: &Data, n: &Node) -> Option<String> {
     }
     if let Some(held) = held_by(data, n) {
         return Some(tf!(
-            "{held}。在那之后它会自动开始。",
-            "{held}. After that it starts by itself."
+            "{held}。轮到它时会自动开始。",
+            "{held}. It starts by itself when its turn comes."
         ));
     }
     let starts = n.display_state == "ready" || (parent && goes_on_below(data, n));
@@ -535,7 +535,7 @@ mod tests {
             "这一部分由它下面的子任务来做，自己没有 agent。"
         );
         d.deps = vec![dep("t_2", "t_3")];
-        assert_eq!(says(&d, "t_3"), "等「任务t_2」。在那之后它会自动开始。");
+        assert_eq!(says(&d, "t_3"), "等「任务t_2」。轮到它时会自动开始。");
         // Stopped, or on its own: only the person starts it.
         with_run(&mut d, "t_3", "r_3", "opus");
         assert_eq!(says(&d, "t_3"), "Idle");

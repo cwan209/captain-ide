@@ -550,7 +550,8 @@ fn a_stopped_worker_can_go_on_and_a_paused_task_has_no_box(cx: &mut TestAppConte
             .collect::<Vec<_>>()
     };
     // Without a word, or with one.
-    app.window(cx, |w, cx| w.click("talk-go-on", cx));
+    // A double click is one press.
+    app.window(cx, |w, cx| w.double_click("talk-go-on", cx));
     assert_eq!(said(cx), ["接着做"]);
     app.window(cx, |w, cx| {
         w.click("term-input", cx);
