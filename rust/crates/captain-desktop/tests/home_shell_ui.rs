@@ -152,6 +152,11 @@ fn cmd_w_on_the_last_shell_hides_it(cx: &mut TestAppContext) {
     press(&app, cx, "cmd-w");
     assert!(!open(cx));
     assert_eq!(panes(cx), vec![first], "what runs there goes on");
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
+    // The keyboard is in the chat again, and there it is the window's.
+    press(&app, cx, "cmd-w");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
 }
 
 #[gpui_kit::test]

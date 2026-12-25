@@ -5,6 +5,7 @@
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, Window, actions};
 
 use crate::t;
+use crate::term::splits;
 
 actions!(
     captain_window,
@@ -19,20 +20,17 @@ actions!(
     ]
 );
 
-#[cfg(target_os = "macos")]
+/// The same on Linux, where only the tests run: with other keys there they could not see that ⌘W took
+/// the key of the terminal panes.
 pub const KEYS: [&str; 5] = ["cmd-w", "cmd-m", "ctrl-cmd-f", "cmd-h", "cmd-alt-h"];
-/// Hiding an app is macOS's own.
-#[cfg(not(target_os = "macos"))]
-pub const KEYS: [&str; 3] = ["ctrl-shift-w", "ctrl-shift-m", "f11"];
 
 pub(super) fn install(cx: &mut App) {
+    // In a terminal it closes the pane, and a binding goes before the listener that does so.
+    let elsewhere = format!("!{}", splits::CONTEXT);
     cx.bind_keys([
-        KeyBinding::new(KEYS[0], CloseWindow, None),
+        KeyBinding::new(KEYS[0], CloseWindow, Some(&elsewhere)),
         KeyBinding::new(KEYS[1], Minimize, None),
         KeyBinding::new(KEYS[2], FullScreen, None),
-    ]);
-    #[cfg(target_os = "macos")]
-    cx.bind_keys([
         KeyBinding::new(KEYS[3], HideApp, None),
         KeyBinding::new(KEYS[4], HideOthers, None),
     ]);
