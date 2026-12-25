@@ -2,7 +2,7 @@
 # Quoll installer, v2 (docs/proposals/V2-RUST.md; TECH_DESIGN §7.8). One Rust binary, everything
 # under your home directory: no sudo, no Node. Safe to run again: that upgrades or repairs.
 #
-#   curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
+#   curl -fsSLO https://github.com/cwan209/quoll/releases/latest/download/install.sh
 #   less install.sh && sh install.sh
 #
 # Where anonymous downloads fail:
@@ -31,7 +31,7 @@
 captain_install() {
   set -eu
 
-  REPO="cwan209/captain-ide"
+  REPO="cwan209/quoll"
   # Release signing key (offline Ed25519, §7.8), SPKI DER in base64. Changing it is a
   # security-relevant change; the SSH form used below is derived from it.
   PUBKEY="MCowBQYDK2VwAyEAJppXOyCRttCcuD5FHUOU2jbYEpNFksr2cMW1wBEEgNU="

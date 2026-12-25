@@ -24,7 +24,7 @@ You need macOS or Linux x64, `git`, Claude Code (signed in) and, for pull reques
 [GitHub CLI](https://cli.github.com) (signed in).
 
 ```sh
-curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
+curl -fsSLO https://github.com/cwan209/quoll/releases/latest/download/install.sh
 less install.sh && sh install.sh --workspace ~/repos   # the folder your repositories are in
 ```
 

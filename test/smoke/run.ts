@@ -354,7 +354,7 @@ async function smoke(startedAt: number): Promise<number> {
             '-fsSL',
             '-o',
             installSh,
-            `https://github.com/cwan209/captain-ide/releases/download/${values.release}/install.sh`,
+            `https://github.com/cwan209/quoll/releases/download/${values.release}/install.sh`,
           ],
           process.env,
         );

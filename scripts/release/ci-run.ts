@@ -4,11 +4,12 @@
 // whatever the PR's branch says (its build script, its BUILD_HASH, even its tarball names), so
 // signing its artifacts would put the release key on code nobody merged.
 
-export const RELEASE_REPO = 'cwan209/captain-ide';
 /**
- * The names GitHub may give this repository. It is to be renamed to `quoll`: requests to the old name
- * are redirected, but the answers then carry the new one, and must not look like a fork's.
+ * What requests name. The repository is called `quoll` since 12/25 and GitHub redirects this one; it
+ * stays because the cloud sessions that merge PRs are let through to the old name only.
  */
+export const RELEASE_REPO = 'cwan209/captain-ide';
+/** The names GitHub may give this repository; its answers carry the new one. */
 export const OUR_NAMES: readonly string[] = [RELEASE_REPO, 'cwan209/quoll'];
 export const RELEASE_WORKFLOW = '.github/workflows/release-build.yml';
 
