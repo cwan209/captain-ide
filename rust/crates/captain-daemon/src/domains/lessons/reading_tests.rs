@@ -6,6 +6,7 @@ use captain_core::domains::lessons::{NewLesson, ProposeParams};
 use captain_core::{ReadEventsParams, RunRole, TaskIntent};
 use serde_json::{Value, json};
 
+use crate::domain::CallOptions;
 use crate::domains::report::improve::gather_tests::{ran, taking};
 use crate::testkit::{Harness, commit_file, set_intent};
 
@@ -155,7 +156,11 @@ async fn a_step_that_finished_tasks_repeat_is_noted_as_a_script() {
             &h,
             &id,
             RunRole::Worker,
-            &[taking(5, 9, None, 0), taking(10, 9, signs_in, 240)],
+            &[
+                taking(5, 9, None, 0),
+                taking(10, 9, signs_in, 140),
+                taking(160, 9, signs_in, 100),
+            ],
         );
         set_intent(&h.store, &id, TaskIntent::Done);
         h.rt.clock.advance(1000);
@@ -169,12 +174,15 @@ async fn a_step_that_finished_tasks_repeat_is_noted_as_a_script() {
     assert_eq!(all[0]["taskTitle"], "Tables");
     let evidence = all[0]["evidence"].as_str().unwrap();
     assert!(
-        evidence.starts_with("capi browser × 3, 12 min"),
+        evidence.starts_with("capi browser in 3 agent runs, 12 minutes"),
         "{evidence}"
     );
     let repo = all[0]["repo"].as_str().unwrap();
     let given = h.store.query(|c| c.lesson_kept(repo)).unwrap();
     assert!(given.is_empty(), "{given:?}");
+    let worker = h.agent(RunRole::Worker, all[0]["taskId"].as_str());
+    let seen = h.call_as(&worker, "lesson.list", json!({}), CallOptions::default());
+    assert_eq!(seen.await.unwrap()["items"], json!([]));
     assert!(log(&h).contains("Lessons: 1 repeated by agents that could be a script; the Library makes a task of it ($0.02)."));
     finished(&h, "Later", None).await;
     until("read", || unread(&h) == 0).await;

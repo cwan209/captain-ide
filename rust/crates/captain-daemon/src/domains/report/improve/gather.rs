@@ -47,7 +47,7 @@ pub(super) struct RunTurns {
 #[derive(Default)]
 pub(super) struct Family {
     pub runs: usize,
-    turns: usize,
+    pub turns: usize,
     pub cost: Cost,
     /// Milliseconds of `sleep` written into its commands.
     slept: u64,
