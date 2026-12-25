@@ -11,8 +11,8 @@ use regex::Regex;
 
 use super::several::count_beside;
 use super::{
-    ACTIONS, Action, BARE, NOT, NUMBER, PRAISE, Said, URL, all, matches, regex, replaced, reports,
-    spaced, without,
+    ACTIONS, Action, BARE, FILLER, NOT, NUMBER, PRAISE, Said, URL, all, matches, regex, replaced,
+    reports, spaced, without,
 };
 
 /// What makes a sentence with "merge" in it a question, a condition, a report, a later time or a
@@ -25,6 +25,32 @@ static SPOILS: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"吗|呢|么|谁|哪|怎|为啥|如果|要是|除非|万一|只要|以后|之后|时候|明天|今晚|晚上|下周|周[一二三四五六日末]|下午|早上|一会|待会|完了|好了\s*(?:就|合)|就绪|",
         r"绿|通过|修|改|测|试试|问问|让|自己|我[来去合先]|说|后|告诉|通知|被|刚|失败|冲突|已经|会|能|可以|到|合并的|~~",
     ))
+});
+/// The merge is of something else: "#41 合并一下 main" brings the branch up to date, and "把 #41 的两个
+/// 按钮合并" changes the page. Both merged the PR (exploratory TQ118, 12/25).
+static OF_SOMETHING_ELSE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)\b(?:main|master|trunk|develop|upstream|origin|base|branch(?:es)?|commits?|code|besides)\b|",
+        r"\b(?:in|on|from|with)\s*(?:#|prs?\b)?\s*#?\d|主干|主线|主分支|分支|上游|最新|代码|提交|函数|文件|重复|",
+        r"合(?:并)?成|#?\d+\s*(?:里|中|上|的\s*(?:[^\sp]|p[^r]))",
+    ))
+});
+/// Where the PR goes anyway, and so nothing else: "把 #41 合进 main".
+static INTO_MAIN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)合并?(?:进|到|入|回)去?\s*(?:main|master|主干|主线|主分支)\b"));
+/// What may stand in one part of a sentence with "merge" and the PR, beside [`super::FILLER`]. The
+/// person speaks freely in the parts around it; here any other word may be what is to be merged:
+/// "#41 表格的两列合并", "merge the two tables in #41".
+static BESIDE_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(?:the|all of|so|then|next|first|too|also|as well|go ahead|directly|finally)\b|也|接着|然后|再|就|还是|赶紧|赶快|掉|进?去|所以|最后|按照?|嗯|行|了|啦",
+    )
+});
+/// A guess that it is merged already ("#41 应该合了吧"), or what speaks against it ("#41 有 bug").
+static DOUBTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)该|大概|估计|可能|好像|似乎|差不多|早|又|快\s*合|自动|昨|有点|问题|毛病|坏|错|\b(?:bugs?|broken|wrong|issues?|problems?|should|probably|maybe)\b",
+    )
 });
 /// What makes the rest of its sentence wait, also when it stands with another PR: "如果 #42 没冲突，#41
 /// 就合了吧".
@@ -137,6 +163,15 @@ fn times_named(words: &str, url: &str, said: &Said<'_>) -> usize {
     names.filter(|n| n == number).count()
 }
 
+/// Whether `part`, with `#` for its PRs, says more than to merge them.
+fn says_more(part: &str) -> bool {
+    let known = [Action::Merge.verb(), &PRAISE, &EACH, &BESIDE_IT, &FILLER];
+    let left = known
+        .iter()
+        .fold(part.to_owned(), |left, re| without(re, &left));
+    !(left.chars()).all(|c| c.is_whitespace() || "#-、&".contains(c))
+}
+
 /// Whether `words` tell Quoll to merge its own PR at `url`, by its number and now.
 pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
     let quolls = said.own.contains(url) && said.open.contains(url);
@@ -144,8 +179,13 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
         return false;
     }
     let number = url.rsplit('/').next().unwrap_or_default();
-    let spoiled = |part: &str| matches(&SPOILS, part) || matches(&NOT, &without(&PRAISE, part));
-    let words = spaced(words);
+    let spoiled = |part: &str| {
+        let said = without(&PRAISE, part);
+        matches(&SPOILS, part)
+            || matches(&OF_SOMETHING_ELSE, part)
+            || [&NOT, &DOUBTS].iter().any(|re| matches(re, &said))
+    };
+    let words = replaced(&INTO_MAIN, &spaced(words), "合并");
     let mut ordered = false;
     for sentence in words.split(ENDS) {
         if sentence.contains(['?', '？']) {
@@ -173,7 +213,8 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
             if spoiled(part) {
                 return false;
             }
-            let mut plain = (*part).to_owned();
+            // "这 6 个" is no PR #6.
+            let mut plain = count_beside(part).map_or_else(|| (*part).to_owned(), |(w, _)| w);
             for pr in [&URL, &NUMBER, &BARE] {
                 plain = replaced(pr, &plain, " # ");
             }
@@ -182,6 +223,15 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
             }
             if about.is_empty() || !Action::Merge.asked_for(part) {
                 continue;
+            }
+            // A list has words around it that say how: "手册从 #3 到 #12 按顺序都合了吧".
+            let from = if about.len() > 1 {
+                plain.rfind('#')
+            } else {
+                None
+            };
+            if says_more(plain.get(from.unwrap_or(0)..).unwrap_or_default()) {
+                return false;
             }
             // "把 42 和 41 合并" can ask to make one of the two.
             if about.len() != 1 && (part.contains('成') || !matches(&EACH, part)) {
@@ -262,6 +312,46 @@ mod tests {
             ("Merge #41, then #42. Leave #43 for now", vec![41]),
             ("I looked at #42 and it is fine, merge it", vec![42]),
             ("#41 没什么要改的了", vec![]),
+        ] {
+            assert_eq!(merged(words, None), prs, "{words}");
+        }
+    }
+
+    #[test]
+    fn a_merge_of_something_else_is_no_order() {
+        for words in [
+            // The branch is to be brought up to date.
+            "#41 合并一下 main",
+            "#41 合一下主干",
+            "把 main 合进 #41",
+            "#41 merge main in",
+            "#41 rebase 一下再合",
+            "把 #41 和 #42 都合并一下 main",
+            // The page or the code is to be changed.
+            "把 #41 的两个按钮合并成一个",
+            "#41 里那两个函数合并一下",
+            "#41 表格的两列合并",
+            "#41 登录和注册合并一下",
+            "merge the two functions in #41",
+            "#41 merge both tables",
+            "#41 和 #42 的表格都合并一下",
+            // A guess, or what speaks against it.
+            "#41 应该合了吧",
+            "#41 早就合了吧",
+            "#41 又合了吧",
+            "#41 有 bug，都合了吧",
+            "#41 和 #42 都有问题，合了吧",
+            "review #41 and merge",
+        ] {
+            assert_eq!(merged(words, None), Vec::<u32>::new(), "{words}");
+        }
+        for (words, prs) in [
+            ("把 #41 合进 main", vec![41]),
+            ("#41 没问题，合了吧", vec![41]),
+            ("那 #41 也赶紧合了吧", vec![41]),
+            ("嗯 #41 合了吧", vec![41]),
+            ("把 #41 合进去", vec![41]),
+            ("#41 和 #42 都合了吧", vec![41, 42]),
         ] {
             assert_eq!(merged(words, None), prs, "{words}");
         }
