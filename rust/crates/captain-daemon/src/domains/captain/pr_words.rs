@@ -77,7 +77,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// The words around a comment or a label.
 static AROUND_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r#"(?i)\b(?:on|to|as|with|in|under|that|saying|a|the|add|leave|put|review)\b|一[个条句]|[在上下里加打个条说为]|["'`“”‘’「」]"#,
+        r#"(?i)\b(?:on|to|as|with|in|under|that|saying|a|the|add|leave|put|review)\b|一[个条句]|[出上]去|可以|[在上下里加打个条说为就按照]|["'`“”‘’「」]"#,
     )
 });
 /// An approval may hold up the merge in the same breath, of the PR it is for.
@@ -143,7 +143,7 @@ impl Action {
         static CLOSE: LazyLock<Option<Regex>> =
             LazyLock::new(|| regex(r"(?i)\bclose\b|关闭|关掉|关了"));
         static COMMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
-            regex(r"(?i)\b(comment|reply|post|say|write)\b|评论|留言|回复|回一句|写")
+            regex(r"(?i)\b(comment|reply|post|send|say|write)\b|评论|留言|回复|回一句|写|发|贴")
         });
         static LABEL: LazyLock<Option<Regex>> =
             LazyLock::new(|| regex(r"(?i)\b(label|tag)\b|标签|打标|标上"));
@@ -190,6 +190,17 @@ fn find_text<'a>(words: &'a str, text: &str) -> Option<&'a str> {
         words.get(at..at + start.len() + rest.len())
     };
     found(first.to_string()).or_else(|| found(first.to_lowercase().to_string()))
+}
+
+/// What a card shows, squeezed, as it stands and with the marks of its quotes taken off: Quoll puts a
+/// comment on a card as a quote, and none of its lines was found (real Claude, 12/25).
+fn shown(card: &str) -> [String; 2] {
+    let lines = card.lines().map(|l| {
+        let l = l.trim_start();
+        l.strip_prefix('>').unwrap_or(l)
+    });
+    let unquoted = lines.collect::<Vec<_>>().join("\n");
+    [squeezed(card), squeezed(&unquoted)]
 }
 
 /// Every PR address in `text`.
@@ -371,16 +382,25 @@ pub fn card_refusal(
     url: &str,
     text: Option<&str>,
 ) -> Option<String> {
-    let of_it = is_card_of(question, url)
+    let about = match text {
+        // What the comment itself names is not what the card is about.
+        Some(text) => {
+            let shown = shown(question);
+            let Some((card, text)) = shown.iter().find_map(|c| Some((c, find_text(c, text)?)))
+            else {
+                return Some("the card they answered does not show this text".to_owned());
+            };
+            card.replacen(text, " ", 1)
+        }
+        None => question.to_owned(),
+    };
+    let of_it = is_card_of(&about, url)
         || (text.is_none() && is_named(question, url) && is_list(question, action));
     if !of_it {
         return Some(
             "the card they answered names other PRs, and does not say how many it is for"
                 .to_owned(),
         );
-    }
-    if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
-        return Some("the card they answered does not show this text".to_owned());
     }
     let answer = without_kept_back(&without_solving(answer, action), action, url);
     let Some(answer) = answered(question, &answer) else {
