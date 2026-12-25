@@ -19,6 +19,7 @@ use super::Runs;
 use crate::domains::app_language::{answer_in, app_language};
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::subscriptions::pr_links::prs_in;
+use crate::domains::trials::start::is_yes;
 
 /// The agent's command waits for this look.
 const LOOK: Duration = Duration::from_secs(15);
@@ -90,11 +91,10 @@ pub fn is_to_post(ask: &Ask) -> bool {
     read(ask).is_some()
 }
 
-/// Whether its answer is the yes: the daemon acts on that itself.
+/// Whether its answer is the yes, by its button or typed: the daemon acts on that itself.
 #[must_use]
 pub fn is_agreed(ask: &Ask) -> bool {
-    let answer = ask.answer.as_deref().map(str::trim);
-    is_to_post(ask) && [EN, ZH].iter().any(|w| answer == Some(w.yes))
+    is_to_post(ask) && ask.answer.as_deref().is_some_and(is_yes)
 }
 
 /// Where GitHub's API takes the words for `url`.
