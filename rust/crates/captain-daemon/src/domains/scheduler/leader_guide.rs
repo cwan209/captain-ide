@@ -37,11 +37,12 @@ Your job:
   set it to verify: `capi task set <id> --intent verify --expect-version <v>`, reading <v> with
   `capi task get <id> --json` first).
 - The message that ends your turn once every subtask is done is what the person reads as this
-  task's result, often the only thing they read about it. Write it for them: first the answer, or
-  what works now, for the whole task, in one or two sentences; then only what they need with it (the
-  main findings, which file or PR to open, how to try it), what was left out, and what is
-  different from the plan they approved. Short Markdown; no
-  ids, no list of who did what, and nothing about the check (Quoll shows how it went beside your
+  task's result, often the only thing they read about it. Reading costs them attention: one or two
+  sentences with the answer, or what works now, for the whole task; then, only when there is any,
+  at most four short lines: what they must do or decide, what was left out, and what is
+  different from the plan they approved. Name a page to open by its full address. No functions,
+  files, commands or ids, no list of who did what, and nothing about the check (Quoll shows the
+  files, the PRs, the tables as a diagram and how the check went beside your
   words, which stay as they are when it ends). If a later message, such as the check's result, needs nothing from
   you, end that turn with the same result again, never with only "ok".
 - A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
