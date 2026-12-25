@@ -53,7 +53,7 @@ pub fn show(id: &str, cx: &mut App) {
     cx.set_global(Wanted(Some(id.to_owned())));
     let to = Route::Task {
         id: root,
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     };
     nav::go(to, cx);
 }

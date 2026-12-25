@@ -34,7 +34,7 @@ fn nested() -> Data {
 fn at(id: &str) -> Route {
     Route::Task {
         id: id.into(),
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     }
 }
 
@@ -105,9 +105,6 @@ fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
     settle(&app, cx);
     let large = place(&app, cx, "node-t_fix");
     assert!(large.right() < place(&app, cx, "node-t_a").left());
-    app.window(cx, |w, cx| w.click("tree-fit", cx));
-    settle(&app, cx);
-    assert!(place(&app, cx, "node-t_fix").size.width < large.size.width);
     app.window(cx, |w, cx| w.click("shut-t_fix", cx));
     settle(&app, cx);
     assert!(!shows(&app, cx, "node-t_a"));
@@ -117,12 +114,12 @@ fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_draft_shows_all_its_layers_until_the_person_shuts_one(cx: &mut TestAppContext) {
+fn a_draft_shows_the_layers_that_fit_until_the_person_shuts_one(cx: &mut TestAppContext) {
     let mut data = nested();
     for n in &mut data.nodes {
         (n.phase, n.display_state) = ("draft".into(), "draft".into());
     }
-    let app = support::open_wide(cx, data.clone(), 1280.);
+    let app = support::open_wide(cx, data.clone(), 1900.);
     app.go(cx, at("t_root"));
     settle(&app, cx);
     assert!(place(&app, cx, "node-t_fix").right() < place(&app, cx, "node-t_a").left());
@@ -138,9 +135,11 @@ fn a_draft_shows_all_its_layers_until_the_person_shuts_one(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn a_click_shows_the_details_and_a_double_click_opens(cx: &mut TestAppContext) {
-    let app = open(cx, 1280., "t_root");
-    assert!(!shows(&app, cx, "tree-panel"), "nothing is chosen yet");
+    let app = open(cx, 1900., "t_root");
     app.window(cx, |w, cx| w.click("node-t_fix", cx));
+    settle(&app, cx);
+    assert!(!shows(&app, cx, "tree-panel"), "the plan shows it");
+    app.window(cx, |w, cx| w.click("tree-details", cx));
     settle(&app, cx);
     let (panel, card) = (place(&app, cx, "tree-panel"), place(&app, cx, "node-t_fix"));
     assert!(card.right() < panel.left(), "the details cover the card");
@@ -168,7 +167,7 @@ fn a_task_deep_inside_is_shown_with_everything_above_it_opened(cx: &mut TestAppC
     app.window(cx, |w, cx| w.click("task-tree", cx));
     settle(&app, cx);
     assert_eq!(app.route(cx), at("t_root"));
-    assert!(shows(&app, cx, "node-t_c") && shows(&app, cx, "tree-panel"));
+    assert!(shows(&app, cx, "node-t_c") && shows(&app, cx, "tree-strip"));
 }
 
 #[gpui_kit::test]
@@ -238,7 +237,7 @@ fn keys_work_as_soon_as_it_opens(cx: &mut TestAppContext) {
     app.window(cx, |_, _| {});
     app.window(cx, |w, cx| w.press("f", cx));
     settle(&app, cx);
-    assert!(place(&app, cx, "node-t_root").size.width < wide);
+    assert!(place(&app, cx, "node-t_fix").size.width >= wide);
 }
 
 #[gpui_kit::test]
@@ -254,7 +253,7 @@ fn the_task_menu_runs_its_calls_and_says_what_happened(cx: &mut TestAppContext) 
     assert_eq!(call.method, "run.start");
     assert_eq!(call.params["taskId"], "t_b");
     app.window(cx, |w, _| {
-        assert_eq!(w.find("task-notice").label(), Some("已启动「写测试」"));
+        assert_eq!(w.find("plan-notice").label(), Some("已启动「写测试」"));
     });
     // A form opens right here, as on the task page, and its calls run from here.
     app.window(cx, |w, cx| w.right_click("node-t_b", cx));
@@ -271,14 +270,14 @@ fn the_task_menu_runs_its_calls_and_says_what_happened(cx: &mut TestAppContext) 
     // The browser says it opened, as elsewhere (it used to open silently here).
     app.window(cx, |w, cx| w.right_click("node-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
-    support::assert_browser_opened(&app, "task-notice", "t_b", cx);
+    support::assert_browser_opened(&app, "plan-notice", "t_b", cx);
     // It goes after a while, as on Home, and the diagram doesn't move when it does.
     let at = app.window(cx, |w, _| w.find("node-t_b").bounds().origin);
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(9));
     cx.run_until_parked();
     app.window(cx, |w, _| {
-        assert!(w.try_find("task-notice").is_none());
+        assert!(w.try_find("plan-notice").is_none());
         assert_eq!(w.find("node-t_b").bounds().origin, at);
     });
 }
@@ -297,7 +296,10 @@ fn a_tree_that_goes_away_leaves_the_page(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_tree_follows_the_text_size(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    let app = open(cx, 1600., "t_root");
+    let app = open(cx, 3000., "t_root");
+    // With room at both sizes: a tree as wide as the page stays that wide.
+    app.window(cx, |w, cx| w.click("tree-open-all", cx));
+    settle(&app, cx);
     cx.update(|cx| text_size::install(text_size::path(home.path()), cx));
     let normal = place(&app, cx, "node-t_why");
     cx.update(|cx| text_size::set(text_size::larger(text_size::NORMAL), cx));

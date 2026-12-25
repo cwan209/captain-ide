@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Pixels, SharedString, TestSupportExt as _, div, px};
 
 use super::super::marks::Place;
-use super::super::sections::{Section, of_task};
+use super::super::sections::{Section, holds};
 use super::rows::TaskRow;
 use super::view::{Target, TaskTable};
 use crate::tf;
@@ -32,7 +32,7 @@ impl TaskTable {
     /// Whether a task is folded away. One that is being typed in stays.
     pub(super) fn hidden(&self, r: &TaskRow) -> bool {
         if let Some(only) = &self.only
-            && of_task(&self.data, &r.id) != *only
+            && !holds(&self.data, only, &r.id)
         {
             return true;
         }
@@ -192,7 +192,8 @@ impl TaskTable {
         )
     }
 
-    /// A group and its tasks in one frame, the same at every level (Luke 12/25: "recursive"), the tasks further in along a line in the part's colour.
+    /// A group and its tasks in one frame, the same at every level (Luke 12/25: "recursive"), the
+    /// tasks further in along a line in the part's colour.
     pub(super) fn framed(
         &self,
         r: &TaskRow,
