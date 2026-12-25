@@ -11,7 +11,7 @@ use super::{hooks, permissions, servers};
 use crate::claude_code::input::as_message;
 use crate::claude_code::launch::build_env;
 use crate::types::{
-    AgentRole, LaunchKind, LaunchPlan, PermissionMode, PlanError, SetupFile, SpawnSpec,
+    AgentRole, LaunchKind, LaunchPlan, PermissionMode, PlanError, RunPolicy, SetupFile, SpawnSpec,
 };
 
 /// Copied for Codex itself: where it keeps its settings, and a sign-in that does not live there.
@@ -44,8 +44,10 @@ fn env(spec: &SpawnSpec) -> BTreeMap<String, String> {
 }
 
 /// What decides about a step outside the sandbox.
-fn approvals(mode: Option<PermissionMode>) -> [String; 2] {
-    let (policy, reviewer) = match mode {
+fn approvals(p: &RunPolicy) -> [String; 2] {
+    let (policy, reviewer) = match p.permission_mode {
+        // What may not leave the sandbox has nothing to ask.
+        _ if p.sandbox_escape == Some(false) => ("never", "user"),
         Some(PermissionMode::Auto) => ("on-request", "auto_review"),
         Some(PermissionMode::DontAsk | PermissionMode::Plan) => ("never", "user"),
         Some(PermissionMode::Default | PermissionMode::AcceptEdits) | None => {
@@ -59,19 +61,22 @@ fn approvals(mode: Option<PermissionMode>) -> [String; 2] {
 }
 
 pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
-    if spec.role != AgentRole::Worker || spec.interactive == Some(false) {
+    if !matches!(spec.role, AgentRole::Worker | AgentRole::Verifier)
+        || spec.interactive == Some(false)
+    {
         return Err(PlanError(format!(
-            "Codex works only as a task's worker in its terminal so far; \"{}\" cannot be the model here",
+            "Codex works only as a task's worker or verifier, in its terminal, so far; \"{}\" cannot be the model here",
             spec.model
         )));
     }
     let p = &spec.policy;
     let deny: Vec<&String> = p.deny_rules.iter().flatten().collect();
     let deny_file = (!deny.is_empty()).then(|| format!("{}/codex-deny.json", spec.run_dir));
-    let asks = !matches!(
-        p.permission_mode,
-        Some(PermissionMode::Auto | PermissionMode::DontAsk | PermissionMode::Plan)
-    );
+    let asks = p.sandbox_escape != Some(false)
+        && !matches!(
+            p.permission_mode,
+            Some(PermissionMode::Auto | PermissionMode::DontAsk | PermissionMode::Plan)
+        );
 
     let mut config = vec![
         format!("developer_instructions={}", string(&instructions(spec))),
@@ -102,7 +107,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
     if let Some(effort) = &spec.effort {
         config.push(format!("model_reasoning_effort={}", string(effort)));
     }
-    config.extend(approvals(p.permission_mode));
+    config.extend(approvals(p));
     config.extend(permissions::config(spec));
     config.extend(servers::config(spec));
     config.extend(hooks::config(&spec.cap_path, asks, deny_file.as_deref()));

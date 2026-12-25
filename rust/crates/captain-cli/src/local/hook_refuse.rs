@@ -28,17 +28,27 @@ const TAKES_WORD: [&str; 5] = ["-u", "-s", "-a", "-C", "-c"];
 /// Words of the shell with a command after them.
 const KEYWORDS: [&str; 8] = ["!", "do", "elif", "else", "if", "then", "until", "while"];
 
+/// How Codex edits files.
+const PATCH: &str = "apply_patch";
+
 /// The refusal of the command in `payload`, or `None` when no rule in `file` names it. Without its
 /// rules nothing runs: they are what keeps the agent from merging or force-pushing.
 #[must_use]
 pub fn output(payload: &Value, file: &str) -> Option<String> {
-    let line = payload.get("tool_input")?.get("command")?.as_str()?;
-    if payload.get("tool_name").and_then(Value::as_str) != Some("Bash") {
-        return None;
-    }
+    let tool = payload.get("tool_name").and_then(Value::as_str)?;
     let rules = fs::read_to_string(file)
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok());
+    if tool == PATCH {
+        let edits = rules.is_none_or(|r| !r.iter().any(|r| r == "Edit"));
+        return (!edits).then(|| {
+            deny("You check this work and change none of it: report what is wrong in your verdict.")
+        });
+    }
+    let line = payload.get("tool_input")?.get("command")?.as_str()?;
+    if tool != "Bash" {
+        return None;
+    }
     let why = match rules {
         None => "Quoll cannot read this run's rules, so no command runs. Tell the person.".into(),
         Some(rules) => {
@@ -48,14 +58,16 @@ pub fn output(payload: &Value, file: &str) -> Option<String> {
             )
         }
     };
-    Some(
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": why,
-        }})
-        .to_string(),
-    )
+    Some(deny(&why))
+}
+
+fn deny(why: &str) -> String {
+    json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": why,
+    }})
+    .to_string()
 }
 
 fn refused_by<'a>(line: &str, rules: &'a [String]) -> Option<&'a String> {
@@ -405,5 +417,17 @@ mod tests {
                 .contains("deny")
         );
         assert_eq!(output(&call("apply_patch"), "/no/such/file"), None);
+    }
+
+    #[test]
+    fn a_verifier_patches_nothing() {
+        let file = std::env::temp_dir().join(format!("refuse-edits-{}", std::process::id()));
+        let call = json!({ "tool_name": "apply_patch", "tool_input": { "command": "*** Begin" } });
+        fs::write(&file, r#"["Bash(sudo *)"]"#).unwrap();
+        assert_eq!(output(&call, file.to_str().unwrap()), None);
+        fs::write(&file, r#"["Bash(sudo *)", "Edit"]"#).unwrap();
+        let said = output(&call, file.to_str().unwrap());
+        fs::remove_file(&file).unwrap();
+        assert!(said.unwrap().contains("deny"));
     }
 }
