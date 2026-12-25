@@ -92,8 +92,6 @@ pub struct CaptainPanel {
     said_at: Option<Instant>,
     /// Since when Captain has been working, as far as this panel saw it.
     busy_since: Option<Instant>,
-    /// The last thing Captain did in the turn it is in.
-    step: Option<String>,
     /// The command the person last ran from a ▶ in the conversation.
     run: Option<Run>,
     on_run: OnRun,
@@ -226,7 +224,6 @@ impl CaptainPanel {
             not_sent: String::new(),
             said_at: None,
             busy_since: None,
-            step: None,
             run: None,
             on_run,
             on_recall,
@@ -347,8 +344,7 @@ impl CaptainPanel {
 
     fn chat_view(&mut self, empty: String, cx: &mut Context<Self>) -> AnyElement {
         let thinking = self.busy_since.map(|at| Thinking {
-            text: chat::thinking_text(at.elapsed()),
-            step: self.step.clone(),
+            text: chat::thinking_time(at.elapsed()),
             hint: chat::thinking_hint(at.elapsed()),
         });
         let rows = self.rows(cx);

@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use super::chat::Who;
-use crate::ui::tone::Tone;
+use crate::ui::{quoll, tone::Tone};
 
 /// Next to a one-line bubble it is about as tall as the bubble.
 const SIZE: f32 = 30.;
@@ -40,17 +40,7 @@ fn initial(name: &str) -> Option<String> {
 
 /// The picture of `who`, beside the `group`th run of messages. Its name is one hover away.
 pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
-    let name = who.label();
-    let circle = div()
-        .id(SharedString::from(format!("captain-avatar-{group}")))
-        .test_support()
-        .aria_label(name)
-        .flex_none()
-        .size(px(SIZE))
-        .mt(px(DROP))
-        .rounded_full()
-        .overflow_hidden()
-        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx));
+    let circle = circle(who.label(), group);
     match who {
         Who::Captain => circle
             .child(img(Arc::clone(&QUOLL)).size_full().rounded_full())
@@ -70,6 +60,26 @@ pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
             })
             .into_any_element(),
     }
+}
+
+/// Quoll's while it thinks, beside its empty bubble: the face looks about.
+pub fn thinking(group: usize) -> AnyElement {
+    circle(Who::Captain.label(), group)
+        .child(quoll::thinking(px(SIZE)))
+        .into_any_element()
+}
+
+fn circle(name: &'static str, group: usize) -> impl IntoElement + ParentElement + Styled {
+    div()
+        .id(SharedString::from(format!("captain-avatar-{group}")))
+        .test_support()
+        .aria_label(name)
+        .flex_none()
+        .size(px(SIZE))
+        .mt(px(DROP))
+        .rounded_full()
+        .overflow_hidden()
+        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
 }
 
 /// The room of one, beside the messages after a run's first.
