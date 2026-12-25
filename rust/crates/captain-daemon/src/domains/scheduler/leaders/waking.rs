@@ -3,28 +3,51 @@
 use std::collections::HashSet;
 
 use captain_adapters::Origin;
-use captain_core::{Ask, AskKind, AskListParams, AskState, TaskNode};
+use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent, TaskNode};
 use captain_protocol::CaptainError;
 
-use super::Leaders;
+use super::{Leaders, finished};
 use crate::domains::text::utf16_prefix;
+
+/// One line for a leader. Every message costs it a turn over its whole conversation: in 93 real
+/// trees 4.5 % of the money went to leaders that woke up only to say there was nothing to do.
+#[derive(Debug)]
+pub(super) struct News {
+    pub(super) line: String,
+    /// Asks something of the leader, or may: it is told now. Other lines wait for one that does.
+    pub(super) wakes: bool,
+}
 
 impl Leaders {
     pub(super) fn note(&self, root_id: &str, line: String) {
+        self.keep(root_id, News { line, wakes: true });
+    }
+
+    /// Nothing is left for a worker to do, and what comes next starts without the leader.
+    pub(super) fn work_is_over(&self, intent: TaskIntent) -> bool {
+        finished(intent) || (intent == TaskIntent::Verify && self.verify.is_some())
+    }
+
+    pub(super) fn keep(&self, root_id: &str, news: News) {
         self.lock()
             .notes
             .entry(root_id.to_owned())
             .or_default()
-            .push(line);
+            .push(news);
+    }
+
+    fn take_news(&self, root_id: &str) -> Option<Vec<News>> {
+        let mut st = self.lock();
+        if !st.notes.get(root_id)?.iter().any(|n| n.wakes) {
+            return None;
+        }
+        st.notes.remove(root_id)
     }
 
     pub(super) async fn flush(&self, root: &TaskNode, leader_id: &str) {
-        let Some(lines) = self.lock().notes.remove(&root.task.id) else {
+        let Some(lines) = self.take_news(&root.task.id) else {
             return;
         };
-        if lines.is_empty() {
-            return;
-        }
         let snapshot = match self.snapshot(root, leader_id) {
             Ok(s) => s,
             Err(err) => {
@@ -37,7 +60,7 @@ impl Leaders {
             root.task.title,
             lines
                 .iter()
-                .map(|l| format!("- {l}"))
+                .map(|n| format!("- {}", n.line))
                 .collect::<Vec<_>>()
                 .join("\n")
         );
