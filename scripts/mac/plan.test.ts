@@ -112,6 +112,14 @@ describe('Mac mini check', () => {
     expect(gateAction({ check_runs: [] })).toBe('none');
   });
 
+  it('writes no incremental data, which filled the disk', () => {
+    const steps = [false, true].flatMap((bless) =>
+      cargoSteps(scopeOf('all'), { ...opts, bless }).filter((s) => s.cmd[0] === 'cargo'),
+    );
+    expect(steps.length).toBeGreaterThan(0);
+    for (const { env } of steps) expect(env).toMatchObject({ CARGO_INCREMENTAL: '0' });
+  });
+
   it('calls only a commit it refuses an error, not trouble on the Mac', () => {
     expect(stopped(new Refused('on no branch'))).toEqual({
       state: 'error',
