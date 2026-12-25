@@ -20,7 +20,7 @@ pub(super) const COPY: &str = ". FYI: run ";
 /// How GitHub's source words it (`github_pr`), before the short commit.
 const CI_FAILED: &str = ": CI failed on ";
 /// An approval, with words or without: Quoll hears of it (`captain/service/pr_list.rs`).
-const APPROVED: &str = ": approved";
+pub(super) const APPROVED: &str = ": approved";
 /// How the card ends.
 const NOBODY: &str = " ended before it heard this, and nobody is on it.";
 
