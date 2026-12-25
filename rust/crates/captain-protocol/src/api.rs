@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.89.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.90.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -343,6 +343,9 @@ fn display_option(v: &Value) -> String {
 pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
     Some(match pattern {
         r"^https:\/\/[^\s/?#]+[^\s]*$" => "an https:// address (plain http is not accepted)",
+        r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])$" => {
+            "a host in lower case, without https:// or a path, such as www.example.com"
+        }
         "^[a-z][a-z0-9-]{0,31}$" => {
             "a lowercase letter, then lowercase letters, digits or -, at most 32 characters"
         }

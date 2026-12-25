@@ -2,7 +2,7 @@ use super::super::data::{Plan, PlanDoc, PlanNode, Section};
 use super::*;
 
 /// As core renders the parts below (`captain-core` `plans/parts.rs`).
-const PROSE: &str = "Retry calls that are safe.\n\nBackground: The net drops.\n\nno PR · one doc\n\nProblem: It fails.\n\nToday: Once.\n\n```mermaid\nflowchart LR\na --> b\n```\n\nAfter: Again.\n\nApproach: The client.\n\nLeft out: x · y\n\n### Decisions\n\nTo decide: Language?\n\nBackground: New here.\n\n\
+const PROSE: &str = "Retry calls that are safe.\n\nBackground: The net drops.\n\nno PR · one doc\n\nSites for the browser: www.example.com, a.test\n\nProblem: It fails.\n\nToday: Once.\n\n```mermaid\nflowchart LR\na --> b\n```\n\nAfter: Again.\n\nApproach: The client.\n\nLeft out: x · y\n\n### Decisions\n\nTo decide: Language?\n\nBackground: New here.\n\n\
 **Python**\n\nQuick to write.\n\nFor: Small\n\nEffort: A day\n\n`src/retry.py`\n\n````py\ndef f():\n    pass\n```\n````\n\nAlternative: Rust\n\n\
 Against: Slow\n\n```rs\nfn f() {}\n```\n\nAlternative: Go\n\n### Risks\n\n**Done twice**\n\nTwo tasks.\n\nList them first.\n\n### Notes\n\na\n\n# b\n\nc";
 
@@ -30,6 +30,7 @@ pub fn sample() -> Parts {
             left_out: vec!["x".into(), "y".into()],
         }),
         facts: vec!["no PR".into(), "one doc".into()],
+        browser_hosts: vec!["www.example.com".into(), "a.test".into()],
         decisions: vec![Decision {
             question: Some("Language?".into()),
             background: Some("New here.".into()),
@@ -118,6 +119,7 @@ fn every_part_is_found_in_the_text() {
             (What::Goal, "Retry calls that are safe."),
             (What::Background, "The net drops."),
             (What::Facts, "no PR · one doc"),
+            (What::BrowserHosts, "www.example.com, a.test"),
             (What::Problem, "It fails."),
             (What::Today, "Once."),
             (What::TodayDrawing, "```mermaid\nflowchart LR\na --> b\n```"),

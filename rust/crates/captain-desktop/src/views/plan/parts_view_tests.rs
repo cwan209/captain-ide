@@ -72,6 +72,39 @@ fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) 
     .unwrap();
 }
 
+/// Approving allows these sites, so the page says so above the tasks.
+#[gpui_kit::test]
+fn the_sites_an_approval_allows_stand_under_the_goal(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(1200., 3600., cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plan-browser-hosts").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let mut d = p.data.clone();
+            let doc = d.doc.as_mut().unwrap();
+            let plan = doc.plan.as_mut().unwrap();
+            let line = "Sites for the browser: www.example.com\n\nProblem: ";
+            plan.prose = plan.prose.replacen("Problem: ", line, 1);
+            doc.markdown = doc.markdown.replacen("Problem: ", line, 1);
+            plan.parts.as_mut().unwrap().browser_hosts = vec!["www.example.com".into()];
+            p.show(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let hosts = window.find("plan-browser-hosts").bounds();
+        assert!(hosts.bottom() <= window.find("plan-table").bounds().top());
+        let texts = gpui_kit::base::test_support::texts(window);
+        let shows = |t: &str| texts.iter().any(|x| x.text().contains(t));
+        assert!(shows("www.example.com") && !shows("Sites for the browser"));
+    })
+    .unwrap();
+}
+
 /// P18 (12/22): at 700 by 600 the bar with a long note left nothing of the plan on screen.
 #[gpui_kit::test]
 fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {

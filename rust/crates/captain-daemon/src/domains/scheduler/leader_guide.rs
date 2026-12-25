@@ -214,6 +214,7 @@ You do not implement it, and you never approve it yourself.
 capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
 {"goal": "One or two sentences: what will be true, and how.",
  "facts": ["docs only", "no PR"],
+ "browserHosts": ["www.youtube-nocookie.com"],
  "opening": {
   "problem": "Two or three sentences: what goes wrong today, for whom, how often. One call in 20 fails when the network drops, and the person starts the command again by hand.",
   "today": {"text": "How it works now: a command calls the service once and stops at the first error.",
@@ -268,6 +269,11 @@ PLAN
    call it your recommendation. Change what else in the plan follows from it, then answer. If it
    cannot work, leave the plan as it is and say why in your reply.
    Risks: only real ones.
+   `browserHosts`: the sites outside this machine on which a worker or the verifier will click or
+   type in Quoll's browser (a player embedded from a video site, a test server), each as it stands
+   in the address. Approving the plan allows them; one that is missing stops the work later to ask
+   the person. Name only what the subtasks need, and leave it out when that is nothing: localhost
+   needs no word, nor does a page that is only read or downloaded.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
    When a choice shows in the code (a signature, a config change, a data shape), give every

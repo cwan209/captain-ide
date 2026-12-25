@@ -53,7 +53,7 @@ fn words(raw: &str, prose: bool) -> String {
     }
 }
 
-const LABELS: [&str; 13] = [
+const LABELS: [&str; 14] = [
     "Background",
     "To decide",
     "Alternative",
@@ -67,6 +67,7 @@ const LABELS: [&str; 13] = [
     "Approach",
     "Left out",
     "Subtasks",
+    "Sites for the browser",
 ];
 
 /// Core's word for a line, as the page says it.
@@ -85,6 +86,10 @@ fn in_words(label: &str) -> Option<&'static str> {
         "Approach" => t!("怎么做：", "How: "),
         "Left out" => t!("这次故意不做：", "Left out on purpose: "),
         "Subtasks" => t!("对计划的影响：", "Effect on the plan: "),
+        "Sites for the browser" => t!(
+            "agent 会在浏览器里操作：",
+            "Agents will use in the browser: "
+        ),
         _ => return None,
     })
 }

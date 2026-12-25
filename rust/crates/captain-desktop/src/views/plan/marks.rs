@@ -94,7 +94,9 @@ pub fn blocks(d: &PlanData) -> Vec<Block> {
         }
         let place = match what {
             What::Title | What::Brief => continue,
-            What::Goal | What::Background | What::Facts | What::Problem => Place::Goal,
+            What::Goal | What::Background | What::Facts | What::BrowserHosts | What::Problem => {
+                Place::Goal
+            }
             What::Today
             | What::TodayDrawing
             | What::After

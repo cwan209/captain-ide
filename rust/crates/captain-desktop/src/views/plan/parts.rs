@@ -120,12 +120,14 @@ pub struct Opening {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
-#[serde(default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Parts {
     pub goal: String,
     pub background: Option<String>,
     pub opening: Option<Opening>,
     pub facts: Vec<String>,
+    /// Sites that approving the plan allows agents to act on.
+    pub browser_hosts: Vec<String>,
     pub decisions: Vec<Decision>,
     pub risks: Vec<Risk>,
     pub notes: Option<String>,
@@ -152,6 +154,7 @@ pub enum What {
     Goal,
     Background,
     Facts,
+    BrowserHosts,
     Problem,
     Today,
     TodayDrawing,
@@ -299,6 +302,11 @@ fn find(parts: &Parts, prose: &str, base: usize) -> Option<Vec<(What, Range<usiz
     f.labelled(What::Background, "Background", parts.background.as_ref())?;
     if !parts.facts.is_empty() {
         f.line(What::Facts, &parts.facts.join(" · "))?;
+    }
+    if !parts.browser_hosts.is_empty() {
+        // lang: as-is, as `captain-core` `plans/parts.rs` writes it.
+        let hosts = parts.browser_hosts.join(", ");
+        f.labelled(What::BrowserHosts, "Sites for the browser", Some(&hosts))?;
     }
     if let Some(o) = &parts.opening {
         f.opening(o)?;

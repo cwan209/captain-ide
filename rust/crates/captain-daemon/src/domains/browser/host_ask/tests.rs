@@ -94,12 +94,46 @@ impl World {
         self.store
             .command_as("user", |c, ctx| c.ask_answer(ctx, &p))
             .unwrap();
-        // The answer is acted on in a spawned task.
-        for _ in 0..50 {
-            testkit::settle().await;
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        acted_on().await;
     }
+
+    /// A draft whose plan names a site, approved by `actor`; the hosts its tree then allows.
+    async fn approved_by(&self, actor: &str) -> Vec<String> {
+        let draft = json!({ "title": "Site", "brief": "b", "acceptance": "a", "phase": "draft" });
+        let task = testkit::create(&self.store, draft);
+        let parts = json!({
+            "id": task.id, "expectVersion": 0,
+            "parts": { "goal": "A site with a video.", "browserHosts": ["www.example.com"] }
+        });
+        let parts = serde_json::from_value(parts).unwrap();
+        self.store
+            .command_as("run:r_1", |c, ctx| c.plan_set_parts(ctx, &parts))
+            .unwrap();
+        let version = self.store.query(|c| c.task_row(&task.id)).unwrap().version;
+        let p = json!({ "id": task.id, "expectVersion": version });
+        let p = serde_json::from_value(p).unwrap();
+        self.store
+            .command_as(actor, |c, ctx| c.plan_approve(ctx, &p))
+            .unwrap();
+        acted_on().await;
+        self.browser.load_allow(&task.id)
+    }
+}
+
+/// Answers and approvals are acted on in a spawned task.
+async fn acted_on() {
+    for _ in 0..50 {
+        testkit::settle().await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_sites_a_plan_names_are_allowed_when_the_person_approves_it() {
+    let w = world().await;
+    assert_eq!(w.approved_by("user").await, ["www.example.com"]);
+    // Nobody but the person opens the browser to a site.
+    assert!(w.approved_by("captain").await.is_empty());
 }
 
 #[tokio::test]
