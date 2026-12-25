@@ -15,16 +15,16 @@ use std::ptr::NonNull;
 use async_channel::Receiver;
 use block2::RcBlock;
 use gpui_kit::{Action, App, FocusHandle, Focusable as _, NativeView, Window};
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
+use objc2::{MainThreadMarker, MainThreadOnly as _, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
 };
 use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{
-    WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKWebViewConfiguration,
-    WKWebsiteDataStore,
+    WKAudiovisualMediaTypes, WKContentRuleList, WKContentRuleListStore, WKUserScript,
+    WKUserScriptInjectionTime, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
 use crate::Event;
@@ -64,7 +64,7 @@ impl WebPage {
         let url = address(&name).ok_or("the file's name makes no address")?;
         let (tell, events) = async_channel::unbounded();
         let delegate = Delegate::new(folder, tell, mtm);
-        let view = make_view(&delegate, mtm);
+        let view = make_view(&delegate, mtm)?;
         let ptr = NonNull::from(&*view).cast();
         // SAFETY: a live view that is in no window; only GPUI moves it from here on.
         let native = unsafe { NativeView::new(ptr, window, cx) }.map_err(|e| format!("{e:#}"))?;
@@ -154,7 +154,38 @@ impl WebPage {
     }
 }
 
-fn make_view(delegate: &Retained<Delegate>, mtm: MainThreadMarker) -> Retained<PageView> {
+/// The second lock on WebRTC, in every frame before the page's own scripts.
+const NO_PEERS: &str = "for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
+  Object.defineProperty(globalThis, name, {value: undefined, writable: false, configurable: false});";
+
+/// Turns WebRTC off: neither the content rules nor the policy cover it, and it reaches any port of
+/// this machine (tried 12/25). The switch is not in the public headers, so a system without it shows
+/// no page.
+fn no_peers(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Result<(), String> {
+    // SAFETY: the setter is called only when it is there, and takes one BOOL.
+    unsafe {
+        let preferences = config.preferences();
+        let there: bool =
+            msg_send![&*preferences, respondsToSelector: sel!(_setPeerConnectionEnabled:)];
+        if !there {
+            return Err("WebRTC cannot be turned off here".to_owned());
+        }
+        let () = msg_send![&*preferences, _setPeerConnectionEnabled: false];
+        let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(NO_PEERS),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+        );
+        config.userContentController().addUserScript(&script);
+    }
+    Ok(())
+}
+
+fn make_view(
+    delegate: &Retained<Delegate>,
+    mtm: MainThreadMarker,
+) -> Result<Retained<PageView>, String> {
     // SAFETY: see the module's comment.
     unsafe {
         let config = WKWebViewConfiguration::new(mtm);
@@ -163,11 +194,12 @@ fn make_view(delegate: &Retained<Delegate>, mtm: MainThreadMarker) -> Retained<P
         config.setAllowsAirPlayForMediaPlayback(false);
         let files = ProtocolObject::from_ref(&**delegate);
         config.setURLSchemeHandler_forURLScheme(Some(files), &NSString::from_str(SCHEME));
+        no_peers(&config, mtm)?;
         let view = PageView::new(&config, mtm);
         view.setNavigationDelegate(Some(ProtocolObject::from_ref(&**delegate)));
         view.setAllowsLinkPreview(false);
         delegate.watch(&view);
-        view
+        Ok(view)
     }
 }
 
