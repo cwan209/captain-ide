@@ -600,7 +600,8 @@ impl TaskPage {
                         let say: Say = Rc::new(move |text, failed, cx| {
                             let _ = page.update(cx, |p, cx| p.say(text, failed, cx));
                         });
-                        cx.new(|cx| ResultTab::new(store, say, cx))
+                        let prs = self.prs.clone();
+                        cx.new(|cx| ResultTab::new(store, prs, say, cx))
                     })
                     .clone();
                 v.update(cx, |r, cx| r.open(&sel, cx));
@@ -641,6 +642,8 @@ impl Render for TaskPage {
         if self.tabs.focused.is_some_and(|t| t != self.tab) {
             self.tabs.focused = None;
         }
+        let output = self.tab == TaskTab::Result;
+        self.prs.update(cx, |p, cx| p.set_boxed(output, cx));
         let body = match self.tab {
             TaskTab::Work => self.work(cx).into_any_element(),
             tab => self.other_tab(tab, window, cx),
@@ -651,7 +654,8 @@ impl Render for TaskPage {
             .size_full()
             .child(self.tabs(cx))
             .children(self.result_pages(cx))
-            .child(self.prs.clone())
+            // On the 产出 page the PRs are among what the task made.
+            .children((!output).then(|| self.prs.clone()))
             .child(div().flex_1().min_h_0().child(body))
     }
 }
