@@ -1,6 +1,6 @@
 // Exploratory testing 12/24 (LD71): Captain's folder was moved while agents worked. The cards said
 // what to do and to restart then; the restart did nothing about them, and the work stood still.
-import { renameSync } from 'node:fs';
+import { renameSync, rmSync } from 'node:fs';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
@@ -74,6 +74,28 @@ describe.skipIf(!realDaemonAvailable())('an agent that a start did not bring up'
     // Its start would come within moments of the daemon's.
     await new Promise((r) => setTimeout(r, 2_000));
     expect(await runs(w)).toHaveLength(before);
+    expect(await cards(w)).toEqual([]);
+  });
+
+  test('goes on with what the person writes on its card', { timeout: 120_000 }, async () => {
+    const w = await world({ agents: { worker: 'silent-work' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Folder gone'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:working --timeout 30s`;
+    await w.daemon.stop();
+    rmSync(run.cwd, { recursive: true });
+    await w.daemon.start();
+    await w.capJson`ask answer ${(await card(w)).id} --text ${'Go on without the folder'}`;
+    await expect
+      .poll(async () => (await runs(w)).filter((r) => r.state === 'working').length, {
+        timeout: 30_000,
+      })
+      .toBe(1);
+    const working = (await runs(w)).find((r) => r.state === 'working');
+    expect(working).toMatchObject({ taskId: task.id, cwd: run.cwd });
+    await expect
+      .poll(() => JSON.stringify(w.agentLog().filter((e) => e.t === 'input')), { timeout: 20_000 })
+      .toContain('Go on without the folder');
     expect(await cards(w)).toEqual([]);
   });
 });
