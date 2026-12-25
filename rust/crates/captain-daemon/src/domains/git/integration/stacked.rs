@@ -128,6 +128,15 @@ impl Integration {
         if self.worktrees.taken_in(repo, p).await? {
             return Ok(Above::Busy);
         }
+        // One above it that is being worked on has its answer to this: the tree's branch still has
+        // the old one. A card came 40 s before that was there (real Claude, 12/25).
+        let tree = format!("refs/heads/{}", p.into);
+        for (t, _) in passed.iter().filter(|(t, _)| t.intent == TaskIntent::Todo) {
+            let has = format!("refs/heads/{}", self.worktrees.branch_of(&t.id));
+            if !self.worktrees.is_ancestor(repo, &has, &tree).await {
+                return Ok(Above::Busy);
+            }
+        }
         Ok(if settled {
             Above::Settled
         } else {
@@ -325,5 +334,24 @@ mod tests {
         assert_eq!((&q.task_id, &q.into), (&stack[2].id, &branches[1]));
         set_intent(&st, &stack[2].id, TaskIntent::Todo);
         assert!(matches!(integ.above(&of_c).await.unwrap(), Above::Busy));
+
+        // c takes it in. Before that is checked, a gets main: c lacks this, and has no conflict.
+        let upper = wt.ensure(&stack[2].id).await.unwrap();
+        let upper = Path::new(&upper.path);
+        sh_git(upper, &["merge", "-q", "-X", "theirs", &branches[1]]);
+        commit_file(upper, "f.txt", "a again, and c\n");
+        commit_file(Path::new(&a.path), "main.txt", "x\n");
+        let p = wt.integrate(&root.id).await.unwrap().remove(0);
+        assert_eq!(p.task_id, stack[0].id);
+        assert!(matches!(integ.above(&p).await.unwrap(), Above::Busy));
+        // With c finished nothing is left to ask.
+        set_intent(&st, &stack[2].id, TaskIntent::Done);
+        assert!(wt.integrate(&root.id).await.unwrap().is_empty());
+        let tree = wt.ensure(&root.id).await.unwrap();
+        let has = |f: &str| std::fs::read_to_string(Path::new(&tree.path).join(f)).unwrap();
+        assert_eq!(
+            (has("f.txt"), has("main.txt")),
+            ("a again, and c\n".into(), "x\n".into())
+        );
     }
 }

@@ -148,6 +148,7 @@ impl Worktrees {
         let repo_p = Path::new(&repo);
         let parent_path = Path::new(&parent.path);
         let mut problems = Vec::new();
+        let mut more = false;
         for child in children {
             if !self.branch_exists(repo_p, &child.branch).await {
                 continue;
@@ -178,19 +179,9 @@ impl Worktrees {
             };
             match failed {
                 None => {
-                    let sha = self.g(parent_path, &["rev-parse", "HEAD"]).await?;
-                    let p = MergedParams {
-                        task_id: child.task_id.clone(),
-                        merged_sha: sha.clone(),
-                    };
-                    self.store()
-                        .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))?;
-                    tracing::info!(
-                        task = child.task_id,
-                        into = parent.branch,
-                        sha,
-                        "subtask merged into its parent branch"
-                    );
+                    self.note_merged(&child.task_id, parent_path, &parent.branch)
+                        .await?;
+                    more = true;
                 }
                 Some((conflicts, detail)) => problems.push(MergeProblem {
                     task_id: child.task_id,
@@ -209,11 +200,45 @@ impl Worktrees {
             let own = format!("refs/heads/{}", p.branch);
             let into = format!("refs/heads/{}", p.into);
             if p.conflicts.is_empty() || !self.is_ancestor(repo_p, &own, &into).await {
+                // Or it brought the answer to the conflict, and this one has grown since.
+                if more
+                    && !p.conflicts.is_empty()
+                    && self.task(&p.task_id)?.intent == TaskIntent::Done
+                    && self
+                        .merge_child(parent_id, parent_path, &p.branch)
+                        .await?
+                        .is_none()
+                {
+                    self.note_merged(&p.task_id, parent_path, &p.into).await?;
+                    continue;
+                }
                 self.report(repo_p, &p, &own, &into).await?;
                 left.push(p);
             }
         }
         Ok(left)
+    }
+
+    async fn note_merged(
+        &self,
+        task_id: &str,
+        parent_path: &Path,
+        into: &str,
+    ) -> Result<(), CaptainError> {
+        let sha = self.g(parent_path, &["rev-parse", "HEAD"]).await?;
+        let p = MergedParams {
+            task_id: task_id.to_owned(),
+            merged_sha: sha.clone(),
+        };
+        self.store()
+            .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))?;
+        tracing::info!(
+            task = task_id,
+            into,
+            sha,
+            "subtask merged into its parent branch"
+        );
+        Ok(())
     }
 
     /// The next merge of `task_id` that conflicts is reported, also when nothing changed since.
