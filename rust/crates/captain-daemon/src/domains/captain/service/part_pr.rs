@@ -8,6 +8,7 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Captain;
+use super::reviewed::no_answer_yet;
 use crate::domains::asks::goes_on::still_asked;
 
 /// The task and the top-level one, when it is a subtask with its own PR.
@@ -39,8 +40,10 @@ fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
         return Ok(None);
     };
     Ok(Some(format!(
-        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nBring your list of PRs up to date (`capi captain say --pr-list`): that they can merge it, or which PR goes first (`capi source pr {url} --json`), and in a few words what changed for them. If that PR is merged already, say nothing. No other step.",
-        task.title, top.title
+        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nBring your list of PRs up to date (`capi captain say --pr-list`): that they can merge it, or which PR goes first (`capi source pr {url} --json`), and in a few words what changed for them. If that PR is merged already, say nothing. No other step.{}",
+        task.title,
+        top.title,
+        no_answer_yet(c, id)?
     )))
 }
 

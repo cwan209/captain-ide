@@ -248,7 +248,7 @@ fn todo(kind: &str) -> &'static str {
             ". Fix it now: read the failing check, reproduce it, fix the cause, commit and push."
         }
         "pr.changes_requested" | "pr.commented" => {
-            ". Do what the reviewer asks if it is in scope, commit and push; ask if it is not."
+            ". Do what the reviewer asks if it is in scope, commit and push; ask if it is not. Log what you did about each comment, and what you chose yourself where it only asked (`capi task log <task> --kind note --text …`): the person hears it from there."
         }
         _ => "",
     }

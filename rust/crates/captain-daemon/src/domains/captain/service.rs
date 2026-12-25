@@ -41,6 +41,7 @@ mod pr_stacked;
 mod raw;
 mod recall;
 mod recheck_news;
+mod reviewed;
 mod rotation;
 mod structure;
 mod style_note;

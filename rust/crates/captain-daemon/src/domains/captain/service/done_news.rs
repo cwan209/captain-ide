@@ -13,6 +13,7 @@ use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
 use super::Captain;
+use super::reviewed::no_answer_yet;
 use crate::domains::asks::goes_on::still_asked;
 use crate::domains::git::Worktrees;
 use crate::domains::git::repo_guard::repo_dir;
@@ -166,9 +167,10 @@ impl Captain {
         out
     }
 
-    pub(super) fn still_asked(&self, task_id: &str) -> String {
+    /// What the news that a task is done also says: its open question, comments without an answer.
+    pub(super) fn left_open(&self, task_id: &str) -> String {
         self.store
-            .query(|c| still_asked(c, task_id))
+            .query(|c| Ok(still_asked(c, task_id)? + &no_answer_yet(c, task_id)?))
             .unwrap_or_default()
     }
 
@@ -233,7 +235,7 @@ impl Captain {
         }
         let now = self.rt.clock.now_ms();
         for (id, h) in held {
-            let asked = self.still_asked(&id);
+            let open_too = self.left_open(&id);
             let look = self.store.query(|c| {
                 let done = c.task_get(&id)?.task.task.intent == TaskIntent::Done;
                 // Taken up again, it will be done again.
@@ -279,7 +281,7 @@ impl Captain {
                     text
                 }
             };
-            self.notify(Origin::Agent, &(text + &asked)).await;
+            self.notify(Origin::Agent, &(text + &open_too)).await;
         }
     }
 }
