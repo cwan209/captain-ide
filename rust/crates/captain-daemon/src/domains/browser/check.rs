@@ -142,7 +142,7 @@ impl Browser {
                 v["sidewaysInside"] = json!(m.sideways_inside);
                 // Kept with the event: a verdict has to account for it (`verify/service/cut_off.rs`).
                 cut.extend(m.sideways_inside.iter().map(
-                    |i| json!({ "element": i.element, "px": i.px, "width": width, "picture": top }),
+                    |i| json!({ "element": i.element, "px": i.px, "columns": i.columns, "width": width, "picture": top }),
                 ));
             }
         }
