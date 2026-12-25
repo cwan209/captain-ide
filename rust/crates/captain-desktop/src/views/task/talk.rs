@@ -54,8 +54,8 @@ pub fn line(talk: Talk) -> Option<&'static str> {
             "Enter only asks: it answers from its earlier conversation and changes nothing. To have it change something, use the button."
         )),
         Talk::Continue => Some(t!(
-            "这次运行停了。发消息会接着原来的对话继续做。",
-            "This run stopped. A message picks its conversation up again and the work goes on."
+            "这次运行停了。点「接着做」或发消息，它会接着原来的对话继续做。",
+            "This run stopped. Go on, or a message, picks its conversation up again and the work goes on."
         )),
     }
 }

@@ -72,6 +72,7 @@ impl TaskPage {
             return;
         };
         let (state, exit_code) = (r.state.clone(), r.exit_code);
+        let by_person = r.stopped_by_person();
         let after = data.node(&self.opened).map_or(After::Start, |n| {
             After::of(n, talk::talk(n, r, true).is_some())
         });
@@ -103,7 +104,7 @@ impl TaskPage {
                 let note = if p.unread {
                     String::new()
                 } else {
-                    replay::end_line(&state, after)
+                    replay::end_line(&state, by_person, after)
                 };
                 let events = got.unwrap_or_else(|e| replay::unread(&e, &state, exit_code));
                 p.first.update(cx, |t, cx| {

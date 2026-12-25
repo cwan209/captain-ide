@@ -7,7 +7,7 @@ use super::asks::daemon_text;
 use super::sidebar::rollup::awaits_word;
 use super::status::{Status, goes_on_below};
 use super::task::rows::still_waits;
-use crate::store::model::{CheckNow, Data, Dep, Node};
+use crate::store::model::{CheckNow, Data, Dep, Node, Run};
 use crate::ui::activity::Activity;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -42,7 +42,7 @@ pub fn standing(
         },
         Status::Idle if awaits_word(d, n) => t!("等你说还缺什么", "Say what is missing").to_owned(),
         Status::Idle => {
-            let label = no_one_at_it(d, n).unwrap_or_else(|| label.to_owned());
+            let label = no_one_at_it(d, n).unwrap_or_else(|| nobody(d, n).to_owned());
             match count {
                 Some((done, of)) if done < of => {
                     tf!("{label} · 还剩 {} 个", "{label} · {} left", of - done)
@@ -52,7 +52,7 @@ pub fn standing(
         }
         Status::Blocked => held_by(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
-        Status::Todo if d.run_of(n).is_some() => Status::Idle.label().to_owned(),
+        Status::Todo if d.run_of(n).is_some() => nobody(d, n).to_owned(),
         Status::Verifying => checking(label, d.checking.get(&n.id)),
         // The person has it before them already: they wrote on it, or its check found something.
         Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),
@@ -60,6 +60,15 @@ pub fn standing(
         Status::Running | Status::Paused | Status::Failed => counted(),
         _ => label.to_owned(),
     })
+}
+
+/// Why nobody is at it: the person stopped its agent, or no reason to name.
+fn nobody(d: &Data, n: &Node) -> &'static str {
+    if d.run_of(n).is_some_and(Run::stopped_by_person) {
+        t!("你停掉了", "Stopped by you")
+    } else {
+        Status::Idle.label()
+    }
 }
 
 /// `验收中 · 21 分钟 · make test（6 分钟）`.
