@@ -32,6 +32,8 @@ pub struct FilesPanel {
     /// Where `files` are.
     dir: PathBuf,
     files: Vec<File>,
+    /// The web page among them to show as the result.
+    page: Option<PathBuf>,
     all: bool,
     /// The task and run news the files were read at.
     read_at: Option<u64>,
@@ -59,6 +61,7 @@ impl FilesPanel {
             task: String::new(),
             dir: PathBuf::new(),
             files: Vec::new(),
+            page: None,
             all: false,
             read_at: None,
             reading: None,
@@ -79,6 +82,7 @@ impl FilesPanel {
         if self.task != task {
             task.clone_into(&mut self.task);
             self.files.clear();
+            self.page = None;
             self.all = false;
             self.read_at = None;
             self.reading = None;
@@ -118,15 +122,16 @@ impl FilesPanel {
                         } else {
                             files::read(&dir, files::documents(&list), None)
                         };
-                        (dir, files)
+                        let page = files::page(&dir, &files);
+                        (dir, files, page)
                     })
                     .await
                 }
-                _ => <(PathBuf, Vec<File>)>::default(),
+                _ => <(PathBuf, Vec<File>, Option<PathBuf>)>::default(),
             };
             let _ = this.update(cx, |this, cx| {
-                if (&this.dir, &this.files) != (&found.0, &found.1) {
-                    (this.dir, this.files) = found;
+                if (&this.dir, &this.files, &this.page) != (&found.0, &found.1, &found.2) {
+                    (this.dir, this.files, this.page) = found;
                     cx.notify();
                 }
             });
@@ -144,6 +149,11 @@ impl FilesPanel {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    #[must_use]
+    pub fn page(&self) -> Option<&Path> {
+        self.page.as_deref()
     }
 
     /// Whether the file `made` names is in this list.
