@@ -150,6 +150,7 @@ impl Verify {
                     brief: String::new(),
                     before,
                     retried: true,
+                    asked: false,
                     pauses: 0,
                     died: Died::No,
                     stood_still: None,

@@ -215,7 +215,8 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items.filter(
       (r) => r.role === 'verifier' && r.taskId === task.id,
     );
-    expect(verifiers).toHaveLength(2);
+    // The first, the same one asked for its verdict, and a new one.
+    expect(verifiers).toHaveLength(3);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
@@ -386,6 +387,27 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
           (r) => r.role === 'verifier' && r.taskId === task.id,
         ).length === 2,
     );
+  });
+
+  // Mac mini 12/25: auto mode refused the verdict, and a second verifier walked the site again.
+  test('a verifier that leaves without a verdict is asked for it in its own session', async () => {
+    const w = await world({ agents: { verifier: 'verify-silent-first' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Fix typo'} --brief ${'fix'} --acceptance ${'no typo'}`;
+    await w.capJson`task set ${task.id} --intent verify --expect-version ${task.version}`;
+    await w.capJson`task verify ${task.id}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+    const verifiers = (await w.capJson<{ items: Run[] }>`run list`).items
+      .filter((r) => r.role === 'verifier' && r.taskId === task.id)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    expect(verifiers).toHaveLength(2);
+    expect(verifiers[1]).toMatchObject({
+      resumedFrom: verifiers[0]?.id,
+      sessionRef: verifiers[0]?.sessionRef,
+    });
+    expect(await asksOf(w, task.id)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
   test('a change a verifier leaves behind is undone and the task checked again', async () => {

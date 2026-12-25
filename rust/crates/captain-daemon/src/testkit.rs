@@ -132,10 +132,21 @@ pub fn live_run(
     task_id: Option<&str>,
     role: captain_core::RunRole,
 ) -> captain_core::Run {
+    live_run_after(store, task_id, role, None)
+}
+
+/// The same, going on in the session of `from`.
+fn live_run_after(
+    store: &Store,
+    task_id: Option<&str>,
+    role: captain_core::RunRole,
+    from: Option<&str>,
+) -> captain_core::Run {
     use captain_core::domains::runs::{CreateRunParams, StartedParams};
     let p: CreateRunParams = serde_json::from_value(serde_json::json!({
         "taskId": task_id, "role": role, "adapter": "fake", "model": "haiku",
         "cwd": "/tmp", "runToken": format!("tok-{:032}", rand_suffix()), "logPath": "/tmp/x.log",
+        "resumedFrom": from,
     }))
     .unwrap();
     let run = store
@@ -228,6 +239,7 @@ impl crate::run_control::RunControl for FakeRuns {
     {
         let role = req.role;
         let task = req.task_id.clone();
+        let from = req.resume.as_ref().map(|r| r.from.clone());
         self.push(RunCall::Start(req));
         if let Some(Err(taken)) = task
             .as_deref()
@@ -235,7 +247,7 @@ impl crate::run_control::RunControl for FakeRuns {
         {
             return Box::pin(async { Err(taken) });
         }
-        let mut run = live_run(&self.store, task.as_deref(), role);
+        let mut run = live_run_after(&self.store, task.as_deref(), role, from.as_deref());
         if self.die_at_once.load(std::sync::atomic::Ordering::Relaxed) {
             let p = captain_core::domains::runs::TransitionParams {
                 id: run.id.clone(),

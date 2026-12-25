@@ -49,6 +49,7 @@ mod settle;
 mod shown;
 pub(crate) mod told;
 mod turn_over;
+mod unsaid;
 mod whole;
 mod withdraw;
 
@@ -177,6 +178,8 @@ struct Panel {
     /// The worktree's HEAD and status when they started: a verifier must leave it as it was.
     before: String,
     retried: bool,
+    /// Its silent verifier was asked for its verdict (unsaid.rs), or cannot be.
+    asked: bool,
     /// Tries after a pause so far (died.rs).
     pauses: usize,
     died: Died,
@@ -523,6 +526,17 @@ impl Verify {
             return self
                 .check_reworded(task_id, &flight.models, flight.since)
                 .await;
+        }
+        if let Some(silent) = self.left_unsaid(&flight) {
+            tracing::warn!(
+                task = task_id,
+                run = silent.id,
+                "verifier ended without a verdict; asking it for one"
+            );
+            let kept = flight.asks();
+            self.start_panel(task_id, flight.models, flight.brief, kept, Some(silent))
+                .await?;
+            return Ok(());
         }
         if !flight.silent.is_empty() && (!flight.retried || flight.waits()) {
             // Haiku sometimes ends its turn without the one command that matters; once more, fresh.
