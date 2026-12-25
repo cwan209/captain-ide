@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::super::next_step::{NEVER_STARTED, Wait};
 use super::*;
+use crate::domains::runs::service::STOPPED_BY_PERSON;
 use crate::testkit::{Harness, live_run, set_intent, set_intent_as};
 
 struct Case {
@@ -335,8 +336,16 @@ async fn a_subtask_its_agent_set_blocked_counts_once_the_tree_is_quiet() {
     assert!(c.all()[0].slow);
     c.moved(&run, "exited", None);
     assert_eq!(c.found(), vec![(kid.clone(), Why::Ended(run))]);
-    let stopped = c.run(&kid, RunRole::Worker, &["working", "idle", "killed"]);
-    assert_eq!(c.found(), vec![], "{stopped}: someone stopped it");
+    let by_leader = c.run(&kid, RunRole::Worker, &["working", "idle"]);
+    c.moved(&by_leader, "killed", Some("process:exit"));
+    assert_eq!(
+        c.found(),
+        vec![(kid.clone(), Why::Ended(by_leader))],
+        "its leader stopped it and left it at that"
+    );
+    let stopped = c.run(&kid, RunRole::Worker, &["working", "idle"]);
+    c.moved(&stopped, "killed", Some(STOPPED_BY_PERSON));
+    assert_eq!(c.found(), vec![], "{stopped}: the person stopped it");
     c.moved(&leader, "exited", None);
     let id = serde_json::from_value(json!({"id": root})).unwrap();
     let store = &c.h.store;
