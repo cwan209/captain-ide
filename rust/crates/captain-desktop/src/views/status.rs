@@ -56,7 +56,7 @@ impl Status {
     #[must_use]
     pub fn work(d: &Data, n: &Node) -> Self {
         match Self::now(d, n) {
-            Self::Idle if d.between.contains(&n.id) => Self::Running,
+            Self::Idle | Self::Todo if d.between.contains(&n.id) => Self::Running,
             status => status,
         }
     }
