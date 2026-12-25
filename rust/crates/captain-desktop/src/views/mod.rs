@@ -33,6 +33,7 @@ pub mod status_mark;
 pub mod task;
 pub mod tree;
 pub mod trial;
+pub mod web;
 pub mod wiki;
 
 pub use call::{Call, failed};

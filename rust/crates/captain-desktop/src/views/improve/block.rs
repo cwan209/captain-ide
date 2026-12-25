@@ -38,6 +38,7 @@ impl std::fmt::Debug for Improve {
 }
 
 impl Improve {
+    #[must_use]
     pub const fn new(store: Entity<Store>) -> Self {
         Self {
             store,

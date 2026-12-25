@@ -201,7 +201,7 @@ fn the_task_page_forgets_a_missing_file_once_left(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_page_opens_in_the_browser_but_never_a_script_that_looks_like_one(cx: &mut TestAppContext) {
+fn a_page_opens_in_the_app_but_never_a_script_that_looks_like_one(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("report.html"), "x").unwrap();
     std::fs::write(dir.path().join("run.command"), "x").unwrap();
@@ -235,10 +235,17 @@ fn a_page_opens_in_the_browser_but_never_a_script_that_looks_like_one(cx: &mut T
     let page = dir.path().canonicalize().unwrap().join("report.html");
     // The newest is on top: the page, then the script.
     for row in [0usize, 1] {
+        app.go(cx, Route::Artifacts);
         app.window(cx, |w, cx| w.click(("output-row", row), cx));
         app.window(cx, |w, cx| w.click("output-open", cx));
         cx.run_until_parked();
-        assert_eq!(cx.opened_path().as_ref(), Some(&page));
+        assert_eq!(cx.opened_path(), None);
+        if row == 0 {
+            let path = page.to_str().unwrap().to_owned();
+            assert_eq!(app.route(cx), Route::Reader { path, line: None });
+        } else {
+            assert_eq!(app.route(cx), Route::Artifacts);
+        }
     }
     assert_eq!(*edited.lock().unwrap(), [dir.path().join("fake.html")]);
 }
