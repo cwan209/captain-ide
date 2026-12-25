@@ -71,6 +71,7 @@ if [ -d "$old" ] && [ ! -L "$old" ]; then
   fi
 fi
 
+icon=$(cksum 2>/dev/null <"$app/Contents/Resources/AppIcon.icns" || true)
 # A Dock icon or an alias of Captain.app remembers the folder itself and does not take the link for it
 # (Mac mini, 12/24). So our folder stays, at every update, and only what is in it is replaced. If that
 # fails, the whole app is. One that is running keeps its old files until it quits.
@@ -81,6 +82,8 @@ fi
 # So Spotlight, the Dock and `open` know it before Finder has looked at the folder.
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
   -f "$app" >/dev/null 2>&1 || true
+# Notifications would go on showing the old icon.
+sh "$root/scripts/refresh-icon.sh" "$icon" "$app" || true
 
 echo "installed $app (build $hash)"
 echo "Quit Quoll if it is open, then: open '$app'"
