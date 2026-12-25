@@ -184,6 +184,12 @@ pub fn in_text(m: &str) -> Option<String> {
                 "it was stopped before it started"
             )));
         }
+        if run_is_over(m) {
+            return Some(own(t!(
+                "它的程序已经退出了",
+                "its program has already ended"
+            )));
+        }
         m.contains("the daemon is stopping")
             .then(|| own(t!("Quoll 当时正在关闭", "Quoll was closing then")))
     };
@@ -289,15 +295,17 @@ fn input(m: &str) -> Option<String> {
     }))
 }
 
+/// "run r_… is exited", and nothing else.
+fn run_is_over(m: &str) -> bool {
+    let ended = ["exited", "killed", "interrupted", "failed"];
+    m.strip_prefix("run r_")
+        .and_then(|m| m.split_once(" is "))
+        .is_some_and(|(_, state)| ended.contains(&state))
+}
+
 fn runs(m: &str) -> Option<&'static str> {
     let has = |s: &str| m.contains(s);
-    let ended = ["exited", "killed", "interrupted", "failed"];
-    let is_over = |s: &str| {
-        s.strip_prefix("run r_")
-            .and_then(|s| s.split_once(" is "))
-            .is_some_and(|(_, state)| ended.contains(&state))
-    };
-    Some(if is_over(m) {
+    Some(if run_is_over(m) {
         t!(
             "这个 agent 已经结束了，所以没有做成",
             "this agent has already ended, so nothing was done"
@@ -545,6 +553,11 @@ fn pages(m: &str) -> Option<&'static str> {
             )
         } else if m.ends_with(" is not a file") {
             t!("这是一个文件夹，不是文件", "this is a folder, not a file")
+        } else if has(" browsers are running already") {
+            t!(
+                "同时开着的浏览器到上限了，先关掉别的任务的一个",
+                "no more browsers may be open at once; close another task's first"
+            )
         } else if has("search failed: timed out") {
             t!(
                 "仓库太大，15 秒没搜完：多打几个字再搜",

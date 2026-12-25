@@ -12,7 +12,13 @@ const MANY_FRESH: &str = " agents could not resume their sessions, so each start
 const FRESH_FAILED: &str = " could not resume its session, and a fresh start failed too";
 const TRUST_FAILED: &str = " stopped at Claude's trust dialog, and starting it again failed: ";
 const TRUST_FAILED_END: &str = " Start it again.";
+const NOT_TRUSTED: &str = "Claude has not been trusted in ";
+const NOT_TRUSTED_END: &str = ". Open `claude` there once";
+const TRUST_OPEN: &str = "Claude is showing its workspace trust dialog in ";
+const TRUST_OPEN_END: &str = ". Quoll does not answer it";
 const UNDELIVERED: &str = "A message could not be delivered safely";
+/// What the daemon adds to the person's words for the chat agent (`captain/digest.rs`).
+const FOR_QUOLL: &str = "\n\n[system] The task list as it is now";
 const BY_ITSELF: &str = "the message goes by itself once that is closed";
 const SOURCE: &str = " keeps failing to poll: ";
 const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
@@ -86,7 +92,36 @@ fn failed_turn(b: &str) -> Option<Said> {
     )
 }
 
+/// Claude does not trust the folder an agent is to work in, and Quoll does not answer for the person.
+fn untrusted(b: &str) -> Option<Said> {
+    let label = t!("Claude 不信任这个文件夹", "Folder not trusted");
+    if b.starts_with(TRUST_OPEN) {
+        let folder = between(b, TRUST_OPEN, TRUST_OPEN_END)?;
+        return some(
+            label,
+            tf!(
+                "Claude 在问要不要信任这个文件夹，agent 在等：\n`{folder}`\n到它的终端里选。",
+                "Claude asks whether to trust this folder, and the agent waits:\n`{folder}`\nChoose in its terminal."
+            ),
+            Next::Terminal,
+        );
+    }
+    // Quoll's own workspace is `access`, with a button that trusts it.
+    let (folder, _) = b.strip_prefix(NOT_TRUSTED)?.split_once(NOT_TRUSTED_END)?;
+    some(
+        label,
+        tf!(
+            "Claude 还没信任这个文件夹，agent 没有启动：\n`{folder}`\n在终端里到那里打开一次 claude，选 Yes, I trust this folder，再重新开始。",
+            "Claude has not been trusted in this folder, so the agent did not start:\n`{folder}`\nOpen claude there once in a terminal, choose Yes, I trust this folder, then start again."
+        ),
+        Next::Start { leader: false },
+    )
+}
+
 pub(super) fn runs(b: &str) -> Option<Said> {
+    if let Some(s) = untrusted(b) {
+        return Some(s);
+    }
     if let Some(s) = failed_turn(b) {
         return Some(s);
     }
@@ -118,6 +153,7 @@ pub(super) fn runs(b: &str) -> Option<Said> {
     }
     if b.starts_with(UNDELIVERED) {
         let (why, text) = b.split_once("): ")?;
+        let text = text.split_once(FOR_QUOLL).map_or(text, |(said, _)| said);
         let lines: Vec<String> = text.trim().lines().map(|l| format!("> {l}")).collect();
         let text = lines.join("\n");
         // Who does not know that it goes by itself sends it twice (12/23).
