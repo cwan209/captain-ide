@@ -73,6 +73,7 @@ fn only_options_can_be_picked() {
 #[test]
 fn comments_replies_and_resolving() {
     let q = Quote {
+        spot: None,
         task_id: "t_0002".into(),
         field: super::super::data::Field::Brief,
         quote: "重试".into(),
@@ -83,6 +84,7 @@ fn comments_replies_and_resolving() {
     valid(&comment(&q, "五次吧").unwrap_or_else(|| unreachable!()));
     valid(&comment_node("t_0002", "拆开").unwrap_or_else(|| unreachable!()));
     let mut t = Thread {
+        spot: None,
         id: "ct_0001".into(),
         task_id: "t_0002".into(),
         field: super::super::data::Field::Brief,

@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::actions::{Action, approve, can_send_back};
 use super::anchor::{spans, thread_range};
 use super::data::{PlanData, Thread};
+use super::mockup::Spot;
 use super::table::rows::children;
 use crate::views::asks::wording::plan_note;
 use crate::{t, tf};
@@ -207,7 +208,9 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         .iter()
         .map(|t| {
             let range = thread_range(&all, doc, t);
-            let quote = if t.quote.is_empty() && d.node(&t.task_id).is_none() {
+            let quote = if let Some(spot) = &t.spot {
+                on_mockup(d, spot, &t.quote)
+            } else if t.quote.is_empty() && d.node(&t.task_id).is_none() {
                 // Merged or archived since: an empty pair of quotes said nothing (12/23).
                 t!("已经不在计划里的任务", "a task no longer in the plan").to_owned()
             } else if t.quote.is_empty() {
@@ -216,9 +219,11 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                 as_read(&t.quote)
             };
             // The daemon marks a thread whose words are gone from the field itself.
-            let row = (range.is_none() && t.state != "orphaned")
+            let row = (range.is_none() && t.spot.is_none() && t.state != "orphaned")
                 .then(|| row_of(t))
                 .flatten();
+            // A comment on the mockup keeps its page, whatever the plan's text says now.
+            let nowhere = range.is_none() && row.is_none() && t.spot.is_none();
             Card {
                 id: t.id.clone(),
                 quote: match &row {
@@ -235,9 +240,8 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                     .collect(),
                 resolved: t.resolved(),
                 new_answer: false,
-                orphaned: range.is_none() && row.is_none() && !t.resolved(),
-                loose: range.is_none() && row.is_none()
-                    || t.resolved() && !t.comments.iter().any(|c| c.author == "user"),
+                orphaned: nowhere && !t.resolved(),
+                loose: nowhere || t.resolved() && !t.comments.iter().any(|c| c.author == "user"),
                 range,
             }
         })
@@ -250,6 +254,18 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         )
     });
     out
+}
+
+/// Where on the mockup, in words: its page, and the text that was clicked.
+#[must_use]
+pub fn on_mockup(d: &PlanData, spot: &Spot, quote: &str) -> String {
+    let page = super::mockup::title(d, &spot.page);
+    let quote = quote.trim();
+    if quote.is_empty() {
+        tf!("Mockup · {page}", "Mockup · {page}")
+    } else {
+        tf!("Mockup · {page} · {quote}", "Mockup · {page} · {quote}")
+    }
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).

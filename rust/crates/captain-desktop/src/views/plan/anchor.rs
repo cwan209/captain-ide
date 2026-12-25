@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::data::{Field, PlanData, PlanDoc, Thread};
+use super::mockup::Spot;
 
 /// Same as core's anchor context: enough to tell repeats apart.
 const CONTEXT_UNITS: usize = 32;
@@ -23,7 +24,7 @@ pub fn field_text(d: &PlanData, doc: &PlanDoc, task: &str, field: Field) -> Opti
     let t = |s: &str| s.trim_end_matches('\n').to_owned();
     match field {
         Field::PlanProse => Some(t(doc.prose())),
-        Field::Node => None,
+        Field::Node | Field::Mockup => None,
         Field::Title => d.node(task).map(|n| n.title.clone()),
         Field::Brief => d.node(task).map(|n| t(&n.brief)),
         Field::Acceptance => d.node(task).map(|n| t(&n.acceptance)),
@@ -88,19 +89,26 @@ pub struct Quote {
     pub quote: String,
     pub prefix: String,
     pub suffix: String,
+    /// Where on the mockup; `quote` is then the element's own text.
+    #[serde(default)]
+    pub spot: Option<Spot>,
 }
 
 impl Quote {
     #[must_use]
     pub fn params(&self, body: &str) -> Value {
-        json!({
+        let mut p = json!({
             "taskId": self.task_id,
             "field": self.field.as_str(),
             "quote": self.quote,
             "prefix": self.prefix,
             "suffix": self.suffix,
             "body": body.trim(),
-        })
+        });
+        if let Some(spot) = &self.spot {
+            p["spot"] = json!(spot);
+        }
+        p
     }
 }
 
@@ -141,6 +149,7 @@ pub fn quote_in(task: &str, field: Field, text: &str, sel: Range<usize>) -> Opti
         quote: quote.to_owned(),
         prefix: String::from_utf16_lossy(&before[before.len().saturating_sub(CONTEXT_UNITS)..]),
         suffix: String::from_utf16_lossy(&after[..CONTEXT_UNITS.min(after.len())]),
+        spot: None,
     })
 }
 
