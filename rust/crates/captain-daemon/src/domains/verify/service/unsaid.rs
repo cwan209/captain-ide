@@ -11,7 +11,7 @@ use super::died::{Died, Kept};
 use super::{Panel, Verify};
 use crate::run_control::{Resume, StartRunRequest};
 
-const NOTE: &str = "[capi] Your turn ended and Quoll has no verdict from you, so your check does not count yet. Quoll started you to record one, and asks you to do it now, also if the command was refused before: that verdict is the whole point of this check. If you have judged every criterion, check nothing again: run `capi verdict record …` as your brief shows it, by itself, without a pipe or another command on the line, and say in the summary exactly what you found, what you did not try included. If something is not judged yet, do only that first. If the command is refused again, end your turn: another verifier then checks the work anew.";
+const NOTE: &str = "[capi] Your turn ended and Quoll has no verdict from you, so your check does not count yet. Quoll started you to record one, and asks you to do it now, also if the command was refused before: that verdict is the whole point of this check. If you have judged every criterion, check nothing again: run `capi verdict record …` as your brief shows it, by itself, without a pipe or another command on the line, with the whole summary: the person sees nothing of what you wrote in your last turn, so put its line for each criterion and its Details in again, and what you did not try. If something is not judged yet, do only that first. If the command is refused again, end your turn: another verifier then checks the work anew.";
 
 impl Panel {
     /// For the panel in which its silent verifier is asked. That one still has its retry.
