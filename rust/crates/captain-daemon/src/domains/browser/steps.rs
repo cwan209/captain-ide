@@ -1,12 +1,14 @@
 //! `browser.do`: steps written as a person would say them, on elements by their name. Half the
 //! agents wrote a click-by-name helper of their own around snapshot and click, each with a sleep.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::params::{ClickParams, DialogAnswer, DoParams, GotoParams, PressParams, ShotParams};
+use super::session::Session;
 use super::snapshot::Named;
 use super::{Browser, TypeParams, err};
 use crate::domain::Call;
@@ -176,6 +178,17 @@ fn find(all: &[Named], what: &str, field: bool) -> Result<u32, Miss> {
     }
 }
 
+/// The tabs that came since `there`, of whoever has `tab`: a link opened them, and the steps after
+/// it waited for the new page in the old tab.
+fn opened(s: &Session, tab: &str, there: &HashSet<String>) -> Vec<String> {
+    let of = s.tab(tab).map(|t| t.run_id).unwrap_or_default();
+    s.tabs()
+        .into_iter()
+        .filter(|t| t.run_id == of && !there.contains(&t.id))
+        .map(|t| t.id)
+        .collect()
+}
+
 /// The page is not there yet; nothing was done.
 fn not_yet(e: &CaptainError) -> bool {
     [
@@ -332,6 +345,8 @@ impl Browser {
             })?;
             steps.push((s, step));
         }
+        let s = self.tab_session(call, &p.tab).await?;
+        let there: HashSet<String> = s.tabs().into_iter().map(|t| t.id).collect();
         let mut pictures = Vec::new();
         for (i, (said, step)) in steps.iter().enumerate() {
             match self.step(call, &p.tab, step).await {
@@ -339,7 +354,7 @@ impl Browser {
                 Err(e) => {
                     let of = steps.len();
                     let text = format!("step {} of {of}, \"{said}\": {}", i + 1, e.body.message);
-                    let hint = e.body.hint.unwrap_or_else(|| {
+                    let mut hint = e.body.hint.unwrap_or_else(|| {
                         let done = if i == 0 {
                             ""
                         } else {
@@ -348,13 +363,20 @@ impl Browser {
                         let tab = &p.tab;
                         format!("{done}capi browser snapshot {tab} shows the page as it is now")
                     });
+                    if let [new, ..] = opened(&s, &p.tab, &there).as_slice() {
+                        hint = format!("the page opened a new tab, {new}: go on there; {hint}");
+                    }
                     return Err(err(e.body.code, text).with_hint(hint));
                 }
             }
         }
-        let s = self.tab_session(call, &p.tab).await?;
         let (url, title) = s.where_is(&p.tab).await?;
-        Ok(json!({ "url": url, "title": title, "pictures": pictures }))
+        let mut out = json!({ "url": url, "title": title, "pictures": pictures });
+        let new = opened(&s, &p.tab, &there);
+        if !new.is_empty() {
+            out["opened"] = json!(new);
+        }
+        Ok(out)
     }
 }
 

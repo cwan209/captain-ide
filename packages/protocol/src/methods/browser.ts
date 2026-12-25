@@ -194,6 +194,8 @@ export const browserMethods = defineMethods('browser', {
     result: Acted.extend({
       /** The PNG files of the `picture` steps. */
       pictures: z.array(z.string()),
+      /** New tabs that a step opened. The steps go on in the old one. */
+      opened: z.array(z.string()).optional(),
     }),
     mutates: true,
     perm: TRY,

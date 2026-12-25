@@ -35,7 +35,7 @@ async function shop(asked: string[]): Promise<{ server: Server; url: string }> {
       res.end(`<title>Form</title><label>Email <input id="e"></label>
         <button id="go" disabled>Sign in</button><p id="out"></p>
         <button onclick="if (confirm('Sure?')) out.textContent = 'All gone'">Delete</button>
-        <button>Edit</button><button onclick="out.textContent = 'second'">Edit</button>
+        <a href="/" target="_blank">Shop</a><button>Edit</button><button onclick="out.textContent = 'second'">Edit</button>
         <script>e.oninput = () => setTimeout(() => { go.disabled = false; }, 700);
           go.onclick = () => { out.textContent = 'Wait'; setTimeout(() => { out.textContent = 'Welcome ' + e.value; }, 700); };
         </script>`);
@@ -142,6 +142,13 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
       expect((await sh(`browser do ${b} "click Edit #2" "sleep 5"`)).env.error?.message).toContain(
         'sleep 5',
       );
+
+      // A link into a new tab: said with it, and also when the next step looks in the old one.
+      const link = await sh<{ opened?: string[] }>(`browser do ${b} "click Shop"`);
+      expect(link.env.data?.opened).toHaveLength(1);
+      expect(link.env.data?.opened).not.toContain(b);
+      const lost = await sh(`browser do ${b} "click Shop" "see Twelve guitars"`);
+      expect(lost.env.error?.hint).toContain('the page opened a new tab, b_');
 
       // The tab as it is, at one size, and back at its own.
       const now = await sh<Check>(`browser check ${b} --sizes 500x600`);

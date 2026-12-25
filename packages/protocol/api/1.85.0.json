@@ -22246,6 +22246,12 @@
       "result": {
         "additionalProperties": false,
         "properties": {
+          "opened": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "pictures": {
             "items": {
               "type": "string"
