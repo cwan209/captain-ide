@@ -16,6 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Captain;
+use super::pr_after::after_checks;
 use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
@@ -396,7 +397,7 @@ impl Captain {
             ));
         }
         let begun = self.pr_orders.lock().await;
-        let (source, said_at, solves) = self.ordered(p).await?;
+        let (source, said_at, solves, condition) = self.ordered(p).await?;
         let seen = look(&p.url).await?;
         let (action, url) = (p.action.name(), p.url.as_str());
         let row = format!("{DONE}{action} {url} {source}");
@@ -407,6 +408,9 @@ impl Captain {
         if !done && seen.state != "OPEN" {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
+        }
+        if let Some(said) = condition.filter(|_| !done) {
+            self.passed_as_asked(url, &seen, &said)?;
         }
         let own = self.opened(url)?;
         let seen = if !done && own && p.action == Action::Merge {
@@ -486,13 +490,24 @@ impl Captain {
             .ok_or_else(|| CaptainError::new(ErrorCode::Forbidden, no))
     }
 
-    /// The person's message or card that asks for `p`, when they wrote it, and whether it says to
-    /// solve conflicts first.
-    async fn ordered(&self, p: &PrOrder) -> Result<(String, i64, bool), CaptainError> {
-        let page = self.history(&CaptainHistoryParams {
+    /// The person's message or card that asks for `p`, when they wrote it, whether it says to solve
+    /// conflicts first, and its words when they ask for it once the checks have passed.
+    async fn ordered(
+        &self,
+        p: &PrOrder,
+    ) -> Result<(String, i64, bool, Option<String>), CaptainError> {
+        let mut page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(200),
         })?;
+        let after = after_checks(&page.items, p);
+        let (p, condition) = match &after {
+            Some((read, order, said)) => {
+                page.items.clone_from(read);
+                (order, Some(said.clone()))
+            }
+            None => (p, None),
+        };
         let answered = AskListParams {
             state: Some(AskState::Answered),
             route_to: Some("user".into()),
@@ -534,7 +549,9 @@ impl Captain {
         let at = at.and_then(ms_from_iso).unwrap_or_default();
         let solves = said.is_some_and(says_to_solve)
             || (message.is_none() && card.is_some_and(|a| promises_to_solve(&a.body)));
-        Ok((id, at, solves))
+        // On a card or in a later message they may have said it without one.
+        let condition = condition.filter(|m| m.id == id).map(|m| m.body);
+        Ok((id, at, solves, condition))
     }
 }
 
