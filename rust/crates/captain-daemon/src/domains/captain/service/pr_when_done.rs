@@ -1,30 +1,29 @@
-//! "做完不用问我，直接合并", said for a task before it had a PR (Luke 12/25: it holds for that task only).
-//! The words are the person's own (`pr_words/when_done.rs`). Here: which task they were said for, and
-//! whether its PR is what they meant: done and checked, GitHub's checks green, no conflict, and no
-//! commit in it that the check did not see. Where any of it is in doubt, a card asks as always.
+//! "做完不用问我，直接合并", kept for a task before it had a PR (`pr_promised.rs`; Luke 12/25: it holds for
+//! that task only). Here: whether anything the person said since is against it, and whether the PR is
+//! what they meant: done and checked, GitHub's checks green, no conflict, and no commit in it that
+//! the check did not see. Where any of it is in doubt, a card asks as always.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use captain_core::domains::captain::CaptainHistoryParams;
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{
-    Ask, AskListParams, AskState, CaptainMessage, CaptainMessageKind, Core, Origin, Task,
-    TaskIntent, TaskNode, VerdictResult,
+    Ask, AskListParams, AskState, CaptainMessage, Core, Task, TaskIntent, TaskNode, VerdictResult,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 
 use super::Captain;
-use super::pr::{conflict, gh, spoken};
+use super::pr::{conflict, gh, spoken, squeezed};
 use super::pr_list::LOOK_BACK;
+use super::pr_promised::Kept;
 use super::pr_when_ready::HOLDS;
-use crate::domains::captain::pr_words::{
-    Action, WhenDone, holds_up, is_go_ahead, is_named, merges_when_done, takes_back,
-};
+use crate::domains::captain::pr_words::{Action, holds_up, is_named, is_of_others, takes_back};
 use crate::domains::git::ship::recheck::pending;
 use crate::domains::sources::pr_checks::has_checks;
 use crate::domains::text::clip;
+use crate::run_control::short_id;
 
 /// How many of their later messages the agent is shown, and how much of each.
 const SINCE: usize = 8;
@@ -36,8 +35,10 @@ pub(super) struct Standing {
     /// The message that says it.
     pub message: String,
     pub words: String,
-    /// What they wrote since, and on the task: no list of words knows every way to say "not yet".
+    /// What they wrote since: no list of words knows every way to say "not yet".
     since: Vec<String>,
+    /// Of those, what may hold it up. The PR is not merged while there is any.
+    pub against: Vec<String>,
     /// The task that has the PR, and the top one it belongs to.
     task: String,
     pub root: String,
@@ -69,75 +70,64 @@ pub(super) fn at_check(c: &Core, s: &Standing) -> Result<AtCheck, CaptainError> 
     })
 }
 
-/// The turns whose message Quoll took `task` from, or changed it for, for sure.
-fn turns_of<'a>(items: &'a [CaptainMessage], task: &str) -> BTreeSet<&'a str> {
-    let rows = [
-        format!("task {task} created"),
-        format!("task {task} changed"),
-    ];
-    let of_it = items.iter().filter(|m| {
-        m.kind == CaptainMessageKind::Event && m.origin == Origin::User && rows.contains(&m.body)
-    });
-    of_it.map(|m| m.turn_id.as_str()).collect()
+/// Quoll's cards that the person answered.
+pub(super) fn answered(c: &Core) -> Result<Vec<Ask>, CaptainError> {
+    c.ask_all(&AskListParams {
+        state: Some(AskState::Answered),
+        route_to: Some("user".into()),
+        ..AskListParams::default()
+    })
 }
 
-/// Whether `task` was there and not over at `at`. One that changed since may have ended before that:
-/// it counts, and the words are then not plainly for one task.
-fn was_open(task: &Task, at: &str) -> bool {
-    let over = matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled)
-        || task.archived_at.is_some();
-    task.created_at.as_str() < at && !(over && task.updated_at.as_str() < at)
-}
-
-/// The person's message that says to merge the PR of `root` once that is done, when it holds still.
-/// `tops`: every top-level task. `beside`: what else they said about the task.
-fn said_for<'a>(
-    items: &'a [CaptainMessage],
-    root: &str,
-    tops: &[&Task],
-    beside: &[String],
-) -> Option<&'a CaptainMessage> {
-    let mine: Vec<&CaptainMessage> = items.iter().filter(|m| spoken(m, items)).collect();
-    let turns = turns_of(items, root);
-    // One message for two tasks does not say which of them.
-    let shared: BTreeSet<&str> = (tops.iter())
-        .filter(|t| t.id != root)
-        .flat_map(|t| turns_of(items, &t.id))
-        .collect();
-    let of_turn = |m: &CaptainMessage| {
-        let turn = m.turn_id.as_str();
-        turns.contains(turn) && !shared.contains(turn)
-    };
-    let alone = |m: &CaptainMessage| {
-        let at = m.created_at.as_str();
-        let open: Vec<&str> = (tops.iter())
-            .filter(|t| was_open(t, at))
-            .map(|t| t.id.as_str())
-            .collect();
-        !shared.contains(m.turn_id.as_str()) && open == [root]
-    };
-    let is_for = |i: usize| {
-        let m = mine[i];
-        match merges_when_done(&m.body) {
-            None => false,
-            // Talked over first, the task is made on their "好" to that.
-            Some(WhenDone::WithWish) => {
-                of_turn(m)
-                    || (!shared.contains(m.turn_id.as_str())
-                        && mine
-                            .get(i + 1)
-                            .is_some_and(|next| of_turn(next) && is_go_ahead(&next.body)))
+/// What the person said since `kept` that may want the merge of `root`'s PR at `url` held up.
+pub(super) fn against(
+    c: &Core,
+    root: &Task,
+    kept: &Kept,
+    url: &str,
+    items: &[CaptainMessage],
+    cards: &[Ask],
+) -> Result<Vec<String>, CaptainError> {
+    let waived = |w: &str| kept.not_about.contains(&squeezed(w));
+    let mut found: Vec<String> = (items.iter())
+        .filter(|m| m.created_at > kept.at && spoken(m, items) && !waived(&m.body))
+        .filter_map(|m| {
+            // The question around an answer is Quoll's own text.
+            let card = cards.iter().find(|a| {
+                let start = format!("Answer to your question {}:", short_id(&a.id));
+                m.body.starts_with(&start)
+            });
+            match card {
+                Some(a) if is_of_others(&a.body, url) => None,
+                Some(a) => a.answer.clone(),
+                None => Some(m.body.clone()),
             }
-            Some(WhenDone::Alone) => of_turn(m) || alone(m),
-        }
-    };
-    let at = (0..mine.len()).rev().find(|i| is_for(*i))?;
-    let held = mine.iter().skip(at + 1).any(|m| holds_up(&m.body))
-        || beside.iter().any(|words| holds_up(words));
-    (!held).then(|| mine[at])
+        })
+        .filter(|w| holds_up(w))
+        .collect();
+    // Comments on the task and answers to its agents: when they were said is not known.
+    let typed: BTreeSet<&str> = items.iter().map(|m| m.body.as_str()).collect();
+    // The approved text of a task counts as theirs there, and may well be about merging something.
+    let nodes = c.task_nodes()?;
+    let texts: BTreeSet<String> = (nodes.values())
+        .map(|n| format!("{}\n{}", n.task.brief, n.task.acceptance))
+        .collect();
+    found.extend((c.persons_words(&root.id)?.into_iter()).filter(|w| {
+        !typed.contains(w.as_str()) && !texts.contains(w) && !waived(w) && holds_up(w)
+    }));
+    // A card on this PR that they answered with anything but "merge".
+    let refused = cards.iter().filter(|a| {
+        let answer = a.answer.as_deref().unwrap_or_default();
+        a.answered_at.as_ref() > Some(&kept.at)
+            && a.id != kept.source
+            && is_named(&a.body, url)
+            && takes_back(answer, Action::Merge)
+    });
+    found.extend(refused.filter_map(|a| a.answer.clone()));
+    Ok(found)
 }
 
-fn root_of<'a>(nodes: &'a BTreeMap<&str, &TaskNode>, id: &str) -> Option<&'a Task> {
+pub(super) fn root_of<'a>(nodes: &'a BTreeMap<&str, &TaskNode>, id: &str) -> Option<&'a Task> {
     let mut at = &nodes.get(id)?.task;
     // A loop in bad data must end.
     for _ in 0..64 {
@@ -149,8 +139,15 @@ fn root_of<'a>(nodes: &'a BTreeMap<&str, &TaskNode>, id: &str) -> Option<&'a Tas
     None
 }
 
-/// The words that hold for the PR at `url`, which Quoll opened for a task.
-pub(super) fn standing(c: &Core, url: &str) -> Result<Option<Standing>, CaptainError> {
+/// What was promised about the PR at `url`, which Quoll opened for a task.
+pub(super) fn standing(
+    c: &Core,
+    url: &str,
+    promised: &HashMap<String, Kept>,
+) -> Result<Option<Standing>, CaptainError> {
+    if promised.is_empty() {
+        return Ok(None);
+    }
     let prs = c.artifact_list(&ArtifactListParams {
         kind: Some("pr".into()),
         ..ArtifactListParams::default()
@@ -167,45 +164,27 @@ pub(super) fn standing(c: &Core, url: &str) -> Result<Option<Standing>, CaptainE
     let Some(root) = root_of(&nodes, task) else {
         return Ok(None);
     };
-    let tops: Vec<&Task> = (nodes.values())
-        .map(|n| &n.task)
-        .filter(|t| t.parent_id.is_none())
-        .collect();
+    let Some(kept) = promised.get(&root.id).filter(|k| !k.off) else {
+        return Ok(None);
+    };
     let page = c.captain_history(&CaptainHistoryParams {
         limit: Some(LOOK_BACK),
         cursor: None,
     })?;
-    // The approved text of a task counts as theirs there, and may well be about merging something.
-    let texts: BTreeSet<String> = (nodes.values())
-        .map(|n| format!("{}\n{}", n.task.brief, n.task.acceptance))
-        .collect();
-    let mut beside = c.persons_words(&root.id)?;
-    beside.retain(|w| !texts.contains(w));
-    let Some(m) = said_for(&page.items, &root.id, &tops, &beside) else {
+    // What they said since is not all there to look at.
+    let whole = i64::try_from(page.items.len()).is_ok_and(|n| n < LOOK_BACK);
+    if !whole && page.items.first().is_some_and(|m| m.created_at > kept.at) {
         return Ok(None);
-    };
-    let later = page.items.iter().skip_while(|i| i.id != m.id).skip(1);
-    let since: Vec<String> = later
-        .filter(|i| spoken(i, &page.items))
-        .map(|i| i.body.clone())
-        .chain(beside.iter().filter(|w| **w != m.body).cloned())
+    }
+    let since = (page.items.iter())
+        .filter(|m| m.created_at > kept.at && spoken(m, &page.items))
+        .map(|m| m.body.clone())
         .collect();
-    // A card on this PR that they answered with anything but "merge".
-    let cards = c.ask_all(&AskListParams {
-        state: Some(AskState::Answered),
-        route_to: Some("user".into()),
-        ..AskListParams::default()
-    })?;
-    let no = |a: &Ask| {
-        let answer = a.answer.as_deref().unwrap_or_default();
-        a.answered_at.as_ref() > Some(&m.created_at)
-            && is_named(&a.body, url)
-            && takes_back(answer, Action::Merge)
-    };
-    Ok((!cards.iter().any(no)).then(|| Standing {
-        message: m.id.clone(),
-        words: m.body.clone(),
+    Ok(Some(Standing {
+        message: kept.source.clone(),
+        words: kept.words.clone(),
         since,
+        against: against(c, root, kept, url, &page.items, &answered(c)?)?,
         task: task.to_owned(),
         root: root.id.clone(),
     }))
@@ -273,7 +252,8 @@ fn not_yet(now: &Now, ci: bool) -> Option<&'static str> {
 impl Captain {
     /// The person's words that ask to merge the PR at `url` when its task is done.
     pub(super) fn when_done(&self, url: &str) -> Result<Option<Standing>, CaptainError> {
-        self.store.query(|c| standing(c, url))
+        let promised = self.merge_promises.all();
+        self.store.query(|c| standing(c, url, &promised))
     }
 
     /// Refuses to merge the PR at `url` for such words until its task is done and checked, and
@@ -327,6 +307,7 @@ impl Captain {
 
     /// What the news that a finished task is done also says, when its PRs are to be merged now.
     pub(super) fn to_merge(&self, task_id: &str) -> Result<String, CaptainError> {
+        let promised = self.merge_promises.all();
         let found = self.store.query(|c| {
             if c.task_get(task_id)?.task.task.parent_id.is_some() {
                 return Ok(Vec::new());
@@ -338,13 +319,19 @@ impl Captain {
             })?;
             let mut found = Vec::new();
             for a in prs.iter().filter(|a| a.created_by == "system") {
-                found.extend(standing(c, &a.ref_)?.map(|s| (a.ref_.clone(), s)));
+                found.extend(standing(c, &a.ref_, &promised)?.map(|s| (a.ref_.clone(), s)));
             }
             Ok(found)
         })?;
         let Some((_, said)) = found.first() else {
             return Ok(String::new());
         };
+        if let Some(later) = said.against.first() {
+            return Ok(format!(
+                "\nThe person said to merge it when it is done, and wrote since: \"{}\". If that is about this task, or may be, ask on a card. Only when it is plainly about something else, run `capi captain merge-when-done {task_id} --not-about '<those words>'`, and it says what to do.",
+                clip(&squeezed(later), SINCE_CHARS)
+            ));
+        }
         let since = since(&said.since);
         let words = said.words.replace('\'', "'\\''");
         let runs: Vec<String> = (found.iter().rev())

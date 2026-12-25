@@ -382,3 +382,40 @@ fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
         assert_eq!(found.is_some(), heard, "{turn} {body}");
     }
 }
+
+/// Real Claude, 12/25: "合并" on one card, then "加目录" on another a moment later, and the merge was
+/// refused because "the person said something against it".
+#[test]
+fn an_answer_about_something_else_undoes_no_click() {
+    let p = PrOrder {
+        url: PR.into(),
+        action: Action::Merge,
+        words: "合并".into(),
+        text: None,
+    };
+    let card = |id: &str, min_ago: i64, body: &str, answer: &str| -> Ask {
+        serde_json::from_value(json!({
+            "id": id, "author": "captain", "kind": "question", "body": body,
+            "routeTo": "user", "state": "answered", "answer": answer, "closedBy": "user",
+            "createdAt": crate::clock::iso_from_ms(NOW - 60 * 60_000),
+            "answeredAt": crate::clock::iso_from_ms(NOW - min_ago * 60_000),
+        }))
+        .unwrap()
+    };
+    let after = |body: &str, answer: &str| {
+        let cards = [
+            card("a_1", 5, &format!("要合并 {PR} 吗？"), "合并"),
+            card("a_2", 4, body, answer),
+        ];
+        let echo = format!("Answer to your question a_2:\n> {body}\n{answer}");
+        let none = (BTreeSet::new(), BTreeSet::new());
+        order(&[said("m_9", 3, &echo)], &cards, &p, NOW, &none.0, &none.1)
+    };
+    assert_eq!(
+        after("README 要不要加一个目录？", "加目录"),
+        Ok("a_1".into())
+    );
+    assert_eq!(after("空的分类要不要显示？", "保持现状"), Ok("a_1".into()));
+    assert!(after("README 要不要加一个目录？", "先别合并，等我看看").is_err());
+    assert!(after("要不要等 Rosa 看过再合并？", "等 Rosa").is_err());
+}

@@ -27,7 +27,7 @@ use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 use solve::without_solving;
 pub use solve::{promises_to_solve, says_to_solve};
-pub use when_done::{WhenDone, holds_up, is_go_ahead, merges_when_done};
+pub use when_done::{holds_up, names_no_task, no_leave, speaks_of_merging};
 
 mod after_checks;
 mod agreed;

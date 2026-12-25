@@ -26,8 +26,8 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_named, is_of_others, is_pr, is_the_yes, promises_to_solve,
-    refusal, says_to_solve, takes_back,
+    Action, Said, card_refusal, holds_up, is_named, is_of_others, is_pr, is_the_yes,
+    promises_to_solve, refusal, says_to_solve, speaks_of_merging, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::is_offline;
@@ -148,7 +148,15 @@ fn order(
                 is_of_others(&a.body, &p.url)
                     && (is_choice(a, answer) || !takes_back(answer, p.action))
             };
-            m.body.starts_with(&start) && (is_named(&a.body, &p.url) || of_others())
+            // A card that asks about no PR at all neither: "add a table of contents?" answered right
+            // after a click on "Merge" undid that click (real Claude, 12/25).
+            let of_none = || {
+                ![a.body.as_str(), answer]
+                    .iter()
+                    .any(|t| speaks_of_merging(t) || t.contains("/pull/"))
+                    && !holds_up(answer)
+            };
+            m.body.starts_with(&start) && (is_named(&a.body, &p.url) || of_others() || of_none())
         })
     };
     let held_since = |at: &str| {
@@ -485,14 +493,23 @@ impl Captain {
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
     }
 
-    /// What they said when they wished for the task: merge it once it is done (`pr_when_done.rs`).
+    /// The promise to merge it once it is done (`pr_promised.rs`).
     pub(super) fn standing_order(&self, p: &PrOrder) -> Result<Option<Standing>, CaptainError> {
         if p.action != Action::Merge {
             return Ok(None);
         }
         let words = squeezed(&p.words);
         let found = self.when_done(&p.url)?;
-        Ok(found.filter(|s| !words.is_empty() && squeezed(&s.words).contains(&words)))
+        let asked = found.filter(|s| !words.is_empty() && squeezed(&s.words).contains(&words));
+        match asked.as_ref().and_then(|s| s.against.first()) {
+            Some(later) => Err(CaptainError::new(
+                ErrorCode::Forbidden,
+                format!(
+                    "Not done: they wrote since: {later}. If that is or may be about this task, ask them on a card. Only when it is plainly about something else, say so with `capi captain merge-when-done <task> --not-about '<those words>'`, then run this again"
+                ),
+            )),
+            None => Ok(asked),
+        }
     }
 
     /// The PRs the daemon opened for tasks.

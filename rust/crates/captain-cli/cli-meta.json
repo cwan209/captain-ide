@@ -1,5 +1,5 @@
 {
-  "protocol": "1.86.0",
+  "protocol": "1.88.0",
   "methods": {
     "agents.choose": {
       "summary": "Choose the model of a role, and with it Claude or Codex: a model's name, claude or codex for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",
@@ -271,6 +271,14 @@
       "summary": "Dock messages, oldest first. Pages go backwards: the cursor gives older messages.",
       "examples": [
         "capi captain history --limit 50 --json"
+      ],
+      "hidden": false
+    },
+    "captain.mergeWhenDone": {
+      "summary": "Quoll only: keep that the person said to merge the PR of one task by itself when the task is done, in their own words. Refused when they did not say so, or with a condition. It ends with --off, and holds no longer when they want it held.",
+      "examples": [
+        "capi captain merge-when-done t_1a2b --words \"when it is done, merge it without asking me\"",
+        "capi captain merge-when-done t_1a2b --off"
       ],
       "hidden": false
     },

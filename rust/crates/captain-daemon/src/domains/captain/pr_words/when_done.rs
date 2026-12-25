@@ -1,13 +1,14 @@
-//! "做完不用问我，直接合并": said with the wish, before there is a PR. Quoll promised it in the chat, and
-//! then asked on a card (real Claude, 12/25). Such words hold for the one task they were said for
-//! (Luke 12/25). Which task that is and whether its PR is ready is `service/pr_when_done.rs`; here is
-//! only whether the words say it, in a sentence of their own that this file knows every word of.
+//! "做完不用问我，直接合并": said before there is a PR, about one task (Luke 12/25). A list of sentences
+//! could not follow what people say: it missed "repair list 那个做完直接合并就行" and "等 Rosa 明天点头
+//! 再说" (real Claude, 12/25). So the chat agent, which understands them, says which task the words are
+//! for (`service/pr_promised.rs`), and this file only looks for what speaks against it. Wrong here
+//! costs a card; the other way a merge nobody wanted.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, FILLER, all, matches, own_lines, regex, takes_back, without};
+use super::{Action, FILLER, all, matches, own_lines, regex, replaced, takes_back, without};
 
 /// A pause: of a sentence, or a space between Chinese words.
 static PAUSE: LazyLock<Option<Regex>> =
@@ -29,28 +30,55 @@ static NO_ASKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"\b(?:(?:you\s+)?(?:don['’]?t|do not)\s+(?:need to\s+|have to\s+)?ask|no need to ask|without asking)(?:\s+me)?(?:\s+(?:again|first))?\b",
     ))
 });
-/// What else such a sentence may say.
-static BESIDE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+/// "Merge it" that means later as well, without a word for "when it is done".
+static BY_ITSELF: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)自动|自己|然后|的话|就行|就好|可以|[就再了啊哈]|\b(?:yourself|automatically|directly|straight away|right away|then|too|and|its|into main)\b",
+        r"(?i)直接|自动|\b(?:yourself|by itself|automatically|directly|straight away|right away|then merge)\b",
     )
 });
-/// Words that take something out or put something before, close behind the order.
+/// "先去掉这句，再合并": the first half is Quoll's work, the second what the words are quoted for.
+static FIRST_THEN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"先([^，,。；;！!\n]{1,20}?)[，,、\s]*(?:然后)?再(合)"));
+/// Words that take something out or put something before.
 static LIMITS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)除非|除了|但|不过|只有|如果|要是|例外|先|等|别|不|让我|给我|吗|\b(?:unless|but|except|if|only|until|wait|first|not|don['’]?t|before|show|let me)\b",
+        r"(?i)除非|除了|但|不过|只|如果|要是|例外|先|等|别|不|没|再|让我|给我|回头|明天|后天|晚点|吗|\b(?:unless|but|except|if|only|until|wait|first|not|never|no|don['’]?t|before|show|let me|later|tomorrow|yet|instead)\b",
     )
 });
-/// Speaks of merging, or wants to see something first.
-static ABOUT_MERGING: LazyLock<Option<Regex>> = LazyLock::new(|| {
+/// A condition, wherever in the sentence or right behind it.
+static CONDITION: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(r"(?i)除非|如果|要是|只有|前提|例外|\b(?:unless|if|until|only|except|provided)\b")
+});
+/// Asks or tells about a merge that was.
+static OF_THE_PAST: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)为什么|怎么|上次|刚才|吗|\b(?:why|last time|did|can i|should)\b"));
+/// A rule for all that comes is not for one task.
+static ALWAYS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)以后|今后|往后|每次|每个|一律|所有|凡是|\b(?:always|from now on|every|any|all (?:my|the|your|prs?))\b",
+    )
+});
+/// Wants something else than the merge first, or the merge not at all.
+static HOLD: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)合并|合[了掉吧进]|(?:别|不|先|再)合|给我看|让我看|我看看|我先看|我来看|我要看|等我|等一?下|看过再|先别|先停|停一?下|除非|",
-        r"\bmerg(?:e|es|ed|ing)\b|\b(?:let me|show me|wait|hold|stop|until i|before you)\b",
+        r"(?i)(?:别|不|先|再)合|给我看|让我看|我看看|我先看|我来看|我要看|等我|等一?下|看过再|先别|先停|停一?下|除非|",
+        r"等\s*[^，,。；;！!？?\n]{1,12}(?:再|说|同意|回复)|(?:点头|回头|明天|以后|晚点|看过)再说|再说吧|商量|没想好|没想清楚|想好再|要不要留|取消(?:自动)?合|合并?取消|我来点|",
+        r"\b(?:let me|show me|wait|hold|stop|until i|before you|i(?:['’]ll| will) \w+ the merge)\b",
     ))
 });
+static MERGING: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)合并|合[了掉吧进]|\bmerg(?:e|es|ed|ing)\b"));
+/// Whether it is merged already is only a question.
+static MERGED_YET: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)合(?:并|进去?|掉)?了(?:吗|没有?)|\b(?:is|are|was|were) (?:it|that|this|they) merged(?: yet)?\b",
+    )
+});
+static QUOTED: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r#"「[^」\n]*」|“[^”\n]*”|"[^"\n]*"|『[^』\n]*』|`[^`\n]*`"#));
 
 /// Wants to be asked, to look or to agree first, sets a condition or a day, or wants to merge by
-/// hand, all without a word that `ABOUT_MERGING` knows. Wrong here costs a card, the other way a merge.
+/// hand, all without a word that `HOLD` knows.
 static FIRST_ME: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)问过?我|问一?下我|[跟和]我说|叫我|先(?:来)?(?:告诉|通知)我|我(?:来|要)?确认|经过?我|同意|前提|",
@@ -73,7 +101,7 @@ static FIRST_ME: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// To be told afterwards, or asked when something is unclear, takes nothing back.
 static AFTERWARDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)\blet me know (?:when|once) (?:it['’]s|it is|you['’]re) (?:done|live|merged|ready|finished|in)\b|(?:合并?[完好了]+(?:之后|以后|后)?|有(?:什么|任何)?(?:问题|疑问|不清楚的?))(?:再|就|随时|可以)*(?:来)?(?:问|告诉|通知|叫|[跟和])我(?:说)?(?:一声|一下)?",
+        r"(?i)(?:点头|同意)了|\blet me know (?:when|once) (?:it['’]s|it is|you['’]re) (?:done|live|merged|ready|finished|in)\b|(?:合并?[完好了]+(?:之后|以后|后)?|有(?:什么|任何)?(?:问题|疑问|不清楚的?))(?:再|就|随时|可以)*(?:来)?(?:问|告诉|通知|叫|[跟和])我(?:说)?(?:一声|一下)?",
     )
 });
 /// What introduces words that somebody else says, or that the wish is about: "加个选项，完成后自动合并".
@@ -83,19 +111,10 @@ static SAID_OF: LazyLock<Option<Regex>> = LazyLock::new(|| {
     )
 });
 
-/// Whether `words` say that merging is not simply up to Quoll.
-fn is_not_free(words: &str) -> bool {
+/// Whether `words` want something before the merge, or no merge.
+fn wants_first(words: &str) -> bool {
     let left = without(&AFTERWARDS, &without(&NO_ASKING, words));
-    matches(&ABOUT_MERGING, &left) || matches(&FIRST_ME, &left)
-}
-
-/// How the words stand among the rest of the message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WhenDone {
-    /// They follow or precede a wish.
-    WithWish,
-    /// They are the whole message.
-    Alone,
+    matches(&HOLD, &left) || matches(&FIRST_ME, &left)
 }
 
 /// The message as its parts, each with the pause that ends it.
@@ -118,68 +137,106 @@ fn parts(text: &str) -> Vec<(String, String)> {
     found
 }
 
-/// Whether `part` holds nothing but the order and what goes with it.
-fn is_of_the_order(part: &str) -> bool {
-    let mut left = part.to_owned();
-    for known in [&NO_ASKING, &DONE, &MERGE, &BESIDE, &FILLER] {
-        left = without(known, &left);
-    }
-    left.trim().is_empty()
-}
+const SENTENCE_END: [char; 9] = ['。', '.', '!', '！', '?', '？', ';', '；', '\n'];
 
-/// Whether the person says in `words` to merge what they wish for once it is done, without asking.
+/// Why `words`, which the person wrote in `message`, are no leave to merge a task's PR by itself once
+/// that is done; `None` when nothing speaks against it.
 #[must_use]
-pub fn merges_when_done(words: &str) -> Option<WhenDone> {
-    let own = own_lines(words);
+pub fn no_leave(message: &str, words: &str) -> Option<&'static str> {
+    let own = own_lines(message);
+    let own = without(&QUOTED, &replaced(&FIRST_THEN, &own, "$1，做完$2"));
+    let words = replaced(&FIRST_THEN, words, "$1，做完$2");
+    if !matches(&MERGE, &without(&QUOTED, &words)) || !matches(&MERGE, &own) {
+        return Some("these words do not say to merge");
+    }
+    let later = [&DONE, &NO_ASKING, &BY_ITSELF];
+    if !later.iter().any(|re| matches(re, &words)) {
+        return Some("these words do not say to merge it once it is done");
+    }
+    if wants_first(&own) {
+        return Some(
+            "the message also wants something first: to be asked, to look, somebody's yes",
+        );
+    }
     let parts = parts(&own);
-    let of_it: Vec<bool> = parts.iter().map(|(p, _)| is_of_the_order(p)).collect();
-    let merge = (parts.iter().zip(&of_it)).position(|((p, _), of)| *of && matches(&MERGE, p))?;
-    let first = (0..merge).rev().take_while(|i| of_it[*i]).last();
-    let first = first.unwrap_or(merge);
-    let last = (merge..parts.len()).take_while(|i| of_it[*i]).last()?;
-    let order = &parts[first..=last];
-    let asked = |(_, end): &(String, String)| end.contains(['?', '？']);
-    if !order.iter().any(|(p, _)| matches(&DONE, p)) || order.iter().any(asked) {
-        return None;
+    for (i, (part, end)) in parts.iter().enumerate() {
+        if !matches(&MERGE, part) {
+            continue;
+        }
+        if end.contains(['?', '？']) || matches(&OF_THE_PAST, part) {
+            return Some("the message asks or tells about a merge, it does not order one");
+        }
+        let sentence = parts[..i].iter().rev();
+        let sentence: Vec<_> = sentence
+            .take_while(|(_, e)| !e.contains(SENTENCE_END))
+            .collect();
+        let before = sentence.first().map(|(p, _)| p.as_str());
+        let after = parts.get(i + 1).map_or("", |(p, _)| p.as_str());
+        let limited = matches(&LIMITS, &plain(part))
+            || (!end.contains(SENTENCE_END) && matches(&LIMITS, &plain(after)));
+        let near = before.into_iter().chain([after]);
+        if limited || near.map(plain).any(|p| matches(&CONDITION, &p)) {
+            return Some("the message sets a condition or a time, and nobody can check one here");
+        }
+        let told = sentence.iter().any(|(_, e)| e.contains([':', '：']));
+        if told || matches(&SAID_OF, part) || before.is_some_and(|p| matches(&SAID_OF, p)) {
+            return Some("they may be words to write down, or somebody else's");
+        }
+        if near_all(part, before) {
+            return Some(
+                "that is a rule for all that comes, and this holds for one task at a time",
+            );
+        }
     }
-    let (before, after) = (&parts[..first], &parts[last + 1..]);
-    let goes_on = order
-        .last()
-        .is_some_and(|(_, end)| !end.contains(['。', '.', '!', '！', '\n']));
-    let limited = goes_on && after.first().is_some_and(|(p, _)| matches(&LIMITS, p));
-    let elsewhere = before.iter().chain(after).any(|(p, _)| is_not_free(p));
-    let quoted = before.last().is_some_and(|(p, end)| {
-        let ended = end.contains(['。', '.', '!', '！', '?', '？', ';', '；', '\n']);
-        end.contains([':', '：']) || (!ended && matches(&SAID_OF, p))
-    });
-    if limited || elsewhere || quoted {
-        return None;
-    }
-    Some(if before.is_empty() && after.is_empty() {
-        WhenDone::Alone
-    } else {
-        WhenDone::WithWish
-    })
+    None
 }
 
-/// Whether `later`, said after such words, speaks of merging or of looking first, and is no order to
-/// merge itself. Everything else the person says while the task runs is about something else.
+fn near_all(part: &str, before: Option<&str>) -> bool {
+    [Some(part), before]
+        .into_iter()
+        .flatten()
+        .any(|p| matches(&ALWAYS, &plain(p)))
+}
+
+/// `part` without what a leave to merge says anyway.
+fn plain(part: &str) -> String {
+    [&NO_ASKING, &DONE, &MERGED_YET]
+        .iter()
+        .fold(part.to_owned(), |p, re| without(re, &p))
+}
+
+/// Whether `later`, said after such words, may want the merge held up. An order to merge another PR
+/// does not (real Claude, 12/25: "hours 那个，合了吧" cost two others a card).
 #[must_use]
 pub fn holds_up(later: &str) -> bool {
-    is_not_free(&own_lines(later))
-        && merges_when_done(later).is_none()
+    let own = own_lines(later);
+    let parts = parts(&own);
+    let limited = parts.iter().enumerate().any(|(i, (part, end))| {
+        let after = parts.get(i + 1).filter(|_| !end.contains(SENTENCE_END));
+        matches(&MERGING, &plain(part))
+            && (matches(&LIMITS, &plain(part))
+                || after.is_some_and(|(p, _)| matches(&LIMITS, &plain(p))))
+    });
+    (limited || wants_first(&own))
+        && no_leave(later, later).is_some()
         && takes_back(later, Action::Merge)
 }
 
-/// Whether `words` only say to go ahead with what was talked about just before.
+/// Whether `words`, which hold a merge up, do not say which: they are about every one.
 #[must_use]
-pub fn is_go_ahead(words: &str) -> bool {
-    static GO: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        regex(
-            r"(?i)^(?:好的?|可以|行|嗯+|对|是的?|没问题|做吧|开始吧?|跑吧|直接跑|就这样|ok(?:ay)?|yes|yep|sure|go(?: ahead)?|do it|run it|sounds good|[\s，,。.!！吧啊的])+$",
-        )
+pub fn names_no_task(words: &str) -> bool {
+    static REST: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(r"(?i)[我你想要看的了吧也还是个合\p{P}\s]|\b(?:i|to|the|a|for|me|yet)\b")
     });
-    all(&GO).is_some_and(|r| r.is_match(words.trim()))
+    let known = [&HOLD, &FIRST_ME, &MERGING, &LIMITS, &FILLER, &REST];
+    let left = known.iter().fold(own_lines(words), |w, re| without(re, &w));
+    left.trim().is_empty()
+}
+
+/// Whether `words` are about merging at all.
+#[must_use]
+pub fn speaks_of_merging(words: &str) -> bool {
+    matches(&MERGING, words)
 }
 
 #[cfg(test)]
@@ -187,72 +244,90 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_order_is_a_sentence_of_its_own() {
+    fn a_leave_to_merge_is_known_however_it_is_said() {
         for words in [
             "给列表加个搜索框，做完不用问我，直接合并",
-            "给列表加个搜索框。做完直接合并。",
             "给列表加个搜索框 做完直接合并",
-            "做完后自动合并，不用再问我：把首页标题改成「你好」",
+            "repair list 那个做完直接合并就行",
+            "shelf 那个做完直接合并就行，不用问我",
+            "我想要列出过期的通知，你先说说怎么做；做完直接合并就行",
+            "还有两件事：supplier report 加 --csv，stocktake list 加 --count。做完都直接合并，不用问我",
             "把标题改短一点。测试过了就合了吧，不用等我。颜色不要动",
-            "Add a search box. When it's done, just merge it, no need to ask me.",
+            "加个搜索框，做完直接合并。先做手机版",
+            "加个搜索框，做完直接合并。不要用 jQuery",
+            "加个搜索框，做完直接合并。有问题再问我",
+            "加个深色模式开关。做完直接合并",
+            "先去掉这句，再合并 #12",
             "Add a search box; once the checks pass merge it without asking me",
-            "Shorten the title, and merge it when it is done.",
+            "Bump the deps. Once tests pass, merge it.",
         ] {
-            assert_eq!(merges_when_done(words), Some(WhenDone::WithWish), "{words}");
-        }
-        for words in [
-            "做完直接合并就行",
-            "做完不用问我，直接合并",
-            "Merge it once it's done.",
-        ] {
-            assert_eq!(merges_when_done(words), Some(WhenDone::Alone), "{words}");
+            assert_eq!(no_leave(words, words), None, "{words}");
         }
     }
 
     #[test]
-    fn anything_unclear_is_none() {
+    fn a_condition_or_words_about_a_merge_are_none() {
         for words in [
             "加个搜索框",
             "加个搜索框，合并",
-            "加个搜索框，做完告诉我",
             "加个搜索框，做完直接合并？",
             "加个搜索框，做完直接合并吗",
             "加个搜索框，做完先别合并",
-            "加个搜索框，做完不要合并",
             "加个搜索框，做完直接合并，但先给我看一眼",
             "加个搜索框，做完直接合并，除非动到数据库",
-            "加个搜索框和登录，搜索框做完直接合并",
-            "加个搜索框，做完直接合并。登录那块合并前让我看看",
-            "做完直接合并到 release 分支",
-            "如果做完了就直接合并单元格",
+            "加个搜索框，做完直接合并。数据库的改动要问我",
+            "加个搜索框，做完直接合并。周五之前不要上",
+            "加个搜索框，做完直接合并。等 Rosa 点头再说",
+            "以后的小改动，做完都直接合并，不用问我",
+            "为什么上次做完直接合并了",
+            "加一个选项：完成后自动合并",
+            "加个开关，验收通过后自动合并",
+            "把 README 里的「做完，直接合并」删掉",
+            "Tom 说，做完直接合并",
             "> 做完直接合并\n这句话是什么意思",
-            "做完 #3 直接合并 #4",
             "Add a search box. When it's done, merge it unless it touches the database.",
             "When it's done, can I merge it?",
             "When it's done, don't merge it",
-            "Merge it when I say it's done",
+            "Add this line to the README: when it's done, merge it",
         ] {
-            assert_eq!(merges_when_done(words), None, "{words}");
+            assert!(no_leave(words, words).is_some(), "{words}");
         }
+        // A part of the message is quoted: the rest of it counts too.
+        let wish = "加个搜索框，做完直接合并。登录那块合并前让我看看";
+        assert!(no_leave(wish, "做完直接合并").is_some());
     }
 
     #[test]
-    fn only_words_about_merging_or_looking_hold_it_up() {
+    fn what_holds_it_up() {
         for words in [
             "先别合",
-            "等我看过再说",
+            "categories 那个还是等 Rosa 明天点头再说",
+            "categories 那个先等等，我要跟 Rosa 商量一下再说",
+            "week 那个我还没想好要不要留",
             "合并前让我看看",
             "停一下",
+            "先不要合",
+            "我自己来合",
+            "先放着别动",
+            "只开 PR",
+            "让 Tom 先看看",
             "Wait, let me look first",
             "don't merge yet",
+            "leave the PR open",
         ] {
             assert!(holds_up(words), "{words}");
         }
         for words in [
+            "hours 写表格那个，合了吧",
+            "把 #1 合并了",
+            "三个按你说的顺序都合了吧",
+            "合并了吗？",
             "搜索框颜色不要太深",
             "现在进展怎么样？",
-            "把 #1 合并了",
             "再加个登录页，做完直接合并",
+            "Rosa 点头了",
+            "让用户先选日期",
+            "合完告诉我一声",
             "谢谢",
         ] {
             assert!(!holds_up(words), "{words}");
@@ -260,71 +335,21 @@ mod tests {
     }
 
     #[test]
-    fn a_go_ahead_says_nothing_else() {
-        for words in ["好", "可以，做吧", "OK, go ahead", "直接跑"] {
-            assert!(is_go_ahead(words), "{words}");
-        }
-        for words in ["好，但是别动颜色", "加个登录页", ""] {
-            assert!(!is_go_ahead(words), "{words}");
-        }
-    }
-
-    #[test]
-    fn it_is_held_up_in_other_words_too() {
+    fn only_words_that_name_something_can_be_about_something_else() {
         for words in [
-            "先不要合",
-            "还是先问我吧",
-            "合之前给 Tom 看一下",
-            "我想先看一遍代码",
-            "我自己来合",
-            "先放着别动",
-            "只开 PR",
-            "让 Tom 先看看",
-            "取消",
-            "ask me first",
-            "I'd like to see it before it lands",
-            "leave the PR open",
-            "Tom needs to approve it",
-            "cancel that",
+            "先别合",
+            "先别合，我想看看",
+            "停一下",
+            "Wait, let me look first",
         ] {
-            assert!(holds_up(words), "{words}");
-            let wish = format!("加个搜索框，做完直接合并。{words}");
-            assert_eq!(merges_when_done(&wish), None, "{wish}");
+            assert!(names_no_task(words), "{words}");
         }
         for words in [
-            "取消按钮放到右边",
-            "列表用卡片样式",
-            "让用户先选日期",
-            "我看到有个错别字，改一下",
-            "不用问我，直接做",
-            "合完告诉我一声",
-            "有问题再问我",
-            "add a pause button",
-            "it should look like the first page",
-            "let me know when it's done",
+            "repair list 那个先别合",
+            "week 那个我还没想好要不要留",
+            "#9 先别合",
         ] {
-            assert!(!holds_up(words), "{words}");
-            let wish = format!("加个搜索框，{words}。做完直接合并");
-            assert_eq!(merges_when_done(&wish), Some(WhenDone::WithWish), "{wish}");
+            assert!(!names_no_task(words), "{words}");
         }
-    }
-
-    #[test]
-    fn a_condition_or_words_to_write_down_are_no_order() {
-        for words in [
-            "加个搜索框，做完直接合并，前提是我看过",
-            "加个搜索框，做完直接合并。数据库的改动要问我",
-            "加个搜索框，做完直接合并。周五之前不要上",
-            "Add a search box. When it's done, merge it. Unless it touches the database.",
-            "Add a search box. When it's done, merge it, provided Tom agrees",
-            "加一个选项：完成后自动合并",
-            "加个开关，验收通过后自动合并",
-            "Tom 说，做完直接合并",
-            "Add this line to the README: when it's done, merge it",
-        ] {
-            assert_eq!(merges_when_done(words), None, "{words}");
-        }
-        let words = "加个深色模式开关。做完直接合并";
-        assert_eq!(merges_when_done(words), Some(WhenDone::WithWish));
     }
 }

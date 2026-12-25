@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { CaptainMessageSchema, CaptainModeSchema, CheckpointSchema } from '../entities/captain.ts';
 import { RunSchema } from '../entities/run.ts';
+import { IdRefSchema } from '../ids.ts';
 import { USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
@@ -116,6 +117,37 @@ export const captainMethods = defineMethods('captain', {
       positional: ['action', 'url'],
       examples: [
         `capi captain pr approve https://github.com/acme/app/pull/12 --words "12 looks good, approve it"`,
+      ],
+    },
+  }),
+
+  /** 1.88. */
+  mergeWhenDone: method({
+    summary:
+      'Quoll only: keep that the person said to merge the PR of one task by itself when the task is done, in their own words. Refused when they did not say so, or with a condition. It ends with --off, and holds no longer when they want it held.',
+    params: z.object({
+      taskId: IdRefSchema,
+      /** Copied from the person's message or answer to a card. */
+      words: z.string().min(1).max(2000).optional(),
+      /** Later words of theirs that look like "wait", and are about something else. */
+      notAbout: z.string().min(1).max(2000).optional(),
+      /** They want to be asked after all. */
+      off: z.boolean().optional(),
+    }),
+    result: z.object({
+      /** The top task: the PRs of its parts are merged too. */
+      taskId: z.string(),
+      on: z.boolean(),
+      said: z.string(),
+    }),
+    mutates: true,
+    perm: { captain: 'own_run' },
+    cli: {
+      path: ['captain', 'merge-when-done'],
+      positional: ['taskId'],
+      examples: [
+        `capi captain merge-when-done t_1a2b --words "when it is done, merge it without asking me"`,
+        'capi captain merge-when-done t_1a2b --off',
       ],
     },
   }),
