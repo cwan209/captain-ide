@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, OnceLock, Weak};
 use std::time::Duration;
 
 use captain_adapters::text::js_prefix;
-use captain_core::{AskKind, CreateAskParams, Run, Task, TaskIntent, Watch};
+use captain_core::{AskKind, Core, CreateAskParams, Run, Task, TaskIntent, Watch};
 use captain_protocol::CaptainError;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -276,6 +276,25 @@ fn comment_text(c: &Value) -> String {
         .filter(|t| !t.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Who wrote the comment, or the review that asks for changes, to GitHub, and its text from the
+/// item snapshot (it is not in the event, which stays template-only). `None` without words.
+#[must_use]
+pub fn comment_of(core: &Core, o: &Observed) -> Option<(String, String)> {
+    let snap = core.source_item(&o.source_id, &o.item_key).ok()?.snapshot;
+    let d = &o.change.data;
+    let comments = snap.get("comments")?.as_array()?;
+    let c = if let Some(id) = d.get("commentId") {
+        comments.iter().find(|c| c.get("id") == Some(id))?
+    } else {
+        let id = d.get("reviewId").filter(|id| !id.is_null())?;
+        let review = |c: &&Value| c.get("kind").and_then(Value::as_str) == Some("review");
+        (comments.iter().filter(review)).find(|c| c.get("id") == Some(id))?
+    };
+    let association = d.get("association").or_else(|| c.get("association"));
+    let text = comment_text(c);
+    (!text.is_empty()).then(|| (js_string(association), text))
 }
 
 fn event_ask(body: String, task_id: Option<String>) -> CreateAskParams {
@@ -589,26 +608,9 @@ impl Subscriptions {
         Ok(())
     }
 
-    /// Who wrote the comment, or the review that asks for changes, to GitHub, and its text from the
-    /// item snapshot (it is not in the event, which stays template-only). `None` without words.
+    /// [`comment_of`].
     pub(super) fn item_comment(&self, o: &Observed) -> Option<(String, String)> {
-        let snap = self
-            .store
-            .query(|c| c.source_item(&o.source_id, &o.item_key))
-            .ok()?
-            .snapshot;
-        let d = &o.change.data;
-        let comments = snap.get("comments")?.as_array()?;
-        let c = if let Some(id) = d.get("commentId") {
-            comments.iter().find(|c| c.get("id") == Some(id))?
-        } else {
-            let id = d.get("reviewId").filter(|id| !id.is_null())?;
-            let review = |c: &&Value| c.get("kind").and_then(Value::as_str) == Some("review");
-            (comments.iter().filter(review)).find(|c| c.get("id") == Some(id))?
-        };
-        let association = d.get("association").or_else(|| c.get("association"));
-        let text = comment_text(c);
-        (!text.is_empty()).then(|| (js_string(association), text))
+        self.store.query(|c| Ok(comment_of(c, o))).ok()?
     }
 
     fn run(&self, id: &str) -> Option<Run> {

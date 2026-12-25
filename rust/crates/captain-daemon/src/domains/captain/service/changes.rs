@@ -54,6 +54,11 @@ impl Captain {
         }
         if kind == "source.observed" {
             self.pr_seen(j);
+            if self.live().is_some()
+                && let Some(text) = self.wrote_themselves(j)
+            {
+                self.notify(Origin::Agent, &text).await;
+            }
             return;
         }
         if self.live().is_none() {

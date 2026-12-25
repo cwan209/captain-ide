@@ -41,6 +41,7 @@ mod pr_grew;
 pub(super) mod pr_list;
 mod pr_read;
 mod pr_stacked;
+mod pr_theirs;
 mod raw;
 mod recall;
 mod recheck_news;
