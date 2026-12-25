@@ -79,6 +79,23 @@ fn a_comment_may_become_a_sentence_and_nothing_else() {
     assert!(!given(".") && !given(""));
 }
 
+#[test]
+fn a_comment_may_say_whom_it_is_for() {
+    for words in [
+        "在 #41 回 Ana：Both are in.",
+        "在 #41 回复 @ana-ruiz 的问题：Both are in.",
+        "on #41 reply to Ana: Both are in.",
+        "#41 answer Ana: \"Both are in.\"",
+    ] {
+        assert!(
+            ok(words, &[], Action::Comment, Some("Both are in.")),
+            "{words}"
+        );
+    }
+    let later = "在 #41 回 Ana：Both are in. 明天再发";
+    assert!(!ok(later, &[], Action::Comment, Some("Both are in.")));
+}
+
 /// Each says less, or more, than to do this with #41 now.
 pub(super) const NO_ORDERS: &[(&str, Action)] = &[
     ("ok", Action::Merge),
