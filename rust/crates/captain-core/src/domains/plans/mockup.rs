@@ -12,6 +12,9 @@ use crate::sql::query_one;
 use crate::tx::Ctx;
 use crate::{CommandOutput, Core, Result};
 
+/// The heading of a brief's section about the mockup; a verifier's rules go by it.
+pub const MOCKUP_HEADING: &str = "## How it will look";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MockupPage {
     pub title: String,
@@ -90,7 +93,7 @@ pub(crate) fn section(conn: &Connection, path: &[&str]) -> Result<Option<String>
             ""
         };
         return Ok(Some(format!(
-            "## How it will look\n\nThe person clicked through a mockup of the pages and approved it with the plan. `capi plan mockup-file {id} --hash {hash}` says where the HTML file is; its pages: {}.{changed}\n\nWhere this task makes or changes one of them, that page looks and works as in the mockup: same layout, colours, type, words and order, at phone width too. Read the mockup's HTML and CSS for it instead of guessing from its name; take over the look, not its made-up data or shortcuts. What the mockup does not show follows its style. With your evidence, leave screenshots of the finished page at both widths, for the check to hold against the mockup. When something in it cannot be built that way, ask before you build it another way (`capi ask create`).",
+            "{MOCKUP_HEADING}\n\nThe person clicked through a mockup of the pages and approved it with the plan. `capi plan mockup-file {id} --hash {hash}` says where the HTML file is; its pages: {}.{changed}\n\nWhere this task makes or changes one of them, that page looks and works as in the mockup: same layout, colours, type, words and order, at phone width too. Read the mockup's HTML and CSS for it instead of guessing from its name; take over the look, not its made-up data or shortcuts. What the mockup does not show follows its style. The pictures are part of the look: use those of the mockup or better ones of the same subject, and leave no placeholder. Before you say it is done, open the finished page and the mockup's page beside it, at 1280 and at 390 pixels wide, look at both, and mend where yours is plainer. Leave the screenshots of both at both widths as evidence, by path: the check judges the look from them. When something in it cannot be built that way, ask before you build it another way (`capi ask create`).",
             pages.join(", ")
         )));
     }
