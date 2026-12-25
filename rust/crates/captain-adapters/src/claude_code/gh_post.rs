@@ -1,14 +1,15 @@
 //! Commands that write on a PR or an issue on GitHub, where it stands under the person's own name.
 //! A worker answered a reviewer there and nobody had asked for it (real Claude, 12/25).
 //!
-//! A line plain enough to follow is read word by word. For any other the text decides: one that only
-//! mentions such a command is refused with it, which costs the agent a try; the other way round, the
-//! words would be out.
+//! A line plain enough to follow is read word by word. For any other the text decides, without what
+//! is certainly only a text in it. In doubt it is refused, which costs the agent a try; the other way
+//! round, the words would be out.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::quoted::without_texts;
 use super::shell_words::commands_with_files;
 use crate::types::{Post, Posting};
 
@@ -80,7 +81,9 @@ pub(super) fn posting(command: &str) -> Option<Posting> {
         return None;
     }
     let Some(all) = commands_with_files(command) else {
-        return mentions(command).then_some(Posting::Unclear);
+        let bare = || without_texts(command);
+        return (mentions(command) && bare().is_none_or(|b| mentions(&b)))
+            .then_some(Posting::Unclear);
     };
     let mut found = Vec::new();
     for c in &all {
@@ -307,6 +310,15 @@ mod tests {
             "gh api repos/acme/app/pulls/1/reviews -f event=APPROVE",
             "gh api -X PATCH repos/acme/app/issues/comments/5 -f body=x",
             "gh api repos/acme/app/pulls/1/comments -F body=@/tmp/x -F in_reply_to=7",
+            "gh pr comment $N --body 'see the log'",
+            "echo \"it's\" > $F; gh pr comment 1 --body \"it's in\"",
+            "capi task log $ID \"`gh pr comment 1 --body hi`\"",
+            "capi task log $ID \"$(gh pr comment 1 --body hi)\"",
+            "C='gh pr comment 1'; $C --body hi",
+            "cat <<'EOF' | bash\ngh pr comment 1 --body hi\nEOF",
+            "bash <<'EOF'\ngh pr comment 1 --body hi\nEOF",
+            "gh api \"repos/$R/issues/1/comments\" -f body='see it'",
+            "echo $A # don't\ngh pr comment 1 --body 'x y'",
             "gh api graphql -f query='mutation { addComment(input: {}) { id } }'",
             "curl -X POST https://api.github.com/repos/acme/app/issues/1/comments -d '{}'",
         ] {
@@ -328,6 +340,10 @@ mod tests {
             "git commit -m 'Tell how gh pr comment works'",
             "curl -s https://api.github.com/repos/acme/app/issues/1/comments",
             "npm test",
+            "V=$(capi task get t_1 --json | jq .version); capi task set t_1 --expect-version $V --acceptance 'The answer is posted with gh pr comment 1'",
+            "capi task log $ID \"Tom's question: gh pr comment 1 was held\"",
+            "capi task log $ID \"$(cat <<'EOF'\nDon't use gh pr comment \"now\"\nEOF\n)\"",
+            "cat > $D/plan.md <<'EOF'\nThen `gh pr comment 1 --body x`.\nEOF\ncapi plan write --file $D/plan.md",
         ] {
             assert_eq!(posting(c), None, "{c}");
         }
