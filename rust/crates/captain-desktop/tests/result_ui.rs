@@ -7,6 +7,7 @@ mod support;
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Node, Verdict};
 use captain_desktop::store::picks;
+use captain_desktop::views::result::shots_view::Home;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -392,5 +393,39 @@ fn a_task_that_made_nothing_yet_says_what_will_come(cx: &mut TestAppContext) {
         assert!(w.try_find("result-made").is_none());
         let none = w.find("result-none").label().unwrap().to_owned();
         assert!(none.starts_with("还没有产出"), "{none}");
+    });
+}
+
+/// A site was one line with an address that no longer answered (real run, 12/25).
+#[gpui_kit::test]
+fn the_site_it_built_is_seen_before_anything_is_read(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("artifacts/browser/shots/r_9");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, w, h) in [("t-1280x900-1-a", 1280, 900), ("t-390x844-1-a", 390, 844)] {
+        let picture = image::RgbImage::new(w, h);
+        picture.save(dir.join(format!("{name}.png"))).unwrap();
+    }
+    let app = open(cx, json!({}));
+    cx.update(|cx| {
+        cx.set_global(Home(home.path().to_owned()));
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", "做好了。"), "subtasks": []}),
+                    "run.list" if params["taskId"] == "t_a" => json!({"items": [
+                        {"id": "r_9", "role": "worker"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |_| {});
+    support::wait(cx, 1_000);
+    app.window(cx, |w, _| {
+        let desktop = w.find("result-shot-desktop").bounds();
+        let phone = w.find("result-shot-phone").bounds();
+        assert!(desktop.right() < phone.left() && desktop.size.width > phone.size.width);
+        assert!(desktop.bottom() <= w.find("result-answer").bounds().top());
     });
 }

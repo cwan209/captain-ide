@@ -18,6 +18,8 @@ use serde_json::Value;
 use super::dropped;
 use super::made::Made;
 use super::model::{self, Criterion, Replies, Sub};
+use super::shots::Shots;
+use super::shots_view;
 use super::tables::Drawn;
 use super::tables_view::{self, TablesView};
 use super::web::MadePage;
@@ -62,6 +64,7 @@ struct Read {
     /// The task was reopened after its verdict, which is then an earlier round's.
     old_verdict: bool,
     tables: Option<Drawn>,
+    shots: Shots,
     failed: Option<String>,
 }
 
@@ -213,6 +216,7 @@ impl ResultTab {
                 .filter(|_| !way.outcome_old)
                 .map(|(text, tone, _)| (text, tone));
             read.tables = tables_view::read(&store, &task, cx).await;
+            read.shots = shots_view::read(&store, &task, cx).await;
             let _ = this.update(cx, |this, cx| this.show(read, cx));
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
@@ -613,6 +617,9 @@ impl Render for ResultTab {
             .children(way.map(|(text, tone)| line("result-shipped", text, tone, cx)))
             .children(dropped.map(|text| muted("result-dropped", text, cx)));
         let web = self.web.as_ref().map(|w| w.draw(cx));
+        // The page itself says more than its picture.
+        let shots = self.read.as_ref().filter(|_| web.is_none());
+        let shots = shots.and_then(|r| shots_view::show(&r.shots, cx));
         let (above, head) = match &web {
             Some(_) => (Some(head), None),
             None => (None, Some(head)),
@@ -627,6 +634,7 @@ impl Render for ResultTab {
             .children(head)
             .children(why)
             .children(first)
+            .children(shots)
             .children(tables)
             .children(made)
             .children(answer)
