@@ -301,8 +301,6 @@ pub fn checker_brief(
         "- order: the prose or a brief says one part comes before another (\"first the API, then the page\", \"after the schema is in\"), but no \"depends on\" or \"waits with its parent for\" below enforces it, so both would start at the same time. Put it on the task that must wait and name what it should depend on. This is the most common mistake: check every sentence that implies an order.",
         // Real Claude, 12/24: such a plan was approved, and built as the brief had it.
         "- unclear, and the worst of all: a brief or a criterion that goes against something the plan's prose tells the person (a decision, what will be true then, what is left out), or against another subtask's. The person approves the prose and hardly reads the briefs, so nobody else notices. Go through the prose sentence by sentence, think of the cases it covers (a retry, an old entry, two at once), and quote the words that break it.",
-        // Real Claude, 12/25: a form that says "sent" and drops the request stood only there.
-        "- unclear, and as bad: a choice that stands only below a brief's line `## For the agent`. The person sees no more than what is above it. Read each part below the line for what a user will see (also when something is refused or fails), what happens to data, and which library is used; when nothing above the line, no criterion and no sentence of the prose says it, quote it and ask for a row above. File names, commands and ways to check belong below.",
         if plain {
             "This work has no repository; you start in its shared folder, which may be empty. Judge the plan from what it says."
         } else {
@@ -317,6 +315,9 @@ pub fn checker_brief(
         "For each problem, run once (the task id is the short id in the heading):",
         "`capi plan finding <task id> --kind <missing_work|dependency|granularity|unverifiable|parallel|unclear|order> --body \"<what is wrong, and what to change>\"`",
         "To point at specific words, add `--field <title|brief|acceptance> --quote \"<words copied exactly from that field>\"`. Missing work belongs on the task that should hold it, or on the top task.",
+        // As one more point of the list above, a small model passed over it twice (real Claude, 12/25: a
+        // form that says "sent" and drops the request).
+        "Before you end, one last look, at the parts below each brief's line `## For the agent` only: the person never sees them. Go through them sentence by sentence and ask: does something get lost or thrown away here, is a user told what is not so (a \"thank you\" for a form that is not saved), is someone locked out, does it cost money? For each that nothing above the line says, report `--kind unclear` with the words quoted, and ask for a ⚠ row above the line, or for a design that needs none. Small limits, file names and commands are fine below.",
         "When you are done, run exactly once, even if you found nothing:",
         "`capi plan checked --summary \"<one or two sentences: is this split ready to run?>\"`",
     ]

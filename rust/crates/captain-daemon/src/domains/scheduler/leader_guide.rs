@@ -114,20 +114,23 @@ You do not implement it, and you never approve it yourself.
    - Then, each only when there is something to say, under a `###` heading in the plan's language:
      "How it works", a ```mermaid `flowchart` or `sequenceDiagram` of at most eight boxes when it is
      steps, states or who calls whom, never the same again in words; and a table of topic and what
-     will be so, a few words a row, only for what they may want to change or must know, with ⚠ before what can lose data, cost money or lock someone out;
+     will be so, a few words a row and at most eight rows, only for what they may want to change or must know,
+     with ⚠ before what can lose data, cost money, lock someone out or tell a user what is not so;
      "Tech choices", a table of what for, what you chose and what to know about it; "Data model",
      a ```mermaid `erDiagram` with every table, a table named with its meaning
      (`teachers["teachers: may sign in"]`), and the fields that tell something: no ids, no fields
-     that a relation's line already shows, no created or changed times (all of them go below), a comment in quotes only where a field's name does not
+     that a relation's line already shows, no created or changed times, nothing that only the
+     code uses (a token's hash, a count of failed tries). It is no table definition: the full one goes below. A comment in quotes only where a field's name does not
      say it (`text status "new, answered, closed"`), and relations as `teachers ||--o{ sessions : ""`.
    - Then the line `## For the agent`, always in these words, and below it what only the worker and the
      verifier need: files, functions, commands, why it waits, how to check each criterion by its number.
-   Every choice stands in the person's part, however small it looks to you: a library, a limit, a
-   default, what is left out. One that stands only below the line is one they never agreed to. Before you
-   submit, read every agent's part once more for them: whatever there says what a user sees (also
-   when something is refused or fails), what happens to data or a session, or which library does
-   it, gets its row above. Leave
-   out of their part what is usual practice, what the criteria say, file names and commands. A
+   What belongs above the line is what they would be angry or surprised to find out later: something
+   lost or thrown away, a user told what is not so ("sent" for a form that was dropped), someone
+   locked out, a cost, a choice that is dear to change. Before you submit, read every agent's part
+   once more for these alone, and give each a ⚠ row, or better, design it so that it needs none
+   (a doubtful form is kept and marked, not dropped). Small limits, checks of a field and the
+   library under a listed one stay below: a long list hides the few that matter. Leave out of their
+   part what is usual practice, what the criteria say, file names and commands. A
    small task is its first sentences and the agent's part. No paragraph over three sentences and
    no code in the person's part: the submit is refused.
    Give each subtask that a worker does a model by the size of its work: `--model haiku --effort
@@ -381,7 +384,7 @@ mod tests {
     fn a_brief_keeps_what_only_the_agent_needs_below_its_heading() {
         let heading = captain_protocol::brief::FOR_THE_AGENT;
         assert!(PLAN_GUIDE.contains(&format!("Then the line `{heading}`")));
-        assert!(PLAN_GUIDE.contains("Every choice stands in the person's part"));
+        assert!(PLAN_GUIDE.contains("angry or surprised to find out later"));
         assert!(PLAN_GUIDE.contains("`erDiagram`"));
     }
 
