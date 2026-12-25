@@ -326,7 +326,7 @@ impl Report {
 }
 
 /// The log in `dir` whose name ends in the session's id.
-fn log_in(dir: &Path, session: &str) -> Option<PathBuf> {
+pub(crate) fn log_in(dir: &Path, session: &str) -> Option<PathBuf> {
     let end = format!("{session}.jsonl");
     let mut files = std::fs::read_dir(dir).ok()?.flatten();
     files

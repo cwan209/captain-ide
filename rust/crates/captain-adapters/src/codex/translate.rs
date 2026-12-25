@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{price, screen};
+use super::{price, screen, session_log};
 use crate::claude_code::translate::Translator;
 use crate::types::{
     AgentEvent, BlockedKind, ErrorKind, RawSignal, Ref, RefKind, RunContext, RunState,
@@ -17,7 +17,8 @@ const PATCH: &str = "apply_patch";
 /// How everything else here calls it.
 const EDIT: &str = "Edit";
 
-/// Codex tries a request this often before it gives the turn up.
+/// Codex tries a request this often before it gives the turn up, unless the person's config sets
+/// fewer: its log has that failure ([`session_log::failed`]).
 const TRIES: u64 = 6;
 
 /// Context windows (its model pages, 12/2026).
@@ -40,7 +41,13 @@ pub(super) fn translate(
             events
         }
         RawSignal::Screen(probe) => on_screen(probe, ctx).into_iter().collect(),
-        RawSignal::Stream { .. } => Vec::new(),
+        // A log read a moment after the turn ended tells what is known.
+        RawSignal::Log(log) if ctx.state == RunState::Working => session_log::failed(log)
+            .as_deref()
+            .map(gave_up)
+            .into_iter()
+            .collect(),
+        RawSignal::Log(_) | RawSignal::Stream { .. } => Vec::new(),
     }
 }
 
@@ -162,22 +169,28 @@ fn context(data: &Value) -> Option<AgentEvent> {
     })
 }
 
+const BUSY: [&str; 6] = [
+    "high demand",
+    "status 5",
+    "stream disconnected",
+    "error sending request",
+    "timed out",
+    "timeout",
+];
+
+/// A request that failed for good, unless Codex tries it again.
 fn failure(data: &Value) -> Option<AgentEvent> {
     let said = data["error"].as_str().unwrap_or("the request failed");
     let low = said.to_lowercase();
+    let retried = BUSY.iter().any(|w| low.contains(w)) || low.contains("unexpected status");
+    let again = retried && data["attempt_number"].as_u64().is_some_and(|n| n < TRIES);
+    (!again).then(|| gave_up(said))
+}
+
+fn gave_up(said: &str) -> AgentEvent {
+    let low = said.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    let busy = has(&[
-        "high demand",
-        "status 5",
-        "stream disconnected",
-        "error sending request",
-        "timed out",
-        "timeout",
-    ]);
-    let retried = busy || has(&["unexpected status"]);
-    if retried && data["attempt_number"].as_u64().is_some_and(|n| n < TRIES) {
-        return None;
-    }
+    let busy = has(&BUSY);
     let kind = if busy {
         ErrorKind::Api
     } else if has(&["status 401", "sign in again", "log in again"]) {
@@ -188,11 +201,11 @@ fn failure(data: &Value) -> Option<AgentEvent> {
         // Also a used-up limit: a rate limit would hold back every agent, Claude's too.
         ErrorKind::Other
     };
-    Some(AgentEvent::Error {
+    AgentEvent::Error {
         kind,
         message: format!("Codex: {said}"),
         retryable: busy,
-    })
+    }
 }
 
 /// As Claude's, but for how tests ended, which Codex does not say.

@@ -64,6 +64,10 @@ impl Adapter for Codex {
         }
     }
 
+    fn failures_in_log(&self) -> bool {
+        true
+    }
+
     fn tools_outlive_turns(&self) -> bool {
         true
     }
