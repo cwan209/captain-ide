@@ -194,3 +194,13 @@ fn every_example_sets_its_own_row() {
         assert!(s.lines.iter().any(|l| l.key == Some(r.key)), "{}", r.key);
     }
 }
+
+#[test]
+fn the_models_of_the_roles_are_shown_in_the_file() {
+    let s = parsed(r#"{"agents": {"models": {"worker": "codex", "leader": ["x"]}}}"#);
+    let shown = s.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>();
+    assert!(
+        shown.contains(&r#""models": { "worker": "codex" }"#),
+        "{shown:?}"
+    );
+}

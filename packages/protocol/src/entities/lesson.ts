@@ -4,9 +4,10 @@ import { LessonIdSchema, TaskIdSchema } from '../ids.ts';
 
 /**
  * `rule`: the person asked for it and it holds beyond that task. `pitfall`: went wrong and would
- * again. `fact`: about the repository, and written nowhere in it.
+ * again. `fact`: about the repository, and written nowhere in it. `script`, since 1.81: a step that
+ * agents repeat and a script could do; no agent gets it, the person makes a task of it.
  */
-export const LessonKindSchema = z.enum(['rule', 'pitfall', 'fact']);
+export const LessonKindSchema = z.enum(['rule', 'pitfall', 'fact', 'script']);
 export type LessonKind = z.infer<typeof LessonKindSchema>;
 
 /** Only a kept one reaches later tasks; a proposed one, from before 12/24, waits for the person. `removed`, since

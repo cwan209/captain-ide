@@ -70,6 +70,8 @@ mod held_ui;
 mod home_shell_ui;
 #[path = "home_ui.rs"]
 mod home_ui;
+#[path = "improve_ui.rs"]
+mod improve_ui;
 #[path = "launch_ui.rs"]
 mod launch_ui;
 #[path = "lessons_ui.rs"]
@@ -150,6 +152,8 @@ mod tray_ui;
 mod tree_page;
 #[path = "trial_ui.rs"]
 mod trial_ui;
+#[path = "web_ui.rs"]
+mod web_ui;
 #[path = "wiki_view.rs"]
 mod wiki_view;
 #[path = "work_code_ui.rs"]

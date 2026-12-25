@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 
 use captain_adapters::{PermissionMode, RunPolicy};
 use captain_core::domains::asks::DismissParams;
-use captain_core::domains::verdicts::RecordVerdictParams;
-use captain_core::{AskKind, AskListParams, AskState, Task, Verdict, VerdictResult, VerdictStage};
+use captain_core::{AskKind, AskListParams, AskState, Task, Verdict, VerdictResult};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 pub mod answers;
 mod brief;
+mod by_tests;
 mod changed;
 mod checks;
 mod commands;
@@ -33,6 +33,7 @@ mod light;
 mod merged;
 mod not_checked;
 mod off_branch;
+mod only_merged;
 mod panel;
 mod person;
 mod progress;
@@ -46,6 +47,7 @@ mod settings_fixed;
 mod settle;
 pub(crate) mod told;
 mod turn_over;
+mod whole;
 mod withdraw;
 
 pub(crate) use reworded::reworded_since;
@@ -62,6 +64,7 @@ use crate::domains::git::ship::recheck::MergedIn;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::runs::agent_setup::AgentConfig;
 use crate::domains::tasks::input::check_models;
+use crate::domains::tasks::role_models::chosen;
 use crate::events::Committed;
 use crate::own_lock::{self, OwnGuard};
 use crate::run_control::RunChanged;
@@ -292,26 +295,31 @@ impl Verify {
         self.auto
     }
 
+    /// By a verifier, as somebody asked for.
     pub async fn verify(
         self: &Arc<Self>,
         id: &str,
         model: Option<&str>,
         verifiers: Option<&[String]>,
     ) -> Result<VerifyOut, CaptainError> {
-        self.verify_since(id, model, verifiers, self.log_head())
+        self.verify_since(id, model, verifiers, self.log_head(), true)
             .await
     }
 
-    /// Verify a task as it was handed over at event `since`.
+    /// Verify a task as it was handed over at event `since`. Not `asked` for: its tests can be enough.
     async fn verify_since(
         self: &Arc<Self>,
         id: &str,
         model: Option<&str>,
         verifiers: Option<&[String]>,
         since: i64,
+        asked: bool,
     ) -> Result<VerifyOut, CaptainError> {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
-        let models = verifier_models(model, verifiers, &self.model)?;
+        let found = self.rt.programs.known(&self.rt.config).await;
+        let usual = chosen(&self.rt.config, found, captain_core::RunRole::Verifier);
+        let usual = usual.as_ref().unwrap_or(&self.model);
+        let models = verifier_models(model, verifiers, usual)?;
         check_models(models.iter().map(String::as_str))?;
         {
             let mut st = self.lock();
@@ -327,10 +335,11 @@ impl Verify {
             Saved {
                 models: models.clone(),
                 since: Some(since),
+                asked,
                 ..Saved::default()
             },
         );
-        let out = self.verify_inner(&task, models, since).await;
+        let out = self.verify_inner(&task, models, since, asked).await;
         if out.is_err() || out.as_ref().is_ok_and(|o| o.verdict.is_some()) {
             let mut st = self.lock();
             if matches!(st.in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since) {
@@ -354,6 +363,7 @@ impl Verify {
         task: &Task,
         models: Vec<String>,
         since: i64,
+        asked: bool,
     ) -> Result<VerifyOut, CaptainError> {
         if self.rt.archiving.over(&task.id).await && self.archived(&task.id).await? {
             self.drop_archived(std::slice::from_ref(&task.id));
@@ -401,38 +411,25 @@ impl Verify {
             self.never_ended(&task.id).await?;
             return Ok(VerifyOut::none());
         };
-        if !commands.is_empty() {
-            let failed = results.iter().find(|r| !r.ok);
-            // Before the verdict: whoever hears of it reads them at once.
-            if let (Some(_), Some(w)) = (failed, &worker) {
-                live.keep(&self.rt.config.runs_dir, std::slice::from_ref(&w.id));
-            }
-            let verdict = self.record(&RecordVerdictParams {
-                task_id: task.id.clone(),
-                run_id: worker.as_ref().map(|w| w.id.clone()),
-                verifier_run_id: None,
-                stage: VerdictStage::Commands,
-                result: if failed.is_none() {
-                    VerdictResult::Pass
-                } else {
-                    VerdictResult::Fail
-                },
-                passed: None,
-                total: None,
-                summary: failed.map_or_else(
-                    || format!("verify commands passed: {}", commands.join(", ")),
-                    |f| format!("`{}` failed:\n{}", f.command, f.output),
-                ),
-            })?;
-            if failed.is_some() {
-                self.lock().in_flight.remove(&task.id);
-                self.failed(task, &verdict, worker.as_ref()).await?;
-                return Ok(VerifyOut {
-                    verdict: Some(verdict),
-                    verifier_run_id: None,
-                    verifier_run_ids: Vec::new(),
-                });
-            }
+        if !commands.is_empty()
+            && let Some(verdict) = self
+                .commands_ended(task, &commands, &results, worker.as_ref(), &live)
+                .await?
+        {
+            return Ok(VerifyOut {
+                verdict: Some(verdict),
+                ..VerifyOut::none()
+            });
+        }
+        let work = by_tests::Work {
+            task,
+            place: &place,
+            own: own.as_ref(),
+            commands: &commands,
+            since,
+        };
+        if !asked && let Some(out) = self.passed_by_tests(&work).await? {
+            return Ok(out);
         }
         // The commands can take minutes: the verifier judges the task as it reads now.
         let worded = self.log_head();

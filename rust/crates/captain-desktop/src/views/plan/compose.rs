@@ -151,6 +151,7 @@ impl PlanPage {
                 quote: String::new(),
                 prefix: String::new(),
                 suffix: String::new(),
+                spot: None,
             }),
             None => None,
         };
@@ -265,7 +266,10 @@ impl PlanPage {
         match &self.about {
             None => Some(t!("整份计划", "The whole plan").to_owned()),
             Some(About::Task(id)) => super::model::about(&self.data, id),
-            Some(About::Quote(q)) => Some(as_read(&q.quote)),
+            Some(About::Quote(q)) => Some(match &q.spot {
+                Some(spot) => super::model::on_mockup(&self.data, spot, &q.quote),
+                None => as_read(&q.quote),
+            }),
             // Less than a selection over several fields.
             Some(About::Words(r)) => self.quote_of(r).map(|q| as_read(&q.quote)),
         }
@@ -335,7 +339,12 @@ impl PlanPage {
                 .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
                     if ev.keystroke.key == "escape" {
                         cx.stop_propagation();
-                        p.drop_note(window, cx);
+                        // One key threw a long comment away. Cancel does that; this only leaves.
+                        if p.note_written(cx) {
+                            window.focus(&p.focus, cx);
+                        } else {
+                            p.drop_note(window, cx);
+                        }
                     }
                 }))
                 .child(line)

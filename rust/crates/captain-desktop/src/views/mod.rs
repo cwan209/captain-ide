@@ -12,6 +12,7 @@ pub mod check;
 pub mod code;
 pub mod connectors;
 pub mod home;
+pub mod improve;
 pub mod lessons;
 pub mod library;
 pub mod newtask;
@@ -32,6 +33,7 @@ pub mod status_mark;
 pub mod task;
 pub mod tree;
 pub mod trial;
+pub mod web;
 pub mod wiki;
 
 pub use call::{Call, failed};

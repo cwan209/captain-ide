@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::activity::is_test_command;
 use super::check_places::{Where, places};
+use crate::no_tests::ran_no_tests;
 use crate::types::{CheckCall, CheckEnd, RawSignal};
 
 /// Checks that are not tests, run as a command: a target named for one, a linter, a compiler.
@@ -51,6 +52,7 @@ pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
         edits,
         sure,
         checks,
+        again,
     } = places(&command, &text(Some(data), "cwd"), is_check)?;
     let end = match name.as_str() {
         "PreToolUse" => None,
@@ -82,10 +84,17 @@ pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
         _ => return None,
     };
     let id = text(Some(data), "tool_use_id");
+    let run = again.as_deref().unwrap_or(&command);
+    let none_ran = end
+        .as_ref()
+        .is_some_and(|e| e.ok && ran_no_tests(run, &e.output));
     Some(CheckCall {
         key: if id.is_empty() { command.clone() } else { id },
         places,
         edits,
+        dir: text(Some(data), "cwd").into(),
+        tests: is_test_command(run) && !none_ran,
+        again,
         command: if edits { checks } else { command },
         end,
     })
@@ -133,6 +142,17 @@ mod tests {
         ] {
             assert_eq!(hook("PreToolUse", command, &json!(null)), None, "{command}");
         }
+    }
+
+    #[test]
+    fn a_filter_that_matches_nothing_tests_nothing() {
+        let call = |output: &str| {
+            let out = json!({ "stdout": output, "stderr": "", "interrupted": false });
+            hook("PostToolUse", "cargo test kits_ar_listed", &out).unwrap()
+        };
+        let result = |n: u8| format!("test result: ok. {n} passed; 0 failed; 0 ignored\n");
+        assert!(!call(&result(0)).tests);
+        assert!(call(&result(2)).tests);
     }
 
     #[test]

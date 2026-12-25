@@ -198,7 +198,13 @@ async fn callback(
     State(c): State<Arc<Connectors>>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let r = c.callback(&q).await;
+    let me = Arc::clone(&c);
+    let Ok(r) = c.to_the_end(async move { me.callback(&q).await }).await else {
+        return text(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The sign-in broke off. Start again in Quoll.",
+        );
+    };
     text(
         StatusCode::from_u16(r.status).unwrap_or(StatusCode::BAD_REQUEST),
         r.text,

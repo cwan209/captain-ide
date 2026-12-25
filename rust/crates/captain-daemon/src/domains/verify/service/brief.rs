@@ -11,6 +11,7 @@ use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::verify::uncommitted::sections;
 use crate::domains::workspace_config::PullRequestMode;
+use captain_core::domains::plans::MOCKUP_HEADING;
 use captain_core::{Core, Task};
 use captain_protocol::CaptainError;
 
@@ -20,6 +21,9 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 /// A verifier started Chrome in its sandbox, got an error and called the criterion unmet; the next
 /// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
 const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, so do not start a Chrome. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
+
+/// A website passed a check of its features, wording and width, and was plain (Luke 12/25).
+const LOOK: &str = "- A criterion about how a page looks: judge it as the person will see it, not from the CSS. Open the screenshots of the finished page and of the mockup's page side by side (Read), at both widths. [fail] when the page is visibly plainer than the mockup: a picture that is missing or an empty frame, a placeholder or its label, an unstyled button or field, type, colours or spacing that fell away, something cut off. Say in one sentence which page and what the worker has to change. That its features work says nothing about its look. Where the evidence has no screenshot of a page such a criterion is about, that is the worker's to add: [fail], not [unchecked], with \"no screenshot of …\".";
 
 /// A verifier ran whole suites over and over for a small change, one of them on an old copy, and
 /// stopped containers that other tests may have used to clean up after itself (Luke 12/24). Another
@@ -44,6 +48,15 @@ fn running() -> String {
 /// The person allowed a worker a command, twice; the verifier's sandbox stopped the same command and
 /// the criterion came back as a third card (real Claude, 12/24, round 8).
 const ALLOWED: &str = "- The person allowed the worker to run the commands below (one marked OUTSIDE SANDBOX, outside it), so the worker running them is approved, not a way around a limit. That does not hold for you: run again only what is one of the repository's own checks, as your instructions say, and nothing that changes or deletes something. Judge a criterion that needs it from the output the worker recorded and from the code: [pass] when they show it, with \"not run again here\" on its line, [fail] when they say otherwise. It is [unchecked] only when the worker recorded no output of it.";
+
+/// `brief`: the task as its worker got it.
+fn of_pages(brief: &str) -> String {
+    if brief.contains(MOCKUP_HEADING) {
+        format!("{NO_BROWSER}\n{LOOK}")
+    } else {
+        NO_BROWSER.to_owned()
+    }
+}
 
 fn gets_pr(c: &Core, task: &Task) -> Result<bool, CaptainError> {
     Ok(task.parent_id.is_none() || c.is_pr_unit(task)?)
@@ -116,7 +129,9 @@ impl Verify {
         path: &str,
         commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
-        let brief = self.brief(task, own, commands)?;
+        let brief = [self.brief(task, own, commands)?, self.whole(task)?];
+        let brief = brief.into_iter().filter(|s| !s.is_empty());
+        let brief = brief.collect::<Vec<_>>().join("\n\n");
         let Some(own) = own else {
             return Ok(brief);
         };
@@ -134,7 +149,8 @@ impl Verify {
             None => String::new(),
         };
         let given = lessons::section(&self.given(task)?);
-        Ok([brief, found, seen, given]
+        let before = self.only_merged(task, own, path).await?;
+        Ok([brief, before, found, seen, given]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
@@ -209,7 +225,7 @@ impl Verify {
                 format!("- What the workers of its subtasks logged as evidence, for their part and at that time:\n{}", below.join("\n"))
             },
             running(),
-            NO_BROWSER.to_owned(),
+            of_pages(&task_brief),
             if refused.is_empty() {
                 String::new()
             } else {

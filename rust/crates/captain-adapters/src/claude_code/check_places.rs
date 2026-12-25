@@ -10,6 +10,9 @@ use std::iter::Peekable;
 use std::path::{Component, Path, PathBuf};
 use std::str::Chars;
 
+#[path = "check_again.rs"]
+mod again;
+
 /// Stands for what only the shell knows: a variable, what a command printed.
 const UNKNOWN: char = '\0';
 
@@ -54,6 +57,8 @@ pub(super) struct Where {
     pub sure: bool,
     /// The checks and the way to them, without what else the line did: an edit can be long.
     pub checks: String,
+    /// Those that only look, to run once more.
+    pub again: Option<String>,
 }
 
 /// The word after `<<`, which ends the text that is handed to a command.
@@ -319,7 +324,9 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         edits: false,
         sure: true,
         checks: String::new(),
+        again: None,
     };
+    let mut once_more = again::Line::default();
     // Whether a check ran; one that repairs; something in the background.
     let (mut checked, mut repaired, mut behind) = (false, false, false);
     // The check's output went to a file, and nothing has read one since.
@@ -362,6 +369,7 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
                 return None;
             }
             dir = from(&dir, second);
+            once_more.way(&kept);
             out.places.push(dir.clone());
             add(&mut out.checks, &kept);
             add(&mut way, &kept);
@@ -384,7 +392,9 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
                 edits: true,
                 sure: op != "||",
                 checks: way.clone(),
+                again: None,
             };
+            once_more.forget_checks();
             (written, unread) = (false, false);
         }
         // `export PYTEST_ADDOPTS='-k one'`: told without it, one test would read as all of them.
@@ -393,6 +403,10 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         }
         if !check && !tool {
             add(&mut way, &kept);
+            once_more.way(&kept);
+        }
+        if check && !repair {
+            once_more.check(&kept);
         }
         // Without edits a tool or a formatter shows as a change between before and after.
         written |= checked && (repair || !check && tool);
@@ -412,6 +426,7 @@ pub(super) fn places(line: &str, cwd: &str, is_check: impl Fn(&str) -> bool) -> 
         }
     }
     out.sure &= !grouped;
+    out.again = once_more.told();
     let told = out.sure || !unread;
     // What the line left is what the check saw only if nothing wrote after it.
     let known = !out.edits || !(behind || written);

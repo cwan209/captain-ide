@@ -403,6 +403,14 @@ pub enum Approvals {
     Decide,
 }
 
+/// The commands an agent's own auto mode looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judged {
+    Every,
+    /// What stays inside its sandbox runs unseen.
+    LeavingSandbox,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -411,6 +419,8 @@ pub struct Capabilities {
     pub tool_allow_list: bool,
     pub approvals: Approvals,
     pub headless: bool,
+    #[serde(skip)]
+    pub auto_judges: Judged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -596,6 +606,10 @@ pub struct RecallKeys {
 pub trait Adapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
+    /// Whether a command may end, and say so, after the turn that started it: no sign of work then.
+    fn tools_outlive_turns(&self) -> bool {
+        false
+    }
     fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError>;
     /// Ways to deliver a message, tried in order. `msg_id` lets the daemon match the resulting
     /// `user_input` to the delivery.
@@ -726,6 +740,15 @@ pub trait Adapter: Send + Sync {
         &self,
         _env: &BTreeMap<String, String>,
         _cwd: &str,
+        _session_ref: &str,
+    ) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+    /// Folders that hold the session's log under a name that ends in `<session_ref>.jsonl`, for an
+    /// agent whose log has more in its name than can be known.
+    fn session_log_dirs(
+        &self,
+        _env: &BTreeMap<String, String>,
         _session_ref: &str,
     ) -> Vec<std::path::PathBuf> {
         Vec::new()

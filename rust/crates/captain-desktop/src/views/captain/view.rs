@@ -574,7 +574,8 @@ impl Render for CaptainPanel {
             .id("captain-panel")
             .test_support()
             .size_full()
-            .bg(Tone::Surface.hsla(cx))
+            // As on the task pages: on the sidebar's own grey the two ran into each other (Luke 12/25).
+            .bg(Tone::Background.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
             .on_drag_move(crate::ui::file_drop::wake_mouse)
             .on_drop(cx.listener(Self::drop_files))

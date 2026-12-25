@@ -388,7 +388,7 @@ impl Render for Dock {
             .w_full()
             .border_t_1()
             .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
+            .bg(Tone::Background.hsla(cx))
             .child(self.bar(cx))
             .when(self.place.open, |d| {
                 d.h(px(height))

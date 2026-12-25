@@ -23,10 +23,18 @@ pub fn sends<I: EntityInputHandler>(
     !(*secondary && input.update(cx, |i, cx| i.marked_text_range(window, cx).is_some()))
 }
 
-/// A text box has the keyboard: a key pressed now is meant for it, not for the page around it.
+/// The key context of a web page an agent made: it has text boxes of its own, and what it does with a
+/// key is not known here.
+pub const PAGE: &str = "WebPage";
+
+/// A text box or a web page has the keyboard: a key pressed now is meant for it, not for the page
+/// around it.
 #[must_use]
 pub fn in_box(window: &Window) -> bool {
-    window.context_stack().iter().any(|c| c.contains("Input"))
+    let stack = window.context_stack();
+    stack
+        .iter()
+        .any(|c| c.contains("Input") || c.contains(PAGE))
 }
 
 /// The box of `state`, as tall as a one-line `Input` while it holds one line. A `Textarea` of the

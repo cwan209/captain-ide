@@ -11,18 +11,26 @@ use regex::Regex;
 use serde::Deserialize;
 
 use beside::without_kept_back;
+use except::without_left_out;
 use given::is_given_to;
 use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
+pub use agreed::{about, agrees_to};
+pub use awaits::awaits_checks;
+use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
 
+mod agreed;
+mod awaits;
 mod beside;
+mod except;
 mod given;
 mod own;
+mod ranges;
 mod several;
 mod solve;
 
@@ -74,13 +82,19 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|很好|好的|我?(?:都|已经)?看过了|[好行]",
+        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|[好行]",
     ))
 });
 /// The words around a comment or a label.
 static AROUND_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
         r#"(?i)\b(?:on|to|as|with|in|under|that|saying|a|the|add|leave|put|review)\b|一[个条句]|[出上]去|可以|[在上下里加打个条说为就按照]|["'`“”‘’「」]"#,
+    )
+});
+/// Whom the words are for: "在 #5 回 Ana：…" with all of the text was refused (real Claude, 12/25).
+static TO_SOMEBODY: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:回复?|答复|告诉|\b(?:reply to|answer|tell))\s*@?[a-z][\w-]*(?:\s*的(?:问题|评论))?",
     )
 });
 /// An approval may hold up the merge in the same breath, of the PR it is for.
@@ -343,7 +357,7 @@ fn without_repo(words: &str, url: &str) -> (String, bool) {
     };
     let (name, owner) = (regex::escape(name), regex::escape(owner));
     let pattern = format!(
-        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull requests?)\b|[那这]?\s*[两俩二三四五六2-9]\s*个|[那这]?俩)"
+        r"(?i)(^|[^\w./-])(?:{owner}/)?{name}\s*(?:'s|’s|的|那个|这个)?\s*(#\s*\d|(?:prs?|pull requests?)\b|[那这]?\s*(?:{TWO_OR_MORE})\s*个|[那这]?俩)"
     );
     let Some(re) = regex(&pattern) else {
         return (words, false);
@@ -356,7 +370,9 @@ fn without_repo(words: &str, url: &str) -> (String, bool) {
 /// `text` is the comment or the label.
 #[must_use]
 pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -> Option<String> {
-    let mut words = own_lines(said.words);
+    let mut known: BTreeSet<String> = said.before.iter().flat_map(|t| urls(t)).collect();
+    known.extend(said.open.iter().cloned());
+    let mut words = in_full(&own_lines(said.words), &known);
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.
         let all_words = squeezed(&words);
@@ -364,13 +380,18 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
             return Some("the person did not write this text, word for word".to_owned());
         };
         words = all_words.replacen(given, " ", 1);
+        if action == Action::Comment {
+            words = replaced(&TO_SOMEBODY, &words, "回复 ");
+        }
     }
     let words = if action == Action::Merge {
         own::numbered(&words, said)
     } else {
         words
     };
-    let words = without_solving(&words, action);
+    let Some(words) = without_left_out(&without_solving(&words, action), url) else {
+        return Some("the person's words leave this PR out, or may do so".to_owned());
+    };
     if action == Action::Merge && own::is_ordered(&words, said, url) {
         return None;
     }
@@ -415,6 +436,10 @@ pub fn card_refusal(
                 .to_owned(),
         );
     }
+    let answer = &in_full(answer, &urls(question));
+    let Some(answer) = &without_left_out(answer, url) else {
+        return Some("their answer to the card leaves this PR out, or may do so".to_owned());
+    };
     let answer = without_kept_back(&without_solving(answer, action), action, url);
     let Some(answer) = answered(question, &answer) else {
         return Some(UNCLEAR.to_owned());

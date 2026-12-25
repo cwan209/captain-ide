@@ -34,6 +34,8 @@ mod outage;
 mod part_pr;
 mod policy;
 mod pr;
+mod pr_agreed;
+mod pr_awaited;
 mod pr_begun;
 mod pr_grew;
 pub(super) mod pr_list;

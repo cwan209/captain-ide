@@ -35,7 +35,7 @@ fn s<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let first = text.split('\n').next().unwrap_or("");
     let flat = SPACES.as_ref().map_or_else(
         || first.to_owned(),

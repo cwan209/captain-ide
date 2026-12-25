@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use captain_adapters::Origin;
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
-use captain_core::{Run, RunListParams, RunRole, RunState, Task, TaskIntent};
+use captain_core::{Run, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use crate::domains::lessons::giving;
+use crate::domains::tasks::role_models::newest_run;
 use crate::run_control::{Resume, StartRunRequest};
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -94,7 +95,8 @@ impl SendBack<'_> {
 
         let prev = self.stopped(&task.id, role).await?;
         let (model, effort) =
-            crate::domains::tasks::inherit::model_and_effort(self.store, task, role)?;
+            crate::domains::tasks::inherit::model_and_effort(self.rt, self.store, task, role)
+                .await?;
         let model = model
             .or_else(|| prev.as_ref().map(|r| r.model.clone()))
             .unwrap_or_else(|| self.rt.config.default_model.clone());
@@ -137,7 +139,7 @@ impl SendBack<'_> {
     ) -> Result<Option<Run>, CaptainError> {
         // One still waiting for its turn to start gets it with its first message.
         let there = |r: &Run| r.state.is_live() || r.state == RunState::Queued;
-        let Some(run) = self.newest(task_id, role)?.filter(there) else {
+        let Some(run) = newest_run(self.store, task_id, role)?.filter(there) else {
             return Ok(None);
         };
         let rc = self.rt.run_control();
@@ -145,22 +147,10 @@ impl SendBack<'_> {
         Ok(Some(run))
     }
 
-    fn newest(&self, task_id: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
-        let list = RunListParams {
-            task_id: Some(task_id.to_owned()),
-            limit: Some(50),
-            ..RunListParams::default()
-        };
-        let runs = self.store.query(|c| c.run_list(&list))?.items;
-        Ok(runs
-            .into_iter()
-            .find(|r| r.role == role && r.trial_id.is_none()))
-    }
-
     /// The task's newest run of `role`, once it has stopped: finished tasks stop it when the task
     /// becomes done, the same moment the merge is tried, and a session can't be reopened while live.
     async fn stopped(&self, task_id: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
-        let newest = || self.newest(task_id, role);
+        let newest = || newest_run(self.store, task_id, role);
         let end = tokio::time::Instant::now() + self.stop_wait;
         let mut run = newest()?;
         while run.as_ref().is_some_and(|r| r.state.is_live()) && tokio::time::Instant::now() < end {
@@ -169,6 +159,15 @@ impl SendBack<'_> {
         }
         Ok(run.filter(|r| !r.state.is_live()))
     }
+}
+
+/// What an agent does once it solved a conflict. "Run the task's checks again" had one walk through
+/// its page and the other task's feature in the browser for a conflict of two import lines: 1.2
+/// minutes for the solution and all tests, 11 more for the browser (real use, 12/25).
+pub(super) fn after_conflict(id: &str) -> String {
+    format!(
+        "Then check only what the merge could have broken: what you showed before it still counts, so do not go through the whole task again. Run the repository's own tests and build once, and look again only at what the conflicted files decide (for a page: open it once, at that place; when the tests show it, not at all). The work you merged in was checked where it was made: do not try it out here. Log that as evidence with the files you solved, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
+    )
 }
 
 /// Everything logged on a task ("note: …", "evidence: …"), oldest first.

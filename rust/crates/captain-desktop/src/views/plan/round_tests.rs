@@ -15,6 +15,7 @@ fn at(secs_ago: i64) -> String {
 fn thread(id: &str, said: &[(&str, i64)]) -> Thread {
     let answered = said.last().is_some_and(|(who, _)| *who != "user");
     Thread {
+        spot: None,
         id: id.into(),
         task_id: "t".into(),
         field: Field::Node,

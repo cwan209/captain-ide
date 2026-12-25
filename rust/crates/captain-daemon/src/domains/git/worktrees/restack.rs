@@ -28,7 +28,7 @@ pub enum Restacked {
 }
 
 /// git's reflog text for a remote branch that was pushed from this repository.
-const BY_PUSH: &str = "update by push";
+pub(super) const BY_PUSH: &str = "update by push";
 
 /// What became of commits that origin's copy of a task's branch has and the task lacks.
 #[derive(Debug, PartialEq, Eq)]

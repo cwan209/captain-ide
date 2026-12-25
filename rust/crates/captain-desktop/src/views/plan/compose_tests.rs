@@ -292,6 +292,11 @@ fn a_shut_list_opens_for_a_comment(cx: &mut TestAppContext) {
         act(cx, &|w, cx| {
             w.press(if sent { "enter" } else { "escape" }, cx);
         });
+        if !sent {
+            let kept = cx.update(|cx| page.read(cx).note.read(cx).value().to_string());
+            assert_eq!(kept, "五次吧", "one key does not throw it away");
+            act(cx, &|w, cx| w.click("plan-note-cancel", cx));
+        }
         act(cx, &|w, _| {
             assert_eq!(w.try_find("plan-column").is_some(), sent);
         });

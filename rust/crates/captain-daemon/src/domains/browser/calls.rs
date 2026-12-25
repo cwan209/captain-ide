@@ -6,6 +6,7 @@ use std::time::Duration;
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
+use super::cdp::unanswered;
 use super::params::{ClickParams, DialogAnswer, UploadParams};
 use super::session::{Accept, Control, Session, TabInfo};
 use super::{
@@ -34,7 +35,7 @@ impl Browser {
             }
             return Err(ce);
         }
-        let s = self.session(&root).await?;
+        let mut s = self.session(&root).await?;
         if is_agent(call) && s.control() == Control::User {
             return Err(taken_over());
         }
@@ -50,7 +51,18 @@ impl Browser {
             );
         }
         let run_id = call.caller.run.as_ref().map(|r| r.id.clone());
-        let tab = s.new_tab(run_id, !is_agent(call)).await?;
+        let front = !is_agent(call);
+        let tab = match s.new_tab(run_id.clone(), front).await {
+            // For minutes no new page ran, whoever opened it (guitar site, 12/25).
+            Err(e) if unanswered(&e) => {
+                if s.is_sick().await {
+                    s.give_up();
+                    s = self.session(&root).await?;
+                }
+                s.new_tab(run_id, front).await?
+            }
+            r => r?,
+        };
         if is_agent(call) {
             s.mark_agent_action();
         }
