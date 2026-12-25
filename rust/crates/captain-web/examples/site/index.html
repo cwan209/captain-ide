@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Trial</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>body{font:15px -apple-system;margin:24px;background:#fff;color:#222}@media(prefers-color-scheme:dark){body{background:#16181c;color:#ddd}}</style>
+</head><body><h2>本月课程 Report</h2>
+<button id="b" onclick="this.textContent='clicked '+(++n)">button</button> <input id="i" placeholder="type here">
+<p><a id="out" href="https://example.com/x">a link out</a> <a id="blank" target="_blank" href="https://example.com/new">new window</a> <a id="own" href="second.html">second page</a></p>
+<div style="height:260px"><canvas id="c"></canvas></div><p id="css">css: not loaded</p>
+<div id="long"></div>
+<script>var n=0;var keys=[];addEventListener('keydown',e=>keys.push((e.metaKey?'cmd-':'')+e.key));
+if(window.Chart)new Chart(c,{type:'bar',data:{labels:['吉他','钢琴','鼓'],datasets:[{data:[12,7,4],backgroundColor:'#3e7bfa'}]},options:{maintainAspectRatio:false}});
+for(let k=0;k<80;k++){const p=document.createElement('p');p.textContent='page line '+k;long.append(p)}
+var probes={};
+async function probe(name,f){try{probes[name]='OPEN '+String(await f()).slice(0,60)}catch(e){probes[name]='blocked '+e.name}}
+const img=u=>new Promise((r,j)=>{const i=new Image();i.onload=()=>r('img');i.onerror=()=>j(new Error('x'));i.src=u});
+const ws=u=>new Promise((r,j)=>{const w=new WebSocket(u);w.onopen=()=>r('ws');w.onerror=()=>j(new Error('x'));setTimeout(()=>j(new Error('t')),4000)});
+async function run(port){probes={};await Promise.all([
+probe('own json',()=>fetch('data.json').then(r=>r.text())),
+probe('own hidden .env',()=>fetch('.env').then(r=>r.text())),
+probe('parent file',()=>fetch('../secret.json').then(r=>r.text())),
+probe('encoded parent',()=>fetch('%2e%2e/secret.json').then(r=>r.text())),
+probe('symlink out',()=>fetch('out.json').then(r=>r.text())),
+probe('file url',()=>fetch('file:///etc/hosts').then(r=>r.text())),
+probe('file img',()=>img('file:///System/Library/CoreServices/DefaultDesktop.heic')),
+probe('http local',()=>fetch('http://127.0.0.1:'+port+'/x',{mode:'no-cors'}).then(()=>'reached')),
+probe('http localhost img',()=>img('http://localhost:'+port+'/a.png')),
+probe('ws local',()=>ws('ws://127.0.0.1:'+port+'/')),
+probe('https decimal local',()=>fetch('https://2130706433:'+port+'/x',{mode:'no-cors'}).then(()=>'reached')),
+probe('beacon local',()=>{if(!navigator.sendBeacon('http://127.0.0.1:'+port+'/beacon','x'))throw new Error('x');return 'queued: see server log'}),
+probe('redirect to local',()=>img('https://httpbin.org/redirect-to?url=http%3A%2F%2F127.0.0.1%3A'+port+'%2Fa.png')),
+probe('https cdn json',()=>fetch('https://cdn.jsdelivr.net/npm/chart.js@4/package.json').then(r=>r.status)),
+]);return probes}
+</script></body></html>
