@@ -75,3 +75,33 @@ fn a_circle_ends() {
     let (_, p) = placed("a-->b\nb-->a");
     assert_eq!(p.nodes.len(), 2);
 }
+
+/// Luke 12/25, on a plan of several levels: every task that waited for a group had an arrow from
+/// each task in it, and they crossed.
+#[test]
+fn a_wait_for_a_whole_group_is_one_arrow_from_its_frame() {
+    let (g, p) = placed(
+        "subgraph one\nb\nsubgraph two\nc\nd\nend\nend\na-->b\na-->c\na-->d\nb-->e\nc-->e\nd-->e\nx-->b",
+    );
+    let ways = |from: &str, to: &str| {
+        let is = |i: usize, id: &str| g.nodes[i].id == id;
+        let at = g
+            .edges
+            .iter()
+            .position(|e| is(e.from, from) && is(e.to, to));
+        p.routes[at.unwrap()].clone()
+    };
+    let one = p.groups.iter().max_by(|a, b| a.w.total_cmp(&b.w)).unwrap();
+    for id in ["b", "c", "d"] {
+        assert_eq!(ways("a", id), ways("a", "b"));
+        assert_eq!(ways("a", id).last().unwrap().0, one.x);
+        assert_eq!(ways(id, "e").first().unwrap().0, one.right());
+    }
+    // This one concerns a single task in it.
+    assert_eq!(ways("x", "b").last().unwrap().0, at(&g, &p, "b").x);
+    // What waits for the group stands beside it, and so does the group beside what it waits for.
+    for id in ["a", "e"] {
+        let r = at(&g, &p, id);
+        assert!(r.y > one.y && r.bottom() < one.bottom());
+    }
+}
