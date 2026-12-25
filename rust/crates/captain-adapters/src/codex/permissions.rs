@@ -14,7 +14,7 @@ const PROFILE: &str = "quoll";
 
 /// Caches that builds and tests fill, below the person's home. Without them the first
 /// `cargo build` or `npm install` of every task would be a step for the review.
-const CACHES: [&str; 8] = [
+pub(crate) const CACHES: [&str; 8] = [
     ".cache",
     ".cargo/git",
     ".cargo/registry",
@@ -47,7 +47,7 @@ fn worktree_git_dir(cwd: &str) -> Option<String> {
 
 /// The person's own temporary directory on macOS, for a daemon whose is `tmp`. `mktemp` goes there
 /// whatever `$TMPDIR` says, and a run's `$TMPDIR` is a directory of its own.
-fn users_tmp(tmp: &Path) -> Option<String> {
+pub(crate) fn users_tmp(tmp: &Path) -> Option<String> {
     let dir = tmp.canonicalize().ok()?;
     dir.starts_with("/private/var/folders")
         .then(|| dir.display().to_string())
