@@ -21,6 +21,8 @@ pub type FormSend = Rc<dyn Fn(Vec<Call>, Tell, &mut Window, &mut App)>;
 pub(super) struct FormState {
     sending: bool,
     closed: bool,
+    /// What was typed when Escape was pressed once with something to lose.
+    leaving: Option<String>,
     /// Why the last try failed.
     pub(super) refused: Option<String>,
 }
@@ -28,6 +30,21 @@ pub(super) struct FormState {
 impl FormState {
     pub(super) const fn closed(&mut self) {
         self.closed = true;
+    }
+
+    /// One Escape threw away a brief that was being written (real app, 12/26): with something to lose
+    /// only the second one closes, and going on typing asks again. What is on its way is not lost.
+    pub(super) fn may_leave(&mut self, typed: Option<&String>) -> bool {
+        if self.sending || typed.is_none() || self.asks(typed) {
+            return true;
+        }
+        self.leaving = typed.cloned();
+        false
+    }
+
+    /// Whether it says that Escape again throws `typed` away.
+    pub(super) fn asks(&self, typed: Option<&String>) -> bool {
+        typed.is_some() && self.leaving.as_ref() == typed
     }
 }
 

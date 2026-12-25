@@ -91,6 +91,16 @@ fn refused(state: &Entity<FormState>, cx: &App) -> Option<AnyElement> {
     Some(line("form-refused", why.into(), Tone::Failed, cx))
 }
 
+/// Escape was pressed once with something to lose.
+fn leaving(state: &Entity<FormState>, typed: Option<&String>, cx: &App) -> Option<AnyElement> {
+    let text = t!(
+        "还没保存。再按一次 Esc 就丢掉",
+        "Not saved yet. Press Esc again to throw it away"
+    );
+    let asks = state.read(cx).asks(typed);
+    asks.then(|| line("form-leaving", text.into(), Tone::Text, cx))
+}
+
 fn line(id: &'static str, text: SharedString, tone: Tone, cx: &App) -> AnyElement {
     div()
         .id(id)
@@ -103,12 +113,17 @@ fn line(id: &'static str, text: SharedString, tone: Tone, cx: &App) -> AnyElemen
 }
 
 /// A form's dialog: Enter outside its boxes does nothing, and a click beside it closes it only
-/// while nothing was typed.
-fn form(dialog: Dialog, typed: bool, state: &Entity<FormState>) -> Dialog {
-    let state = state.clone();
+/// while nothing was typed. `typed`: what would be lost.
+fn form(dialog: Dialog, typed: Option<String>, state: &Entity<FormState>) -> Dialog {
+    let (state, leaves) = (state.clone(), state.clone());
     dialog
         .on_ok(|_, _, _| false)
-        .overlay_closable(!typed)
+        .overlay_closable(typed.is_none())
+        // Escape and the ✕. 取消 closes at once.
+        .on_cancel(move |_, window, cx| {
+            window.refresh();
+            leaves.update(cx, |s, _| s.may_leave(typed.as_ref()))
+        })
         .on_close(move |_, _, cx| state.update(cx, |s, _| s.closed()))
 }
 
@@ -180,7 +195,8 @@ pub fn open_rerun(
     window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &enter;
         let hint = tf!("常用：{}", "Common: {}", MODELS.join(" / "));
-        let typed = model.read(cx).value().as_ref() != before;
+        let typed = Some(model.read(cx).value().to_string()).filter(|t| *t != before);
+        let leaving = leaving(&state, typed.as_ref(), cx);
         form(dialog, typed, &state)
             .title(title)
             .child(
@@ -189,7 +205,8 @@ pub fn open_rerun(
                     .child(label(t!("模型", "Model"), cx))
                     .child(Input::new(&model).id("form-model"))
                     .child(label(&hint, cx))
-                    .children(refused(&state, cx)),
+                    .children(refused(&state, cx))
+                    .children(leaving),
             )
             .footer(footer(t!("重跑", "Rerun"), &state, cx, &submit))
     });
@@ -210,14 +227,16 @@ pub fn open_child(n: &Node, send: FormSend, window: &mut Window, cx: &mut App) {
     let enter = enter_submits(&[&title], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &enter;
-        let typed = !title.read(cx).value().trim().is_empty();
+        let typed = Some(title.read(cx).value().to_string()).filter(|t| !t.trim().is_empty());
+        let leaving = leaving(&state, typed.as_ref(), cx);
         form(dialog, typed, &state)
             .title(heading.clone())
             .child(
                 v_flex()
                     .gap_2()
                     .child(Input::new(&title).id("form-title"))
-                    .children(refused(&state, cx)),
+                    .children(refused(&state, cx))
+                    .children(leaving),
             )
             .footer(footer(t!("添加", "Add"), &state, cx, &submit))
     });
@@ -303,7 +322,9 @@ pub fn open_edit(
         }
         let here = store.read(cx).data().node(&node.id).is_some();
         let moved = failed && here && against.get() != node.version;
-        form(dialog, e != Edit::of(&node), &state)
+        let typed = (e != Edit::of(&node)).then(|| e.all());
+        let leaving = leaving(&state, typed.as_ref(), cx);
+        form(dialog, typed, &state)
             .title(heading.clone())
             .w(gpui_kit::px(560.))
             .child(
@@ -340,6 +361,7 @@ pub fn open_edit(
                     )
                     .children(problem(edit_problem(&e), cx))
                     .children(refused(&state, cx))
+                    .children(leaving)
                     .children(moved.then(|| {
                         let text = t!(
                             "你写的时候这个任务被改过。再点保存，你改的几栏会盖掉那边的",
