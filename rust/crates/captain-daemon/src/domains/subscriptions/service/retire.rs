@@ -112,7 +112,7 @@ impl Subscriptions {
         Ok(live.items.iter().any(|r| r.role != RunRole::Verifier))
     }
 
-    /// Asks about PRs that are no longer open, or about a conflict that is settled or being
+    /// Asks about PRs that are no longer open or that no task made, or about a conflict that is settled or being
     /// settled: the last snapshot says merged/closed, or the PR
     /// has dropped out of the source. Run at start and after every poll, and only once the source
     /// has polled since the ask was filed, so an item is never "missing" just because nobody
@@ -183,6 +183,9 @@ impl Subscriptions {
                 // Not followed any more: no longer one of the open PRs this source watches.
                 None if item.is_err() => "is no longer open".to_owned(),
                 Some(s @ ("MERGED" | "CLOSED")) => format!("is {}", s.to_lowercase()),
+                _ if self.is_foreign_card(&a, source, (key, of("headRef")))? => {
+                    "is not of a task here".to_owned()
+                }
                 _ if !trouble.is_some_and(|l| l.ends_with(CONFLICTS)) => continue,
                 _ if of("mergeable") == Some("MERGEABLE") => "has no conflict any more".to_owned(),
                 // It was filed because its agent, which can still be there, did not help.
