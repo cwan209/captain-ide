@@ -9,6 +9,9 @@ pub mod made;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
+pub mod shots;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod shots_view;
 pub mod sites;
 pub mod sql;
 pub mod tables;
