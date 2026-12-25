@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::{Ask, AskKind, AskListParams, AskState};
+use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -111,6 +111,27 @@ pub fn has_answer(a: &Ask, pr: &Value) -> bool {
     let before = at.checked_sub(1).map(|i| &left[i].author);
     let next = left[at + 1..].iter().map(|s| &s.author).find(|w| *w != who);
     next.is_some_and(|w| w == viewer) && before.is_none_or(|w| w == viewer || w == who)
+}
+
+/// Who wrote on the PR `key` what still stands on a card before the person.
+pub fn waiting_on(c: &Core, key: &str) -> Result<Vec<String>, CaptainError> {
+    let open = c.ask_all(&AskListParams {
+        state: Some(AskState::Open),
+        route_to: Some("user".into()),
+        ..AskListParams::default()
+    })?;
+    let about = |a: &&Ask| {
+        let there = comment_at(a).map(prs_in).unwrap_or_default();
+        there.first().is_some_and(|(pr, _)| pr == key)
+    };
+    let who = |a: &Ask| {
+        let (_, who) = a.body.lines().next()?.rsplit_once(" by @")?;
+        // Agents read it as Quoll's words: a login, and nothing else that stands there.
+        let end = who.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'));
+        Some(who[..end.unwrap_or(who.len())].to_owned()).filter(|w| !w.is_empty())
+    };
+    let all: BTreeSet<String> = open.iter().filter(about).filter_map(who).collect();
+    Ok(all.into_iter().collect())
 }
 
 /// Closes the card about a comment on the PR at `url`, which has an answer now. With several it is
@@ -236,10 +257,13 @@ mod tests {
         assert!(!is_open(&ana));
         assert!(is_open(&ci) && is_open(&other));
 
+        let waits = || s.query(|c| waiting_on(c, "acme/app#7")).unwrap();
+        assert!(waits().is_empty());
         let (ana, ben) = (
             card("new comment by @ana", URL),
             card("new review by @ben", &format!("{URL}#pullrequestreview-5")),
         );
+        assert_eq!(waits(), ["ana", "ben"]);
         close_answered(&s, URL).unwrap();
         assert!(is_open(&ana) && is_open(&ben));
     }

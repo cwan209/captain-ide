@@ -1,6 +1,6 @@
 // Real Claude, 12/24: while the person merged stacked PRs one by one, twelve messages came in twelve
 // minutes. The PRs that wait now stand in one list, and a new one takes the place of the last.
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -210,5 +210,38 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
         .filter((m) => m.origin === 'captain_say' && m.kind === 'assistant_text')
         .map((m) => m.body);
     await expect.poll(said, { timeout: 30_000 }).toEqual(['1. #8, and #7 is merged']);
+  });
+
+  // Real Claude, 12/26: "both can be merged now", 28 seconds after two colleagues had written on one.
+  test('Quoll hears whose words on a PR its list leaves out, once', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { captain: 'captain-pr-list-left-out' },
+    });
+    const pr = async (number: number) => {
+      const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
+      const url = `https://github.com/acme/app/pull/${String(number)}`;
+      await w.capJson`artifact add ${url} --task-id ${task.id} --kind pr`;
+      return { repo: 'acme/app', number, headRef: branchOf(task) };
+    };
+    const [seven, eight] = [await pr(7), await pr(8)];
+    w.github?.set([seven, eight]);
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.commented'] } }} --actions ${[{ do: 'ask_user' }]}`;
+    await w.capJson`source poll gh-mine`;
+    const at = new Date().toISOString();
+    const words = { id: 1, author: 'tomreyes', association: 'MEMBER', body: 'Say why?', at };
+    w.github?.set([{ ...seven, comments: [words] }, eight]);
+    await w.capJson`source poll gh-mine`;
+    await w.capJson`captain send ${'hello'}`;
+    const said = async () =>
+      (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items
+        .filter((m) => m.origin === 'captain_say' && m.kind === 'assistant_text')
+        .map((m) => m.body);
+    await expect.poll(said, { timeout: 30_000 }).toEqual(['1. #7, 2. #8']);
+    const line = 'What @tomreyes wrote on it still waits';
+    expect(readFileSync(join(w.home, 'refused'), 'utf8')).toContain(`- acme/app#7: ${line}`);
+    expect(readFileSync(join(w.home, 'refused'), 'utf8')).not.toContain('#8');
+    expect(readFileSync(join(w.home, 'state'), 'utf8')).toContain(line);
   });
 });

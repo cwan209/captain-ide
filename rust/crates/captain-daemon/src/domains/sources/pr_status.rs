@@ -148,6 +148,16 @@ pub fn pr_result(key: &str, seen: &[Sighting], now: &str) -> PrResult {
 /// Claude, 12/24): silence about them read as something still to come.
 pub const NO_CHECKS: &str = "GitHub lists no checks on it (a repository without CI never has any; with CI they show once the first has begun)";
 
+/// What `who` wrote on a PR waits for the person: the state alone reads as ready to merge.
+#[must_use]
+pub fn wrote(who: &[String]) -> String {
+    let who: Vec<String> = who.iter().map(|w| format!("@{w}")).collect();
+    format!(
+        "What {} wrote on it still waits for the person's word: do not call it ready to merge without saying so.",
+        who.join(" and ")
+    )
+}
+
 fn describe(s: &PrStatus) -> String {
     match s.state.as_str() {
         "MERGED" => return "merged".into(),

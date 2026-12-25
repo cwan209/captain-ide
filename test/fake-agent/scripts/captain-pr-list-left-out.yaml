@@ -1,0 +1,5 @@
+# Quoll leaves out who wrote on a PR of its list, twice: it is told once.
+reply: 'Quoll: {input}'
+steps:
+  - sh: 'capi source pr acme/app#7 > "$CAPTAIN_HOME/state"; capi captain say --pr-list "1. #7, 2. #8" 2> "$CAPTAIN_HOME/refused" || capi captain say --pr-list "1. #7, 2. #8"'
+  - stop: 'Up.'

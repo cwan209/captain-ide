@@ -21,13 +21,14 @@ use super::broken::close_card;
 use super::failing;
 use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
-use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
+use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result, wrote};
 use super::reads::Reads;
 use super::writers::Writers;
 use super::{GhOutput, Polled};
 use crate::clock::ms_from_iso;
 use crate::domain::{BoxFuture, Call};
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::subscriptions::answered::waiting_on;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -256,7 +257,7 @@ impl Sources {
                 format!("not a PR: {input} (want owner/repo#12 or its URL)"),
             )
         })?;
-        let seen = self.store.query(|c| {
+        let (seen, waits) = self.store.query(|c| {
             let mut seen = Vec::new();
             for source in c.source_list()? {
                 if let Some(it) = c.source_items(&source.id)?.remove(&key) {
@@ -269,9 +270,14 @@ impl Sources {
                     });
                 }
             }
-            Ok(seen)
+            Ok((seen, waiting_on(c, &key)?))
         })?;
-        Ok(pr_result(&key, &seen, &self.rt.clock.now_iso()))
+        let mut out = pr_result(&key, &seen, &self.rt.clock.now_iso());
+        // "Both can be merged", 28 s after two colleagues had written on it (real Claude, 12/26).
+        if !waits.is_empty() && out.status.as_ref().is_some_and(|s| s.state == "OPEN") {
+            out.summary = format!("{} {}", out.summary, wrote(&waits));
+        }
+        Ok(out)
     }
 
     /// One poll now. Concurrent polls of one source share the same run; a dry run never commits.
