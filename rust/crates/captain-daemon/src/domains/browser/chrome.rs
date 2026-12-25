@@ -14,7 +14,7 @@ use serde_json::json;
 use tokio::net::unix::pipe;
 use tokio::process::{Child, Command};
 
-use super::cdp::Cdp;
+use super::cdp::{Cdp, Limits};
 
 const MAC_APPS: [&str; 4] = [
     "Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -169,6 +169,13 @@ pub fn launch(l: &Launch<'_>) -> Result<Chrome, CaptainError> {
         "--metrics-recording-only".into(),
         "--disable-features=Translate,AutofillServerCommunication,PasswordManagerOnboarding,MediaRouter".into(),
         "--disable-popup-blocking".into(),
+        // Nobody looks at an agent's window, but the agent does: a page Chrome or macOS takes for
+        // unseen gets hardly any CPU, and on a busy computer it answered nothing for 30 s.
+        "--disable-renderer-backgrounding".into(),
+        "--disable-backgrounding-occluded-windows".into(),
+        "--disable-background-timer-throttling".into(),
+        // No "page unresponsive" box for the person: the daemon stops such a page itself.
+        "--disable-hang-monitor".into(),
         // No keychain prompt on macOS, no keyring on Linux: the profile's secrets stay in it.
         "--use-mock-keychain".into(),
         "--password-store=basic".into(),
@@ -233,7 +240,7 @@ pub fn launch(l: &Launch<'_>) -> Result<Chrome, CaptainError> {
     Ok(Chrome {
         child,
         pid,
-        cdp: Cdp::start(to_chrome, from_chrome),
+        cdp: Cdp::start(to_chrome, from_chrome, Limits::default()),
     })
 }
 

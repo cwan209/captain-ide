@@ -8,9 +8,13 @@ use tokio::net::unix::pipe;
 use tokio::sync::mpsc;
 
 use super::super::{Control, Session, State, event_loop};
-use crate::domains::browser::cdp::Cdp;
+use crate::domains::browser::cdp::{Cdp, Limits, unanswered};
 
 const CRASH: &str = "http://localhost/crash";
+/// Its script never ends: the page answers nothing, Chrome itself does.
+const HANG: &str = "http://localhost/hang";
+/// Chrome stands still with it.
+const FREEZE: &str = "http://localhost/freeze";
 
 /// A Chrome with one tab, as the real one was recorded on 12/24: its blank page needs a moment to
 /// run, and the page crashes when it is sent somewhere before that. It also does at `CRASH`. A
@@ -20,6 +24,8 @@ struct FakeChrome {
     /// When the blank page runs: Chrome takes other messages meanwhile, and answers this one then.
     runs_at: Option<Instant>,
     crashed: bool,
+    hangs: bool,
+    frozen: bool,
     url: String,
 }
 
@@ -28,7 +34,17 @@ impl FakeChrome {
     fn answer(&mut self, m: &Value) -> Vec<Value> {
         let ok = |result: Value| json!({ "id": m["id"], "result": result });
         let event = |method: &str, params: Value| json!({ "method": method, "params": params, "sessionId": "S" });
+        if self.frozen {
+            return Vec::new();
+        }
         match m["method"].as_str().unwrap() {
+            "Browser.getVersion" => vec![ok(json!({}))],
+            // Sent to a page that hangs, a new address waits as well.
+            "Page.navigate" if self.hangs => Vec::new(),
+            "Page.crash" => {
+                (self.crashed, self.hangs) = (true, false);
+                vec![event("Inspector.targetCrashed", json!({}))]
+            }
             "Target.createTarget" => {
                 let info = json!({ "type": "page", "targetId": "T", "url": "about:blank" });
                 let attached = json!({ "sessionId": "S", "targetInfo": info });
@@ -47,6 +63,8 @@ impl FakeChrome {
                         event("Inspector.targetCrashed", json!({})),
                     ];
                 }
+                self.hangs = url == HANG;
+                self.frozen = url == FREEZE;
                 url.clone_into(&mut self.url);
                 vec![ok(json!({ "loaderId": "L" }))]
             }
@@ -55,7 +73,7 @@ impl FakeChrome {
                     json!({ "targetInfo": { "url": self.url, "title": "Page" } }),
                 )]
             }
-            _ if self.crashed => Vec::new(),
+            _ if self.crashed || self.hangs => Vec::new(),
             "Runtime.runIfWaitingForDebugger" => {
                 let soon = Instant::now() + Duration::from_millis(100);
                 self.runs_at.get_or_insert(soon);
@@ -104,7 +122,14 @@ fn session() -> Arc<Session> {
     let (to_chrome, from_us) = pipe::pipe().unwrap();
     let (to_us, from_chrome) = pipe::pipe().unwrap();
     tokio::spawn(FakeChrome::default().run(from_us, to_us));
-    let cdp = Cdp::start(to_chrome, from_chrome);
+    let ms = Duration::from_millis;
+    let limits = Limits {
+        page: ms(1500),
+        silent: ms(100),
+        load: ms(3000),
+        pulse: ms(1000),
+    };
+    let cdp = Cdp::start(to_chrome, from_chrome, limits);
     let me = Arc::new(Session {
         root: "t_1".into(),
         headed: false,
@@ -159,4 +184,34 @@ async fn a_crashed_page_says_so_at_once_and_another_address_brings_the_tab_back(
     assert!(began.elapsed() < Duration::from_secs(5));
     let at = s.navigate(&tab.id, "http://localhost/").await.unwrap();
     assert_eq!(at.0, "http://localhost/");
+}
+
+#[tokio::test]
+async fn a_page_that_hangs_costs_one_long_wait_and_another_address_brings_the_tab_back() {
+    let s = session();
+    let tab = s.new_tab(None, false).await.unwrap();
+    s.navigate(&tab.id, HANG).await.unwrap();
+    let began = Instant::now();
+    let e = s.snapshot(&tab.id).await.unwrap_err();
+    assert!(unanswered(&e), "{e:?}");
+    assert!(began.elapsed() < Duration::from_secs(1));
+    assert!(s.is_sick().await);
+    s.check_pulse().await;
+    assert!(s.is_alive());
+    let at = s.navigate(&tab.id, "http://localhost/").await.unwrap();
+    assert_eq!(at.0, "http://localhost/");
+    assert!(began.elapsed() < Duration::from_secs(3));
+    assert!(!s.is_sick().await);
+}
+
+#[tokio::test]
+async fn a_browser_that_says_nothing_is_given_up_and_whoever_waits_hears_it() {
+    let s = session();
+    let tab = s.new_tab(None, false).await.unwrap();
+    let _ = s.navigate(&tab.id, FREEZE).await;
+    assert!(s.is_alive());
+    let (waits, ()) = tokio::join!(s.where_is(&tab.id), s.check_pulse());
+    let e = waits.unwrap_err();
+    assert!(e.body.message.contains("exited"), "{e:?}");
+    assert!(!s.is_alive());
 }

@@ -32,6 +32,8 @@ pub struct Details {
 #[serde(default)]
 pub struct Alternative {
     pub choice: String,
+    /// The page of the mockup that shows it.
+    pub page: Option<String>,
     #[serde(flatten)]
     pub details: Details,
     pub snippet: Option<Snippet>,
@@ -45,6 +47,8 @@ pub struct Decision {
     pub task: Option<String>,
     pub background: Option<String>,
     pub choice: String,
+    /// The page of the mockup that shows `choice`.
+    pub page: Option<String>,
     pub why: String,
     pub alternative: Option<String>,
     pub snippet: Option<Snippet>,
@@ -57,6 +61,7 @@ pub struct Decision {
 #[derive(Debug, Clone, Copy)]
 pub struct Side<'a> {
     pub name: &'a str,
+    pub page: Option<&'a str>,
     pub details: Option<&'a Details>,
     pub snippet: Option<&'a Snippet>,
 }
@@ -67,16 +72,19 @@ impl Decision {
     pub fn sides(&self) -> Vec<Side<'_>> {
         let mut out = vec![Side {
             name: &self.choice,
+            page: self.page.as_deref(),
             details: Some(&self.details),
             snippet: self.snippet.as_ref(),
         }];
         out.extend(self.alternative.as_deref().map(|name| Side {
             name,
+            page: None,
             details: None,
             snippet: self.alternative_snippet.as_ref(),
         }));
         out.extend(self.alternatives.iter().map(|a| Side {
             name: &a.choice,
+            page: a.page.as_deref(),
             details: Some(&a.details),
             snippet: a.snippet.as_ref(),
         }));

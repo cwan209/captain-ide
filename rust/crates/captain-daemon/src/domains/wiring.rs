@@ -138,7 +138,7 @@ impl TaskDomains {
         connect(&verify, &trials, &trial_picks, &report);
         Self {
             new_repos: NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees)),
-            lessons: LessonBook::new(rt, store, &worktrees),
+            lessons: LessonBook::new(rt, store, &worktrees, &report),
             worktrees,
             asks,
             tasks,

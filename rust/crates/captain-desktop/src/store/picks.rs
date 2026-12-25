@@ -61,6 +61,15 @@ pub fn ask(row: Row) -> Ask {
     }
 }
 
+impl Data {
+    /// The eval of `task` is over and nothing is picked from it.
+    #[must_use]
+    pub fn waits_for_pick(&self, task: &str) -> bool {
+        self.asks()
+            .any(|a| a.kind == KIND && a.task_id.as_deref() == Some(task))
+    }
+}
+
 /// Nothing waits on `a`, one of these asks, any more: its task is over or gone, or the person
 /// started it without a pick.
 pub(super) fn is_past(d: &Data, a: &Ask) -> bool {

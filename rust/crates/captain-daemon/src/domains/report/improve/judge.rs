@@ -17,8 +17,8 @@ const MOST_EVIDENCE: usize = 6;
 const RULES: &str = r#"Below are facts that were counted over the finished and running tasks of one repository. A program called Quoll runs the tasks: a leader splits each into subtasks, workers do them, verifiers check them, and the person approves the plan at the start and should then be left alone.
 Name at most 3 things to change. What counts, in this order:
 1. The person's attention: being called back to a task after they approved its plan. Which of these calls needed a decision that only they could make? What else could Quoll have settled itself, asked in the plan, or left unsaid?
-2. Time.
-3. Tokens and money.
+2. Time: what waited for something it did not need, what was done twice, what ran one after the other. Little work at once while much had not begun ("Pace"), and long work on something already checked ("Again"), are causes like any other: weigh their minutes against those of repeated commands.
+3. Tokens and money: only when fewer than 3 things are worth it for the first two.
 
 One point for each cause, not for each call: put calls with the same cause together, and every fact it rests on in "facts". Look above all for work that is the same each time and needs no thinking, such as starting the site, making test data, signing in and opening a page: that can be ONE script in the repository, with the agent left to judge what it sees. Say so only when the commands of several runs show the same steps.
 Leave out: what the facts do not show; general good practice; what saves next to nothing (less than one call back, 5 minutes or 3 % of the money over all tasks); a check that found a real mistake; calls back that needed the person. Do not name a cheaper model unless the facts show that the work was simple. When nothing is worth it, answer {"points": []}.
@@ -107,7 +107,12 @@ fn steps(given: Vec<String>) -> Vec<String> {
 fn saves(on: &[&Fact]) -> Saves {
     if on.iter().any(|f| f.kind == FactKind::CalledBack) {
         Saves::Attention
-    } else if on.iter().any(|f| f.kind == FactKind::Repeated) {
+    } else if on.iter().any(|f| {
+        matches!(
+            f.kind,
+            FactKind::Pace | FactKind::Again | FactKind::Repeated
+        )
+    }) {
         Saves::Time
     } else {
         Saves::Tokens
@@ -125,7 +130,7 @@ fn saved(p: &Improvement) -> (f64, f64, f64) {
 
 /// The model's answer as findings, those that save most of what matters most first. One that
 /// rests on no fact is left out.
-pub fn points(answer: &str, facts: &Facts) -> Result<Vec<Improvement>, CaptainError> {
+pub fn points(answer: &str, facts: &Facts, lang: Lang) -> Result<Vec<Improvement>, CaptainError> {
     let said: Answered = serde_json::from_str(json(answer)).map_err(|e| {
         CaptainError::new(
             ErrorCode::Internal,
@@ -169,7 +174,7 @@ pub fn points(answer: &str, facts: &Facts) -> Result<Vec<Improvement>, CaptainEr
                 .iter()
                 .take(MOST_EVIDENCE)
                 .map(|f| Evidence {
-                    text: f.text.clone(),
+                    text: f.shown.pick(lang),
                     task_id: f.task_id.clone(),
                 })
                 .collect(),
@@ -191,6 +196,7 @@ pub fn points(answer: &str, facts: &Facts) -> Result<Vec<Improvement>, CaptainEr
 mod tests {
     use serde_json::json;
 
+    use super::super::shown::Shown;
     use super::*;
 
     fn fact(kind: FactKind, cost: Cost) -> Fact {
@@ -198,6 +204,7 @@ mod tests {
             kind,
             cost,
             text: format!("{kind:?}"),
+            shown: Shown::new("短", "short"),
             task_id: None,
         }
     }
@@ -235,7 +242,12 @@ mod tests {
             point(&["W1"], "tokens"), point(&["R1"], "time"), point(&["X9"], "made up"),
             point(&["C1", "C2", "R1"], "calls"),
         ]});
-        let got = points(&format!("Here:\n```json\n{answer}\n```"), &facts()).unwrap();
+        let got = points(
+            &format!("Here:\n```json\n{answer}\n```"),
+            &facts(),
+            Lang::Zh,
+        )
+        .unwrap();
         let titles: Vec<_> = got.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["calls", "time", "tokens"]);
         assert_eq!(
@@ -256,11 +268,12 @@ mod tests {
         );
         assert_eq!((got[0].before.len(), got[0].after.len()), (5, 0));
         assert_eq!(got[0].evidence.len(), 3);
+        assert_eq!(got[0].evidence[0].text, "短");
     }
 
     #[test]
     fn nothing_worth_it_is_an_answer_and_prose_is_none() {
-        assert_eq!(points("{\"points\": []}", &facts()).unwrap(), []);
-        assert!(points("I found nothing.", &facts()).is_err());
+        assert_eq!(points("{\"points\": []}", &facts(), Lang::En).unwrap(), []);
+        assert!(points("I found nothing.", &facts(), Lang::En).is_err());
     }
 }

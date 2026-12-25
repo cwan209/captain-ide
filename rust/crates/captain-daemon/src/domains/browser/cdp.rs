@@ -2,7 +2,7 @@
 //! message per NUL-terminated chunk). A pipe rather than a debugging port: a port on 127.0.0.1
 //! would let any process of the user (an agent's shell) drive the browser past every guard here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -13,8 +13,30 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::pipe;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-/// How long one CDP call may take before the caller gets an error.
-const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long to wait for an answer.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// A page on a very busy computer (load 100, Mac mini 12/25) answers within this, a stuck one
+    /// never does.
+    pub page: Duration,
+    /// A page that left the call before unanswered: a click is many calls.
+    pub silent: Duration,
+    /// `Page.navigate` answers once the server did, and a dev server compiles the page first.
+    pub load: Duration,
+    /// Chrome's own process: it answers at any load, or it is dead.
+    pub pulse: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            page: Duration::from_secs(15),
+            silent: Duration::from_secs(3),
+            load: Duration::from_secs(45),
+            pulse: Duration::from_secs(10),
+        }
+    }
+}
 
 /// A message Chrome sent on its own: `method`, `params`, and the target session it came from.
 #[derive(Debug, Clone)]
@@ -29,9 +51,12 @@ type Pending = HashMap<u64, oneshot::Sender<Result<Value, String>>>;
 pub struct Cdp {
     out: mpsc::UnboundedSender<Vec<u8>>,
     pending: Mutex<Pending>,
+    /// Pages (by session) that left a call unanswered and said nothing since.
+    silent: Mutex<HashSet<String>>,
     next: AtomicU64,
     events: broadcast::Sender<CdpEvent>,
     closed: AtomicBool,
+    limits: Limits,
 }
 
 impl std::fmt::Debug for Cdp {
@@ -42,22 +67,40 @@ impl std::fmt::Debug for Cdp {
     }
 }
 
+const NO_ANSWER: &str = "no answer from the page";
+
+/// Whether a call failed because its page said nothing.
+#[must_use]
+pub fn unanswered(e: &CaptainError) -> bool {
+    e.body.message.ends_with(NO_ANSWER)
+}
+
+fn exited() -> CaptainError {
+    cdp_error("the browser has exited").with_hint("capi browser open <url> starts it again")
+}
+
 fn cdp_error(msg: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, msg)
 }
 
 impl Cdp {
     /// Start reading and writing: `to_chrome` is Chrome's fd 3, `from_chrome` its fd 4.
-    pub fn start(to_chrome: pipe::Sender, from_chrome: pipe::Receiver) -> Arc<Self> {
+    pub fn start(
+        to_chrome: pipe::Sender,
+        from_chrome: pipe::Receiver,
+        limits: Limits,
+    ) -> Arc<Self> {
         let (out, rx) = mpsc::unbounded_channel();
         // Screencast frames are large and frequent; a slow listener lags rather than blocks.
         let (events, _) = broadcast::channel(4096);
         let me = Arc::new(Self {
             out,
             pending: Mutex::new(HashMap::new()),
+            silent: Mutex::new(HashSet::new()),
             next: AtomicU64::new(1),
             events,
             closed: AtomicBool::new(false),
+            limits,
         });
         tokio::spawn(write_loop(to_chrome, rx));
         tokio::spawn(read_loop(Arc::downgrade(&me), from_chrome));
@@ -93,7 +136,7 @@ impl Cdp {
         session: Option<&str>,
     ) -> Result<Value, CaptainError> {
         if self.is_closed() {
-            return Err(cdp_error("the browser has exited"));
+            return Err(exited());
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
@@ -107,26 +150,73 @@ impl Cdp {
             .is_err()
         {
             self.forget(id);
-            return Err(cdp_error("the browser has exited"));
+            return Err(exited());
         }
-        match tokio::time::timeout(CALL_TIMEOUT, rx).await {
+        let loads = method == "Page.navigate";
+        let limit = match session {
+            _ if loads => self.limits.load,
+            Some(s) if self.is_silent(s) => self.limits.silent,
+            _ => self.limits.page,
+        };
+        match tokio::time::timeout(limit, rx).await {
             Ok(Ok(Ok(v))) => Ok(v),
             // Its page or another agent closed the tab in the middle of this command.
             Ok(Ok(Err(msg))) if msg.contains("with given id") && msg.contains("found") => Err(
                 CaptainError::new(ErrorCode::NotFound, "the tab was closed meanwhile")
                     .with_hint("capi browser list shows the open tabs"),
             ),
+            Ok(Ok(Err(_))) if self.is_closed() => Err(exited()),
             Ok(Ok(Err(msg))) => Err(cdp_error(format!("{method}: {msg}"))),
-            Ok(Err(_)) => Err(cdp_error("the browser has exited")),
+            Ok(Err(_)) => Err(exited()),
             Err(_) => {
                 self.forget(id);
-                Err(
-                    cdp_error(format!("{method}: no answer from the browser")).with_hint(
-                        "the page may be stuck in a script: close the tab and open it again",
-                    ),
-                )
+                if let Some(s) = session.filter(|_| !loads) {
+                    self.silent().insert(s.to_owned());
+                }
+                Err(if loads {
+                    cdp_error("the page's server did not answer").with_hint(
+                        "see the output of the dev server; capi browser goto tries again",
+                    )
+                } else {
+                    cdp_error(format!("{method}: {NO_ANSWER}")).with_hint(
+                        "a script of the page may never end, or this computer is very busy: capi browser reload or goto starts the page afresh",
+                    )
+                })
             }
         }
+    }
+
+    fn silent(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.silent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn is_silent(&self, session: &str) -> bool {
+        self.silent().contains(session)
+    }
+
+    /// Asks Chrome itself, not a page. Without an answer it counts as gone: every call that waits
+    /// fails at once, and the next `browser open` starts another.
+    pub async fn check_pulse(&self) {
+        let version = self.call("Browser.getVersion", json!({}), None);
+        if tokio::time::timeout(self.limits.pulse, version)
+            .await
+            .is_err()
+        {
+            self.give_up();
+        }
+    }
+
+    pub fn give_up(&self) {
+        tracing::warn!("the browser does not answer: giving it up");
+        self.close();
+    }
+
+    /// Whether a page still says something.
+    pub async fn page_answers(&self, session: &str) -> bool {
+        let one = json!({ "expression": "1" });
+        let call = self.call("Runtime.evaluate", one, Some(session));
+        let r = tokio::time::timeout(self.limits.silent, call).await;
+        r.is_ok_and(|r| r.is_ok())
     }
 
     /// Send without waiting (request interception must not hold the event loop).
@@ -152,6 +242,9 @@ impl Cdp {
             .and_then(Value::as_str)
             .map(str::to_owned);
         if let Some(id) = m.get("id").and_then(Value::as_u64) {
+            if let Some(s) = &session {
+                self.silent().remove(s);
+            }
             let Some(tx) = self
                 .pending
                 .lock()

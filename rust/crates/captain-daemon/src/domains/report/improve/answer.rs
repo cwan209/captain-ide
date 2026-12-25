@@ -108,9 +108,10 @@ impl Report {
         let (found, cost_usd) = if facts.tasks.is_empty() {
             (Vec::new(), 0.0)
         } else {
+            let lang = Lang::parse(p.lang.as_deref());
             let asked = Asked {
                 system: SYSTEM,
-                prompt: prompt(&facts, Lang::parse(p.lang.as_deref())),
+                prompt: prompt(&facts, lang),
                 model: self
                     .rt
                     .config
@@ -127,7 +128,7 @@ impl Report {
                 .with_hint("try again; `capi doctor` shows whether Claude works here")
             })?;
             (
-                points(&answer.text, &facts)?,
+                points(&answer.text, &facts, lang)?,
                 answer.cost_usd.unwrap_or(0.0),
             )
         };

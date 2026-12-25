@@ -12,10 +12,20 @@ pub(crate) use service::reworded_since;
 
 use crate::config::DaemonConfig;
 
-/// The verifier's model (`CAPTAIN_VERIFIER_MODEL`, default haiku); plan checkers use it too.
+/// The verifier's model (`CAPTAIN_VERIFIER_MODEL`, default haiku).
 #[must_use]
 pub fn verifier_model(cfg: &DaemonConfig) -> String {
     cfg.var("CAPTAIN_VERIFIER_MODEL")
         .unwrap_or("haiku")
+        .to_owned()
+}
+
+/// The plan checker's model: `CAPTAIN_VERIFIER_MODEL` when it is set, else opus. On two real plans
+/// with six known surprises, three checks each (12/25), opus reported 16 of 18, sonnet 8 and haiku 4;
+/// haiku's other findings were mostly wrong. It costs about $0.37 a plan and is read once.
+#[must_use]
+pub fn plan_checker_model(cfg: &DaemonConfig) -> String {
+    cfg.var("CAPTAIN_VERIFIER_MODEL")
+        .unwrap_or("opus")
         .to_owned()
 }

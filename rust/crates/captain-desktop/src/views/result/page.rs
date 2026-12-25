@@ -16,6 +16,8 @@ use serde_json::Value;
 
 use super::dropped;
 use super::model::{self, Criterion, Replies, Sub};
+use super::tables::Drawn;
+use super::tables_view::{self, TablesView};
 use super::words::split;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -56,6 +58,7 @@ struct Read {
     dropped: Option<String>,
     /// The task was reopened after its verdict, which is then an earlier round's.
     old_verdict: bool,
+    tables: Option<Drawn>,
     failed: Option<String>,
 }
 
@@ -73,6 +76,10 @@ pub struct ResultTab {
     read: Option<Read>,
     /// The words shown, laid out.
     body: Option<Body>,
+    /// The tables it made, drawn.
+    tables: Option<TablesView>,
+    /// Why the last check did not pass, laid out.
+    why: Option<(String, Entity<TextViewState>)>,
     /// What the person unfolded.
     all_words: bool,
     all_checks: bool,
@@ -105,6 +112,8 @@ impl ResultTab {
             files,
             read: None,
             body: None,
+            tables: None,
+            why: None,
             all_words: false,
             all_checks: false,
             read_at: None,
@@ -125,6 +134,8 @@ impl ResultTab {
             task.clone_into(&mut self.task);
             self.read = None;
             self.body = None;
+            self.tables = None;
+            self.why = None;
             self.all_words = false;
             self.all_checks = false;
             self.read_at = None;
@@ -156,7 +167,7 @@ impl ResultTab {
         let result = self.call(&model::result_call(&self.task), cx);
         let (method, params) = verdicts::fetch(&self.task);
         let judged = self.call(&Call::new(method, params, ""), cx);
-        let task = self.task.clone();
+        let (store, task) = (self.store.clone(), self.task.clone());
         let cancelled = self.cancelled.clone();
         self.reading = Some(cx.spawn(async move |this, cx| {
             let mut read = Read::default();
@@ -189,6 +200,7 @@ impl ResultTab {
                 .outcome
                 .filter(|_| !way.outcome_old)
                 .map(|(text, tone, _)| (text, tone));
+            read.tables = tables_view::read(&store, &task, cx).await;
             let _ = this.update(cx, |this, cx| this.show(read, cx));
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
@@ -218,7 +230,8 @@ impl ResultTab {
         Some(items)
     }
 
-    fn show(&mut self, read: Read, cx: &mut Context<Self>) {
+    fn show(&mut self, mut read: Read, cx: &mut Context<Self>) {
+        self.tables = TablesView::next(self.tables.take(), read.tables.take(), cx);
         let words = match &read.replies.reply {
             Some(r) => Some(&r.text),
             None => read.note.as_ref(),
@@ -231,6 +244,15 @@ impl ResultTab {
                 let (first, rest) = split(&words);
                 let (first, rest) = (md(first), (!rest.is_empty()).then(|| md(rest)));
                 Body { words, first, rest }
+            });
+        }
+        let why = model::why(&read.verdicts);
+        if self.why.as_ref().map(|(w, _)| w) != why.as_ref() {
+            self.why = why.map(|w| {
+                // Each line of a command's output on its own.
+                let lines = w.replace('\n', "  \n");
+                let md = cx.new(|cx| TextViewState::markdown(&as_meant(&lines), cx));
+                (w, md)
             });
         }
         self.read = Some(read);
@@ -260,6 +282,9 @@ impl ResultTab {
             return Some(muted("result-none", text.into(), cx));
         }
         let Some(body) = &self.body else {
+            if self.store.read(cx).data().waits_for_pick(&self.task) {
+                return Some(self.to_pick(cx));
+            }
             let text = match (&read.failed, done) {
                 (Some(e), _) => e.clone(),
                 (None, true) => t!(
@@ -307,6 +332,24 @@ impl ResultTab {
                 .children(rest)
                 .into_any_element(),
         )
+    }
+
+    /// Its versions are done and none is picked yet: they are on the page beside this one.
+    fn to_pick(&self, cx: &Context<Self>) -> AnyElement {
+        let id = self.task.clone();
+        let text = t!(
+            "评测的几个版本做完了。选一个，它的结果就会显示在这里。",
+            "The versions of the eval are done. Pick one, and its result shows here."
+        );
+        let go = parts::primary("result-pick", t!("去选", "Pick one")).on_click(move |_, _, cx| {
+            let (id, tab) = (id.clone(), TaskTab::Trial);
+            nav::go(Route::Task { id, tab }, cx);
+        });
+        v_flex()
+            .gap_3()
+            .child(muted("result-none", text.into(), cx))
+            .child(h_flex().child(go))
+            .into_any_element()
     }
 
     fn words(id: &'static str, md: &Entity<TextViewState>, cx: &Context<Self>) -> AnyElement {
@@ -509,12 +552,22 @@ impl Render for ResultTab {
             .iter()
             .any(|c| matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)));
         let passed = head.tone == Tone::Success;
+        let why = (self.why.as_ref())
+            .filter(|_| n.verdict.as_ref().is_some_and(|v| v.result != "pass"))
+            .map(|(_, md)| Self::words("result-why", md, cx));
         let by = head.by.clone().filter(|_| passed);
         let checks = (!checks.is_empty()).then(|| self.checks(&checks, by, cx));
         let (first, checks) = if wrong {
             (checks, None)
         } else {
             (None, checks)
+        };
+        let tables = self.tables.as_ref().map(TablesView::show);
+        // Of a task with parts they are one thing among others.
+        let (tables, more_tables) = if subs.is_empty() {
+            (tables, None)
+        } else {
+            (None, tables)
         };
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
         scroll::page(
@@ -546,8 +599,11 @@ impl Render for ResultTab {
                             )
                             .children(dropped.map(|text| muted("result-dropped", text, cx))),
                     )
+                    .children(why)
                     .children(first)
+                    .children(tables)
                     .children(answer)
+                    .children(more_tables)
                     .when(!self.files.read(cx).is_empty(), |c| {
                         c.child(self.files.clone())
                     })

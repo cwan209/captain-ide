@@ -10,17 +10,27 @@ use super::{Action, all, own_lines, regex, without};
 /// make it no plain order.
 static SOLVE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)(?:如果|要是|若)?还?有(?:合并)?冲突(?:的话)?[，, ]*(?:你|就|请|先|自己|直接)*(?:解决|处理|修)(?:一下|掉|好|了)?[，, ]*(?:(?:之?后)?再)?|",
+        r"(?i)(?:如果|要是|若)?还?有(?:合并)?冲突(?:的话)?[，, ]*(?:你|就|请|先|自己|直接)*(?:解决|处理|修|解)(?:一下|掉|好|了)?[，, ]*(?:(?:之?后)?再)?|",
+        r"解(?:决)?完(?:了|之?后)?(?:就|再)?(?:接着|继续)合并?|",
         r"(?:你|请|先|自己)*(?:把冲突|解决冲突|处理冲突)(?:解决|处理)?(?:一下|掉|好|了)?[，, ]*(?:然后)?(?:(?:之?后)?再)?|",
         r"\b(?:and |but )?if (?:there (?:is|are)|there['’]s|it has|they have) (?:an?y? )?(?:merge )?conflicts?,? (?:please |just |first )*(?:resolve|fix|solve) (?:it|them|those|that)\b(?: first)?|",
         r"\b(?:and |then |but )?(?:please )?(?:resolve|fix|solve) (?:any |the |all )?(?:merge )?conflicts?\b(?: first)?(?: if (?:there are )?any\b)?(?:,? (?:and )?then\b)?",
     ))
 });
 
-/// `words` without that, where the order is to merge.
+/// That nobody has to ask them again. "三个都合了吧，有冲突就解掉，不用再问我" was refused, and so it was
+/// asked about (real Claude, 12/25).
+static UNASKED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?:就|都)?(?:不用|不必|不需要|无需|别|不要)\s*再?(?:来|回来)?(?:问我|找我确认|跟我确认|和我确认|问|确认)了?(?:[，, ]|$|[。；;！!\n])|",
+        r"\b(?:and |then )?(?:no need to|you (?:do not|don['’]?t) (?:need|have) to|(?:do not|don['’]?t)) (?:ask|check with) (?:me )?(?:again|first)?\b",
+    ))
+});
+
+/// `words` without these two, where the order is to merge.
 pub(super) fn without_solving(words: &str, action: Action) -> String {
     if action == Action::Merge {
-        without(&SOLVE, words)
+        without(&UNASKED, &without(&SOLVE, words))
     } else {
         words.to_owned()
     }
@@ -39,6 +49,24 @@ mod tests {
     use super::super::tests::{PR, ok};
     use super::{Action, says_to_solve};
 
+    /// The order of the real run.
+    #[test]
+    fn nobody_has_to_ask_again() {
+        let chat = [format!("{PR} is ready")];
+        let chat = [chat[0].as_str()];
+        for words in ["合了吧，不用再问我了", "merge 41, no need to ask me again"] {
+            assert!(ok(words, &chat, Action::Merge, None), "{words}");
+            assert!(!takes_back(words, Action::Merge), "{words}");
+        }
+        for words in [
+            "不用再问我",
+            "41 先别合，不用再问我",
+            "合并 41 前别问我以外的人",
+        ] {
+            assert!(!ok(words, &chat, Action::Merge, None), "{words}");
+        }
+    }
+
     #[test]
     fn an_order_may_say_to_solve_conflicts_first() {
         let chat = [format!("{PR} is ready")];
@@ -52,6 +80,7 @@ mod tests {
             "merge 41, and resolve any conflicts first",
             "Merge it. If there are conflicts, fix them first",
             "fix the merge conflicts, then merge 41",
+            "41 合了吧，有冲突就解掉，不用再问我",
         ] {
             assert!(ok(words, &chat, Action::Merge, None), "{words}");
             assert!(says_to_solve(words), "{words}");

@@ -6,6 +6,7 @@ mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Node, Verdict};
+use captain_desktop::store::picks;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -238,4 +239,78 @@ fn a_long_answer_shows_its_first_paragraph(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("result-rest").is_some()));
     app.window(cx, |w, cx| w.click("result-more", cx));
     app.window(cx, |w, _| assert!(w.try_find("result-rest").is_none()));
+}
+
+/// Six tables were named once in a paragraph and nowhere shown (Luke 12/25).
+#[gpui_kit::test]
+fn the_tables_a_task_made_are_drawn_above_its_words(cx: &mut TestAppContext) {
+    let app = open(cx, json!({"reply": null, "subtasks": []}));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", "建好了。"), "subtasks": []}),
+                    "code.diff" => json!({"files": [
+                        {"path": "db/1.sql", "status": "added"}, {"path": "a.ts", "status": "added"}]}),
+                    "code.read" if params["path"] == "db/1.sql" => json!({"content":
+                        "CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (a_id int REFERENCES a(id));"}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |_| {});
+    app.window(cx, |w, _| {
+        let (tables, answer) = (w.find("result-tables"), w.find("result-answer"));
+        assert_eq!(tables.label(), Some("2 张表"));
+        assert!(tables.bounds().origin.y < answer.bounds().origin.y);
+    });
+}
+
+/// "Check: failed" stood there alone; why it failed was on another page.
+#[gpui_kit::test]
+fn a_failed_command_says_why(cx: &mut TestAppContext) {
+    let app = open(cx, json!({"reply": null, "subtasks": []}));
+    app.window(cx, |w, _| assert!(w.try_find("result-why").is_none()));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "verdict.list" => json!({"items": [{"stage": "commands", "result": "fail",
+                        "summary": "`make lint` failed:\nbad line 3"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |n| {
+        n.verdict = Some(Verdict {
+            stage: "commands".into(),
+            result: "fail".into(),
+            ..Verdict::default()
+        });
+    });
+    app.window(cx, |w, _| {
+        let (why, checks) = (w.find("result-why"), w.find("result-checks"));
+        assert!(why.bounds().origin.y < checks.bounds().origin.y);
+        assert_eq!(checks.label(), Some("Acceptance Criteria 2"));
+    });
+}
+
+#[gpui_kit::test]
+fn versions_to_pick_from_are_one_press_away(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let done = data.nodes.iter_mut().find(|n| n.id == "t_a").unwrap();
+    (done.display_state, done.current_run_id) = ("ready".into(), None);
+    data.picks = vec![picks::ask(picks::Row {
+        id: "tr_1".into(),
+        task_id: "t_a".into(),
+        state: "done".into(),
+        ended_at: None,
+    })];
+    let app = support::open(cx, data);
+    app.go(cx, at("t_a"));
+    app.window(cx, |w, cx| w.click("result-pick", cx));
+    let (id, tab) = ("t_a".into(), TaskTab::Trial);
+    assert_eq!(app.route(cx), Route::Task { id, tab });
 }

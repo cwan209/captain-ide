@@ -26,7 +26,7 @@ import { acquireRun, lockForRun } from '../../test/runs/runs.ts';
 import { OUR_NAMES, RELEASE_REPO } from '../release/ci-run.ts';
 import { buildBytes, CHECK_DIR, dropBuild, freeBytes } from './kept-build.ts';
 import {
-  BUILD_BYTES,
+  buildOf,
   cargoSteps,
   cleanEnv,
   diskProblem,
@@ -43,6 +43,7 @@ import {
   Refused,
   scopeOf,
   STATUS,
+  stepProblem,
   stopped,
   type Scope,
   type Step,
@@ -109,13 +110,13 @@ function needDisk(need: number): void {
 }
 
 /** Room for the whole build, of which a kept one is already on the disk. */
-function needBuildRoom(): void {
+function needBuildRoom(build: number): void {
   const kept = buildBytes(dir);
-  const missing = Math.max(0, BUILD_BYTES.check - kept);
+  const missing = Math.max(0, build - kept);
   if (kept > 0 && diskProblem(freeBytes(), missing) !== '') {
     dropBuild(dir);
     say('deleted the kept build: the disk runs short');
-    needDisk(BUILD_BYTES.check);
+    needDisk(build);
     return;
   }
   needDisk(missing);
@@ -234,7 +235,6 @@ let tested = wanted;
 const started = Date.now();
 try {
   status(wanted, 'pending', 'running on the Mac mini');
-  needBuildRoom();
   tested = checkout();
   status(
     wanted.filter((t) => !tested.includes(t)),
@@ -243,6 +243,7 @@ try {
   );
   if (tested.length === 0) throw new Error('nothing left to test');
   const what = scope();
+  needBuildRoom(buildOf(what));
   say(
     `${tested.map((t) => `${t.name} (${t.sha})`).join(', ')}: ${what.label}; logs and screenshots in ${report}`,
   );
@@ -253,7 +254,8 @@ try {
     // The driver writes its screenshots and recording to the directory it runs in.
     const cwd = step.stdin === undefined ? join(dir, 'rust') : join(report, 'real');
     mkdirSync(cwd, { recursive: true });
-    needDisk(0);
+    const full = stepProblem(freeBytes());
+    if (full !== '') throw new NoRoom(full);
     const t = Date.now();
     say(`${step.name}: ${step.cmd.join(' ')}`);
     // The driver opens a real window, which other tests on this Mac do too: one at a time.

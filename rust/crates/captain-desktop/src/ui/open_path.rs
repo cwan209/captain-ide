@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use captain_client::editor::{self, Target as Code};
 use captain_client::{CallOptions, Env};
+use captain_web::folder::is_page;
 use gpui_kit::{App, AppContext as _, Global, Task};
 use serde_json::json;
 
@@ -128,7 +129,7 @@ fn open_as(
         }
         Ok(There::Page(page, picture)) => {
             cx.update(|cx| {
-                if !beside::show_picture(picture, cx) {
+                if !(beside::show_picture(picture, cx) || shown_here(&page, cx)) {
                     cx.open_with_system(&page);
                 }
             });
@@ -236,7 +237,12 @@ fn root_of(made: &Made, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
     })
 }
 
-/// A page, a PDF or a picture: the browser or Preview shows it and runs nothing on this machine. The
+/// A web page is shown in the app (Luke 12/25: no switch to the browser).
+fn shown_here(file: &Path, cx: &mut App) -> bool {
+    is_page(file) && beside::show_web(file.to_owned(), cx)
+}
+
+/// A page, a PDF or a picture: the app, the browser or Preview shows it and runs nothing on this machine. The
 /// real file decides, not the name of a link to it.
 fn shown_by_system(file: &Path) -> Option<PathBuf> {
     let real = file.canonicalize().ok()?;
@@ -265,8 +271,14 @@ fn open_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String, 
         return Task::ready(None);
     }
     if let Some(page) = shown_by_system(&full) {
-        cx.open_with_system(&page);
-        return Task::ready(None);
+        return cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                if !shown_here(&page, cx) {
+                    cx.open_with_system(&page);
+                }
+            });
+            None
+        });
     }
     open(Target::File(refs(name)), root.into_iter().collect(), cx)
 }
