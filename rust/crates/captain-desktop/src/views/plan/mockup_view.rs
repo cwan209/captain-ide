@@ -9,8 +9,8 @@ use captain_client::CallOptions;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FontWeight, SharedString, TestSupportExt as _, Window, div,
-    px,
+    AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription, TestSupportExt as _,
+    Window, div, px,
 };
 use serde_json::json;
 
@@ -42,6 +42,8 @@ pub(super) struct Open {
     /// The hash of the file that `view` shows.
     of: Option<String>,
     view: Option<Entity<WebView>>,
+    /// Hears when a link in the mockup leads to another page.
+    seen: Option<Subscription>,
     failed: Option<String>,
 }
 
@@ -127,7 +129,9 @@ impl PlanPage {
                         let now = nav::navigator(cx).read(cx).current().clone();
                         let here = move |cx: &App| *nav::navigator(cx).read(cx).current() == now;
                         p.mockup.failed = None;
-                        p.mockup.view = Some(WebView::new(file, Rc::new(here), cx));
+                        let view = WebView::new(file, Rc::new(here), cx);
+                        p.mockup.seen = Some(cx.observe(&view, |p, v, cx| p.page_moved(&v, cx)));
+                        p.mockup.view = Some(view);
                         p.show_page(cx);
                     }
                     Ok(None) => p.mockup_failed(String::new()),
@@ -137,6 +141,20 @@ impl PlanPage {
             });
         })
         .detach();
+    }
+
+    /// A comment is on the page the person is at, also when a link in the mockup led there.
+    pub(super) fn page_moved(&mut self, view: &Entity<WebView>, cx: &mut Context<Self>) {
+        let Some(m) = shown(&self.data) else { return };
+        let at = match view.read(cx).at() {
+            // The top of the file: its first page.
+            "" => m.pages.first().map(|p| p.at.clone()),
+            at => Some(at.to_owned()),
+        };
+        if self.mockup.at.is_some() && self.mockup.at != at {
+            self.mockup.at = at;
+            cx.notify();
+        }
     }
 
     /// The next look asks for the file again.
@@ -224,7 +242,8 @@ impl PlanPage {
     fn mockup_bar(&self, m: &Mockup, at: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity().downgrade();
         let addresses: Vec<String> = m.pages.iter().map(|p| p.at.clone()).collect();
-        let on = addresses.iter().position(|a| a == at).unwrap_or(0);
+        // None is on where a link led to a page that the leader did not name.
+        let on = (addresses.iter().position(|a| a == at)).unwrap_or(addresses.len());
         let turn = {
             let this = this.clone();
             move |i: usize, _: &mut Window, cx: &mut App| {

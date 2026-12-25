@@ -2,6 +2,8 @@
 //! on a page. What the page itself shows needs a Mac.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::rc::Rc;
+
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root};
 use serde_json::json;
@@ -12,6 +14,7 @@ use super::page_tests::calls;
 use super::parts::Alternative;
 use super::parts_view_tests::open_demo;
 use crate::store::Store;
+use crate::views::web::view::WebView;
 
 fn page(title: &str, at: &str) -> Page {
     Page {
@@ -89,9 +92,15 @@ fn a_page_opens_large_and_its_look_can_be_picked(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_comment_goes_to_the_page_on_show(cx: &mut TestAppContext) {
+fn a_comment_goes_to_the_page_that_a_link_led_to(cx: &mut TestAppContext) {
     let (h, view, store) = with_mockup(cx);
     click(h, "plan-mockup-0", cx);
+    // A link in the first page led to one that the leader did not name.
+    view.update(cx, |p, cx| {
+        let web = WebView::new("/nowhere.html".into(), Rc::new(|_| true), cx);
+        web.update(cx, |w, cx| w.show("#thanks", 1280, cx));
+        p.page_moved(&web, cx);
+    });
     click(h, "plan-mockup-comment", cx);
     cx.update_window(h.into(), |_, window, cx| {
         view.update(cx, |p, cx| {
@@ -105,6 +114,6 @@ fn a_comment_goes_to_the_page_on_show(cx: &mut TestAppContext) {
     let sent = calls(cx, &store, "comment.add");
     let p = &sent[0].params;
     assert_eq!(p["field"], "mockup");
-    let spot = json!({"page": "#home-a", "hash": "a".repeat(64), "width": 1280});
+    let spot = json!({"page": "#thanks", "hash": "a".repeat(64), "width": 1280});
     assert_eq!(p["spot"], spot);
 }
