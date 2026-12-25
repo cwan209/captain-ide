@@ -1,5 +1,7 @@
 // Real Claude, 12/24: while the person merged stacked PRs one by one, twelve messages came in twelve
 // minutes. The PRs that wait now stand in one list, and a new one takes the place of the last.
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { branchOf, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
@@ -83,10 +85,14 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
   );
 
   // Real Claude, 12/25: a list sent 19 seconds after a merge called the merged PRs ready to merge.
-  test('a list that GitHub has news about is not sent', async () => {
+  // The daemon may have read the news by itself while Quoll wrote (exploratory test, 12/25).
+  test.each([
+    ['', false],
+    [', also when it came while the list was written', true],
+  ])('a list that GitHub has news about is not sent%s', async (_, meanwhile) => {
     const w = await world({
       github: { viewer: 'luke' },
-      agents: { captain: 'captain-pr-list-moved' },
+      agents: { captain: meanwhile ? 'captain-pr-list-meanwhile' : 'captain-pr-list-moved' },
     });
     const pr = async (number: number) => {
       const { task } = await w.capJson<{ task: Task }>`task new ${`T${String(number)}`}`;
@@ -101,11 +107,20 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     ]);
     await w.capJson`source add gh-mine --kind github-pr`;
     await w.capJson`source poll gh-mine`;
-    w.github?.set([
-      { ...seven, state: 'MERGED' },
-      { ...eight, state: 'OPEN' },
-    ]);
+    const merge = () =>
+      w.github?.set([
+        { ...seven, state: 'MERGED' },
+        { ...eight, state: 'OPEN' },
+      ]);
+    if (!meanwhile) merge();
     await w.capJson`captain send ${'hello'}`;
+    if (meanwhile) {
+      const writing = join(w.home, 'writing');
+      await expect.poll(() => existsSync(writing), { timeout: 30_000 }).toBe(true);
+      merge();
+      await w.capJson`source poll gh-mine`;
+      writeFileSync(join(w.home, 'seen'), '');
+    }
     const said = async () =>
       (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items
         .filter((m) => m.origin === 'captain_say' && m.kind === 'assistant_text')

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use captain_core::domains::captain::CaptainHistoryParams;
@@ -22,6 +22,7 @@ use crate::domains::sources::service::Sources;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::subscriptions::service::Observed;
 use crate::domains::verify::in_flight::InFlightFile;
+use crate::own_lock;
 
 /// Starts the history row that names a list and the one it replaces, `-` for none:
 /// `pr-list <new> <old>`. The desktop hides the old one (`views/captain/chat.rs`).
@@ -37,6 +38,19 @@ const AT_MOST_MS: i64 = 60_000;
 /// How long a list waits for GitHub's word on its PRs.
 const LOOK: Duration = Duration::from_secs(8);
 const AT_HAND_MS: i64 = 2 * 3_600_000;
+
+const MERGED: &str = "is merged";
+const CLOSED: &str = "is closed without merging";
+
+/// What GitHub can say of a PR that makes the words of a list wrong, and how the PR stands then for
+/// good: a source forgets some PRs once they ended.
+const MOVES: [(&str, Option<&str>); 5] = [
+    ("pr.merged", Some(MERGED)),
+    ("pr.closed", Some(CLOSED)),
+    ("pr.conflict", None),
+    ("pr.ci_failed", None),
+    ("pr.ci_passed", None),
+];
 
 /// The list that stands in the chat now.
 fn standing(items: &[CaptainMessage]) -> Option<&CaptainMessage> {
@@ -111,8 +125,8 @@ fn how(pr: &PrStatus) -> &'static str {
         pr.mergeable.as_str(),
         pr.checks.as_deref(),
     ) {
-        ("MERGED", ..) => "is merged",
-        ("CLOSED", ..) => "is closed without merging",
+        ("MERGED", ..) => MERGED,
+        ("CLOSED", ..) => CLOSED,
         (_, "CONFLICTING", _) => "has conflicts, so it cannot be merged yet; Quoll sees to them",
         (.., Some("SUCCESS")) => "its checks passed",
         (.., Some("FAILURE" | "ERROR")) => "its checks failed, so it is not to be merged yet",
@@ -173,6 +187,27 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
 pub(super) struct Ended {
     keys: InFlightFile<i64>,
     sources: OnceLock<Arc<Sources>>,
+    news: Mutex<News>,
+}
+
+/// News of PRs that came by itself, for a list being written: the look right before it is sent
+/// finds nothing new then.
+#[derive(Debug, Default)]
+struct News {
+    /// When each PR moved last, and how it ended.
+    at: HashMap<String, (i64, Option<&'static str>)>,
+    /// What a refused list was told of each PR, and in which turn: it is not refused for that again.
+    told: HashMap<String, (String, &'static str)>,
+}
+
+/// When the turn began that a list is written in.
+fn began(c: &Core, turn: &str) -> Result<Option<i64>, CaptainError> {
+    let page = c.captain_history(&CaptainHistoryParams {
+        limit: Some(LOOK_BACK),
+        cursor: None,
+    })?;
+    let first = page.items.iter().filter(|m| m.turn_id == turn);
+    Ok(first.filter_map(|m| ms_from_iso(&m.created_at)).min())
 }
 
 impl Ended {
@@ -182,6 +217,7 @@ impl Ended {
         Self {
             keys,
             sources: OnceLock::new(),
+            news: Mutex::default(),
         }
     }
 }
@@ -206,15 +242,20 @@ impl Captain {
 
     /// The PRs of `list` that stand otherwise on GitHub than when Quoll wrote it, each with how.
     /// Nineteen seconds after a merge a new list said that the merged two can be merged, and
-    /// another named a conflict that was solved (real Claude, 12/25). A GitHub that does not answer
-    /// in time holds up no list.
+    /// another named a conflict that was solved (real Claude, 12/25). News that came while Quoll was
+    /// at the list counts too. A GitHub that does not answer in time holds up no list.
     async fn moved_meanwhile(&self, list: &str) -> Result<Vec<String>, CaptainError> {
         let Some(sources) = self.ended_prs.sources.get() else {
             return Ok(Vec::new());
         };
         let mut open = Vec::new();
         let mut ask = BTreeSet::new();
-        for key in self.store.query(|c| prs_named(c, list))? {
+        let turn = self.lock().chat.say_turn();
+        let (named, began) = self
+            .store
+            .query(|c| Ok((prs_named(c, list)?, began(c, &turn)?)))?;
+        let mut came = self.came_since(&named, began);
+        for key in named {
             let seen = sources.pr(&key)?;
             if let Some(status) = seen.status.filter(|s| s.state == "OPEN") {
                 ask.extend(seen.source);
@@ -229,14 +270,40 @@ impl Captain {
             }
         };
         let _ = tokio::time::timeout(LOOK, looks).await;
-        let mut moved = Vec::new();
+        let mut now = Vec::new();
         for (key, was) in open {
-            let now = sources.pr(&key)?.status.map(|s| how(&s));
-            if let Some(now) = now.filter(|now| *now != was) {
-                moved.push(format!("- {key}: {now}"));
+            if let Some(status) = sources.pr(&key)?.status {
+                let how = how(&status);
+                if how != was {
+                    came.retain(|(k, _)| *k != key);
+                    now.push((key, how));
+                }
             }
         }
-        Ok(moved)
+        for (key, ended) in came {
+            let seen = sources.pr(&key)?.status.map(|s| how(&s));
+            now.extend(seen.or(ended).map(|how| (key, how)));
+        }
+        let mut news = own_lock::lock(&self.ended_prs.news);
+        now.retain(|(key, how)| news.told.get(key) != Some(&(turn.clone(), *how)));
+        for (key, how) in &now {
+            news.told.insert(key.clone(), (turn.clone(), *how));
+        }
+        Ok(now.iter().map(|(k, how)| format!("- {k}: {how}")).collect())
+    }
+
+    /// Those of `named` that moved since the turn began, and how they ended.
+    fn came_since(
+        &self,
+        named: &[String],
+        began: Option<i64>,
+    ) -> Vec<(String, Option<&'static str>)> {
+        let news = own_lock::lock(&self.ended_prs.news);
+        let came = |key: &String| {
+            let (at, ended) = news.at.get(key)?;
+            (*at >= began?).then(|| (key.clone(), *ended))
+        };
+        named.iter().filter_map(came).collect()
     }
 
     /// A `source.observed` event.
@@ -244,8 +311,13 @@ impl Captain {
         let Some(o) = Observed::of_event(event) else {
             return;
         };
-        if matches!(o.change.kind.as_str(), "pr.merged" | "pr.closed") {
-            self.ended_prs.keys.set(&o.item_key, self.rt.clock.now_ms());
+        let (kind, now) = (o.change.kind.as_str(), self.rt.clock.now_ms());
+        if let Some((_, ended)) = MOVES.iter().find(|(k, _)| *k == kind) {
+            let mut news = own_lock::lock(&self.ended_prs.news);
+            news.at.insert(o.item_key.clone(), (now, *ended));
+        }
+        if matches!(kind, "pr.merged" | "pr.closed") {
+            self.ended_prs.keys.set(&o.item_key, now);
         }
     }
 

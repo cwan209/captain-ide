@@ -5,7 +5,7 @@ use captain_core::Core;
 use captain_core::domains::runs::{RunListParams, RunTrial};
 use captain_protocol::CaptainError;
 
-use super::person::{added, answered, answers, logged, of_one};
+use super::person::{added, answered, answers, asks_something, logged, of_one};
 
 /// The brief's section for `lines`, or nothing.
 pub(super) fn section(lines: &[String]) -> String {
@@ -62,7 +62,9 @@ pub(crate) fn to_version(
     let mut lines: Vec<String> = logged(c, task_id)?
         .into_iter()
         .filter(|i| of_one(&runs, "", &i.text))
-        .filter_map(|i| Some(format!("- {}", i.text.strip_prefix("note: ")?)))
+        .filter_map(|i| Some(i.text.strip_prefix("note: ")?.to_owned()))
+        .filter(|n| asks_something(n))
+        .map(|n| format!("- {n}"))
         .collect();
     let messages = lines.len();
     let mut asks = answered(c, task_id)?;

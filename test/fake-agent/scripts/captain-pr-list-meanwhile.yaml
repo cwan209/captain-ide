@@ -1,0 +1,6 @@
+# Quoll writes its list, and the daemon hears of a merge while it does.
+reply: 'Quoll: {input}'
+steps:
+  - sh: 'touch "$CAPTAIN_HOME/writing"; while [ ! -f "$CAPTAIN_HOME/seen" ]; do sleep 0.1; done'
+  - sh: 'capi captain say --pr-list "1. #7, 2. #8" || capi captain say --pr-list "1. #8, and #7 is merged"'
+  - stop: 'Up.'

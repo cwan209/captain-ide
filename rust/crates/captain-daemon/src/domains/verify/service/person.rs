@@ -80,6 +80,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
             } else if let Some(n) = text.strip_prefix("note: ")
                 && (n.starts_with(TYPED_MARK)
                     || captain_protocol::renamed(n).starts_with(RELAY_MARK))
+                && asks_something(n)
             {
                 person.push(format!("- {on}{n}"));
             }
@@ -111,6 +112,12 @@ pub(super) fn logged(c: &Core, task_id: &str) -> Result<Vec<HistoryItem>, Captai
     let mut past = c.task_past(task_id)?;
     past.retain(|i| i.kind == "task.logged");
     Ok(past)
+}
+
+/// Whether the note of what the person said has more than "go on" in it, which the app sends for
+/// a stopped agent: quoted, it stood among the requests that count as criteria.
+pub(super) fn asks_something(note: &str) -> bool {
+    !(note.split_once(": ")).is_some_and(|(_, said)| captain_protocol::only_go_on(said))
 }
 
 /// Whether one of `runs` logged this line, or it notes what that run was told.
@@ -255,6 +262,10 @@ mod tests {
         assert!(b.contains(&format!("- {typed}")), "{b}");
         assert!(!b.contains("other note"), "{b}");
         let plain = task(&h, None).await;
+        // The button of a stopped agent (exploratory test 12/25).
+        let go_on = format!("{TYPED_MARK} worker r_1 (message): 接着做");
+        let p = json!({"id": plain, "kind": "note", "text": go_on});
+        h.ok("task.log", p).await;
         let b = brief(&h, &plain);
         assert!(!b.contains("told the agents directly"), "{b}");
         assert!(!b.contains("\n\n\n"), "{b}");
