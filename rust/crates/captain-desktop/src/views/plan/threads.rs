@@ -223,7 +223,11 @@ impl PlanPage {
             .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    p.close_thread(window, cx);
+                    if p.reply_written(cx) {
+                        window.focus(&p.focus, cx);
+                    } else {
+                        p.close_thread(window, cx);
+                    }
                 }
             }))
             .gap_2()
@@ -275,7 +279,7 @@ impl PlanPage {
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(who.clone()),
                     )
-                    .child(div().text_sm().child(text.clone()))
+                    .child(div().text_sm().child(crate::ui::marks::styled(text, cx)))
             }))
     }
 

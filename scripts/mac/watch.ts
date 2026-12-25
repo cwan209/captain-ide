@@ -69,8 +69,9 @@ for (;;) {
   // Whatever else filled the disk since the last check: other jobs come before a warm build.
   if (!values['dry-run'] && makeRoom(KEPT_FREE)) say('deleted the kept build: the disk runs short');
   // Statuses stay as they are: PRs wait for the Mac, and one that ran into this would say no more.
+  // Every check can do with the desktop's room (inTwoHalves).
   // The kept build counts as free, because check.ts goes on from it or deletes it.
-  const full = diskProblem(freeBytes() + buildBytes(CHECK_DIR), BUILD_BYTES.check);
+  const full = diskProblem(freeBytes() + buildBytes(CHECK_DIR), BUILD_BYTES.desktop);
   if (full !== '') {
     say(full);
     break;

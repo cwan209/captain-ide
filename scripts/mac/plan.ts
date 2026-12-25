@@ -20,6 +20,8 @@ export interface Step {
 }
 
 const DESKTOP = 'captain-desktop';
+/** The step of a check with which its desktop half begins. */
+export const DESKTOP_FIRST = 'desktop-clippy';
 
 /** From rust-scope.py's answer: `all`, or `-p <crate> -p <crate>`. */
 export function scopeOf(answer: string): Scope {
@@ -72,7 +74,7 @@ export function cargoSteps(
     );
   if (scope.desktop)
     steps.push(
-      { name: 'desktop-clippy', cmd: ['cargo', 'clippy', ...desktop, ...lint], env: base },
+      { name: DESKTOP_FIRST, cmd: ['cargo', 'clippy', ...desktop, ...lint], env: base },
       // Unit tests, headless UI tests, and the driver runs whose Metal screenshots must match
       // tests/screens/macos/.
       {
@@ -218,10 +220,18 @@ const FLOOR = 10 * GB;
  */
 export const BUILD_BYTES = { check: 8 * GB, desktop: 5 * GB, release: 6 * GB } as const;
 
-/** What a check of `scope` writes: the daemon and its many test programs are the larger part of all. */
+/** What a check of `scope` writes: only the daemon and the desktop together need the most. */
 export function buildOf(scope: Scope): number {
-  const small = scope.others.every((w) => w === '-p' || w === 'captain-web');
-  return small ? BUILD_BYTES.desktop : BUILD_BYTES.check;
+  const daemon = scope.others.some((w) => w !== '-p' && w !== 'captain-web');
+  return daemon && scope.desktop ? BUILD_BYTES.check : BUILD_BYTES.desktop;
+}
+
+/**
+ * Whether a check of `scope` deletes its build before it comes to the desktop: slower, as what the two
+ * share is compiled twice, but the largest build on the disk is then the desktop's, 6.8 GB (12/25).
+ */
+export function inTwoHalves(scope: Scope, free: number): boolean {
+  return scope.desktop && diskProblem(free, buildOf(scope)) !== '';
 }
 
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
