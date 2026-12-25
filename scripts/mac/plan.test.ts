@@ -17,6 +17,7 @@ import {
   pullHead,
   Refused,
   scopeOf,
+  stepProblem,
   stopped,
 } from './plan.ts';
 
@@ -137,6 +138,9 @@ describe('Mac mini check', () => {
     expect(diskProblem(23e9, BUILD_BYTES.check)).toBe('');
     expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*23\.0 GB needed/);
     expect(diskProblem(14e9, 0)).not.toBe('');
+    // What it started with, less its build and what others write meanwhile (12/25).
+    expect(stepProblem(23e9 - 10.3e9)).toBe('');
+    expect(stepProblem(9e9)).toMatch(/10\.0 GB needed/);
     expect(keepBuild(16e9, 25e9)).toBe(true);
     expect(keepBuild(16e9, 24e9)).toBe(false);
     expect(keepBuild(41e9, 90e9)).toBe(false);
