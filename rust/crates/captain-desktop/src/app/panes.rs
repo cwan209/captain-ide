@@ -136,8 +136,8 @@ impl Workspace {
             let pane = cx.new(|cx| TermPane::new(label, connect, cx));
             let input = cx.new(|cx| {
                 InputState::new(window, cx).placeholder(t!(
-                    "发给这个 Claude，回车发送",
-                    "Message this Claude, Enter sends"
+                    "发给这个 agent，回车发送",
+                    "Message this agent, Enter sends"
                 ))
             });
             let index = slots.len();

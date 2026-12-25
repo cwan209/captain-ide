@@ -60,7 +60,7 @@ fn line(depth: usize, text: &str, key: Option<&'static str>) -> Line {
     }
 }
 
-/// `agents.models` is chosen above the rows, so it has none; it holds the names of models.
+/// `agents.models` holds the names of models: nothing to hide.
 fn models(path: (&str, &str), v: &Value) -> Option<String> {
     let all = v.as_object().filter(|_| path == ("agents", "models"))?;
     let each = all
