@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_adapters::claude_code::no_tests::ran_no_tests;
+use captain_adapters::no_tests::ran_no_tests;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::{Task, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;

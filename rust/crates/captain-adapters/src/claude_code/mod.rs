@@ -16,7 +16,6 @@ pub(crate) mod input;
 mod jq_read;
 pub mod launch;
 pub mod models;
-pub mod no_tests;
 mod question;
 mod read_only;
 pub mod recall;

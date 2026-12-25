@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::activity::is_test_command;
 use super::check_places::{Where, places};
-use super::no_tests::ran_no_tests;
+use crate::no_tests::ran_no_tests;
 use crate::types::{CheckCall, CheckEnd, RawSignal};
 
 /// Checks that are not tests, run as a command: a target named for one, a linter, a compiler.
