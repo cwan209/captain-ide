@@ -8,7 +8,7 @@ use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::problems::store::Problem;
 use captain_desktop::views::problems::{compose::Camera, shelf};
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
-use gpui_kit::{MouseButton, TestAppContext, point, px};
+use gpui_kit::{MouseButton, TestAppContext, point, px, size};
 use image::{Rgba, RgbaImage};
 
 const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
@@ -278,4 +278,33 @@ fn the_box_stays_in_a_window_made_smaller(cx: &mut TestAppContext) {
     }
     let again = app.window(cx, |w, _| w.find("problem-picture").bounds().size.height);
     assert_eq!(again, tall);
+}
+
+/// English at the largest text size: half of the buttons stood outside a small window.
+#[gpui_kit::test]
+fn a_small_window_with_large_text_keeps_the_buttons_inside(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    captain_desktop::ui::language::set_for_this_thread(Some(true));
+    let app = open(tmp.path(), cx);
+    note(&app, "too small", cx);
+    app.go(cx, Route::Problems);
+    cx.update(|cx| {
+        gpui_kit::component::Theme::global_mut(cx).font_size = px(22.4);
+        cx.refresh_windows();
+    });
+
+    cx.simulate_window_resize(app.handle.into(), size(px(900.), px(700.)));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        for id in [
+            "problems-send",
+            "problems-pack",
+            "problem-open-0",
+            "problem-delete-0",
+        ] {
+            let b = w.find(id).bounds();
+            assert!(b.right() <= px(900.), "{id} ends at {:?}", b.right());
+        }
+    });
+    captain_desktop::ui::language::set_for_this_thread(None);
 }

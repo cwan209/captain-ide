@@ -340,6 +340,8 @@ impl ReaderPage {
         h_flex()
             .w_full()
             .flex_none()
+            // With large text the last button stuck out of a narrow window.
+            .flex_wrap()
             .px_4()
             .py_2()
             .gap_2()

@@ -606,3 +606,47 @@ async fn an_open_tasks_pr_is_read_by_name_soon_after_it_is_attached() {
     assert!(p["sourceError"].as_str().unwrap().contains("gh auth login"));
     h.domain.clone().stop().await;
 }
+
+/// The title bar said "3 PRs to review" for 56 s after Quoll had merged the last one (real Claude,
+/// 12/25).
+#[tokio::test(start_paused = true)]
+async fn a_pr_that_quoll_merged_is_looked_at_at_once() {
+    use super::pace::PrMoved;
+    let gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    let h = H::new(&gh);
+    Arc::clone(&h.domain).start().await.unwrap();
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let w: captain_core::AddWatchParams = serde_json::from_value(
+        json!({"match": {"kind": {"eq": "pr.merged"}}, "actions": [{"do": "ask_user"}]}),
+    )
+    .unwrap();
+    h.store
+        .command_as("user", |c, ctx| c.watch_add(ctx, &w))
+        .unwrap();
+    let soon = async || {
+        settle().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        settle().await;
+    };
+    soon().await;
+    assert_eq!(gh.calls(), 1);
+    // Two in a row are one look.
+    h.rt.bus.emit(&PrMoved);
+    h.rt.bus.emit(&PrMoved);
+    soon().await;
+    assert_eq!(gh.calls(), 2);
+
+    gh.set(GhOutput {
+        code: 1,
+        stdout: String::new(),
+        stderr: "HTTP 403: API rate limit exceeded".into(),
+    });
+    h.rt.bus.emit(&PrMoved);
+    soon().await;
+    assert_eq!(gh.calls(), 3);
+    h.rt.bus.emit(&PrMoved);
+    soon().await;
+    assert_eq!(gh.calls(), 3, "GitHub asked for a pause");
+    h.domain.clone().stop().await;
+}

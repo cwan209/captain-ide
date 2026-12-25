@@ -436,6 +436,7 @@ impl LessonsView {
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(says))
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_2()
                     .when(l.waits() || l.removed(), |d| {
                         d.child(

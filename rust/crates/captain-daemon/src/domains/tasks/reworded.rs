@@ -26,14 +26,16 @@ const DEFAULT_WAIT_MS: u64 = 8000;
 /// One change of a task's text.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Change {
-    task: String,
+    pub(super) task: String,
     /// Who made it, and when.
     actor: String,
-    at: String,
+    pub(super) at: String,
     done_when: bool,
     brief: bool,
+    /// Its plan was written again: the decisions in it hold for the whole tree (`redecided.rs`).
+    pub(super) plan: bool,
     /// Its events.
-    seqs: Vec<u64>,
+    pub(super) seqs: Vec<u64>,
 }
 
 /// Changes not told yet, by task, with how many came in.
@@ -49,10 +51,12 @@ impl Untold {
         let mut all = self.lock();
         let (sum, n) = all.entry(c.task.clone()).or_default();
         let (done_when, brief) = (sum.done_when || c.done_when, sum.brief || c.brief);
+        let plan = sum.plan || c.plan;
         let seqs = [std::mem::take(&mut sum.seqs), c.seqs.clone()].concat();
         *sum = Change {
             done_when,
             brief,
+            plan,
             seqs,
             ..c
         };
@@ -80,18 +84,25 @@ fn changes(batch: &Committed) -> Vec<Change> {
     batch
         .0
         .iter()
-        .filter(|e| e.entity == "task" && text(&e.json, "type") == "task.updated")
+        .filter(|e| e.entity == "task")
         .filter_map(|e| {
-            let after = e.json.get("payload")?.get("after")?;
+            let plan = match text(&e.json, "type").as_str() {
+                "task.updated" => false,
+                "plan.prose_set" => true,
+                _ => return None,
+            };
+            let after = e.json.pointer("/payload/after");
+            let has = |k: &str| after.is_some_and(|a| a.get(k).is_some());
             let c = Change {
                 task: e.entity_id.clone(),
                 actor: text(&e.json, "actor"),
                 at: text(&e.json, "ts"),
-                done_when: after.get("acceptance").is_some(),
-                brief: after.get("brief").is_some(),
+                done_when: has("acceptance"),
+                brief: has("brief"),
+                plan,
                 seqs: vec![e.seq],
             };
-            (c.done_when || c.brief).then_some(c)
+            (c.done_when || c.brief || c.plan).then_some(c)
         })
         .collect()
 }
@@ -147,7 +158,11 @@ impl Tasks {
             let Some(c) = me.untold.take(&task, n) else {
                 return;
             };
-            if let Err(e) = me.tell_agent(&c).await {
+            let told = match me.tell_redecided(&c).await {
+                Ok(()) if c.done_when || c.brief => me.tell_agent(&c).await,
+                told => told,
+            };
+            if let Err(e) = told {
                 tracing::warn!(task, error = %e, "could not tell an agent its task changed");
             }
             // While the daemon stops, the agent may not have got it: the next one tells it.

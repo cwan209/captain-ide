@@ -5,6 +5,7 @@
 //! panel; `page` shows one on its own, to zoom and drag (`zoom` has the arithmetic).
 
 mod compound;
+pub mod erd;
 mod finish;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod fit;

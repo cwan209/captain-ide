@@ -555,6 +555,7 @@ pub mod input;
 mod moves;
 mod new_tree;
 mod orphans;
+mod redecided;
 mod redone;
 mod repo_outside;
 mod reworded;

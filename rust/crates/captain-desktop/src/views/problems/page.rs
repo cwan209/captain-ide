@@ -239,6 +239,7 @@ impl ProblemsPage {
                         )
                         .child(
                             h_flex()
+                                .flex_wrap()
                                 .gap_2()
                                 .child(
                                     parts::secondary(
@@ -352,8 +353,10 @@ impl Render for ProblemsPage {
                 .gap_3()
                 .child(
                     h_flex()
+                        // The buttons go under the title rather than out of the window.
+                        .flex_wrap()
                         .gap_2()
-                        .child(div().flex_1().text_lg().child(tf!(
+                        .child(div().flex_auto().text_lg().child(tf!(
                             "问题报告（{}）",
                             "Problem reports ({})",
                             list.len()

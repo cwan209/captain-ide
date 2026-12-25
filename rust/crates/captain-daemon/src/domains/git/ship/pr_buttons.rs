@@ -10,6 +10,7 @@ use super::ShipTrees;
 use super::offline::is_offline;
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::proc::Output;
+use crate::domains::sources::pace::PrMoved;
 use crate::domains::sources::pr_status::PrStatus;
 use crate::domains::subscriptions::task_prs::task_prs;
 
@@ -184,6 +185,7 @@ impl ShipTrees {
         if out.code != 0 && !merged {
             return Err(failed(&out));
         }
+        self.rt.bus.emit(&PrMoved);
         tracing::info!(task, url = p.url, merged, "PR merged for the person");
         let said = if merged {
             format!("Merged by the person in Quoll: {}", p.url)
@@ -200,6 +202,7 @@ impl ShipTrees {
         if out.code != 0 {
             return Err(failed(&out));
         }
+        self.rt.bus.emit(&PrMoved);
         self.note(
             &task,
             format!("Marked ready for review by the person: {}", p.url),
