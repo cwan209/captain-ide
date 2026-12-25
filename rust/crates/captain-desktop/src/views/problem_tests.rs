@@ -243,6 +243,12 @@ fn a_deleted_task_folder_comes_back_on_a_retry() {
 }
 
 #[test]
+fn an_agent_that_has_ended_is_named_without_its_id() {
+    let said = in_text("run r_01a2 is exited").unwrap();
+    assert_eq!(said, "它的程序已经退出了");
+}
+
+#[test]
 fn a_stacked_pr_names_the_one_to_merge_first() {
     let e = CaptainError::new(ErrorCode::Conflict, "a builds on b")
         .with_data(serde_json::json!({"mergeFirst": "https://github.com/acme/app/pull/7"}));

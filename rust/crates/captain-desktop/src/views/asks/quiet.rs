@@ -33,11 +33,13 @@ pub struct Wish {
     pub outside: bool,
 }
 
-/// Leaves of a long card what a glance needs; the rest goes in `details`.
+/// Leaves of a long card what a glance needs; the rest goes in `details`. `daemons`: the text is
+/// the daemon's, not an agent's.
 #[must_use]
 pub fn shorten(
     a: &Ask,
     kind: Kind,
+    daemons: bool,
     mut shown: Vec<String>,
     details: &mut String,
 ) -> (Vec<String>, Wish) {
@@ -52,7 +54,8 @@ pub fn shorten(
         *details = std::mem::take(&mut wish.whole);
         return (shown, wish);
     }
-    if kind != Kind::VerifyFail
+    // An agent's question that quotes an error is all its own: what it asks came after that.
+    if daemons
         && details.is_empty()
         && let [only] = shown.as_mut_slice()
         && let Some((lead, words)) = failure(only)
@@ -165,33 +168,76 @@ pub fn in_terminal(body: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// A failure said by the daemon, and git's own words for it when it quotes them.
+/// How what git, ssh, gh and GitHub say begins, where the daemon quotes it.
+const QUOTED: [&str; 9] = [
+    "fatal: ",
+    "error: ",
+    "remote: ",
+    "ssh: ",
+    "To ",
+    "HTTP ",
+    "error connecting to ",
+    "GitHub did not say which PRs there are: ",
+    "could not fetch ",
+];
+
+/// How they say that they did not get through, in lower case (`git/ship/offline.rs`).
+const OFFLINE: [&str; 11] = [
+    "could not resolve host",
+    "failed to connect to",
+    "couldn't connect to server",
+    "error connecting to",
+    "connection refused",
+    "connection reset",
+    "connection timed out",
+    "operation timed out",
+    "network is unreachable",
+    "network is down",
+    "no route to host",
+];
+
+/// The most common reasons, in the person's words.
+fn plainly(words: &str) -> Option<&'static str> {
+    let low = words.to_lowercase();
+    let has = |all: &[&str]| all.iter().any(|w| low.contains(w));
+    if has(&["gh auth login"]) {
+        Some(t!(
+            "gh 没有登录 GitHub，在终端里运行 gh auth login",
+            "gh is not signed in to GitHub; run gh auth login in a terminal"
+        ))
+    } else if has(&["(fetch first)", "(non-fast-forward)"]) {
+        Some(t!(
+            "这个分支在远程有别的提交",
+            "the branch has other commits on the remote"
+        ))
+    } else if has(&["rate limit exceeded", "secondary rate limit"]) {
+        Some(t!(
+            "对 GitHub 的请求太多，它暂时不回答",
+            "too many requests to GitHub, so it does not answer for a while"
+        ))
+    } else if has(&["http 500", "http 502", "http 503", "http 504"]) {
+        Some(t!("GitHub 出了故障", "GitHub has a problem"))
+    } else if has(&OFFLINE) {
+        Some(t!("连不上网络", "no connection"))
+    } else {
+        None
+    }
+}
+
+/// A failure said by the daemon, and git's own words for it when it quotes them. Those end with
+/// their line: what to do about it is on the next one, and stays.
 #[must_use]
 pub fn failure(text: &str) -> Option<(String, String)> {
-    let at = [
-        "：fatal: ", // lang: as-is
-        ": fatal: ",
-        "：error: ", // lang: as-is
-        ": error: ",
-        "：remote: ", // lang: as-is
-        ": remote: ",
-    ]
-    .iter()
-    .filter_map(|m| text.find(m))
-    .min()?;
+    let at = (QUOTED.iter())
+        .flat_map(|q| [format!("：{q}"), format!(": {q}")]) // lang: as-is
+        .filter_map(|m| text.find(&m))
+        .min()?;
     let (lead, rest) = text.split_at(at);
-    let words = rest.trim_start_matches(['：', ':', ' ']);
-    let offline = [
-        "Could not resolve host",
-        "Failed to connect",
-        "Connection timed out",
-    ]
-    .iter()
-    .any(|m| words.contains(m));
-    let lead = if offline {
-        tf!("{lead}：连不上网络。", "{lead}: no connection.")
-    } else {
-        tf!("{lead}。", "{lead}.")
+    let rest = rest.trim_start_matches(['：', ':', ' ']);
+    let (words, after) = rest.find('\n').map_or((rest, ""), |end| rest.split_at(end));
+    let lead = match plainly(words) {
+        Some(why) => tf!("{lead}：{why}。{after}", "{lead}: {why}.{after}"),
+        None => tf!("{lead}。{after}", "{lead}.{after}"),
     };
     Some((lead, words.to_owned()))
 }
@@ -365,5 +411,37 @@ mod tests {
         assert_eq!(lead, "任务做完了，但代码没能推到 GitHub：连不上网络。");
         assert!(words.starts_with("fatal: unable"), "{words}");
         assert_eq!(failure("用哪个数据库？"), None);
+    }
+
+    #[test]
+    fn what_to_do_about_a_failure_stays_and_common_ones_have_words() {
+        for (said, plain) in [
+            (
+                "ssh: connect to host github.com port 22: Operation timed out fatal: Could not read from remote repository",
+                "：连不上网络",
+            ),
+            (
+                "error connecting to api.github.com; check your internet connection",
+                "：连不上网络",
+            ),
+            (
+                "To get started with GitHub CLI, please run:  gh auth login",
+                "：gh 没有登录 GitHub，在终端里运行 gh auth login",
+            ),
+            (
+                "GitHub did not say which PRs there are: HTTP 502: Bad Gateway",
+                "：GitHub 出了故障",
+            ),
+            (
+                "To github.com:acme/app.git ! [rejected] x -> x (fetch first) error: failed",
+                "：这个分支在远程有别的提交",
+            ),
+            ("remote: GH006: Protected branch update failed", ""),
+        ] {
+            let (lead, words) =
+                failure(&format!("没改成：{said}。\n到 GitHub 上改。")).unwrap_or_default();
+            assert_eq!(lead, format!("没改成{plain}。\n到 GitHub 上改。"));
+            assert_eq!(words, format!("{said}。"));
+        }
     }
 }

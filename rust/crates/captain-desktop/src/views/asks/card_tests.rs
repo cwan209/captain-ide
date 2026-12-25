@@ -752,6 +752,19 @@ fn a_card_about_the_network_says_that_captain_keeps_trying() {
     assert!(!text.contains("继续"), "a card of an older daemon: {text}");
 }
 
+/// Exploratory round 126: the card said "npm install fails here." and folded the question away.
+#[test]
+fn a_question_that_quotes_an_error_is_shown_whole() {
+    for asks in [
+        "npm install fails here: error: EACCES. Tell me which cache folder I may use.",
+        "It fails:\n```\nio.c:3: error: no pid_t\n```\nAdd the header, or drop Windows?",
+    ] {
+        let d = data(vec![ask("a_1", Some("t_2"), "question", asks)]);
+        let c = card(&d, &d.loose_asks[0]);
+        assert_eq!((c.body.join("\n").as_str(), c.details.as_str()), (asks, ""));
+    }
+}
+
 /// Cards an older Captain left open: with the daemon's new sentence they turned English (12/24).
 #[test]
 fn a_card_from_before_an_update_still_has_words() {

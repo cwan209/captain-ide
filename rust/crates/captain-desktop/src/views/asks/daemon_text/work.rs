@@ -366,8 +366,8 @@ fn delivery(rest: &str) -> Option<Said> {
     let text = if let Some(why) = rest.strip_prefix(UNDELIVERED) {
         let why = reason(why.split_once(KEPT).map_or(why, |(w, _)| w));
         tf!(
-            "任务做完了，但代码没能交付：{why}。代码还在任务的分支上。",
-            "The work is done, but it could not be delivered: {why}. It is still on the task's branch."
+            "任务做完了，但代码没能交付：{why}。\n代码还在任务的分支上。",
+            "The work is done, but it could not be delivered: {why}.\nIt is still on the task's branch."
         )
     } else if let Some(text) = theirs::rewritten(rest) {
         text

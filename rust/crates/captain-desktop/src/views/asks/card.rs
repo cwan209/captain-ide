@@ -202,13 +202,14 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         (_, Some(r)) if r.unsure => t!("没法全部验收", "Couldn't check everything"),
         _ => kind.label(),
     };
+    let daemons = said.is_some() || kind == Kind::Interrupted;
     let shown = said
         .map(|s| vec![daemon_text::laid_out(&s.text)])
         .or_else(|| report.as_ref().map(|r| lead(r, a, stopped.is_some())))
         .unwrap_or_else(|| body(a, kind));
     let mut report = report.unwrap_or_default();
     let mut buttons = buttons;
-    let (shown, wish) = quiet::shorten(a, kind, shown, &mut report.details);
+    let (shown, wish) = quiet::shorten(a, kind, daemons, shown, &mut report.details);
     if let Some(s) = stopped {
         let words = tf!(
             "worker 最后说：\n{}",
