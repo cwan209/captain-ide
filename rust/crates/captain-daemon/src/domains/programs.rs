@@ -66,6 +66,13 @@ impl Looks {
         found
     }
 
+    /// The last answer, however old, for one who cannot wait for a new one.
+    #[must_use]
+    pub fn last(&self) -> Programs {
+        let last = self.0.try_lock().ok().and_then(|l| *l);
+        last.map_or_else(Programs::default, |(_, found)| found)
+    }
+
     /// Asked now, for a page that shows it.
     pub async fn fresh(&self, cfg: &DaemonConfig) -> Programs {
         *self.0.lock().await = None;

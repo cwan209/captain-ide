@@ -53,7 +53,7 @@ impl Page {
     /// Clicks the page's plain text, so no box has the keyboard.
     fn leave_box(&self, cx: &mut TestAppContext) {
         self.window(cx, |w, cx| {
-            let focus = self.view.read(cx).focus_handle();
+            let focus = self.view.read(cx).focus_handle(cx);
             w.focus(&focus, cx);
         });
     }

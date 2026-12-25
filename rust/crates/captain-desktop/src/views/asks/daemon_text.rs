@@ -9,6 +9,7 @@
 
 mod access;
 mod checkout;
+mod codex;
 mod machine;
 mod prs;
 mod runs;
@@ -95,6 +96,9 @@ pub fn said(a: &Ask) -> Option<Said> {
     let b = &*body;
     if a.kind == "permission" {
         return runs::waits_in_terminal(b).or_else(|| access::permission(a));
+    }
+    if let Some(codex) = codex::codex(b) {
+        return Some(codex);
     }
     // First: some start like the shapes in `work`.
     standing::standing(b)

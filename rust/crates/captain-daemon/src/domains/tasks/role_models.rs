@@ -153,6 +153,9 @@ mod tests {
             model(&h, &named, RunRole::Worker).as_deref(),
             Some("sonnet")
         );
+        // The plan page names it for a task without a model.
+        let status = crate::domains::system::status(&h.rt);
+        assert_eq!(status.default_model, "gpt-6.2-sol");
         // A list is no model.
         choose(&h, &json!({"worker": ["opus"], "leader": "codex"}));
         assert_eq!(model(&h, &plain, RunRole::Worker), None);

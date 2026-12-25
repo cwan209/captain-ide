@@ -35,7 +35,7 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     // The parent crumb opens the main task, on its tree.
     let tree = Route::Task {
         id: "t_root".into(),
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     };
     app.window(cx, |w, cx| w.click("crumb-1", cx));
     assert_eq!(app.route(cx), tree);
@@ -472,7 +472,7 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     again(cx);
     assert_eq!(answer(cx), "", "sent words do not come back");
     write(cx, "ask-a_1-1", "算了");
-    app.window(cx, |w, cx| w.press("escape", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-cancel", cx));
     again(cx);
     assert_eq!(answer(cx), "", "nor cancelled ones");
     app.go(cx, Route::NewTask);
@@ -563,4 +563,22 @@ fn the_title_bar_grows_with_the_text(cx: &mut TestAppContext) {
             );
         });
     }
+}
+
+/// ⌘W did nothing, in the frame, in a dialog or with the keyboard in a box; there was no menu for it.
+#[gpui_kit::test]
+fn the_window_closes_by_its_key(cx: &mut TestAppContext) {
+    use captain_desktop::app::window_keys::KEYS;
+    let app = support::open(cx, support::sample());
+    let menus = cx.update(|cx| cx.get_menus()).unwrap_or_default();
+    {
+        assert_eq!(menus.last().unwrap().name.as_ref(), "窗口");
+    }
+    app.window(cx, |w, cx| {
+        w.click("captain-input", cx);
+        w.input("写到一半", cx);
+    });
+    app.window(cx, |w, cx| w.press(KEYS[0], cx));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 0);
 }

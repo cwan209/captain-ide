@@ -21,6 +21,7 @@ Name at most 3 things to change. What counts, in this order:
 3. Tokens and money: only when fewer than 3 things are worth it for the first two.
 
 One point for each cause, not for each call: put calls with the same cause together, and every fact it rests on in "facts". Look above all for work that is the same each time and needs no thinking, such as starting the site, making test data, signing in and opening a page: that can be ONE script in the repository, with the agent left to judge what it sees. Say so only when the commands of several runs show the same steps.
+"change" is something that can be done in this repository: a script, or a sentence in its AGENTS.md (or CLAUDE.md), which the leader and every worker read, about how to plan, test or ask here. What only Quoll's own program could do comes last, and its "change" starts with "Quoll itself: " (Chinese: "Quoll 自己：").
 Leave out: what the facts do not show; general good practice; what saves next to nothing (less than one call back, 5 minutes or 3 % of the money over all tasks); a check that found a real mistake; calls back that needed the person. Do not name a cheaper model unless the facts show that the work was simple. When nothing is worth it, answer {"points": []}.
 "share" is the part of the numbers of those facts that the change could save, from 0 to 1. Be careful: work that still has to be done is not saved.
 "before" and "after" are drawn as boxes in a row: at most 5 each, at most 4 words (Chinese: 8 characters) in each, the steps now and the steps after the change.

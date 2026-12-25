@@ -4,6 +4,7 @@
 //! `verify/service/findings.rs`, keep the two in step); an older paragraph is cut into its first
 //! sentence and, folded, one sentence a line.
 
+use super::card::Kind;
 use crate::{t, tf};
 
 /// The answer that takes the result as it is (`verify/service/answers.rs`).
@@ -68,6 +69,18 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// The rest, shown on a click; empty when the card already says all.
     pub details: String,
+}
+
+impl Report {
+    /// What the check came to. Nothing failed where criteria could only not be checked.
+    #[must_use]
+    pub fn label(&self) -> &'static str {
+        match (self.unread, self.unsure) {
+            (true, _) => t!("没法验收", "Couldn't check"),
+            (_, true) => t!("没法全部验收", "Couldn't check everything"),
+            _ => Kind::VerifyFail.label(),
+        }
+    }
 }
 
 /// Reads a `verify_fail` ask's body.

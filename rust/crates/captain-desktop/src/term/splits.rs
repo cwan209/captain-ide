@@ -16,6 +16,9 @@ use gpui_kit::{AnyElement, App, Entity, KeyDownEvent, Window, div};
 use super::pane::TermPane;
 use super::split::{Axis, Layout, Node, PaneId};
 
+/// Around the panes: ⌘W is theirs there.
+pub const CONTEXT: &str = "TermSplits";
+
 /// Makes the pane a split shows; `None` declines (the owner has nothing to show).
 pub type Factory = Box<dyn Fn(&mut Window, &mut Context<TermSplits>) -> Option<Entity<TermPane>>>;
 
@@ -201,6 +204,7 @@ impl Render for TermSplits {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("term-splits")
+            .key_context(CONTEXT)
             .size_full()
             .on_key_down(cx.listener(Self::key_down))
             .child(self.render_node(&self.layout.root, ""))

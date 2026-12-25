@@ -97,25 +97,23 @@ mod screens {
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
         // How it works today and after stands between the goal and the tasks.
-        run.line(&mut cx, "scroll 300 400 0 -400");
+        run.line(&mut cx, "scroll 900 400 0 -400");
         run.line(&mut cx, "frame 2");
         run.shot(&mut cx, "03b2-plan-opening");
         // Twice: one scroll stops at the rows the list has laid out.
-        run.line(&mut cx, "scroll 300 400 0 -500");
+        run.line(&mut cx, "scroll 900 400 0 -500");
         run.line(&mut cx, "frame 2");
-        run.line(&mut cx, "scroll 300 400 0 -100");
+        run.line(&mut cx, "scroll 900 400 0 -100");
         run.shot(&mut cx, "03c-plan-table");
 
         run.line(
             &mut cx,
             "click id:table-fold-t_00000000000000000000000000000004",
         );
-        run.line(&mut cx, "scroll 300 400 0 -200");
+        run.line(&mut cx, "scroll 900 400 0 -200");
         run.shot(&mut cx, "03d-plan-task-code");
-        // Another option of a decision, picked in its own column.
-        run.line(&mut cx, "scroll 300 400 0 -900");
-        run.line(&mut cx, "frame 2");
-        run.line(&mut cx, "scroll 300 400 0 -100");
+        // Another option of a decision, found by its name under the tree.
+        run.line(&mut cx, "click id:plan-go-decision-1");
         run.line(&mut cx, "frame 2");
         run.line(&mut cx, "click id:plan-pick-1-1");
         run.shot(&mut cx, "03e-plan-other-choice");
@@ -149,8 +147,8 @@ mod screens {
             out: out.to_owned(),
         };
         run.shot(&mut cx, "05-plan-parts-overview");
-        run.line(&mut cx, &format!("click id:plan-go-{}", shop::id("10")));
-        run.line(&mut cx, "frame 2");
+        run.line(&mut cx, &format!("click id:node-{}", shop::id("10")));
+        run.settle(&mut cx);
         run.line(&mut cx, "scroll 700 500 0 900");
         run.shot(&mut cx, "05b-plan-one-part");
         run.shots
@@ -168,8 +166,8 @@ mod screens {
             shots: Vec::new(),
             out: out.to_owned(),
         };
-        run.line(&mut cx, &format!("click id:plan-go-{}", shop::id("20")));
-        run.line(&mut cx, "frame 2");
+        run.line(&mut cx, &format!("click id:node-{}", shop::id("20")));
+        run.settle(&mut cx);
         run.shot(&mut cx, "05c-plan-levels-folded");
         run.line(&mut cx, &format!("click id:table-group-{}", shop::id("22")));
         run.line(&mut cx, "frame 2");
@@ -191,6 +189,14 @@ mod screens {
             let reply: serde_json::Value = serde_json::from_str(&reply).expect("JSON reply");
             assert_eq!(reply["ok"], true, "{line}: {reply}");
             reply
+        }
+
+        /// Until the boxes of the tree stand still: a picture halfway shows lines through them.
+        fn settle(&mut self, cx: &mut HeadlessAppContext) {
+            for _ in 0..40 {
+                cx.advance_clock(std::time::Duration::from_millis(33));
+                self.line(cx, "frame 1");
+            }
         }
 
         fn expect_label(&mut self, cx: &mut HeadlessAppContext, selector: &str, label: &str) {

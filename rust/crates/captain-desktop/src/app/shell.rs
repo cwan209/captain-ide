@@ -14,6 +14,7 @@ use crate::{t, tf};
 use super::nav::{self, GoBack, GoForward, GoHome};
 use super::routes::Route;
 use super::task_keys::{LastTask, TaskAbove, TaskBelow};
+use super::window_keys;
 
 actions!(
     captain,
@@ -88,6 +89,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &ToggleTerminal, cx| in_window(cx, terminal::toggle));
     cx.on_action(|_: &Search, cx| in_window(cx, super::palette::open));
     cx.on_action(|_: &ReportProblem, cx| in_window(cx, crate::views::problems::compose::open));
+    window_keys::install(cx);
     set_menus(cx);
 }
 
@@ -126,12 +128,19 @@ fn set_menus(cx: &mut App) {
     let lang = language::current(cx);
     let size = text_size::current(cx);
     cx.set_menus([
-        Menu::new("Quoll").items([
-            MenuItem::action(t!("设置…", "Settings…"), Settings),
-            MenuItem::action(t!("报告问题…", "Report a Problem…"), ReportProblem),
-            MenuItem::separator(),
-            MenuItem::action(t!("退出 Quoll", "Quit Quoll"), Quit),
-        ]),
+        Menu::new("Quoll").items(
+            [
+                MenuItem::action(t!("设置…", "Settings…"), Settings),
+                MenuItem::action(t!("报告问题…", "Report a Problem…"), ReportProblem),
+                MenuItem::separator(),
+            ]
+            .into_iter()
+            .chain(window_keys::hiding())
+            .chain([
+                MenuItem::separator(),
+                MenuItem::action(t!("退出 Quoll", "Quit Quoll"), Quit),
+            ]),
+        ),
         Menu::new(t!("编辑", "Edit")).items([
             MenuItem::os_action(t!("撤销", "Undo"), Undo, OsAction::Undo),
             MenuItem::os_action(t!("重做", "Redo"), Redo, OsAction::Redo),
@@ -184,5 +193,6 @@ fn set_menus(cx: &mut App) {
             MenuItem::action(t!("跟随系统", "Follow System"), SystemLanguage)
                 .checked(lang == Language::System),
         ]),
+        window_keys::menu(),
     ]);
 }

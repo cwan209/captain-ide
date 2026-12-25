@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::commands::Check;
 use super::entries::{Entry, Verdict, entries, verdicts};
-use super::log::Log;
+use super::log::{Log, told};
 use crate::store::Store;
 use crate::store::live::Reply;
 
@@ -20,6 +20,8 @@ use crate::store::live::Reply;
 pub(super) const EVERY: Duration = Duration::from_secs(1);
 /// One piece of a log.
 const PIECE: u64 = 1024 * 1024;
+/// The most `run.steps` gives at once.
+const STEPS: u64 = 1000;
 /// The page is at its end up to a rounding error. No more: a slow scroll up must get away.
 const NEAR: f32 = 1.;
 
@@ -28,10 +30,19 @@ const NEAR: f32 = 1.;
 pub(super) struct Seen {
     pub log: Log,
     offset: u64,
+    /// Its log is a terminal's picture (Codex): the daemon tells the steps, from the session file.
+    pictured: bool,
     /// Read to its end, and the run is over.
     pub whole: bool,
     /// The last try to read it failed.
     pub failed: bool,
+}
+
+impl Seen {
+    /// Read, and there was nothing in it that tells what the agent did.
+    fn says_nothing(&self) -> bool {
+        self.pictured || (self.offset > 0 && self.log.items.is_empty())
+    }
 }
 
 #[derive(Deserialize)]
@@ -205,11 +216,21 @@ impl CheckView {
         }
         let params = json!({"id": run, "offset": seen.offset, "limit": PIECE});
         let reply = self.call("run.log", &params, cx);
+        let steps = json!({"id": run, "limit": STEPS});
         self.reading = Some(cx.spawn(async move |this, cx| {
             let got = reply.await.ok();
             let got = got.and_then(|v| serde_json::from_value::<Piece>(v).ok());
             let more = this.update(cx, |this, cx| this.got(&run, got, live, cx));
             if !more.unwrap_or(false) {
+                let told = this.update(cx, |this, cx| {
+                    let ask = this.logs.get(&run).is_some_and(Seen::says_nothing);
+                    ask.then(|| this.call("run.steps", &steps, cx))
+                });
+                if let Ok(Some(told)) = told
+                    && let Ok(answer) = told.await
+                {
+                    let _ = this.update(cx, |this, cx| this.told(&run, &answer, cx));
+                }
                 cx.background_executor().timer(EVERY).await;
             }
             let _ = this.update(cx, |this, cx| {
@@ -227,6 +248,16 @@ impl CheckView {
         if !std::mem::take(&mut self.stay) && at_the_end {
             self.scroll.scroll_to_bottom();
         }
+    }
+
+    fn told(&mut self, run: &str, answer: &Value, cx: &mut Context<Self>) {
+        let items = told::items(answer);
+        let Some(seen) = self.logs.get_mut(run).filter(|s| s.log.items != items) else {
+            return;
+        };
+        seen.pictured = true;
+        seen.log.items = items;
+        cx.notify();
     }
 
     /// Whether there is more to read at once.

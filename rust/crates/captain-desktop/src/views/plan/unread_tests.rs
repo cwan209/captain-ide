@@ -55,7 +55,7 @@ fn a_rewritten_plan_is_shown_before_it_can_be_approved(cx: &mut TestAppContext) 
         "ctrl-enter"
     };
     draw(handle, cx, |w, cx| {
-        let focus = page.read(cx).focus_handle();
+        let focus = page.read(cx).focus_handle(cx);
         w.focus(&focus, cx);
         w.press(key, cx);
     });

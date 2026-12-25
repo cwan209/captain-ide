@@ -12,7 +12,7 @@ use super::sections::Section;
 use crate::app::nav;
 use crate::demo::{plan::ROOT, shop};
 
-fn open_at(
+pub(super) fn open_at(
     width: f32,
     height: f32,
     cx: &mut TestAppContext,
@@ -32,11 +32,11 @@ fn open_at(
     (handle, page.expect("the window ran its builder"))
 }
 
-fn open(width: f32, cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>) {
+pub(super) fn open(width: f32, cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<PlanPage>) {
     open_at(width, 2400., cx)
 }
 
-fn there(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) -> bool {
+pub(super) fn there(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) -> bool {
     let id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(id.to_owned()));
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -45,7 +45,7 @@ fn there(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) -> bool 
     .unwrap()
 }
 
-fn click(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) {
+pub(super) fn click(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) {
     let id = gpui_kit::ElementId::from(gpui_kit::SharedString::from(id.to_owned()));
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -56,7 +56,7 @@ fn click(handle: WindowHandle<Root>, id: &str, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn row(end: &str) -> String {
+pub(super) fn row(end: &str) -> String {
     format!("table-row-{}", shop::id(end))
 }
 
@@ -70,7 +70,7 @@ fn a_part_shows_alone_with_its_tasks_and_its_decision(cx: &mut TestAppContext) {
     );
     assert!(!there(handle, "plan-decision-0", cx));
 
-    click(handle, &format!("plan-go-{}", shop::id("10")), cx);
+    click(handle, &format!("node-{}", shop::id("10")), cx);
     cx.update(|cx| assert_eq!(page.read(cx).section(), Some(Section::Part(shop::id("10")))));
     for shown in ["10", "11", "12", "13"] {
         assert!(there(handle, &row(shown), cx), "{shown}");
@@ -83,8 +83,8 @@ fn a_part_shows_alone_with_its_tasks_and_its_decision(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_a_decision_and_a_comment_bring_up_their_part(cx: &mut TestAppContext) {
-    let (handle, page) = open(1400., cx);
-    click(handle, &format!("plan-go-{}", shop::id("23")), cx);
+    let (handle, page) = open(2000., cx);
+    click(handle, &format!("node-{}", shop::id("23")), cx);
     assert!(there(handle, &row("23"), cx) && !there(handle, &row("12"), cx));
     // The list keeps the order of the plan, whatever part shows: 1.2 before 3.2.
     let order: Vec<_> = cx.update(|cx| page.read(cx).talk.iter().map(|c| c.id.clone()).collect());
@@ -98,7 +98,7 @@ fn a_task_a_decision_and_a_comment_bring_up_their_part(cx: &mut TestAppContext) 
         .unwrap();
     click(handle, "plan-go-decision-1", cx);
     assert!(there(handle, "plan-decision-1", cx) && !there(handle, "plan-decision-0", cx));
-    click(handle, "plan-go-overview", cx);
+    click(handle, &format!("node-{ROOT}"), cx);
     cx.update(|cx| {
         let p = page.read(cx);
         assert_eq!(p.doc.rows[..3], [Row::Goal, Row::Opening, Row::TasksHead]);
@@ -108,7 +108,7 @@ fn a_task_a_decision_and_a_comment_bring_up_their_part(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn a_part_that_is_gone_leaves_the_overview(cx: &mut TestAppContext) {
     let (handle, page) = open(1400., cx);
-    click(handle, &format!("plan-go-{}", shop::id("30")), cx);
+    click(handle, &format!("node-{}", shop::id("30")), cx);
     let mut d = cx.update(|cx| page.read(cx).data.clone());
     let gone = shop::id("30");
     d.nodes
@@ -121,7 +121,7 @@ fn a_part_that_is_gone_leaves_the_overview(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_page_goes_with_the_task_on_it(cx: &mut TestAppContext) {
     let (handle, page) = open(1400., cx);
-    let (part, other) = (shop::id("30"), shop::id("10"));
+    let part = shop::id("30");
     let show = |d: &super::data::PlanData, cx: &mut TestAppContext| {
         cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
         cx.run_until_parked();
@@ -129,18 +129,18 @@ fn the_page_goes_with_the_task_on_it(cx: &mut TestAppContext) {
     };
     let whole = cx.update(|cx| page.read(cx).data.clone());
     // Its last subtask gone, or new ones in it: it stays the part it was.
-    click(handle, &format!("plan-go-{part}"), cx);
+    click(handle, &format!("node-{part}"), cx);
     let mut bare = whole.clone();
     bare.nodes.retain(|n| n.parent_id.as_ref() != Some(&part));
     for d in [&bare, &whole] {
         assert_eq!(show(d, cx), Some(Section::Part(part.clone())));
     }
-    // Moved under another part, it shows there.
+    // Moved under another part, it is still what the person reads.
     let mut moved = whole.clone();
     for n in moved.nodes.iter_mut().filter(|n| n.id == part) {
-        n.parent_id = Some(other.clone());
+        n.parent_id = Some(shop::id("10"));
     }
-    assert_eq!(show(&moved, cx), Some(Section::Part(other)));
+    assert_eq!(show(&moved, cx), Some(Section::Part(part.clone())));
 
     // A plan of one level is one page. The person's first subtask divides it; an agent's does not
     // take the person anywhere.
@@ -159,16 +159,9 @@ fn the_page_goes_with_the_task_on_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_narrow_page_names_only_the_parts(cx: &mut TestAppContext) {
-    let (handle, _) = open(700., cx);
-    assert!(there(handle, &format!("plan-go-{}", shop::id("10")), cx));
-    assert!(!there(handle, &format!("plan-go-{}", shop::id("11")), cx));
-}
-
-#[gpui_kit::test]
 fn a_part_starts_at_its_top(cx: &mut TestAppContext) {
     let (handle, page) = open_at(1600., 1050., cx);
-    click(handle, &format!("plan-go-{}", shop::id("10")), cx);
+    click(handle, &format!("node-{}", shop::id("10")), cx);
     for _ in 0..3 {
         assert!(there(handle, &row("10"), cx));
         let gap = cx
@@ -193,7 +186,7 @@ fn a_part_of_one_task_shows_all_of_it(cx: &mut TestAppContext) {
     d.nodes.retain(|n| n.parent_id != up);
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    click(handle, &format!("plan-go-{part}"), cx);
+    click(handle, &format!("node-{part}"), cx);
     assert!(there(handle, &row("30"), cx));
     assert!(there(handle, &format!("table-addline-{part}"), cx));
     assert!(there(handle, &format!("table-down-{part}"), cx));

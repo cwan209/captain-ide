@@ -224,7 +224,7 @@ impl Improve {
                                 cx.notify();
                             })),
                     )
-                    .children(self.task.clone().map(|task| {
+                    .children(self.task.clone().filter(|_| p.doable()).map(|task| {
                         let words = p.words(&task);
                         parts::secondary(
                             SharedString::from(format!("improve-do-{i}")),

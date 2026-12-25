@@ -12,10 +12,9 @@ use crate::views::status::Status;
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TaskTab {
-    /// The whole tree, on a main task's page only.
-    Tree,
     #[default]
     Work,
+    /// The plan beside the tree of its tasks.
     Plan,
     Code,
     Report,
@@ -25,8 +24,8 @@ pub enum TaskTab {
 }
 
 impl TaskTab {
-    pub const ALL: [Self; 7] = [
-        Self::Tree,
+    /// In the order a page's bar shows them.
+    pub const ALL: [Self; 6] = [
         Self::Work,
         Self::Plan,
         Self::Code,
@@ -40,10 +39,8 @@ impl TaskTab {
     pub const RESULTS: [Self; 3] = [Self::Result, Self::Report, Self::Trial];
 
     /// The tabs a page has, in the order its bar shows them.
-    pub fn shown(main: bool) -> impl Iterator<Item = Self> {
-        Self::ALL
-            .into_iter()
-            .filter(move |t| t.on(main) == *t && t.in_bar() == *t)
+    pub fn shown() -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(|t| t.in_bar() == *t)
     }
 
     /// The tab of the bar this page is under.
@@ -56,20 +53,9 @@ impl TaskTab {
         }
     }
 
-    /// The tab itself where the page has it: only a main task's has the tree.
-    #[must_use]
-    pub fn on(self, main: bool) -> Self {
-        if self == Self::Tree && !main {
-            Self::Work
-        } else {
-            self
-        }
-    }
-
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Tree => t!("任务树", "Task tree"),
             Self::Work => t!("工作区", "Workspace"),
             Self::Result => t!("结果", "Result"),
             Self::Plan => t!("计划", "Plan"),
@@ -133,7 +119,7 @@ impl Route {
     }
 
     /// Where a click on a task leads: a finished one opens on its result (Luke 12/25), a main task
-    /// on its tree, any other one, or a main task nothing was split off yet, on its work.
+    /// on its plan and tree, any other one, or a main task nothing was split off yet, on its work.
     #[must_use]
     pub fn opening(data: &Data, id: &str) -> Self {
         let node = data.node(id);
@@ -141,7 +127,7 @@ impl Route {
         let tab = if node.is_some_and(|n| Status::work(data, n) == Status::Done) {
             TaskTab::Result
         } else if main && data.children(id).next().is_some() {
-            TaskTab::Tree
+            TaskTab::Plan
         } else {
             TaskTab::Work
         };
@@ -352,7 +338,7 @@ mod tests {
         // A main task opens on its tree, a part of it on its work.
         let tree = Route::Task {
             id: "a".into(),
-            tab: TaskTab::Tree,
+            tab: TaskTab::Plan,
         };
         assert_eq!(r.crumbs(&data)[1].1, tree);
         assert_eq!(r.crumbs(&data)[2].1, Route::task("b"));
@@ -384,17 +370,11 @@ mod tests {
 
     #[test]
     fn the_report_and_the_eval_are_under_the_result() {
-        for main in [true, false] {
-            let bar: Vec<_> = TaskTab::shown(main).collect();
-            assert!(bar.contains(&TaskTab::Result));
-            assert!(!bar.contains(&TaskTab::Report) && !bar.contains(&TaskTab::Trial));
-            // Every page lights a tab the bar has.
-            assert!(
-                TaskTab::ALL
-                    .iter()
-                    .all(|t| bar.contains(&t.on(main).in_bar()))
-            );
-        }
+        let bar: Vec<_> = TaskTab::shown().collect();
+        assert!(bar.contains(&TaskTab::Result));
+        assert!(!bar.contains(&TaskTab::Report) && !bar.contains(&TaskTab::Trial));
+        // Every page lights a tab the bar has.
+        assert!(TaskTab::ALL.iter().all(|t| bar.contains(&t.in_bar())));
         assert_eq!(
             TaskTab::RESULTS.map(TaskTab::inner_label),
             ["产出", "报告", "评测"]

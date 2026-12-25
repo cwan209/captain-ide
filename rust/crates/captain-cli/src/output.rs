@@ -336,12 +336,16 @@ pub fn human(value: &Value, indent: &str) -> String {
                 .map(|(k, v)| {
                     if is_nonempty_container(v) {
                         format!("{indent}{k}:\n{}", human(v, &inner_indent))
+                    } else if let Value::String(s) = v
+                        && s.contains('\n')
+                    {
+                        // As it is, not with `\n` in it: 7 of 23 workers turned those back into
+                        // lines themselves to read a page (guitar site, 12/25).
+                        let lines: Vec<String> =
+                            s.lines().map(|l| format!("{inner_indent}{l}")).collect();
+                        format!("{indent}{k}: |\n{}", lines.join("\n"))
                     } else {
-                        let scalar = match v {
-                            Value::String(s) if s.contains('\n') => v.to_string(),
-                            _ => human(v, ""),
-                        };
-                        format!("{indent}{k}: {scalar}")
+                        format!("{indent}{k}: {}", human(v, ""))
                     }
                 })
                 .collect::<Vec<_>>()
@@ -361,12 +365,12 @@ mod tests {
     }
 
     #[test]
-    fn human_form_matches_the_ts_cli() {
+    fn human_form_is_indented_like_yaml() {
         let v = json!({"task": {"id": "t_1", "tags": [], "note": "a\nb", "n": 3, "x": null},
                        "items": [{"a": 1}, "s"]});
         assert_eq!(
             human(&v, ""),
-            "task:\n  id: t_1\n  tags: (none)\n  note: \"a\\nb\"\n  n: 3\n  x: -\nitems:\n  - a: 1\n  - s"
+            "task:\n  id: t_1\n  tags: (none)\n  note: |\n    a\n    b\n  n: 3\n  x: -\nitems:\n  - a: 1\n  - s"
         );
     }
 
