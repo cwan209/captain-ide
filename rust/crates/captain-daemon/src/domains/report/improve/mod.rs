@@ -12,4 +12,5 @@ mod gather;
 #[cfg(test)]
 mod gather_tests;
 pub mod judge;
+mod pace;
 mod turns;
