@@ -54,6 +54,16 @@ pub async fn hand(
         return Ok(store.query(|c| c.task_brief(id))?.brief);
     }
     prepare(rt, store, id, role).await?;
+    prepared(rt, store, id, role)
+}
+
+/// [`hand`] once the lessons are picked: the scheduler picks those of all it starts at once.
+pub fn prepared(
+    rt: &Runtime,
+    store: &Store,
+    id: &str,
+    role: RunRole,
+) -> Result<String, CaptainError> {
     let mut brief = brief(rt, store, id)?.brief;
     if role == RunRole::Worker
         && let Some(next) = store.query(|c| c.task_passes_on(id))?

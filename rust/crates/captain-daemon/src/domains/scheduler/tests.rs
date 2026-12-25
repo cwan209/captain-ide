@@ -100,6 +100,8 @@ async fn a_pass_starts_the_leader_and_the_ready_leaf_once() {
     );
     assert_eq!(st[1].role, RunRole::Worker);
     assert_eq!(st[1].task_id.as_deref(), Some(a.as_str()));
+    // Only a run started by hand was told so; what the next task needed was never noted (12/25).
+    assert!(st[1].brief.contains("## What waits on this\n\n- b\n"));
     let led = h.store.query(|c| c.task_get(&root)).unwrap().task.task;
     assert!(led.leader_run_id.is_some());
     // Started once: the leaf has a run now, the leader is recorded.

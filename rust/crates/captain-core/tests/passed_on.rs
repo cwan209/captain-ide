@@ -45,7 +45,10 @@ fn the_next_task_is_given_what_was_left_for_it() {
 
     let told = core.task_passes_on(&tables).unwrap().unwrap();
     assert!(told.contains("- Pages\n"), "{told}");
-    assert!(told.contains(&format!("capi task log {tables}")), "{told}");
+    assert!(
+        told.contains(&format!("capi task log {tables} --kind note")),
+        "{told}"
+    );
     assert_eq!(core.task_passes_on(&login).unwrap(), None);
 
     log(&mut core, &tables, "an ordinary note");
