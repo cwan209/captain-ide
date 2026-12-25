@@ -10,6 +10,9 @@ fn captain_policy_refuses_writes() {
     let deny = p.deny_rules.unwrap_or_default();
     assert!(deny.iter().any(|r| r == "Bash(gh pr create*)"));
     assert!(deny.iter().any(|r| r.starts_with("Bash(git commit")));
+    // A merge is refused, a look at how one would go is not.
+    assert!(deny.contains(&"Bash(git merge *)".to_owned()));
+    assert!(!deny.contains(&"Bash(git merge*)".to_owned()));
     let p = with_drafts(captain_policy(), Path::new("/h/captain/drafts"));
     assert!(
         p.allow_rules

@@ -2319,7 +2319,7 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
   `{"leader": …, "worker": …, "verifier": …}`，值是模型名，名字决定用哪个程序；`"claude"`、`"codex"` 是各自的默认模型。
   写计划的就是 leader，所以没有 planner。顺序：人在任务上（或它上面）选的 > agent 按大小给的（选了 Codex 时，haiku、sonnet
   这种 Claude 的大小不算，只留 effort）> 这里的选择 > 默认。已经跑过的任务留在原来的程序上，另一个接不了它的会话。
-  那个程序还当不了的角色，选择不生效（现在 Codex 只能当 worker）。每次启动时读，不用重启。
+  那个程序还当不了的角色，选择不生效（现在三个都行；聊天的 agent 还只能是 Claude）。每次启动时读，不用重启。
   没选过时：Claude 没装或没登录、而 Codex 已登录，Codex 能做的角色就用 Codex；其他情况用 Claude。登录状态问程序自己
   （`claude auth status`、`codex login status`，不调模型）。
 - `agents.workerLimits`（`"auto"` 默认 | `"personal"` | `"sandbox"`）：worker、verifier 的命令由 Claude 的 auto mode 判断。12/23 到

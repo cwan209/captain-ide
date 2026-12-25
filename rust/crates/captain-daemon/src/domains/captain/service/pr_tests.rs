@@ -248,6 +248,38 @@ fn the_rest_leaves_out_what_the_person_held_up() {
     assert!(merges(other, quoll));
 }
 
+/// One turn answered a notice and the person, and has the origin of the notice (real Claude, 12/25).
+#[test]
+fn an_order_may_rest_on_an_answer_that_also_went_to_a_notice() {
+    let other = "https://github.com/acme/site/pull/42";
+    let third = "https://github.com/acme/site/pull/43";
+    let open: BTreeSet<String> = [PR, other, third].map(str::to_owned).into();
+    let text = CaptainMessageKind::AssistantText;
+    let answer = format!("{PR} → {other}");
+    let list = format!("{PR} {other} {third}");
+    let items = |order: &str| {
+        [
+            said("m_1", 9, "#41、#42 这两个按什么顺序合？只说顺序。"),
+            row("m_2", 8, Origin::Agent, text, &answer),
+            row("m_3", 7, Origin::CaptainSay, text, &list),
+            said("m_4", 5, order),
+        ]
+    };
+    let merges = |url: &str, words: &str| {
+        let p = PrOrder {
+            url: url.into(),
+            action: Action::Merge,
+            words: words.into(),
+            text: None,
+        };
+        order(&items(words), &[], &p, NOW, &open, &open)
+    };
+    let words = "两个按你说的顺序都合了吧，有冲突就解掉，解完接着合，不用再问我。";
+    assert_eq!(merges(PR, words), Ok("m_4".into()));
+    assert_eq!(merges(other, words), Ok("m_4".into()));
+    assert!(merges(third, words).is_err());
+}
+
 #[test]
 fn a_click_about_one_pr_does_not_hold_up_the_others() {
     let other = "https://github.com/acme/site/pull/42";

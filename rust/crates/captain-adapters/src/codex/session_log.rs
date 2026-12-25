@@ -190,6 +190,20 @@ pub(super) fn closing(log: &str) -> Option<ClosingReply> {
     last
 }
 
+/// Why the last turn failed; `None` where it goes on, or ended well.
+pub(super) fn failed(log: &str) -> Option<String> {
+    let ends = |rec: &Value| {
+        let kind = rec["payload"]["type"].as_str();
+        matches!(
+            kind,
+            Some("task_started" | "task_complete" | "turn_aborted")
+        )
+    };
+    let (last, _) = records(log).filter(|(rec, _)| ends(rec)).last()?;
+    let said = last["payload"]["error"]["message"].as_str()?;
+    Some(said.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -210,6 +224,37 @@ mod tests {
         "\n",
         r#"{"timestamp":"2026-12-25T07:21:00.000Z","type":"event_msg","payload":{"type":"task_started"}}"#,
     );
+
+    #[test]
+    fn only_the_last_turn_can_have_failed() {
+        let line = |payload: &str| {
+            format!(
+                r#"{{"timestamp":"2026-12-25T14:32:02.619Z","type":"event_msg","payload":{payload}}}"#
+            ) + "\n"
+        };
+        let started = line(r#"{"type":"task_started"}"#);
+        let error = line(
+            r#"{"type":"task_complete","last_agent_message":null,"error":{"message":"high demand","codex_error_info":"internal_server_error"}}"#,
+        );
+        let well = line(r#"{"type":"task_complete","last_agent_message":"Done.","error":null}"#);
+        let noise = line(r#"{"type":"token_count"}"#);
+        let of = |parts: &[&String]| {
+            let log: String = parts.iter().map(|s| s.as_str()).collect();
+            failed(&log)
+        };
+        assert_eq!(
+            of(&[&started, &error, &noise]).as_deref(),
+            Some("high demand")
+        );
+        assert_eq!(of(&[&started, &error, &started, &noise]), None);
+        assert_eq!(of(&[&started, &error, &started, &well]), None);
+        // The end of a log can begin in the middle of a line.
+        assert_eq!(
+            failed(&format!("ype\":1}}}}\n{error}")).as_deref(),
+            Some("high demand")
+        );
+        assert_eq!(failed(""), None);
+    }
 
     #[test]
     fn a_log_gives_replies_commands_and_waits() {
