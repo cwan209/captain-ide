@@ -3,7 +3,7 @@
 //! that way. So it is counted, and so is how long a row waits one for the other: five in a chain, of
 //! which three could have run at once, made the person ask why (Luke 12/24).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use captain_core::domains::tasks::{TaskTree, TaskTreeParams};
 use captain_core::{Core, TaskDep, TaskNode, TaskPhase};
@@ -17,6 +17,9 @@ const SIDE_BY_SIDE: usize = 4;
 
 /// A row of this many that wait one for the other is worth a second look.
 const IN_A_ROW: usize = 4;
+
+/// This many tasks at the start of a plan with nothing beside them are worth a second look.
+const ALONE: usize = 3;
 
 /// The live drafts right under each task of the plan that has any, with that task.
 type Rows<'a> = Vec<(&'a TaskNode, Vec<&'a TaskNode>)>;
@@ -63,6 +66,56 @@ pub(super) fn one_by_one(c: &Core, root_id: &str) -> Result<Vec<String>, Captain
         ));
     }
     Ok(out)
+}
+
+/// A plan whose first tasks run one after the other because whole parts wait for a whole part: one
+/// agent worked on 20 tasks while the skeleton was all that most of them needed (Luke 12/25). It
+/// may be right, so it is said once too.
+pub(super) fn one_at_a_time(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
+    let tree = plan(c, root_id)?;
+    let parts: HashSet<&str> = (tree.nodes.iter())
+        .filter(|n| is_live_node(n) && !n.task.is_option)
+        .filter_map(|n| n.task.parent_id.as_deref())
+        .collect();
+    let mut batches: BTreeMap<i64, Vec<&TaskNode>> = BTreeMap::new();
+    for n in &tree.nodes {
+        if is_live_node(n)
+            && !n.task.is_option
+            && n.task.phase == TaskPhase::Draft
+            && !parts.contains(n.task.id.as_str())
+            && let Some(wave) = n.wave
+        {
+            batches.entry(wave).or_default().push(n);
+        }
+    }
+    let alone: Vec<&TaskNode> = (batches.values())
+        .take_while(|b| b.len() == 1)
+        .flatten()
+        .copied()
+        .collect();
+    let title = |id: &str| {
+        let n = tree.nodes.iter().find(|n| n.task.id == id);
+        n.map(|n| format!("\"{}\"", n.task.title))
+    };
+    let whole: Vec<String> = (tree.deps.iter())
+        .filter(|d| parts.contains(d.blocker_id.as_str()))
+        .filter_map(|d| {
+            Some(format!(
+                "{} for {}",
+                title(&d.blocked_id)?,
+                title(&d.blocker_id)?
+            ))
+        })
+        .collect();
+    // A plan that is one row to its end has nothing that could run beside it.
+    if alone.len() < ALONE || alone.len() == batches.len() || whole.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![format!(
+        "Only one agent can work at first: {} run one after the other with nothing beside them, and these wait for a whole part: {}. Look at each of those waits again: which one task in there does the work really use? Where it is not all of it, take the wait out (`capi task unblock <first> <second>`) and block each task on the one it uses, across parts too (`capi task block <first> <second>`): it starts with that work as soon as it is done. Waits that are needed stay; a plan submitted again with them is taken.",
+        names(&alone),
+        whole.join(", "),
+    )])
 }
 
 /// The longest row in `tasks` where each waits for the one before.
@@ -128,7 +181,7 @@ mod tests {
     use captain_core::domains::tasks::AddDepParams;
     use serde_json::json;
 
-    use super::{one_by_one, too_wide};
+    use super::{one_at_a_time, one_by_one, too_wide};
     use crate::store::Store;
     use crate::testkit::{create, runtime_at, store};
 
@@ -204,5 +257,44 @@ mod tests {
         assert!(
             one[0].contains("4 subtasks wait one for the other (\"t4\", \"t2\", \"t1\", \"t3\")")
         );
+    }
+
+    /// Luke's plan of 12/25 in small: a base of three steps in a row, two parts that wait for it.
+    #[test]
+    fn parts_that_wait_for_a_whole_part_behind_a_row_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&runtime_at(dir.path()));
+        let root = create(&store, json!({"title": "root", "phase": "draft"}));
+        let part = |title: &str| {
+            let p = json!({"title": title, "parentId": root.id, "phase": "draft"});
+            create(&store, p)
+        };
+        let wait = |first: &Task, then: &Task| {
+            let p: AddDepParams =
+                serde_json::from_value(json!({"blockerId": first.id, "blockedId": then.id}))
+                    .unwrap();
+            store
+                .command_as("user", |c, ctx| c.task_add_dep(ctx, &p))
+                .unwrap();
+        };
+        let (base, pages, desk) = (part("base"), part("pages"), part("desk"));
+        let steps = drafts(&store, &base, 3, &json!({}));
+        let page = drafts(&store, &pages, 2, &json!({}));
+        drafts(&store, &desk, 2, &json!({}));
+        wait(&steps[0], &steps[1]);
+        wait(&steps[1], &steps[2]);
+        wait(&base, &desk);
+        // The pages need the first step only.
+        for p in &page {
+            wait(&steps[0], p);
+        }
+        let said = || store.query(|c| one_at_a_time(c, &root.id)).unwrap();
+        assert!(said().is_empty());
+
+        wait(&base, &pages);
+        let one = said();
+        assert_eq!(one.len(), 1, "{one:?}");
+        assert!(one[0].contains("first: \"t1\", \"t2\", \"t3\" run one after"));
+        assert!(one[0].contains("\"pages\" for \"base\""), "{one:?}");
     }
 }
