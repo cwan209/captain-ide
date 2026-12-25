@@ -31,8 +31,11 @@ impl Steps {
                 continue;
             }
             let runs = d.run_of(n).is_some_and(live);
+            // The daemon calls a part "todo" while the last of its own parts is handed to its check,
+            // and it read "Not running" for two seconds, four times in an hour (real Claude, 12/25).
+            let part = n.child_count > 0;
             match Status::now(d, n) {
-                Status::Idle => {
+                is if is == Status::Idle || (is == Status::Todo && part) => {
                     let began = since.get(&n.id).copied().or_else(|| {
                         // Its agent is gone: somebody stopped it, and that shows at once.
                         let stopped = *was.get(&n.id)? && !runs;
@@ -94,6 +97,7 @@ impl Between {
 mod tests {
     use super::*;
     use crate::store::model::{Node, Run};
+    use crate::views::sidebar::rollup::Rollup;
     use crate::views::task::fixtures::{get, tree};
 
     fn set(d: &mut Data, id: &str, f: impl Fn(&mut Node)) {
@@ -135,6 +139,33 @@ mod tests {
         // News of something else does not start it over.
         assert!(steps.look(&idle, at(41)).is_empty());
         assert_eq!(steps.next(at(41)), None);
+    }
+
+    #[test]
+    fn a_part_between_two_of_its_own_parts_is_still_work() {
+        // `t_1` holds the part with the worker, and has no agent of its own.
+        let above = |worker_is: &str, part: &str| {
+            let mut d = worker(worker_is, part);
+            set(&mut d, "t_1", |n| {
+                n.display_state = if part == "running" { "running" } else { "todo" }.into();
+                n.child_count = 2;
+                n.current_run_id = None;
+                n.leader_run_id = None;
+            });
+            set(&mut d, "t_2", |n| n.display_state = "todo".into());
+            d
+        };
+        let status = |d: &Data| Rollup::new(d).status(d, get(d, "t_1"));
+        let (mut steps, now) = (Steps::default(), Instant::now());
+        let busy = above("working", "running");
+        steps.look(&busy, now);
+        assert_eq!(status(&busy), Status::Running);
+        let mut handed = above("idle", "verify");
+        assert_eq!(status(&handed), Status::Idle);
+        handed.between = steps.look(&handed, now + Duration::from_secs(2));
+        assert_eq!(status(&handed), Status::Running);
+        handed.between = steps.look(&handed, now + Duration::from_secs(40));
+        assert_eq!(status(&handed), Status::Idle);
     }
 
     #[test]

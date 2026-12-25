@@ -47,6 +47,7 @@ mod settings_fixed;
 mod settle;
 pub(crate) mod told;
 mod turn_over;
+mod whole;
 mod withdraw;
 
 pub(crate) use reworded::reworded_since;
@@ -63,6 +64,7 @@ use crate::domains::git::ship::recheck::MergedIn;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::runs::agent_setup::AgentConfig;
 use crate::domains::tasks::input::check_models;
+use crate::domains::tasks::role_models::chosen;
 use crate::events::Committed;
 use crate::own_lock::{self, OwnGuard};
 use crate::run_control::RunChanged;
@@ -314,7 +316,10 @@ impl Verify {
         asked: bool,
     ) -> Result<VerifyOut, CaptainError> {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
-        let models = verifier_models(model, verifiers, &self.model)?;
+        let found = self.rt.programs.known(&self.rt.config).await;
+        let usual = chosen(&self.rt.config, found, captain_core::RunRole::Verifier);
+        let usual = usual.as_ref().unwrap_or(&self.model);
+        let models = verifier_models(model, verifiers, usual)?;
         check_models(models.iter().map(String::as_str))?;
         {
             let mut st = self.lock();

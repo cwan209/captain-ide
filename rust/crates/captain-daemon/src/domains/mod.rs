@@ -1,6 +1,7 @@
 //! Domains that belong to the runtime itself (`system`) and the business domains plugged into it.
 
 pub mod absent;
+pub mod agents;
 pub mod app_language;
 pub mod asks;
 pub mod backup;
@@ -21,6 +22,7 @@ pub mod nullable;
 pub mod plans;
 pub mod policies;
 pub mod proc;
+pub mod programs;
 pub mod repo_asks;
 pub mod report;
 pub mod run_tmp;

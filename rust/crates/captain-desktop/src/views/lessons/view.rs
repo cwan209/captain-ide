@@ -20,6 +20,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::captain::mode;
 use crate::views::library::view::{self as library, Line};
 use crate::views::library::{self as shelves, Shelf};
 use crate::views::settings::{Settings, config_path};
@@ -180,6 +181,23 @@ impl LessonsView {
         }
     }
 
+    /// Hands the open script to Quoll and takes it off the shelf: from here on it is a task.
+    fn hand_over(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.shown().filter(|_| !self.busy) else {
+            return;
+        };
+        if !nav::store(cx).read(cx).data().connected {
+            self.error = Some(t!("没连上 Quoll，稍后再点", "Not connected; try again soon").into());
+            cx.notify();
+            return;
+        }
+        let (words, done) = (l.as_task(), l.drop_it());
+        self.decide(&done, t!("交给 Quoll", "Handing over"), cx);
+        if let Some(words) = words {
+            mode::say(words, cx);
+        }
+    }
+
     fn press_drop(&mut self, cx: &mut Context<Self>) {
         let Some(l) = self.shown() else {
             return;
@@ -324,7 +342,7 @@ impl LessonsView {
         let content = if let Some(e) = self.edited() {
             vec![Self::editor(e), self.save_buttons(cx)]
         } else {
-            let quote = (!l.evidence.is_empty()).then(|| evidence(&l.evidence, cx));
+            let quote = (!l.evidence.is_empty()).then(|| evidence(l, cx));
             let body = div().id("lesson-body").test_support();
             let body = body.aria_label(l.body.clone()).child(l.body.clone());
             let why = l.removed_why.as_ref().filter(|_| l.removed()).map(|why| {
@@ -408,6 +426,14 @@ impl LessonsView {
                     "Later tasks no longer get it. Once you bring it back, the tidy-up leaves it alone."
                 ),
             )
+        } else if l.is_script() {
+            (
+                t!("修改", "Edit"),
+                t!(
+                    "点了以后 Quoll 直接开工，做完了告诉你。",
+                    "Quoll starts at once and tells you when it is done."
+                ),
+            )
         } else if l.waits() {
             (
                 t!("改一下再留下", "Reword and keep"),
@@ -447,6 +473,14 @@ impl LessonsView {
                             )),
                         )
                     })
+                    .when(l.is_script() && !l.removed(), |d| {
+                        d.child(
+                            parts::primary("lesson-script", t!("让 Quoll 做", "Let Quoll do it"))
+                                .on_click(parts::once(
+                                    cx.listener(|this, _, _, cx| this.hand_over(cx)),
+                                )),
+                        )
+                    })
                     .child(
                         parts::secondary("lesson-edit", edit_label, cx)
                             .on_click(cx.listener(|this, _, window, cx| this.edit(window, cx))),
@@ -481,8 +515,8 @@ fn how(on: bool) -> &'static str {
     }
 }
 
-/// The words of the record it was made from: how the person judges it.
-fn evidence(quote: &str, cx: &App) -> AnyElement {
+/// What it was made from: how the person judges it.
+fn evidence(l: &Lesson, cx: &App) -> AnyElement {
     v_flex()
         .gap_1()
         .pl_3()
@@ -490,11 +524,12 @@ fn evidence(quote: &str, cx: &App) -> AnyElement {
         .border_color(Tone::Border.hsla(cx))
         .text_sm()
         .text_color(Tone::Muted.hsla(cx))
-        .child(t!(
-            "依据（任务记录里的原话）",
-            "Taken from the task's record"
-        ))
-        .child(quote.to_owned())
+        .child(if l.is_script() {
+            t!("记录里数出来的", "Counted in the records")
+        } else {
+            t!("依据（任务记录里的原话）", "Taken from the task's record")
+        })
+        .child(l.evidence.clone())
         .into_any_element()
 }
 

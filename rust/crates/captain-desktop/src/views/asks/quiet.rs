@@ -96,7 +96,23 @@ pub fn gist(c: &Card) -> Option<String> {
         _ => return None,
     };
     let line = plain(&line);
-    let line = line.trim_start_matches(['#', '-', '>', ' ']);
+    let line = line.trim_start_matches(['-', '>', ' ']);
+    // A heading's mark, not the one of a PR's number.
+    let words = line.trim_start_matches('#');
+    let line = if words.starts_with(' ') {
+        words.trim_start()
+    } else {
+        line
+    };
+    // "Post this in your name?" alone said nothing of the words (real Claude, 12/25).
+    let quoted = c.asked.iter().flat_map(|q| q.quoted.lines());
+    let words = quoted
+        .filter_map(|l| l.trim_start().strip_prefix('>'))
+        .map(plain)
+        .find(|l| !l.trim().is_empty());
+    if let Some(words) = words {
+        return said(&format!("{line} {words}"));
+    }
     // "Comment on #3:" left out the comment the person says yes to (real Claude, 12/25).
     if line.trim_end().ends_with([':', '：']) {
         let told = c
@@ -116,7 +132,35 @@ pub fn gist(c: &Card) -> Option<String> {
             return said(&format!("{line} {next}"));
         }
     }
+    // "它是不是要先连 VPN？" with "it" named only in the open card (real Claude, 12/25).
+    let context = c.asked.as_ref().filter(|_| refers_back(line));
+    if let Some(before) = context.and_then(|q| last_sentence(&q.context)) {
+        return said(&format!("{} {line}", plain(before)));
+    }
     said(line)
+}
+
+/// Whether a question begins with a word for something that was named before it.
+fn refers_back(question: &str) -> bool {
+    const ASKS: [&str; 13] = [
+        "is", "are", "was", "were", "do", "does", "did", "has", "have", "can", "could", "should",
+        "will",
+    ];
+    let lower = question.to_lowercase();
+    let mut words = lower.split_whitespace().peekable();
+    words.next_if(|w| ASKS.contains(w));
+    let named = words.next().is_some_and(|w| matches!(w, "it" | "they"));
+    named || question.starts_with(['它', '他', '她'])
+}
+
+fn last_sentence(text: &str) -> Option<&str> {
+    const ENDS: [&str; 7] = ["。", "！", "？", "\n", ". ", "! ", "? "]; // lang: as-is
+    let text = text.trim();
+    let body = text.trim_end_matches(['。', '！', '？', '.', '!', '?']);
+    let from = ENDS.iter().filter_map(|e| Some(body.rfind(e)? + e.len()));
+    text.get(from.max().unwrap_or(0)..)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 /// Without Markdown marks, a link by its text: for the line of a closed card, and for a quote above
@@ -399,12 +443,25 @@ mod tests {
         // A link by its text, and what is to be posted (real Claude, 12/25).
         let url = "https://github.com/acme/site/pull/3";
         let post = format!("在 [#3 批准或拒绝]({url}) 上发这条评论，可以吗？\n\n> 已改。");
-        let line = "在 #3 批准或拒绝 上发这条评论，可以吗？";
+        let line = "在 #3 批准或拒绝 上发这条评论，可以吗？ 已改。";
+        assert_eq!(gist("question", &post).as_deref(), Some(line));
+        let post = format!(
+            "用你的名字在 GitHub 上发表这段话？位置：[#3]({url})\n\n> \n> Thanks, **done**.\n> More"
+        );
+        let line = "用你的名字在 GitHub 上发表这段话？ Thanks, done.";
         assert_eq!(gist("question", &post).as_deref(), Some(line));
         let post = format!("评论到 [#3]({url})：\n\n> 已改，**谢谢**。\n> 第二行");
         let line = "评论到 #3： 已改，谢谢。";
         assert_eq!(gist("question", &post).as_deref(), Some(line));
         assert_eq!(gist("question", "选一个：").as_deref(), Some("选一个："));
+        assert_eq!(gist("question", "#3 合吗？").as_deref(), Some("#3 合吗？"));
+        // What "it" is.
+        let vpn = "又试了 3 次。还是找不到 sms.example.test：查不到这个域名。它是不是要先连 VPN？知道 IP 的话写在回答里。";
+        let line = "还是找不到 sms.example.test：查不到这个域名。 它是不是要先连 VPN？";
+        assert_eq!(gist("question", vpn).as_deref(), Some(line));
+        let en = "Tried again. The host sms.example.test is not found. Does it need the VPN?";
+        let line = "The host sms.example.test is not found. Does it need the VPN?";
+        assert_eq!(gist("question", en).as_deref(), Some(line));
         // A command keeps its own marks.
         let runs = "Deletes `*` in **build**";
         assert_eq!(gist("permission", runs).as_deref(), Some(runs));
