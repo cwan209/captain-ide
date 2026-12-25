@@ -5,6 +5,7 @@
 //! reviewer approved it after all, or the check passed when it ran again.
 
 use std::path::Path;
+use std::time::Duration;
 
 use captain_core::Task;
 use captain_protocol::{AskReason, CaptainError};
@@ -13,10 +14,16 @@ use super::ShipTrees;
 use super::outgrown::{AT_BASE, BACK_NOTE, FROM, NEEDS_YOU};
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::send_back::logged;
-use crate::domains::sources::pr_status::{PrStatus, pr_key_of, pr_status_of};
+use crate::domains::sources::pace::PrMoved;
+use crate::domains::sources::pr_checks::last_look;
+use crate::domains::sources::pr_status::{PrStatus, pr_key_of};
 
 /// A card is read at a glance; the whole of it is in the task's report.
 const SAID: usize = 400;
+
+/// How long to wait for a new look at the PR.
+const LOOKS: u32 = 60;
+const LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// The last time the PR went back, when nobody has asked the person since.
 #[derive(Debug, PartialEq, Eq)]
@@ -75,22 +82,27 @@ fn is_over(kind: &str, now: &PrStatus) -> bool {
 }
 
 impl ShipTrees {
-    /// What a source last saw of the PR at `url`; `None` when none follows it.
-    fn last_seen(&self, url: &str) -> Result<Option<PrStatus>, CaptainError> {
+    /// What GitHub says of the PR at `url` now. Its agent ran the failed check again, it passed, and
+    /// a minute later the person got a card that it failed (real Claude, 12/26).
+    async fn seen_now(&self, url: &str) -> Result<Option<PrStatus>, CaptainError> {
         let Some(key) = pr_key_of(url) else {
             return Ok(None);
         };
-        let seen = self.store.query(|c| {
-            let mut seen = Vec::new();
-            for source in c.source_list()? {
-                seen.extend(c.source_items(&source.id)?.remove(&key));
+        let look = || self.store.query(|c| last_look(c, &key));
+        let mut last = look()?;
+        let Some((before, _)) = last.clone() else {
+            return Ok(None);
+        };
+        self.rt.bus.emit(&PrMoved);
+        for _ in 0..LOOKS {
+            tokio::time::sleep(LOOK_EVERY).await;
+            last = look()?;
+            if last.as_ref().is_none_or(|(at, _)| *at != before) {
+                break;
             }
-            Ok(seen)
-        })?;
-        let last = seen
-            .into_iter()
-            .max_by(|a, b| a.polled_at.cmp(&b.polled_at));
-        Ok(last.and_then(|i| pr_status_of(&i.snapshot)))
+        }
+        // Without a new answer the old one has to do.
+        Ok(last.map(|(_, status)| status))
     }
 
     /// Tells the person when the agent of `task` left its PR in the trouble it was sent back for.
@@ -107,12 +119,6 @@ impl ShipTrees {
             return Ok(());
         };
         if pr.state != "OPEN" {
-            return Ok(());
-        }
-        if self
-            .last_seen(&pr.url)?
-            .is_some_and(|now| is_over(&back.kind, &now))
-        {
             return Ok(());
         }
         let base = self.worktrees.remote_ref(repo, &pr.base_ref_name).await;
@@ -133,6 +139,10 @@ impl ShipTrees {
         let args: &[&str] = if back.conflict { &any } else { &own };
         let opts = self.worktrees.git_options(repo);
         if Box::pin(git_ok(repo, args, &opts)).await?.trim() != "0" {
+            return Ok(());
+        }
+        let now = self.seen_now(&pr.url).await?;
+        if now.is_some_and(|now| is_over(&back.kind, &now)) {
             return Ok(());
         }
         let said = back

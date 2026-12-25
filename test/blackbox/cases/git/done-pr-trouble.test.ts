@@ -394,6 +394,22 @@ describe.skipIf(!realDaemonAvailable())(
       await until('the card to go', async () => (await asked()).length === 0);
     });
 
+    // Real Claude 12/26: green for a minute already, and the card said that it failed.
+    test('CI that passed when its agent ran it again makes no card', async () => {
+      const { w, task, branch, trouble } = await delivered('commit-once');
+      await trouble({ checks: 'FAILURE' });
+      await until('the agent to be told', async () =>
+        Promise.resolve(told(w).some((t) => t.includes('its CI fails'))),
+      );
+      w.github?.set([{ repo: 'acme/app', number: 1, headRef: branch, checks: 'SUCCESS' }]);
+      const status = async () =>
+        (await w.capJson<{ status: { checks: string } }>`source pr acme/app#1`).status.checks;
+      await until('Quoll to look again by itself', async () => (await status()) === 'SUCCESS');
+      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
+      await new Promise((r) => setTimeout(r, 2000));
+      expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
+    });
+
     test.each([
       ['a stranger', 'NONE', undefined],
       ['a member who cannot push', 'MEMBER', false],
