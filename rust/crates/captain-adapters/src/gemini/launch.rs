@@ -76,6 +76,9 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
     let mut flag = |name: &str, value: &str| args.extend([name.to_owned(), value.to_owned()]);
     flag("--add-dir", &own_dir);
     flag("--settings", &settings.to_string());
+    // With a Google account agy starts in `auto`, where a model looks at every command that leaves the
+    // sandbox: 12 to 19 s and part of the quota for each `capi`, though `capi hook` has decided.
+    flag("--mode", "accept-edits");
     flag("--log-file", &format!("{}/agy.log", spec.run_dir));
     if !spec.model.eq_ignore_ascii_case(OWN_CHOICE) {
         flag("--model", &spec.model);
