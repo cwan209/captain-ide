@@ -237,6 +237,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_parts_that_took_it_in_within_one_second_are_both_named() {
+        let f = fx();
+        let [_, base, skeleton, pages, courses] = site(&f).await;
+        works(&f, &courses, "courses.txt", "x\n").await;
+        let dir = f.wt.ensure(&base).await.unwrap().path;
+        // Same parents, same words, same second: git makes the same commit for both.
+        let same = f.wt.branch_of(&pages);
+        sh_git(Path::new(&dir), &["reset", "-q", "--hard", &same]);
+        let ships = f.wt.still_ships(&skeleton).await.unwrap().unwrap();
+        assert_eq!(ships.title, "base, pages");
+    }
+
+    #[tokio::test]
     async fn what_does_not_merge_stays_out_and_the_agent_is_told() {
         let f = fx();
         let [_, _, skeleton, pages, courses] = site(&f).await;

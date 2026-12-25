@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::several::count_beside;
 use super::{
     ACTIONS, Action, BARE, NOT, NUMBER, PRAISE, Said, URL, all, matches, regex, replaced, reports,
     spaced, without,
@@ -31,6 +32,10 @@ static WAITS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
         r"(?i)\b(?:if|once|when|whenever|after|before|unless|until|till)\b|如果|要是|除非|万一|只要|一旦|等[^等一下吧]|之后|以后",
     )
+});
+/// Several PRs, each merged by itself.
+static EACH: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(r"(?i)都|顺序|依次|挨个|逐个|\b(?:all|both|each|in order|one by one)\b")
 });
 /// Between the parts of a sentence.
 const PARTS: [char; 2] = [',', '，'];
@@ -89,7 +94,9 @@ fn named(part: &str, url: &str, said: &Said<'_>) -> Option<Vec<String>> {
         return Some(vec!["others".to_owned()]);
     }
     let repo = url.split("/pull/").next().unwrap_or_default();
-    let mut left = part.to_owned();
+    // "这 2 个" names no PR #2.
+    let count = count_beside(part);
+    let part = count.as_ref().map_or(part, |(words, _)| words.as_str());
     let mut found = Vec::new();
     for c in all(&URL)?.captures_iter(part) {
         if !c[0].starts_with(&format!("{repo}/")) {
@@ -97,7 +104,7 @@ fn named(part: &str, url: &str, said: &Said<'_>) -> Option<Vec<String>> {
         }
         found.push(c[2].to_owned());
     }
-    left = without(&URL, &left);
+    let mut left = without(&URL, part);
     for c in all(&NUMBER)?.captures_iter(&left) {
         if c.get(1)
             .is_some_and(|r| !repo.ends_with(&format!("/{}", r.as_str())))
@@ -114,6 +121,10 @@ fn named(part: &str, url: &str, said: &Said<'_>) -> Option<Vec<String>> {
             return None;
         }
         found.push(m.as_str().to_owned());
+    }
+    // Counted, and not as many named: something else is meant.
+    if count.is_some_and(|(_, n)| n != found.len()) {
+        return None;
     }
     Some(found)
 }
@@ -165,7 +176,7 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
                 continue;
             }
             // "把 42 和 41 合并" can ask to make one of the two.
-            if about.len() != 1 {
+            if about.len() != 1 && (part.contains('成') || !matches(&EACH, part)) {
                 return false;
             }
             // "#6 合了，接着合 #7" goes on with the next order: no report.
