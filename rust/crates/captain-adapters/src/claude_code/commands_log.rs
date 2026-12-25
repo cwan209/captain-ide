@@ -17,11 +17,13 @@ const MAX_COMMANDS: usize = 500;
 static SECRETS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)(\b[a-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|access[_-]?key)[a-z0-9_-]*",
-        r#"["']?\s*[=:]\s*|--(?:token|password|secret|api-key)\s+|\b(?:bearer|basic)\s+|://[^\s/:@]*:)"#,
+        r#"["']?\s*[=:]\s*|--(?:token|password|secret|api-key)\s+|\b(?:bearer|basic)\s+)"#,
         r#"("[^"$]+"|'[^'$]+'|[^\s"'$@&;|)]+)"#,
     ))
     .ok()
 });
+static IN_ADDRESS: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(://[^\s/:@]*:)[^\s/@]+@").ok());
 static KEYS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r"\b(?:gh[a-z]_|github_pat_|sk-|xox[a-z]-|AKIA)[A-Za-z0-9_-]{12,}").ok()
 });
@@ -30,6 +32,9 @@ fn without_secrets(command: &str) -> String {
     let mut out = command.to_owned();
     if let Some(re) = SECRETS.as_ref() {
         out = re.replace_all(&out, "$1***").into_owned();
+    }
+    if let Some(re) = IN_ADDRESS.as_ref() {
+        out = re.replace_all(&out, "$1***@").into_owned();
     }
     if let Some(re) = KEYS.as_ref() {
         out = re.replace_all(&out, "***").into_owned();
@@ -152,6 +157,7 @@ mod tests {
         for same in [
             "API_KEY=$KEY npm start",
             "npm run seed && PORT=4100 npm start",
+            "capi browser open http://localhost:4100/staff.html",
             "wc -w tokens.md",
             "git log --oneline | head -3",
         ] {
