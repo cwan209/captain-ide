@@ -293,6 +293,7 @@ impl Core {
                 is_option,
                 no_repo: parent.is_none() && p.no_repo == Some(true),
                 pr_per_subtask: p.pr_per_subtask,
+                verify: p.verify,
                 version: 0,
                 created_at: tx.now().to_owned(),
                 updated_at: tx.now().to_owned(),
@@ -354,6 +355,7 @@ impl Core {
             if let Some(v) = patch.pr_per_subtask {
                 merged.pr_per_subtask = Some(v);
             }
+            merged.verify = patch.verify.or(merged.verify);
             // The two exclude each other (§15.2): naming one clears the other.
             if matches!(patch.repo, Some(Some(_))) {
                 merged.no_repo = false;

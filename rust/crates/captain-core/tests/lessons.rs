@@ -144,17 +144,13 @@ fn what_finished_before_lessons_were_on_by_default_is_not_read() {
         migrations: Some(&MIGRATIONS[..27]),
         ..OpenOptions::default()
     };
-    let mut c = Core::open(&path, &before).unwrap().0;
-    let p = TaskCreateParams {
-        title: "Menu".into(),
-        ..TaskCreateParams::default()
-    };
-    let id = c.task_create(&by("user"), &p).unwrap().result.task.id;
-    drop(c);
+    Core::open(&path, &before).unwrap().0.close().unwrap();
     let conn = Connection::open(&path).unwrap();
+    // As that version wrote it: today's core names columns that came later.
     conn.execute(
-        "UPDATE tasks SET phase = 'approved', intent = 'done' WHERE id = ?1",
-        [&id],
+        "INSERT INTO tasks (id, ord, title, brief, acceptance, phase, intent, version, created_at, updated_at)
+         VALUES ('t_1', 1, 'Menu', '', '', 'approved', 'done', 1, '2026', '2026')",
+        [],
     )
     .unwrap();
     drop(conn);

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use captain_core::domains::lessons::{KeepParams, LessonListParams, LessonRef};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, Role};
 
 use super::git::worktrees::Worktrees;
 use super::report::Report;
@@ -66,8 +66,14 @@ impl Domain for LessonBook {
 
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
         let me = Arc::clone(&self);
-        reg.sync("lesson.list", move |p: LessonListParams, _: &Call| {
-            me.store.query(|c| c.lesson_list(&p))
+        reg.sync("lesson.list", move |p: LessonListParams, call: &Call| {
+            let mut found = me.store.query(|c| c.lesson_list(&p))?;
+            // A possible script is for the person and Captain: a worker that read of one took it
+            // for a rule of the repository (Mac mini 12/25).
+            if (call.caller.run.as_ref()).is_some_and(|r| r.role != Role::Captain) {
+                found.items.retain(|l| l.kind != "script");
+            }
+            Ok::<_, CaptainError>(found)
         })?;
         let me = Arc::clone(&self);
         reg.sync("lesson.keep", move |p: KeepParams, call: &Call| {

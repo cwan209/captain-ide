@@ -66,6 +66,20 @@ export type DisplayState = z.infer<typeof DisplayStateSchema>;
 export const SizeSchema = z.enum(['S', 'M', 'L']);
 export type Size = z.infer<typeof SizeSchema>;
 
+/**
+ * Which finished tasks a verifier checks (1.78.0). Absent and `key`: the main task, a task with a PR
+ * of its own, and those marked `own`; the rest pass on the tests Quoll itself saw pass.
+ */
+export const TaskVerifySchema = z.enum([
+  /** Also against a repository whose default is every task. */
+  'key',
+  /** This task gets a check of its own: a mistake in it is dear. */
+  'own',
+  /** This task and everything below it. */
+  'all',
+]);
+export type TaskVerify = z.infer<typeof TaskVerifySchema>;
+
 export const AskKindSchema = z.enum([
   'question',
   'verify_fail',

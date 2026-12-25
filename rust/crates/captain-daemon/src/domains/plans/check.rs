@@ -33,7 +33,7 @@ use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
 use crate::domains::tasks::input::check_model;
 use crate::domains::verify::in_flight::InFlightFile;
-use crate::domains::verify::verifier_model;
+use crate::domains::verify::{plan_checker_model, verifier_model};
 use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, git_writes, short_id};
 use crate::runtime::Runtime;
@@ -309,7 +309,13 @@ impl PlanCheck {
     ) -> Result<(Run, Check), CaptainError> {
         let place = self.worktrees.place(&task.task.id).await?;
         let plain = matches!(place, TaskPlace::Plain { .. });
-        let used = model.unwrap_or_else(|| verifier_model(&self.rt.config));
+        // Suggestions for a running tree (reshape) come often and stop nobody: the cheap model does.
+        let default = if reshape.is_some() {
+            verifier_model
+        } else {
+            plan_checker_model
+        };
+        let used = model.unwrap_or_else(|| default(&self.rt.config));
         let brief = if let Some(r) = reshape {
             r.brief(&task.task.id, live, deps, plain, earlier, prose)
         } else {
