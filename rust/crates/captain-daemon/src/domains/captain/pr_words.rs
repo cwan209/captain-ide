@@ -18,12 +18,14 @@ use several::{
 };
 
 pub use agreed::{about, agrees_to};
+pub use awaits::awaits_checks;
 use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
 
 mod agreed;
+mod awaits;
 mod beside;
 mod except;
 mod given;
@@ -80,7 +82,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|很好|好的|我?(?:都|已经)?看过了|[好行]",
+        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|[好行]",
     ))
 });
 /// The words around a comment or a label.

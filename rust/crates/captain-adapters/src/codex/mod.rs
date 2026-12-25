@@ -24,7 +24,7 @@ use crate::claude_code::{
 use crate::types::{
     Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, ClosingReply, Judged,
     LaunchPlan, MessageSource, PlanError, Posting, RawSignal, RunContext, ScreenProbe, SendAction,
-    SessionCommand, SessionStep, SignalSource, SpawnSpec, ToolStep,
+    SessionCommand, SessionStep, SignalSource, SpawnSpec, ToolStep, ToolTalk,
 };
 
 /// Heads what the person did not write: Codex takes every message for theirs.
@@ -62,6 +62,10 @@ impl Adapter for Codex {
             headless: false,
             auto_judges: Judged::LeavingSandbox,
         }
+    }
+
+    fn tools_outlive_turns(&self) -> bool {
+        true
     }
 
     fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
@@ -110,6 +114,10 @@ impl Adapter for Codex {
 
     fn tool_step(&self, raw: &RawSignal) -> Option<ToolStep> {
         translate::tool_step(raw)
+    }
+
+    fn tool_talk(&self, raw: &RawSignal) -> Vec<ToolTalk> {
+        translate::tool_talk(raw).into_iter().collect()
     }
 
     fn is_at_input_prompt(&self, screen: &ScreenProbe) -> bool {

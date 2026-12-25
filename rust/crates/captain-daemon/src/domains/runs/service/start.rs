@@ -348,7 +348,7 @@ impl Runs {
             resume: req.resume.as_ref().map(|r| captain_adapters::Resume {
                 note: r.note.clone(),
             }),
-            interactive: if req.headless {
+            interactive: if req.headless && adapter.capabilities().headless {
                 Some(false)
             } else {
                 req.interactive.then_some(true)
@@ -394,6 +394,12 @@ impl Runs {
             }
         } else if adapter.capabilities().auto_judges == Judged::LeavingSandbox {
             // Nothing would judge what runs inside its sandbox: that and the refusals stay whole.
+            // A verifier may ask to leave it as the worker does, so it does not fail work whose
+            // tests need Docker or a sign-in.
+            if req.role == RunRole::Verifier && agent_config.worker_confine(&spec.policy).is_some()
+            {
+                spec.policy.sandbox_escape = Some(true);
+            }
         } else if let Some(confine) = agent_config.worker_confine(&spec.policy) {
             spec.policy = if req.role == RunRole::Verifier {
                 with_looser_verifier(spec.policy, confine)

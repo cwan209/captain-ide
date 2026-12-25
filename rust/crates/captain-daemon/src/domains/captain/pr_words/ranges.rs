@@ -130,6 +130,8 @@ mod tests {
         }
         for words in [
             "#3 到 #12 先别合",
+            "#5 之前的都合了吧",
+            "change the base of #3 to #5, then merge #3",
             "#3 到 #12 都合并成一个",
             "#3 到 #12 合并",
             "#3 到 #12 绿了都合了吧",

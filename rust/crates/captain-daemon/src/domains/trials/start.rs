@@ -179,13 +179,14 @@ impl Trials {
             ));
         }
         let cfg = budget::load_to_spend(&self.rt.config.home)?;
+        let found = self.rt.programs.known(&self.rt.config).await;
         let resolved = budget::resolve(
             &cfg,
             p.variants.as_deref(),
             p.preset.as_deref(),
             p.budget_usd,
             p.verifier.as_deref(),
-            &self.verifier_model,
+            &self.usual_verifier(found),
         )?;
         let node = self.store.query(|c| c.task_get(&p.task_id))?.task;
         if node.child_count > 0 {

@@ -11,6 +11,14 @@ pub fn state_after(state: RunState, event: &AgentEvent) -> Option<RunState> {
     (target != state && state.can_transition(target)).then_some(target)
 }
 
+/// Whether `event` is a command that ended after the turn it belongs to. Codex answers a message
+/// while a command runs, and ends its turn: the command's end came later, and the run was "working"
+/// for good (exploratory test 12/25). Its next turn begins with a message.
+#[must_use]
+pub fn is_late(state: RunState, event: &AgentEvent) -> bool {
+    state == RunState::Idle && matches!(event, AgentEvent::ToolCall { .. })
+}
+
 /// What an event says of a run whose start is not recorded yet. `idle_at_start`: launched without a
 /// first message, so its session starts at the prompt.
 #[must_use]
@@ -61,6 +69,22 @@ mod tests {
         assert_eq!(state_at_start(&started, false), None, "its brief follows");
         let turn = state_at_start(&AgentEvent::TurnStarted, false);
         assert_eq!(turn, Some(RunState::Working));
+    }
+
+    #[test]
+    fn a_command_that_ends_after_its_turn_is_late() {
+        let tool = AgentEvent::ToolCall {
+            name: "Bash".into(),
+            summary: "Bash: npm test".into(),
+            ok: None,
+            refs: None,
+            opened_pr: None,
+            answers: None,
+        };
+        assert!(is_late(RunState::Idle, &tool));
+        assert!(!is_late(RunState::Working, &tool));
+        assert!(!is_late(RunState::Errored, &tool), "it goes on after all");
+        assert!(!is_late(RunState::Idle, &AgentEvent::TurnStarted));
     }
 
     #[test]

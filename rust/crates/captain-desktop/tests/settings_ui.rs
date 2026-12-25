@@ -7,8 +7,9 @@ mod support;
 use std::path::Path;
 
 use captain_desktop::app::routes::Route;
-use captain_desktop::views::settings::Settings;
+use captain_desktop::views::settings::agents_view::AgentsBox;
 use captain_desktop::views::settings::view::SettingsPage;
+use captain_desktop::views::settings::{Settings, agents};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AppContext as _, Context, TestAppContext, base::Root, px, size};
 
@@ -159,4 +160,55 @@ fn it_says_when_macos_does_not_let_captain_notify(cx: &mut TestAppContext) {
     assert_eq!(words(cx).as_deref(), Some("x"), "said once");
     cx.update(|cx| permission::found(true, cx));
     assert!(!shown(cx));
+}
+
+/// Which AI does what is chosen on the page itself; what a program cannot do yet cannot be clicked.
+#[gpui_kit::test]
+fn the_roles_and_what_does_not_work_are_shown(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let role = |role: &str, chosen: Option<&str>, model: &str, program: &str| {
+        let able = if role == "worker" {
+            vec!["claude", "codex"]
+        } else {
+            vec!["claude"]
+        };
+        serde_json::json!({"role": role, "chosen": chosen, "model": model, "program": program, "able": able})
+    };
+    let agents = agents::parse(serde_json::json!({
+        "programs": [{"program": "claude", "state": "signed_out"}, {"program": "codex", "state": "signed_in"}],
+        "roles": [
+            role("leader", None, "opus", "claude"),
+            role("worker", Some("gpt-6.2-sol"), "gpt-6.2-sol", "codex"),
+            role("verifier", None, "haiku", "claude"),
+        ],
+    }))
+    .unwrap();
+    let handle = cx.open_window(
+        size(px(1280.), px(1400.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| {
+                let mut page =
+                    SettingsPage::new(Settings::parse(Path::new("/h/config.json"), "{}"));
+                page.with_agents(cx.new(|_| AgentsBox::of(agents)), cx);
+                page
+            });
+            Root::new(view, window, cx)
+        },
+    );
+    cx.update_window(handle.into(), |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(
+            w.find("agent-worker-now").label(),
+            Some("用 Codex gpt-6.2-sol")
+        );
+        assert_eq!(
+            w.find("agents-missing").label(),
+            Some(
+                "Claude 现在用不了，这些做不了：计划和带队、验收、聊天。在终端运行 claude auth login。"
+            )
+        );
+        assert!(w.try_find("agent-worker-model-gpt-6.2-sol").is_some());
+        assert!(w.try_find("agent-leader-model-opus").is_none());
+    })
+    .unwrap();
 }

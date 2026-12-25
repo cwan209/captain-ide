@@ -85,6 +85,16 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             };
             Headline { text, tone, by }
         }
+        // Such a part gets no check of its own: "no check on record" read as something forgotten.
+        None if n.display_state == "done" && is_part(d, n) => Headline {
+            text: t!(
+                "做完了，和整个任务一起验收",
+                "Done. It is checked with the whole task"
+            )
+            .to_owned(),
+            tone: Tone::Text,
+            by: None,
+        },
         None => {
             // As its row says it: a subtask that waits for the person makes the whole task wait.
             let status = Rollup::new(d).status(d, n);
@@ -103,6 +113,14 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             }
         }
     }
+}
+
+/// Whether its subtasks do the work of `n`, a subtask itself: it has no agent and no last words.
+#[must_use]
+pub fn is_part(d: &Data, n: &Node) -> bool {
+    n.parent_id.is_some()
+        && d.run_of(n).is_none()
+        && d.children(&n.id).any(|k| k.display_state != "cancelled")
 }
 
 /// Under the answer: who wrote it, when, and what it is while the task goes on.
@@ -173,12 +191,9 @@ pub struct Criterion {
 #[must_use]
 pub fn criteria(n: &Node, verdicts: &Value) -> Vec<Criterion> {
     let list: Verdicts = serde_json::from_value(verdicts.clone()).unwrap_or_default();
-    // After a failed command no verifier looks: what the last one saw is an earlier round's.
-    let failed = |v: &&Verdict| v.stage == "commands" && v.result != "pass";
-    let newest = match list.items.first() {
-        Some(v) if failed(&v) => None,
-        _ => list.items.iter().find(|v| v.stage != "commands"),
-    };
+    // After commands that failed, or whose tests finished a subtask, no verifier looks: what the last
+    // one saw is an earlier round's.
+    let newest = list.items.first().filter(|v| v.stage != "commands");
     // The row's verdict is newer than any here, or was withdrawn: these are an old round's.
     let newest = newest.filter(|_| n.verdict.is_some());
     let checks: Vec<Check> = newest
@@ -387,12 +402,29 @@ mod tests {
     }
 
     #[test]
+    fn a_part_is_done_with_its_subtasks_and_misses_no_check() {
+        let below = |id: &str, parent: &str, state: &str| Node {
+            id: id.into(),
+            parent_id: Some(parent.into()),
+            ..node(state, "")
+        };
+        let mut d = Data {
+            nodes: vec![below("part", "t", "done"), below("leaf", "part", "done")],
+            ..Data::default()
+        };
+        assert_eq!(headline(&d, &d.nodes[0]).text, "做完了，和整个任务一起验收");
+        assert_eq!(headline(&d, &d.nodes[1]).text, "做完了，没有验收记录");
+        d.nodes[1].display_state = "cancelled".into();
+        assert!(!is_part(&d, &d.nodes[0]));
+    }
+
+    #[test]
     fn criteria_carry_what_the_verifier_saw() {
         let list = |summary: &str, result: &str, passed: u32| {
             json!({"items": [
-                {"stage": "commands", "result": "pass", "summary": "ok"},
                 {"stage": "verifier", "result": result, "passed": passed, "total": 2,
-                 "summary": summary}]})
+                 "summary": summary},
+                {"stage": "commands", "result": "pass", "summary": "ok"}]})
         };
         let n = judged("partial", 1, 2);
         let c = criteria(
@@ -422,8 +454,15 @@ mod tests {
             {"stage": "commands", "result": "fail", "summary": "`make lint` failed:\nbad line 3"},
             {"stage": "verifier", "result": "pass", "passed": 2, "total": 2,
              "summary": "- [pass] 有报告\n- [pass] 数字有出处"}]});
-        let marks = criteria(&judged("fail", 0, 2), &list);
-        assert!(marks.len() == 2 && marks.iter().all(|c| c.mark.is_none()));
+        let mut by_tests = list.clone();
+        by_tests["items"][0]["result"] = json!("pass");
+        for (n, list) in [
+            (judged("fail", 0, 2), &list),
+            (judged("pass", 0, 2), &by_tests),
+        ] {
+            let marks = criteria(&n, list);
+            assert!(marks.len() == 2 && marks.iter().all(|c| c.mark.is_none()));
+        }
         let said = "检查命令 `make lint` 没过，最后输出：\n`bad line 3`";
         assert_eq!(why(&list).as_deref(), Some(said));
         let one = |result: &str, summary: &str| {
