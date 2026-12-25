@@ -1,5 +1,5 @@
 {
-  "protocol": "1.70.0",
+  "protocol": "1.73.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -33,7 +33,8 @@
       "summary": "Ask a question. A worker's question goes to its leader unless routed elsewhere.",
       "examples": [
         "capi ask create \"Postgres or SQLite for the cache?\" --route-to user",
-        "capi ask create \"Which database for the cache?\" --options Postgres --options SQLite"
+        "capi ask create \"Which database for the cache?\" --options Postgres --options SQLite",
+        "capi ask create \"Keep the 550 lines in one PR?\" --options \"One PR\" --options \"Two PRs\" --goes-on-with \"One PR\""
       ],
       "hidden": false
     },
@@ -281,7 +282,8 @@
     "captain.say": {
       "summary": "Quoll only: show the person a message in the dock. The way Quoll decides to interrupt them; everything else it does stays folded.",
       "examples": [
-        "capi captain say \"PR #12 is green and waiting for your review\""
+        "capi captain say \"PR #12 is green and waiting for your review\"",
+        "capi captain say --pr-list \"1. #12 login\\n2. #13 bookings, after #12\""
       ],
       "hidden": false
     },
@@ -526,10 +528,25 @@
       ],
       "hidden": false
     },
+    "plan.mockupFile": {
+      "summary": "Where a plan's mockup is on this computer, to open or read it.",
+      "examples": [
+        "capi plan mockup-file t_7f3a"
+      ],
+      "hidden": false
+    },
     "plan.pick": {
       "summary": "Pick one plan option: its subtasks move up under the planned task, the other options are archived (still readable).",
       "examples": [
         "capi plan pick t_8b2e --expect-version 0"
+      ],
+      "hidden": false
+    },
+    "plan.setMockup": {
+      "summary": "Show what the pages of a plan will look like: one self-contained HTML file with a page per address hash, or the reason why there is none.",
+      "examples": [
+        "capi plan mockup t_7f3a --html-file mockup.html --pages '[{\"title\":\"Home\",\"at\":\"#home\"}]' --expect-version 1",
+        "capi plan mockup t_7f3a --without \"only a label on the settings page changes\" --expect-version 1"
       ],
       "hidden": false
     },
