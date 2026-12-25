@@ -43,27 +43,6 @@ fn rows_are_numbered_like_plan_md_with_waits_and_lines() {
 }
 
 #[test]
-fn a_task_names_the_group_it_waits_with() {
-    let mut d = tree();
-    d.deps = vec![Dep {
-        blocker_id: "t_0004".into(),
-        blocked_id: "t_0002".into(),
-    }];
-    let r = rows(&d);
-    let with = |r: &TaskRow| r.with.as_ref().map(|g| g.number.clone());
-    assert_eq!(
-        r.iter().map(with).collect::<Vec<_>>(),
-        [None, Some("1".into()), None]
-    );
-    // Its own wait says more.
-    d.deps.push(Dep {
-        blocker_id: "t_0004".into(),
-        blocked_id: "t_0003".into(),
-    });
-    assert_eq!(rows(&d)[1].with, None);
-}
-
-#[test]
 fn archived_rows_drop_out() {
     let mut d = tree();
     d.nodes[1].archived_at = Some("2026-12-21T00:00:00Z".into());

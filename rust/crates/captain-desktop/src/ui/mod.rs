@@ -15,6 +15,8 @@ pub mod draft;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod file_drop;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod grip;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod kept;
 #[cfg(test)]
 mod lang_scan;

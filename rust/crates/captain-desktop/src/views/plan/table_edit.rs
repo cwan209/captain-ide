@@ -7,7 +7,6 @@ use gpui_kit::{AsyncApp, AsyncWindowContext, Context, Entity, Window};
 use serde_json::{Value, json};
 
 use super::actions::{Action, action, refusal};
-use super::comments::Draft;
 use super::page::PlanPage;
 use super::table::ops::Edit;
 use super::table::{TableEvent, Typed};
@@ -35,9 +34,9 @@ impl PlanPage {
                 self.run_edit(e.clone(), Some(typed.clone()), window, cx);
             }
             TableEvent::Notice(text, bad) => self.say((text.clone(), *bad), cx),
-            TableEvent::Comment(id) => self.start(Draft::Node(id.clone()), window, cx),
-            TableEvent::Words(id, r, at) => self.open_words(id, r, *at, window, cx),
-            TableEvent::Talk(id, at) => self.open_talk(id, *at, window, cx),
+            TableEvent::Comment(id) => self.open_task(id, window, cx),
+            TableEvent::Words(id, r, _) => self.open_words(id, r, window, cx),
+            TableEvent::Talk(id, _) => self.open_talk(id, window, cx),
             TableEvent::Form(id) => self.open_form(id, window, cx),
             TableEvent::BreakDown(id) => self.break_down(id, cx),
             TableEvent::Link(url) => self.follow_link(url, cx),

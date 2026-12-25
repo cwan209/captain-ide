@@ -65,7 +65,7 @@ fn a_settled_answer_shows_whole_until_it_is_read(cx: &mut TestAppContext) {
         assert!(tall.unwrap() > px(200.), "the whole answer: {tall:?}");
 
         click(handle, format!("{by}-{THREAD}"), cx);
-        let opened = page.read_with(cx, |p, _| p.pop.is_some());
+        let opened = page.read_with(cx, |p, _| p.thread.is_some());
         assert_eq!(opened, by == "plan-card", "the button opens nothing");
         let (head, card) = seen(handle, cx);
         assert!(!head.contains("新回答"), "{head}");

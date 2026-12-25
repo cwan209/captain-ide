@@ -39,7 +39,9 @@ export function cargoSteps(
   scope: Scope,
   o: { jobs: number; screens: string; bless: boolean },
 ): Step[] {
-  const base = { CARGO_BUILD_JOBS: String(o.jobs) };
+  // Incremental data was 2.2 of 5.1 GB half-way through a check (12/25), on a disk that is often full,
+  // and the next check tests other PRs, which change other code.
+  const base = { CARGO_BUILD_JOBS: String(o.jobs), CARGO_INCREMENTAL: '0' };
   const lint = ['--all-targets', '--locked', '--', '-D', 'warnings'];
   const desktop = ['-p', DESKTOP, '--features', 'driver'];
   const steps: Step[] = [];
@@ -200,8 +202,11 @@ export function gateAction(checkRuns: unknown): 'none' | 'wait' | { rerun: numbe
 const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
 export const RESERVE = 15 * GB;
-/** The build of every crate with its tests came to 16 GB, a release build to 5.5 GB (12/22). */
-export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
+/**
+ * The build of every crate with its tests came to 12.2 GB, of which 4.5 were the incremental data a
+ * check no longer writes (12/25); a release build to 5.5 GB (12/22).
+ */
+export const BUILD_BYTES = { check: 10 * GB, release: 6 * GB } as const;
 
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
 export const KEPT_FREE = 25 * GB;
@@ -214,6 +219,27 @@ const KEPT_MAX = 40 * GB;
  */
 export function keepBuild(size: number, free: number): boolean {
   return size <= KEPT_MAX && free >= KEPT_FREE;
+}
+
+/** The Mac has no room for a check, which says nothing about the PR. */
+export class NoRoom extends Error {}
+/** The commit itself may not be checked here, until its PR gets a new one. */
+export class Refused extends Error {}
+
+/** How the status of a check that could not run begins; watch-plan.ts takes both again by itself. */
+export const WAITS = { room: 'waits for disk space', retry: 'could not run, tries again' } as const;
+
+/**
+ * The status after `e` stopped a check. Only a refused commit is an error: Quoll calls its owner
+ * for a red check (Luke 12/25), and nobody can mend a full disk or a lost network in a PR.
+ */
+export function stopped(e: unknown): { state: 'pending' | 'error'; description: string } {
+  const why = (e instanceof Error ? e.message : String(e)).split('\n')[0] ?? '';
+  if (e instanceof Refused) return { state: 'error', description: why };
+  return {
+    state: 'pending',
+    description: `${e instanceof NoRoom ? WAITS.room : WAITS.retry}: ${why}`,
+  };
 }
 
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */

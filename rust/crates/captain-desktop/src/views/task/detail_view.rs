@@ -446,7 +446,7 @@ impl DetailPanel {
             ),
             (
                 "detail-acceptance",
-                t!("完成条件", "Done when"),
+                t!("Acceptance Criteria", "Acceptance Criteria"),
                 &x.acceptance,
                 self.done_open,
             ),
@@ -518,9 +518,9 @@ impl DetailPanel {
                 .border_color(Tone::Border.hsla(cx))
                 .child(
                     div()
-                        .text_xs()
+                        .text_sm()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(Tone::Muted.hsla(cx))
+                        .text_color(Tone::Text.hsla(cx))
                         .child(head.to_owned()),
                 )
                 .child(text)

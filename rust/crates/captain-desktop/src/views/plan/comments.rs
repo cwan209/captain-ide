@@ -1,7 +1,5 @@
-//! The comment column of the plan tab: every thread in document order (click to open it at its
-//! words, right-click to reply or resolve), the box for a node comment, a split or a send-back
-//! note, and the last notice. Comments on words and replies are written in the popover
-//! (`popover.rs`).
+//! The cards of the comments column and what goes out of its boxes. A new comment is written at the
+//! head of the column (`compose.rs`), a reply in its thread's card (`threads.rs`).
 
 use std::rc::Rc;
 
@@ -11,34 +9,13 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::actions::{Action, comment, comment_node, reply, toggle_resolved};
-use super::anchor::{Quote, quote_at};
+use super::actions::{Action, toggle_resolved};
 use super::model::Card;
 use super::page::PlanPage;
-use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
-
-/// What to say when there is nothing to comment on.
-fn no_selection() -> &'static str {
-    t!(
-        "先在计划正文里选中要评论的文字（标题和任务信息行不能评论）",
-        "First select the text to comment on in the plan (headings and task fact lines can't be commented)"
-    )
-}
-
-/// What the popover's box is for: a new comment, a reply, or a comment on a whole task.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Draft {
-    Comment,
-    /// On words of what a task's agent is told.
-    Words(Quote),
-    Reply(String),
-    /// A comment on a whole task (the table's 💬).
-    Node(String),
-}
 
 /// An answer as one stretch of plain words. A line limit counts for each paragraph alone: one of
 /// eight lines showed whole, cut mid-sentence twice (Mac mini 12/23).
@@ -48,60 +25,18 @@ pub(super) fn in_one(body: &str) -> String {
 }
 
 impl PlanPage {
-    /// The box's text went in.
-    pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sending.is_some() {
-            return;
-        }
-        let input = self.pop_input.clone();
-        let text = input.read(cx).value().to_string();
-        let action = match self.drafting.clone() {
-            Draft::Comment => {
-                let sel = match &self.pop {
-                    Some(Pop::New(r)) => Some(r.clone()),
-                    _ => self.pending.clone(),
-                };
-                let quote = sel.and_then(|s| {
-                    self.data
-                        .doc
-                        .as_ref()
-                        .and_then(|d| quote_at(&self.data, d, s))
-                });
-                match quote {
-                    None => Err(no_selection()),
-                    Some(q) => comment(&q, &text).ok_or(t!("评论是空的", "The comment is empty")),
-                }
-            }
-            Draft::Words(q) => comment(&q, &text).ok_or(t!("评论是空的", "The comment is empty")),
-            Draft::Reply(id) => self
-                .data
-                .threads
-                .iter()
-                .find(|t| t.id == id)
-                .and_then(|t| reply(t, &text))
-                .ok_or(t!("回复是空的", "The reply is empty")),
-            Draft::Node(task) => {
-                comment_node(&task, &text).ok_or(t!("评论是空的", "The comment is empty"))
-            }
-        };
-        match action {
-            Err(why) => self.notice = Some((why.to_owned(), true)),
-            Ok(a) => self.send_text(a, &input, text, window, cx),
-        }
-        cx.notify();
-    }
-
     /// Sends what a box holds. The box keeps it until the daemon took it: with the daemon gone the
-    /// words were lost (exploratory test 12/22).
-    fn send_text(
+    /// words were lost (exploratory test 12/22). `sent` runs when it did.
+    pub(super) fn send_text(
         &mut self,
         a: Action,
         input: &Entity<TextareaState>,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
+        sent: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        self.sending = Some(self.drafting.clone());
+        self.sending = true;
         let commented = self.data.own_comments() + 1;
         let opts = CallOptions {
             confirmed: a.call.confirmed,
@@ -115,10 +50,14 @@ impl PlanPage {
         cx.spawn_in(window, async move |this, cx| {
             let r = reply.await;
             let _ = this.update_in(cx, |p, window, cx| {
-                if let (Some(draft), true) = (p.sending.take(), r.is_ok()) {
+                p.sending = false;
+                if r.is_ok() {
                     p.spoke(cx);
                     p.commented = commented;
-                    p.sent(&draft, &input, &text, window, cx);
+                    // Words typed since are the next message.
+                    if input.read(cx).value().as_ref() == text {
+                        sent(p, window, cx);
+                    }
                 }
                 p.ran(&a, &r, cx);
             });
@@ -126,51 +65,7 @@ impl PlanPage {
         .detach();
     }
 
-    /// `text` went out of `input`: empties it, and closes the box if it is still the one open.
-    fn sent(
-        &mut self,
-        draft: &Draft,
-        input: &Entity<TextareaState>,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Words typed since are the next message.
-        if input.read(cx).value().as_ref() != text {
-            return;
-        }
-        input.update(cx, |s, cx| s.set_value("", window, cx));
-        // After a reply the thread stays open: Captain's answer lands under it.
-        if self.drafting == *draft && !matches!(draft, Draft::Reply(_)) {
-            self.close_pop(window, cx);
-            self.pending = None;
-            self.drafting = Draft::Comment;
-            gpui_kit::base::TextSelection::clear(window, cx);
-            // The box that had focus is gone: ⌘↵ must still reach the page (#591).
-            window.focus(&self.focus, cx);
-        }
-    }
-
-    pub(super) fn start(&mut self, d: Draft, window: &mut Window, cx: &mut Context<Self>) {
-        match d {
-            Draft::Comment | Draft::Words(_) => self.comment_selection(window, cx),
-            Draft::Reply(id) => self.open_thread(id, None, window, cx),
-            Draft::Node(id) => self.open_task(&id, window, cx),
-        }
-    }
-
-    /// The document menu's 评论选中文字: the popover on the last selection, or what to do first.
-    pub(super) fn comment_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sel = self.doc.selected(cx).or_else(|| self.pending.clone());
-        if let Some(r) = sel {
-            self.open_new(r, None, window, cx);
-        } else {
-            self.notice = Some((no_selection().to_owned(), true));
-            cx.notify();
-        }
-    }
-
-    /// The last notice, in whichever box is open, else at the top of the column.
+    /// The last notice, under the box at the top of the column.
     pub(super) fn notice_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (text, error) = self.notice.as_ref()?;
         Some(
@@ -202,7 +97,7 @@ impl PlanPage {
     /// the whole table down after every edit and let it jump back when it faded, so the next click
     /// or drag met another row (12/23).
     pub(super) fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.pop.is_some() || self.list_shows(cx) {
+        if self.list_shows(cx) {
             return None;
         }
         let line = self.notice_line(cx)?;
@@ -293,7 +188,7 @@ impl PlanPage {
         let pick: crate::ui::menu::Pick = Rc::new(move |which, window, cx| {
             let (id, thread) = (id.clone(), thread.clone());
             let _ = this.update(cx, |p, cx| match which {
-                "reply" => p.open_thread(id, None, window, cx),
+                "reply" => p.open_thread(&id, window, cx),
                 _ => {
                     if let Some(t) = &thread {
                         p.read_answer(&t.id, cx);
@@ -302,7 +197,7 @@ impl PlanPage {
                 }
             });
         });
-        let is_open = matches!(&self.pop, Some(Pop::Thread(id)) if *id == c.id);
+        let is_open = self.is_open(c);
         let short = c.settled() && !is_open;
         let id = c.id.clone();
         v_flex()
@@ -323,7 +218,7 @@ impl PlanPage {
             .when((short || c.orphaned) && !is_open, |d| d.opacity(0.7))
             .when(!is_open, |d| {
                 d.on_click(cx.listener(move |p, _, window, cx| {
-                    p.open_thread(id.clone(), None, window, cx);
+                    p.open_thread(&id, window, cx);
                 }))
             })
             .children(stand.map(|(words, tone)| {
@@ -344,7 +239,7 @@ impl PlanPage {
                     .filter(|_| !short && !is_open)
                     .enumerate()
                     .map(|(i, (who, body))| {
-                        // Replies sit under the first comment, as in the popover's thread.
+                        // Replies sit under the first comment, as in the open thread.
                         div()
                             .text_sm()
                             .when(i > 0, |d| {
@@ -359,7 +254,7 @@ impl PlanPage {
                             ))
                     }),
             )
-            .children(is_open.then(|| self.thread_box(Some(c), cx)))
+            .children(is_open.then(|| self.thread_box(c, cx)))
             .children(Self::read_button(c, cx))
             .captain_menu(Rc::new(menu), pick)
             .into_any_element()
@@ -373,8 +268,8 @@ impl PlanPage {
             .test_support()
             .when(is_open, |d| {
                 d.on_click(cx.listener(|p, _, window, cx| {
-                    if !p.pop_written(cx) {
-                        p.close_pop(window, cx);
+                    if !p.reply_written(cx) {
+                        p.close_thread(window, cx);
                     }
                 }))
             })

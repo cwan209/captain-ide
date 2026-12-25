@@ -56,6 +56,14 @@ pub fn save(file: &Path, width: f32) {
     saved::write(file, &Saved { width });
 }
 
+/// Where the running app keeps it. Tests install none, so they never read or write a file.
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+#[derive(Debug)]
+pub struct File(pub PathBuf);
+
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+impl gpui_kit::Global for File {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

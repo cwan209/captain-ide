@@ -14,6 +14,9 @@ pub mod inner;
 pub mod inner_draw;
 pub mod jump;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod list_edge;
+pub mod list_size;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod live;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

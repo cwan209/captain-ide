@@ -11,7 +11,6 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use captain_client::Env;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -51,6 +50,7 @@ use crate::views::result::page::ResultTab;
 use crate::views::sidebar::menu::Say;
 use crate::views::tree::picture::TreeView;
 use crate::views::trial::page::TrialPage;
+use gpui_kit::component::resizable::ResizableState;
 
 mod check;
 mod links;
@@ -122,6 +122,8 @@ pub struct TaskPage {
     detail: Entity<DetailPanel>,
     /// The right column's width when the page opened ([`side_width`]).
     side: f32,
+    /// Where the person dragged the line since: it stays when another tab was up.
+    split: Entity<ResizableState>,
     /// Which of the two the right column shows ([`work`]).
     beside: work::Beside,
     /// The check of its work, made the first time it shows, and whether it covers the terminal.
@@ -178,7 +180,9 @@ impl TaskPage {
         let say: Say = Rc::new(move |text, failed, cx| {
             let _ = say_to.update(cx, |p, cx| p.say(text, failed, cx));
         });
-        let saved = side_width::load(&side_width::path(&Env::from_process().captain_home()));
+        let saved = cx
+            .try_global::<side_width::File>()
+            .map_or(side_width::DEFAULT, |f| side_width::load(&f.0));
         let window_width = f32::from(window.viewport_size().width);
         let side = side_width::fit(saved, window_width);
         detail.update(cx, |d, cx| {
@@ -215,6 +219,7 @@ impl TaskPage {
             focus: cx.focus_handle(),
             detail,
             side,
+            split: cx.new(|_| ResizableState::default()),
             beside: work::Beside::new(side_width::roomy(window_width)),
             check: None,
             front: check::Front::default(),
@@ -645,6 +650,7 @@ impl Render for TaskPage {
             .test_support()
             .size_full()
             .child(self.tabs(cx))
+            .children(self.result_pages(cx))
             .child(self.prs.clone())
             .child(div().flex_1().min_h_0().child(body))
     }

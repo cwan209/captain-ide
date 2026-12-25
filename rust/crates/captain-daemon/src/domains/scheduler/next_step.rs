@@ -458,18 +458,20 @@ impl<'a> Look<'a> {
         Ok(Some(Why::NotPassed { leader, said }))
     }
 
-    /// A subtask an agent set blocked. On a main task the person was told at once.
+    /// A task an agent set blocked. When a worker did it on a main task, the person was told at once.
     fn blocked(&self, n: &TaskNode) -> Result<Next, CaptainError> {
         let t = &n.task;
-        if t.parent_id.is_none() || self.kids.contains_key(&t.id) || !self.tree_is_quiet(n) {
+        if !self.tree_is_quiet(n) || !self.set_by_agent(&t.id)? {
             return Ok(Next::Wait(Wait::Person));
         }
-        let by_agent = self
-            .last_set(&t.id)?
-            .is_some_and(|(who, _)| who.starts_with("run:"));
-        let Some(last) = last_worker(self.c, &t.id)?.filter(|_| by_agent) else {
-            return Ok(Next::Wait(Wait::Person));
+        // Its leader set it, or it got subtasks since: they all wait with it.
+        let last = last_worker(self.c, &t.id)?.filter(|_| !self.kids.contains_key(&t.id));
+        let Some(last) = last else {
+            return Ok(Next::stuck_slow(Why::HeldUp));
         };
+        if t.parent_id.is_none() {
+            return Ok(Next::Wait(Wait::Person));
+        }
         // Stopped by someone since: on purpose, unless it was stopped to archive the tree, which is
         // back now (exploratory P62b, 12/23).
         if last.state == RunState::Killed && !self.c.reopened_since_run(&t.id, &last.id)? {
@@ -620,6 +622,13 @@ impl<'a> Look<'a> {
     /// Who last set the task's status, and when.
     fn last_set(&self, task: &str) -> Result<Option<(String, String)>, CaptainError> {
         Ok(self.intents(task)?.pop().map(|(who, at, _)| (who, at)))
+    }
+
+    /// Whether an agent of the tree last set the task's status. The chat agent, `captain`, does it for
+    /// the person.
+    fn set_by_agent(&self, task: &str) -> Result<bool, CaptainError> {
+        let last = self.last_set(task)?;
+        Ok(last.is_some_and(|(who, _)| who.starts_with("run:")))
     }
 
     /// Whether its last status change took it back from finished.

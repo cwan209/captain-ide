@@ -9,6 +9,7 @@ import { checkInvariants } from '../../invariants.ts';
 import {
   approve,
   approvedTree,
+  child,
   node,
   release,
   setIntent,
@@ -23,9 +24,9 @@ afterEach(closeAllWorlds);
 const openAsks = async (w: World) =>
   (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
 
-const start = (verifier = 'verify-pass') =>
+const start = (verifier = 'verify-pass', worker = 'gated-commit') =>
   world({
-    agents: { worker: 'gated-commit', leader: 'idle', verifier },
+    agents: { worker, leader: 'idle', verifier },
     env: {
       CAPTAIN_AUTO_VERIFY: '1',
       CAPTAIN_SCHEDULER: '1',
@@ -142,6 +143,26 @@ describe.skipIf(!realDaemonAvailable())('a task that stands still', { timeout: 1
     await until('the leader again', async () =>
       (await leaders()).some((r) => r.id !== run?.id && up(r)),
     );
+    expect(await card()).toBeUndefined();
+  });
+
+  // Exploratory test 12/25: what the person added there waited for good, and nobody was told.
+  test('a subtask its agent set blocked got subtasks: a card, and "Go on" starts them', async () => {
+    const w = await start('verify-pass', 'blocks-task');
+    const { root, kids } = await approvedTree(w, ['A']);
+    const a = kids['A']?.id ?? '';
+    await approve(w, root);
+    await until('A to be blocked', async () => (await node(w, a)).intent === 'blocked');
+    const b = await child(w, a, 'B', ['--phase', 'approved']);
+    const card = async () =>
+      (await openAsks(w)).find((x) =>
+        x.body.includes('an agent set it blocked, so it does not go on.'),
+      );
+    await until('a card', async () => (await card()) !== undefined);
+    expect(await card()).toMatchObject({ taskId: a, routeTo: 'user', options: ['Go on'] });
+    expect(await workers(w, b.id)).toEqual([]);
+    await w.capJson`ask answer ${(await card())?.id ?? ''} --text ${'Go on'}`;
+    await until('B to start', async () => (await workers(w, b.id)).length > 0);
     expect(await card()).toBeUndefined();
   });
 

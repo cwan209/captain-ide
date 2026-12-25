@@ -6,6 +6,9 @@ pub mod build;
 pub mod context;
 pub mod english;
 pub mod hints;
+pub mod improve;
+#[cfg(test)]
+mod kept_tests;
 pub mod model;
 pub mod result;
 pub mod startup;
@@ -18,7 +21,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use captain_adapters::{Adapter, ClaudeCode, ClosingReply, SessionContext, SessionStep};
+use captain_adapters::{
+    Adapter, ClaudeCode, ClosingReply, SessionCommand, SessionContext, SessionStep,
+};
 use captain_core::domains::asks::AskListParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
@@ -30,6 +35,7 @@ use self::build::{
     DEFAULT_MAX_SEGMENTS, RunInput, TaskInput, build_run, build_tasks, segments_per_run,
 };
 use self::hints::{Lang, RunView, hints};
+use self::improve::answer::ImproveParams;
 use self::model::TaskReport;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -51,6 +57,9 @@ const STEPS_FILE: &str = "steps.json";
 const CONTEXT_FILE: &str = "context.json";
 /// And its closing words (1.48.0).
 const CLOSING_FILE: &str = "closing.json";
+/// And its commands, whole: Claude deletes its logs after 30 days, and `steps.json` has only the
+/// start of each, too little to find the steps that many tasks repeat.
+const COMMANDS_FILE: &str = "commands.json";
 const PAGE: i64 = 200;
 
 pub struct Report {
@@ -58,6 +67,8 @@ pub struct Report {
     store: Arc<Store>,
     adapters: BTreeMap<String, Arc<dyn Adapter>>,
     subs: Mutex<Vec<Subscription>>,
+    /// Held while a model reads what could be better.
+    improving: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Report {
@@ -76,6 +87,7 @@ impl Report {
             store,
             adapters,
             subs: Mutex::new(Vec::new()),
+            improving: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -90,6 +102,7 @@ impl Report {
             let _ = me.steps_of(&run);
             let _ = me.context_of(&run);
             let _ = me.closing_of(&run);
+            let _ = me.commands_of(&run);
         });
     }
 
@@ -269,6 +282,11 @@ impl Report {
         self.kept_or_read(run, CLOSING_FILE, |a, log| a.session_closing(log))
     }
 
+    /// The run's shell commands, kept like its steps.
+    fn commands_of(&self, run: &Run) -> Option<Vec<SessionCommand>> {
+        self.kept_or_read(run, COMMANDS_FILE, |a, log| Some(a.session_commands(log)))
+    }
+
     fn kept_or_read<T: serde::Serialize + serde::de::DeserializeOwned>(
         &self,
         run: &Run,
@@ -352,6 +370,10 @@ impl Domain for Report {
         reg.method("task.result", move |p: result::ResultParams, _: Call| {
             let me = Arc::clone(&me);
             off_thread(move || me.result(&p))
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.improve", move |p: ImproveParams, _: Call| {
+            Arc::clone(&me).improve(p)
         })?;
         let me = Arc::clone(&self);
         reg.method("run.steps", move |p: told::StepsParams, _: Call| {

@@ -10,6 +10,9 @@
 1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
+1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
+1.76.0（12/25）：加 `task.improve`（从同一个仓库的任务里找出最多 3 个可以改进的地方：先看人被叫回来几次，再看时间，最后看 token；数字由规则从记录里数，模型只判断哪些值得改）。只有人和 Captain 能调用；带 `saved` 时只读上次的结果，不问模型。
+1.75.0（12/25）：评论可以落在 mockup 上：`comment.add` 的 `field` 加 `mockup`，加可选 `spot`（哪一页、哪个元素、元素里的哪一点、当时多宽、看的是哪一版），评论的 thread 也带 `spot`。1.74.0 留给 `report.improve`。
 1.72.0（12/24）：`captain.say` 加可选 `prList`：这条消息是等人处理的 PR 的完整清单，取代上一张。聊天记录里多一行 `event`：`pr-list <新消息 id> <旧消息 id>`，客户端不再显示旧的那条。
 1.71.0（12/24）：`ask.create` 和 ask 加可选 `goesOnWith`：提问的 agent 不等回答，先按这个选项（必须是 `options` 之一）做下去。任务完成后这张卡仍然开着，可以回答；回答不一样时，活会改过来。
 1.70.0（12/24）：经验每周自动整理一次。`LessonState` 加 `removed`（`lesson.list` 只在 `state: removed` 时列出，`lesson.keep` 恢复），实体加可选 `byPerson`、`removedWhy`，事件加 `lesson.removed`。

@@ -289,12 +289,12 @@ pub fn checker_brief(
         "## What to look for",
         "- missing_work: something the top task needs that no subtask covers (tests, migrations, docs, wiring the pieces together, cleanup).",
         "- dependency: a subtask that needs another one’s output but could start before it; or a dependency that is not needed and only slows the plan.",
-        "- granularity: a subtask far bigger than its siblings (should be split), or several small ones one worker could do together in one session (each subtask starts a new worker and verifier), or a split at all when one worker could do the whole task in one session.",
-        "- granularity, too: more than four subtasks side by side under one task. Report it once, on the task above them: name two to four parts, each for what it achieves, and which subtasks go under each. Up to four are fine flat, and a part with only one subtask is one layer too many.",
+        "- granularity: a split without a reason. Work stands alone when it can run beside other work, when it is more than one worker does in one go, when it needs another model, or when the person wants it by itself (a PR, a step they asked to see). Report two subtasks that always wait one for the other and change the same files (say which goes into which), small ones that one worker could do together, and a split at all when one worker could do the whole task. One worker does a quarter of an hour's work and a thousand changed lines in one go: ask for a further split only of what is clearly more, never because a subtask is bigger than its siblings.",
+        "- granularity, too: a part with only one subtask, or whose subtasks only wait one for the other and are no PRs of their own, or that holds things with no common result: they stand better without it. And more than six subtasks side by side that do fall into groups with a result each: name the groups. A reason that the leader wrote in a brief or in an answer settles it: do not report it again.",
         "- unverifiable: acceptance that is empty, or that nobody could check (\"works well\", \"clean code\"): say what to run or look at instead.",
         // Real Claude, 12/24: four findings in one plan said that a part waits for nothing.
         "A task with subtasks counts as done only when all of them are, so what waits for a part waits for everything in it: no gap.",
-        "- parallel: subtasks chained by dependencies that could run at the same time. Look at each \"depends on\": it needs a reason, the other one’s result or the same code to change. Several that use one new piece each wait for that piece, not for each other.",
+        "- parallel: subtasks chained by dependencies that could run at the same time. Look at each \"depends on\": it needs a reason, the other one’s result or the same code to change. Several that use one new piece each wait for that piece, not for each other. A wait for a task that has subtasks is a wait for all of them: report it where the work uses only one, and name that one; a subtask may wait for a single subtask of another part and starts with its work.",
         "- granularity, last: the same slow suite (minutes long, or on shared Docker containers or a shared database) in the acceptance of several subtasks. Report it once, on the task above them: each names the tests of its own change, and the whole suite is a criterion only of the subtask that waits for all the others. Never ask for it on the top task as well: its verifier would run it once more.",
         "- unclear: a brief another agent could not act on without asking (which file, which API, what output).",
         "- unclear, too: several numbered acceptance criteria on one line (\"1. … 2. … 3. …\"); ask for each on its own line.",
@@ -315,6 +315,9 @@ pub fn checker_brief(
         "For each problem, run once (the task id is the short id in the heading):",
         "`capi plan finding <task id> --kind <missing_work|dependency|granularity|unverifiable|parallel|unclear|order> --body \"<what is wrong, and what to change>\"`",
         "To point at specific words, add `--field <title|brief|acceptance> --quote \"<words copied exactly from that field>\"`. Missing work belongs on the task that should hold it, or on the top task.",
+        // As one more point of the list above, a small model passed over it twice (real Claude, 12/25: a
+        // form that says "sent" and drops the request).
+        "Before you end, one last look, at the parts below each brief's line `## For the agent` only: the person never sees them. Go through them sentence by sentence and ask: does something get lost or thrown away here, is a user told what is not so (a \"thank you\" for a form that is not saved), is someone locked out, does it cost money? For each that nothing above the line says, report `--kind unclear` with the words quoted, and ask for a ⚠ row above the line, or for a design that needs none. Small limits, file names and commands are fine below.",
         "When you are done, run exactly once, even if you found nothing:",
         "`capi plan checked --summary \"<one or two sentences: is this split ready to run?>\"`",
     ]
