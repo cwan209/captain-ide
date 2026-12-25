@@ -15,7 +15,9 @@ use objc2_app_kit::NSEvent;
 use objc2_foundation::{NSRect, NSSize, NSString};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
+use super::own_world;
 use crate::Event;
+use crate::pick::switch;
 
 /// The property of `WKWebView` that changes with every place in the page.
 const ADDRESS: &str = "URL";
@@ -28,6 +30,7 @@ pub struct State {
     /// How wide the page is laid out, when that is not the room it has.
     width: Cell<Option<f64>>,
     tell: OnceCell<Sender<Event>>,
+    picking: Cell<bool>,
 }
 
 define_class!(
@@ -145,6 +148,29 @@ impl PageView {
             if (self.pageZoom() - times).abs() > 1e-4 {
                 self.setPageZoom(times);
             }
+        }
+    }
+
+    pub fn pick(&self, on: bool) {
+        self.ivars().picking.set(on);
+        self.keep_picking();
+    }
+
+    pub fn picking(&self) -> bool {
+        self.ivars().picking.get()
+    }
+
+    /// Tells the page as it is now. A page read again begins with picking off.
+    pub fn keep_picking(&self) {
+        let script = NSString::from_str(&switch(self.picking()));
+        // SAFETY: a script of ours in the world of ours; no answer is wanted.
+        unsafe {
+            self.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                &script,
+                None,
+                &own_world(self.mtm()),
+                None,
+            );
         }
     }
 

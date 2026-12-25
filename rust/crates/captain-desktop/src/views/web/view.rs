@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Task, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    AnyElement, App, Entity, EventEmitter, SharedString, Task, TestSupportExt as _, Window, div,
+};
 
+pub use super::host::Pick;
 use super::host::{Event, Host};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -42,6 +45,8 @@ pub struct WebView {
     at: String,
     /// The width it is laid out at, when its owner chose one.
     width: Option<u32>,
+    /// Whether a click names an element instead of working the page.
+    picking: bool,
     /// The file as the page has it.
     stamp: Option<Stamp>,
     seen: Instant,
@@ -58,6 +63,7 @@ impl WebView {
             shown: Shown::Closed,
             at: String::new(),
             width: None,
+            picking: false,
             seen: Instant::now(),
             events: Task::ready(()),
             _watch: cx.spawn(async move |this, cx| {
@@ -98,6 +104,21 @@ impl WebView {
     #[must_use]
     pub fn at(&self) -> &str {
         &self.at
+    }
+
+    /// While on, a click in the page does nothing there and comes to who subscribes to the view, as a
+    /// [`Pick`]. Where the page is then: [`Self::at`].
+    pub fn pick(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.picking = on;
+        if let Shown::Opening(host) | Shown::Open(host) = &self.shown {
+            host.pick(on);
+        }
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn picking(&self) -> bool {
+        self.picking
     }
 
     /// Whether the page cannot be shown here.
@@ -153,6 +174,7 @@ impl WebView {
         if let Some(width) = self.width {
             host.width(width);
         }
+        host.pick(self.picking);
         if !self.at.is_empty() {
             host.go(&self.at);
         }
@@ -176,6 +198,12 @@ impl WebView {
             }
             Event::At(place) => self.at = place,
             Event::Link(url) => cx.open_url(&url),
+            Event::Picked(pick) => {
+                // One that was on its way when picking ended.
+                if self.picking {
+                    cx.emit(pick);
+                }
+            }
             Event::Failed(why) => self.shown = Shown::Failed(why),
         }
         cx.notify();
@@ -208,6 +236,8 @@ impl WebView {
             .into_any_element()
     }
 }
+
+impl EventEmitter<Pick> for WebView {}
 
 /// The way out, for what the page may not do here: downloads, a server on this machine.
 pub fn browser(file: PathBuf, cx: &App) -> impl IntoElement + use<> {
