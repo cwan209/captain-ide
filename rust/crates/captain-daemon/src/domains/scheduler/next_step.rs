@@ -20,6 +20,7 @@ use captain_protocol::CaptainError;
 use super::stalled::Why;
 use super::watchdog::is_ours;
 use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::runs::service::STOPPED_BY_PERSON;
 use crate::domains::runs::service::early_exit::never_worked;
 
 /// How `runs` marks a run that was queued when the daemon stopped (runs/service/recovery.rs).
@@ -479,9 +480,10 @@ impl<'a> Look<'a> {
         if t.parent_id.is_none() {
             return Ok(Next::Wait(Wait::Person));
         }
-        // Stopped by someone since: on purpose, unless it was stopped to archive the tree, which is
-        // back now (exploratory P62b, 12/23).
-        if last.state == RunState::Killed && !self.c.reopened_since_run(&t.id, &last.id)? {
+        // Stopped by the person since: on purpose, unless it was stopped to archive the tree, which
+        // is back now (exploratory P62b, 12/23). A leader that stopped it told nobody (12/25).
+        let by_person = last.last_signal.as_deref() == Some(STOPPED_BY_PERSON);
+        if by_person && !self.c.reopened_since_run(&t.id, &last.id)? {
             return Ok(Next::Wait(Wait::Person));
         }
         // Words for an agent that ended reach nobody; that card lets it go on.
