@@ -846,6 +846,14 @@
       ],
       "hidden": false
     },
+    "task.improve": {
+      "summary": "What could go better, from the tasks of the same repository: at most three points, each with what was counted and what to change. First what saves you being called back, then time, then tokens. Takes up to two minutes; --saved shows the last answer.",
+      "examples": [
+        "capi task improve t_9c1d",
+        "capi task improve t_9c1d --saved"
+      ],
+      "hidden": false
+    },
     "task.log": {
       "summary": "Append a progress note or a piece of evidence to a task.",
       "examples": [

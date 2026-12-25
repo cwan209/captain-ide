@@ -1,13 +1,12 @@
-//! The report's top: what happened in two lines, four figures, and what could be faster or cheaper.
+//! The report's top: what happened in one line, and what could be faster or cheaper.
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px,
-    rems,
+    AnyElement, App, Entity, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, rems,
 };
 
-use super::ledger::{figures, takeaway};
+use super::ledger::takeaway;
 use super::model::Report;
 use super::page::ReportTab;
 use super::summary::{Go, HintRow};
@@ -16,54 +15,21 @@ use crate::ui::parts::secondary;
 use crate::ui::tone::Tone;
 
 /// Hints shown at once; the rest are a click away.
-pub const HINTS: usize = 2;
+pub const HINTS: usize = 1;
 
-pub fn head(r: &Report, cx: &App) -> Option<impl IntoElement> {
-    let (line, more) = takeaway(r)?;
+#[must_use]
+pub fn head(r: &Report) -> Option<impl IntoElement> {
+    let line = takeaway(r)?;
     Some(
-        v_flex()
+        div()
             .id("report-takeaway")
             .test_support()
-            .aria_label(SharedString::from(format!("{line}\n{more}")))
-            .gap_1()
-            .child(
-                div()
-                    .text_size(rems(1.375))
-                    .line_height(rems(1.875))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(line),
-            )
-            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(more)),
+            .aria_label(SharedString::from(line.clone()))
+            .text_size(rems(1.375))
+            .line_height(rems(1.875))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(line),
     )
-}
-
-/// Four figures in one box; the lines between them are the box showing through.
-pub fn tiles(r: &Report, cx: &App) -> impl IntoElement {
-    h_flex()
-        .flex_wrap()
-        .items_stretch()
-        .gap(px(1.0))
-        .rounded_lg()
-        .overflow_hidden()
-        .border_1()
-        .border_color(Tone::Border.hsla(cx))
-        .bg(Tone::Border.hsla(cx))
-        .children(figures(r).into_iter().map(|(name, value)| {
-            v_flex()
-                .flex_1()
-                .min_w(rems(8.125))
-                .px_4()
-                .py_3()
-                .bg(Tone::Background.hsla(cx))
-                .child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(name))
-                .child(
-                    div()
-                        .text_xl()
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(value),
-                )
-        }))
 }
 
 fn hint(i: usize, h: &HintRow, tab: &Entity<ReportTab>, cx: &App) -> AnyElement {
