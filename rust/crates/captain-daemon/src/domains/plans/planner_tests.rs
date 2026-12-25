@@ -301,6 +301,26 @@ async fn a_leaders_plan_with_several_subtasks_needs_an_opening() {
     submit(&h, &l, &root).await.unwrap();
 }
 
+/// Luke 12/25: a website's plan shows how it will look. A leader that forgets hears it; one word
+/// on why there is none is enough.
+#[tokio::test]
+async fn a_plan_with_pages_needs_a_mockup_or_a_reason() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "Pottery website", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    draft(&h, Some(&l), "Public pages", &root).await;
+    let bare = json!({"id": root, "parts": {"goal": "A site"}, "expectVersion": 0});
+    as_leader(&h, &l, "plan.setParts", bare).await;
+    submit(&h, &l, &root).await.unwrap();
+
+    draft(&h, Some(&l), "Bookings", &root).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(e.message.contains("draw a mockup"), "{}", e.message);
+    let why = json!({"id": root, "without": "Only its server changes.", "expectVersion": 1});
+    as_leader(&h, &l, "plan.setMockup", why).await;
+    submit(&h, &l, &root).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_plan_with_gaps_is_refused_twice_at_most() {
     let h = Harness::new(true).await;
