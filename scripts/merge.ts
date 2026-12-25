@@ -32,7 +32,7 @@ import {
   titles,
   undecided,
 } from './merge-plan.ts';
-import { RELEASE_REPO } from './release/ci-run.ts';
+import { OUR_NAMES, RELEASE_REPO } from './release/ci-run.ts';
 
 const REPO = `repos/${RELEASE_REPO}`;
 const POLL_MS = 15_000;
@@ -111,7 +111,7 @@ async function aheadOf(own: string[]): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   for (const pr of ahead(reTests(), own, SINCE, new Date())) {
     const pull = await readPull(pr);
-    if (refusal(pull, RELEASE_REPO) === undefined) found.set(pr, pull.sha);
+    if (refusal(pull, OUR_NAMES) === undefined) found.set(pr, pull.sha);
   }
   return found;
 }
@@ -211,7 +211,7 @@ async function merge(pr: string, sha: string): Promise<void> {
   for (let left = 3; left > 0; left--) {
     // Someone may have pushed, or the PR merged just before this one conflicts with it.
     const pull = await readPull(pr);
-    const why = refusal(pull, RELEASE_REPO);
+    const why = refusal(pull, OUR_NAMES);
     if (why !== undefined) {
       leaveOut(pr, why);
       return;
@@ -238,7 +238,7 @@ async function merge(pr: string, sha: string): Promise<void> {
 const prs = new Map<string, string>();
 for (const pr of new Set(positionals)) {
   const pull = await readPull(pr);
-  const why = refusal(pull, RELEASE_REPO);
+  const why = refusal(pull, OUR_NAMES);
   if (why === undefined) prs.set(pr, pull.sha);
   else leaveOut(pr, why);
 }

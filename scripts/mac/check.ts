@@ -23,7 +23,7 @@ import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { acquireRun, lockForRun } from '../../test/runs/runs.ts';
-import { RELEASE_REPO } from '../release/ci-run.ts';
+import { OUR_NAMES, RELEASE_REPO } from '../release/ci-run.ts';
 import { buildBytes, CHECK_DIR, dropBuild, freeBytes } from './kept-build.ts';
 import {
   BUILD_BYTES,
@@ -81,7 +81,7 @@ interface Target {
 }
 const wanted = positionals.map((name): Target => {
   const sha = /^\d{1,7}$/.test(name)
-    ? pullHead(gh(`repos/${RELEASE_REPO}/pulls/${name}`), RELEASE_REPO)
+    ? pullHead(gh(`repos/${RELEASE_REPO}/pulls/${name}`), OUR_NAMES)
     : name;
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha}: expected a PR number or a full sha`);
   return { name, sha };

@@ -41,10 +41,12 @@ describe('Mac mini check', () => {
   });
 
   it('never takes a fork', () => {
+    const ours = ['me/x', 'me/renamed'];
     const pr = (full_name: string) => ({ head: { sha: 'abc', repo: { full_name } } });
-    expect(pullHead(pr('me/x'), 'me/x')).toBe('abc');
-    expect(() => pullHead(pr('you/x'), 'me/x')).toThrow(/fork/);
-    expect(() => pullHead({ head: { sha: 'abc', repo: null } }, 'me/x')).toThrow(/fork/);
+    expect(pullHead(pr('me/x'), ours)).toBe('abc');
+    expect(pullHead(pr('me/renamed'), ours)).toBe('abc');
+    expect(() => pullHead(pr('you/x'), ours)).toThrow(/fork/);
+    expect(() => pullHead({ head: { sha: 'abc', repo: null } }, ours)).toThrow(/fork/);
   });
 
   it('drops what ties the caller to a repo or a Captain home', () => {

@@ -13,7 +13,8 @@ import {
 } from './merge-plan.ts';
 
 const HEAD = 'a'.repeat(40);
-const REPO = 'cwan209/captain-ide';
+const REPO = 'me/x';
+const OURS = [REPO, 'me/renamed'];
 const pull = (over: object = {}) =>
   parsePull({
     state: 'open',
@@ -26,7 +27,9 @@ const pull = (over: object = {}) =>
 
 describe('refusal', () => {
   it('lets a clean PR of this repository through', () => {
-    expect(refusal(pull(), REPO)).toBeUndefined();
+    expect(refusal(pull(), OURS)).toBeUndefined();
+    const renamed = { sha: HEAD, repo: { full_name: 'me/renamed' } };
+    expect(refusal(pull({ head: renamed }), OURS)).toBeUndefined();
   });
   it.each([
     [{ merged: true, state: 'closed' }, 'merged already'],
@@ -37,7 +40,7 @@ describe('refusal', () => {
     [{ head: { sha: HEAD, repo: { full_name: 'someone/fork' } } }, 'fork'],
     [{ head: { sha: HEAD, repo: null } }, 'fork'],
   ])('refuses %j', (over, why) => {
-    expect(refusal(pull(over), REPO)).toContain(why);
+    expect(refusal(pull(over), OURS)).toContain(why);
   });
   it('waits only for an open PR GitHub has not worked out', () => {
     expect(undecided(pull({ mergeable_state: 'unknown' }))).toBe(true);

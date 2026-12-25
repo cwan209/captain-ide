@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { waitingFor } from '../../test/runs/runs.ts';
-import { RELEASE_REPO } from '../release/ci-run.ts';
+import { OUR_NAMES, RELEASE_REPO } from '../release/ci-run.ts';
 import { checkRuns, makeRoom } from './kept-build.ts';
 import { KEPT_FREE } from './plan.ts';
 import { eligible, linuxGreen, nextCheck, wanted, type Candidate } from './watch-plan.ts';
@@ -35,7 +35,7 @@ function candidates(): Candidate[] {
   const open = api('pulls?state=open&per_page=100');
   const found: Candidate[] = [];
   for (const raw of Array.isArray(open) ? (open as unknown[]) : []) {
-    const pr = eligible(raw, RELEASE_REPO);
+    const pr = eligible(raw, OUR_NAMES);
     if (pr === undefined) continue;
     const ask = wanted(api(`commits/${pr.sha}/status?per_page=100`), Date.now());
     if (ask === undefined) continue;
