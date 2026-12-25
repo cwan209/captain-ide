@@ -430,7 +430,7 @@ impl PlanPage {
     }
 
     /// No room for the comments beside the text: they go before the tree does.
-    fn crowded(&self, room: Pixels, cx: &App) -> bool {
+    pub(super) fn crowded(&self, room: Pixels, cx: &App) -> bool {
         room < BESIDE + px(self.tree_width(room, cx))
     }
 
@@ -473,12 +473,12 @@ impl Render for PlanPage {
             let now = p.room(window, cx);
             if p.crowded(now, cx) != p.crowded(room, cx)
                 || p.fits(window) != p.abreast
-                || (p.tree_width(now, cx) - p.tree_takes(cx)).abs() > 0.5
+                || (p.tree_width(now, cx) - p.tree_wants()).abs() > 0.5
             {
                 cx.notify();
             }
         });
-        self.set_tree_width(self.tree_width(room, cx));
+        self.share_out(room, cx);
         self.follow_tree(window, cx);
         let narrow = self.crowded(room, cx);
         if std::mem::replace(&mut self.narrow, narrow) != narrow {

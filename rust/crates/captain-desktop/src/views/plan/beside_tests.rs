@@ -86,3 +86,36 @@ fn a_task_on_the_tree_and_the_plan_stay_together(cx: &mut TestAppContext) {
     click(handle, &format!("node-{ROOT}"), cx);
     cx.update(|cx| assert_eq!(page.read(cx).section(), Some(Section::Overview)));
 }
+
+/// Laid over the text, the comments hid the words they are about.
+#[gpui_kit::test]
+fn open_comments_stand_beside_the_text_and_the_tree_makes_room(cx: &mut TestAppContext) {
+    let (handle, _) = open(1180., cx);
+    let (tree, text) = (
+        place(handle, "plan-tree", cx),
+        place(handle, "plan-doc", cx),
+    );
+    click(handle, "plan-list-open", cx);
+    let list = place(handle, "plan-column", cx);
+    let narrower = place(handle, "plan-tree", cx);
+    let now = place(handle, "plan-doc", cx);
+    assert!(now.right() <= list.left() + px(1.), "{now:?} {list:?}");
+    assert!((now.size.width - text.size.width).abs() < px(2.));
+    assert!(narrower.size.width < tree.size.width);
+    click(handle, "plan-list-shut", cx);
+    assert_eq!(place(handle, "plan-tree", cx).size.width, tree.size.width);
+}
+
+#[gpui_kit::test]
+fn the_subtasks_of_the_chosen_task_show_whole(cx: &mut TestAppContext) {
+    let (handle, _) = open(1100., cx);
+    click(handle, &format!("node-{}", shop::id("10")), cx);
+    let tree = place(handle, "plan-tree", cx);
+    for id in ["10", "11", "12", "13"] {
+        let card = place(handle, &format!("node-{}", shop::id(id)), cx);
+        assert!(
+            card.left() >= tree.left() && card.right() <= tree.right(),
+            "{id}"
+        );
+    }
+}
