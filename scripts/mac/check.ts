@@ -9,7 +9,7 @@
 //
 // One check runs at a time (a run slot's `mac-check` lock, test/runs), first come first served, at low
 // priority and on part of the cores, because Luke works on this machine. The checkout
-// (--dir, default ~/repos/captain-mac-check) stays, and so does its build, 16 GB and growing, until
+// (--dir, default ~/repos/captain-mac-check) stays, and so does its build, 8 GB and growing, until
 // the disk runs short (kept-build.ts). A check does not start, or stops between steps, when it does.
 //
 // Several PRs save time when many wait. A PR that conflicts with those before it is left out, and a
