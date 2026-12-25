@@ -87,4 +87,10 @@ fn a_task_made_from_a_message_after_the_approval_quotes_it() {
     say(&mut core, 6, "event", &format!("task {newer} changed"));
     let last = "- “make it 20:00” (the task “Close earlier” was told of this)";
     assert_eq!(core.plan_said_since(&first).unwrap(), [line, last]);
+
+    // Read together with a question: which of the two the task is for, nobody knows.
+    say(&mut core, 7, "user_text", "all or nothing");
+    say(&mut core, 7, "event", &format!("task {newer} perhaps"));
+    let perhaps = "- “all or nothing” (perhaps for the task “Close earlier”)";
+    assert_eq!(core.plan_said_since(&first).unwrap()[2], perhaps);
 }

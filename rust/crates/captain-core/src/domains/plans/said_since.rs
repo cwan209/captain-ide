@@ -33,10 +33,13 @@ impl Core {
                    WHERE t.parent_id IS NULL
                    UNION SELECT t.id, t.title FROM tasks t JOIN tree ON t.parent_id = tree.id
                  )
-                 SELECT m.body, min(tree.title), min(made.body LIKE '% changed') FROM tree
+                 SELECT m.body, min(tree.title), min(CASE
+                          WHEN made.body LIKE '% created' THEN 0
+                          WHEN made.body LIKE '% changed' THEN 1 ELSE 2 END) FROM tree
                  JOIN captain_messages made
                    ON made.kind = 'event' AND made.body IN
-                     ('task ' || tree.id || ' created', 'task ' || tree.id || ' changed')
+                     ('task ' || tree.id || ' created', 'task ' || tree.id || ' changed',
+                      'task ' || tree.id || ' perhaps')
                  JOIN captain_messages m
                    ON m.turn_id = made.turn_id AND m.origin = 'user' AND m.kind = 'user_text'
                  WHERE m.created_at > ?2
@@ -46,8 +49,8 @@ impl Core {
             |r| {
                 let body: String = r.get(0).or_internal()?;
                 let title: String = r.get(1).or_internal()?;
-                let changed: bool = r.get(2).or_internal()?;
-                Ok(line(&body, &title, changed))
+                let how: i64 = r.get(2).or_internal()?;
+                Ok(line(&body, &title, how))
             },
         )?;
         said.reverse();
@@ -55,16 +58,14 @@ impl Core {
     }
 }
 
-fn line(body: &str, title: &str, changed: bool) -> String {
+fn line(body: &str, title: &str, how: i64) -> String {
     let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let more = if js_len(&body) > CHARS { "…" } else { "" };
-    let what = if changed {
-        "was told of this"
-    } else {
-        "comes from this"
+    let what = match how {
+        0 => format!("the task “{title}” comes from this"),
+        1 => format!("the task “{title}” was told of this"),
+        // Read together with something else.
+        _ => format!("perhaps for the task “{title}”"),
     };
-    format!(
-        "- “{}{more}” (the task “{title}” {what})",
-        js_prefix(&body, CHARS)
-    )
+    format!("- “{}{more}” ({what})", js_prefix(&body, CHARS))
 }

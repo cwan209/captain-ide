@@ -6,12 +6,15 @@
 //! turn answers both. Stream text and hooks travel separate paths, so the head of the queue is the
 //! fallback whenever an event arrives before the `user_input` that starts its turn.
 
+mod cause;
 mod typed_ahead;
 
 use std::collections::HashSet;
 
 use captain_adapters::AgentEvent;
 use captain_core::{CaptainMessageKind, Origin};
+
+pub use cause::Cause;
 
 /// A dock row to record; the service writes it through core.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +47,7 @@ impl Waiting {
             wire: text.to_owned(),
             text: Some(text.to_owned()),
             texts: HashSet::new(),
-            shared: false,
+            beside: Vec::new(),
         });
     }
 
@@ -66,9 +69,9 @@ struct Turn {
     text: Option<String>,
     /// Assistant texts already recorded, so `turn_ended`'s last message isn't recorded twice.
     texts: HashSet<String>,
-    /// Another message of the person's went into this turn, so which of them its work is for is
-    /// not known.
-    shared: bool,
+    /// The turns of other messages of the person's that went into this one: which of them its work
+    /// is for is not known.
+    beside: Vec<String>,
 }
 
 impl ChatRow {
@@ -126,77 +129,10 @@ pub struct Chat {
     /// The turn Captain last created tasks in, and those tasks.
     made: (String, HashSet<String>),
     /// The same for tasks that stood already and that Captain changed or passed something on to.
-    changed: (String, HashSet<String>),
-}
-
-/// The person's message a new task comes from.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Cause {
-    pub turn_id: String,
-    /// Messages the person sent after it. Only while Captain has read none of them is it certain
-    /// that the task is not for one of those.
-    pub later: Vec<String>,
+    changed: (String, HashSet<(String, usize)>),
 }
 
 impl Chat {
-    /// Captain created a task: from which message of the person's, when there is no doubt. A
-    /// subtask of a task made in the same turn is part of that one and has no cause of its own.
-    pub fn made(&mut self, task_id: &str, parent: Option<&str>) -> Option<Cause> {
-        let (turn, _) = self.active_key()?;
-        if self.made.0 != turn {
-            self.made = (turn, HashSet::new());
-        }
-        let part = parent.is_some_and(|p| self.made.1.contains(p));
-        self.made.1.insert(task_id.to_owned());
-        if part {
-            return None;
-        }
-        self.cause()
-    }
-
-    /// Captain changed a task that stood already, or passed something on to its agent: from which
-    /// message of the person's. Once a turn, and not for a task made in it.
-    pub fn changed(&mut self, task_id: &str) -> Option<Cause> {
-        let (turn, _) = self.active_key()?;
-        if self.made.0 == turn && self.made.1.contains(task_id) {
-            return None;
-        }
-        if self.changed.0 != turn {
-            self.changed = (turn, HashSet::new());
-        }
-        let cause = self.cause()?;
-        self.changed.1.insert(task_id.to_owned()).then_some(cause)
-    }
-
-    /// The person's message that what Captain does now comes from, when there is no doubt.
-    fn cause(&self) -> Option<Cause> {
-        let person = |t: &&Turn| t.origin == Origin::User;
-        let Some(c) = &self.current else {
-            // A message that waited in Claude's queue starts its turn unannounced. With others
-            // waiting, one of them may have gone into an earlier answer: which it is, is a guess.
-            let [only] = self.pending.as_slice() else {
-                return None;
-            };
-            return person(&only).then(|| Cause {
-                turn_id: only.id.clone(),
-                later: Vec::new(),
-            });
-        };
-        if !person(&c) || c.shared {
-            return None;
-        }
-        let after = self.pending.iter().position(|t| t.id == c.id);
-        let later = &self.pending[after.map_or(0, |i| i + 1)..];
-        Some(Cause {
-            turn_id: c.id.clone(),
-            later: later
-                .iter()
-                .filter(person)
-                .map(|t| t.wire.clone())
-                .collect(),
-        })
-    }
-
     /// An input about to be written to Captain: its turn id, the wire text and the row to record.
     /// `extra` goes to Captain only, after the text (the task-sizing skill); the row shows the
     /// text alone.
@@ -217,7 +153,7 @@ impl Chat {
             wire: wire.clone(),
             text: Some(text.to_owned()),
             texts: HashSet::new(),
-            shared: false,
+            beside: Vec::new(),
         };
         let id = turn.id.clone();
         self.pending.push(turn);
@@ -318,7 +254,7 @@ impl Chat {
             wire: wire.to_owned(),
             text: Some(wire.to_owned()),
             texts: HashSet::new(),
-            shared: false,
+            beside: Vec::new(),
         });
     }
 
@@ -491,13 +427,13 @@ impl Chat {
             wire: text.to_owned(),
             text: None,
             texts: HashSet::new(),
-            shared: false,
+            beside: Vec::new(),
         };
         let id = turn.id.clone();
         match &mut self.current {
             Some(c) if mid_turn => {
-                c.shared |= origin == Origin::User;
                 if origin == Origin::User {
+                    c.beside.push(id.clone());
                     self.typed_ahead(turn);
                 }
             }
@@ -509,11 +445,9 @@ impl Chat {
     /// Inputs Captain took in one prompt; the person's, if among them, owns the answer.
     fn started(&mut self, ids: &[String], mid_turn: bool) -> Vec<ChatRow> {
         let running = mid_turn && self.current.as_ref().is_some_and(|c| !ids.contains(&c.id));
-        let persons = self
-            .pending
-            .iter()
-            .filter(|t| t.origin == Origin::User && ids.contains(&t.id))
-            .count();
+        let persons = self.pending.iter();
+        let persons = persons.filter(|t| t.origin == Origin::User && ids.contains(&t.id));
+        let mut persons: Vec<String> = persons.map(|t| t.id.clone()).collect();
         let lead: Option<Turn> = if running {
             None
         } else {
@@ -540,10 +474,11 @@ impl Chat {
         self.pending
             .retain(|t| Some(&t.id) == lead_id.as_ref() || !ids.contains(&t.id));
         if let Some(mut lead) = lead {
-            lead.shared = persons > 1;
+            persons.retain(|id| *id != lead.id);
+            lead.beside = persons;
             self.current = Some(lead);
         } else if let Some(c) = &mut self.current {
-            c.shared |= persons > 0;
+            c.beside.append(&mut persons);
         }
         Vec::new()
     }
@@ -597,7 +532,7 @@ impl Chat {
             wire: String::new(),
             text: None,
             texts: HashSet::new(),
-            shared: false,
+            beside: Vec::new(),
         };
         let id = turn.id.clone();
         // Later output of the same unprompted stretch joins it instead of starting a turn each.
@@ -644,42 +579,6 @@ mod tests {
             last_message: last.map(str::to_owned),
             background_work: false,
         }
-    }
-
-    #[test]
-    fn a_task_comes_from_a_message_only_when_there_is_no_doubt() {
-        let cause = |turn: &str, later: &[&str]| {
-            Some(Cause {
-                turn_id: turn.into(),
-                later: later.iter().map(|s| (*s).to_owned()).collect(),
-            })
-        };
-        let mut c = Chat::default();
-        assert_eq!(c.made("t_0", None), None);
-        let (fix, wire, _) = c.input(Origin::User, "fix login", None);
-        c.on_event(&input(&wire, false));
-        assert_eq!(c.made("t_1", None), cause(&fix, &[]));
-        assert_eq!(c.made("t_2", Some("t_1")), None, "part of t_1");
-        assert_eq!(c.made("t_3", Some("t_old")), cause(&fix, &[]));
-        assert_eq!(c.changed("t_3"), None, "made in this turn");
-        assert_eq!(c.changed("t_old"), cause(&fix, &[]));
-        assert_eq!(c.changed("t_old"), None, "once");
-        // The next one waits: Captain may have read it already.
-        let (next, wire, _) = c.input(Origin::User, "and the tests", None);
-        assert_eq!(c.made("t_4", None), cause(&fix, &["and the tests"]));
-        c.on_event(&ended(Some("Started.")));
-        assert_eq!(c.made("t_5", None), cause(&next, &[]), "from the queue");
-        c.on_event(&input(&wire, false));
-        // Read in the middle of the turn: the task is for either.
-        let (_, wire, _) = c.input(Origin::User, "docs too", None);
-        c.on_event(&input(&wire, true));
-        assert_eq!(c.made("t_6", None), None);
-        c.on_event(&ended(None));
-        // An agent's news is no message of the person's.
-        let (_, wire, _) = c.input(Origin::Agent, "task t_1 is now done", None);
-        c.on_event(&input(&wire, false));
-        assert_eq!(c.made("t_7", None), None);
-        assert_eq!(c.changed("t_1"), None);
     }
 
     #[test]
