@@ -339,7 +339,12 @@ impl PlanPage {
                 .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
                     if ev.keystroke.key == "escape" {
                         cx.stop_propagation();
-                        p.drop_note(window, cx);
+                        // One key threw a long comment away. Cancel does that; this only leaves.
+                        if p.note_written(cx) {
+                            window.focus(&p.focus, cx);
+                        } else {
+                            p.drop_note(window, cx);
+                        }
                     }
                 }))
                 .child(line)

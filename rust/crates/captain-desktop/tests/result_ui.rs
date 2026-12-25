@@ -241,6 +241,32 @@ fn a_long_answer_shows_its_first_paragraph(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("result-rest").is_none()));
 }
 
+/// Six tables were named once in a paragraph and nowhere shown (Luke 12/25).
+#[gpui_kit::test]
+fn the_tables_a_task_made_are_drawn_above_its_words(cx: &mut TestAppContext) {
+    let app = open(cx, json!({"reply": null, "subtasks": []}));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", "建好了。"), "subtasks": []}),
+                    "code.diff" => json!({"files": [
+                        {"path": "db/1.sql", "status": "added"}, {"path": "a.ts", "status": "added"}]}),
+                    "code.read" if params["path"] == "db/1.sql" => json!({"content":
+                        "CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (a_id int REFERENCES a(id));"}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |_| {});
+    app.window(cx, |w, _| {
+        let (tables, answer) = (w.find("result-tables"), w.find("result-answer"));
+        assert_eq!(tables.label(), Some("2 张表"));
+        assert!(tables.bounds().origin.y < answer.bounds().origin.y);
+    });
+}
+
 /// "Check: failed" stood there alone; why it failed was on another page.
 #[gpui_kit::test]
 fn a_failed_command_says_why(cx: &mut TestAppContext) {

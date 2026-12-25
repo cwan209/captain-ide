@@ -41,9 +41,14 @@ fn a_tree_shows_its_parts_without_archived_ones() {
     let it = items(&d, "t_1", &open(&[]));
     assert_eq!(ids(&it), ["t_1", "t_2", "t_3"]);
     assert_eq!((it[0].parent, it[1].parent), (None, Some(0)));
-    assert_eq!(it[0].progress, Some((1, 2)));
-    assert_eq!(it[0].meta, "~$0.25");
-    assert_eq!(it[1].meta, "通过 2/2 · sonnet");
+    assert_eq!(
+        (it[0].meta.as_str(), it[1].meta.as_str()),
+        ("~$0.25", "sonnet")
+    );
+    // One sentence each, without the count and the check's score.
+    assert_eq!(it[0].says.as_deref(), Some("正在做「测试」"));
+    assert_eq!(it[1].says, None);
+    assert_eq!(it[2].says.as_deref(), Some("进行中"));
     assert_eq!(it[1].status, Status::Done);
     // Only waits between shown items survive.
     assert_eq!(waits(&d, &it), [(1, 2)]);
@@ -54,7 +59,7 @@ fn a_tree_shows_its_parts_without_archived_ones() {
 fn nested() -> Data {
     let mut d = Data {
         nodes: serde_json::from_value(json!([
-            {"id": "m"}, {"id": "a", "parentId": "m"}, {"id": "a1", "parentId": "a"},
+            {"id": "m"}, {"id": "a", "parentId": "m"}, {"id": "a1", "parentId": "a", "title": "问老师"},
             {"id": "a2", "parentId": "a"}, {"id": "b", "parentId": "m"}, {"id": "b1", "parentId": "b"},
         ]))
         .unwrap(),
@@ -73,18 +78,23 @@ fn a_task_opens_in_place_and_says_what_waits_inside() {
     let d = nested();
     let shut = items(&d, "m", &open(&[]));
     assert_eq!(ids(&shut), ["m", "a", "b"]);
-    assert_eq!((shut[1].kids, shut[1].needs_inside), (2, true));
+    assert_eq!(
+        (shut[1].kids, shut[1].says.as_deref()),
+        (2, Some("「问老师」等你处理"))
+    );
     // As in the sidebar, the main task says so, too.
-    assert!(shut[0].needs_inside && !shut[2].needs_inside);
+    assert_eq!(shut[0].says, shut[1].says);
+    assert_eq!(shut[2].says.as_deref(), Some("还没开始"));
     assert_eq!(
         (shut[0].status, shut[1].status),
         (Status::NeedsYou, Status::NeedsYou)
     );
     let it = items(&d, "m", &open(&["a", "m"]));
     assert_eq!(ids(&it), ["m", "a", "a1", "a2", "b"]);
-    assert!(it[1].open && it[1].needs_inside && !it[0].open);
+    assert!(it[1].open && !it[0].open);
     // The one that asks waits itself.
-    assert!(it[2].status == Status::NeedsYou && !it[2].needs_inside);
+    assert_eq!(it[2].status, Status::NeedsYou);
+    assert_eq!(it[2].says.as_deref(), Some("等你处理 · 回答问题"));
     // b1 is inside b, which stands for it until it is open; both shut, it is between the two.
     assert_eq!(waits(&d, &it), [(4, 3)]);
     assert_eq!(waits(&d, &shut), [(2, 1)]);
@@ -161,5 +171,42 @@ fn a_plan_just_approved_says_that_it_is_about_to_start() {
     }
     let it = items(&d, "t_1", &open(&[]));
     assert_eq!(it[0].status, Status::Idle);
-    assert_eq!(it[0].held.as_deref(), Some("等着开始"));
+    assert_eq!(it[0].says.as_deref(), Some("等着开始"));
+}
+
+/// Luke's card of 12/25: checked once and sent back, so that 4/5 stood beside the old check's 1/3.
+#[test]
+fn a_group_names_the_subtasks_at_work() {
+    let mut d = nested();
+    d.loose_asks.clear();
+    let says = |d: &Data| items(d, "m", &open(&[]))[1].says.clone();
+    let mut set = |a1: &str, a2: &str| {
+        for n in &mut d.nodes {
+            let state = match n.id.as_str() {
+                "m" | "a" => "running",
+                "a1" => a1,
+                "a2" => a2,
+                _ => "todo",
+            };
+            n.display_state = state.into();
+            if n.id == "a" {
+                n.verdict = serde_json::from_value(json!(
+                    {"stage": "agent", "result": "partial", "passed": 1, "total": 3}
+                ))
+                .unwrap();
+            }
+        }
+        d.nodes[3].title = "排版".into();
+        says(&d)
+    };
+    let said = |s: &str| Some(s.to_owned());
+    assert_eq!(set("done", "running"), said("正在做「排版」"));
+    assert_eq!(
+        set("running", "running"),
+        said("正在做「问老师」和另外 1 个")
+    );
+    assert_eq!(set("verify", "running"), said("正在做「排版」和另外 1 个"));
+    assert_eq!(set("verify", "todo"), said("正在验收「问老师」"));
+    // Between two steps nothing can be named.
+    assert_eq!(set("done", "done"), said("进行中"));
 }

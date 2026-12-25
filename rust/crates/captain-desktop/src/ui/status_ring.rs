@@ -1,4 +1,4 @@
-//! The mark of a state: a ring that turns while something is being done, a tick when it is done,
+//! The mark of a state: a dot before its turn comes, a ring that turns while something is being done, a tick when it is done,
 //! a person when it waits for the person, a red cross when it failed. They are few, so that
 //! each can be told at a glance, and none relies on its colour; words beside it say the rest. Only work going on moves, and without redrawing the window ([`super::motion`]).
 
@@ -20,8 +20,11 @@ const WIDE: f32 = 0.875;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ring {
-    /// Nothing goes on: not begun, waiting for something else, or left: an empty ring.
+    /// Nothing goes on, though it has begun or could: an empty ring.
     Todo,
+    /// Its turn has not come: a small dot, so that the eye finds what moves or asks first (Luke
+    /// picked it 12/25 over the empty ring).
+    Later,
     /// Work goes on, of whatever kind: an arc that turns.
     Running,
     /// Waits for the person: a disc with a person in it.
@@ -52,6 +55,9 @@ impl Ring {
     fn shape(self) -> &'static [u8] {
         match self {
             Self::Todo => shape!(r#"<circle cx="8" cy="8" r="6.5"/>"#),
+            Self::Later => {
+                shape!(r##"<circle fill="#000" stroke="none" cx="8" cy="8" r="2.6"/>"##)
+            }
             Self::Running => shape!(
                 r#"<circle cx="8" cy="8" r="6.5" stroke-opacity=".28"/><path d="M8 1.5A6.5 6.5 0 0 1 14.5 8"/>"#
             ),
@@ -165,6 +171,7 @@ mod tests {
     fn only_work_going_on_moves_and_is_blue() {
         for r in [
             Ring::Todo,
+            Ring::Later,
             Ring::Running,
             Ring::NeedsYou,
             Ring::Done,
