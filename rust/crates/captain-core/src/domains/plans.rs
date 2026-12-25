@@ -7,7 +7,7 @@ mod parts;
 mod persons_words;
 mod said_since;
 
-pub use mockup::{MockupPage, PlanMockup, SetMockupParams};
+pub use mockup::{MOCKUP_HEADING, MockupPage, PlanMockup, SetMockupParams};
 pub use opening::{PlanOpening, PlanPicture};
 pub use parts::{
     PlanAlternative, PlanDecision, PlanDetails, PlanParts, PlanRisk, PlanSnippet, SetPartsParams,
