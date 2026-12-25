@@ -1,3 +1,4 @@
+use captain_core::{AskKind, CreateAskParams};
 use serde_json::json;
 
 use super::super::tests::{started, task};
@@ -77,5 +78,33 @@ async fn the_look_of_pages_with_a_mockup_is_judged_beside_it() {
         h.ok("task.verify", json!({"id": id})).await;
         let brief = started(&h).pop().unwrap().brief;
         assert_eq!(brief.contains(RULE), mockup, "{brief}");
+    }
+}
+
+/// Real Claude, 12/26: an agent that let its words wait for the person, as told, failed three checks.
+#[tokio::test]
+async fn words_that_wait_for_the_person_fail_no_check() {
+    const PLACE: &str = "https://github.com/acme/app/pull/4";
+    let h = Harness::new(true).await;
+    for asked in [false, true] {
+        let id = task(&h).await;
+        h.domains.worktrees.ensure(&id).await.unwrap();
+        if asked {
+            let card = CreateAskParams {
+                body: format!("Post this on GitHub in your name, on [#4]({PLACE})?\n\n> Yes."),
+                task_id: Some(id.clone()),
+                kind: Some(AskKind::Question),
+                route_to: Some("user".into()),
+                ..CreateAskParams::default()
+            };
+            h.store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &card))
+                .unwrap();
+        }
+        h.ok("task.verify", json!({"id": id})).await;
+        let brief = started(&h).pop().unwrap().brief;
+        let line = format!("- {PLACE}: waits for the person");
+        assert_eq!(brief.contains(&line), asked, "{brief}");
+        assert_eq!(brief.contains("## Its words for GitHub"), asked);
     }
 }
