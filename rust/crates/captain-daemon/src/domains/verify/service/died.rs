@@ -24,6 +24,8 @@ pub(super) enum Died {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Kept {
     pub retried: bool,
+    /// Its silent verifier was asked for its verdict (unsaid.rs).
+    pub asked: bool,
     /// Tries after a pause so far.
     pub pauses: usize,
     pub since: i64,
@@ -34,6 +36,7 @@ impl Kept {
     pub(super) const fn first(since: i64, worded: i64) -> Self {
         Self {
             retried: false,
+            asked: false,
             pauses: 0,
             since,
             worded,
@@ -46,6 +49,7 @@ impl Panel {
     pub(super) fn again(&self) -> Kept {
         Kept {
             retried: true,
+            asked: self.asked,
             pauses: self.pauses + usize::from(self.waits()),
             since: self.since,
             worded: self.worded,

@@ -48,7 +48,7 @@ fn verifier(run_id: &str, task: &str) -> Caller {
     }
 }
 
-async fn ended(h: &Harness, run_id: &str) {
+pub(super) async fn ended(h: &Harness, run_id: &str) {
     let run = h.store.query(|c| c.run_get(run_id)).unwrap().run;
     h.rt.bus.emit(&RunChanged(Run {
         state: RunState::Idle,
@@ -488,36 +488,6 @@ async fn an_answer_to_a_failed_check_reaches_the_next_check() {
     assert!(
         brief.contains("an earlier check reported: Verification of \"t\" partial (0/1): the old page still 404s The person answered: that page is gone on purpose"),
         "{brief}"
-    );
-}
-
-#[tokio::test]
-async fn a_silent_verifier_runs_once_more_then_comes_to_the_person() {
-    let h = Harness::new(true).await;
-    let id = task(&h).await;
-    let first = h.ok("task.verify", json!({"id": id})).await["verifierRunId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    ended(&h, &first).await;
-    until(|| started(&h).len() == 2).await;
-    assert_eq!(started(&h).len(), 2);
-    let second = h
-        .store
-        .query(captain_core::Core::runs_active)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.run)
-        .rfind(|r| r.role == RunRole::Verifier && r.id != first)
-        .unwrap();
-    ended(&h, &second.id).await;
-    until(|| !asks(&h, &id).is_empty()).await;
-    let a = asks(&h, &id);
-    assert_eq!(a[0].kind, AskKind::Stuck);
-    assert!(
-        a[0].body.contains("stopped without a verdict"),
-        "{}",
-        a[0].body
     );
 }
 

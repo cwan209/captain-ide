@@ -33,6 +33,7 @@ impl Panel {
             brief,
             before,
             retried: kept.retried,
+            asked: kept.asked,
             pauses: kept.pauses,
             died: Died::No,
             stood_still: None,
@@ -47,7 +48,8 @@ impl Panel {
 }
 
 impl Verify {
-    /// Starts the panel; the ids of the verifiers that started.
+    /// Starts the panel; the ids of the verifiers that started. `judge` is the leader that takes the
+    /// seat, or the verifier that goes on in its own conversation.
     pub(super) fn start_panel(
         self: &Arc<Self>,
         task_id: &str,
@@ -101,6 +103,8 @@ impl Verify {
                 ))),
             );
             let effort = me.verifier_effort(&task_id)?;
+            let silent = judge.clone().filter(|r| r.role == RunRole::Verifier);
+            let judge = judge.filter(|r| r.role != RunRole::Verifier);
             let mut started = Vec::new();
             started.extend(me.seat_leader(&task_id, id, judge, &brief).await?);
             let panel_models: &[String] = if started.is_empty() { &models } else { &[] };
@@ -109,7 +113,7 @@ impl Verify {
                     StartRunRequest::new(&task_id, RunRole::Verifier, brief.clone(), m.clone());
                 req.policy = Some(verifier_policy());
                 req.effort.clone_from(&effort);
-                match me.rt.run_control().start_run(req, "system").await {
+                match me.start_or_ask(silent.as_ref(), req).await {
                     Ok(run) => {
                         started.push(run.id.clone());
                         // Before it is saved: that waits for the disk, and until it has its seat

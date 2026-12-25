@@ -147,15 +147,20 @@ enum Looked {
 }
 
 impl Verify {
+    /// Oldest first, with what it did before it was asked for its verdict (unsaid.rs).
     pub(super) fn did(&self, run_id: &str) -> Result<Vec<Event>, CaptainError> {
         self.store.query(|c| {
-            c.read_events(&ReadEventsParams {
-                since: 0,
-                limit: Some(10_000),
-                actor: Some(format!("run:{run_id}")),
-                entity: Some("task".into()),
-                ..ReadEventsParams::default()
-            })
+            let mut all = Vec::new();
+            for id in c.run_and_before(run_id)?.iter().rev() {
+                all.extend(c.read_events(&ReadEventsParams {
+                    since: 0,
+                    limit: Some(10_000),
+                    actor: Some(format!("run:{id}")),
+                    entity: Some("task".into()),
+                    ..ReadEventsParams::default()
+                })?);
+            }
+            Ok(all)
         })
     }
 

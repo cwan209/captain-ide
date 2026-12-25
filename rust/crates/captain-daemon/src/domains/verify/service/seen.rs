@@ -155,6 +155,9 @@ impl Verify {
                     if run.state == RunState::Exited {
                         p.died = Died::Yes;
                     }
+                    // Only one that ended its turn by itself has something left to say. One the
+                    // person stopped would come back.
+                    p.asked |= run.state != RunState::Idle;
                     Some(p.id)
                 }
                 _ => None,
