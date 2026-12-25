@@ -328,14 +328,17 @@ fn what_it_made_stands_above_its_words(cx: &mut TestAppContext) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()
     };
-    let words = format!("网站做好了，运行 `npm start`，在 http://localhost:{port} 打开。");
+    let words = format!("网站做好了，在 http://localhost:{port} 打开。");
+    // Only the subtask that made the page says how to start it.
+    let below = format!("页面做好了，运行 `npm start`，在 http://localhost:{port} 打开。");
     let app = open(cx, json!({}));
     let root = dir.path().to_owned();
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
             s.answer_with(move |method, _| {
                 Ok(match method {
-                    "task.result" => json!({"reply": reply("t_a", &words), "subtasks": []}),
+                    "task.result" => json!({"reply": reply("t_a", &words),
+                        "subtasks": [reply("t_a1", &below)]}),
                     "code.dir" => json!({"path": root, "kind": "worktree", "taskId": "t_a"}),
                     "code.diff" => json!({"files": [
                         {"path": "REPORT.md", "status": "added"},

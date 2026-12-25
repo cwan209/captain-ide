@@ -254,7 +254,8 @@ impl ResultTab {
         };
         let words = words.map(|w| model::without_images(w));
         let named = words.as_deref().unwrap_or_default();
-        self.made.update(cx, |m, cx| m.read(named, cx));
+        let below = &read.replies.subtasks;
+        self.made.update(cx, |m, cx| m.read(named, below, cx));
         // The same words stay laid out, so a selection in them survives a read.
         if self.body.as_ref().map(|b| &b.words) != words.as_ref() {
             self.body = words.map(|words| {
