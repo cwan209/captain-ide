@@ -180,6 +180,20 @@ fn hex(bytes: &[u8]) -> String {
         })
 }
 
+/// The kept file of a task's mockup, the newest one without `hash`.
+pub(crate) fn kept(
+    store: &Store,
+    home: &Path,
+    id: &str,
+    hash: Option<String>,
+) -> Result<PathBuf, CaptainError> {
+    let p = FileParams {
+        id: id.to_owned(),
+        hash,
+    };
+    file(store, home, &p).map(|f| f.path)
+}
+
 fn file(store: &Store, home: &Path, p: &FileParams) -> Result<FileResult, CaptainError> {
     let now = store
         .query(|c| c.plan_get(&p.id))?

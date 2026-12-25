@@ -5,41 +5,18 @@
 //
 // Needs a Chrome: CAPTAIN_BLACKBOX_CHROME, else Playwright's Chromium, else Google Chrome on PATH.
 // Rust daemon only: the TS daemon is frozen without the browser.
-import { existsSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { freePort } from '../../ports.ts';
+import { CHROME, workerShell } from '../../browser.ts';
 
 afterEach(closeAllWorlds);
 
-function findChrome(): string | null {
-  const env = process.env['CAPTAIN_BLACKBOX_CHROME'];
-  if (env !== undefined && env !== '') return env;
-  const pw = '/opt/pw-browsers';
-  if (existsSync(pw)) {
-    for (const d of readdirSync(pw).filter((n) => n.startsWith('chromium-'))) {
-      for (const sub of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
-        const p = join(pw, d, sub);
-        if (existsSync(p)) return p;
-      }
-    }
-  }
-  for (const p of [
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  ]) {
-    if (existsSync(p)) return p;
-  }
-  return null;
-}
-
-const CHROME = findChrome();
 const RUST = true;
 
 /** A dev server on 127.0.0.1 with a login form, a link to `blocked.test`, and a page that tries
@@ -126,33 +103,6 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return { server, port: (server.address() as AddressInfo).port };
-}
-
-interface Envelope<T> {
-  ok: boolean;
-  data?: T;
-  error?: { code: string; message: string; hint?: string };
-}
-
-/** Run `capi …` as the worker (its run's identity) through the captain-exec fake agent. */
-function workerShell(w: World, run: Run) {
-  let n = 0;
-  return async <T>(cmd: string): Promise<{ code: number; env: Envelope<T> }> => {
-    n += 1;
-    const out = join(w.home, `..`, `worker-${String(n)}.json`);
-    const done = `${out}.code`;
-    await w.capJson`run send ${run.id} --text ${`RUN capi ${cmd} --json > ${out} 2>&1; echo $? > ${done}`}`;
-    const end = Date.now() + 60_000;
-    while (!existsSync(done) || readFileSync(done, 'utf8').trim() === '') {
-      if (Date.now() > end) throw new Error(`worker did not run: ${cmd}`);
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    const code = Number(readFileSync(done, 'utf8').trim());
-    const text = readFileSync(out, 'utf8');
-    const line = text.split('\n').find((l) => l.startsWith('{"ok"'));
-    if (line === undefined) throw new Error(`no envelope from capi ${cmd}: ${text}`);
-    return { code, env: JSON.parse(line) as Envelope<T> };
-  };
 }
 
 interface Tab {
