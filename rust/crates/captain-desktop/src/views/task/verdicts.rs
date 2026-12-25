@@ -83,7 +83,11 @@ fn who_judged(i: &Item, d: &Data) -> String {
         return t!("你", "you").to_owned();
     }
     if i.stage == "commands" {
-        return t!("检查命令", "check commands").to_owned();
+        return if i.summary.starts_with(score::TESTS_PASSED) {
+            t!("测试", "tests").to_owned()
+        } else {
+            t!("检查命令", "check commands").to_owned()
+        };
     }
     let model = i
         .verifier_run_id

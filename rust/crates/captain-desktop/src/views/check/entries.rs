@@ -1,5 +1,5 @@
 //! Which checks a task had, newest first: one for each verifier, and one for check commands that
-//! failed, after which no verifier starts.
+//! failed, after which no verifier starts, or that finished the task without one.
 
 use captain_protocol::CaptainError;
 use serde::Deserialize;
@@ -34,6 +34,22 @@ impl Verdict {
     #[must_use]
     pub fn words(&self) -> String {
         score::words(&self.result, self.passed, self.total)
+    }
+
+    /// `检查命令`, or `测试` where the worker's own finished the task.
+    #[must_use]
+    pub fn commands_name(&self) -> &'static str {
+        if self.summary.starts_with(score::TESTS_PASSED) {
+            t!("测试", "tests")
+        } else {
+            t!("检查命令", "check commands")
+        }
+    }
+
+    /// They finished the task: no verifier looks at a subtask that its tests show to work.
+    #[must_use]
+    pub fn finished_by_commands(&self) -> bool {
+        self.stage == "commands" && self.result == "pass"
     }
 }
 
@@ -148,11 +164,17 @@ pub fn entries(d: &Data, task: &str, verdicts: &[Verdict]) -> Vec<Entry> {
             }
         })
         .collect();
+    let done = d.node(task).is_some_and(|n| n.intent == "done");
+    // Those that passed stand by themselves only where nobody looked after them.
+    let last = verdicts.first().filter(|v| {
+        let after = |e: &Entry| e.began >= v.created_at;
+        done && v.finished_by_commands() && !out.iter().any(after)
+    });
     let failed = |v: &&Verdict| commands(v) && v.result != "pass";
-    out.extend(verdicts.iter().filter(failed).map(|v| Entry {
+    out.extend(verdicts.iter().filter(failed).chain(last).map(|v| Entry {
         key: v.id.clone(),
         run: None,
-        label: tf!("检查命令 · {}", "check commands · {}", v.words()),
+        label: format!("{} · {}", v.commands_name(), v.words()),
         live: false,
         verdict: None,
         commands: Some(v.clone()),
@@ -261,6 +283,30 @@ mod tests {
         let now = unix_seconds("2026-12-24T06:22:00Z").unwrap();
         assert_eq!(e[2].ago(now).as_deref(), Some("20 分钟前"));
         assert!(going_on(&d, "t_1") && !going_on(&d, "t_2"));
+    }
+
+    /// "Nothing is being checked now", said of a subtask that was finished by its tests.
+    #[test]
+    fn tests_that_finished_the_task_are_a_check_of_their_own() {
+        let answer = Ok(json!({"items": [
+            {"id": "v_1", "stage": "commands", "result": "pass", "summary": "tests passed: `make`",
+             "createdAt": "2026-12-24T06:10:00Z"}]}));
+        let v = verdicts(&answer).unwrap();
+        let seen = |intent: &str, runs: Vec<Run>| -> Vec<String> {
+            let mut d = data(runs);
+            d.nodes.push(Node {
+                id: "t_1".into(),
+                intent: intent.into(),
+                ..Node::default()
+            });
+            let all = entries(&d, "t_1", &v);
+            all.into_iter().map(|e| e.label).collect()
+        };
+        assert_eq!(seen("done", vec![]), ["测试 · 通过"]);
+        // Its verifier is about to start, or did.
+        assert!(seen("verify", vec![]).is_empty());
+        let later = run("r_1", "2026-12-24T06:11:00Z", None);
+        assert_eq!(seen("done", vec![later]), ["haiku · 验收中"]);
     }
 
     #[test]

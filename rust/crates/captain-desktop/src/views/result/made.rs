@@ -2,6 +2,7 @@
 //! words about them): its pages on this Mac, pull requests, files and pictures, each one press from
 //! being opened.
 
+use std::path::Path;
 use std::time::Duration;
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -108,6 +109,12 @@ impl Made {
         self.sites = sites.into_iter().map(|s| (s, None)).collect();
         self.asking = None;
         cx.notify();
+    }
+
+    /// The web page among its files, if one is to be shown.
+    #[must_use]
+    pub fn page<'a>(&self, cx: &'a App) -> Option<&'a Path> {
+        self.files.read(cx).page()
     }
 
     #[must_use]

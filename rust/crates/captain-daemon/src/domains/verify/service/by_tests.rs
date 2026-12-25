@@ -6,10 +6,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use captain_adapters::no_tests::ran_no_tests;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::{Task, TaskIntent, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 
+use super::super::shell::OUTPUT_TAIL;
 use super::super::uncommitted::sections;
 use super::{Flight, TaskPlace, Verify, VerifyOut, proven};
 use crate::domains::git::worktrees::OwnWork;
@@ -174,6 +176,11 @@ impl Verify {
         let Some(result) = ran.and_then(|r| r.into_iter().next()) else {
             return Ok(None);
         };
+        // Of a long output only the end is here, which may be another runner's.
+        let whole = result.output.len() < OUTPUT_TAIL;
+        if result.ok && whole && ran_no_tests(&tests, &result.output) {
+            return Ok(None);
+        }
         self.proven.ran(id, dir, again, &result, began).await;
         Ok(result.ok.then_some(Proof::Tests(tests)))
     }

@@ -8,6 +8,9 @@ use crate::{t, tf};
 /// (`verify/service/answers.rs`, keep the two in step).
 const ACCEPTED: &str = "Accepted as is by the person. The check had found:";
 
+/// What the daemon writes before the tests that finished a subtask (`verify/service/by_tests.rs`).
+pub const TESTS_PASSED: &str = "tests passed: ";
+
 /// `通过 6/6`, `部分通过 5/6`, `没过 1/3`.
 #[must_use]
 pub fn words(result: &str, passed: Option<u32>, total: Option<u32>) -> String {

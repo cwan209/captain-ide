@@ -156,8 +156,9 @@ impl CheckView {
         // "verify commands passed: make, make test" is the daemon's own line.
         let said = said
             .strip_prefix("verify commands passed: ")
+            .or_else(|| Some(said.strip_prefix(score::TESTS_PASSED)?.trim_matches('`')))
             .unwrap_or(said);
-        let head = tf!("检查命令：{}", "Check commands: {}", v.words());
+        let head = format!("{} · {}", v.commands_name(), v.words());
         Some(
             parts::card(cx)
                 .id("check-commands")
@@ -363,12 +364,19 @@ impl Render for CheckView {
                         .child(marks::prose(&score::summary(&v.summary), cx)),
                 )
         });
-        let failed = e.run.is_none() && e.commands.is_some();
-        let not_begun = failed.then(|| {
-            let why = t!(
-                "验收 agent 没有开始：检查命令全部通过，它才开始。",
-                "The verifier did not start: it starts once every check command has passed."
-            );
+        let alone = e.commands.as_ref().filter(|_| e.run.is_none());
+        let not_begun = alone.map(|v| {
+            let why = if v.finished_by_commands() {
+                t!(
+                    "这一步靠它算完成，没有另派验收 agent。整个任务做完后会一起验收。",
+                    "This finished the subtask, without a verifier. The whole task is verified at the end."
+                )
+            } else {
+                t!(
+                    "验收 agent 没有开始：检查命令全部通过，它才开始。",
+                    "The verifier did not start: it starts once every check command has passed."
+                )
+            };
             div()
                 .id("check-not-begun")
                 .test_support()

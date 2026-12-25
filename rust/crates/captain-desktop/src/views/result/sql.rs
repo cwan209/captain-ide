@@ -44,17 +44,40 @@ impl Token {
 }
 
 /// What a migration tool runs to take the change back stands in the same file, below such a line.
-const DOWN: [&str; 3] = ["+goose down", "migrate:down", "+migrate down"];
+const DOWN: [&str; 4] = [
+    "+goose down",
+    "migrate:down",
+    "+migrate down",
+    "down migration",
+];
 
 /// The tables there are once these files ran, in this order.
 #[must_use]
 pub fn tables<'a>(files: impl IntoIterator<Item = &'a str>) -> Vec<Table> {
     let mut out = Vec::new();
     for sql in files {
-        for statement in tokens(up(sql)).split(|t| *t == Token::Sign(';')) {
+        for statement in statements(&tokens(up(sql))) {
             apply(statement, &mut out);
         }
     }
+    out
+}
+
+/// Split at each `;`, and at the `GO` between two statements of SQL Server.
+fn statements(t: &[Token]) -> Vec<&[Token]> {
+    let (mut out, mut depth, mut from) = (Vec::new(), 0, 0);
+    for (i, x) in t.iter().enumerate() {
+        match x {
+            Token::Sign('(') => depth += 1,
+            Token::Sign(')') => depth -= 1,
+            _ => {}
+        }
+        if *x == Token::Sign(';') || depth == 0 && x.is("go") {
+            out.push(&t[from..i]);
+            (depth, from) = (0, i + 1);
+        }
+    }
+    out.push(&t[from..]);
     out
 }
 
@@ -86,7 +109,11 @@ fn tokens(sql: &str) -> Vec<Token> {
             '[' => Some(']'),
             _ => None,
         } {
-            let (inside, r) = quoted(after, end);
+            let (inside, r) = if c == '\'' {
+                (String::new(), text_end(after))
+            } else {
+                quoted(after, end)
+            };
             out.push(if c == '\'' {
                 Token::Text
             } else {
@@ -126,6 +153,23 @@ fn quoted(s: &str, end: char) -> (String, &str) {
     (out + rest, "")
 }
 
+/// What follows a text. MySQL writes `it\'s`, but elsewhere `'\'` is a whole text: the quote is part
+/// of the text only where another word goes on right after it.
+fn text_end(s: &str) -> &str {
+    let mut rest = s;
+    while let Some((before, after)) = rest.split_once('\'') {
+        let escaped = before.ends_with('\\') && after.starts_with(char::is_alphanumeric);
+        if let Some(more) = after.strip_prefix('\'') {
+            rest = more;
+        } else if escaped {
+            rest = after;
+        } else {
+            return after;
+        }
+    }
+    ""
+}
+
 /// `$$` or `$body$`, which open the text of a function.
 fn dollar(s: &str) -> Option<&str> {
     let inside = s.strip_prefix('$')?;
@@ -159,21 +203,24 @@ fn apply(t: &[Token], out: &mut Vec<Table>) {
     let place =
         |out: &[Table], name: &str| out.iter().position(|t| t.name.eq_ignore_ascii_case(name));
     if verb.is("create") {
-        let t = skip(&t[1..], &["global", "local", "unlogged"]);
+        let t = skip(&t[1..], &["or", "replace", "global", "local", "unlogged"]);
         // A temporary table is gone when the file has run.
         let Some((_, t)) = t.split_first().filter(|(w, _)| w.is("table")) else {
             return;
         };
         if let Some((name, rest)) = table_name(skip(t, &["if", "not", "exists"])) {
-            let columns = body(rest).map(columns).unwrap_or_default();
+            // `PARTITION OF`, `AS SELECT`: the first brackets there hold no columns.
+            let own = rest.first() == Some(&Token::Sign('('));
+            let columns = body(rest).filter(|_| own).map(columns).unwrap_or_default();
             if !columns.is_empty() && place(out, &name).is_none() {
                 out.push(Table { name, columns });
             }
         }
     } else if verb.is("drop") && t.get(1).is_some_and(|w| w.is("table")) {
-        let found = table_name(skip(&t[2..], &["if", "exists"]));
-        if let Some(at) = found.and_then(|(name, _)| place(out, &name)) {
-            out.remove(at);
+        for part in parts(skip(&t[2..], &["if", "exists"])) {
+            if let Some(at) = table_name(part).and_then(|(name, _)| place(out, &name)) {
+                out.remove(at);
+            }
         }
     } else if verb.is("alter") && t.get(1).is_some_and(|w| w.is("table")) {
         let Some((name, change)) = table_name(skip(&t[2..], &["if", "exists", "only"])) else {
@@ -201,11 +248,60 @@ fn alter(at: usize, change: &[Token], out: &mut [Table]) {
         return;
     }
     for part in parts(change) {
-        let Some((_, added)) = part.split_first().filter(|(w, _)| w.is("add")) else {
+        let Some((verb, what)) = part.split_first() else {
             continue;
         };
-        let added = skip(added, &["column", "if", "not", "exists"]);
-        line(added, &mut out[at].columns);
+        let columns = &mut out[at].columns;
+        if verb.is("add") {
+            line(skip(what, &["column", "if", "not", "exists"]), columns);
+            continue;
+        }
+        let what = skip(what, &["column", "if", "exists"]);
+        let Some(name) = what.first().and_then(Token::name) else {
+            continue;
+        };
+        let Some(i) = columns
+            .iter()
+            .position(|c| c.name.eq_ignore_ascii_case(name))
+        else {
+            continue;
+        };
+        if verb.is("drop") {
+            columns.remove(i);
+        } else if verb.is("rename") {
+            if let Some(new) = what.get(2).and_then(Token::name) {
+                new.clone_into(&mut columns[i].name);
+            }
+        } else if verb.is("alter") {
+            alter_column(&what[1..], &mut columns[i]);
+        } else if verb.is("modify") || verb.is("change") {
+            // MySQL says the whole column again; its keys stay.
+            let mut again = Vec::new();
+            line(&what[usize::from(verb.is("change"))..], &mut again);
+            if let Some(new) = again.pop() {
+                let old = &columns[i];
+                columns[i] = Column {
+                    primary: old.primary,
+                    unique: old.unique || new.unique,
+                    required: old.primary || new.required,
+                    to: old.to.clone(),
+                    ..new
+                };
+            }
+        }
+    }
+}
+
+/// `SET NOT NULL`, `DROP NOT NULL`, `[SET DATA] TYPE bigint`.
+fn alter_column(t: &[Token], c: &mut Column) {
+    let not_null = t.len() == 3 && t[1].is("not") && t[2].is("null");
+    if not_null {
+        c.required = t[0].is("set");
+    } else if let [w, kind, ..] = skip(t, &["set", "data"])
+        && w.is("type")
+        && let Some(kind) = kind.name()
+    {
+        c.kind = kind.to_lowercase();
     }
 }
 

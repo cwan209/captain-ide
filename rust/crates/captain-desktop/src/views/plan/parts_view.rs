@@ -49,6 +49,7 @@ impl PlanPage {
         let mut rows = Vec::new();
         if *section == Section::Overview {
             rows.push(Row::Goal);
+            rows.extend(self.mockup_row());
             if p.opening.as_ref().is_some_and(super::opening::has_more) {
                 rows.push(Row::Opening);
             }
@@ -88,6 +89,7 @@ impl PlanPage {
         // What there is to do comes before what to choose: a decision about work the person has not
         // read of yet made no sense (Luke 12/24).
         let mut rows = vec![Row::Goal];
+        rows.extend(self.mockup_row());
         if p.opening.as_ref().is_some_and(super::opening::has_more) {
             rows.push(Row::Opening);
         }
