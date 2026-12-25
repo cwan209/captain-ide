@@ -47,6 +47,7 @@ mod settings_fixed;
 mod settle;
 pub(crate) mod told;
 mod turn_over;
+mod whole;
 mod withdraw;
 
 pub(crate) use reworded::reworded_since;

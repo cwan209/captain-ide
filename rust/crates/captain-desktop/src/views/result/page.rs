@@ -1,6 +1,7 @@
 //! The 结果 tab as a GPUI entity: reads what [`super::model`] needs for the task shown, again
 //! when a task or run changed, and draws one column of text wide enough to read.
 
+use std::path::Path;
 use std::time::Duration;
 
 use captain_client::CallOptions;
@@ -18,6 +19,7 @@ use super::dropped;
 use super::model::{self, Criterion, Replies, Sub};
 use super::tables::Drawn;
 use super::tables_view::{self, TablesView};
+use super::web::MadePage;
 use super::words::split;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -73,6 +75,7 @@ pub struct ResultTab {
     say: Say,
     task: String,
     files: Entity<FilesPanel>,
+    web: Option<MadePage>,
     read: Option<Read>,
     /// The words shown, laid out.
     body: Option<Body>,
@@ -110,6 +113,7 @@ impl ResultTab {
             say,
             task: String::new(),
             files,
+            web: None,
             read: None,
             body: None,
             tables: None,
@@ -142,6 +146,8 @@ impl ResultTab {
             self.reading = None;
         }
         self.files.update(cx, |f, cx| f.follow(task, cx));
+        let page = self.files.read(cx).page().map(Path::to_owned);
+        MadePage::follow(&mut self.web, task, page, cx);
         let data = self.store.read(cx).data();
         let news = Self::news(data);
         // The tree arrives after its news: those of a task that just finished come with it.
@@ -531,7 +537,7 @@ impl Render for ResultTab {
         let page = v_flex().id("result-tab");
         let data = self.store.read(cx).data();
         let Some(n) = data.node(&self.task) else {
-            return scroll::page("result-scroll", page);
+            return v_flex().size_full().child(page);
         };
         // Finished again since that read: the verdict is the new one, and the next read says so.
         let stale = self.reading.is_some() || self.read_at != Some(Self::news(data));
@@ -577,46 +583,49 @@ impl Render for ResultTab {
             (None, tables)
         };
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
-        scroll::page(
-            "result-scroll",
-            page.child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(WIDTH))
-                    .mx_auto()
-                    .px_6()
-                    .py_6()
-                    .gap_6()
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("result-head")
-                                    .test_support()
-                                    .aria_label(title.clone())
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(head.tone.hsla(cx))
-                                    .child(title),
-                            )
-                            .children(judge.map(|by| muted("result-by", by, cx)))
-                            .children(
-                                way.map(|(text, tone)| line("result-shipped", text, tone, cx)),
-                            )
-                            .children(dropped.map(|text| muted("result-dropped", text, cx))),
-                    )
-                    .children(why)
-                    .children(first)
-                    .children(tables)
-                    .children(answer)
-                    .children(more_tables)
-                    .when(!self.files.read(cx).is_empty(), |c| {
-                        c.child(self.files.clone())
-                    })
-                    .children(checks)
-                    .children(section(t!("子任务", "Subtasks"), subs, cx)),
-            ),
-        )
+        let head = v_flex()
+            .gap_1()
+            .child(
+                div()
+                    .id("result-head")
+                    .test_support()
+                    .aria_label(title.clone())
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(head.tone.hsla(cx))
+                    .child(title),
+            )
+            .children(judge.map(|by| muted("result-by", by, cx)))
+            .children(way.map(|(text, tone)| line("result-shipped", text, tone, cx)))
+            .children(dropped.map(|text| muted("result-dropped", text, cx)));
+        let web = self.web.as_ref().map(|w| w.draw(cx));
+        let (above, head) = match &web {
+            Some(_) => (Some(head), None),
+            None => (None, Some(head)),
+        };
+        let words = v_flex()
+            .w_full()
+            .max_w(px(WIDTH))
+            .mx_auto()
+            .px_6()
+            .py_6()
+            .gap_6()
+            .children(head)
+            .children(why)
+            .children(first)
+            .children(tables)
+            .children(answer)
+            .children(more_tables)
+            .when(!self.files.read(cx).is_empty(), |c| {
+                c.child(self.files.clone())
+            })
+            .children(checks)
+            .children(section(t!("子任务", "Subtasks"), subs, cx));
+        let words = scroll::page("result-scroll", page.child(words));
+        v_flex()
+            .size_full()
+            .children(above.map(|head| head.flex_none().px_6().pt_4().pb_3()))
+            .children(web)
+            .child(div().flex_1().min_h_0().w_full().child(words))
     }
 }

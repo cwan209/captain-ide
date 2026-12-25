@@ -129,7 +129,9 @@ impl Verify {
         path: &str,
         commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
-        let brief = self.brief(task, own, commands)?;
+        let brief = [self.brief(task, own, commands)?, self.whole(task)?];
+        let brief = brief.into_iter().filter(|s| !s.is_empty());
+        let brief = brief.collect::<Vec<_>>().join("\n\n");
         let Some(own) = own else {
             return Ok(brief);
         };
