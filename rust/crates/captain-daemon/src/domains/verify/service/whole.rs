@@ -12,6 +12,10 @@ const CHARS: usize = 700;
 
 const RULES: &str = "Quoll saw the tests of the subtasks below pass, but no verifier looked at them, and after you comes only the person. So do not judge from the code and the evidence alone: start what was built the way the person would, go through it once from beginning to end, and see on the way that what is listed here holds, above all where one subtask's work meets another's (a value one writes and another reads, a link, who may do what). Look at the code only for what does not show that way. Group it: a few walks through the program, not one check per line. Stop what you started.\n\nThese lines are not criteria of this task: they get no line of their own in the summary and no place in --total. Where one does not hold, a criterion of this task that rests on it is [fail]; when none does, record at most partial and say it in the first sentence, naming the subtask. Name everything you find now: another round costs as much as this one.";
 
+/// A test that failed on Python 3.11 reached main while every check had run on the machine's 3.9
+/// (real Claude, 12/25).
+const VERSIONS: &str = "## Which versions this holds for\n\nWhere the project promises versions of its language or runtime (README, `requires-python`, `engines`, a CI matrix), compare them with the one the tests ran on. Is another promised version installed on this computer already, run the tests once with the oldest and the newest of those too; install nothing for it. Under Details name the versions the tests ran on, and the promised ones nobody ran. A version that is not installed never lowers the result; a test that fails on a promised one does.";
+
 fn newest(all: &[Verdict]) -> Option<&Verdict> {
     all.iter().find(|v| v.stage == VerdictStage::Verifier)
 }
@@ -59,6 +63,15 @@ fn told(t: &Task) -> String {
 }
 
 impl Verify {
+    /// For the check of a main task, whose work goes out next.
+    pub(super) fn versions(task: &Task) -> String {
+        if task.parent_id.is_none() && !task.no_repo {
+            VERSIONS.to_owned()
+        } else {
+            String::new()
+        }
+    }
+
     /// For the brief of `task`; empty when nothing under it is left to look at.
     pub(super) fn whole(&self, task: &Task) -> Result<String, CaptainError> {
         let unseen = self.store.query(|c| unseen(c, task))?;
@@ -111,7 +124,8 @@ mod tests {
             new(&h, "login", Some(&part)).await,
             new(&h, "page", Some(&part)).await,
         );
-        let (run, _) = check(&h, &login).await;
+        let (run, brief) = check(&h, &login).await;
+        assert!(!brief.contains(super::VERSIONS), "a subtask");
         let pass =
             json!({"result": "pass", "passed": 1, "total": 1, "summary": "all 1 criteria hold"});
         record(&h, &run, &login, pass).await;
@@ -122,6 +136,7 @@ mod tests {
         let list = brief.split("## Nobody has looked").nth(1).unwrap();
         assert!(list.contains("- page\n  1. page holds"), "{list}");
         assert!(!list.contains("login holds"), "{list}");
+        assert!(brief.contains(super::VERSIONS), "{brief}");
 
         // The next one looks at what came after.
         let partial =
