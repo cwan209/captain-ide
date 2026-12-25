@@ -15,7 +15,7 @@ pub struct CheckCall {
     pub again: Option<String>,
     /// Where the line starts.
     pub dir: PathBuf,
-    /// There are tests among them, not only a linter or a build.
+    /// There are tests among them, not only a linter or a build, and as far as it shows some ran.
     pub tests: bool,
     /// The same line changed files before the check, which so ran on the files it leaves.
     pub edits: bool,

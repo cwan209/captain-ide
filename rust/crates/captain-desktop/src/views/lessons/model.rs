@@ -4,7 +4,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::views::Call;
+use crate::views::{Call, newtask};
 use crate::{t, tf};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -12,7 +12,7 @@ use crate::{t, tf};
 pub struct Lesson {
     pub id: String,
     pub repo: String,
-    /// rule, pitfall or fact.
+    /// rule, pitfall, fact or script.
     pub kind: String,
     pub title: String,
     pub body: String,
@@ -43,11 +43,33 @@ impl Lesson {
         self.state == "removed"
     }
 
+    /// A step agents repeat (1.81.0): for the person, who hands it to Quoll; agents never get it.
+    #[must_use]
+    pub fn is_script(&self) -> bool {
+        self.kind == "script"
+    }
+
+    /// What Quoll is told when the person wants the script: it starts at once, since they have
+    /// decided.
+    #[must_use]
+    pub fn as_task(&self) -> Option<String> {
+        let words = tf!(
+            "{}\n{}\n\n仓库：{}\n记录里数出来的：{}",
+            "{}\n{}\n\nRepository: {}\nCounted in the records: {}",
+            self.title,
+            self.body,
+            self.repo,
+            self.evidence
+        );
+        newtask::message(&words, false)
+    }
+
     #[must_use]
     pub fn kind_label(&self) -> &'static str {
         match self.kind.as_str() {
             "rule" => t!("你的要求", "Your rule"),
             "pitfall" => t!("踩过的坑", "Pitfall"),
+            "script" => t!("可以换成脚本", "Could be a script"),
             _ => t!("仓库的情况", "About the repo"),
         }
     }
@@ -132,6 +154,24 @@ pub fn parse_list(v: Value) -> Result<Vec<Lesson>, CaptainError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_becomes_a_task_quoll_starts_at_once() {
+        let l = Lesson {
+            repo: "/w/osteria".into(),
+            kind: "script".into(),
+            title: "登录做成脚本".into(),
+            body: "打开页面，登录。".into(),
+            evidence: "capi browser × 31".into(),
+            ..Lesson::default()
+        };
+        assert_eq!(
+            l.as_task().as_deref(),
+            Some(
+                "新任务，直接跑：\n\n登录做成脚本\n打开页面，登录。\n\n仓库：/w/osteria\n记录里数出来的：capi browser × 31"
+            )
+        );
+    }
 
     #[test]
     fn a_lesson_is_found_by_its_repository_and_task_and_never_saved_empty() {

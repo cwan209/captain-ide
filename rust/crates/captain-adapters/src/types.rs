@@ -606,6 +606,10 @@ pub struct RecallKeys {
 pub trait Adapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
+    /// Whether a command may end, and say so, after the turn that started it: no sign of work then.
+    fn tools_outlive_turns(&self) -> bool {
+        false
+    }
     fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError>;
     /// Ways to deliver a message, tried in order. `msg_id` lets the daemon match the resulting
     /// `user_input` to the delivery.

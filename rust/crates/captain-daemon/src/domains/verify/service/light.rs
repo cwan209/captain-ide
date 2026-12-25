@@ -9,7 +9,7 @@ use captain_protocol::CaptainError;
 
 use super::Verify;
 use crate::domains::git::worktrees::{OwnWork, TaskPlace};
-use crate::domains::tasks::inherit::model_and_effort;
+use crate::domains::tasks::inherit;
 use crate::domains::workspace_config::checks_of;
 
 const LOW: &str = "low";
@@ -24,8 +24,7 @@ impl Verify {
         if node.child_count > 0 {
             return Ok(None);
         }
-        let (_, effort) =
-            model_and_effort(&self.rt.config, &self.store, &node.task, RunRole::Worker)?;
+        let effort = inherit::effort(&self.rt.config, &self.store, &node.task, RunRole::Worker)?;
         Ok(effort.filter(|e| e == LOW))
     }
 

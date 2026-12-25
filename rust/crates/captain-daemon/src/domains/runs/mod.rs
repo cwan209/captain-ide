@@ -346,11 +346,12 @@ impl RunsDomain {
             brief
         };
         let (tree_model, tree_effort) = crate::domains::tasks::inherit::model_and_effort(
-            &self.runs.rt().config,
+            self.runs.rt(),
             &self.store,
             &task,
             role,
-        )?;
+        )
+        .await?;
         let effort = p.effort.or(tree_effort);
         let model = p
             .model
