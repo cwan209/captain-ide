@@ -265,3 +265,29 @@ fn what_the_tidy_up_removed_says_why_and_comes_back(cx: &mut TestAppContext) {
         assert!(w.try_find("lesson-keep").is_none());
     });
 }
+
+/// One click makes a task of a step that could be a script, and takes it off the shelf.
+#[gpui_kit::test]
+fn a_script_is_handed_to_quoll(cx: &mut TestAppContext) {
+    let mut script = lesson("l_1", "登录做成脚本", "kept");
+    script["kind"] = json!("script");
+    let (app, book) = open(cx, vec![script]);
+    app.window(cx, |w, _| assert!(w.try_find("lesson-keep").is_none()));
+    click(&app, "lesson-script", cx);
+    assert!(book.lock().unwrap().is_empty());
+    let said = cx.update(|cx| {
+        let calls = app.store.read(cx).fake_calls();
+        calls
+            .iter()
+            .rev()
+            .find(|c| c.method == "captain.send")
+            .map(|c| c.params["text"].clone())
+    });
+    let said = said.unwrap();
+    assert!(
+        said.as_str()
+            .unwrap()
+            .starts_with("新任务，直接跑：\n\n登录做成脚本"),
+        "{said}"
+    );
+}
