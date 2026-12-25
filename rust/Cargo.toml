@@ -32,6 +32,8 @@ tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 rand = "0.9"
+# Copies that share their content on the disk (git/worktrees/shared_deps.rs).
+reflink-copy = "0.1"
 regex = "1"
 subtle = "2"
 tempfile = "3"

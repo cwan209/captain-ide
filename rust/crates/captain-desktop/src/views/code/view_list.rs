@@ -7,11 +7,10 @@ use std::collections::HashMap;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Div, SharedString, Stateful, TestSupportExt as _, div, px, relative,
-};
+use gpui_kit::{AnyElement, App, Div, SharedString, Stateful, TestSupportExt as _, div, px};
 
 use super::super::changed::{Line, lines};
+use super::super::list_edge::{Over, sized};
 use super::super::model::Row;
 use super::super::note::diff_note;
 use super::super::review::{counts, gone};
@@ -102,7 +101,7 @@ impl CodeView {
         }
     }
 
-    pub(super) fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let plain = self.state.is_plain(&self.task_id);
         let notes = self.notes.read(cx);
         let (threads, drafts) = (notes.threads(), notes.drafts(cx));
@@ -142,20 +141,9 @@ impl CodeView {
             })
             .collect();
         let note = self.list_note(plain);
-        v_flex()
-            .id("code-files")
-            // Fixed: as a flex child it shrank to fit whatever diff was open.
-            .flex_none()
-            .map(|d| {
-                if self.stacked {
-                    d.w_full().max_h(relative(0.4)).border_b_1()
-                } else {
-                    // A share of a narrow window: 320 px left the diff a few letters a line there.
-                    d.w(relative(0.36)).max_w(px(320.)).h_full().border_r_1()
-                }
-            })
+        let column = v_flex().id("code-files").test_support();
+        sized(column, self.stacked, Over::Most(0.3), cx.entity_id(), cx)
             .overflow_y_scroll()
-            .border_color(Tone::Border.hsla(cx))
             .children(note.map(|n| {
                 div()
                     .p_2()

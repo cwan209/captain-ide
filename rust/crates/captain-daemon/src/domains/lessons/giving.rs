@@ -54,7 +54,13 @@ pub async fn hand(
         return Ok(store.query(|c| c.task_brief(id))?.brief);
     }
     prepare(rt, store, id, role).await?;
-    Ok(brief(rt, store, id)?.brief)
+    let mut brief = brief(rt, store, id)?.brief;
+    if role == RunRole::Worker
+        && let Some(next) = store.query(|c| c.task_passes_on(id))?
+    {
+        brief = format!("{brief}\n\n{next}");
+    }
+    Ok(brief)
 }
 
 /// `task.brief` with the lessons, while they are on.

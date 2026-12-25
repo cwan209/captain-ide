@@ -207,7 +207,7 @@ impl PlanPage {
                     .gap_2()
                     .cursor_pointer()
                     .on_click(cx.listener(move |p, _, window, cx| {
-                        p.open_thread(id.clone(), None, window, cx);
+                        p.open_thread(&id, window, cx);
                     }))
                     .child(
                         div()
