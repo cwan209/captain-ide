@@ -103,7 +103,7 @@ fn it_starts_with_the_brief_and_goes_on_with_a_note() {
 }
 
 #[test]
-fn only_a_worker_in_its_terminal_can_be_codex_so_far() {
+fn codex_works_or_checks_in_its_terminal_and_nothing_else_so_far() {
     let mut spec = worker_spec();
     spec.interactive = Some(false);
     assert!(plan(&spec).is_err());
@@ -120,4 +120,20 @@ fn the_models_name_says_whose_it_is() {
     for m in ["opus", "claude-opus-5-6", "my.gateway/gpt-9", ""] {
         assert!(!is_codex_model(m), "{m}");
     }
+}
+
+/// It changes nothing, and nobody is asked for it.
+#[test]
+fn a_verifier_checks_in_the_sandbox_and_leaves_it_only_past_the_review() {
+    let mut spec = worker_spec();
+    spec.role = AgentRole::Verifier;
+    spec.policy.permission_mode = Some(PermissionMode::Auto);
+    spec.policy.sandbox_escape = Some(true);
+    let all = plan(&spec).unwrap().args.join("\n");
+    assert!(all.contains(r#"approval_policy="on-request""#) && all.contains("auto_review"));
+    assert!(all.contains("escalated permissions") && all.contains("patches are refused"));
+    spec.policy.sandbox_escape = Some(false);
+    let all = plan(&spec).unwrap().args.join("\n");
+    assert!(all.contains(r#"approval_policy="never""#) && !all.contains("PermissionRequest"));
+    assert!(all.contains("Nothing runs outside it") && !all.contains("escalated"));
 }

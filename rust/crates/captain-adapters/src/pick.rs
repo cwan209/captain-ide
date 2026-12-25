@@ -32,7 +32,7 @@ pub fn called(agent: &str) -> &'static str {
 /// Whether the agent of `model` can do `role` at all.
 #[must_use]
 pub fn can_be(model: &str, role: AgentRole) -> bool {
-    role == AgentRole::Worker || !codex::is_codex_model(model)
+    matches!(role, AgentRole::Worker | AgentRole::Verifier) || !codex::is_codex_model(model)
 }
 
 /// The variable that names an agent's program, when it is not the one on the `PATH`.
@@ -60,6 +60,7 @@ mod tests {
             assert_eq!(agent_of(model), agent);
             assert!(all().contains_key(agent));
         }
+        assert!(can_be("codex", AgentRole::Verifier));
         assert!(can_be("codex", AgentRole::Worker) && !can_be("codex", AgentRole::Leader));
         assert!(can_be("opus", AgentRole::Leader));
     }
