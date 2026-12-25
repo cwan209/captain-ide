@@ -19,7 +19,8 @@ fn task(core: &mut Core, title: &str, parent: Option<&str>) -> String {
 }
 
 fn log(core: &mut Core, id: &str, text: &str) {
-    let p: LogParams = serde_json::from_value(json!({"id": id, "kind": "note", "text": text})).unwrap();
+    let p: LogParams =
+        serde_json::from_value(json!({"id": id, "kind": "note", "text": text})).unwrap();
     core.task_log(&at(), &p).unwrap();
 }
 
