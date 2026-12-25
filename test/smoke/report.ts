@@ -6,7 +6,7 @@ import type { StepResult } from './steps.ts';
 import type { VerifyOutcome } from './verify.ts';
 
 const run = promisify(execFile);
-const REPO = 'cwan209/captain-ide';
+const REPO = 'cwan209/quoll';
 
 const ICON = { pass: '✅', fail: '❌', skip: '⏭️', unclear: '❔' } as const;
 

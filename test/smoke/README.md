@@ -79,7 +79,7 @@ directories to `node test/runs/cli.ts gc`, which every smoke run calls first.
 ## Nightly
 
 ```sh
-git clone https://github.com/cwan209/captain-ide ~/repos/captain-smoke
+git clone https://github.com/cwan209/quoll ~/repos/captain-smoke
 sh ~/repos/captain-smoke/test/smoke/schedule/install.sh ~/repos/captain-smoke 03:00
 sh ~/repos/captain-smoke/test/smoke/schedule/install.sh --remove
 ```

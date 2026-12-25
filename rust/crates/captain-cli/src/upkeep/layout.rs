@@ -21,7 +21,7 @@ pub const CLI_NAME: &str = "capi";
 pub const PRODUCT_CLI_NAME: &str = "quoll";
 pub const LEGACY_CLI_NAMES: [&str; 1] = ["cap"];
 
-pub const REPO: &str = "cwan209/captain-ide";
+pub const REPO: &str = "cwan209/quoll";
 
 /// Release signing key (offline Ed25519, §7.8), SPKI DER in base64. Must equal PUBKEY in
 /// `scripts/install.sh`; a test checks it. Changing it is a security-relevant change.
