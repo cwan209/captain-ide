@@ -2,13 +2,35 @@
 //! clicking (`pr_words/agreed.rs`).
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::{Ask, AskListParams, AskState, CaptainMessage, CaptainMessageKind};
+use captain_core::{Ask, AskListParams, AskState, CaptainMessage, CaptainMessageKind, Origin};
 use captain_protocol::CaptainError;
 
 use super::Captain;
 use super::pr::{DONE, FRESH_MS, PrOrder, spoken, squeezed};
 use crate::clock::ms_from_iso;
 use crate::domains::captain::pr_words::{Action, about, agrees_in_chat, agrees_to, urls};
+
+/// Whether the person reads `m`, which Quoll wrote. Told of news, it speaks with `capi captain say`
+/// and then ends the turn with "ok": the chat leaves that out, and here it stood between a draft and
+/// the "post it" to it (real Claude, 12/26).
+fn is_read(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
+    let of_news = !matches!(m.origin, Origin::User | Origin::CaptainSay);
+    let told = |i: &CaptainMessage| i.origin == Origin::CaptainSay && i.turn_id == m.turn_id;
+    let words = m.body.trim().trim_end_matches(['.', '。', '!', '！']);
+    let closes = [
+        "ok",
+        "okay",
+        "noted",
+        "好",
+        "好的",
+        "收到",
+        "知道了",
+        "明白",
+    ]
+    .iter()
+    .any(|w| words.eq_ignore_ascii_case(w));
+    m.kind == CaptainMessageKind::AssistantText && !(of_news && (closes || items.iter().any(told)))
+}
 
 /// The person's newest message, when it says to post what Quoll showed right before it, or one of the
 /// `open` cards shows, and that is what `p` posts.
@@ -32,7 +54,7 @@ pub(super) fn agreed(
         .rev()
         .skip_while(|m| m.id != said.id)
         .skip(1)
-        .find(|m| spoken(m, items) || m.kind == CaptainMessageKind::AssistantText)
+        .find(|m| spoken(m, items) || is_read(m, items))
         .filter(|m| m.kind == CaptainMessageKind::AssistantText);
     if last.is_some_and(|m| agrees_in_chat(&said.body, &m.body, &p.url, text, &known))
         && !items.iter().any(|m| m.body == row)

@@ -26,9 +26,10 @@ static ONCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)\bmerge\b"));
 /// Why the checks run again.
 static MENDED: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(
-        r"(?i)我(?:刚|已经|都)*(?:改|修|推)(?:好|完)?了|\bi(?:'ve| have)? (?:just )?(?:fixed|pushed) it\b",
-    )
+    regex(concat!(
+        r"(?i)(?:我|刚|已经?|都|[照按]你?[写说提]的)*(?:改|修|推|补|处理)(?:好|完|上去)?了|",
+        r"\bi(?:'ve| have)? (?:just )?(?:fixed|changed|pushed) it(?: as you (?:wrote|said|asked))?\b"
+    ))
 });
 
 /// `words` as the plain order they are once the checks have passed; `None` when they hold no such
@@ -77,6 +78,8 @@ mod tests {
         for words in [
             "#41 检查通过后就可以合",
             "#41 我改好了，检查通过后就可以合",
+            "照你写的改好了，#41 检查通过后就可以合",
+            "已经按你说的改了，等检查过了把 #41 合了",
             "等 CI 绿了就把 #41 合了",
             "#41 的检查都过了的话，直接合并吧。",
             "Merge #41 once the checks have passed",
@@ -91,6 +94,8 @@ mod tests {
     fn anything_else_in_it_makes_it_no_order() {
         for words in [
             "#41 检查通过后先别合",
+            "还没改好，#41 检查通过后就可以合",
+            "Tom 说改好了，#41 检查通过后就可以合",
             "#41 检查没通过就合",
             "#41 检查通过后就可以合吗？",
             "#40 检查通过后合 #41",
