@@ -4,7 +4,7 @@
 //!
 //! Only directories that git ignores as a whole and whose tool marked them as a cache that may be
 //! deleted at any time (<https://bford.info/cachedir/>). Cargo does; `dist/` or `data/` could hold
-//! anything, so they stay.
+//! anything, so they stay. Installed dependencies stay too, but share their files (`shared_deps.rs`).
 //!
 //! The person may be building or trying out a finished task in a terminal of their own. No run
 //! says so, so a worktree that any process works in, or runs a program from, is left alone too.
@@ -20,6 +20,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use super::Worktrees;
 use super::cleanup::remove_all;
+use super::shared_deps::Shared;
 
 const TAG: &str = "CACHEDIR.TAG";
 const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -27,7 +28,7 @@ const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// How often a worktree that something works in is looked at before it is left alone.
 const LOOKS: usize = 3;
 
-fn is_marked_cache(dir: &Path) -> bool {
+pub(crate) fn is_marked_cache(dir: &Path) -> bool {
     std::fs::read(dir.join(TAG)).is_ok_and(|b| b.starts_with(SIGNATURE))
 }
 
@@ -66,10 +67,11 @@ async fn is_in_use(worktree: &Path) -> Result<bool, CaptainError> {
 }
 
 impl Worktrees {
-    /// Deletes it from the worktree of every finished task where nobody works; how many
-    /// directories went.
+    /// Deletes it from the worktree of every finished task where nobody works, and shares the
+    /// dependencies there; how many directories went.
     pub async fn drop_build_output(&self) -> Result<usize, CaptainError> {
         let mut dropped = 0;
+        let mut shared = Shared::default();
         for w in self.store().query(captain_core::Core::worktrees_all)? {
             let path = Path::new(&w.path);
             if w.removed_at.is_some() || !self.is_owned(path) || !path.is_dir() {
@@ -82,6 +84,9 @@ impl Worktrees {
                     Err(e) => {
                         tracing::warn!(path = w.path, error = %e, "could not delete build output");
                     }
+                }
+                if let Err(e) = self.share_deps(&w.repo, path, &mut shared).await {
+                    tracing::warn!(path = w.path, error = %e, "could not share dependencies");
                 }
             }
         }
@@ -130,13 +135,10 @@ impl Worktrees {
     }
 
     async fn drop_build_output_in(&self, worktree: &Path) -> Result<usize, CaptainError> {
-        let args = ["status", "--porcelain", "-z", "--ignored=matching"];
-        let listed = self.g(worktree, &args).await?;
         let mut dropped = 0;
-        // Only a directory ends in a slash; a link to one does not.
-        for dir in listed.split('\0').filter_map(|l| l.strip_prefix("!! ")) {
+        for dir in self.ignored_dirs(worktree).await? {
             let at = worktree.join(dir);
-            if !dir.ends_with('/') || !is_marked_cache(&at) {
+            if !is_marked_cache(&at) {
                 continue;
             }
             let gone = at.clone();
@@ -147,6 +149,18 @@ impl Worktrees {
             dropped += 1;
         }
         Ok(dropped)
+    }
+
+    /// What git ignores as a whole, from the top of the worktree.
+    pub(super) async fn ignored_dirs(&self, worktree: &Path) -> Result<Vec<String>, CaptainError> {
+        let args = ["status", "--porcelain", "-z", "--ignored=matching"];
+        let listed = self.g(worktree, &args).await?;
+        let ignored = listed.split('\0').filter_map(|l| l.strip_prefix("!! "));
+        // Only a directory ends in a slash; a link to one does not.
+        Ok(ignored
+            .filter(|d| d.ends_with('/'))
+            .map(str::to_owned)
+            .collect())
     }
 }
 

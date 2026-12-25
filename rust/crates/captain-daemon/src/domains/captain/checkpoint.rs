@@ -355,6 +355,7 @@ mod tests {
                 quote: Some("3 times".into()),
                 prefix: None,
                 suffix: None,
+                spot: None,
                 body: "why 3?".into(),
                 label: None,
             },

@@ -18,6 +18,7 @@
 //! Answering a review instead of approving it is "send back": the note goes to Captain, the tree
 //! stays a draft until it submits again.
 
+mod briefs;
 mod drafts;
 mod gaps;
 mod sent_back;
@@ -158,7 +159,7 @@ impl PlanReviews {
             };
             Ok((tree, open, by_person, gaps))
         })?;
-        self.refuse_gaps(&tree.root.task.id, &gaps)?;
+        self.refuse_gaps(&tree.root.task.id, &gaps, p.note.as_deref())?;
         let note = gaps::noted(p.note.as_deref(), &gaps);
         let body = review_body(&tree.root, note.as_deref(), by_person);
         if let Some(open) = open {

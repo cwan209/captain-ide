@@ -109,7 +109,7 @@ jobs:
             mac=false
             while IFS= read -r f; do
               case "$f" in
-                rust/crates/captain-desktop/*) mac=true ;;
+                rust/crates/captain-desktop/* | rust/crates/captain-web/*) mac=true ;;
                 rust/Cargo.lock | rust/Cargo.toml | rust/rust-toolchain.toml | rust/crates/*/Cargo.toml) echo "macOS: $f"; mac=true ;;
                 rust/*.rs) if [ -f "$f" ] && grep -qE 'target_os *= *"macos"' "$f"; then echo "macOS: $f"; mac=true; fi ;;
               esac

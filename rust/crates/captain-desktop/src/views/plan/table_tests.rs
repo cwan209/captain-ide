@@ -59,6 +59,11 @@ fn methods(cx: &mut TestAppContext, store: &Entity<Store>) -> Vec<String> {
 #[gpui_kit::test]
 fn rows_show_and_size_steps_on_click(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
+    // Tall enough for two opened tasks.
+    cx.simulate_window_resize(
+        h.into(),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)),
+    );
     open_rows(cx, h);
     act(cx, h, |w, cx| {
         assert_eq!(w.find("table-row-t_0002").label(), Some("1 后端"));
@@ -182,7 +187,7 @@ fn the_comment_cell_writes_a_task_comment(cx: &mut TestAppContext) {
     act(cx, h, |w, cx| w.click("table-talk-t_0003", cx));
     act(cx, h, |w, cx| {
         w.input("先别做", cx);
-        w.click("plan-pop-send", cx);
+        w.click("plan-note-send", cx);
     });
     let add = calls(cx, &store, "comment.add");
     assert_eq!(add.len(), 1, "{add:?}");
@@ -266,6 +271,10 @@ fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext
 fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) {
     use captain_protocol::{CaptainError, ErrorCode};
     let (h, page, store) = open_table(cx);
+    cx.simulate_window_resize(
+        h.into(),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)),
+    );
     open_rows(cx, h);
     cx.update(|cx| {
         store.update(cx, |s, _| {
@@ -549,7 +558,8 @@ fn a_half_edited_cell_survives_a_restart(cx: &mut TestAppContext) {
 fn a_row_says_what_it_does_and_keeps_the_rest_behind_its_arrow(cx: &mut TestAppContext) {
     let (h, page, _) = open(cx);
     let mut d = plan();
-    d.nodes[1].brief = "接口改成先查缓存。\n\n细节：用现有的缓存库。".into();
+    d.nodes[1].brief =
+        "接口改成先查缓存。\n\n缓存十分钟。\n\n## For the agent\n\n用 `cache.rs`。".into();
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
     let shown = |cx: &mut TestAppContext| {
@@ -566,8 +576,14 @@ fn a_row_says_what_it_does_and_keeps_the_rest_behind_its_arrow(cx: &mut TestAppC
     };
     assert_eq!(shown(cx), [true, false, false]);
     act(cx, h, |w, cx| w.click("table-says-t_0002", cx));
-    // Opened, the whole brief stands there instead of its first words.
+    // Opened, the brief stands there instead of its first words, less what only its agent needs.
     assert_eq!(shown(cx), [false, true, true]);
+    cx.update_window(h.into(), |_, w, _| {
+        let texts = gpui_kit::base::test_support::texts(w);
+        let says = |what: &str| texts.iter().any(|t| t.text().contains(what));
+        assert!(says("缓存十分钟") && !says("cache.rs") && !says("For the agent"));
+    })
+    .unwrap();
 }
 
 /// Luke 12/24: how the tasks depend on each other.

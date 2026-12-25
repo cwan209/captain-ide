@@ -7,6 +7,7 @@ use captain_core::{Ask, AskListParams, AskState, Core, TaskIntent, TaskTreeParam
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{AnswerParams, Asks};
+use crate::domains::runs::service::posts::is_agreed;
 use crate::run_control::short_id;
 
 /// Whether the answer is what the asker went on with.
@@ -25,7 +26,8 @@ pub(super) fn note(ask: &Ask) -> String {
 /// An answer that differs, when the asker cannot act on it any more: its run is over, or its task
 /// is finished and it could only talk about it.
 pub(crate) fn too_late(c: &Core, ask: &Ask) -> Result<bool, CaptainError> {
-    if ask.goes_on_with.is_none() || as_it_went(ask) {
+    // The daemon posts the words itself, whoever is gone by then.
+    if ask.goes_on_with.is_none() || as_it_went(ask) || is_agreed(ask) {
         return Ok(false);
     }
     let finished = match ask.task_id.as_deref() {

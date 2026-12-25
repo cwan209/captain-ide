@@ -330,6 +330,54 @@ async fn a_subtask_its_agent_set_blocked_counts_once_the_tree_is_quiet() {
     assert_eq!(c.found(), vec![], "the person paused it");
 }
 
+// Exploratory test 12/25: a new subtask under it waited for good, and nobody was told.
+#[tokio::test]
+async fn a_subtask_an_agent_set_blocked_holds_up_what_is_added_under_it() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let leader = c.run(&root, RunRole::Leader, &["working", "idle"]);
+    let part = c.task(Some(&root), "approved").await;
+    let run = c.run(&part, RunRole::Worker, &["working", "idle"]);
+    let blocked = |who: &str| {
+        c.intent(&part, TaskIntent::Todo);
+        c.h.rt.clock.advance(1000);
+        set_intent_as(&c.h.store, who, &part, TaskIntent::Blocked);
+    };
+    blocked(&format!("run:{run}"));
+    let kid = c.task(Some(&part), "approved").await;
+    assert_eq!(c.next()[&kid], Next::Wait(Wait::Above));
+    assert_eq!(c.found(), vec![(part.clone(), Why::HeldUp)]);
+    assert!(c.all()[0].slow);
+    blocked(&format!("run:{leader}"));
+    assert_eq!(c.found(), vec![(part.clone(), Why::HeldUp)]);
+    blocked("user");
+    assert_eq!(c.found(), vec![], "the person paused it");
+    blocked("captain");
+    assert_eq!(c.found(), vec![], "Quoll paused it for the person");
+}
+
+// Exploratory test 12/25: thousands of random trees, looked at for one nobody told the person about.
+#[tokio::test]
+async fn what_a_leader_set_blocked_before_anyone_worked_on_it_counts() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let leader = c.run(&root, RunRole::Leader, &["working", "idle"]);
+    let part = c.task(Some(&root), "approved").await;
+    let set = |task: &str, to| {
+        c.h.rt.clock.advance(1000);
+        set_intent_as(&c.h.store, &format!("run:{leader}"), task, to);
+    };
+    set(&part, TaskIntent::Blocked);
+    assert_eq!(c.found(), vec![(part.clone(), Why::HeldUp)]);
+    set(&part, TaskIntent::Todo);
+    set(&root, TaskIntent::Blocked);
+    assert_eq!(
+        c.found(),
+        vec![(root.clone(), Why::HeldUp)],
+        "the main task"
+    );
+}
+
 #[tokio::test]
 async fn drafts_and_cards_for_the_leader() {
     let c = Case::new().await;

@@ -7,7 +7,6 @@ use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root
 use super::data::{Anchor, Comment, Field, PlanData, Thread};
 use super::page::PlanPage;
 use super::page_tests::{calls, open, plan};
-use super::popover::Pop;
 use crate::store::Store;
 
 /// A thread on `quote` in the plan's text, or on all of `task` where there is none.
@@ -112,17 +111,17 @@ fn a_thread_is_answered_in_its_card(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let card = window.find("plan-card-th_words").bounds();
-        let input = window.find("plan-pop-input").bounds();
+        let input = window.find("plan-reply-input").bounds();
         assert!(card.contains(&input.center()), "{card:?} {input:?}");
         window.input("因为网络会断", cx);
     })
     .unwrap();
-    click(handle, "plan-pop-send", cx);
+    click(handle, "plan-reply-send", cx);
     let reply = calls(cx, &store, "comment.reply");
     assert_eq!(reply[0].params["threadId"], "th_words");
     assert_eq!(reply[0].params["body"], "因为网络会断");
     assert!(
-        page.read_with(cx, |p, _| p.pop.is_some()),
+        page.read_with(cx, |p, _| p.thread.is_some()),
         "open for the answer"
     );
 }
@@ -134,7 +133,7 @@ fn one_click_goes_from_a_card_to_the_next(cx: &mut TestAppContext) {
     for id in ["plan-card-th_all", "plan-card-th_task"] {
         click(handle, id, cx);
         page.read_with(cx, |p, _| {
-            let open = matches!(&p.pop, Some(Pop::Thread(t)) if id.ends_with(t.as_str()));
+            let open = p.thread.as_ref().is_some_and(|t| id.ends_with(t.as_str()));
             assert!(open, "{id}");
         });
     }

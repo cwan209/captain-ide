@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::ledger::{cost_cell, figures, slowest, split, steps_caption, takeaway};
+use super::ledger::{cost_cell, slowest, split, steps_caption, takeaway};
 use super::model::{Kind, Report};
 
 fn seg(kind: &str, ms: u64, label: &str) -> Value {
@@ -46,19 +46,11 @@ fn report() -> Report {
 }
 
 #[test]
-fn takeaway_says_time_cost_and_what_the_work_was() {
-    let (head, more) = takeaway(&report()).unwrap();
+fn takeaway_says_time_and_cost() {
     // Not "finished": a stopped task's report said so too (P45).
-    assert_eq!(head, "用了 4m52s，花了 ~$0.11");
-    // 200 s of work: 140 LLM, 60 tool. The 30 s of waiting for the person are apart.
-    assert!(
-        more.starts_with("干活的 3m20s 里，70% 是模型在想，30% 是在跑命令。另有 30s 在等你。"),
-        "{more}"
-    );
-    // Idle (300 s) beats work and 200 s of it is the leader waiting: say it is normal.
-    assert!(
-        more.ends_with("负责人多数时间在等子任务，这是正常的等待。"),
-        "{more}"
+    assert_eq!(
+        takeaway(&report()).as_deref(),
+        Some("用了 4m52s，花了 ~$0.11")
     );
     assert_eq!(takeaway(&Report::default()), None);
 }
@@ -67,16 +59,7 @@ fn takeaway_says_time_cost_and_what_the_work_was() {
 fn a_running_task_says_so_far() {
     let mut r = report();
     r.runs[0].ended_at = None;
-    assert_eq!(takeaway(&r).unwrap().0, "已经跑了 4m52s，花了 ~$0.11");
-}
-
-#[test]
-fn figures_keep_waiting_apart_from_work() {
-    let mut r = report();
-    let vals: Vec<_> = figures(&r).into_iter().map(|x| x.1).collect();
-    assert_eq!(vals, ["4m52s", "3m20s", "30s", "~$0.11"]);
-    r.tasks[0].subtree.wait_person_ms = 0;
-    assert_eq!(figures(&r)[2], ("等你回答", "没有".to_owned()));
+    assert_eq!(takeaway(&r).as_deref(), Some("已经跑了 4m52s，花了 ~$0.11"));
 }
 
 #[test]
@@ -121,7 +104,7 @@ fn plan_checks_count_in_the_cost() {
         cost_usd: 0.20,
         ..Default::default()
     });
-    assert_eq!(figures(&r)[3].1, "~$0.31");
+    assert_eq!(takeaway(&r).as_deref(), Some("用了 4m52s，花了 ~$0.31"));
 }
 
 #[test]

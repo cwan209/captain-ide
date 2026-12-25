@@ -256,7 +256,11 @@ fn a_plan_with_nobody_at_work_names_what_it_waits_for() {
         ..dep("t_9", "t_3")
     });
     assert_eq!(idle(&d), "等「任务t_9」合并 · 还剩 1 个");
+    assert_eq!(word(&d, &n, Status::Idle), "等待中");
     // One subtask that waits for another of the same plan is no reason.
     d.deps = vec![dep("t_2", "t_3")];
     assert_eq!(idle(&d), "没人在做 · 还剩 1 个");
+    assert_eq!(word(&d, &n, Status::Idle), "没人在做");
+    set(&mut d, "t_3", "ready");
+    assert_eq!(word(&d, &n, Status::Idle), "等着开始");
 }

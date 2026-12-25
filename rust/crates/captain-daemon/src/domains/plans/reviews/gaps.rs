@@ -10,18 +10,14 @@ use captain_core::domains::plans::{PlanOpening, PlanPicture};
 use captain_core::domains::tasks::TaskTreeParams;
 use captain_protocol::{CaptainError, ErrorCode};
 
+use super::briefs::hard_to_read;
 use super::{PlanReviews, is_live_node};
-use crate::domains::plans::levels::{one_by_one, too_wide};
+use crate::domains::plans::levels::{one_at_a_time, one_by_one, too_wide};
 use crate::run_control::short_id;
 
 /// Refused this often, a plan goes to the person as it is: better one with a gap than a leader
 /// that never gets through.
 const MOST_REFUSALS: u32 = 2;
-
-/// What a leader hears with the last refusal of a plan that is only too wide. A person had sent a
-/// plan back for a flat one; its leader made it flat, was refused twice and gave up, not knowing
-/// that the next submit goes through (real Claude, 12/24).
-const AS_ASKED: &str = "If the person asked for it this way, leave the tasks as they are and submit again with a note that says so: that submit goes through.";
 
 /// A submit this soon after a refusal was sent without reading it: leaders wrote `capi plan submit …
 /// || capi plan submit …` in one go (real Claude, 12/24). It hears the same again.
@@ -32,6 +28,8 @@ const UNREAD_MS: i64 = 3_000;
 pub(super) struct Told {
     times: u32,
     at_ms: i64,
+    /// What the refused submit said.
+    note: Option<String>,
 }
 
 /// From this many subtasks on, the person needs an introduction to find their way.
@@ -42,7 +40,10 @@ const NEEDS_OPENING: usize = 3;
 pub(super) struct Gaps {
     /// What the person needs to read the plan.
     opening: Vec<String>,
-    /// Levels with too many tasks.
+    /// Tasks that the person cannot read easily.
+    briefs: Vec<String>,
+    /// Levels with many tasks: worth a second look too, and the person hears of it when the leader
+    /// gives no reason.
     wide: Vec<String>,
     /// Worth a second look and maybe right: said with the first refusal, and never to the person.
     look: Vec<String>,
@@ -50,7 +51,7 @@ pub(super) struct Gaps {
 
 impl Gaps {
     pub(super) fn all(&self) -> Vec<String> {
-        [&self.opening, &self.wide, &self.look]
+        [&self.opening, &self.briefs, &self.wide, &self.look]
             .into_iter()
             .flatten()
             .cloned()
@@ -61,8 +62,9 @@ impl Gaps {
 pub(super) fn find(c: &Core, root_id: &str) -> Result<Gaps, CaptainError> {
     Ok(Gaps {
         opening: no_opening(c, root_id)?,
+        briefs: hard_to_read(c, root_id)?,
         wide: too_wide(c, root_id)?,
-        look: one_by_one(c, root_id)?,
+        look: [one_by_one(c, root_id)?, one_at_a_time(c, root_id)?].concat(),
     })
 }
 
@@ -125,15 +127,18 @@ fn opening(o: Option<&PlanOpening>) -> Vec<String> {
     out
 }
 
-/// The two kinds the desktop app draws (`captain-desktop` `ui/diagram`); others show as code.
-fn drawable(drawing: &str) -> bool {
+/// The kinds the desktop app draws (`captain-desktop` `ui/diagram`); others show as code.
+pub(super) fn drawable(drawing: &str) -> bool {
     let first = drawing
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("%%"));
     first.is_some_and(|l| {
         let word = l.split([' ', ';']).next().unwrap_or(l);
-        matches!(word, "flowchart" | "graph" | "sequenceDiagram")
+        matches!(
+            word,
+            "flowchart" | "graph" | "sequenceDiagram" | "erDiagram"
+        )
     })
 }
 
@@ -147,7 +152,9 @@ pub(super) fn noted(note: Option<&str>, gaps: &Gaps) -> Option<String> {
     if !gaps.opening.is_empty() {
         said.push("This plan is not complete: its leader left out what helps you to read it.");
     }
-    if !gaps.wide.is_empty() {
+    // The leader had its look at that: a note of its own says why it stayed.
+    if !gaps.wide.is_empty() && said.is_empty() {
+        // Cards that are stored say "four", and the app knows this sentence: it stays true.
         said.push("This plan has more than four tasks side by side, in no groups.");
     }
     (!said.is_empty()).then(|| said.join("\n\n"))
@@ -162,33 +169,34 @@ impl PlanReviews {
             .remove(root_id);
     }
 
-    /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. Only too wide after the
-    /// person sent it back, once: they may have asked for just that.
-    pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &Gaps) -> Result<(), CaptainError> {
-        let only_wide = gaps.opening.is_empty() && !gaps.wide.is_empty();
-        let most = if only_wide && self.sent_backs(root_id) > 0 {
-            1
-        } else {
-            MOST_REFUSALS
-        };
+    /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. How it is split is said
+    /// with the first refusal only: there the leader may have a reason, which is taken (Luke 12/25).
+    pub(super) fn refuse_gaps(
+        &self,
+        root_id: &str,
+        gaps: &Gaps,
+        note: Option<&str>,
+    ) -> Result<(), CaptainError> {
         let mut told = self
             .told_gaps
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let told = told.entry(root_id.to_owned()).or_default();
         let now = self.rt.clock.now_ms();
-        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS;
+        // Another note is an answer to the refusal: a leader gave its reason within three seconds and
+        // was sent back for the same again (real Claude, 12/25).
+        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS && told.note.as_deref() == note;
         let read = told.times - u32::from(unread);
-        let mut left = [&gaps.opening[..], &gaps.wide].concat();
+        let mut left = [&gaps.opening[..], &gaps.briefs].concat();
         if read == 0 {
-            left.extend_from_slice(&gaps.look);
+            left.extend([&gaps.wide[..], &gaps.look].concat());
         }
         // The count stays: a plan that is taken now was looked at, and is not held up for the same
         // when its leader submits it again after the plan check.
         if left.is_empty() {
             return Ok(());
         }
-        if read >= most {
+        if read >= MOST_REFUSALS {
             tracing::warn!(
                 task = root_id,
                 gaps = left.len(),
@@ -200,10 +208,8 @@ impl PlanReviews {
             *told = Told {
                 times: read + 1,
                 at_ms: now,
+                note: note.map(str::to_owned),
             };
-        }
-        if only_wide && read + 1 == most {
-            left.push(AS_ASKED.to_owned());
         }
         let id = short_id(root_id);
         Err(CaptainError::new(

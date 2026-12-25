@@ -9,7 +9,7 @@
 //
 // One check runs at a time (a run slot's `mac-check` lock, test/runs), first come first served, at low
 // priority and on part of the cores, because Luke works on this machine. The checkout
-// (--dir, default ~/repos/captain-mac-check) stays, and so does its build, 16 GB and growing, until
+// (--dir, default ~/repos/captain-mac-check) stays, and so does its build, 8 GB and growing, until
 // the disk runs short (kept-build.ts). A check does not start, or stops between steps, when it does.
 //
 // Several PRs save time when many wait. A PR that conflicts with those before it is left out, and a
@@ -37,10 +37,13 @@ import {
   hangingTests,
   retryOf,
   keepBuild,
+  NoRoom,
   processTree,
   pullHead,
+  Refused,
   scopeOf,
   STATUS,
+  stopped,
   type Scope,
   type Step,
 } from './plan.ts';
@@ -102,7 +105,7 @@ function status(targets: Target[], state: State, description: string): void {
 /** Throws when the disk has no room for `need` more bytes. */
 function needDisk(need: number): void {
   const problem = diskProblem(freeBytes(), need);
-  if (problem !== '') throw new Error(problem);
+  if (problem !== '') throw new NoRoom(problem);
 }
 
 /** Room for the whole build, of which a kept one is already on the disk. */
@@ -129,13 +132,16 @@ function checkout(): Target[] {
   git('fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*');
   for (const { sha } of wanted) {
     if (git('branch', '-r', '--contains', sha) === '')
-      throw new Error(`${sha} is on no branch of ${RELEASE_REPO}`);
+      throw new Refused(`${sha} is on no branch of ${RELEASE_REPO}`);
     try {
       git('merge-base', '--is-ancestor', SAFE_SINCE, sha);
     } catch {
-      throw new Error(`${sha} predates ${SAFE_SINCE} (#942): merge main into it first`);
+      throw new Refused(`${sha} predates ${SAFE_SINCE} (#942): merge main into it first`);
     }
   }
+  // New pictures of a --bless stay behind untracked, and git merges nothing over them (12/25). What
+  // git ignores stays, the kept build above all.
+  git('clean', '--quiet', '-d', '--force');
   const [first] = wanted;
   if (!batch && first !== undefined) {
     git('checkout', '--quiet', '--force', '--detach', first.sha);
@@ -310,7 +316,8 @@ try {
   failed = ['setup'];
   const why = e instanceof Error ? e.message : String(e);
   say(`error: ${why}`);
-  status(tested, 'error', why.split('\n')[0] ?? 'could not run');
+  const { state, description } = stopped(e);
+  status(tested, state, description);
 } finally {
   const [size, free] = [buildBytes(dir), freeBytes()];
   if (keepBuild(size, free)) say(`kept the build: ${gb(size)}, ${gb(free)} free`);

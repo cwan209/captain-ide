@@ -26,7 +26,7 @@ use crate::ui::menu::MenuExt;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, progress};
 use crate::views::sidebar::menu;
-use crate::views::standing::{held_by, standing, tone};
+use crate::views::standing::{held_by, standing, tone, word};
 use crate::views::status::{Status, done_of};
 use crate::views::status_mark::{FADED, StatusMark, steps};
 use crate::views::task::menu::Item;
@@ -292,7 +292,7 @@ impl Sidebar {
         &self,
         n: &Node,
         row: &Shown,
-        status: Status,
+        (status, label): (Status, &'static str),
         width: f32,
         window: &Window,
     ) -> (Option<&'static str>, Option<String>) {
@@ -307,7 +307,7 @@ impl Sidebar {
         // At large text in a narrow sidebar the name comes first; the mark still says it.
         let says = row.depth > 0 || status == Status::Archiving;
         let word = (says && status != Status::Done)
-            .then(|| status.label())
+            .then_some(label)
             .filter(|w| room - wide(w) >= title.min(LEAST_TITLE));
         room -= word.map_or(0., wide);
         // The pointer never costs a row letters of its name (12/23: 「订单服务失…」, and at large
@@ -333,7 +333,8 @@ impl Sidebar {
         let status = below.status(d, n);
         let main = row.depth == 0;
         let open_id = id.clone();
-        let (word, cost) = self.right(n, row, status, width, window);
+        let label = word(d, n, status);
+        let (word, cost) = self.right(n, row, (status, label), width, window);
         let under = self.under(d, n, row.depth, below);
         let word = word.filter(|_| under.is_none());
         let words = under.as_ref().map_or(0., |_| UNDER);
@@ -362,11 +363,7 @@ impl Sidebar {
         let line = div()
             .id(SharedString::from(format!("task-{id}")))
             .test_support()
-            .aria_label(SharedString::from(format!(
-                "{} · {}",
-                n.title,
-                status.label()
-            )))
+            .aria_label(SharedString::from(format!("{} · {}", n.title, label)))
             .w_full()
             .h(sized(row.place.height))
             .pl(sized(indent(row.depth)))

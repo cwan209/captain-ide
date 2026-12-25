@@ -103,7 +103,13 @@ fn the_arrows_walk_the_list(cx: &mut TestAppContext) {
     let app = open(cx, false);
     typed(&app, "@", cx);
     let rows = list(&app, cx);
-    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(rows.len(), 1, "only the main task: {rows:?}");
+    assert!(rows[0].ends_with("重写登录流程"), "{rows:?}");
+    // A subtask is there once its name is typed, after the main task.
+    typed(&app, "写", cx);
+    let rows = list(&app, cx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[1].ends_with("写测试"), "{rows:?}");
     press(&app, "down", cx);
     press(&app, "down", cx);
     press(&app, "up", cx);
