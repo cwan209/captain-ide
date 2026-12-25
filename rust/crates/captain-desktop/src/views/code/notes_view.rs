@@ -207,11 +207,11 @@ impl Notes {
             )
             .child(
                 parts::secondary(("code-draft-delete", id), t!("删掉", "Delete"), cx).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                    parts::once(cx.listener(move |this, _, _, cx| {
                         let task = this.task.clone();
                         cx.default_global::<Drafts>().remove(&task, &[id]);
                         this.changed(cx);
-                    }),
+                    })),
                 ),
             );
         Some(

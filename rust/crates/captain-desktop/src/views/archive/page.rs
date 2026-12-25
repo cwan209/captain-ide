@@ -296,10 +296,12 @@ impl ArchivePage {
                             t!("恢复", "Restore"),
                             cx,
                         )
-                        .on_click(cx.listener(move |p, _, window, cx| {
-                            let act = p.state.restore(&rid);
-                            p.act(act, window, cx);
-                        })),
+                        .on_click(parts::once(cx.listener(
+                            move |p, _, window, cx| {
+                                let act = p.state.restore(&rid);
+                                p.act(act, window, cx);
+                            },
+                        ))),
                     )
                     .child(
                         parts::secondary(

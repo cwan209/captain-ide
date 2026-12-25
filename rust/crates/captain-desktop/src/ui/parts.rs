@@ -36,6 +36,19 @@ pub fn enter_presses(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", NoAction {}, Some(&inside))]);
 }
 
+/// `f` for the first press of a double click only. The second half lands on what the first one put
+/// under the pointer: it deleted the next lesson unread, restored the next task and answered a
+/// "delete for good?" (exploratory round 125, 12/25).
+pub fn once(
+    f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |ev, window, cx| {
+        if ev.click_count() < 2 {
+            f(ev, window, cx);
+        }
+    }
+}
+
 /// The one main action of an area (批准并开始, 发送): filled.
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     button(id).primary().label(label)

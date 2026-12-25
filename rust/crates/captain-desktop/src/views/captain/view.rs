@@ -409,7 +409,7 @@ impl CaptainPanel {
                     "captain-trust-yes",
                     t!("信任这个文件夹", "Trust this folder"),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(parts::once(cx.listener(move |this, _, _, cx| {
                     let (method, params) = trust::answer(&ask);
                     let task =
                         this.store
@@ -425,7 +425,7 @@ impl CaptainPanel {
                         });
                     })
                     .detach();
-                })),
+                }))),
             )
             .into_any_element()
     }
