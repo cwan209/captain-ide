@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::domains::plans::PlanParts;
+use crate::domains::plans::{PlanMockup, PlanParts};
 use crate::json;
 
 macro_rules! string_enum {
@@ -99,7 +99,7 @@ string_enum!(CaptainMessageKind {
 });
 string_enum!(CommentField {
     Title = "title", Brief = "brief", Acceptance = "acceptance", PlanProse = "plan_prose", Node = "node",
-    Code = "code",
+    Code = "code", Mockup = "mockup",
 });
 string_enum!(
     /// Which version of a file a diff line number counts in.
@@ -463,6 +463,41 @@ pub struct CodeSpot {
     pub end_line: u32,
 }
 
+/// Where on a plan's mockup a `mockup` thread was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MockupSpot {
+    /// `#home`.
+    pub page: String,
+    /// The mockup the person saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// A CSS path to the element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The point in it, in thousandths of its width and height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<u32>,
+    /// How wide the page was laid out, in CSS pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+}
+
+/// `the mockup, page #home at `h1`, 390 px wide`, for an agent that has the file.
+impl std::fmt::Display for MockupSpot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the mockup, page {}", self.page)?;
+        if let Some(at) = &self.at {
+            write!(f, " at `{at}`")?;
+        }
+        match self.width {
+            Some(width) => write!(f, ", seen {width} px wide"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A thread anchored to quoted text (§5.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -474,6 +509,9 @@ pub struct CommentThread {
     /// Only on a `code` thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<CodeSpot>,
+    /// Only on a `mockup` thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot: Option<MockupSpot>,
     pub quote: String,
     pub prefix: String,
     pub suffix: String,
@@ -486,6 +524,18 @@ pub struct CommentThread {
 }
 
 impl CommentThread {
+    /// What a `mockup` thread is on, in words: the element's own text, when it has one, is what
+    /// finds it again in a file the leader has changed since.
+    #[must_use]
+    pub fn on_mockup(&self) -> String {
+        let place = (self.spot.as_ref()).map_or_else(|| "the mockup".into(), ToString::to_string);
+        if self.quote.is_empty() {
+            place
+        } else {
+            format!("{place}: \"{}\"", self.quote)
+        }
+    }
+
     /// A plan check's finding the person never wrote on. Approving the plan with it open decides
     /// it: the plan runs as it is. (A `reshape:` label is a suggestion on a running tree.)
     #[must_use]
@@ -510,6 +560,9 @@ pub struct Plan {
     /// What `prose` was made from, when the plan was written in parts (protocol 1.44).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<PlanParts>,
+    /// What its pages will look like (protocol 1.73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mockup: Option<PlanMockup>,
     pub version: i64,
     pub approved_at: Option<String>,
     pub approved_by: Option<String>,

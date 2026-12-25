@@ -330,3 +330,22 @@ fn to(h: &Harness, words: &str) -> Vec<String> {
         })
         .collect()
 }
+
+/// Luke 12/25: the person clicks on what they would like otherwise, and says how.
+#[tokio::test]
+async fn a_comment_on_a_mockup_says_where() {
+    let h = Harness::new(true).await;
+    let p = json!({"title": "Site", "brief": "b", "phase": "draft"});
+    let id = h.ok("task.create", p).await["task"]["id"].clone();
+    let spot = json!({"page": "#home", "at": "main > h1", "width": 390});
+    let p =
+        json!({"taskId": id, "field": "mockup", "spot": spot, "quote": "Clay", "body": "Calmer"});
+    h.ok("comment.add", p).await;
+    settle().await;
+    h.domains.comments.flush().await;
+    settle().await;
+    let all = sent(&h);
+    let said = all.iter().find(|t| t.contains("Calmer")).unwrap();
+    assert!(said.contains("on the mockup, page #home at `main > h1`, seen 390 px wide:\n  > Clay"));
+    assert!(said.contains("capi plan mockup-file"), "{said}");
+}

@@ -16,6 +16,7 @@ use captain_core::{RecordWorktreeParams, Task, TaskIntent, TaskTreeParams, Workt
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
 
+use super::checkout_state::is_half_way;
 use super::cmd::{GitOptions, GitPin, git, git_ok};
 use crate::domain::BoxFuture;
 use crate::domains::proc::Output;
@@ -604,9 +605,20 @@ impl Worktrees {
             return self.fresh_default_sha(Path::new(repo)).await;
         };
         let parent = self.ensure(&parent_id).await?;
-        self.integrate(&parent_id).await?;
-        self.bring_waited(Path::new(repo), &task, &parent_id, Path::new(&parent.path))
-            .await?;
+        // The agent there, or the person, solves a merge: this one starts from what is committed, and
+        // `work_not_here` names what it lacks. Refused, it was not started when that merge was done
+        // either (exploratory TQ109, 12/25).
+        let brought = async {
+            self.integrate(&parent_id).await?;
+            self.bring_waited(Path::new(repo), &task, &parent_id, Path::new(&parent.path))
+                .await
+        };
+        match brought.await {
+            Err(e) if is_half_way(&e.body.message) => {
+                tracing::info!(task_id, parent_id, "starts beside an unfinished merge");
+            }
+            other => other?,
+        }
         self.g(
             Path::new(repo),
             &["rev-parse", &format!("refs/heads/{}", parent.branch)],

@@ -326,3 +326,30 @@ fn a_later_word_takes_it_back() {
     assert!(takes_back("close 41", Action::Merge));
     assert!(is_pr(PR) && !is_pr(&format!("{PR}/files")) && !is_pr("--help"));
 }
+
+#[test]
+fn the_only_choice_that_posts_it_needs_no_known_words() {
+    let reply = "Two people at once: the second one gets a 409.";
+    let q = format!("在 [#41 Spacing]({PR}) 上用你的账号发这条回复？\n\n> {reply}");
+    let click = |question: &str, options: &[&str], answer: &str| {
+        let options: Vec<String> = options.iter().map(|o| (*o).to_owned()).collect();
+        is_the_yes(question, &options, answer, PR, reply)
+    };
+    for yes in ["就这样发", "发表评论", "可以", "OK, go", "Sounds right"] {
+        assert!(click(&q, &[yes, "先不发"], yes), "{yes}");
+        assert!(click(&q, &[yes, "Leave it"], yes), "{yes}");
+        // The other choice, or words of their own.
+        assert!(!click(&q, &[yes, "先不发"], "先不发"), "{yes}");
+        assert!(!click(&q, &[yes, "先不发"], "短一点"), "{yes}");
+    }
+    // Which of two means it as it stands is a guess, and so is a card without a no.
+    assert!(!click(&q, &["就这样发", "改短再说", "先不发"], "改短再说"));
+    assert!(!click(&q, &["就这样发"], "就这样发"));
+    // Another text, another PR, or a card that does not offer to post.
+    let other = q.replace("409", "410");
+    assert!(!click(&other, &["就这样发", "先不发"], "就这样发"));
+    let two = format!("{q}\n\nhttps://github.com/acme/site/pull/42");
+    assert!(!click(&two, &["就这样发", "先不发"], "就这样发"));
+    let true_or_not = format!("[#41]({PR}): 这句对吗？\n\n> {reply}");
+    assert!(!click(&true_or_not, &["对", "不对"], "对"));
+}

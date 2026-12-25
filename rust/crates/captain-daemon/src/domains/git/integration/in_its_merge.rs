@@ -1,14 +1,17 @@
 //! A subtask finished while the agent of the task above it solved a merge of its own in the same
 //! worktree. The person got a red card about it, which went away by itself 25 seconds later (real
 //! Claude, 12/25). The subtask's work goes in when that agent stops; only a merge it then leaves
-//! open is told.
+//! open is told. The whole is not checked before that either (`Runtime::joining`): the person was told
+//! that it "would go out without finished work", and it was never checked again (exploratory TQ110,
+//! 12/25).
 
 use std::sync::{Arc, PoisonError};
 
-use captain_core::{Run, RunListParams, RunState};
+use captain_core::{Run, RunListParams, RunState, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::Integration;
+use crate::archiving::Held;
 use crate::domains::git::checkout_state::is_half_way;
 
 const fn at_work(state: RunState) -> bool {
@@ -24,11 +27,17 @@ impl Integration {
         if !is_half_way(&failed.body.message) {
             return false;
         }
+        let nodes = self.store.query(captain_core::Core::task_nodes);
+        let nodes = nodes.unwrap_or_default();
+        let nodes = nodes.values().map(|n| &n.task);
+        let done = nodes
+            .filter(|t| t.parent_id.as_deref() == Some(parent) && t.intent == TaskIntent::Done);
+        let held = self.rt.joining.hold(done.map(|t| t.id.clone()).collect());
         // Before the look at the runs: one that stops in between finds it.
         self.waiting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(parent.to_owned());
+            .insert(parent.to_owned(), held);
         let live = RunListParams {
             task_id: Some(parent.to_owned()),
             live: Some(true),
@@ -37,10 +46,10 @@ impl Integration {
         let runs = self.store.query(|c| c.run_list(&live));
         let busy = runs.is_ok_and(|r| r.items.iter().any(|r| at_work(r.state)));
         // Not there any more: that run stopped, and `go_on` tries again.
-        busy || !self.no_longer_waits(parent)
+        busy || self.no_longer_waits(parent).is_none()
     }
 
-    fn no_longer_waits(&self, parent: &str) -> bool {
+    fn no_longer_waits(&self, parent: &str) -> Option<Held> {
         self.waiting
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -52,11 +61,17 @@ impl Integration {
         let Some(task) = run.task_id.clone() else {
             return;
         };
-        if at_work(run.state) || !self.no_longer_waits(&task) {
+        if at_work(run.state) {
             return;
         }
+        let Some(held) = self.no_longer_waits(&task) else {
+            return;
+        };
         let me = Arc::clone(self);
-        tokio::spawn(async move { me.integrate(&task).await });
+        tokio::spawn(async move {
+            me.integrate(&task).await;
+            drop(held);
+        });
     }
 }
 
@@ -121,6 +136,8 @@ mod tests {
         settle().await;
         assert!(open().is_empty(), "{:?}", open());
         assert!(!dir.join("kid.txt").exists());
+        // Nor is the whole checked without it.
+        assert!(h.rt.joining.holds(&kid.id));
 
         if finishes {
             std::fs::write(dir.join("a.txt"), "both\n").unwrap();
@@ -134,6 +151,7 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+        h.rt.joining.over(&kid.id).await;
         assert_eq!(dir.join("kid.txt").exists(), finishes);
         assert_eq!(open().len(), usize::from(!finishes), "{:?}", open());
     }
