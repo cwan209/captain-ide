@@ -320,6 +320,7 @@ fn replay(file: &Path) -> Vec<String> {
                         }
                         if k == "comment_threads" {
                             r.remove("code");
+                            r.remove("spot");
                         }
                         if k == "task_deps" {
                             // 1.58: neither do waits for a merge.
