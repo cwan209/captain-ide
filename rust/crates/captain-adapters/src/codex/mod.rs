@@ -6,20 +6,22 @@ pub mod launch;
 pub mod permissions;
 mod price;
 pub mod screen;
+mod session_log;
 mod toml;
 mod translate;
 
 pub use launch::is_codex_model;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use crate::claude_code::translate::Translator;
 use crate::claude_code::{approval_reply, bracketed_paste, prompt_note_reply};
 use crate::types::{
-    Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, Judged, LaunchPlan,
-    MessageSource, PlanError, RawSignal, RunContext, ScreenProbe, SendAction, SignalSource,
-    SpawnSpec, ToolStep,
+    Adapter, AgentEvent, ApprovalDecision, Approvals, Capabilities, ClosingReply, Judged,
+    LaunchPlan, MessageSource, PlanError, RawSignal, RunContext, ScreenProbe, SendAction,
+    SessionStep, SignalSource, SpawnSpec, ToolStep,
 };
 
 /// Heads what the person did not write: Codex takes every message for theirs.
@@ -117,6 +119,18 @@ impl Adapter for Codex {
 
     fn prompt_note_reply(&self, note: &str) -> Option<String> {
         Some(prompt_note_reply(note))
+    }
+
+    fn session_log_dirs(&self, env: &BTreeMap<String, String>, session_ref: &str) -> Vec<PathBuf> {
+        session_log::dirs(env, session_ref)
+    }
+
+    fn session_steps(&self, log: &str) -> Vec<SessionStep> {
+        session_log::steps(log)
+    }
+
+    fn session_closing(&self, log: &str) -> Option<ClosingReply> {
+        session_log::closing(log)
     }
 
     fn forget(&self, run_id: &str) {
