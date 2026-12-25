@@ -265,3 +265,83 @@ fn the_tables_a_task_made_are_drawn_above_its_words(cx: &mut TestAppContext) {
         assert!(tables.bounds().origin.y < answer.bounds().origin.y);
     });
 }
+
+/// Luke 12/25: what was made first, in place of the words about it.
+#[gpui_kit::test]
+fn what_it_made_stands_above_its_words(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["REPORT.md", "home.png"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    // A port nothing listens on.
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let words = format!("网站做好了，在 http://localhost:{port} 打开。");
+    let app = open(cx, json!({}));
+    let root = dir.path().to_owned();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", &words), "subtasks": []}),
+                    "code.dir" => json!({"path": root, "kind": "worktree", "taskId": "t_a"}),
+                    "code.diff" => json!({"files": [
+                        {"path": "REPORT.md", "status": "added"},
+                        {"path": "home.png", "status": "added"},
+                        {"path": "lib.rs", "status": "added"}]}),
+                    "task.prs" => json!({"failed": [], "items": [{"taskId": "t_a",
+                        "url": "https://github.com/acme/app/pull/41",
+                        "title": "Make the site"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |_| {});
+    support::wait(cx, 1_000);
+    app.window(cx, |w, _| {
+        let made = w.find("result-made").bounds();
+        assert!(made.bottom() <= w.find("result-answer").bounds().top());
+        let site = w.find("result-site-0").label().unwrap().to_owned();
+        assert_eq!(site, format!("localhost:{port} 现在没在运行"));
+        assert!(made.contains(&w.find("pr-row-0").bounds().center()));
+        assert_eq!(w.find("task-file-0").label(), Some("REPORT.md"));
+        assert_eq!(w.find("task-picture-1").label(), Some("home.png"));
+    });
+    app.window(cx, |w, cx| w.click("result-site-open-0", cx));
+    assert_eq!(cx.opened_url(), Some(format!("http://localhost:{port}")));
+
+    // On every other page the PRs stand across the top.
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_a".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    app.window(cx, |w, _| {
+        assert!(w.try_find("pr-row-0").is_some());
+        assert!(w.try_find("result-made").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_task_that_made_nothing_yet_says_what_will_come(cx: &mut TestAppContext) {
+    let app = open(cx, json!({}));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|_, _| Ok(json!({"items": []})));
+        });
+    });
+    show(&app, cx, |n| {
+        n.display_state = "running".into();
+        n.verdict = None;
+    });
+    app.window(cx, |w, _| {
+        assert!(w.try_find("result-made").is_none());
+        let none = w.find("result-none").label().unwrap().to_owned();
+        assert!(none.starts_with("还没有产出"), "{none}");
+    });
+}
