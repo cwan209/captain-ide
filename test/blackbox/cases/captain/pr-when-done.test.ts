@@ -113,12 +113,16 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
       expect(await asQuoll(w, MERGE)).toContain('not merged yet');
     }
     expect(merges(w)).toEqual([]);
+    // No list of words knows every "not yet": Quoll reads them itself.
+    const later = '上线的日子还得跟市场部对一对';
+    await say(w, later);
     // Nobody asks again, so Quoll hears it when nothing is in the way.
     const free = `Nothing is in the way of merging ${URL} any more.`;
     expect(await told(free)).toEqual([]);
     await show({ checks: 'SUCCESS' });
     await until('the word that it can go on', async () => (await told(free)).length > 0);
     expect((await told(free))[0]?.body).toContain(RUN);
+    expect((await told(free))[0]?.body).toContain(`do not merge: ask on a card.\n- ${later}\n`);
 
     // A commit the check did not see.
     await show({ checks: 'SUCCESS', headSha: 'f'.repeat(40) });
