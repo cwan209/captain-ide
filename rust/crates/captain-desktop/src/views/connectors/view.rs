@@ -348,7 +348,16 @@ impl ConnectorsPage {
                     .text_color(tone.hsla(cx))
                     .child(c.status_text()),
             )
-            .child(h_flex().flex_none().gap_3().child(roles).child(login));
+            .child(
+                h_flex()
+                    .flex_none()
+                    .max_w_full()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(roles)
+                    .child(login),
+            );
         v_flex()
             .id(SharedString::from(format!("conn-{}", c.name)))
             .test_support()
