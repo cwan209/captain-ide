@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use captain_adapters::{AgentEvent, ErrorKind};
+use captain_core::RunRole;
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -31,9 +32,10 @@ use serde_json::Value;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
+use crate::domains::programs::Programs;
 use crate::domains::report::Report;
+use crate::domains::tasks::role_models::{chosen, usual};
 use crate::domains::verify::in_flight::InFlightFile;
-use crate::domains::verify::verifier_model;
 use crate::events::Committed;
 use crate::own_lock::{self, OwnGuard};
 use crate::run_control::{AgentEventMsg, RunChanged};
@@ -114,7 +116,6 @@ pub struct Trials {
     pub(crate) store: Arc<Store>,
     pub(crate) worktrees: Arc<Worktrees>,
     pub(crate) worktrees_dir: PathBuf,
-    pub(crate) verifier_model: String,
     pub(crate) command_timeout: Duration,
     pub(crate) state: Mutex<State>,
     pub(crate) saved: InFlightFile<runner::restart::SavedVariant>,
@@ -130,7 +131,6 @@ impl Trials {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let worktrees_dir = rt.config.worktrees_dir.clone();
-        let verifier_model = verifier_model(&rt.config);
         let command_timeout =
             Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let saved = InFlightFile::named(&rt.config.home, "trials-in-flight.json");
@@ -142,7 +142,6 @@ impl Trials {
             store,
             worktrees,
             worktrees_dir,
-            verifier_model,
             command_timeout,
             state: Mutex::new(State::default()),
             report: OnceLock::new(),
@@ -153,6 +152,12 @@ impl Trials {
     /// Reads what a cut run spent from its session log.
     pub fn plug_report(&self, report: Arc<Report>) {
         let _ = self.report.set(report);
+    }
+
+    /// Who judges when the trial names nobody: the person's choice for verifiers.
+    pub(crate) fn usual_verifier(&self, found: Programs) -> String {
+        let cfg = &self.rt.config;
+        chosen(cfg, found, RunRole::Verifier).unwrap_or_else(|| usual(cfg, RunRole::Verifier))
     }
 
     pub(crate) fn lock(&self) -> OwnGuard<'_, State> {
