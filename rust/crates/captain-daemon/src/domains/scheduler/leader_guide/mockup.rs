@@ -25,7 +25,8 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
    - Real words in the language of the site, as they would stand there, from the brief. What you made up (a price, a name,
      an address) is not marked on the page: `opening.after` says in one sentence what is an example, and
      the task that builds the page names it.
-   - It must read well 390 and 1280 pixels wide, with nothing cut off or wider than the window. Look at both once before
+   - It must read well 390 and 1280 pixels wide, with nothing cut off or wider than the window, and show
+     its content at once: nothing that appears only after an animation or a scroll. Look at both once before
      you submit: `python3 -m http.server <port> --bind 127.0.0.1 --directory "$TMPDIR"` in the background,
      `capi browser open http://localhost:<port>/mockup.html#home --json`, `capi browser resize` and
      `capi browser screenshot`; then stop that server by its pid and close the tab.
