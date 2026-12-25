@@ -168,7 +168,7 @@ mod screens {
             shots: Vec::new(),
             out: out.to_owned(),
         };
-        run.line(&mut cx, &format!("click id:plan-go-{}", shop::id("20")));
+        run.line(&mut cx, &format!("click id:node-{}", shop::id("20")));
         run.line(&mut cx, "frame 2");
         run.shot(&mut cx, "05c-plan-levels-folded");
         run.line(&mut cx, &format!("click id:table-group-{}", shop::id("22")));
