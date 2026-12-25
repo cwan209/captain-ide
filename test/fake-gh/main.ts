@@ -93,8 +93,19 @@ function main(): number {
   }
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
   if (args[0] === 'api' && args[2] === 'POST' && args[4] === '--input') {
-    const said = ['posted', args[3] ?? '', readFileSync(0, 'utf8')];
+    const input = readFileSync(0, 'utf8');
+    // Of a daemon that was killed before it gave its words.
+    if (input === '') return 1;
+    const said = ['posted', args[3] ?? '', input];
     if (callsFile !== undefined) appendFileSync(callsFile, `${JSON.stringify(said)}\n`);
+    return 0;
+  }
+  const listed = /^repos\/.+\/(?:issues|pulls)\/\d+\/comments(?=\?)/.exec(args[1] ?? '')?.[0];
+  if (args[0] === 'api' && listed !== undefined) {
+    const calls = callsFile === undefined ? [] : readFileSync(callsFile, 'utf8').trim().split('\n');
+    const said = calls.map((l) => z.array(z.string()).parse(JSON.parse(l)));
+    const there = said.filter((c) => c[0] === 'posted' && c[1]?.startsWith(listed) === true);
+    process.stdout.write(`[${there.map((c) => c[2]).join(',')}]`);
     return 0;
   }
   if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return patch(args, stateFile);

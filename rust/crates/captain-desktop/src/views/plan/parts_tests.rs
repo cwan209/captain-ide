@@ -43,6 +43,7 @@ pub fn sample() -> Parts {
             },
             alternatives: vec![
                 Alternative {
+                    page: None,
                     choice: "Rust".into(),
                     details: Details {
                         cons: Some("Slow".into()),
@@ -77,6 +78,7 @@ fn data(parts: Option<Parts>) -> PlanData {
         }],
         doc: Some(PlanDoc {
             plan: Some(Plan {
+                mockup: None,
                 prose: PROSE.into(),
                 version: 1,
                 parts,

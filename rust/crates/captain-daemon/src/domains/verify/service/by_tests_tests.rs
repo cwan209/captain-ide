@@ -152,3 +152,27 @@ async fn a_part_is_finished_once_its_subtasks_are() {
     assert!(started(&s.h).is_empty());
     assert_eq!(verdicts(&s), []);
 }
+
+/// The suite failed, then the one test the worker wrote passed: that one was run again, and the
+/// subtask was done.
+#[tokio::test]
+async fn a_narrow_test_does_not_outweigh_a_suite_that_failed_on_the_same_files() {
+    let s = subtask().await;
+    s.runs("exit 1 # test all", false, true, |_| ()).await;
+    s.runs("true # test one", true, true, |_| ()).await;
+    hands_over(&s, || done(&s) || !started(&s.h).is_empty()).await;
+    assert!(!done(&s), "{:?}", verdicts(&s));
+    let brief = started(&s.h)[0].brief.clone();
+    assert!(brief.contains("- `exit 1 # test all`: failed"), "{brief}");
+}
+
+/// Its worker did the work itself after the subtask it had split off was dropped.
+#[tokio::test]
+async fn a_subtask_whose_own_subtasks_were_all_cancelled_shows_its_own_tests() {
+    let s = subtask().await;
+    let under = json!({"title": "leaf", "brief": "b", "acceptance": "1. a", "parentId": s.id});
+    let leaf = s.h.ok("task.create", under).await["task"]["id"].clone();
+    set(&s, leaf.as_str().unwrap(), json!({"intent": "cancelled"})).await;
+    hands_over(&s, || done(&s) || !started(&s.h).is_empty()).await;
+    assert!(!done(&s), "nobody looked at its work");
+}

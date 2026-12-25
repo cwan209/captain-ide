@@ -42,6 +42,7 @@ fn grow(cx: &mut TestAppContext, page: &Entity<PlanPage>, n: usize) {
 
 fn talk_on_last(cx: &mut TestAppContext, page: &Entity<PlanPage>) {
     let thread = |id: &str, body: &str| Thread {
+        spot: None,
         id: id.into(),
         task_id: LAST.into(),
         field: Field::Node,

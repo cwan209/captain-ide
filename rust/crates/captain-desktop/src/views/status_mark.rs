@@ -33,13 +33,15 @@ impl RenderOnce for StatusMark {
     }
 }
 
-/// One mark for all that work goes on in and one for all that nothing happens in: the words beside
-/// it say which.
+/// One mark for all that work goes on in and one for all whose turn has not come: the words beside
+/// them say which.
 fn ring(status: Status) -> Ring {
     match status {
         Status::NeedsYou => Ring::NeedsYou,
         Status::Running | Status::Verifying | Status::PlanCheck | Status::Planning => Ring::Running,
-        Status::Idle | Status::Blocked | Status::Draft | Status::Todo => Ring::Todo,
+        Status::Blocked | Status::Draft | Status::Todo => Ring::Later,
+        // Someone was at it and stopped.
+        Status::Idle => Ring::Todo,
         Status::Failed => Ring::Failed,
         Status::Paused => Ring::Paused,
         Status::Done => Ring::Done,
@@ -95,6 +97,21 @@ mod tests {
             parent_id: parent.map(Into::into),
             display_state: state.into(),
             ..Node::default()
+        }
+    }
+
+    #[test]
+    fn what_has_a_quiet_name_has_the_dot_and_what_stopped_has_not() {
+        for s in [Status::Blocked, Status::Draft, Status::Todo] {
+            assert!(s.is_later() && ring(s) == Ring::Later, "{s:?}");
+        }
+        for s in [
+            Status::Idle,
+            Status::Paused,
+            Status::Failed,
+            Status::NeedsYou,
+        ] {
+            assert!(!s.is_later() && ring(s) != Ring::Later, "{s:?}");
         }
     }
 

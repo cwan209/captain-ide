@@ -42,6 +42,7 @@ const KEYS: [(&str, &[&str]); 10] = [
         "agents",
         &[
             "loadUserSettings",
+            "models",
             "permissionMode",
             "userMcp",
             "workerLimits",
@@ -81,7 +82,13 @@ const KEYS: [(&str, &[&str]); 10] = [
 
 /// Settings of one kind of value, and how that kind is called.
 type Kind = (&'static str, &'static str, &'static str, fn(&Value) -> bool);
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
+    (
+        "agents",
+        "models",
+        "{\"leader\" | \"worker\" | \"verifier\": \"model\"}",
+        is_models,
+    ),
     ("trials", "agentMaxBudgetUsd", "a number", Value::is_number),
     ("trials", "dailyBudgetUsd", "a number", Value::is_number),
     ("verify", "commands", "[\"command\", …]", is_commands),
@@ -92,6 +99,12 @@ const KINDS: [Kind; 4] = [
         |v| v.as_object().is_some_and(|o| o.values().all(is_commands)),
     ),
 ];
+
+fn is_models(v: &Value) -> bool {
+    let role = |k: &str| ["leader", "worker", "verifier"].contains(&k);
+    v.as_object()
+        .is_some_and(|o| o.iter().all(|(k, v)| role(k) && v.is_string()))
+}
 
 fn is_commands(v: &Value) -> bool {
     v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
@@ -119,7 +132,7 @@ impl Problem {
         match self {
             Self::Unreadable(_) => true,
             Self::Unknown(_) => false,
-            Self::Value { key, .. } => key.starts_with("agents"),
+            Self::Value { key, .. } => key.starts_with("agents") && key != "agents.models",
         }
     }
 }
@@ -196,7 +209,7 @@ mod tests {
 
     #[test]
     fn good_settings_have_no_problem() {
-        let all = r#"{"agents":{"permissionMode":"acceptEdits","workerLimits":"sandbox","userMcp":false},
+        let all = r#"{"agents":{"permissionMode":"acceptEdits","workerLimits":"sandbox","userMcp":false,"models":{"worker":"codex"}},
             "git":{"integration":"direct","pullRequest":"off"},"editor":"zed","browser":{},"trials":{},
             "verify":{},"setup":{},"mcp":{"servers":{}},"replyStyle":{},"terminal":{},
             "notifications":{"whenClosed":false}}"#;
@@ -219,6 +232,13 @@ mod tests {
         let good =
             r#"{"verify":{"commands":["a"],"repos":{"app":["b"]}},"trials":{"dailyBudgetUsd":5}}"#;
         assert_eq!(problems(good), []);
+    }
+
+    #[test]
+    fn a_role_nobody_has_is_named_and_makes_nobody_strict() {
+        let p = problems(r#"{"agents":{"models":{"planner":"opus"}}}"#);
+        assert!(matches!(p.as_slice(), [Problem::Value { key, .. }] if key == "agents.models"));
+        assert!(!p[0].makes_agents_strict());
     }
 
     #[test]

@@ -91,6 +91,23 @@ describe.skipIf(!realDaemonAvailable())('words on GitHub', { timeout: 120_000 },
     expect(await before(`gh pr view ${PR} --comments`)).toBe('');
   });
 
+  // The answer was kept and the post forgotten, and the agent heard that it was posted.
+  test.each(['stop', 'kill9'] as const)('go out once when Quoll restarts (%s)', async (how) => {
+    const { w, before } = await worker('Fix the 409. A reviewer had a question.');
+    await before(`gh api ${REPLIES} -f body='It gets a 409.'`);
+    const card = (await cards(w))[0];
+    await w.capJson`ask answer ${card?.id ?? ''} --text ${card?.options?.[0] ?? ''}`;
+    await w.daemon[how]();
+    await w.daemon.start();
+    await until('the post', () => Promise.resolve(posted(w)[0]));
+    const looked = () =>
+      (w.github?.calls() ?? []).some((a) => a[1]?.includes('?per_page') === true);
+    await until('the look', () => Promise.resolve(looked() || undefined));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(posted(w)).toEqual([[REPLIES, '{"body":"It gets a 409."}']]);
+    expect(await cards(w)).toEqual([]);
+  });
+
   test('go out when the person asked for them, or where nobody else wrote', async () => {
     const asked = await worker('Fix the 409, then reply to the reviewer on PR #41.');
     expect(await asked.before(`gh pr comment ${PR} --body 'It gets a 409.'`)).toBe('');
