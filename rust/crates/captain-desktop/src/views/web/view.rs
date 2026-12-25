@@ -38,8 +38,10 @@ pub struct WebView {
     file: PathBuf,
     here: Here,
     shown: Shown,
-    /// The place in the page and the width it is laid out at, when its owner chose them.
-    chosen: Option<(String, u32)>,
+    /// The place in the page it is at, or goes to once it is open. Empty: its top.
+    at: String,
+    /// The width it is laid out at, when its owner chose one.
+    width: Option<u32>,
     /// The file as the page has it.
     stamp: Option<Stamp>,
     seen: Instant,
@@ -54,7 +56,8 @@ impl WebView {
             file,
             here,
             shown: Shown::Closed,
-            chosen: None,
+            at: String::new(),
+            width: None,
             seen: Instant::now(),
             events: Task::ready(()),
             _watch: cx.spawn(async move |this, cx| {
@@ -81,11 +84,20 @@ impl WebView {
     /// a phone's page wants no more room than its width. For a press of the person, not for every draw:
     /// it also brings back a page that has gone elsewhere by itself.
     pub fn show(&mut self, at: &str, width: u32, cx: &mut Context<Self>) {
-        self.chosen = Some((at.to_owned(), width));
+        at.clone_into(&mut self.at);
+        self.width = Some(width);
         if let Shown::Opening(host) | Shown::Open(host) = &self.shown {
-            host.show(at, width);
+            host.width(width);
+            host.go(at);
         }
         cx.notify();
+    }
+
+    /// The place in the page it is at (`#home`, empty for its top): what was chosen, or where a link
+    /// in the page led since. It notifies when that changes.
+    #[must_use]
+    pub fn at(&self) -> &str {
+        &self.at
     }
 
     /// Whether the page cannot be shown here.
@@ -138,8 +150,11 @@ impl WebView {
                 return;
             }
         };
-        if let Some((at, width)) = &self.chosen {
-            host.show(at, *width);
+        if let Some(width) = self.width {
+            host.width(width);
+        }
+        if !self.at.is_empty() {
+            host.go(&self.at);
         }
         self.shown = Shown::Opening(host);
         self.events = cx.spawn(async move |this, cx| {
@@ -159,6 +174,7 @@ impl WebView {
                     other => other,
                 };
             }
+            Event::At(place) => self.at = place,
             Event::Link(url) => cx.open_url(&url),
             Event::Failed(why) => self.shown = Shown::Failed(why),
         }

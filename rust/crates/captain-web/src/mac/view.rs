@@ -1,16 +1,24 @@
 //! `WKWebView`, which also remembers when the person last pressed something in it. `WebKit` calls a
 //! click made by a script a click as well, and such a one must not open the browser. It also keeps a
-//! chosen layout width while its room changes.
+//! chosen layout width while its room changes, and tells where in the page it is.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
+use std::ffi::c_void;
+use std::ptr;
 use std::time::{Duration, Instant};
 
+use async_channel::Sender;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::NSEvent;
-use objc2_foundation::{NSRect, NSSize};
+use objc2_foundation::{NSRect, NSSize, NSString};
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
+use crate::Event;
+
+/// The property of `WKWebView` that changes with every place in the page.
+const ADDRESS: &str = "URL";
 /// From the press to the page's answer to it.
 const FRESH: Duration = Duration::from_secs(1);
 
@@ -19,6 +27,7 @@ pub struct State {
     pressed: Cell<Option<Instant>>,
     /// How wide the page is laid out, when that is not the room it has.
     width: Cell<Option<f64>>,
+    tell: OnceCell<Sender<Event>>,
 }
 
 define_class!(
@@ -51,6 +60,25 @@ define_class!(
             let () = unsafe { msg_send![super(self), setFrameSize: size] };
             self.fit();
         }
+
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn changed(
+            &self,
+            key: Option<&NSString>,
+            of: Option<&AnyObject>,
+            change: Option<&AnyObject>,
+            context: *mut c_void,
+        ) {
+            if key.is_some_and(|k| k.to_string() == ADDRESS) {
+                self.tell_place();
+                return;
+            }
+            // SAFETY: the signature of `NSObject`; what else is observed is `WebKit`'s own.
+            unsafe {
+                let () = msg_send![super(self), observeValueForKeyPath: key, ofObject: of, change: change,
+                    context: context];
+            }
+        }
     }
 );
 
@@ -59,6 +87,34 @@ impl PageView {
         let this = Self::alloc(mtm).set_ivars(State::default());
         // SAFETY: the designated initializer of `WKWebView`.
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO, configuration: config] }
+    }
+
+    /// Tells `tell` each time the page is at another place. Once per view: it observes itself, so the
+    /// observing ends with it.
+    pub fn listen(&self, tell: Sender<Event>) {
+        if self.ivars().tell.set(tell).is_err() {
+            return;
+        }
+        // SAFETY: the signature of `NSObject`; no options, and the context is not used.
+        unsafe {
+            let () = msg_send![self, addObserver: self, forKeyPath: &*NSString::from_str(ADDRESS),
+                options: 0usize, context: ptr::null_mut::<c_void>()];
+        }
+    }
+
+    fn tell_place(&self) {
+        // SAFETY: a plain property, read on the main thread.
+        let Some(url) = (unsafe { self.URL() }) else {
+            return;
+        };
+        let place = url.fragment().filter(|f| !f.is_empty()).map(|f| {
+            let plain = f.stringByRemovingPercentEncoding();
+            format!("#{}", plain.unwrap_or(f))
+        });
+        if let Some(tell) = self.ivars().tell.get() {
+            // Nobody listens any more once the page is closed.
+            let _ = tell.try_send(Event::At(place.unwrap_or_default()));
+        }
     }
 
     pub fn zoom(&self, times: f64) {
