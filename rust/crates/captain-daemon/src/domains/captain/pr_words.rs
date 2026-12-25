@@ -11,7 +11,9 @@ use regex::Regex;
 use serde::Deserialize;
 
 use given::is_given_to;
-use several::{HowMany, answered, is_among, is_held, is_list, is_of_the_rest, several};
+use several::{
+    HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
+};
 
 mod given;
 mod several;
@@ -370,10 +372,9 @@ pub fn card_refusal(
     let Some(answer) = answered(question, answer) else {
         return Some(UNCLEAR.to_owned());
     };
-    let number = url.rsplit('/').next().unwrap_or_default();
-    let other = all(&BARE).is_none_or(|r| r.find_iter(&answer).any(|m| m.as_str() != number));
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
-    (other || !plain || !is_given_to(&answer, action, url)).then(|| UNCLEAR.to_owned())
+    let this = names_only_this_or_its(question, &answer, url) && is_given_to(&answer, action, url);
+    (!plain || !this).then(|| UNCLEAR.to_owned())
 }
 
 /// Whether the card `question` is about the PR at `url` and no other.

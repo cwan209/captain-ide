@@ -132,6 +132,23 @@ pub(super) fn answered(question: &str, answer: &str) -> Option<String> {
     }
 }
 
+/// Whether the numbers in the `answer` to the card `question`, if it has any, are those of PRs on that
+/// card, the one at `url` among them. "Merge #2 and #3" was the choice on a card for these two, and
+/// refused for both of them (real Claude, 12/25).
+pub(super) fn names_only_this_or_its(question: &str, answer: &str, url: &str) -> bool {
+    let prs = urls(question);
+    let of = |u: &str| u.rsplit('/').next().unwrap_or_default().to_owned();
+    let on_card: Vec<String> = prs.iter().map(|u| of(u)).collect();
+    let named = found(&BARE, answer);
+    let this = of(url);
+    // Two repositories may have the same number.
+    let alone = on_card.iter().filter(|n| **n == this).count() == 1;
+    named.is_empty()
+        || (alone
+            && named.contains(this.as_str())
+            && named.iter().all(|n| on_card.iter().any(|c| c == n)))
+}
+
 /// How many messages back a "not yet" that names no PR may still be about one of the rest.
 const LATELY: usize = 5;
 
@@ -559,5 +576,43 @@ mod tests {
         ] {
             assert!(!yes(&question, "合并"), "{question}");
         }
+    }
+
+    #[test]
+    fn a_choice_on_a_card_may_name_its_prs() {
+        use super::super::card_refusal;
+        let (two, three) = (site(2), site(3));
+        // The card of the real run.
+        let q = format!(
+            "要合并 #2 和 #3 吗？\n\n- [#2 member birthday]({two})：打印是几月\n- [#3 hours]({three})：只打印不开门的日子\n\n两个都通过了验收，和 main 没有冲突。"
+        );
+        let given = |answer: &str| {
+            let to = |url: &str| card_refusal(&q, answer, Action::Merge, url, None).is_none();
+            (to(&two), to(&three))
+        };
+        for both in [
+            "#2 和 #3 都合并",
+            "合并 #2 和 #3",
+            "Merge #2 and #3",
+            "两个都合并",
+        ] {
+            assert_eq!(given(both), (true, true), "{both}");
+        }
+        assert_eq!(given("只合并 #2"), (true, false));
+        assert_eq!(given("只合并 #3"), (false, true));
+        for none in [
+            "都先不合并",
+            "#2 和 #3 都先别合并",
+            "合并 #2，#3 先等等",
+            "#2 和 #4 都合并",
+            "合并 #4",
+        ] {
+            assert_eq!(given(none), (false, false), "{none}");
+        }
+        assert_eq!(given("合并 #2，关闭 #3"), (true, false));
+        // One number for the PRs of two repositories says neither.
+        let same = format!("Merge these 2 PRs? {API} {}", site(7));
+        assert!(card_refusal(&same, "Merge #7", Action::Merge, API, None).is_some());
+        assert!(card_refusal(&same, "Merge both", Action::Merge, API, None).is_none());
     }
 }
