@@ -412,6 +412,8 @@ pub enum Judged {
     Every,
     /// What stays inside its sandbox runs unseen.
     LeavingSandbox,
+    /// It has no such mode: what leaves the sandbox is the person's to decide.
+    Nothing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
