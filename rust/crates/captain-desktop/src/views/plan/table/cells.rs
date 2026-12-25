@@ -22,7 +22,7 @@ use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
 use super::shape::split;
 use super::view::{
-    FOLD_W, NUMBER_W, TALK_W, TITLE_MIN, TITLE_W, TableEvent, Target, TaskTable, indent,
+    FOLD_W, NUMBER_W, TALK_W, TITLE_MIN, TITLE_W, TableEvent, Target, TaskTable, number_w,
 };
 use crate::t;
 use crate::ui::diagram::with_diagrams;
@@ -95,12 +95,12 @@ impl TaskTable {
                             .flex_1()
                             .min_w(px(TITLE_MIN))
                             .overflow_hidden()
-                            .pl(indent(r.depth))
                             .gap_1()
                             .child(self.title(r, cx))
                             .children(self.what(r, cx))
+                            .children(self.folded_away(r, cx))
                             .children(self.waits(r, cx))
-                            .children(self.mark(r, cx)),
+                            .children(self.old_words(r, cx)),
                     )
                     .child(Self::wait_handle(r, cx))
                     .child(if self.alone(&r.id) {
@@ -113,7 +113,7 @@ impl TaskTable {
             .children(self.shows_lines(&r.id).then(|| {
                 div()
                     .w_full()
-                    .pl(px(NUMBER_W) + indent(r.depth) + px(8.))
+                    .pl(px(number_w(r.depth) + 8.))
                     .child(self.details(r, cx))
             }));
         let line = Self::dragging(line, r, cx);
@@ -130,9 +130,9 @@ impl TaskTable {
             .relative()
             .child(start.absolute().size_full())
             .child(line)
-            .children(self.new_row(r).map(|depth| {
+            .children(self.new_row(r).map(|further| {
                 h_flex()
-                    .pl(px(NUMBER_W) + indent(depth))
+                    .pl(px(number_w(r.depth) + further))
                     .py_1()
                     .w(px(NUMBER_W + TITLE_W + 200.))
                     .child(self.editor())
@@ -140,11 +140,11 @@ impl TaskTable {
             .into_any_element()
     }
 
-    /// The depth of the new task being typed under this row, if any.
-    fn new_row(&self, r: &TaskRow) -> Option<usize> {
+    /// How much further in than this row the new task being typed under it stands, if any.
+    fn new_row(&self, r: &TaskRow) -> Option<f32> {
         match &self.editing {
-            Some(Target::After(id)) if *id == r.id => Some(r.depth),
-            Some(Target::Child(id)) if *id == r.id => Some(r.depth + 1),
+            Some(Target::After(id)) if *id == r.id => Some(0.),
+            Some(Target::Child(id)) if *id == r.id => Some(24.),
             _ => None,
         }
     }
@@ -167,7 +167,11 @@ impl TaskTable {
                     // mini 12/21).
                     .min_w_0()
                     .cursor_text()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .font_weight(if r.leaf && self.level(r) > 1 {
+                        gpui_kit::FontWeight::MEDIUM
+                    } else {
+                        gpui_kit::FontWeight::SEMIBOLD
+                    })
                     // A group reads as the heading of the tasks in it.
                     .when(!r.leaf, Styled::text_base)
                     .child(r.title.clone())
@@ -181,6 +185,7 @@ impl TaskTable {
                 self.archiving_word(r, cx)
                     .or_else(|| self.down_button(r, cx)),
             )
+            .children(self.mark(r, cx))
             .into_any_element()
     }
 
@@ -271,7 +276,7 @@ impl TaskTable {
             .child(cell("effort", &r.effort, Setting::Effort, &EFFORTS))
     }
 
-    /// "New" or "changed", and what the task said before.
+    /// "New" or "changed", beside the title.
     fn mark(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
         let place = Place::Task(r.id.clone());
         let (spot, open) = self.marks.at(&place)?;
@@ -282,9 +287,12 @@ impl TaskTable {
                 cx.notify();
             }))
         });
-        let old = open.then(|| old_words(&id("mark", &r.id), spot, cx));
-        let mark = v_flex().w_full().items_start().gap_1();
-        Some(mark.child(tag).children(old).into_any_element())
+        Some(tag.into_any_element())
+    }
+
+    fn old_words(&self, r: &TaskRow, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (spot, open) = self.marks.at(&Place::Task(r.id.clone()))?;
+        open.then(|| old_words(&id("mark", &r.id), spot, cx).into_any_element())
     }
 
     /// The tasks that have to finish first, by name.
@@ -293,8 +301,7 @@ impl TaskTable {
         let waits = !r.after.is_empty();
         let ready = r.leaf && r.ready;
         let down = is_asked(&self.data, &r.id);
-        let with = Self::waits_with(r, cx);
-        if !waits && !ready && !down && with.is_none() {
+        if !waits && !ready && !down {
             return None;
         }
         let line = h_flex()
@@ -325,8 +332,18 @@ impl TaskTable {
                         })),
                 )
             }))
-            .children(waits.then(|| t!("做完", "")).filter(|w| !w.is_empty()))
-            .children(with)
+            .children(
+                waits
+                    .then(|| {
+                        if r.leaf {
+                            t!("做完", "")
+                        } else {
+                            // Said once here, not again in every row of the group.
+                            t!("做完，里面的任务才开始", "before any task in it starts")
+                        }
+                    })
+                    .filter(|w| !w.is_empty()),
+            )
             .children(down.then(|| {
                 div()
                     .text_color(Tone::Caution.hsla(cx))
