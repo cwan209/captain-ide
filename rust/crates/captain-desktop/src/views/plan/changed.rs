@@ -253,6 +253,15 @@ fn edited(read: &Read, d: &PlanData, o: &PlanNode, n: &PlanNode) -> Option<Chang
             ));
         }
     }
+    let own = |x: &PlanNode| x.verify.as_deref() == Some("own");
+    if own(o) != own(n) {
+        let now = if own(n) {
+            t!("单独验收", "gets a check of its own")
+        } else {
+            t!("不再单独验收", "no longer gets a check of its own")
+        };
+        lines.push((Mark::Note, now.to_owned()));
+    }
     let moved = o.parent_id != n.parent_id;
     if moved {
         let title = |id: &Option<String>| {
