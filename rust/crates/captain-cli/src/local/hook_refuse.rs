@@ -70,7 +70,8 @@ fn deny(why: &str) -> String {
     .to_string()
 }
 
-fn refused_by<'a>(line: &str, rules: &'a [String]) -> Option<&'a String> {
+/// The rule that keeps the command `line` from running.
+pub(super) fn refused_by<'a>(line: &str, rules: &'a [String]) -> Option<&'a String> {
     let commands: Vec<String> = commands(line).iter().map(|c| bare(c)).collect();
     rules.iter().find(|rule| {
         let pattern = rule.strip_prefix("Bash(").and_then(|r| r.strip_suffix(')'));

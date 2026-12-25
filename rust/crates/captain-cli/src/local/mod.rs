@@ -6,6 +6,7 @@ pub mod attach;
 pub mod daemon;
 pub mod hook;
 pub mod hook_bash;
+mod hook_gemini;
 pub mod hook_keep_out;
 mod hook_mcp;
 mod hook_refuse;
