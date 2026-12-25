@@ -419,6 +419,20 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     solved('b'.repeat(40));
     expect(await order(w, `merge ${url} --words 'resolve any'`)).toContain('after the person');
     expect(writes(w)).toHaveLength(merges);
+    // A click holds after a solved conflict when the card said that nobody would ask again.
+    const click = async (more: string) => {
+      const card = `ask create 'Merge ${url}?${more}' --route-to user --options Merge --options No`;
+      const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
+      await w.capJson`ask answer ${id} --text Merge`;
+      await until('the answer in the chat', async () =>
+        (await rows(w)).some((m) => m.body.startsWith(`Answer to your question a_${id.slice(-8)}`)),
+      );
+      return order(w, `merge ${url} --words Merge`);
+    };
+    solved(landed.mergeSha);
+    expect(await click('')).toContain('after the person');
+    const promise = ' If there are conflicts, resolve them first, without asking you again.';
+    expect(await click(promise)).toContain('Merged');
     solved(landed.mergeSha);
     await say(w, `merge ${url} now, and resolve any conflicts first`);
     expect(await order(w, `merge ${url} --words 'merge ${url} now'`)).toContain('Merged');

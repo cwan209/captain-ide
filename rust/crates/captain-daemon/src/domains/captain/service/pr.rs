@@ -24,8 +24,8 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, is_named, is_of_others, is_pr, is_the_yes, refusal, says_to_solve,
-    takes_back,
+    Action, Said, card_refusal, is_named, is_of_others, is_pr, is_the_yes, promises_to_solve,
+    refusal, says_to_solve, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
@@ -191,6 +191,7 @@ fn order(
                 .filter(|m| spoken(m, items))
                 .map(|m| m.body.as_str())
                 .collect(),
+            answers: answers(items, *i),
             open: with_done(items, &numbers, &m.id),
             own: own.clone(),
             titles: open.clone(),
@@ -217,6 +218,21 @@ fn order(
         }
     }
     Err(why)
+}
+
+/// What Quoll wrote before the row `end`, each with how many of the person's messages came before it.
+/// Its answer to them has the origin of a notice when one turn answered both (real Claude, 12/25).
+fn answers(items: &[CaptainMessage], end: usize) -> Vec<(usize, &str)> {
+    let mut mine = 0;
+    let mut found = Vec::new();
+    for m in items.iter().take(end) {
+        if spoken(m, items) {
+            mine += 1;
+        } else if m.kind == CaptainMessageKind::AssistantText {
+            found.push((mine, m.body.as_str()));
+        }
+    }
+    found
 }
 
 /// `open` and the PRs already done for the message `id`: the second of "those three" is still one of
@@ -258,7 +274,7 @@ fn card_hint(p: &PrOrder) -> String {
     let several = if more {
         ""
     } else {
-        ". For several PRs one card will do when its first sentence only asks, with how many or the number of each (\"Merge #2 and #3?\"), the full URL of every one follows (you may say a few words about each there), and a choice only says what to do (\"Merge both\", \"Merge #2 and #3\", \"Merge #2\"): then run this once for each"
+        ". For several PRs one card will do when its first sentence only asks, with how many or the number of each (\"Merge #2 and #3?\"), the full URL of every one follows (you may say a few words about each there), and a choice only says what to do (\"Merge both\", \"Merge #2 and #3\", \"Merge #2\"): then run this once for each. When they want conflicts solved on the way, let the card say so (\"If there are conflicts, I resolve them first, without asking you again.\"): their click then holds after that too"
     };
     format!(
         "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}"
@@ -514,7 +530,9 @@ impl Captain {
             .map(|m| m.body.as_str())
             .or_else(|| card.and_then(|a| a.answer.as_deref()));
         let at = at.and_then(ms_from_iso).unwrap_or_default();
-        Ok((id, at, said.is_some_and(says_to_solve)))
+        let solves = said.is_some_and(says_to_solve)
+            || (message.is_none() && card.is_some_and(|a| promises_to_solve(&a.body)));
+        Ok((id, at, solves))
     }
 }
 
