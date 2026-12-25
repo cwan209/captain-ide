@@ -12,7 +12,8 @@ use crate::domains::captain::pr_words::{Action, about, agrees_in_chat, agrees_to
 
 /// Whether the person reads `m`, which Quoll wrote. Told of news, it speaks with `capi captain say`
 /// and then ends the turn with "ok": the chat leaves that out, and here it stood between a draft and
-/// the "post it" to it (real Claude, 12/26).
+/// the "post it" to it (real Claude, 12/26). What it answers to a message that came meanwhile is
+/// for the person all the same: that draft was refused too. As `views/captain/quiet.rs` has it.
 fn is_read(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     let of_news = !matches!(m.origin, Origin::User | Origin::CaptainSay);
     let told = |i: &CaptainMessage| i.origin == Origin::CaptainSay && i.turn_id == m.turn_id;
@@ -29,7 +30,13 @@ fn is_read(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     ]
     .iter()
     .any(|w| words.eq_ignore_ascii_case(w));
-    m.kind == CaptainMessageKind::AssistantText && !(of_news && (closes || items.iter().any(told)))
+    // What came since the news and before this.
+    let since = items
+        .iter()
+        .skip_while(|i| i.turn_id != m.turn_id)
+        .take_while(|i| i.id != m.id);
+    let hidden = || items.iter().any(told) && !since.into_iter().any(|i| spoken(i, items));
+    m.kind == CaptainMessageKind::AssistantText && !(of_news && (closes || hidden()))
 }
 
 /// The person's newest message, when it says to post what Quoll showed right before it, or one of the
