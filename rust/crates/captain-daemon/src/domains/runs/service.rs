@@ -186,7 +186,8 @@ pub struct RunsOptions {
     pub worktrees_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub cap_path: String,
-    pub agent_path: Option<String>,
+    /// Programs named by hand, by adapter id.
+    pub agent_paths: BTreeMap<String, String>,
     pub sandbox: Option<SandboxEnv>,
     pub host_env: BTreeMap<String, String>,
     pub default_model: String,

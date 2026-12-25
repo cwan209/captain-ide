@@ -131,6 +131,14 @@ fn named(part: &str, url: &str, said: &Said<'_>) -> Option<Vec<String>> {
     Some(found)
 }
 
+/// How often `words` name the PR at `url`.
+fn times_named(words: &str, url: &str, said: &Said<'_>) -> usize {
+    let number = url.rsplit('/').next().unwrap_or_default();
+    let parts = words.split(ENDS).flat_map(|s| s.split(PARTS));
+    let names = parts.filter_map(|p| named(p, url, said)).flatten();
+    names.filter(|n| n == number).count()
+}
+
 /// Whether `words` tell Quoll to merge its own PR at `url`, by its number and now.
 pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
     let quolls = said.own.contains(url) && said.open.contains(url);
@@ -179,6 +187,11 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
             }
             // "把 42 和 41 合并" can ask to make one of the two.
             if about.len() != 1 && (part.contains('成') || !matches(&EACH, part)) {
+                return false;
+            }
+            // Named with the others and once more by itself: "#3 到 #12 都合了吧，#7 留着". No list
+            // of words has all the ways to leave one out.
+            if about.len() != 1 && times_named(&words, url, said) > 1 {
                 return false;
             }
             // "#6 合了，接着合 #7" goes on with the next order: no report.
