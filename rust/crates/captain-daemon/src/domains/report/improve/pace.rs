@@ -108,9 +108,7 @@ pub fn at_once(root_id: &str, title: &str, approved: i64, workers: &[Span]) -> O
     let title = clip(title, 60);
     let ((all, all_en), (few, few_en)) = (long(ms(end - approved)), long(ms(held)));
     let shown = Shown::new(
-        format!(
-            "「{title}」批准后做了 {all}，其中 {few} 最多一个 agent 在做，而别的子任务还没开始"
-        ),
+        format!("「{title}」批准后做了 {all}，其中 {few}最多一个 agent 在做，而别的子任务还没开始"),
         format!(
             "“{title}” took {all_en} after its approval; for {few_en} at most one agent worked while other subtasks had not begun"
         ),
