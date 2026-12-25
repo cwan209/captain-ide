@@ -92,28 +92,45 @@ fn an_error_that_no_try_mends_fails_the_turn_at_once() {
 }
 
 #[test]
-fn a_request_tells_the_context_and_a_subagents_tells_nothing() {
-    let usage = json!({ "input_tokens": 49_000, "output_tokens": 1_000 });
-    let done = json!({ "status": "completed", "token_usage": usage });
-    let events = working("PostModelRequest", &done);
-    let [
-        AgentEvent::Usage {
-            ctx_tokens,
-            ctx_pct,
-            cost_usd,
-            ..
-        },
-    ] = events.as_slice()
-    else {
-        panic!("{events:?}");
+fn a_request_tells_the_context_and_the_cost_so_far() {
+    let codex = Codex::new();
+    let plan = plan(false);
+    let ctx = RunContext {
+        run_id: "r_1",
+        state: RunState::Working,
+        plan: &plan,
     };
-    assert_eq!(
-        (*ctx_tokens, *ctx_pct, *cost_usd),
-        (Some(50_000), Some(10.0), None)
-    );
+    let done = |more: &Value| {
+        let mut extra = json!({
+            "status": "completed",
+            "token_usage": { "input_tokens": 49_000, "output_tokens": 1_000 },
+        });
+        let more = more.as_object().unwrap().clone();
+        extra.as_object_mut().unwrap().extend(more);
+        codex.translate(&hook("PostModelRequest", &extra), &ctx)
+    };
+    let cost = |event: &AgentEvent| match event {
+        AgentEvent::Usage { cost_usd, .. } => cost_usd.map(|c| (c * 1000.0).round()),
+        other => panic!("{other:?}"),
+    };
+    let first = done(&json!({}));
+    let AgentEvent::Usage {
+        ctx_tokens,
+        ctx_pct,
+        ..
+    } = &first[0]
+    else {
+        panic!("{first:?}");
+    };
+    assert_eq!((*ctx_tokens, *ctx_pct), (Some(50_000), Some(10.0)));
+    assert_eq!((cost(&first[0]), cost(&first[1])), (None, Some(108.0)));
 
-    let sub = json!({ "status": "failed", "attempt_number": 1, "error": "x", "agent_id": "a" });
-    assert_eq!(working("PostModelRequest", &sub), []);
+    // A subagent costs money too; its context is its own.
+    let sub = done(&json!({ "agent_id": "a" }));
+    assert_eq!(sub.iter().map(cost).collect::<Vec<_>>(), [Some(216.0)]);
+
+    let failed = json!({ "status": "failed", "attempt_number": 1, "error": "x", "agent_id": "a" });
+    assert_eq!(working("PostModelRequest", &failed), []);
     assert_eq!(
         working("PostModelRequest", &json!({ "status": "cancelled" })),
         []
