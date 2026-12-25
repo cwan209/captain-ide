@@ -50,12 +50,15 @@ fn one_commit_gives_its_body_and_several_a_list() {
     ];
     assert_eq!(
         changes(&mended).as_deref(),
-        Some("- fix: a\n\n  Because of b.\n\n      code\n\n- test: a\n- fix: c\n\n  It was d.")
+        Some(
+            "- fix: a\n\n  Because of b.\n\n      code\n\nLater commits, oldest first. Where one says something else than the text above it, the later one holds:\n\n- test: a\n- fix: c\n\n  It was d."
+        )
     );
     let mut long = vec![commit("fix: a", "x"); 6];
     long[0].body = "Because of b.".into();
     let text = changes(&long).unwrap();
-    assert!(text.starts_with("- fix: a\n\n  Because of b.\n\n- fix: a\n- fix: a"));
+    assert!(text.starts_with("- fix: a\n\n  Because of b.\n\nLater commits"));
+    assert!(text.contains("holds:\n\n- fix: a\n- fix: a"), "{text}");
     assert!(!text.contains("  x"), "{text}");
     let many = vec![commit("fix: a", ""); 32];
     let text = changes(&many).unwrap();
@@ -75,6 +78,14 @@ fn a_reviewer_does_not_read_about_lessons() {
         for_reviewers(on),
         "Ran `make test`, see Decision 3 of the plan."
     );
+    // The words that lead to them go too.
+    for led in [
+        "两条都满足。\n\n决定核对：\n- Decision 1: kept\n- Decision 2: not touched",
+        "两条都满足。决定核对：Decision 1: not touched，没有改接口",
+        "两条都满足。\n## 决定\nDecision 1: kept",
+    ] {
+        assert_eq!(for_reviewers(led), "两条都满足。");
+    }
     let only = "all 2 criteria hold\n\nDetails:\nLesson 1, Ports: does not apply";
     assert_eq!(for_reviewers(only), "all 2 criteria hold");
 }
