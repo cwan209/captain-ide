@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::input::check_model;
 use crate::config::DaemonConfig;
 use crate::domains::programs::Programs;
+use crate::domains::verify::verifier_model;
 use crate::store::Store;
 
 /// Claude Code without a model's name: Quoll's own default for it.
@@ -46,17 +47,27 @@ pub fn written(home: &Path) -> BTreeMap<&'static str, String> {
 #[must_use]
 pub fn chosen(cfg: &DaemonConfig, found: Programs, role: RunRole) -> Option<String> {
     let (name, _, able) = ROLES.iter().find(|(_, r, _)| *r == role)?;
-    let usual = || found.only_codex().then(|| ANY_CODEX.to_owned());
+    let ready = || found.only_codex().then(|| ANY_CODEX.to_owned());
     let model = written(&cfg.home)
         .remove(name)
         .filter(|m| can_be(m, *able))
-        .or_else(usual)
+        .or_else(ready)
         .filter(|m| can_be(m, *able))?;
     Some(if model == ANY_CLAUDE {
-        a_claude(&cfg.default_model)
+        a_claude(&usual(cfg, role))
     } else {
         model
     })
+}
+
+/// What `role` runs on when nobody chose and Claude is there.
+#[must_use]
+pub fn usual(cfg: &DaemonConfig, role: RunRole) -> String {
+    if role == RunRole::Verifier {
+        verifier_model(cfg)
+    } else {
+        cfg.default_model.clone()
+    }
 }
 
 fn a_claude(default_model: &str) -> String {

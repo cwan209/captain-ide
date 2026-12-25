@@ -15,6 +15,7 @@ import { runMethods } from './run.ts';
 import { sourceMethods } from './source.ts';
 import { systemMethods } from './system.ts';
 import { taskMethods } from './task.ts';
+import { agentsMethods } from './agents.ts';
 import { tokenMethods } from './token.ts';
 import { trialMethods } from './trial.ts';
 import { verdictMethods } from './verdict.ts';
@@ -63,6 +64,14 @@ export {
   type DiffView,
 } from './code.ts';
 export { RepoNameSchema, RepoRemoteStateSchema } from './repo.ts';
+export {
+  AgentsSchema,
+  RoleAgentSchema,
+  type AgentProgram,
+  type Agents,
+  type ChoosableRole,
+  type RoleAgent,
+} from './agents.ts';
 export { ExternalTokenSchema, type ExternalToken } from './token.ts';
 export { MAX_WAIT_MS, WaitConditionSchema, type WaitCondition } from './events.ts';
 
@@ -93,6 +102,7 @@ export const METHODS = {
   ...lessonMethods,
   ...repoMethods,
   ...tokenMethods,
+  ...agentsMethods,
 };
 
 export type Methods = typeof METHODS;
