@@ -94,7 +94,8 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         "notify=[]".to_owned(),
         "tui.show_tooltips=false".to_owned(),
     ];
-    if p.load_user_settings != Some(true) {
+    // Plugins and apps bring MCP servers too, which act with the person's accounts.
+    if p.load_user_settings != Some(true) || p.no_user_mcp != Some(false) {
         config.push("features.plugins=false".to_owned());
         config.push("features.apps=false".to_owned());
     }
