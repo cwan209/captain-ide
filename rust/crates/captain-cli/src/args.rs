@@ -279,6 +279,15 @@ pub fn parse_params(
         i += 1;
     }
 
+    // A list in the last place takes the words that are left: `browser do <tab> <step> <step>`.
+    if let Some((key, field)) = spec.positional.last()
+        && let ValueKind::Array { element, .. } = &field.value
+        && **element == ValueKind::String
+        && positional.len() >= spec.positional.len()
+    {
+        let rest = positional.split_off(spec.positional.len() - 1);
+        params.insert(key.clone(), json!(rest));
+    }
     if positional.len() > spec.positional.len() {
         let extra = positional[spec.positional.len()..].join(" ");
         let hint = if spec.positional.is_empty() {

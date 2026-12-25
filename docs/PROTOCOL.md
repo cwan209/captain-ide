@@ -11,6 +11,7 @@
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
 1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
+1.80.0（12/25）：加 `browser.do`（在一个标签页里连续做几步，每步按人看到的名字找元素：`click Save`、`type Email = …`、`see Saved`；自己等，第一步失败就停）。verifier 也能用它。1.78.0 和 1.79.0 是任务的 `verify`。
 1.77.0（12/25）：加 `browser.check`（一次看完一个网页：按每个尺寸重新打开，等它安静下来，把整页从上到下存成几张图，并说出问题：控制台报错、没加载出来的图、能横着滚多少；带 `mockup` 时看的是计划里的 mockup，不需要服务器）。verifier 也能用它，也能 `browser.open` 和 `browser.close`。
 1.76.0（12/25）：加 `task.improve`（从同一个仓库的任务里找出最多 3 个可以改进的地方：先看人被叫回来几次，再看时间，最后看 token；数字由规则从记录里数，模型只判断哪些值得改）。只有人和 Captain 能调用；带 `saved` 时只读上次的结果，不问模型。
 1.75.0（12/25）：评论可以落在 mockup 上：`comment.add` 的 `field` 加 `mockup`，加可选 `spot`（哪一页、哪个元素、元素里的哪一点、当时多宽、看的是哪一版），评论的 thread 也带 `spot`。1.74.0 留给 `report.improve`。

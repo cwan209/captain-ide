@@ -185,6 +185,15 @@ impl Session {
         self.cdp.call(how, json!({}), Some(&session)).await?;
         Ok(())
     }
+
+    /// Every word on the page, as shown and as the snapshot has it (frames, what fields hold).
+    pub async fn words(&self, id: &str) -> Result<String, CaptainError> {
+        let (session, _) = self.ready(id)?;
+        let shown = "document.body?document.body.innerText:''";
+        let shown = self.eval_later(&session, shown).await?;
+        let (tree, _) = self.snapshot(id).await?;
+        Ok(format!("{}\n{tree}", shown.as_str().unwrap_or("")))
+    }
 }
 
 #[cfg(test)]

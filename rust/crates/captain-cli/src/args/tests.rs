@@ -33,6 +33,17 @@ fn positional_nested_and_numbers() {
 }
 
 #[test]
+fn a_list_in_the_last_place_takes_the_words_that_are_left() {
+    let words = ["browser", "do", "b_1a2b", "click Save", "see Saved"].map(str::to_owned);
+    let t = CommandTable::build(Api::get().unwrap()).unwrap();
+    let hit = t.matches(&words).unwrap();
+    assert_eq!(
+        parse_params(hit.command, &hit.rest, &GlobalOpts::default(), &NoFiles).unwrap(),
+        json!({"tab": "b_1a2b", "steps": ["click Save", "see Saved"]})
+    );
+}
+
+#[test]
 fn a_stray_word_names_the_option_it_belongs_to() {
     let hint = |line: &str| parse(line).unwrap_err().body.hint.unwrap();
     assert!(hint("ask answer a_1 red").ends_with("option: --text"));

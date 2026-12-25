@@ -182,8 +182,16 @@ impl Session {
         let n = snap.refs.len();
         if let Some(t) = self.lock().tabs.get_mut(id) {
             t.refs = snap.refs;
+            t.named = snap.named;
         }
         Ok((snap.text, n))
+    }
+
+    /// What has a ref now, by the name a person reads.
+    pub async fn named(&self, id: &str) -> Result<Vec<snapshot::Named>, CaptainError> {
+        self.snapshot(id).await?;
+        let s = self.lock();
+        Ok(s.tabs.get(id).map(|t| t.named.clone()).unwrap_or_default())
     }
 
     pub(super) fn backend_of(&self, id: &str, r: &str) -> Result<(String, i64), CaptainError> {
