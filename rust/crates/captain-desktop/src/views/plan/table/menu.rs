@@ -15,7 +15,7 @@ use super::links::{take_out, take_out_question};
 use super::ops::{Edit, wait_for};
 use super::rows::{TaskRow, children};
 use super::shape::{indent, merge, outdent, place_at, shift};
-use super::view::{FOLD_W, NUMBER_W, TableEvent, Target, TaskTable};
+use super::view::{FOLD_W, TableEvent, Target, TaskTable, number_w};
 use crate::ui::menu::{Menu, MenuExt, Pick};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -66,7 +66,7 @@ impl TaskTable {
             label: SharedString::from(format!("{} {}", r.number, r.title)),
         };
         h_flex()
-            .w(px(NUMBER_W))
+            .w(px(number_w(r.depth)))
             .flex_none()
             .gap_1()
             .text_color(Tone::Muted.hsla(cx))

@@ -4,7 +4,10 @@
 
 use std::collections::HashSet;
 
-use captain_core::{AskKind, AskListParams, AskState, Core, Event, ReadEventsParams, TaskIntent};
+use captain_core::domains::tasks::TaskTreeParams;
+use captain_core::{
+    AskKind, AskListParams, AskState, Core, Event, ReadEventsParams, TaskIntent, TaskPhase,
+};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 
 use crate::caller::Caller;
@@ -182,6 +185,48 @@ pub(super) fn refuse_undoing(
     ))
 }
 
+/// An agent finishes no task over the head of its open subtasks: they would never start again, and
+/// what waits for them neither, with nobody told (exploratory test 12/25). The person may end a tree
+/// early.
+pub(super) fn refuse_leaving_open(
+    c: &Core,
+    caller: &Caller,
+    task_ref: &str,
+    to: Option<TaskIntent>,
+) -> Result<(), CaptainError> {
+    let agent = matches!(caller.kind, Role::Worker | Role::Leader);
+    if !agent || to != Some(TaskIntent::Done) {
+        return Ok(());
+    }
+    let id = c.task_get(task_ref)?.task.task.id;
+    let tree = c.task_tree(&TaskTreeParams {
+        root_id: Some(id.clone()),
+        ..TaskTreeParams::default()
+    })?;
+    let open: Vec<String> = tree
+        .nodes
+        .into_iter()
+        .map(|n| n.task)
+        .filter(|t| {
+            t.parent_id.as_ref() == Some(&id)
+                && t.phase == TaskPhase::Approved
+                && !t.is_option
+                && !matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
+        })
+        .map(|t| format!("\"{}\"", t.title))
+        .collect();
+    if open.is_empty() {
+        return Ok(());
+    }
+    Err(CaptainError::new(
+        ErrorCode::Conflict,
+        format!("subtasks are not finished: {}", open.join(", ")),
+    )
+    .with_hint(
+        "leave the status: Quoll checks this task once they are finished. Cancel a subtask that is no longer needed",
+    ))
+}
+
 /// A worker drops its own task only on someone's word: an answer to a question of its, or what the
 /// person told it. Dropping work is not its decision, and nobody would look for what is missing.
 pub(super) fn refuse_dropping(
@@ -349,6 +394,36 @@ mod tests {
         set(&h, &lead, &kid, "cancelled").await.unwrap();
         let e = set(&h, &w, &kid, "verify").await.unwrap_err();
         assert!(e.message.contains("its leader set this task to cancelled"));
+    }
+
+    #[tokio::test]
+    async fn a_leader_does_not_finish_a_part_over_its_open_subtasks() {
+        let h = Harness::new(true).await;
+        let approved = |parent: Option<&str>| {
+            let mut p = json!({"title": "t", "brief": "b", "acceptance": "a", "phase": "approved"});
+            if let Some(parent) = parent {
+                p["parentId"] = json!(parent);
+            }
+            p
+        };
+        let new = async |p| {
+            let t = h.ok("task.create", p).await;
+            t["task"]["id"].as_str().unwrap().to_owned()
+        };
+        let root = new(approved(None)).await;
+        let part = new(approved(Some(&root))).await;
+        let kid = new(approved(Some(&part))).await;
+        let lead = h.agent(RunRole::Leader, Some(&root));
+        for t in [&root, &part] {
+            let e = set(&h, &lead, t, "done").await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::Conflict);
+            assert_eq!(e.message, "subtasks are not finished: \"t\"");
+        }
+        set(&h, &lead, &kid, "cancelled").await.unwrap();
+        set(&h, &lead, &part, "done").await.unwrap();
+        // The person may.
+        new(approved(Some(&root))).await;
+        set(&h, &Caller::user(), &root, "done").await.unwrap();
     }
 
     #[tokio::test]

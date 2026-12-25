@@ -16,7 +16,7 @@ use super::recheck::UNCHECKED;
 use super::{ShipTrees, auto_pr, is_offline};
 use crate::config::DaemonConfig;
 use crate::domains::git::cmd::git_ok;
-use crate::domains::git::send_back::{SendBack, logged};
+use crate::domains::git::send_back::{SendBack, after_conflict, logged};
 use crate::domains::git::worktrees::Restacked;
 use crate::domains::sources::failing;
 use crate::domains::subscriptions::pr_links::task_of_branch;
@@ -461,7 +461,14 @@ pub(super) fn agent_note(
         )
     } else {
         format!(
-            "{fix} Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
+            "{fix} {}",
+            if trouble == Trouble::Conflict {
+                after_conflict(id)
+            } else {
+                format!(
+                    "Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`."
+                )
+            }
         )
     };
     format!(

@@ -35,6 +35,7 @@ use self::build::{
     DEFAULT_MAX_SEGMENTS, RunInput, TaskInput, build_run, build_tasks, segments_per_run,
 };
 use self::hints::{Lang, RunView, hints};
+use self::improve::answer::ImproveParams;
 use self::model::TaskReport;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -66,6 +67,8 @@ pub struct Report {
     store: Arc<Store>,
     adapters: BTreeMap<String, Arc<dyn Adapter>>,
     subs: Mutex<Vec<Subscription>>,
+    /// Held while a model reads what could be better.
+    improving: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for Report {
@@ -84,6 +87,7 @@ impl Report {
             store,
             adapters,
             subs: Mutex::new(Vec::new()),
+            improving: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -366,6 +370,10 @@ impl Domain for Report {
         reg.method("task.result", move |p: result::ResultParams, _: Call| {
             let me = Arc::clone(&me);
             off_thread(move || me.result(&p))
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.improve", move |p: ImproveParams, _: Call| {
+            Arc::clone(&me).improve(p)
         })?;
         let me = Arc::clone(&self);
         reg.method("run.steps", move |p: told::StepsParams, _: Call| {

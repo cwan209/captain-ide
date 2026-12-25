@@ -14,7 +14,7 @@ use std::time::Duration;
 use captain_core::{AskKind, CreateAskParams, Run, Task, TaskIntent};
 use captain_protocol::{AskReason, CaptainError};
 
-use super::send_back::{SendBack, logged};
+use super::send_back::{SendBack, after_conflict, logged};
 use super::worktrees::{MergeProblem, Worktrees};
 use crate::archiving::Held;
 use crate::bus::Subscription;
@@ -398,8 +398,8 @@ fn conflict_note(task: &Task, p: &MergeProblem, onto: Onto) -> String {
             i = p.into
         ),
         format!(
-            "3. Run the task's checks again, log evidence, and hand it over: `capi task set {} --intent verify --expect-version <version from capi task get>`. It is verified again and merged when it is done.",
-            task.id
+            "3. {} The merge is verified, and the task merged when it is done.",
+            after_conflict(&task.id)
         ),
         "Ask (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.".to_owned(),
     ]

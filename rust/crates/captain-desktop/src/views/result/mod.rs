@@ -8,4 +8,5 @@ pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 pub mod sites;
+pub mod sql;
 pub mod words;

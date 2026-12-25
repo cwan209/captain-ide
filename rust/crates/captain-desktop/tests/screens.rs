@@ -125,6 +125,7 @@ mod screens {
         run.shot(&mut cx, "04-diff-split");
 
         run.shots.extend(parts(&run.out));
+        run.shots.extend(levels(&run.out));
         let failures = compare_all(&run.shots, &run.out);
         assert!(
             failures.is_empty(),
@@ -152,6 +153,27 @@ mod screens {
         run.line(&mut cx, "frame 2");
         run.line(&mut cx, "scroll 700 500 0 900");
         run.shot(&mut cx, "05b-plan-one-part");
+        run.shots
+    }
+
+    /// A group inside a part, folded as it starts and unfolded.
+    fn levels(out: &Path) -> Vec<String> {
+        let mut cx = context();
+        cx.update(|cx| nav::install(|_| shop::deeper_store(), cx));
+        let (handle, _) = open(&mut cx);
+        let mut session = Session::new();
+        session.add_window(handle);
+        let mut run = Run {
+            session,
+            shots: Vec::new(),
+            out: out.to_owned(),
+        };
+        run.line(&mut cx, &format!("click id:plan-go-{}", shop::id("20")));
+        run.line(&mut cx, "frame 2");
+        run.shot(&mut cx, "05c-plan-levels-folded");
+        run.line(&mut cx, &format!("click id:table-group-{}", shop::id("22")));
+        run.line(&mut cx, "frame 2");
+        run.shot(&mut cx, "05d-plan-levels");
         run.shots
     }
 

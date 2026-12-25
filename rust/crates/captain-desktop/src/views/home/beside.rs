@@ -3,7 +3,7 @@
 //!
 //! One for the whole app ([`beside`]): the file is still there after a look at another page.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -24,6 +24,7 @@ use crate::ui::paths::Found;
 use crate::ui::tone::Tone;
 use crate::views::reader::file::is_markdown;
 use crate::views::reader::page::ReaderPage;
+use crate::views::web::page::WebFile;
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Beside {
@@ -36,6 +37,7 @@ pub struct Beside {
 enum Shown {
     File(PathBuf, Entity<ReaderPage>),
     Picture(Entity<PicturePage>),
+    Web(PathBuf, Entity<WebFile>),
 }
 
 struct Kept(Entity<Beside>);
@@ -98,6 +100,28 @@ pub fn show_picture(file: Option<PictureFile>, cx: &mut App) -> bool {
     true
 }
 
+/// Shows a web page: beside the chat on Home, else on a page of its own. False: its name fits no
+/// route, so it is for the browser.
+pub fn show_web(file: PathBuf, cx: &mut App) -> bool {
+    if on_home(cx) {
+        beside(cx).update(cx, |b, cx| {
+            // The same page again stays as it is, with what was done in it.
+            if !matches!(&b.shown, Some(Shown::Web(now, _)) if *now == file) {
+                let page = WebFile::new(file.clone(), true, cx);
+                b.shown = Some(Shown::Web(file, page));
+            }
+            cx.notify();
+        });
+        return true;
+    }
+    let path = file.to_str().filter(|_| cx.has_global::<nav::Shell>());
+    let Some(path) = path.map(str::to_owned) else {
+        return false;
+    };
+    nav::look(Route::Reader { path, line: None }, cx);
+    true
+}
+
 fn on_home(cx: &App) -> bool {
     // A terminal pane, whose links come here too, can stand without the app's pages (its tests).
     let shell = cx.try_global::<nav::Shell>();
@@ -152,6 +176,12 @@ impl Beside {
     }
 }
 
+fn named(path: &Path, page: AnyView) -> (SharedString, SharedString, AnyView) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let path = path.to_string_lossy().into_owned();
+    (name.into_owned().into(), path.into(), page)
+}
+
 impl Focusable for Beside {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -161,12 +191,8 @@ impl Focusable for Beside {
 impl Render for Beside {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = self.shown.as_ref().map(|shown| match shown {
-            Shown::File(path, page) => {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let name = SharedString::from(name.into_owned());
-                let path = SharedString::from(path.to_string_lossy().into_owned());
-                (name, path, AnyView::from(page.clone()))
-            }
+            Shown::File(path, page) => named(path, page.clone().into()),
+            Shown::Web(path, page) => named(path, page.clone().into()),
             Shown::Picture(page) => {
                 let shown = page.read(cx);
                 let name = shown.name();

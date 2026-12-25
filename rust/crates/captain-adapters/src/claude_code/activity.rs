@@ -28,6 +28,12 @@ static TESTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// Prose: who writes it is not writing code.
 const PROSE: [&str; 5] = [".md", ".mdx", ".txt", ".rst", ".adoc"];
 
+/// Whether `file`, in any case, holds prose.
+pub(crate) fn is_prose(file: &str) -> bool {
+    let file = file.to_lowercase();
+    PROSE.iter().any(|end| file.ends_with(end))
+}
+
 pub(super) fn is_test_command(command: &str) -> bool {
     TESTS.as_ref().is_some_and(|re| re.is_match(command))
 }
@@ -59,8 +65,7 @@ pub fn tool_step(raw: &RawSignal) -> Option<ToolStep> {
         }
         "PostToolUse" => match tool.as_str() {
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => {
-                let file = text(input, "file_path").to_lowercase();
-                if PROSE.iter().any(|end| file.ends_with(end)) {
+                if is_prose(&text(input, "file_path")) {
                     ToolStep::Other
                 } else {
                     ToolStep::Edit

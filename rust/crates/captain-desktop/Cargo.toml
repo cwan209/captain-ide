@@ -21,6 +21,7 @@ path = "src/bin/captain-desktop-demo.rs"
 captain-client.workspace = true
 captain-mux.workspace = true
 captain-protocol.workspace = true
+captain-web.workspace = true
 async-channel = "2"
 base64.workspace = true
 # Already in the tree through gpui-kit: an image's size from its header, before it loads.
