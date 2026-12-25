@@ -166,7 +166,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
 /// The hook that every command passes, and not one for other tools.
 fn sees_every_command(args: &[String]) -> bool {
     args.get(1)
-        .is_none_or(|a| a == "--sandbox-locked" || a == "--starts")
+        .is_none_or(|a| ["--sandbox-locked", "--starts", "--refuse"].contains(&a.as_str()))
 }
 
 /// Whether a command may write on a PR or an issue on GitHub. A rough look: the daemon reads it.
@@ -206,6 +206,13 @@ fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
     }
     if args.get(1).is_some_and(|a| a == "--plain-bash") {
         if let Some(out) = super::hook_bash::output(payload) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--refuse") {
+        let file = args.get(2).map_or("", String::as_str);
+        if let Some(out) = super::hook_refuse::output(payload, file) {
             let _ = ctx.out.write_all(out.as_bytes());
         }
         return;

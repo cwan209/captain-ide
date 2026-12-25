@@ -6,7 +6,7 @@ import { IdRefSchema, TaskIdSchema } from '../ids.ts';
 const line = (max: number) => z.string().trim().min(1).max(max);
 
 /** A page of a mockup, as the hash of its address: `#home`. */
-const MockupPageRefSchema = z.string().regex(/^#[A-Za-z][A-Za-z0-9_-]{0,59}$/);
+export const MockupPageRefSchema = z.string().regex(/^#[A-Za-z][A-Za-z0-9_-]{0,59}$/);
 
 /**
  * What the pages this plan makes will look like (1.73.0): one HTML file that the person clicks

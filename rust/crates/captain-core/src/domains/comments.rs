@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::domains::tasks::{find_task, load_task, subtree_ids};
 use crate::error::{ErrorExt, OrInternal, not_found, validation};
 use crate::model::{
-    CodeSpot, Comment, CommentAnchor, CommentField, CommentThread, CommentThreadState,
+    CodeSpot, Comment, CommentAnchor, CommentField, CommentThread, CommentThreadState, MockupSpot,
 };
 use crate::sql::{
     Obj, camel_row, execute, insert_row, object, parse, query, resolve_id, scalar, select,
@@ -27,6 +27,7 @@ const THREAD_COLUMNS: &[&str] = &[
     "root_id",
     "field",
     "code",
+    "spot",
     "quote",
     "prefix",
     "suffix",
@@ -191,6 +192,8 @@ struct ThreadRow {
     field: CommentField,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<CodeSpot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spot: Option<MockupSpot>,
     quote: String,
     prefix: String,
     suffix: String,
@@ -201,7 +204,7 @@ struct ThreadRow {
     updated_at: String,
 }
 
-const SELECT_THREAD: &str = "SELECT id, task_id, root_id, field, code, quote, prefix, suffix, state, label, \
+const SELECT_THREAD: &str = "SELECT id, task_id, root_id, field, code, spot, quote, prefix, suffix, state, label, \
     created_at, updated_at FROM comment_threads";
 
 fn thread_rows(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<Vec<ThreadRow>> {
@@ -214,19 +217,24 @@ fn thread_rows(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<V
             if o.get("state").and_then(|v| v.as_str()) != Some("resolved") {
                 o.insert("state".into(), json!("open"));
             }
-            if let Some(Value::String(text)) = o.remove("code") {
-                o.insert("code".into(), serde_json::from_str(&text).or_internal()?);
+            for place in ["code", "spot"] {
+                if let Some(Value::String(text)) = o.remove(place) {
+                    o.insert(place.into(), serde_json::from_str(&text).or_internal()?);
+                }
             }
             parse(o)
         },
     )
 }
 
-/// A thread's columns from its JSON form (the event payload's too): `code` is stored as JSON text.
+/// A thread's columns from its JSON form (the event payload's too): `code` and
+/// `spot` are stored as JSON text.
 pub(crate) fn thread_columns(thread: &Obj) -> Result<Vec<(String, rusqlite::types::Value)>> {
     let mut o = thread.clone();
-    if let Some(code) = o.get_mut("code").filter(|c| c.is_object()) {
-        *code = json!(code.to_string());
+    for place in ["code", "spot"] {
+        if let Some(at) = o.get_mut(place).filter(|c| c.is_object()) {
+            *at = json!(at.to_string());
+        }
     }
     to_columns(&o, THREAD_COLUMNS)
 }
@@ -253,7 +261,7 @@ fn field_text(conn: &Connection, task_id: &str, field: CommentField) -> Result<O
         CommentField::Title => task.title,
         CommentField::Brief => task.brief,
         CommentField::Acceptance => task.acceptance,
-        CommentField::Node | CommentField::Code => String::new(),
+        CommentField::Node | CommentField::Code | CommentField::Mockup => String::new(),
         CommentField::PlanProse => scalar(
             conn,
             "SELECT prose FROM plans WHERE task_id = ?1",
@@ -269,7 +277,11 @@ fn field_text(conn: &Connection, task_id: &str, field: CommentField) -> Result<O
 fn thread_of(conn: &Connection, row: ThreadRow) -> Result<CommentThread> {
     let text = field_text(conn, &row.task_id, row.field)?;
     // The diff lives in git, not here: whoever shows a `code` thread finds its lines by the quote.
-    let unanchored = matches!(row.field, CommentField::Node | CommentField::Code);
+    // A mockup's words are in a file: a comment on it holds until the leader has answered.
+    let unanchored = matches!(
+        row.field,
+        CommentField::Node | CommentField::Code | CommentField::Mockup
+    );
     let anchor = match &text {
         Some(t) if !unanchored => locate(t, &row.quote, &row.prefix, &row.suffix),
         _ => None,
@@ -287,6 +299,7 @@ fn thread_of(conn: &Connection, row: ThreadRow) -> Result<CommentThread> {
         root_id: row.root_id,
         field: row.field,
         code: row.code,
+        spot: row.spot,
         quote: row.quote,
         prefix: row.prefix,
         suffix: row.suffix,
@@ -378,6 +391,9 @@ pub struct AddCommentParams {
     pub prefix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suffix: Option<String>,
+    /// Where on the mockup; goes with that field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot: Option<MockupSpot>,
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -501,8 +517,16 @@ impl Core {
                 return Err(validation("a comment on code needs its file and lines")
                     .hint("use comment.review"));
             }
+            if p.spot.is_some() != (p.field == CommentField::Mockup) {
+                return Err(
+                    validation("a comment on the mockup says where, and no other does")
+                        .hint("--field mockup --spot '{\"page\":\"#home\"}'"),
+                );
+            }
             let (mut quote, mut prefix, mut suffix) = (String::new(), String::new(), String::new());
-            if p.field != CommentField::Node {
+            if p.field == CommentField::Mockup {
+                quote = p.quote.clone().unwrap_or_default();
+            } else if p.field != CommentField::Node {
                 quote = p.quote.clone().unwrap_or_default();
                 if quote.is_empty() {
                     return Err(validation(format!(
@@ -541,6 +565,7 @@ impl Core {
                 task_id: task.id.clone(),
                 field: p.field,
                 code: None,
+                spot: p.spot.clone(),
                 quote,
                 prefix,
                 suffix,

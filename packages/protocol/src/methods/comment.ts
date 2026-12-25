@@ -5,6 +5,7 @@ import {
   CommentSchema,
   CommentThreadSchema,
   CommentThreadStateSchema,
+  MockupSpotSchema,
 } from '../entities/comment.ts';
 import { IdRefSchema, RunIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
@@ -17,15 +18,17 @@ const WRITE = { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_tas
 export const commentMethods = defineMethods('comment', {
   add: method({
     summary:
-      'Open a comment thread on quoted text of a task field (title, brief, acceptance, plan_prose) or on the whole node.',
+      'Open a comment thread on quoted text of a task field (title, brief, acceptance, plan_prose), on the whole node or on a spot of the mockup.',
     params: z.object({
       taskId: IdRefSchema,
       field: CommentFieldSchema,
-      /** The exact text commented on, as it is in the field now; omit for `node`. */
+      /** The exact text commented on, as it is in the field now; omit for `node`. For `mockup`: the element's text. */
       quote: z.string().max(2000).optional(),
       /** Up to ~32 characters before / after the quote, when the quote appears more than once. */
       prefix: z.string().max(200).optional(),
       suffix: z.string().max(200).optional(),
+      /** Only with `mockup`, and needed there (1.75.0). */
+      spot: MockupSpotSchema.optional(),
       body: Body,
       /** A short category for the thread (a plan check's finding kind). */
       label: z.string().min(1).max(40).optional(),
@@ -39,6 +42,7 @@ export const commentMethods = defineMethods('comment', {
       examples: [
         'capi comment add t_9c1d --field brief --quote "retry 3 times" --body "with backoff?"',
         'capi comment add t_9c1d --field node --body "split this in two"',
+        `capi comment add t_9c1d --field mockup --spot '{"page":"#home"}' --body "calmer, please"`,
       ],
     },
   }),
