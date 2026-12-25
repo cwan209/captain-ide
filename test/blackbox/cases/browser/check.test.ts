@@ -91,6 +91,22 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
       expect(phone).toMatchObject({ width: 390, sideways: 210, brokenImages: 1, settled: true });
       expect(desktop).toMatchObject({ width: 1280, sideways: 0, brokenImages: 1, settled: true });
       expect(desktop?.sidewaysInside).toEqual([{ element: "div.prices 'Lesson Price'", px: 120 }]);
+      // A verdict is held to it, so it stays with the event.
+      const { events } = await w.capJson<{
+        events: { type: string; payload: unknown }[];
+      }>`events tail --since 0`;
+      const look = events.find((e) => e.type === 'browser.acted');
+      expect(look?.payload).toMatchObject({
+        widths: [390, 1280],
+        cutOff: expect.arrayContaining([
+          {
+            element: "div.prices 'Lesson Price'",
+            px: 120,
+            width: 1280,
+            picture: desktop?.pictures[0],
+          },
+        ]) as unknown,
+      });
       expect(phone?.pictures.slice(0, 2).map(pngSize)).toEqual([
         [390, 844],
         [390, 1600],
