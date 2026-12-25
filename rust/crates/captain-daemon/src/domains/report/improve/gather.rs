@@ -71,7 +71,7 @@ pub(super) fn duration(ms: u64) -> String {
     }
 }
 
-fn one_line(text: &str, max: usize) -> String {
+pub(super) fn one_line(text: &str, max: usize) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
     clip(&words.join(" "), max)
 }
@@ -427,7 +427,7 @@ impl Report {
                             kind: FactKind::CheckFailed,
                             cost: Cost::default(),
                             text: one_line(&a.body, 260),
-                            shown: Shown::quoted(&one_line(&a.body, 120)),
+                            shown: shown::check_failed(&t.task.title, &a.body),
                             task_id: Some(t.task.id.clone()),
                         });
                     }
