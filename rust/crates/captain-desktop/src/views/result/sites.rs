@@ -85,16 +85,50 @@ const SERVERS: [&str; 12] = [
 /// Programs that run what a project named.
 const RUNNERS: [&str; 7] = ["npm", "pnpm", "yarn", "make", "just", "docker", "npx"];
 const STARTS: [&str; 7] = ["start", "serve", "server", "dev", "preview", "up", "run"];
-/// What a runner does besides starting: `npm run build`.
-const NO_START: [&str; 9] = [
-    "test", "tests", "lint", "build", "install", "migrate", "seed", "check", "init",
+/// What these do besides starting a page: `npm run build`, `python -m pytest`.
+const NO_START: [&str; 30] = [
+    "test",
+    "tests",
+    "pytest",
+    "unittest",
+    "e2e",
+    "lint",
+    "clippy",
+    "typecheck",
+    "fmt",
+    "format",
+    "vet",
+    "check",
+    "coverage",
+    "build",
+    "clean",
+    "install",
+    "pip",
+    "venv",
+    "mod",
+    "generate",
+    "init",
+    "migrate",
+    "makemigrations",
+    "migrations",
+    "upgrade",
+    "seed",
+    "createsuperuser",
+    "collectstatic",
+    "version",
+    "help",
 ];
 
-/// The command in backticks that starts the page, among the agent's words.
+/// The command in backticks or in a block of code that starts the page, among the agent's words.
 #[must_use]
 pub fn start(text: &str) -> Option<String> {
-    let spans = text.split('`').skip(1).step_by(2).map(str::trim);
-    spans.filter(|s| starts(s)).map(str::to_owned).next()
+    // Of a block, too, the words between are the odd ones: ``` is a pair of empty spans and one.
+    let mut spans = text.split('`').skip(1).step_by(2);
+    spans.find_map(|span| match span.split_once('\n') {
+        // The first line names the language.
+        Some((_, block)) => in_block(block),
+        None => with_folder(span),
+    })
 }
 
 /// Of the answers of its subtasks, the command that starts one of `sites`: a leader often names the
@@ -114,6 +148,45 @@ pub fn start_below<'a>(
         .find_map(|text| start(text).filter(|_| same(text)))
 }
 
+/// The line of `block` that starts the page, from the folder the lines before it went to.
+fn in_block(block: &str) -> Option<String> {
+    let mut folder = None;
+    for line in block.lines() {
+        // A shell at a prompt does not take what follows for a comment.
+        let line = line.split(" #").next().unwrap_or_default().trim();
+        let line = line.strip_prefix("$ ").unwrap_or(line);
+        if let Some(to) = line.strip_prefix("cd ") {
+            if let Some(whole) = with_folder(line).filter(|_| folder.is_none()) {
+                return Some(whole);
+            }
+            if folder.is_some() || !is_folder(to) {
+                return None;
+            }
+            folder = Some(to);
+        } else if starts(line) {
+            return Some(folder.map_or_else(|| line.to_owned(), |to| format!("cd {to} && {line}")));
+        }
+    }
+    None
+}
+
+/// `npm start`, or `cd web && npm start`.
+fn with_folder(command: &str) -> Option<String> {
+    let command = command.trim();
+    let then = command
+        .strip_prefix("cd ")
+        .and_then(|c| c.split_once("&&"))
+        .filter(|(to, _)| is_folder(to.trim()))
+        .map_or(command, |(_, then)| then.trim());
+    starts(then).then(|| command.to_owned())
+}
+
+/// Plain enough to be copied into a terminal unquoted.
+fn is_folder(to: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || "/._-~".contains(c);
+    !to.is_empty() && !to.starts_with('-') && to.chars().all(plain)
+}
+
 fn starts(command: &str) -> bool {
     // It is copied into a terminal: one line, nothing hidden after it.
     if command.contains(['\n', '\r', ';', '|', '&', '$', '>', '<']) {
@@ -125,8 +198,8 @@ fn starts(command: &str) -> bool {
         return false;
     };
     let rest: Vec<&str> = words.collect();
-    let parts = || rest.iter().flat_map(|w| w.split([':', '-', '.', '/']));
-    if parts().any(|w| NO_START.contains(&w)) || rest.is_empty() {
+    let parts = || rest.iter().flat_map(|w| w.split([':', '-', '.', '/', '_']));
+    if parts().any(|w| NO_START.contains(&w)) || matches!(rest[..], [] | ["-c" | "-e" | "-V", ..]) {
         return false;
     }
     SERVERS.contains(&program)
@@ -204,6 +277,47 @@ mod tests {
             r"cd '/a/it'\''s' && npm start"
         );
         assert_eq!(from_anywhere("npm start", Path::new("")), "npm start");
+    }
+
+    #[test]
+    fn the_command_in_a_block_of_code() {
+        let of = |block: &str| start(&format!("好了，`index.html` 能看。\n\n```{block}\n```\n"));
+        for (block, found) in [
+            ("bash\nnpm install\nnpm run dev", "npm run dev"),
+            ("\n$ npm start   # http://localhost:3000", "npm start"),
+            ("sh\ncd web\nnpm ci\nnpm run dev", "cd web && npm run dev"),
+            ("sh\ncd web && npm run dev", "cd web && npm run dev"),
+        ] {
+            assert_eq!(of(block).as_deref(), Some(found));
+        }
+        for block in [
+            "sh\ncd a\ncd b\nnpm start",
+            "sh\ncd $(x)\nnpm start",
+            "js\nconst a = 1",
+        ] {
+            assert_eq!(of(block), None, "{block}");
+        }
+        assert_eq!(
+            start("`cd web && npm start`").as_deref(),
+            Some("cd web && npm start")
+        );
+        assert_eq!(start("`cd $(x) && npm start`"), None);
+    }
+
+    #[test]
+    fn a_command_that_starts_no_page_is_passed_over() {
+        for c in [
+            "python -m pytest",
+            "python3 -m venv .venv",
+            "python manage.py createsuperuser",
+            "python3 scripts/seed_demo.py",
+            "cargo clippy",
+            "node --version",
+            "node -e 1",
+        ] {
+            let text = format!("`{c}` 过了，用 `python3 app.py` 启动。");
+            assert_eq!(start(&text).as_deref(), Some("python3 app.py"), "{c}");
+        }
     }
 
     #[test]
