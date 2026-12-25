@@ -2,7 +2,7 @@
 //! the review bar, the comment column and the task table. This file holds the state; `flow.rs`,
 //! `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use captain_client::CallOptions;
@@ -251,6 +251,7 @@ impl PlanPage {
         if self.store.read(cx).data().connected {
             self.notice.take_if(|(text, _)| was_offline(text));
         }
+        self.show_archiving(cx);
         let (root, bumps) = {
             let d = self.store.read(cx).data();
             (
@@ -301,6 +302,7 @@ impl PlanPage {
     /// Something was read: the page shows it.
     pub(super) fn landed(&mut self, cx: &mut Context<Self>) {
         self.compare(self.reading == 0, cx);
+        self.data.archiving = self.archiving_now(cx);
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.show_talk(cx);
@@ -310,6 +312,26 @@ impl PlanPage {
             self.send_picks(cx);
         }
         cx.notify();
+    }
+
+    /// The store marks a task before the first request goes out, and nothing is read again for that.
+    fn show_archiving(&mut self, cx: &mut Context<Self>) {
+        let now = self.archiving_now(cx);
+        if now != self.data.archiving {
+            self.data.archiving.clone_from(&now);
+            self.table.update(cx, |t, cx| t.show_archiving(now, cx));
+            cx.notify();
+        }
+    }
+
+    /// The store's list loses an archived task before this page has read its tree again: until then
+    /// the row stays as it is, or it would come back for a moment.
+    fn archiving_now(&self, cx: &App) -> HashSet<String> {
+        let d = self.store.read(cx).data();
+        let (all, was) = (self.data.nodes.iter(), &self.data.archiving);
+        all.filter(|n| d.is_archiving(&n.id) || (was.contains(&n.id) && d.node(&n.id).is_none()))
+            .map(|n| n.id.clone())
+            .collect()
     }
 
     /// The comments as the data has them now.

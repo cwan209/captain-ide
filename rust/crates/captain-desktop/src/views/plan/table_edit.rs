@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use captain_client::CallOptions;
-use gpui_kit::{AsyncWindowContext, Context, Entity, Window};
+use gpui_kit::{AsyncApp, AsyncWindowContext, Context, Entity, Window};
 use serde_json::{Value, json};
 
 use super::actions::{Action, action, refusal};
@@ -71,6 +71,11 @@ impl PlanPage {
             return self.run_merge(m, cx);
         }
         let store = self.store.clone();
+        // Before the first step: that may only be a wait, and the task goes in the last one.
+        let archived = e.archives().map(str::to_owned);
+        if let Some(id) = &archived {
+            store.update(cx, |s, cx| s.archiving(id, cx));
+        }
         cx.spawn_in(window, async move |this, cx| {
             let mut steps = e.steps.clone();
             let mut outcome = None;
@@ -122,6 +127,9 @@ impl PlanPage {
                     true,
                 ));
             }
+            if let Some(id) = &archived {
+                settle(&store, id, outcome.is_none(), cx);
+            }
             let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
             let _ = this.update_in(cx, |p, window, cx| {
                 if let (Some((why, _)), Some(typed), 0) = (&mut outcome, typed, i) {
@@ -130,12 +138,27 @@ impl PlanPage {
                         why.push_str(&tf!("（没存下的：{text}）", " (not saved: {text})"));
                     }
                 }
-                p.say(outcome.unwrap_or((ok, false)), cx);
+                let said = outcome.unwrap_or((ok, false));
+                if said.1 {
+                    p.data.archiving.clear();
+                }
+                p.say(said, cx);
                 p.reread(cx);
             });
         })
         .detach();
     }
+}
+
+/// The archiving of `id` is over: a refused or half done one leaves the task what it was.
+pub(super) fn settle(store: &Entity<Store>, id: &str, archived: bool, cx: &mut AsyncApp) {
+    store.update(cx, |s, cx| {
+        if archived {
+            s.archived(id, cx);
+        } else {
+            s.archive_failed(id, cx);
+        }
+    });
 }
 
 /// One call; a refusal in words.

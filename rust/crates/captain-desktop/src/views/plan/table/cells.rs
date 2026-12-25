@@ -28,6 +28,8 @@ use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::status::Status;
+use crate::views::status_mark::FADED;
 
 const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -46,12 +48,18 @@ fn id(cell: &str, task: &str) -> SharedString {
 
 impl TaskTable {
     pub(super) fn row(&self, r: &TaskRow, cx: &mut Context<Self>) -> AnyElement {
+        let archiving = self.data.archiving.contains(&r.id);
+        let mut says = format!("{} {}", r.number, r.title);
+        if archiving {
+            says = format!("{says} {}", Status::Archiving.label());
+        }
         // Facts on one line, done-when lines under the title: long checks get the full width.
         let line = v_flex()
             .id(id("row", &r.id))
             .w_full()
             .test_support()
-            .aria_label(SharedString::from(format!("{} {}", r.number, r.title)))
+            .aria_label(SharedString::from(says))
+            .when(archiving, |d| d.opacity(FADED))
             .gap_1()
             .px_2()
             .py_1p5()
@@ -169,7 +177,10 @@ impl TaskTable {
             )
             .children(self.group_fold(r, cx))
             // It was under all the rest of an opened task, where nobody looked for it.
-            .children(self.down_button(r, cx))
+            .children(
+                self.archiving_word(r, cx)
+                    .or_else(|| self.down_button(r, cx)),
+            )
             .into_any_element()
     }
 
@@ -431,6 +442,17 @@ impl TaskTable {
                     })),
             )
         }
+    }
+
+    fn archiving_word(&self, r: &TaskRow, cx: &Context<Self>) -> Option<AnyElement> {
+        self.data.archiving.contains(&r.id).then(|| {
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(Status::Archiving.label())
+                .into_any_element()
+        })
     }
 
     /// 继续拆分.

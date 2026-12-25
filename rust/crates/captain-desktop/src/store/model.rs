@@ -372,6 +372,8 @@ pub struct Data {
     /// The tasks the person is archiving ([`super::Store::archiving`]); what is under one goes with
     /// it, so ask [`Data::is_archiving`].
     pub archiving: HashSet<String>,
+    /// Those of them whose subtasks do not go with them.
+    pub archiving_alone: HashSet<String>,
 }
 
 /// How far a check is.
@@ -542,11 +544,11 @@ impl Data {
         let mut at = Some(id);
         // A loop in bad data must end.
         for _ in 0..64 {
-            let Some(id) = at else { return false };
-            if self.archiving.contains(id) {
+            let Some(up) = at else { return false };
+            if self.archiving.contains(up) && (up == id || !self.archiving_alone.contains(up)) {
                 return true;
             }
-            at = self.node(id).and_then(|n| n.parent_id.as_deref());
+            at = self.node(up).and_then(|n| n.parent_id.as_deref());
         }
         false
     }

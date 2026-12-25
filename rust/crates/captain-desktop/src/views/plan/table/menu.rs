@@ -178,10 +178,12 @@ impl TaskTable {
         let next = self.next_sibling(&n);
         let merged = next.as_ref().map(|b| merge(&self.data, &n, b));
         let asked = take_out_question(&self.data, &n);
+        let going = |id: &str| self.data.archiving.contains(id);
         let mut menu = Menu::new();
         if starts_alone(&self.data, &n) {
             menu = menu
                 .item("approve", t!("批准并开始", "Approve and start"), Some('g'))
+                .disabled(going(&n.id))
                 .separator();
         }
         menu = menu
@@ -206,7 +208,9 @@ impl TaskTable {
                 t!("让负责人继续拆分", "Have the leader break it down"),
                 Some('b'),
             )
-            .disabled(!can_break_down(&self.data, &n) || is_asked(&self.data, &n.id))
+            .disabled(
+                going(&n.id) || !can_break_down(&self.data, &n) || is_asked(&self.data, &n.id),
+            )
             .separator()
             .item(
                 "merge",
@@ -219,6 +223,9 @@ impl TaskTable {
             Some(Err(_)) => menu,
             None => menu.disabled(true),
         };
+        if going(&n.id) || next.as_ref().is_some_and(|b| going(&b.id)) {
+            menu = menu.disabled(true);
+        }
         let menu = menu
             .item("up", t!("上移", "Move up"), Some('u'))
             .item("down", t!("下移", "Move down"), Some('j'))
@@ -250,7 +257,8 @@ impl TaskTable {
                 },
                 Some('d'),
             )
-            .confirm(asked.clone());
+            .confirm(asked.clone())
+            .disabled(going(&n.id));
         let this = cx.entity().downgrade();
         let pick_it: Pick = Rc::new(move |which, window: &mut Window, cx: &mut App| {
             let (n, merged) = (n.clone(), merged.clone());
