@@ -23,6 +23,11 @@ use crate::domains::captain::pr_words::{
 };
 use crate::domains::git::ship::recheck::pending;
 use crate::domains::sources::pr_checks::has_checks;
+use crate::domains::text::clip;
+
+/// How many of their later messages the agent is shown, and how much of each.
+const SINCE: usize = 8;
+const SINCE_CHARS: usize = 200;
 
 /// Such words, and the task whose PR they are for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +35,8 @@ pub(super) struct Standing {
     /// The message that says it.
     pub message: String,
     pub words: String,
+    /// What they wrote since, and on the task: no list of words knows every way to say "not yet".
+    since: Vec<String>,
     /// The task that has the PR, and the top one it belongs to.
     task: String,
     pub root: String,
@@ -176,6 +183,12 @@ pub(super) fn standing(c: &Core, url: &str) -> Result<Option<Standing>, CaptainE
     let Some(m) = said_for(&page.items, &root.id, &tops, &beside) else {
         return Ok(None);
     };
+    let later = page.items.iter().skip_while(|i| i.id != m.id).skip(1);
+    let since: Vec<String> = later
+        .filter(|i| spoken(i, &page.items))
+        .map(|i| i.body.clone())
+        .chain(beside.iter().filter(|w| **w != m.body).cloned())
+        .collect();
     // A card on this PR that they answered with anything but "merge".
     let cards = c.ask_all(&AskListParams {
         state: Some(AskState::Answered),
@@ -191,9 +204,26 @@ pub(super) fn standing(c: &Core, url: &str) -> Result<Option<Standing>, CaptainE
     Ok((!cards.iter().any(no)).then(|| Standing {
         message: m.id.clone(),
         words: m.body.clone(),
+        since,
         task: task.to_owned(),
         root: root.id.clone(),
     }))
+}
+
+/// Their newest words since the order, for the agent to judge: a card when they hold it up.
+fn since(words: &[String]) -> String {
+    if words.is_empty() {
+        return String::new();
+    }
+    let newest = words.iter().rev().take(SINCE).rev();
+    let lines: Vec<String> = newest
+        .map(|w| w.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|w| format!("- {}", clip(&w, SINCE_CHARS)))
+        .collect();
+    format!(
+        "\nBut read what they wrote since. When any of it, in whatever words, wants this looked at first, held, merged by themselves or not merged, do not merge: ask on a card.\n{}\n",
+        lines.join("\n")
+    )
 }
 
 /// GitHub's word on one check: of its own kind, or a commit status.
@@ -309,19 +339,20 @@ impl Captain {
             })?;
             let mut found = Vec::new();
             for a in prs.iter().filter(|a| a.created_by == "system") {
-                found.extend(standing(c, &a.ref_)?.map(|s| (a.ref_.clone(), s.words)));
+                found.extend(standing(c, &a.ref_)?.map(|s| (a.ref_.clone(), s)));
             }
             Ok(found)
         })?;
-        let Some((_, words)) = found.first() else {
+        let Some((_, said)) = found.first() else {
             return Ok(String::new());
         };
-        let words = words.replace('\'', "'\\''");
+        let since = since(&said.since);
+        let words = said.words.replace('\'', "'\\''");
         let runs: Vec<String> = (found.iter().rev())
             .map(|(url, _)| format!("capi captain pr merge {url} --words '{words}'"))
             .collect();
         Ok(format!(
-            "\nThe person said to merge it when it is done, without asking them. So do not ask and do not list it as waiting for them, whatever else stands here. Once its checks have passed, run:\n{}",
+            "\nThe person said to merge it when it is done, without asking them. So do not ask and do not list it as waiting for them, whatever else stands here.{since} Once its checks have passed, run:\n{}",
             runs.join("\n")
         ))
     }
