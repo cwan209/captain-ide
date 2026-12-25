@@ -32,6 +32,7 @@ use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
 use crate::domains::sources::pace::PrMoved;
 use crate::domains::subscriptions::answered::close_answered;
+use crate::domains::subscriptions::own_words::remember;
 use crate::run_control::short_id;
 
 /// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
@@ -411,6 +412,7 @@ impl Captain {
             Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
             Action::Close => drop(gh(&["pr", "close", url]).await?),
             Action::Comment => {
+                remember(&self.opts.home, text, self.rt.clock.now_ms());
                 drop(gh(&["pr", "comment", url, &format!("--body={text}")]).await?);
             }
             Action::Label => {
