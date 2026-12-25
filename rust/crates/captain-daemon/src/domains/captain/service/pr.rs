@@ -240,7 +240,7 @@ fn card_hint(p: &PrOrder) -> String {
     let several = if more {
         ""
     } else {
-        ". For several PRs one card will do when its question says how many and nothing else beside the full URL of each (\"Merge these 3 PRs in this order? <url> <url> <url>\"): then run this once for each"
+        ". For several PRs one card will do when its first sentence only asks, with how many or the number of each (\"Merge #2 and #3?\"), the full URL of every one follows (you may say a few words about each there), and a choice only says what to do (\"Merge both\", \"Merge #2 and #3\", \"Merge #2\"): then run this once for each"
     };
     format!(
         "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}"
