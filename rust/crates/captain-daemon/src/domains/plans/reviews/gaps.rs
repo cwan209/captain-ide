@@ -27,6 +27,8 @@ const UNREAD_MS: i64 = 3_000;
 pub(super) struct Told {
     times: u32,
     at_ms: i64,
+    /// What the refused submit said.
+    note: Option<String>,
 }
 
 /// From this many subtasks on, the person needs an introduction to find their way.
@@ -162,14 +164,21 @@ impl PlanReviews {
 
     /// Refuses the submit while the plan has gaps, [`MOST_REFUSALS`] times. How it is split is said
     /// with the first refusal only: there the leader may have a reason, which is taken (Luke 12/25).
-    pub(super) fn refuse_gaps(&self, root_id: &str, gaps: &Gaps) -> Result<(), CaptainError> {
+    pub(super) fn refuse_gaps(
+        &self,
+        root_id: &str,
+        gaps: &Gaps,
+        note: Option<&str>,
+    ) -> Result<(), CaptainError> {
         let mut told = self
             .told_gaps
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let told = told.entry(root_id.to_owned()).or_default();
         let now = self.rt.clock.now_ms();
-        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS;
+        // Another note is an answer to the refusal: a leader gave its reason within three seconds and
+        // was sent back for the same again (real Claude, 12/25).
+        let unread = told.times > 0 && now - told.at_ms < UNREAD_MS && told.note.as_deref() == note;
         let read = told.times - u32::from(unread);
         let mut left = gaps.opening.clone();
         if read == 0 {
@@ -192,6 +201,7 @@ impl PlanReviews {
             *told = Told {
                 times: read + 1,
                 at_ms: now,
+                note: note.map(str::to_owned),
             };
         }
         let id = short_id(root_id);

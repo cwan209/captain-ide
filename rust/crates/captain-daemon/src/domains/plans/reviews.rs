@@ -158,7 +158,7 @@ impl PlanReviews {
             };
             Ok((tree, open, by_person, gaps))
         })?;
-        self.refuse_gaps(&tree.root.task.id, &gaps)?;
+        self.refuse_gaps(&tree.root.task.id, &gaps, p.note.as_deref())?;
         let note = gaps::noted(p.note.as_deref(), &gaps);
         let body = review_body(&tree.root, note.as_deref(), by_person);
         if let Some(open) = open {

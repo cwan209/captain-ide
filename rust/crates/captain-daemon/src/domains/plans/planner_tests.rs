@@ -389,6 +389,20 @@ async fn a_leader_that_does_not_group_gets_through_and_the_card_says_so() {
     let e = submit(&h, &l, &root).await.unwrap_err();
     assert!(e.message.contains("side by side"), "{}", e.message);
     assert!(e.message.contains("that goes through"), "{}", e.message);
+    // A reason given at once is an answer; the same words again are not.
+    assert!(submit(&h, &l, &root).await.is_err());
+    let why = json!({"id": root, "note": "Seven pages with nothing in common."});
+    let review = as_leader(&h, &l, "plan.submit", why).await["ask"].clone();
+    let body = review["body"].as_str().unwrap();
+    assert!(body.contains("nothing in common"), "{body}");
+    assert!(!body.contains("side by side"), "{body}");
+    h.ok(
+        "ask.answer",
+        json!({"id": review["id"], "text": "one more look"}),
+    )
+    .await;
+    settle().await;
+    assert!(submit(&h, &l, &root).await.is_err());
     h.rt.clock.advance(60_000);
     let review = submit(&h, &l, &root).await.unwrap()["ask"].clone();
     let body = review["body"].as_str().unwrap();
