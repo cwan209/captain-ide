@@ -115,22 +115,44 @@ const LANDS_WITHIN_MS = 2 * 60_000;
 export function ahead(json: unknown, own: string[], since: Date, now: Date): string[] {
   const found = new Set<string>();
   const startedAgain = new Set<string>();
-  for (const run of list(field(json, 'workflow_runs'))) {
+  for (const { prs, at, landing } of merges(json, now))
+    for (const n of prs) {
+      if (own.includes(n)) continue;
+      if (!(at < since)) startedAgain.add(n);
+      else if (landing) found.add(n);
+    }
+  return [...found].filter((n) => !startedAgain.has(n)).sort((x, y) => Number(x) - Number(y));
+}
+
+/**
+ * The re-test of an older merge that is landing this PR. Two merges of one PR, each with others beside
+ * it, waited for each other for 50 minutes (12/25).
+ */
+export function takenBy(json: unknown, pr: string, since: Date, now: Date): string | undefined {
+  return merges(json, now).find((m) => m.landing && m.at < since && m.prs.includes(pr))?.url;
+}
+
+interface Merge {
+  prs: string[];
+  /** When it began: later re-tests keep that time. */
+  at: Date;
+  landing: boolean;
+  url: string;
+}
+
+function merges(json: unknown, now: Date): Merge[] {
+  return list(field(json, 'workflow_runs')).flatMap((run) => {
+    const [, prs, at] =
+      /^Re-test ((?:#\d+ ?)+) at ([^\s/]+)/.exec(text(run, 'display_title')) ?? [];
+    if (prs === undefined || at === undefined) return [];
     const landing =
       field(run, 'status') !== 'completed' ||
       (field(run, 'conclusion') === 'success' &&
         now.getTime() - new Date(text(run, 'updated_at')).getTime() < LANDS_WITHIN_MS);
-    const [, theirs, at] =
-      /^Re-test ((?:#\d+ ?)+) at ([^\s/]+)/.exec(text(run, 'display_title')) ?? [];
-    if (theirs === undefined || at === undefined) continue;
-    const older = new Date(at) < since;
-    for (const n of theirs.match(/\d+/g) ?? []) {
-      if (own.includes(n)) continue;
-      if (!older) startedAgain.add(n);
-      else if (landing) found.add(n);
-    }
-  }
-  return [...found].filter((n) => !startedAgain.has(n)).sort((x, y) => Number(x) - Number(y));
+    return [
+      { prs: prs.match(/\d+/g) ?? [], at: new Date(at), landing, url: text(run, 'html_url') },
+    ];
+  });
 }
 
 export interface Run {
