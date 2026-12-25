@@ -309,6 +309,7 @@ impl Tasks {
         let out = self.store.command(call, |c, ctx| {
             decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
             decided::refuse_dropping(c, &call.caller, &p.id, p.patch.intent)?;
+            decided::refuse_leaving_open(c, &call.caller, &p.id, p.patch.intent)?;
             c.task_update(ctx, &p)
         })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).

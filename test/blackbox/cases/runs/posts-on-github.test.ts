@@ -83,6 +83,10 @@ describe.skipIf(!realDaemonAvailable())('words on GitHub', { timeout: 120_000 },
     expect(await before(`gh pr comment ${PR} --body 'All done'`)).toContain('did not agree');
     expect(await cards(w)).toEqual([]);
     expect(posted(w)).toHaveLength(1);
+    // A yes may be typed.
+    expect(await before(`gh pr comment ${PR} --body 'Try it now'`)).toContain('"deny"');
+    await w.capJson`ask answer ${(await cards(w))[0]?.id ?? ''} --text ${'好的，发吧'}`;
+    await until('the second post', () => Promise.resolve(posted(w)[1]));
     // Looking is free.
     expect(await before(`gh pr view ${PR} --comments`)).toBe('');
   });

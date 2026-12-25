@@ -5,7 +5,7 @@
 //! as a request of the person.
 
 use captain_adapters::Origin;
-use captain_core::{Ask, TaskIntent, TaskNode};
+use captain_core::{Ask, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -77,10 +77,14 @@ impl Watchdog {
         sent
     }
 
-    /// Takes back "blocked" from a task with subtasks, which then start. Whether it was that.
+    /// Takes back "blocked" from a task that has no worker to go on. Whether it was that.
     fn lift(&self, task: &str) -> Result<bool, CaptainError> {
-        let held = |t: &TaskNode| t.task.intent == TaskIntent::Blocked && t.child_count > 0;
-        if !self.store.query(|c| Ok(held(&c.task_get(task)?.task)))? {
+        let held = self.store.query(|c| {
+            let t = c.task_get(task)?.task;
+            Ok(t.task.intent == TaskIntent::Blocked
+                && (t.child_count > 0 || last_worker(c, task)?.is_none()))
+        })?;
+        if !held {
             return Ok(false);
         }
         self.store.move_task(task, |_, t| {

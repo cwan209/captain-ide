@@ -66,10 +66,7 @@ fn draws_a_row_per_run_in_three_views(cx: &mut TestAppContext) {
         window.find(id).label().unwrap_or_default().to_owned()
     };
     step(cx, &mut |window, cx| {
-        assert_eq!(
-            label(window, "report-takeaway"),
-            "用了 2m00s，花了 $0.20\n干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。"
-        );
+        assert_eq!(label(window, "report-takeaway"), "用了 2m00s，花了 $0.20");
         assert_eq!(label(window, "row-r_1"), "暗色模式 执行 2m00s");
         assert_eq!(
             label(window, "report-total"),

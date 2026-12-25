@@ -351,7 +351,7 @@ impl TaskTable {
             .children(down.then(|| {
                 div()
                     .text_color(Tone::Caution.hsla(cx))
-                    .child(t!("会继续拆分", "Will be broken down"))
+                    .child(t!("已让负责人看怎么拆", "The leader looks at it"))
             }))
             .children(ready.then(|| {
                 div()
