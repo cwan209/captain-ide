@@ -1,5 +1,5 @@
-// Luke 12/25: "merge it when it is done", said with a wish, holds for the task made from it, and
-// for no other: merged by itself once it is checked, green and without conflicts.
+// Luke 12/25: "merge it when it is done" holds for the one task it was said for: Quoll keeps it with the
+// person's words, and the PR is merged by itself once it is checked, green and without conflicts.
 import type { CaptainMessage, Task } from '@captain/protocol';
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -11,8 +11,8 @@ afterEach(closeAllWorlds);
 
 const WISH = '加一个问候语，做完不用问我，直接合并';
 const URL = 'https://github.com/acme/app/pull/1';
-const RUN = `capi captain pr merge ${URL} --words '${WISH}`;
-const MERGE = `${RUN}'`;
+const WORDS = '做完不用问我，直接合并';
+const MERGE = `capi captain pr merge ${URL} --words '${WORDS}'`;
 
 async function until(what: string, fn: () => Promise<boolean> | boolean): Promise<void> {
   const end = Date.now() + 30_000;
@@ -81,7 +81,8 @@ async function wished(wish: string) {
   };
   const told = async (text: string) =>
     (await rows(w)).filter((m) => m.origin === 'agent' && m.body.includes(text));
-  return { w, task, show, finish, told };
+  const keep = (more: string) => asQuoll(w, `capi captain merge-when-done ${task.id} ${more}`);
+  return { w, show, finish, told, keep };
 }
 
 /**
@@ -99,10 +100,11 @@ async function mergeAfterCheck(w: World): Promise<string> {
 
 describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 120_000 }, () => {
   test('holds for that task, once GitHub has nothing against it', async () => {
-    const { w, show, finish, told } = await wished(WISH);
+    const { w, show, finish, told, keep } = await wished(WISH);
+    expect(await keep(`--words '${WORDS}'`)).toContain('for this task only');
     expect(await asQuoll(w, MERGE)).not.toContain('已合并');
     await finish();
-    await until('the news', async () => (await told(RUN)).length > 0);
+    await until('the news', async () => (await told(MERGE)).length > 0);
 
     for (const now of [
       { checks: 'PENDING' },
@@ -121,7 +123,7 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
     expect(await told(free)).toEqual([]);
     await show({ checks: 'SUCCESS' });
     await until('the word that it can go on', async () => (await told(free)).length > 0);
-    expect((await told(free))[0]?.body).toContain(RUN);
+    expect((await told(free))[0]?.body).toContain(MERGE);
     expect((await told(free))[0]?.body).toContain(`do not merge: ask on a card.\n- ${later}\n`);
 
     // A commit the check did not see.
@@ -135,9 +137,11 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
   });
 
   test('does not hold for another task, nor once it is taken back', async () => {
-    const { w, show, finish, told } = await wished(WISH);
+    const { w, show, finish, told, keep } = await wished(WISH);
+    expect(await keep(`--words '做完不用再问，自动合并'`)).toContain('did not say this');
+    await keep(`--words '${WORDS}'`);
     await finish();
-    await until('the news', async () => (await told(RUN)).length > 0);
+    await until('the news', async () => (await told(MERGE)).length > 0);
     const { task } = await w.capJson<{
       task: Task;
     }>`task new Farewell --phase approved --brief bye --acceptance ok`;
@@ -151,7 +155,31 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
 
     await show({});
     await say(w, '先别合，我想看看');
+    expect(await asQuoll(w, MERGE)).toContain('they wrote since: 先别合');
+    // It names no task, so Quoll cannot say that it is about another one.
+    expect(await keep(`--not-about '先别合'`)).toContain('name no task');
+    expect(await keep('--off')).toContain('Off');
     expect(await asQuoll(w, MERGE)).not.toContain('已合并');
     expect(merges(w)).toEqual([]);
+  });
+
+  // Real Claude, 12/25: "hours 那个，合了吧" made Quoll break its word on two other tasks.
+  test('words about other tasks do not end it', async () => {
+    const { w, show, finish, told, keep } = await wished(WISH);
+    await keep(`--words '${WORDS}'`);
+    await say(w, 'hours 写表格那个，合了吧');
+    await say(w, 'categories 那个还是等 Rosa 明天点头再说');
+    await finish();
+    const asks = 'If that is about this task, or may be, ask on a card.';
+    await until('the news', async () => (await told(asks)).length > 0);
+    await show({});
+    expect(await asQuoll(w, MERGE)).toContain('they wrote since: categories');
+    expect(await keep(`--not-about '等 Rosa 明天点头再说'`)).toContain(MERGE);
+    expect(await asQuoll(w, MERGE)).toContain('已合并');
+  });
+
+  test('is not kept with a condition', async () => {
+    const { keep } = await wished('加一个问候语，做完直接合并，除非动到数据格式');
+    expect(await keep(`--words '做完直接合并'`)).toContain('Do not promise it');
   });
 });

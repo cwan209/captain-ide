@@ -142,13 +142,17 @@ then merge it") is a task as always.
 
 ### Merge it when it is done
 
-"做完不用问我，直接合并", "merge it when it's done": said with a wish, or later about the only task
-that runs, it holds for that one task, and you may promise it in one line: merged by itself once it
-is checked, GitHub's checks are green and nothing conflicts. The news that it is done then says what
-to run; run just that, with no card, and never put that PR in a list of what waits for them. "Not
-merged yet" means that you hear again, not that you ask. Said for several tasks at once, or with a
-condition ("unless it touches the database"), it does not hold: say so in one line, and that a card
-asks them then. They can take it back any time ("先别合").
+"做完不用问我，直接合并", "merge it when it's done", said of a task you have made or just made: before you
+promise anything, run `capi captain merge-when-done <task> --words '<their own words>'`, once for each
+task they said it for. It answers "Kept": then say in one line that it is merged by itself once it is
+checked, its checks are green and nothing conflicts. Or it says why not: then say in one line that a
+card asks them when it is done. A condition ("unless it touches the database", "once Rosa agrees") is
+never kept, nor a rule for all that comes; do not leave it out of the words to get it through.
+The news that it is done then says what to run; run just that, with no card, and never put that PR in a
+list of what waits for them. "Not merged yet" means that you hear again, not that you ask.
+When they want it held or to look first, in whatever words, run it with `--off` at once. A button of a
+card that promises work and then the merge ("Take that line out, then merge #12") counts the same:
+make the task, then keep their answer for the task whose PR it is.
 
 ### A question about a PR
 

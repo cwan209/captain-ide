@@ -17,7 +17,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 pub(super) use service::pr_list::{is_listed, prs_at_hand};
-pub use service::{Captain, CaptainOptions, Mode, PrOrder, ReadPr, captain_policy, drafts_dir};
+pub use service::{
+    Captain, CaptainOptions, MergeWhenDone, Mode, PrOrder, ReadPr, captain_policy, drafts_dir,
+};
 
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::runs::RunsDomain;
@@ -137,6 +139,13 @@ impl Domain for CaptainDomain {
             c.read_pr(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
                 .await
         });
+        let c = Arc::clone(&self.captain);
+        reg.sync(
+            "captain.mergeWhenDone",
+            move |p: MergeWhenDone, call: &Call| {
+                c.merge_when_done(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
+            },
+        )?;
         handler!(reg, self, "captain.pr", |c, p: PrOrder, call| {
             c.pr(call.caller.run.as_ref().map(|r| r.id.as_str()), &p)
                 .await

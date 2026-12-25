@@ -40,6 +40,7 @@ mod pr_awaited;
 mod pr_begun;
 mod pr_grew;
 pub(super) mod pr_list;
+mod pr_promised;
 mod pr_read;
 mod pr_stacked;
 mod pr_theirs;
@@ -59,6 +60,7 @@ mod upkeep;
 
 pub use policy::{captain_policy, drafts_dir};
 pub use pr::PrOrder;
+pub use pr_promised::MergeWhenDone;
 pub use pr_read::ReadPr;
 
 use policy::{drafts_pointer, with_drafts};
@@ -218,6 +220,7 @@ pub struct Captain {
     done_news: done_news::Waiting,
     ended_prs: pr_list::Ended,
     merge_refused: pr_when_ready::Refused,
+    merge_promises: pr_promised::Promises,
     /// Answers Captain may not have heard yet, with who gave them (`answers.rs`).
     untold: InFlightFile<String>,
     unrecorded: unrecorded::Rows,
@@ -263,6 +266,7 @@ impl Captain {
         let unrecorded = unrecorded::Rows::new(&opts.home);
         let ended_prs = pr_list::Ended::new(&opts.home);
         let merge_refused = pr_when_ready::Refused::new(&opts.home);
+        let merge_promises = pr_promised::Promises::new(&opts.home);
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -299,6 +303,7 @@ impl Captain {
             done_news: done_news::Waiting::default(),
             ended_prs,
             merge_refused,
+            merge_promises,
             untold,
             unrecorded,
             pr_orders,

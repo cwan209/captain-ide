@@ -10,6 +10,7 @@ use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
 use super::Captain;
+use super::pr_promised::Kept;
 use super::pr_when_done::{at_check, standing};
 use crate::clock::ms_from_iso;
 use crate::domains::sources::pr_checks::{has_checks, last_look};
@@ -80,9 +81,14 @@ fn next(pr: &PrStatus, ci: bool) -> Next {
 }
 
 /// What to do about the PR at `url`, and its top task.
-fn look(c: &Core, url: &str, later: &Later) -> Result<(Next, String), CaptainError> {
+fn look(
+    c: &Core,
+    url: &str,
+    later: &Later,
+    promised: &HashMap<String, Kept>,
+) -> Result<(Next, String), CaptainError> {
     // Taken back meanwhile, or the task is gone.
-    let Some(s) = standing(c, url)? else {
+    let Some(s) = standing(c, url, promised)?.filter(|s| s.against.is_empty()) else {
         return Ok((Next::Drop, String::new()));
     };
     let at = at_check(c, &s)?;
@@ -116,6 +122,7 @@ impl Captain {
             return;
         }
         let now = self.rt.clock.now_ms();
+        let promised = self.merge_promises.all();
         for (url, later) in waiting {
             let forget = || {
                 self.merge_refused.0.update(|m| {
@@ -129,7 +136,7 @@ impl Captain {
             if later.told {
                 continue;
             }
-            match self.store.query(|c| look(c, &url, &later)) {
+            match self.store.query(|c| look(c, &url, &later, &promised)) {
                 Ok((Next::Wait, _)) => {}
                 Ok((Next::Drop, _)) => forget(),
                 Ok((Next::Say, root)) => {
