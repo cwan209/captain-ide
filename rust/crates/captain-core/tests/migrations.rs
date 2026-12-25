@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::Path;
 
-use captain_core::{Core, MIGRATIONS, OpenOptions};
+use captain_core::{Core, MIGRATIONS, Migration, OpenOptions};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
 
@@ -455,4 +455,36 @@ fn an_upgrade_that_cannot_copy_the_database_first_says_what_it_needs() {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(v, 12, "still the old one");
+}
+
+#[test]
+fn an_upgrade_the_disk_was_too_full_for_asks_for_room_not_for_the_older_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let open = |migrations: &'static [Migration]| {
+        let opts = OpenOptions {
+            backups_dir: Some(dir.path().join("backups")),
+            now: Some("2026-12-25T00:00:00.000Z".into()),
+            migrations: Some(migrations),
+        };
+        Core::open(&path, &opts).map(drop)
+    };
+    open(&MIGRATIONS[..12]).unwrap();
+    let full = |version| Migration {
+        version,
+        name: "full",
+        sql: "PRAGMA max_page_count = 1; CREATE TABLE big AS SELECT zeroblob(5000000) AS x;",
+    };
+    // At its first step, and after one that went through.
+    for (kept, done) in [("is unchanged (v12)", 12), ("before is in", 13)] {
+        let mut steps = MIGRATIONS[..done].to_vec();
+        steps.push(full(i64::try_from(done).unwrap() + 1));
+        let e = open(steps.leak()).unwrap_err();
+        assert!(e.body.message.contains("disk is full"), "{e}");
+        let hint = e.body.hint.unwrap();
+        assert!(hint.contains(kept), "{hint}");
+        assert!(hint.contains("start Quoll again"), "{hint}");
+        assert!(!hint.contains("--allow-downgrade"), "{hint}");
+    }
+    open(MIGRATIONS).unwrap();
 }

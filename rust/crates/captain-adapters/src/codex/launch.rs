@@ -1,7 +1,7 @@
 //! How a Codex run starts (codex-cli 0.180.0): its terminal, with everything of Quoll's given as
 //! `-c` values, so the person's own `~/.codex` is read but never written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
@@ -60,6 +60,16 @@ fn approvals(p: &RunPolicy) -> [String; 2] {
     ]
 }
 
+/// Codex asks about every new directory; this one Quoll made, or the person chose it. It looks for
+/// the real path: under a symbolic link it stopped at its question (Mac mini, 12/25).
+fn trusted(cwd: &str) -> String {
+    let real = std::fs::canonicalize(cwd).ok();
+    let dirs = real.map(|p| p.display().to_string()).into_iter();
+    let dirs: BTreeSet<String> = dirs.chain([cwd.to_owned()]).collect();
+    let trust = table([("trust_level", string("trusted"))]);
+    table(dirs.iter().map(|d| (d, trust.clone())))
+}
+
 pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
     if spec.role == AgentRole::Captain || spec.interactive == Some(false) {
         return Err(PlanError(format!(
@@ -78,11 +88,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
 
     let mut config = vec![
         format!("developer_instructions={}", string(&instructions(spec))),
-        // Codex asks about every new directory; this one Quoll made, or the person chose it.
-        format!(
-            "projects={}",
-            table([(&spec.cwd, table([("trust_level", string("trusted"))]))])
-        ),
+        format!("projects={}", trusted(&spec.cwd)),
         // A repository's rules are often in Claude's file alone.
         format!(
             "project_doc_fallback_filenames={}",

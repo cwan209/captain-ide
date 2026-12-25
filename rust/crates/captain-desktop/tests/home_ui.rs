@@ -570,3 +570,38 @@ fn a_narrow_window_leaves_the_width_to_the_chat(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("tray").is_some()));
     assert_eq!(chat(cx), alone, "the tray lies over the page");
 }
+
+/// Escape in the chat's box went to the open card: its box was emptied, the keyboard moved to it, and
+/// the next number typed answered the card for good.
+#[gpui_kit::test]
+fn escape_in_the_chat_leaves_the_card_and_the_keyboard_alone(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.loose_asks[0].kind = "question".into();
+    d.loose_asks[0].body = "发出去吗？".into();
+    d.loose_asks[0].options = vec!["发".into(), "先不发".into()];
+    let app = support::open(cx, d);
+    app.window(cx, |w, cx| {
+        w.click("ask-a_1-input", cx);
+        w.input("等我看看", cx);
+        w.click("captain-input", cx);
+        w.press("escape", cx);
+        w.input("1", cx);
+        w.press("1", cx);
+    });
+    support::wait(cx, 600);
+    let calls = app.calls(cx);
+    assert!(calls.iter().all(|c| !c.method.starts_with("ask.")));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    support::wait(cx, 600);
+    let calls = app.calls(cx);
+    let said = calls.iter().find(|c| c.method == "captain.send").unwrap();
+    assert!(said.params["text"].as_str().unwrap().starts_with('1'));
+    app.window(cx, |w, cx| {
+        w.click("ask-a_1-input", cx);
+        w.press("enter", cx);
+    });
+    support::wait(cx, 600);
+    let calls = app.calls(cx);
+    let answer = calls.iter().find(|c| c.method == "ask.answer").unwrap();
+    assert_eq!(answer.params["text"], "等我看看");
+}

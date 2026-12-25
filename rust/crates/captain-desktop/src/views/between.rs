@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Context, Entity, Subscription, Task};
 
 use crate::store::Store;
-use crate::store::model::Data;
+use crate::store::model::{Data, Run};
+use crate::views::sidebar::rollup::awaits_word;
 use crate::views::status::{Status, live};
 
 const MOMENT: Duration = Duration::from_secs(30);
@@ -37,8 +38,12 @@ impl Steps {
             match Status::now(d, n) {
                 is if is == Status::Idle || (is == Status::Todo && part) => {
                     let began = since.get(&n.id).copied().or_else(|| {
-                        // Its agent is gone: somebody stopped it, and that shows at once.
-                        let stopped = *was.get(&n.id)? && !runs;
+                        // Its agent is gone: somebody stopped it, and that shows at once. The one
+                        // above parts that are all done has only finished: until the check of the
+                        // whole began, it asked "Say what is missing" (real Claude, 12/25).
+                        let finished =
+                            awaits_word(d, n) && !d.run_of(n).is_some_and(Run::stopped_by_person);
+                        let stopped = *was.get(&n.id)? && !runs && !finished;
                         (!stopped).then_some(now)
                     });
                     if let Some(at) = began.filter(|at| now.duration_since(*at) < MOMENT) {
@@ -96,7 +101,7 @@ impl Between {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::model::{Node, Run};
+    use crate::store::model::Node;
     use crate::views::sidebar::rollup::Rollup;
     use crate::views::task::fixtures::{get, tree};
 
@@ -166,6 +171,44 @@ mod tests {
         assert_eq!(status(&handed), Status::Running);
         handed.between = steps.look(&handed, now + Duration::from_secs(40));
         assert_eq!(status(&handed), Status::Idle);
+    }
+
+    #[test]
+    fn a_whole_task_whose_last_part_is_done_is_about_to_be_checked() {
+        let top = |part: &str| {
+            let mut d = worker("exited", part);
+            d.nodes.retain(|n| n.id == "t_1" || n.id == "t_3");
+            set(&mut d, "t_3", |n| n.parent_id = Some("t_1".into()));
+            set(&mut d, "t_1", |n| {
+                n.display_state = "todo".into();
+                n.child_count = 1;
+                n.badges.total = 1;
+                n.current_run_id = None;
+                n.leader_run_id = Some("r_l".into());
+            });
+            let mut above = d.runs["r_1"].clone();
+            (above.id, above.task_id, above.role) =
+                ("r_l".into(), Some("t_1".into()), "leader".into());
+            d.runs.insert("r_l".into(), above);
+            if part == "running" {
+                d.runs.get_mut("r_1").unwrap().state = "working".into();
+                d.runs.get_mut("r_l").unwrap().state = "idle".into();
+            }
+            d
+        };
+        let status = |d: &Data| Rollup::new(d).status(d, get(d, "t_1"));
+        let (mut steps, now) = (Steps::default(), Instant::now());
+        steps.look(&top("running"), now);
+        let mut done = top("done");
+        assert_eq!(status(&done), Status::Idle);
+        done.between = steps.look(&done, now + Duration::from_secs(5));
+        assert_eq!(status(&done), Status::Running);
+        done.between = steps.look(&done, now + Duration::from_secs(36));
+        assert_eq!(
+            status(&done),
+            Status::Idle,
+            "taken up again: what is missing?"
+        );
     }
 
     #[test]

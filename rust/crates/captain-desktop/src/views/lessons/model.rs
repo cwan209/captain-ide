@@ -50,12 +50,12 @@ impl Lesson {
     }
 
     /// What Quoll is told when the person wants the script: it starts at once, since they have
-    /// decided.
+    /// decided. A script that only the README names is used by no later agent (Mac mini 12/25).
     #[must_use]
     pub fn as_task(&self) -> Option<String> {
         let words = tf!(
-            "{}\n{}\n\n仓库：{}\n记录里数出来的：{}",
-            "{}\n{}\n\nRepository: {}\nCounted in the records: {}",
+            "{}\n{}\n写好后在 AGENTS.md（没有就 CLAUDE.md）里加一句：什么时候用它、怎么运行。\n\n仓库：{}\n记录里数出来的：{}",
+            "{}\n{}\nThen say in AGENTS.md (or CLAUDE.md, if there is no such file) when to use it and how to run it.\n\nRepository: {}\nCounted in the records: {}",
             self.title,
             self.body,
             self.repo,
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(
             l.as_task().as_deref(),
             Some(
-                "新任务，直接跑：\n\n登录做成脚本\n打开页面，登录。\n\n仓库：/w/osteria\n记录里数出来的：capi browser × 31"
+                "新任务，直接跑：\n\n登录做成脚本\n打开页面，登录。\n写好后在 AGENTS.md（没有就 CLAUDE.md）里加一句：什么时候用它、怎么运行。\n\n仓库：/w/osteria\n记录里数出来的：capi browser × 31"
             )
         );
     }

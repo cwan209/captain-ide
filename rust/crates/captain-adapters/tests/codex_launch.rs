@@ -151,3 +151,21 @@ fn a_verifier_checks_in_the_sandbox_and_leaves_it_only_past_the_review() {
     assert!(all.contains(r#"approval_policy="never""#) && !all.contains("PermissionRequest"));
     assert!(all.contains("Nothing runs outside it") && !all.contains("escalated"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_behind_a_symbolic_link_is_trusted_by_its_real_path_too() {
+    let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("codex-trust");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("real")).unwrap();
+    std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+    let mut spec = worker_spec();
+    spec.cwd = base.join("link").display().to_string();
+    let p = plan(&spec).unwrap();
+    let real = base.join("real").canonicalize().unwrap();
+    let trusted = config(&p, "projects").unwrap();
+    for dir in [real.display().to_string(), spec.cwd] {
+        let entry = format!(r#""{dir}"={{"trust_level"="trusted"}}"#);
+        assert!(trusted.contains(&entry), "{trusted}");
+    }
+}

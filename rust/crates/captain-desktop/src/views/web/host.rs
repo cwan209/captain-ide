@@ -7,6 +7,7 @@ use async_channel::Receiver;
 use gpui_kit::{AnyElement, App, Window};
 
 pub use captain_web::Event;
+pub use captain_web::pick::Pick;
 
 #[cfg(target_os = "macos")]
 pub struct Host(captain_web::WebPage);
@@ -18,7 +19,7 @@ impl Host {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(Self, Receiver<Event>), String> {
-        use crate::app::{nav, shell, tab_keys, task_keys};
+        use crate::app::{nav, shell, tab_keys, task_keys, window_keys};
         let (page, events) = captain_web::WebPage::open(file, window, cx)?;
         // The keys that lead away from a page work in it too, whatever it does with keys.
         page.keep_key::<nav::GoHome>();
@@ -34,6 +35,11 @@ impl Host {
         page.keep_key::<shell::Settings>();
         page.keep_key::<shell::ToggleTerminal>();
         page.keep_key::<shell::Quit>();
+        page.keep_key::<window_keys::CloseWindow>();
+        page.keep_key::<window_keys::Minimize>();
+        page.keep_key::<window_keys::FullScreen>();
+        page.keep_key::<window_keys::HideApp>();
+        page.keep_key::<window_keys::HideOthers>();
         page.keep_key::<shell::LargerText>();
         page.keep_key::<shell::SmallerText>();
         page.keep_key::<shell::NormalText>();
@@ -61,6 +67,10 @@ impl Host {
     pub fn width(&self, width: u32) {
         self.0.width(width);
     }
+
+    pub fn pick(&self, on: bool) {
+        self.0.pick(on);
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -85,6 +95,10 @@ impl Host {
     }
 
     pub fn width(&self, _: u32) {
+        match *self {}
+    }
+
+    pub fn pick(&self, _: bool) {
         match *self {}
     }
 }
