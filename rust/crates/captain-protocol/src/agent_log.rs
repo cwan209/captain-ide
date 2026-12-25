@@ -1,12 +1,13 @@
 //! What an agent said and ran, from its log of it, one JSON object a line: a verifier's output,
 //! fed piece by piece while it works, or the session file of any agent. Not part of the protocol, but
 //! the daemon, `capi` and the desktop app read it, and this is the crate they share. The format is
-//! the agent's own, Claude's here and Codex's in `codex`, so every field is optional and a line that
+//! the agent's own, Claude's here, Codex's in `codex` and agy's in `gemini`, so every field is optional and a line that
 //! does not fit is skipped.
 
 use serde_json::Value;
 
 mod codex;
+mod gemini;
 pub mod told;
 
 /// How much of one command's output is kept: its end, where a test run says how it went.
@@ -180,12 +181,16 @@ impl Log {
     }
 
     fn line(&mut self, v: &Value) -> bool {
-        let at = text(v, "timestamp").and_then(unix_seconds);
+        let at = text(v, "timestamp").or_else(|| text(v, "created_at"));
+        let at = at.and_then(unix_seconds);
         let parts = v.pointer("/message/content").and_then(Value::as_array);
         // What an agent of its own does is that agent's story.
         let inner = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
         if at.is_some_and(|at| at < self.since || self.until.is_some_and(|until| at > until)) {
             return false;
+        }
+        if v.get("step_index").is_some() {
+            return self.gemini_line(v, at);
         }
         if let Some(payload) = v.get("payload") {
             let item = codex::item(payload, at);
