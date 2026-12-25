@@ -27,7 +27,7 @@ fn newest(all: &[Verdict]) -> Option<&Verdict> {
 
 /// The finished work under `task` that no verifier passed. After an earlier check of `task` only what
 /// changed since: the rest was looked at then.
-fn unseen(c: &Core, task: &Task) -> Result<Vec<Task>, CaptainError> {
+pub(super) fn unseen(c: &Core, task: &Task) -> Result<Vec<Task>, CaptainError> {
     let nodes = c.task_nodes()?;
     let before = c.verdict_list(&task.id)?;
     let before = newest(&before).map(|v| v.created_at.as_str());

@@ -6,11 +6,12 @@
 use captain_core::{ReadEventsParams, Run, RunRole, Task, VerdictResult, VerdictStage};
 use captain_protocol::{CaptainError, ErrorCode};
 
-use super::{Flight, RecordParams, Verify, only_merged, proven};
+use super::{Flight, RecordParams, Verify, only_merged, proven, whole};
 use crate::domains::report::commands_so_far;
 
 /// Words of a criterion that only an open page shows. "page" alone is also one of a manual or a list.
-const PAGE: [&str; 10] = [
+const PAGE: [&str; 11] = [
+    "mockup",
     "browser",
     "web page",
     "webpage",
@@ -164,7 +165,14 @@ impl Verify {
         run: &Run,
         p: &RecordParams,
     ) -> Result<(), CaptainError> {
-        let page = passed(&task.acceptance, p).any(about_a_page);
+        // A subtask that its tests finished: this is the first look at its pages.
+        let below = if p.result == VerdictResult::Pass {
+            self.store.query(|c| whole::unseen(c, task))?
+        } else {
+            Vec::new()
+        };
+        let page = passed(&task.acceptance, p).any(about_a_page)
+            || below.iter().any(|t| about_a_page(&t.acceptance));
         let all: Vec<Wanted> = passed(&task.acceptance, p).flat_map(wanted).collect();
         if run.role != RunRole::Verifier
             || !page && all.is_empty()
@@ -175,7 +183,8 @@ impl Verify {
         }
         if page && !self.opened_a_page(&run.id)? {
             return Err(refused(
-                "a criterion is about a page, and this check opened none".into(),
+                "a criterion of this task or a subtask is about a page, and this check opened none"
+                    .into(),
                 "start the work's server and look with `capi browser check http://localhost:<port>/<path>`",
             ));
         }

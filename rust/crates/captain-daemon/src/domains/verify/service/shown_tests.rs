@@ -133,3 +133,24 @@ async fn a_script_passes_once_somebody_ran_it() {
     says("npm run acceptance && capi verdict record --result pass");
     verify.accounts_for_what_runs(&task, &run, &p).unwrap();
 }
+
+/// The leader may put what the pages look like into the subtask that builds them.
+#[tokio::test]
+async fn a_page_of_a_subtask_nobody_looked_at_counts_too() {
+    let h = Harness::new(true).await;
+    let new = async |p: serde_json::Value| {
+        let id = h.ok("task.create", p).await["task"]["id"].clone();
+        id.as_str().unwrap().to_owned()
+    };
+    let root = new(json!({"title": "Shop", "brief": "b", "acceptance": "1. it sells"})).await;
+    let home = new(json!({"title": "Home", "brief": "b", "parentId": root,
+        "acceptance": "1. the first screen is as in mockup page `#home`"}))
+    .await;
+    let p = json!({"id": home, "expectVersion": 0, "patch": {"intent": "done"}});
+    h.ok("task.update", p).await;
+    let out = h.ok("task.verify", json!({"id": root})).await;
+    let run = out["verifierRunId"].as_str().unwrap().to_owned();
+    let p = verdict("pass", "all 1 criteria hold");
+    let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
+    assert!(e.body.message.contains("opened none"), "{e}");
+}
