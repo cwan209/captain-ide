@@ -30,6 +30,7 @@ fn long(n: usize, on: &[usize]) -> PlanData {
             let at = prose.find(&quote).unwrap();
             let start = prose[..at].encode_utf16().count();
             Thread {
+                spot: None,
                 id: format!("th_{i}"),
                 task_id: "t_0001".into(),
                 field: Field::PlanProse,

@@ -45,6 +45,8 @@ pub struct PrStrip {
     /// The PRs it already looked for by itself since the page opened.
     looked: HashSet<String>,
     open: bool,
+    /// Among what the task made, which draws the frame, instead of across the page.
+    boxed: bool,
     /// Its page is on screen.
     pub(super) here: bool,
     pub(super) cards: Cards,
@@ -105,6 +107,7 @@ impl PrStrip {
             look: Look::default(),
             looked: HashSet::new(),
             open: false,
+            boxed: false,
             here: true,
             cards: Cards::default(),
             pressed: Pressed::default(),
@@ -133,6 +136,17 @@ impl PrStrip {
             self.fetch(cx);
         }
         self.take_cards(cx);
+    }
+
+    pub fn set_boxed(&mut self, boxed: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.boxed, boxed) != boxed {
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn has_rows(&self, cx: &App) -> bool {
+        !self.rows(cx).is_empty()
     }
 
     fn fetch(&mut self, cx: &mut Context<Self>) {
@@ -403,11 +417,13 @@ impl Render for PrStrip {
             .id("pr-strip")
             .test_support()
             .flex_none()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx).opacity(0.6))
+            .when(!self.boxed, |d| {
+                d.px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(Tone::Border.hsla(cx))
+                    .bg(Tone::Surface.hsla(cx).opacity(0.6))
+            })
             .child(
                 v_flex()
                     .id("pr-rows")

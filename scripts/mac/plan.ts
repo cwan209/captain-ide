@@ -41,7 +41,12 @@ export function cargoSteps(
 ): Step[] {
   // Incremental data was 2.2 of 5.1 GB half-way through a check (12/25), on a disk that is often full,
   // and the next check tests other PRs, which change other code.
-  const base = { CARGO_BUILD_JOBS: String(o.jobs), CARGO_INCREMENTAL: '0' };
+  // Line numbers in backtraces were a third of the rest; a failed test names its line without them.
+  const base = {
+    CARGO_BUILD_JOBS: String(o.jobs),
+    CARGO_INCREMENTAL: '0',
+    CARGO_PROFILE_DEV_DEBUG: '0',
+  };
   const lint = ['--all-targets', '--locked', '--', '-D', 'warnings'];
   const desktop = ['-p', DESKTOP, '--features', 'driver'];
   const steps: Step[] = [];
@@ -203,10 +208,21 @@ const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
 export const RESERVE = 15 * GB;
 /**
- * The build of every crate with its tests came to 12.2 GB, of which 4.5 were the incremental data a
- * check no longer writes (12/25); a release build to 5.5 GB (12/22).
+ * Below this a check that runs stops before its next step. Lower than RESERVE, because the build is on
+ * the disk by then: one that had passed all tests was thrown away for the last GB (12/25).
  */
-export const BUILD_BYTES = { check: 10 * GB, release: 6 * GB } as const;
+const FLOOR = 10 * GB;
+/**
+ * The build of every crate with its tests came to 9.7 GB with line numbers, which a check no longer
+ * writes and which are a third of it (12/25); a release build to 5.5 GB (12/22).
+ */
+export const BUILD_BYTES = { check: 8 * GB, desktop: 5 * GB, release: 6 * GB } as const;
+
+/** What a check of `scope` writes: the daemon and its many test programs are the larger part of all. */
+export function buildOf(scope: Scope): number {
+  const small = scope.others.every((w) => w === '-p' || w === 'captain-web');
+  return small ? BUILD_BYTES.desktop : BUILD_BYTES.check;
+}
 
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
 export const KEPT_FREE = 25 * GB;
@@ -244,7 +260,16 @@ export function stopped(e: unknown): { state: 'pending' | 'error'; description: 
 
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */
 export function diskProblem(free: number, need: number): string {
-  if (free >= need + RESERVE) return '';
+  return short(free, need + RESERVE);
+}
+
+/** Why a check that runs may not go on with `free` bytes left, '' when it may. */
+export function stepProblem(free: number): string {
+  return short(free, FLOOR);
+}
+
+function short(free: number, need: number): string {
+  if (free >= need) return '';
   const gb = (n: number) => (n / GB).toFixed(1);
-  return `only ${gb(free)} GB free on this Mac, ${gb(need + RESERVE)} GB needed: free some space first`;
+  return `only ${gb(free)} GB free on this Mac, ${gb(need)} GB needed: free some space first`;
 }

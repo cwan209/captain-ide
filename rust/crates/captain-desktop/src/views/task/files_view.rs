@@ -8,8 +8,8 @@ use captain_client::{CallOptions, Env};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, SharedString, Task, TestSupportExt as _, Window,
-    div,
+    AnyElement, App, ClickEvent, Context, Entity, ObjectFit, SharedString, Task,
+    TestSupportExt as _, Window, div, img, rems,
 };
 
 use super::editor::Dir;
@@ -42,6 +42,8 @@ pub struct FilesPanel {
     /// The page with this list is not on screen: nothing is read until it is back.
     resting: bool,
     say: Option<Say>,
+    /// Among what the task made, on the result page: with the pictures, and no title of its own.
+    boxed: bool,
 }
 
 impl std::fmt::Debug for FilesPanel {
@@ -67,6 +69,15 @@ impl FilesPanel {
             reading: None,
             resting: false,
             say,
+            boxed: false,
+        }
+    }
+
+    #[must_use]
+    pub fn boxed(store: Entity<Store>, say: Say) -> Self {
+        Self {
+            boxed: true,
+            ..Self::new(store, Some(say))
         }
     }
 
@@ -105,6 +116,7 @@ impl FilesPanel {
             files::diff_call(task)
         };
         let dir = files::dir_call(task);
+        let boxed = self.boxed;
         let store = self.store.read(cx);
         let opts = CallOptions::default();
         let list = store.call(list.method, &list.params, &opts, cx);
@@ -120,7 +132,11 @@ impl FilesPanel {
                             let since = started.filter(|_| !in_captain_home(&dir));
                             files::read(&dir, files::names(&list), since)
                         } else {
-                            files::read(&dir, files::documents(&list), None)
+                            let mut names = files::documents(&list);
+                            if boxed {
+                                names.extend(files::pictures(&list));
+                            }
+                            files::read(&dir, names, None)
                         };
                         let page = files::page(&dir, &files);
                         (dir, files, page)
@@ -205,6 +221,25 @@ impl FilesPanel {
             .text_color(Tone::Muted.hsla(cx))
             .child(f.note(now));
         let finder = SharedString::from(format!("task-file-finder-{i}"));
+        if self.boxed {
+            let open = SharedString::from(format!("task-file-open-{i}"));
+            return h_flex()
+                .gap_2()
+                .child(name.flex_shrink_0().max_w(gpui_kit::relative(0.6)))
+                .child(note.flex_1())
+                .child(
+                    parts::secondary(open, t!("打开", "Open"), cx)
+                        .xsmall()
+                        .on_click(act(false)),
+                )
+                .child(
+                    parts::quiet(finder, "Finder")
+                        .xsmall()
+                        .tooltip(t!("在 Finder 里显示", "Show in Finder"))
+                        .on_click(act(true)),
+                )
+                .into_any_element();
+        }
         if i > 0 {
             return h_flex()
                 .gap_2()
@@ -246,6 +281,29 @@ impl FilesPanel {
             .into_any_element()
     }
 
+    fn picture(&self, i: usize, f: &File, cx: &mut Context<Self>) -> AnyElement {
+        let (made, this) = (self.made(f), cx.entity());
+        div()
+            .id(SharedString::from(format!("task-picture-{i}")))
+            .test_support()
+            .aria_label(SharedString::from(f.path.clone()))
+            .w(rems(9.5))
+            .h(rems(6.))
+            .rounded_md()
+            .border_1()
+            .border_color(Tone::Border.hsla(cx))
+            .overflow_hidden()
+            .cursor_pointer()
+            .tooltip(parts::whole(f.path.clone()))
+            .on_click(move |_, _, cx| this.update(cx, |t, cx| t.open(&made, false, cx)))
+            .child(
+                img(self.dir.join(&f.path))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+            .into_any_element()
+    }
+
     fn open(&mut self, made: &Made, reveal: bool, cx: &mut Context<Self>) {
         let done = if reveal {
             open_path::reveal_made(made, cx)
@@ -280,23 +338,28 @@ impl Render for FilesPanel {
             .ok()
             .and_then(|d| i64::try_from(d.as_secs()).ok())
             .unwrap_or_default();
-        let shown = if self.all { self.files.len() } else { SHOWN };
-        let left = self.files.len().saturating_sub(shown);
-        let rows: Vec<_> = self
-            .files
-            .iter()
-            .take(shown)
-            .enumerate()
-            .map(|(i, f)| self.row(i, f, now, cx))
-            .collect();
-        col.child(
-            div()
-                .text_xs()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .text_color(Tone::Muted.hsla(cx))
-                .child(t!("做出来的文件", "Files it made")),
-        )
+        let files = self.files.iter().enumerate();
+        let (pictures, files): (Vec<_>, Vec<_>) =
+            files.partition(|(_, f)| self.boxed && files::is_picture(&f.path));
+        let most = if self.all { usize::MAX } else { SHOWN };
+        let left = pictures.len().saturating_sub(most) + files.len().saturating_sub(most);
+        let rows = files.into_iter().take(most);
+        let rows: Vec<_> = rows.map(|(i, f)| self.row(i, f, now, cx)).collect();
+        let pictures = pictures.into_iter().take(most);
+        let pictures: Vec<_> = pictures.map(|(i, f)| self.picture(i, f, cx)).collect();
+        col.when(!self.boxed, |c| {
+            c.child(
+                div()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(t!("做出来的文件", "Files it made")),
+            )
+        })
         .children(rows)
+        .when(!pictures.is_empty(), |c| {
+            c.child(h_flex().flex_wrap().gap_2().children(pictures))
+        })
         .when(left > 0, |c| {
             c.child(
                 parts::quiet("task-files-more", tf!("还有 {left} 个", "{left} more"))

@@ -40,6 +40,7 @@ const LOOK: Duration = Duration::from_secs(8);
 const AT_HAND_MS: i64 = 2 * 3_600_000;
 
 const MERGED: &str = "is merged";
+const PASSED: &str = "its checks passed";
 const CLOSED: &str = "is closed without merging";
 
 /// What GitHub can say of a PR that makes the words of a list wrong, and how the PR stands then for
@@ -140,7 +141,7 @@ fn how(pr: &PrStatus) -> &'static str {
         ("MERGED", ..) => MERGED,
         ("CLOSED", ..) => CLOSED,
         (_, "CONFLICTING", _) => "has conflicts, so it cannot be merged yet; Quoll sees to them",
-        (.., Some("SUCCESS")) => "its checks passed",
+        (.., Some("SUCCESS")) => PASSED,
         (.., Some("FAILURE" | "ERROR")) => "its checks failed, so it is not to be merged yet",
         (.., Some(_)) => "its checks still run",
         (.., None) => NO_CHECKS,
@@ -179,18 +180,44 @@ fn approval(c: &Core, key: &str) -> Result<Option<String>, CaptainError> {
     Ok(None)
 }
 
+/// Whether the open PR `key`, whose checks passed at `at`, is what the person waited for: the list
+/// was sent before that, and named no other PR that can be merged. #5 was to be merged "once its
+/// checks pass", and nobody said when they had (real Claude, 12/25). With more to merge the next
+/// list says it.
+fn is_awaited(c: &Core, list: &CaptainMessage, key: &str, at: i64) -> Result<bool, CaptainError> {
+    let ready = |pr: &PrStatus| {
+        pr.state == "OPEN" && pr.review.as_deref() != Some("CHANGES_REQUESTED") && how(pr) == PASSED
+    };
+    if ms_from_iso(&list.created_at).is_none_or(|sent| at <= sent)
+        || !last_seen(c, key)?.is_some_and(|pr| ready(&pr))
+    {
+        return Ok(false);
+    }
+    for other in prs_named(c, &list.body)? {
+        if other != key && last_seen(c, &other)?.is_some_and(|pr| ready(&pr)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// What the chat agent reads when PRs of its list were merged, closed or approved on GitHub; `None`
 /// when it names none of them. It called three merged PRs ready to merge for eight minutes, and
 /// never said that a fourth had conflicts; another list went on waiting for a reviewer who had
-/// approved (both real Claude, 12/25).
-fn moved_on(c: &Core, moved: &[String]) -> Result<Option<String>, CaptainError> {
-    let list = last_list(c)?.map_or_else(String::new, |m| m.body);
+/// approved (both real Claude, 12/25). `passed`: when the checks of a PR passed.
+fn moved_on(
+    c: &Core,
+    moved: &[String],
+    passed: &HashMap<String, i64>,
+) -> Result<Option<String>, CaptainError> {
+    let sent = last_list(c)?;
+    let list = sent.as_ref().map_or("", |m| m.body.as_str());
     let (mut gone, mut approved) = (Vec::new(), Vec::new());
     // No card tells the person what a reviewer wrote with an approval, so Quoll hears it either way.
     let mut beside = Vec::new();
     let ours = prs_of_tasks(c)?;
     for key in moved {
-        if !names(&list, key) {
+        if !names(list, key) {
             let line = approval(c, key)?.filter(|l| l.contains('\n') && ours.contains(key));
             beside.extend(line);
             continue;
@@ -220,12 +247,22 @@ fn moved_on(c: &Core, moved: &[String]) -> Result<Option<String>, CaptainError> 
             approved.join("\n")
         ));
     }
+    // A new list says it anyway.
+    if let (true, Some(sent)) = (news.is_empty(), &sent) {
+        for (key, at) in passed.iter().filter(|(key, _)| names(list, key)) {
+            if is_awaited(c, sent, key, *at)? {
+                news.push(format!(
+                    "The checks of {key} have passed since your list of PRs, and nothing else in it could be merged."
+                ));
+            }
+        }
+    }
     if news.is_empty() {
         return Ok(beside);
     }
     news.extend(beside);
     let mut left = Vec::new();
-    for key in prs_named(c, &list)? {
+    for key in prs_named(c, list)? {
         if gone.contains(&key.as_str()) {
             continue;
         }
@@ -260,6 +297,8 @@ fn moved_on(c: &Core, moved: &[String]) -> Result<Option<String>, CaptainError> 
 #[derive(Debug)]
 pub(super) struct Ended {
     keys: InFlightFile<i64>,
+    /// Those whose checks passed.
+    passed: InFlightFile<i64>,
     sources: OnceLock<Arc<Sources>>,
     news: Mutex<News>,
 }
@@ -288,8 +327,11 @@ impl Ended {
     pub(super) fn new(home: &Path) -> Self {
         let keys = InFlightFile::named(home, "captain-ended-prs.json");
         keys.load();
+        let passed = InFlightFile::named(home, "captain-passed-prs.json");
+        passed.load();
         Self {
             keys,
+            passed,
             sources: OnceLock::new(),
             news: Mutex::default(),
         }
@@ -394,18 +436,23 @@ impl Captain {
         if approves || matches!(kind, "pr.merged" | "pr.closed" | "pr.approved") {
             self.ended_prs.keys.set(&o.item_key, now);
         }
+        if kind == "pr.ci_passed" {
+            self.ended_prs.passed.set(&o.item_key, now);
+        }
     }
 
     pub(super) async fn say_list_moved(&self) {
         if self.live().is_none() {
             return;
         }
-        let ended = self.ended_prs.keys.all();
-        let gone = due(&ended, self.rt.clock.now_ms());
-        if gone.is_empty() {
+        let (ended, passed) = (self.ended_prs.keys.all(), self.ended_prs.passed.all());
+        let now = self.rt.clock.now_ms();
+        let gone = due(&ended, now);
+        // They go together: one new list says both.
+        if gone.is_empty() && (!ended.is_empty() || due(&passed, now).is_empty()) {
             return;
         }
-        match self.store.query(|c| moved_on(c, &gone)) {
+        match self.store.query(|c| moved_on(c, &gone, &passed)) {
             Ok(Some(text)) => self.notify(Origin::Agent, &text).await,
             Ok(None) => {}
             Err(e) => {
@@ -413,10 +460,13 @@ impl Captain {
                 return;
             }
         }
-        // Not one that ended again while Quoll was told.
-        self.ended_prs
-            .keys
-            .update(|m| m.retain(|key, at| ended.get(key) != Some(at)));
+        // Not one that moved again while Quoll was told.
+        for (file, told) in [
+            (&self.ended_prs.keys, &ended),
+            (&self.ended_prs.passed, &passed),
+        ] {
+            file.update(|m| m.retain(|key, at| told.get(key) != Some(at)));
+        }
     }
 
     /// `capi captain say --pr-list`. The same words again are no news: nothing moves in the chat.

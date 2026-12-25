@@ -241,8 +241,8 @@ impl Asks {
         }
         if before.state == AskState::Open && posts::is_agreed(&ask) {
             if !call.opts.dry_run {
-                let (rt, ask) = (Arc::clone(&self.rt), ask.clone());
-                tokio::spawn(async move { rt.run_control().post_agreed(&ask).await });
+                self.untold.set(&ask.id, call.caller.actor.clone());
+                self.post(ask.clone(), false);
             }
             return Ok(ask);
         }
