@@ -12,7 +12,8 @@
 // Linux: not macOS and not the black-box suite.
 //
 // Main moves every few minutes, so a re-test takes along the PRs that merges older than this one are
-// about to land, and waits for those. If anything else landed meanwhile, it starts again.
+// about to land, and when it passes, lands those first. If anything else landed meanwhile, it starts
+// again.
 //
 // A PR that cannot be merged is left out and the others go on; the exit code is 1 then.
 import { execFileSync } from 'node:child_process';
@@ -182,7 +183,13 @@ async function retest(
     const conclusion = await runRetest(label, [...first.values(), ...prs.values()]);
     say(`re-test: ${conclusion ?? 'did not end in 20 minutes'}`);
     if (conclusion === undefined) return { why: 'the re-test did not end' };
-    const missing = await notLanded([...first.keys()]);
+    const others = [...first.keys()];
+    const tested = [...own, ...others];
+    // The older ones passed with these: landing them here saves both sides the next round. Waiting for
+    // them instead, ten green PRs took two hours (12/25).
+    if (conclusion === 'success' && coveredSince(start, tested))
+      for (const [pr, sha] of first) if (!(await readPull(pr)).merged) await merge(pr, sha);
+    const missing = await notLanded(others);
     if (missing.length > 0) {
       say(`tested with ${missing.map((n) => `#${n}`).join(' ')}, which did not land: once more`);
       continue;
@@ -199,7 +206,6 @@ async function retest(
             : 'merge main into it, fix what fails, push',
       };
     }
-    const tested = [...own, ...first.keys()];
     if (coveredSince(start, tested)) return { since: start, tested };
   }
   return { why: `no re-test of ${String(RETESTS)} passed on what main is now: run this again` };
