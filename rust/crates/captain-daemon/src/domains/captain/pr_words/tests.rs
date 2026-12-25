@@ -233,6 +233,54 @@ fn a_card_counts_with_its_own_pr_and_a_plain_answer() {
 }
 
 #[test]
+fn a_comment_shown_as_a_quote_goes_out_with_one_click() {
+    let reply = "已加索引，查询从 500 ms 降到 5 ms。\n\n- 别的月份的 cursor 现在返回 422\n- 改名在 https://github.com/acme/site/pull/43";
+    let quote = reply.lines().map(|l| format!("> {l}")).collect::<Vec<_>>();
+    let q = format!(
+        "在 [#41 Spacing]({PR}) 发这条评论？\n\n{}",
+        quote.join("\n")
+    );
+    let post = |answer: &str| card_refusal(&q, answer, Action::Comment, PR, Some(reply)).is_none();
+    for yes in [
+        "发这条",
+        "发这条评论",
+        "发吧",
+        "好，发吧",
+        "发出去",
+        "就按这个发",
+        "可以，发吧",
+        "评论",
+        "贴上去",
+        "Post it",
+        "Send it",
+        "Comment",
+    ] {
+        assert!(post(yes), "{yes}");
+    }
+    for no in [
+        "不发",
+        "先不发",
+        "别发",
+        "可以",
+        "晚点再发",
+        "发给 Kim",
+        "改短一点再发",
+        "发吗？",
+        "Don't send it",
+        "Send it tomorrow",
+    ] {
+        assert!(!post(no), "{no}");
+    }
+    // Only what it shows, and on the PR it is about.
+    let other = |url: &str, t: &str| card_refusal(&q, "发这条", Action::Comment, url, Some(t));
+    assert!(other(PR, "已加索引，合并吧").is_some());
+    assert!(other("https://github.com/acme/site/pull/43", reply).is_some());
+    // "发" is no word for anything else.
+    let merge = format!("合并 [#41]({PR}) 吗？");
+    assert!(card_refusal(&merge, "发吧", Action::Merge, PR, None).is_some());
+}
+
+#[test]
 fn a_later_word_takes_it_back() {
     for words in [
         "wait",
