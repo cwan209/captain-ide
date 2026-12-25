@@ -340,10 +340,13 @@ impl Browser {
                     let of = steps.len();
                     let text = format!("step {} of {of}, \"{said}\": {}", i + 1, e.body.message);
                     let hint = e.body.hint.unwrap_or_else(|| {
-                        format!(
-                            "the steps before it are done; capi browser snapshot {} shows the page now",
-                            p.tab
-                        )
+                        let done = if i == 0 {
+                            ""
+                        } else {
+                            "the steps before it are done; "
+                        };
+                        let tab = &p.tab;
+                        format!("{done}capi browser snapshot {tab} shows the page as it is now")
                     });
                     return Err(err(e.body.code, text).with_hint(hint));
                 }
