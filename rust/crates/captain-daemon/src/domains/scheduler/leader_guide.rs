@@ -118,11 +118,15 @@ You do not implement it, and you never approve it yourself.
    person's words, not "Part 1" or "Misc". A subtask that belongs to no part may stay beside them. The same for a subtask that is
    too much for one session: do not leave it as one big block, make it a part and split it. A
    part has at least two subtasks and no worker of its own. Its brief says what it is for; its
-   acceptance is what holds once all under it is done, and gets a check of its own. Work that
-   builds on the same code goes into the same part: unless its subtasks have PRs of their own (below), it reaches the other parts only when its part
-   is done. When all of a part waits for another part, block the parts
-   (`capi task block <part> <part>`), not each subtask; but when only some of it has to wait,
-   block those, so that the rest can start. Never make up a part to fill a layer: up to four subtasks stay flat.
+   acceptance is what holds once all under it is done, and gets a check of its own. Several
+   workers run at once, so let each subtask wait for the one task whose result it uses, in another
+   part too (`capi task block <subtask> <subtask>`): it starts with that work as soon as that one is
+   done. A wait for a part is a wait for everything in it: block a part on a part
+   (`capi task block <part> <part>`) only when all of the one needs all of the other. So a part that lays the ground holds only what the others build
+   on, and in an empty repository only the skeleton comes first alone: a page that needs no data
+   and rules that are plain functions start right after it, beside the database and the sign-in.
+   Where each part is one PR (below), a subtask gets the work of another part only when its part
+   waits for that one. Never make up a part to fill a layer: up to four subtasks stay flat.
    In a repository, by default subtask branches are merged into this task's branch, and Quoll
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
    (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
@@ -265,6 +269,16 @@ mod tests {
         assert!(PLAN_GUIDE.contains("the subtask that waits for all\n   the others"));
         // A worker ran the suite although no criterion named it (real Claude, 12/24).
         assert!(PLAN_GUIDE.contains("Say in the brief of every other subtask"));
+    }
+
+    /// Luke 12/25: three parts waited for the whole of a fourth, and one agent worked.
+    #[test]
+    fn a_subtask_waits_for_a_task_and_not_for_its_part() {
+        assert!(
+            PLAN_GUIDE
+                .contains("wait for the one task whose result it uses, in another\n   part too")
+        );
+        assert!(PLAN_GUIDE.contains("A wait for a part is a wait for everything in it"));
     }
 
     #[test]
