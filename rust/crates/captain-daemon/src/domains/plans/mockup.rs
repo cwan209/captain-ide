@@ -251,6 +251,9 @@ mod tests {
         assert!(check(ok, &page("#home")).is_ok());
         let field = "<html><style>.placeholder{}</style><input placeholder=\"home\">";
         assert!(check(field, &page("#home")).is_ok());
+        // What the guide asks for where a fact about the person is missing.
+        let open = "<html><h1 id=home>[your name]</h1><p>[每节课价格]</p><small>示例照片</small>";
+        assert!(check(open, &page("#home")).is_ok());
         assert!(check(ok, &page("#book")).is_err());
         assert!(check("# Home", &page("#Home")).is_err());
         for bad in [
