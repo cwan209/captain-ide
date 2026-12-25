@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use captain_core::{Core, Origin};
+use captain_core::Core;
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
@@ -153,14 +153,15 @@ impl Captain {
                 Ok((Next::Wait, _)) => {}
                 Ok((Next::Drop, _)) => forget(),
                 Ok((Next::Say, root)) => {
-                    self.merge_refused.0.update(|m| {
-                        if let Some(l) = m.get_mut(&url).filter(|l| **l == later) {
-                            l.told = true;
-                        }
-                    });
                     let run = self.to_merge(&root).unwrap_or_default();
-                    let text = format!("Nothing is in the way of merging {url} any more.{run}");
-                    self.notify(Origin::Agent, &text).await;
+                    let text = format!("Nothing is in the way of merging {url} any more.");
+                    if self.tell_kept(&text, &run, later.since_ms).await {
+                        self.merge_refused.0.update(|m| {
+                            if let Some(l) = m.get_mut(&url).filter(|l| **l == later) {
+                                l.told = true;
+                            }
+                        });
+                    }
                 }
                 Err(e) => tracing::warn!(url, error = %e, "a PR to be merged was not looked at"),
             }

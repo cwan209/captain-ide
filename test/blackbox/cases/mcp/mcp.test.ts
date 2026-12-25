@@ -3,6 +3,7 @@
 // token (`capi token create`) is the caller: read-only by default, writes only in its scope, and
 // never the person's own decisions. Rust daemon only (the TS daemon is frozen).
 import { spawnSync } from 'node:child_process';
+import { connect } from 'node:net';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
@@ -35,7 +36,7 @@ interface Rpc {
 
 async function mcpWorld(): Promise<{ w: World; url: string }> {
   const port = String(await freePort());
-  const w = await world({ env: { CAPTAIN_WEB_PORT: port } });
+  const w = await world({ agents: { worker: 'idle' }, env: { CAPTAIN_WEB_PORT: port } });
   return { w, url: `http://127.0.0.1:${port}/captain/mcp` };
 }
 
@@ -157,5 +158,32 @@ describe.skipIf(!realDaemonAvailable())('MCP server', { timeout: 60_000 }, () =>
 
     const created = await w.capJson<{ events: { type: string; actor: string }[] }>`events tail`;
     expect(created.events.some((e) => e.actor === `token:${t.token.id}`)).toBe(true);
+  });
+
+  // Exploratory test 12/25: the work stopped where it was, and a run stayed queued for good.
+  test('an agent is started also when the client hangs up at once', async () => {
+    const { w, url } = await mcpWorld();
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Mine'} --phase approved`;
+    const t = await w.capJson<Issued>`token create ${'outside'} --writes --scope ${task.id}`;
+    const { port, host, pathname } = new URL(url);
+    const body = JSON.stringify(call(1, 'run_start', { taskId: task.id }));
+    const head = [
+      `POST ${pathname} HTTP/1.1`,
+      `host: ${host}`,
+      'content-type: application/json',
+      `authorization: Bearer ${t.bearer}`,
+      `content-length: ${body.length}`,
+    ];
+    const socket = connect(Number(port), '127.0.0.1');
+    await new Promise<void>((sent) => {
+      socket.write(`${head.join('\r\n')}\r\n\r\n${body}`, () => {
+        sent();
+      });
+    });
+    // It has the request, and no agent is up this soon.
+    await new Promise((r) => setTimeout(r, 20));
+    socket.destroy();
+    const started = () => w.agentLog().some((e) => e.t === 'start');
+    await expect.poll(started, { timeout: 20_000 }).toBe(true);
   });
 });

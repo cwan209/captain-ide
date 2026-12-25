@@ -8,12 +8,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use captain_core::{Core, Origin, TaskIntent};
+use captain_core::domains::captain::CaptainHistoryParams;
+use captain_core::{CaptainMessage, CaptainMessageKind, Core, Origin, TaskIntent};
 use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
 use super::Captain;
+use super::pr_list::LOOK_BACK;
 use super::reviewed::no_answer_yet;
+use crate::clock::ms_from_iso;
 use crate::domains::asks::goes_on::still_asked;
 use crate::domains::git::Worktrees;
 use crate::domains::git::repo_guard::repo_dir;
@@ -278,23 +281,52 @@ impl Captain {
                     Next::Drop
                 }
             };
-            let text = match step {
+            let (text, then) = match step {
                 Next::Wait => continue,
-                Next::Drop => {
-                    self.with_waiting(|w| w.remove(&id));
-                    continue;
-                }
-                Next::Say(text) => {
-                    self.with_waiting(|w| w.remove(&id));
-                    text
-                }
+                Next::Drop => (None, None),
+                Next::Say(text) => (Some(text), None),
                 Next::SayAndFollow(text) => {
-                    self.with_waiting(|w| w.insert(id, Held { told: true, ..h }));
-                    text
+                    let told = Held {
+                        told: true,
+                        ..h.clone()
+                    };
+                    (Some(text), Some(told))
                 }
             };
-            self.notify(Origin::Agent, &(text + &open_too)).await;
+            if let Some(text) = text
+                && !self.tell_kept(&text, &open_too, h.since_ms).await
+            {
+                continue;
+            }
+            // Not one that came while Captain was told.
+            self.with_waiting(|w| {
+                if w.get(&id) == Some(&h) {
+                    match then {
+                        Some(told) => w.insert(id, told),
+                        None => w.remove(&id),
+                    };
+                }
+            });
         }
+    }
+
+    /// Tells news that is kept on disk since `since_ms`; the caller forgets it only on true. Forgotten
+    /// first, it was lost when the daemon stopped just then, and nobody merged what the person was
+    /// promised (exploratory test, 12/25). One that stopped after telling does not tell it twice.
+    pub(super) async fn tell_kept(&self, text: &str, more: &str, since_ms: i64) -> bool {
+        let page = self.store.query(|c| {
+            c.captain_history(&CaptainHistoryParams {
+                limit: Some(LOOK_BACK),
+                cursor: None,
+            })
+        });
+        let heard = |m: &CaptainMessage| {
+            m.kind == CaptainMessageKind::UserText
+                && m.body.contains(text)
+                && ms_from_iso(&m.created_at).is_some_and(|at| at >= since_ms)
+        };
+        page.is_ok_and(|p| p.items.iter().any(heard))
+            || self.notify(Origin::Agent, &format!("{text}{more}")).await
     }
 }
 

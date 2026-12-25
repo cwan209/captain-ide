@@ -486,8 +486,8 @@ impl Captain {
         });
         match news {
             Ok(texts) => {
-                if !texts.is_empty() {
-                    self.notify(Origin::Agent, &texts.join("\n\n")).await;
+                if !texts.is_empty() && !self.notify(Origin::Agent, &texts.join("\n\n")).await {
+                    return;
                 }
             }
             Err(e) => {
