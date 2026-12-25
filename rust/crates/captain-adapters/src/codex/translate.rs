@@ -9,7 +9,7 @@ use super::{price, screen};
 use crate::claude_code::translate::Translator;
 use crate::types::{
     AgentEvent, BlockedKind, ErrorKind, RawSignal, Ref, RefKind, RunContext, RunState,
-    SessionSource, ToolStep, UsageSource,
+    SessionSource, ToolStep, ToolTalk, UsageSource,
 };
 
 /// How Codex names the tool that changes files.
@@ -195,6 +195,27 @@ fn failure(data: &Value) -> Option<AgentEvent> {
     })
 }
 
+/// A call that starts or ends, from the hooks: Codex has no stream to read it from.
+pub(super) fn tool_talk(raw: &RawSignal) -> Option<ToolTalk> {
+    let RawSignal::Hook { name, data } = raw else {
+        return None;
+    };
+    let id = data["tool_use_id"].as_str()?.to_owned();
+    let tool = data["tool_name"].as_str().unwrap_or("?");
+    match name.as_str() {
+        "PreToolUse" => {
+            let what = data["tool_input"]["command"].as_str().unwrap_or_default();
+            let what = format!("{tool}: {what}");
+            Some(ToolTalk::Starts { id, what })
+        }
+        "PostToolUse" => Some(ToolTalk::Ends {
+            id,
+            result: data["tool_response"].to_string(),
+        }),
+        _ => None,
+    }
+}
+
 /// As Claude's, but for how tests ended, which Codex does not say.
 pub(super) fn tool_step(raw: &RawSignal) -> Option<ToolStep> {
     if let RawSignal::Hook { name, data } = raw
@@ -213,4 +234,32 @@ pub(super) fn tool_step(raw: &RawSignal) -> Option<ToolStep> {
         ToolStep::TestsPass => ToolStep::Other,
         other => other,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_command_is_heard_when_it_starts_and_when_it_ends() {
+        let hook = |name: &str| RawSignal::Hook {
+            name: name.to_owned(),
+            data: json!({
+                "tool_use_id": "c1", "tool_name": "Bash",
+                "tool_input": {"command": "make test"}, "tool_response": "ok",
+            }),
+        };
+        let (id, what) = ("c1".to_owned(), "Bash: make test".to_owned());
+        assert_eq!(
+            tool_talk(&hook("PreToolUse")),
+            Some(ToolTalk::Starts { id, what })
+        );
+        let (id, result) = ("c1".to_owned(), "\"ok\"".to_owned());
+        assert_eq!(
+            tool_talk(&hook("PostToolUse")),
+            Some(ToolTalk::Ends { id, result })
+        );
+        assert_eq!(tool_talk(&hook("Stop")), None);
+    }
 }

@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use captain_adapters::pick::runs_headless;
 use captain_adapters::{AgentEvent, UsageSource};
 use captain_core::{Run, RunState};
 
@@ -52,7 +53,7 @@ impl Trials {
     /// Whether the idle worker of a variant may still be sent on by a hook of its turn. The bill ends
     /// the wait (`on_agent_event`), and so does [`LIMIT`].
     pub(super) fn in_stop_hooks(self: &Arc<Self>, run: &Run) -> bool {
-        if run.state != RunState::Idle {
+        if run.state != RunState::Idle || !runs_headless(&run.model) {
             return false;
         }
         let wait = {
