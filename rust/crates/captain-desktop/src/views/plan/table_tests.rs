@@ -271,6 +271,10 @@ fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext
 fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) {
     use captain_protocol::{CaptainError, ErrorCode};
     let (h, page, store) = open_table(cx);
+    cx.simulate_window_resize(
+        h.into(),
+        gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(1000.)),
+    );
     open_rows(cx, h);
     cx.update(|cx| {
         store.update(cx, |s, _| {

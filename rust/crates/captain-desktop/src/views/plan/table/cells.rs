@@ -174,6 +174,10 @@ impl TaskTable {
                     })
                     // A group reads as the heading of the tasks in it.
                     .when(!r.leaf, Styled::text_base)
+                    // Opened, it stands over headings of its own.
+                    .when(self.shows_lines(&r.id), |d| {
+                        d.text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    })
                     .child(r.title.clone())
                     .on_click(cx.listener(move |t, _, window, cx| {
                         t.start(Target::Title(tid.clone()), &title, window, cx);
