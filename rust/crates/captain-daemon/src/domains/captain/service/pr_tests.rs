@@ -362,4 +362,23 @@ fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
     items.truncate(2);
     items.insert(1, shown("m_3", "还有一件事。"));
     assert_eq!(agreed(&items, "Yes, it stays."), None, "not the last");
+    // What ends a turn about news is not in the chat.
+    let ends = |turn: &str, body: &str| {
+        let kind = CaptainMessageKind::AssistantText;
+        let end = row("m_3", 2, Origin::Agent, kind, body);
+        CaptainMessage {
+            turn_id: turn.into(),
+            ..end
+        }
+    };
+    for (turn, body, heard) in [
+        ("t", "已告诉用户。", true),
+        ("t_2", "ok", true),
+        ("t_2", "好的。", true),
+        ("t_2", "#41 又有新提交。", false),
+    ] {
+        items[1] = ends(turn, body);
+        let found = agreed(&items, "Yes, it stays.");
+        assert_eq!(found.is_some(), heard, "{turn} {body}");
+    }
 }
