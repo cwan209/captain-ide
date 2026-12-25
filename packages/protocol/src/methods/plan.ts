@@ -22,7 +22,7 @@ export type PlanProblem = z.infer<typeof PlanProblemSchema>;
  */
 export const PlanSectionSchema = z.object({
   taskId: TaskIdSchema,
-  field: CommentFieldSchema.exclude(['node']),
+  field: CommentFieldSchema.exclude(['node', 'mockup']),
   line: z.int().nonnegative(),
   col: z.int().nonnegative(),
 });

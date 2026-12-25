@@ -26,6 +26,7 @@ use crate::store::Store;
 
 mod approvals;
 mod escalate;
+mod foreign;
 mod restart;
 mod retire;
 mod unheard;
@@ -475,6 +476,9 @@ impl Subscriptions {
             for sub in &subs {
                 let known = owned || heard.contains(&approvals::of(o));
                 if (known && sub.task_id.is_none()) || done.contains(&Fired::new(sub, o)) {
+                    continue;
+                }
+                if self.is_foreign(sub, o)? {
                     continue;
                 }
                 let planned = plan(sub, o, storm);

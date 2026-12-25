@@ -2171,7 +2171,9 @@ capi watch list --task t_9c1d --json
   就不再跟；其他错误（SSO 过期、超时）保留它上次的快照和已发过的 key，恢复后不重报。只有什么都没拿到时，这次轮询才算失败。
 - 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
   `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。只有默认的 `~/.captain` 默认开：gh 登录是整台机器的（钥匙串），测试用的 CAPTAIN_HOME 会把真人的 PR 列进 Needs you（#182），所以其他 home 要 `CAPTAIN_GITHUB_WATCH=1` 才开。比上面列的多了评论和冲突，
-  因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
+  因为旧 PR Watcher 也报这些。
+  12/25 起（Luke）：这条默认订阅只为 Quoll 自己任务的 PR 出卡片；同一 GitHub 账号下别的 PR 不出，除非人自己建了订阅（`capi watch add`）
+  或在 source 的 `prs` 里点了名（`subscriptions/service/foreign.rs`）。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
 - 任务级订阅从 M3 提前到 M2（协调者要求），但只有 `wake_run` + `wake_leader` + handler 规则；租约、`capi events claim`、
   自动升级仍是 M3。没有 handler run 时 leader 成为 handler；连 leader 都没有时转 `ask_user`。合并窗口和限速：
   `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。

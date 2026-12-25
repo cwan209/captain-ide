@@ -82,6 +82,7 @@ impl Core {
                     root_id: root_id.clone(),
                     field: CommentField::Code,
                     code: Some(c.at.clone()),
+                    spot: None,
                     quote: c.quote.clone(),
                     prefix: c.prefix.clone(),
                     suffix: c.suffix.clone(),
