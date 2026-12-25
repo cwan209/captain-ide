@@ -177,7 +177,7 @@ pub fn daemon_path(env: &Env) -> String {
 pub fn path_keeping(env: &Env, before: &str) -> String {
     let mut path = daemon_path(env);
     let old = plist_env_value(before, "PATH").unwrap_or_default();
-    for program in ["claude", "codex", "git", "gh"] {
+    for program in ["claude", "git", "gh"] {
         if !on_path(program, Some(&path)).is_empty() {
             continue;
         }

@@ -299,29 +299,6 @@ pub(super) fn gh_check(gh: Option<&PathBuf>, d: &Deps<'_>) -> Check {
     .fix("gh auth login")
 }
 
-/// Codex runs the tasks whose model is `codex` or a `gpt-…` name. Without it nothing else breaks, so
-/// its absence is no warning; one that is there but not signed in would stop its first task.
-pub(super) fn codex_check(codex: Option<&PathBuf>, d: &Deps<'_>) -> Check {
-    let Some(codex) = codex else {
-        return Check::new(
-            "codex",
-            CheckStatus::Ok,
-            "not installed; only tasks with a gpt model need it",
-        );
-    };
-    let path = codex.display().to_string();
-    // Reads what is stored, and says it on stderr without naming the account.
-    if (d.exec)(&path, &["login", "status"], Duration::from_secs(10)).code == 0 {
-        return Check::new("codex", CheckStatus::Ok, format!("{path}, signed in"));
-    }
-    Check::new(
-        "codex",
-        CheckStatus::Warn,
-        format!("{path} is not signed in: tasks with a gpt model cannot start"),
-    )
-    .fix("codex login")
-}
-
 /// The `LaunchAgent` under our label starts another Captain home: `capi daemon install` refuses, so
 /// it is no advice here.
 pub(super) fn label_taken_check(home: &Path, label: &str, plist: &str) -> Option<Check> {
