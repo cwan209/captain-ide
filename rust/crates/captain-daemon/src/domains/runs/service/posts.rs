@@ -221,6 +221,7 @@ impl Runs {
         }
         let all = self.store.query(|c| c.ask_all(&AskListParams::default()))?;
         if all.iter().any(|a| quoll_asks(a, &place, post.number)) {
+            self.left_to_quoll(task, &url)?;
             return Ok(Some(QUOLL_ASKS));
         }
         // An answer is one to somebody.
