@@ -62,12 +62,22 @@ fn it_shows_the_answer_the_checks_and_what_each_subtask_said(cx: &mut TestAppCon
         "subtasks": [reply("t_a", "重试加好了")]});
     let app = open(cx, result);
     app.window(cx, |w, _| {
-        assert_eq!(w.find("result-head").label(), Some("做完了，验收通过 2/2"));
+        assert_eq!(w.find("result-head").label(), Some("做完了"));
         assert!(w.try_find("result-answer").is_some());
+        assert!(
+            w.try_find("result-more").is_none(),
+            "nothing left to unfold"
+        );
         let from = w.find("result-from").label().unwrap().to_owned();
         assert!(from.starts_with("执行者 opus 写的"), "{from}");
         let way = w.find("result-shipped").label().unwrap().to_owned();
         assert!(way.contains("已直接合入 main"), "{way}");
+        let checks = w.find("result-checks").label().unwrap().to_owned();
+        assert!(checks.starts_with("Acceptance Criteria ✓ 2/2"), "{checks}");
+        assert!(w.try_find("result-check-1").is_none());
+    });
+    app.window(cx, |w, cx| w.click("result-checks", cx));
+    app.window(cx, |w, _| {
         let check = w.find("result-check-1");
         assert_eq!(check.label(), Some("通过 数字有出处: 查了 3 处"));
     });
@@ -161,7 +171,7 @@ fn while_it_is_done_again_the_last_verdict_does_not_count(cx: &mut TestAppContex
     // Passed again, before the page has read the history again: the verdict is this round's.
     show(&app, cx, |n| n.display_state = "done".into());
     app.window(cx, |w, _| {
-        assert_eq!(w.find("result-head").label(), Some("做完了，验收通过 2/2"));
+        assert_eq!(w.find("result-head").label(), Some("做完了"));
     });
 }
 
@@ -182,7 +192,7 @@ fn a_criterion_that_failed_stands_above_the_answer(cx: &mut TestAppContext) {
         json!({"reply": reply("t_root", "都弄好了。"), "subtasks": []}),
     );
     app.window(cx, |w, _| {
-        let (check, answer) = (w.find("result-check-0"), w.find("result-answer"));
+        let (check, answer) = (w.find("result-checks"), w.find("result-answer"));
         assert!(answer.bounds().origin.y < check.bounds().origin.y);
     });
     cx.update(|cx| {
@@ -210,5 +220,22 @@ fn a_criterion_that_failed_stands_above_the_answer(cx: &mut TestAppContext) {
         let (check, answer) = (w.find("result-check-1"), w.find("result-answer"));
         assert_eq!(check.label(), Some("没过 数字有出处: 少了 2 处"));
         assert!(check.bounds().origin.y < answer.bounds().origin.y);
+        // Only what did not hold.
+        assert!(w.try_find("result-check-0").is_none());
     });
+}
+
+#[gpui_kit::test]
+fn a_long_answer_shows_its_first_paragraph(cx: &mut TestAppContext) {
+    let text = format!("6 张表建好了。\n\n{}", "- 备份时要一起复制。\n".repeat(30));
+    let app = open(cx, json!({"reply": reply("t_root", &text), "subtasks": []}));
+    app.window(cx, |w, _| {
+        let more = w.find("result-more").label().unwrap().to_owned();
+        assert!(more.contains("执行者 opus 写的"), "{more}");
+        assert!(w.try_find("result-rest").is_none());
+    });
+    app.window(cx, |w, cx| w.click("result-more", cx));
+    app.window(cx, |w, _| assert!(w.try_find("result-rest").is_some()));
+    app.window(cx, |w, cx| w.click("result-more", cx));
+    app.window(cx, |w, _| assert!(w.try_find("result-rest").is_none()));
 }
