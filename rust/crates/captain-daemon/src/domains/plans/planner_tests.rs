@@ -302,6 +302,51 @@ async fn a_leaders_plan_with_several_subtasks_needs_an_opening() {
     submit(&h, &l, &root).await.unwrap();
 }
 
+/// Luke 12/25: a website's plan shows how it will look. A leader that forgets hears it; one word
+/// on why there is none is enough.
+#[tokio::test]
+async fn a_plan_with_pages_needs_a_mockup_or_a_reason() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "Pottery website", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    draft(&h, Some(&l), "Public pages", &root).await;
+    let bare = json!({"id": root, "parts": {"goal": "A site"}, "expectVersion": 0});
+    as_leader(&h, &l, "plan.setParts", bare).await;
+    // One subtask is worth a second look, but its page may be the whole work.
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(!e.message.contains("draw a mockup"), "{}", e.message);
+    h.rt.clock.advance(60_000);
+
+    draft(&h, Some(&l), "Bookings", &root).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(e.message.contains("draw a mockup"), "{}", e.message);
+    let why = json!({"id": root, "without": "Only its server changes.", "expectVersion": 1});
+    as_leader(&h, &l, "plan.setMockup", why).await;
+    submit(&h, &l, &root).await.unwrap();
+}
+
+/// A website passed every criterion and was plain: none was about its look (Luke 12/25).
+#[tokio::test]
+async fn a_mockup_needs_a_criterion_that_holds_the_pages_to_it() {
+    let h = Harness::new(true).await;
+    let root = draft(&h, None, "Pottery website", &Value::Null).await;
+    let l = h.agent(RunRole::Leader, root.as_str());
+    draft(&h, Some(&l), "Public pages", &root).await;
+    let last = draft(&h, Some(&l), "Bookings", &root).await;
+    let bare = json!({"id": root, "parts": {"goal": "A site"}, "expectVersion": 0});
+    as_leader(&h, &l, "plan.setParts", bare).await;
+    let mockup = json!({"id": root, "html": "<html>home", "expectVersion": 1,
+        "pages": [{"title": "Home", "at": "#home"}]});
+    as_leader(&h, &l, "plan.setMockup", mockup).await;
+    let e = submit(&h, &l, &root).await.unwrap_err();
+    assert!(e.message.contains("hold"), "{}", e.message);
+    let look = "- At 1280 the photo has the full width, as page `#home`";
+    let better = json!({"id": last, "patch": {"acceptance": look}, "expectVersion": 0});
+    as_leader(&h, &l, "task.update", better).await;
+    h.rt.clock.advance(60_000);
+    submit(&h, &l, &root).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_plan_with_gaps_is_refused_twice_at_most() {
     let h = Harness::new(true).await;

@@ -3,6 +3,10 @@
 //! leader started on a draft tree writes its plan first (Luke 12/21: the tree's leader plans, not
 //! Captain), then leads the same tree once the person approves it.
 
+mod mockup;
+
+use mockup::MOCKUP_GUIDE;
+
 /// What a leader is for (§11). The brief says it because the role prompt is shared by every
 /// adapter and stays short; the commands here are the ones its permissions allow.
 const LEADER_GUIDE: &str = r#"## You lead this task
@@ -272,6 +276,7 @@ PLAN
    code you read; existing code before and after is `"lang": "diff"`, lines starting with `+`, `-`
    or a space. A choice that is not about code needs none. Code that belongs to one subtask goes in
    that subtask's brief below `## For the agent`.
+<mockup>
 4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
    their Needs you and starts a plan check. A turn that ends with the plan changed and not
    submitted gets a reminder.
@@ -295,7 +300,9 @@ pub fn leader_brief(task_brief: &str, root_id: &str, planning: bool) -> String {
     if planning {
         format!(
             "{task_brief}\n\n{}\n\n{lead}",
-            PLAN_GUIDE.replace("<id>", root_id)
+            PLAN_GUIDE
+                .replace("<mockup>", MOCKUP_GUIDE)
+                .replace("<id>", root_id)
         )
     } else {
         format!("{task_brief}\n\n{lead}")

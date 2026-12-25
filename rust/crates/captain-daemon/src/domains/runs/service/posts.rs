@@ -19,6 +19,7 @@ use serde_json::Value;
 use super::Runs;
 use crate::domains::app_language::{answer_in, app_language};
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::subscriptions::own_words::remember;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::trials::start::is_yes;
 
@@ -164,10 +165,17 @@ impl Runs {
         let why = match posting {
             _ if run.role == RunRole::Verifier => Some(A_CHECK),
             Posting::Unclear => Some(UNCLEAR),
-            Posting::One(post) => self.why_not(&run, post).await.unwrap_or_else(|e| {
-                tracing::warn!(run_id, error = %e, "could not check what an agent posts");
-                Some(UNCLEAR)
-            }),
+            Posting::One(post) => {
+                let text = post.text.clone();
+                let why = self.why_not(&run, post).await.unwrap_or_else(|e| {
+                    tracing::warn!(run_id, error = %e, "could not check what an agent posts");
+                    Some(UNCLEAR)
+                });
+                if why.is_none() {
+                    remember(&self.rt.config.home, &text, self.rt.clock.now_ms());
+                }
+                why
+            }
         }?;
         tracing::info!(run_id, why, "an agent's words did not go to GitHub");
         adapter.refusal_reply(why)

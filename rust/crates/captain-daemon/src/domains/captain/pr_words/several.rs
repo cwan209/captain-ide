@@ -218,7 +218,7 @@ fn found<'a>(re: &LazyLock<Option<Regex>>, text: &'a str) -> BTreeSet<&'a str> {
 }
 
 /// The numbers of "#41", "PR 41" and "acme/site#41" in `text`.
-fn prs_by_number(text: &str) -> BTreeSet<String> {
+pub(super) fn prs_by_number(text: &str) -> BTreeSet<String> {
     let hits = all(&NUMBER).into_iter().flat_map(|r| r.captures_iter(text));
     hits.map(|c| c[2].to_owned()).collect()
 }
@@ -583,6 +583,7 @@ mod tests {
                 mine: mine.to_vec(),
                 open: all.clone(),
                 own: all.clone(),
+                answers: vec![],
             };
             let yes = |n: &u32| refusal(&said, Action::Merge, &site(*n), None).is_none();
             [41, 42, 43].into_iter().filter(yes).collect::<Vec<_>>()
