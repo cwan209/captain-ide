@@ -1,4 +1,4 @@
-//! Claude or Codex for each role (`agents.list`, `agents.choose`): what the daemon answers, and
+//! Claude, Codex or Gemini for each role (`agents.list`, `agents.choose`): what the daemon answers, and
 //! what the page says about it.
 
 use captain_protocol::{CaptainError, ErrorCode};
@@ -29,12 +29,18 @@ pub struct Agents {
 }
 
 /// What each program is called, and the models offered for it beside its own default.
-pub const PROGRAMS: [(&str, &str, &[&str]); 2] = [
+pub const PROGRAMS: [(&str, &str, &[&str]); 3] = [
     ("claude", "Claude", &["opus", "sonnet", "haiku"]),
     (
         "codex",
         "Codex",
         &["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"],
+    ),
+    (
+        "gemini",
+        "Gemini",
+        // What a Google AI plan has. agy takes its default, and says nothing, for one it lacks.
+        &["gemini-helium", "gemini-4-hydrogen"],
     ),
 ];
 
@@ -159,13 +165,20 @@ impl Agents {
                 continue;
             }
             let stuck = stuck.join(t!("、", ", "));
-            let how = if self.state(id) == "missing" {
+            let how = if id == "gemini" && self.state(id) == "missing" {
+                t!(
+                    "先装好 Google 的 Antigravity CLI（agy）再登录",
+                    "Install Google's Antigravity CLI (agy) and sign in"
+                )
+            } else if self.state(id) == "missing" {
                 t!("先装好它再登录", "Install it and sign in")
             } else if id == "claude" {
                 t!(
                     "在终端运行 claude auth login",
                     "Run claude auth login in a terminal"
                 )
+            } else if id == "gemini" {
+                t!("在终端运行 agy login", "Run agy login in a terminal")
             } else {
                 t!("在终端运行 codex login", "Run codex login in a terminal")
             };
@@ -221,7 +234,28 @@ mod tests {
             &role("worker", None, "opus", "claude"),
         );
         assert!(all.missing().is_empty());
+        assert_eq!(all.programs()[2].0, "Gemini：状态不明", "an older daemon");
         assert_eq!(all.roles[0].now(), "自动：现在用 Claude opus");
+    }
+
+    #[test]
+    fn gemini_is_named_by_the_program_to_install() {
+        let worker = role("worker", Some("gemini"), "gemini", "gemini");
+        let mut a = agents("signed_in", "missing", &worker);
+        assert_eq!(a.roles[1].now(), "用 Gemini（它的默认模型）");
+        assert!(a.missing().is_empty());
+        for (state, how) in [
+            ("missing", "先装好 Google 的 Antigravity CLI（agy）再登录"),
+            ("signed_out", "在终端运行 agy login"),
+        ] {
+            a.programs.push(Program {
+                program: "gemini".to_owned(),
+                state: state.to_owned(),
+            });
+            let said = format!("Gemini 现在用不了，这些做不了：干活。{how}。");
+            assert_eq!(a.missing(), [said]);
+            a.programs.pop();
+        }
     }
 
     #[test]

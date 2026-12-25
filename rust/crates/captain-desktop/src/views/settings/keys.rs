@@ -68,8 +68,8 @@ fn agents() -> Vec<Row> {
             [
                 t!("worker 的限制", "Worker limits"),
                 t!(
-                    "auto：Claude 没有沙箱，由它的 auto mode 判断；personal：另外关上你的个人配置和密钥；sandbox：只能写任务目录，其他先问你。Codex 总在它自己的沙箱里",
-                    "auto: no sandbox for Claude, its auto mode judges everything; personal: your own settings and keys are closed too; sandbox: outside the task's folder it asks you. Codex always works in a sandbox of its own"
+                    "auto：Claude 没有沙箱，由它的 auto mode 判断；personal：另外关上你的个人配置和密钥；sandbox：只能写任务目录，其他先问你。Codex 和 Gemini 总在自己的沙箱里",
+                    "auto: no sandbox for Claude, its auto mode judges everything; personal: your own settings and keys are closed too; sandbox: outside the task's folder it asks you. Codex and Gemini always work in a sandbox of their own"
                 ),
             ],
             "auto",

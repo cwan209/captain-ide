@@ -1,4 +1,4 @@
-//! Claude or Codex for each role, at the top of the settings page: the one setting there that is
+//! Claude, Codex or Gemini for each role, at the top of the settings page: the one setting there that is
 //! changed with a click (Luke 12/25). The daemon writes it into the file.
 
 use captain_client::CallOptions;
@@ -148,8 +148,8 @@ impl Render for AgentsBox {
                         .child(line)
                 }))
                 .child(div().px_3().text_sm().text_color(muted).child(t!(
-                    "只管新任务。任务上写了模型的，按任务的来：你选的，或者 Quoll 按大小挑的 Claude 模型（选了 Codex 就不挑）。",
-                    "For new tasks. A model that stands on a task comes first: yours, or the Claude model Quoll gave it by its size (not with Codex)."
+                    "只管新任务。任务上写了模型的，按任务的来：你选的，或者 Quoll 按大小挑的 Claude 模型（选了 Codex 或 Gemini 就不挑）。",
+                    "For new tasks. A model that stands on a task comes first: yours, or the Claude model Quoll gave it by its size (not with Codex or Gemini)."
                 )));
         }
         out.children(
