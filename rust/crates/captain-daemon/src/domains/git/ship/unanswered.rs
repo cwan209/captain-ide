@@ -70,8 +70,12 @@ fn last_back(log: &[String]) -> Option<Back> {
 }
 
 /// Whether GitHub, when last asked, no longer said what the PR went back for.
-fn is_over(kind: &str, now: &PrStatus) -> bool {
+///
+/// `from`: where the branch was. Checks that run on something newer have a result of their own, and
+/// that is news: a card stood there while they ran, and they passed (real Claude, 12/26).
+fn is_over(kind: &str, now: &PrStatus, from: &str) -> bool {
     match kind {
+        "CI" if now.checks.as_deref() == Some("PENDING") => !now.head_sha.starts_with(from),
         "review" => now.review.as_deref() != Some("CHANGES_REQUESTED"),
         // One that runs again may fail again, and that is no news (`sources/known.rs`): nobody
         // would hear of it. Once it passes, the card goes.
@@ -142,7 +146,7 @@ impl ShipTrees {
             return Ok(());
         }
         let now = self.seen_now(&pr.url).await?;
-        if now.is_some_and(|now| is_over(&back.kind, &now)) {
+        if now.is_some_and(|now| is_over(&back.kind, &now, &back.from)) {
             return Ok(());
         }
         let said = back
@@ -209,6 +213,7 @@ mod tests {
             base_ref: "main".into(),
             merge_commit: None,
         };
+        let is_over = |kind: &str, now: &PrStatus| is_over(kind, now, "abc");
         let asked = now("FAILURE", Some("CHANGES_REQUESTED"));
         assert!(!is_over("review", &asked) && !is_over("CI", &asked));
         let fine = now("SUCCESS", Some("APPROVED"));
@@ -227,5 +232,6 @@ mod tests {
         // The reviewer took it back; the check runs again.
         let open = now("PENDING", None);
         assert!(is_over("review", &open) && !is_over("CI", &open));
+        assert!(super::is_over("CI", &open, "0f3a"), "a push since");
     }
 }

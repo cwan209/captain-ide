@@ -381,16 +381,18 @@ describe.skipIf(!realDaemonAvailable())(
     // Exploratory HS74 (12/23): the check ran again as the agent handed over, which counted as
     // mended, and a failing re-run is no news: the PR stayed red without a word.
     test('CI its agent only ran again, and that fails again, is told to the person', async () => {
-      const { w, task, trouble } = await delivered('commit-once');
+      const { w, task, branch, git, trouble } = await delivered('commit-once');
       const asked = async () =>
         (await openAsks(w)).filter((a) => a.body.includes('its agent changed nothing'));
-      await trouble({ checks: 'FAILURE' });
-      await trouble({ checks: 'PENDING' });
+      git('fetch', '-q');
+      const headSha = git('rev-parse', `origin/${branch}`);
+      await trouble({ headSha, checks: 'FAILURE' });
+      await trouble({ headSha, checks: 'PENDING' });
       await until('the card', async () => (await asked()).length > 0);
-      await trouble({ checks: 'FAILURE' });
+      await trouble({ headSha, checks: 'FAILURE' });
       expect(await asked()).toHaveLength(1);
       expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
-      await trouble({ checks: 'SUCCESS' });
+      await trouble({ headSha, checks: 'SUCCESS' });
       await until('the card to go', async () => (await asked()).length === 0);
     });
 
@@ -405,9 +407,27 @@ describe.skipIf(!realDaemonAvailable())(
       const status = async () =>
         (await w.capJson<{ status: { checks: string } }>`source pr acme/app#1`).status.checks;
       await until('Quoll to look again by itself', async () => (await status()) === 'SUCCESS');
-      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
+      await until(
+        'the task to be done again',
+        async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
+      );
       await new Promise((r) => setTimeout(r, 2000));
       expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
+    });
+
+    // Real Claude 12/26: what Quoll pushed after its agent was being checked, and passed.
+    test('checks that run on a newer push make no card', async () => {
+      const { w, task, trouble } = await delivered('commit-once');
+      await trouble({ headSha: 'a'.repeat(40), checks: 'FAILURE' });
+      await trouble({ headSha: 'b'.repeat(40), checks: 'PENDING' });
+      const sent = async () =>
+        (await notes(w, task.id)).findIndex((t) => t.includes('sent back to its agent'));
+      await until('the agent to be done', async () => {
+        const { task: now } = await w.capJson<{ task: Task }>`task get ${task.id}`;
+        return (await sent()) >= 0 && now.intent === 'done';
+      });
+      await new Promise((r) => setTimeout(r, 4000));
+      expect(await openAsks(w)).toEqual([]);
     });
 
     test.each([
