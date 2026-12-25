@@ -15,22 +15,23 @@ pub enum TaskTab {
     Tree,
     #[default]
     Work,
-    Result,
     Plan,
     Code,
     Report,
     Trial,
+    /// Last: what came of it all (Luke 12/25).
+    Result,
 }
 
 impl TaskTab {
     pub const ALL: [Self; 7] = [
         Self::Tree,
         Self::Work,
-        Self::Result,
         Self::Plan,
         Self::Code,
         Self::Report,
         Self::Trial,
+        Self::Result,
     ];
 
     /// The pages inside 结果 (Luke 12/25), what the task made first. Each stays a place of its own,

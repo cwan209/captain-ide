@@ -1,10 +1,12 @@
 //! Plan prose and the generated PLAN.md (§5.2, design/DECISIONS.md §3).
 
 pub(crate) mod decided;
+pub(crate) mod mockup;
 mod opening;
 mod parts;
 mod said_since;
 
+pub use mockup::{MockupPage, PlanMockup, SetMockupParams};
 pub use opening::{PlanOpening, PlanPicture};
 pub use parts::{
     PlanAlternative, PlanDecision, PlanDetails, PlanParts, PlanRisk, PlanSnippet, SetPartsParams,
@@ -28,15 +30,16 @@ use crate::{CommandOutput, Core, Result};
 /// A task's plan prose, with when its plan was approved: taken from the event that turned the
 /// task approved, so approval keeps one record instead of two that could disagree.
 pub(crate) fn find_plan(conn: &Connection, task_id: &str) -> Result<Option<Plan>> {
-    let Some((prose, version, parts)) = query_one(
+    let Some((prose, version, parts, mockup)) = query_one(
         conn,
-        "SELECT prose, version, parts FROM plans WHERE task_id = ?1",
+        "SELECT prose, version, parts, mockup FROM plans WHERE task_id = ?1",
         &[&task_id],
         |r| {
             Ok((
                 r.get::<_, String>(0).or_internal()?,
                 r.get::<_, i64>(1).or_internal()?,
                 r.get::<_, Option<String>>(2).or_internal()?,
+                r.get::<_, Option<String>>(3).or_internal()?,
             ))
         },
     )?
@@ -63,6 +66,9 @@ pub(crate) fn find_plan(conn: &Connection, task_id: &str) -> Result<Option<Plan>
         prose,
         parts: parts
             .map(|p| serde_json::from_str(&p).or_internal())
+            .transpose()?,
+        mockup: mockup
+            .map(|m| serde_json::from_str(&m).or_internal())
             .transpose()?,
         version,
         approved_at,
@@ -284,16 +290,22 @@ pub fn plan_markdown(
     (format!("{}\n", o.lines.join("\n")), o.sections)
 }
 
-/// Both ways to write a plan: CAS on the plan's own version, and one event that replays to the row.
+/// What a write changes of a plan; the rest stays.
+enum Change<'a> {
+    Text(&'a str, Option<&'a PlanParts>),
+    Mockup(&'a PlanMockup),
+}
+
+/// Every way to write a plan: CAS on the plan's own version, and one event that replays to the row.
 fn write_plan(
     tx: &mut Tx<'_>,
     id: &str,
     expect_version: i64,
-    prose: &str,
-    parts: Option<&PlanParts>,
+    change: &Change<'_>,
 ) -> Result<PlanResult> {
     let task = load_task(tx.conn, &resolve_id(tx.conn, IdKind::Task, id)?)?;
-    let version = find_plan(tx.conn, &task.id)?.map_or(0, |x| x.version);
+    let old = find_plan(tx.conn, &task.id)?;
+    let version = old.as_ref().map_or(0, |x| x.version);
     if version != expect_version {
         return Err(conflict(format!(
             "plan of {} is at version {version}, not {expect_version}",
@@ -304,18 +316,36 @@ fn write_plan(
     }
     let next = version + 1;
     let now = tx.now().to_owned();
+    let old = old.as_ref();
+    let old_mockup = old.and_then(|o| o.mockup.as_ref());
+    let (prose, parts, mockup) = match change {
+        Change::Text(prose, parts) => (*prose, *parts, old_mockup),
+        Change::Mockup(m) => (
+            old.map_or("", |o| o.prose.as_str()),
+            old.and_then(|o| o.parts.as_ref()),
+            Some(*m),
+        ),
+    };
     let mut payload = json!({ "prose": prose, "version": next, "updatedAt": now });
     // Stored as text in the event too, so replay writes back the very same column.
     let parts = parts.map(serde_json::to_string).transpose().or_internal()?;
     if let (Some(parts), Some(p)) = (&parts, payload.as_object_mut()) {
         p.insert("parts".into(), json!(parts));
     }
+    let mockup = mockup
+        .map(serde_json::to_string)
+        .transpose()
+        .or_internal()?;
+    if let (Some(mockup), Some(p)) = (&mockup, payload.as_object_mut()) {
+        p.insert("mockup".into(), json!(mockup));
+    }
     execute(
         tx.conn,
-        "INSERT INTO plans (task_id, prose, version, updated_at, parts) VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO plans (task_id, prose, version, updated_at, parts, mockup)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(task_id) DO UPDATE SET prose = excluded.prose, version = excluded.version,
-           updated_at = excluded.updated_at, parts = excluded.parts",
-        &[&task.id, &prose, &next, &now, &parts],
+           updated_at = excluded.updated_at, parts = excluded.parts, mockup = excluded.mockup",
+        &[&task.id, &prose, &next, &now, &parts, &mockup],
     )?;
     let plan = find_plan(tx.conn, &task.id)?
         .ok_or_else(|| internal("plan vanished in its own transaction"))?;
@@ -332,7 +362,7 @@ impl Core {
         p: &SetProseParams,
     ) -> Result<CommandOutput<PlanResult>> {
         self.command("plan.setProse", ctx, p, |tx| {
-            write_plan(tx, &p.id, p.expect_version, &p.prose, None)
+            write_plan(tx, &p.id, p.expect_version, &Change::Text(&p.prose, None))
         })
     }
 
@@ -346,7 +376,13 @@ impl Core {
         self.command("plan.setParts", ctx, p, |tx| {
             let parts = p.parts.tidied();
             parts.check()?;
-            write_plan(tx, &p.id, p.expect_version, &parts.prose(), Some(&parts))
+            let prose = parts.prose();
+            write_plan(
+                tx,
+                &p.id,
+                p.expect_version,
+                &Change::Text(&prose, Some(&parts)),
+            )
         })
     }
 

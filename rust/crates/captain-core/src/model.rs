@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::domains::plans::PlanParts;
+use crate::domains::plans::{PlanMockup, PlanParts};
 use crate::json;
 
 macro_rules! string_enum {
@@ -510,6 +510,9 @@ pub struct Plan {
     /// What `prose` was made from, when the plan was written in parts (protocol 1.44).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<PlanParts>,
+    /// What its pages will look like (protocol 1.73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mockup: Option<PlanMockup>,
     pub version: i64,
     pub approved_at: Option<String>,
     pub approved_by: Option<String>,

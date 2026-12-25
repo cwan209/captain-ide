@@ -404,9 +404,4 @@ impl Document {
     pub(super) fn width(&self) -> Pixels {
         self.list.viewport_bounds().size.width
     }
-
-    /// The top left corner of the text's area.
-    pub(super) fn origin(&self) -> Point<Pixels> {
-        self.list.viewport_bounds().origin
-    }
 }

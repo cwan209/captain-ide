@@ -58,12 +58,12 @@ fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
         assert_eq!(text.selected(cx), Some(quote.clone()));
     })
     .unwrap();
-    // The selection is reported after the frame; the comment box then opens at the words.
+    // The selection is reported after the frame; the comment box in the list is about them.
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("plan-pop-input", cx);
+        window.click("plan-note-input", cx);
         window.input("为什么是 3 次？", cx);
-        window.click("plan-pop-send", cx);
+        window.click("plan-note-send", cx);
     })
     .unwrap();
     cx.run_until_parked();

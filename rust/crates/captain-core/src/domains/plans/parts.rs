@@ -42,6 +42,9 @@ pub struct PlanAlternative {
     pub details: PlanDetails,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snippet: Option<PlanSnippet>,
+    /// How it looks: a page of the plan's mockup (protocol 1.73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,8 @@ pub struct PlanDecision {
     pub alternative_snippet: Option<PlanSnippet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<PlanDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alternatives: Vec<PlanAlternative>,
 }
@@ -183,6 +188,7 @@ impl PlanDecision {
                 .as_ref()
                 .map(PlanDetails::tidied)
                 .filter(|d| *d != PlanDetails::default()),
+            page: self.page.clone(),
             alternatives: self
                 .alternatives
                 .iter()
@@ -190,6 +196,7 @@ impl PlanDecision {
                     choice: one_line(&a.choice),
                     details: a.details.tidied(),
                     snippet: PlanSnippet::shown(a.snippet.as_ref()),
+                    page: a.page.clone(),
                 })
                 .collect(),
         }
@@ -373,6 +380,7 @@ mod tests {
                 }),
                 alternative_snippet: None,
                 details: None,
+                page: None,
                 alternatives: Vec::new(),
             }],
             risks: vec![PlanRisk {
@@ -416,6 +424,7 @@ mod tests {
                 snippet: Some(blank),
                 alternative_snippet: None,
                 details: None,
+                page: None,
                 alternatives: Vec::new(),
             }],
             risks: Vec::new(),
