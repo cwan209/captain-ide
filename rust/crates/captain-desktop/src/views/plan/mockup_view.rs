@@ -274,7 +274,7 @@ impl PlanPage {
         h_flex()
             .w_full()
             .flex_none()
-            .items_start()
+            .items_center()
             .px_4()
             .py_2()
             .gap_2()
