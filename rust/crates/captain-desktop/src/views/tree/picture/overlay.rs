@@ -32,8 +32,12 @@ impl TreeView {
             .id("tree-bar")
             .test_support()
             .flex_none()
+            .flex_wrap()
+            .gap_1p5()
+            .justify_between()
             .p(px(EDGE))
             .child(self.zoom_buttons(cx))
+            .when(self.beside_plan(), |d| d.child(self.look_switch(cx)))
     }
 
     fn zoom_buttons(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -43,10 +47,12 @@ impl TreeView {
         } else {
             t!("全部展开", "Open all")
         };
-        h_flex()
-            .flex_none()
-            .gap_1p5()
-            .child(
+        let lists = self.lists(cx);
+        let row = h_flex().flex_none().gap_1p5();
+        let row = if lists {
+            row
+        } else {
+            row.child(
                 parts::secondary("tree-zoom-out", "−", cx)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.zoom(1. / input::ZOOM, None, cx))),
@@ -62,13 +68,14 @@ impl TreeView {
                     .tooltip(t!("F，或双击空白处", "F, or double-click beside the cards"))
                     .on_click(cx.listener(|this, _, _, cx| this.look(None, cx))),
             )
-            .when(nested, |d| {
-                d.child(
-                    parts::secondary("tree-open-all", all, cx)
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
-                )
-            })
+        };
+        row.when(nested, |d| {
+            d.child(
+                parts::secondary("tree-open-all", all, cx)
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
+            )
+        })
     }
 
     pub(super) fn panel(&self, cx: &Context<Self>) -> Option<AnyElement> {

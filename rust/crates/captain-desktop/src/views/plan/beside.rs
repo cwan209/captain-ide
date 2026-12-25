@@ -15,11 +15,11 @@ use gpui_kit::{
 
 use super::page::PlanPage;
 use super::sections::{Section, page_of, part_of, way};
-use super::split::{Split, fit};
+use super::split::Split;
 use super::table::rows::{TaskRow, rows};
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::Say;
-use crate::views::tree::picture::{Note, TreeEvent, TreeView};
+use crate::views::tree::picture::{Note, TreeEvent, TreeView, after};
 use crate::{t, tf};
 
 /// The tree and how it stands beside the plan.
@@ -70,8 +70,11 @@ impl PlanPage {
 
     /// The tree's width on a page with this much room.
     pub(super) fn tree_width(&self, room: Pixels, cx: &App) -> f32 {
-        let own = cx.try_global::<Split>().and_then(|s| s.own);
-        self.tree(cx).map_or(0., |_| fit(own, f32::from(room)))
+        let room = f32::from(room);
+        self.tree(cx).map_or(0., |_| {
+            cx.try_global::<Split>()
+                .map_or_else(|| Split::default().width(room), |s| s.width(room))
+        })
     }
 
     fn on_tree(&mut self, _: Entity<TreeView>, ev: &TreeEvent, cx: &mut Context<Self>) {
@@ -133,27 +136,41 @@ impl PlanPage {
             let open = self.talk.iter().filter(|c| !c.resolved && !c.loose);
             let talk = open.filter(|c| self.task_of(c).as_deref() == Some(id));
             let (talk, changed) = (talk.count(), self.marks_on(id));
+            let short = [
+                (talk > 0).then(|| format!("💬{talk}")),
+                (changed > 0).then(|| tf!("改{changed}", "✎{changed}")),
+            ];
             let says = [
                 (talk > 0).then(|| tf!("{talk} 条评论", "Comments: {talk}")),
                 (changed > 0).then(|| tf!("改过 {changed} 处", "Changed: {changed}")),
             ];
-            let says: Vec<_> = says.into_iter().flatten().collect();
-            (!says.is_empty()).then(|| says.join(" · "))
+            let joined = |words: [Option<String>; 2], by: &str| {
+                let words: Vec<_> = words.into_iter().flatten().collect();
+                (!words.is_empty()).then(|| words.join(by))
+            };
+            (joined(says, " · "), joined(short, " "))
         };
         let root = self.data.root_id.clone();
+        let (talk_all, talk_short) = talk(&root);
         let whole = Note {
             when: Some(t!("总览 · 为什么做、怎么做", "Overview · why and how").to_owned()),
-            talk: talk(&root),
+            talk: talk_all,
+            talk_short,
             ..Note::default()
         };
         let all = rows(&self.data);
         let tasks = all.iter().map(|r| {
+            let (talk, talk_short) = talk(&r.id);
             let note = Note {
                 number: r.number.clone(),
                 part: part_of(&self.data, &r.id),
                 when: when(r),
+                after: (r.after.iter())
+                    .map(|a| (a.id.clone(), a.number.clone()))
+                    .collect(),
                 ready: r.leaf && r.ready && r.after.is_empty(),
-                talk: talk(&r.id),
+                talk,
+                talk_short,
             };
             (r.id.clone(), note)
         });
@@ -280,8 +297,8 @@ impl PlanPage {
             return self.drop_line(cx);
         }
         let room = f32::from(self.room(window, cx));
-        let own = fit(Some(width + f32::from(ev.position.x - from)), room);
-        cx.default_global::<Split>().own = Some(own);
+        let width = width + f32::from(ev.position.x - from);
+        cx.default_global::<Split>().drag_to(width, room);
         cx.notify();
     }
 
@@ -308,7 +325,5 @@ fn when(r: &TaskRow) -> Option<String> {
         let now = t!("可以马上开始", "Can start right away");
         return (r.leaf && r.ready).then(|| now.to_owned());
     }
-    let numbers: Vec<_> = r.after.iter().map(|a| a.number.as_str()).collect();
-    let numbers = numbers.join(t!("、", ", "));
-    Some(tf!("等 {numbers}", "After {numbers}"))
+    after(r.after.iter().map(|a| a.number.as_str()))
 }
