@@ -19,7 +19,7 @@ pub(super) struct Remote {
     pub(super) refuse_initialize: AtomicBool,
     pub(super) drop_stream: AtomicBool,
     /// A misbehaving authorization server: "http-token", "redirect-token" or "huge-register";
-    /// for refreshes only: "ended", "down", "slow" or "slow-ended".
+    /// for refreshes only: "ended", "down", "slow" or "slow-ended"; for sign-ins only: "slow-code".
     pub(super) oauth_quirk: Mutex<String>,
 }
 
@@ -152,6 +152,9 @@ pub(super) async fn remote_handler(State(r): State<Arc<Remote>>, req: Request) -
             sign_in::refresh_answer(&quirk).await
         }
         "/as/token" => {
+            if quirk == "slow-code" {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
             let n = r.issued.fetch_add(1, Ordering::SeqCst) + 1;
             *r.valid.lock().unwrap() = format!("at-{n}");
             j(json!({

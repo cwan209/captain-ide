@@ -8,13 +8,17 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::{Action, NOT, NUMBER, all, around_text, is_card_of, is_plain, matches, own_lines};
-use super::{regex, spaced, squeezed};
+use super::{PRAISE, regex, spaced, squeezed, without};
 
 /// A person's name or login, in letters or as `@name`.
 static NAME: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"@?\b[A-Za-z][\w-]+"));
 /// What points at one of several cards, beside a name.
-static POINTS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?i)\b(?:the|one|for|answer|there)\b|[那这]?[条句段]|的|回答"));
+static POINTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(r"(?i)\b(?:the|one|for|answer|there)\b|[那这]?[条句段]|的|回答|回\s|就这[么样]|嗯")
+});
+/// Somebody else posted something, or a pull request is to be opened.
+static OTHER: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)[a-z][\w-]*\s*发[了过]|发个?\s*prs?\b|\bprs?\s*发出"));
 
 /// What a card with words to post says around them.
 #[must_use]
@@ -27,7 +31,9 @@ pub fn about(card: &str, url: &str, text: &str) -> Option<String> {
 #[must_use]
 pub fn agrees_to(words: &str, about: &str, url: &str, others: &[&str]) -> bool {
     let own = spaced(&own_lines(words));
-    if matches(&NOT, &own) || own.contains(['?', '？']) {
+    // "没问题，发吧" holds nothing up.
+    if matches(&NOT, &without(&PRAISE, &own)) || matches(&OTHER, &own) || own.contains(['?', '？'])
+    {
         return false;
     }
     let number = url.rsplit('/').next().unwrap_or_default();
@@ -87,6 +93,11 @@ mod tests {
             "#3 那条发了吧",
             "post it",
             "Yes, post the one for Ana",
+            "没问题，发吧",
+            "看着不错，发吧",
+            "就这么发",
+            "嗯，回 Ana 的那条发吧",
+            "回复 Ana 吧",
         ] {
             assert!(agrees_to(words, &ana, URL, &[]), "{words}");
         }
@@ -99,6 +110,11 @@ mod tests {
             "好",
             "> 发吧",
             "合并 #3",
+            "Ana 发了",
+            "有问题，先发给我",
+            "没问题的话明天发",
+            "发 PR",
+            "把 PR 发出去",
         ] {
             assert!(!agrees_to(words, &ana, URL, &[]), "{words}");
         }

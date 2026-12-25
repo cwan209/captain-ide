@@ -239,6 +239,8 @@ impl PlanPage {
                     .filter(|_| !short && !is_open)
                     .enumerate()
                     .map(|(i, (who, body))| {
+                        // Only at the start of a line is it code.
+                        let gap = if body.starts_with("```") { "\n" } else { "" };
                         // Replies sit under the first comment, as in the open thread.
                         div()
                             .text_sm()
@@ -249,7 +251,7 @@ impl PlanPage {
                                     .border_color(Tone::Border.hsla(cx))
                             })
                             .child(crate::ui::marks::styled(
-                                &tf!("{who}：{body}", "{who}: {body}"),
+                                &tf!("{who}：{gap}{body}", "{who}: {gap}{body}"),
                                 cx,
                             ))
                     }),
