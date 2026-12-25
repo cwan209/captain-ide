@@ -12,7 +12,7 @@ mod queries;
 pub use artifacts::{Artifact, ArtifactAddParams, ArtifactListParams, ArtifactSetParams};
 pub(crate) use brief::brief_section;
 pub use commands::{WikiCreateParams, WikiEditParams, WikiLinkParams, WikiSupersedeParams};
-pub(crate) use commands::{record_decision, restore_decision, withdraw_decision};
+pub(crate) use commands::{as_asked, record_decision, restore_decision, withdraw_decision};
 pub use queries::{LinkView, SearchHit, WikiListParams, WikiShow};
 
 use rusqlite::Connection;

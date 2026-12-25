@@ -9,6 +9,7 @@ pub use opening::{PlanOpening, PlanPicture};
 pub use parts::{
     PlanAlternative, PlanDecision, PlanDetails, PlanParts, PlanRisk, PlanSnippet, SetPartsParams,
 };
+pub use said_since::TYPED_MARK;
 
 use std::collections::HashMap;
 
