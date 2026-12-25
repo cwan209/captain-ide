@@ -159,7 +159,10 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     await w.capJson`captain send ${'#9 检查通过后告诉我'}`;
     await seen('SUCCESS', 'SUCCESS', 'SUCCESS');
     const asked = async () =>
-      (await history()).filter((m) => m.body.includes('and the person waits for that'));
+      // The fake Quoll repeats what it reads, right after.
+      (await history()).filter(
+        (m) => m.kind === 'user_text' && m.body.includes('and the person waits for that'),
+      );
     await expect.poll(async () => (await asked()).length, { timeout: 40_000 }).toBe(1);
     expect((await asked())[0]?.body).toContain('The checks of acme/app#9 have passed');
     expect((await asked())[0]?.body).toContain('#9 检查通过后告诉我');
