@@ -100,9 +100,8 @@ impl Point {
     #[must_use]
     pub fn doable(&self) -> bool {
         let change = self.change.trim_start();
-        !["Quoll 自己", "Quoll itself"]
-            .iter()
-            .any(|own| change.starts_with(own))
+        let own = change.starts_with("Quoll 自己"); // lang: as-is
+        !own && !change.starts_with("Quoll itself")
     }
 
     /// What Quoll is told when the person wants it. Not as a new task: some of it is about how the
