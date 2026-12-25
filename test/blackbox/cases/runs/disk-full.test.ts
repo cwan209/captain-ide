@@ -1,13 +1,22 @@
 // Exploratory D8 (12/22): the disk with Captain's data was full for seconds, and nothing went on
 // afterwards, with no card. The free space is told to the daemon through a file here. Rust only.
-import { existsSync, mkdirSync, mkdtempSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Ask, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
-import { approve, approvedTree, node, release, sleep, until, working } from '../m3/live-tree.ts';
+import {
+  approve,
+  approvedTree,
+  node,
+  release,
+  setIntent,
+  sleep,
+  until,
+  working,
+} from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
 
@@ -15,7 +24,7 @@ const cards = async (w: World) =>
   (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.map((a) => a.body);
 const runs = async (w: World) => (await w.capJson<{ items: Run[] }>`run list --limit 200`).items;
 
-async function worldOnDisk(freeMb: number, worker = 'gated-commit') {
+async function worldOnDisk(freeMb: number, worker = 'gated-commit', more = {}) {
   const file = join(mkdtempSync(join(tmpdir(), 'disk-')), 'free');
   const free = (mb: number) => {
     writeFileSync(file, String(mb));
@@ -29,6 +38,7 @@ async function worldOnDisk(freeMb: number, worker = 'gated-commit') {
       CAPTAIN_DISK_WATCH: '1',
       CAPTAIN_TEST_DISK_EVERY_MS: '200',
       CAPTAIN_TEST_DISK_FREE_FILE: file,
+      ...more,
     },
   });
   return { w, free };
@@ -85,6 +95,57 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
     expect(existsSync(built(b.id))).toBe(true);
     // Far from low: nobody is asked for anything.
     expect(await cards(w)).toEqual([]);
+  });
+
+  // The guitar site, 12/25: 15 merged parts of a website kept 2.6 GB, with room on the disk.
+  test('with room: a merged part gives up its build, and works when it is opened again', async () => {
+    const { w } = await worldOnDisk(900_000, 'gated-commit', {
+      CAPTAIN_TEST_MERGED_IDLE_MS: '1500',
+    });
+    const { root, kids } = await approvedTree(w, ['A', 'B']);
+    const [a, b] = Object.values(kids);
+    if (!a || !b) throw new Error('no subtasks');
+    await approve(w, root);
+    const at = (id: string, file: string) => join(w.home, 'worktrees', id, file);
+    const build = (id: string) => {
+      for (const file of ['.next/BUILD_ID', 'node_modules/p/index.js', 'dist/a.js', '.env']) {
+        mkdirSync(dirname(at(id, file)), { recursive: true });
+        writeFileSync(at(id, file), 'x');
+      }
+    };
+    for (const t of [a, b]) {
+      await until('its worker', () => working(w, t.id));
+      writeFileSync(at(t.id, '.gitignore'), '.gitignore\n.next/\nnode_modules/\ndist/\n.env\n');
+      build(t.id);
+    }
+    const gone = (id: string) => () => Promise.resolve(!existsSync(at(id, '.next')));
+    const done = (id: string) => async () => (await node(w, id)).intent === 'done';
+    release(w, a.id);
+    await until('A done', done(a.id), 60_000);
+    const merged = at(root.id, `${a.id}.txt`);
+    await until('its work in the main task', () => Promise.resolve(existsSync(merged)));
+    // Killed before it noted the merge, it keeps the build until the next one.
+    await sleep(1000);
+    // Whichever daemon it falls to.
+    await w.daemon.kill9();
+    await w.daemon.start();
+    await until('its build to go', gone(a.id));
+    for (const file of ['node_modules/p/index.js', 'dist/a.js', '.env']) {
+      expect(existsSync(at(a.id, file)), file).toBe(true);
+    }
+    expect(existsSync(at(b.id, '.next'))).toBe(true);
+
+    unlinkSync(join(dirname(w.home), 'gates', a.id));
+    await setIntent(w, a.id, 'todo');
+    await until('its worker again', () => working(w, a.id));
+    build(a.id);
+    await sleep(4000);
+    expect(existsSync(at(a.id, '.next'))).toBe(true);
+    for (const t of [a, b]) release(w, t.id);
+    await until('all done', done(root.id), 60_000);
+    for (const t of [a, b]) await until('its build to go', gone(t.id));
+    expect(await cards(w)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
   test('full, then room again: the daemon starts anew, says so once, and goes on', async () => {

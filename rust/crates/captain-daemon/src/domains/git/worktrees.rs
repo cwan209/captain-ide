@@ -191,6 +191,7 @@ pub struct Worktrees {
     setup: OnceLock<SetupOf>,
     /// Commits that only brought the default branch into a PR's branch.
     brought_in: brought_in::BroughtIn,
+    tidied: tokio::sync::Mutex<build_output::Tidied>,
 }
 
 impl std::fmt::Debug for Worktrees {
@@ -249,6 +250,7 @@ impl Worktrees {
             on_merge_problem: OnceLock::new(),
             reported: Mutex::default(),
             setup: OnceLock::new(),
+            tidied: tokio::sync::Mutex::default(),
         })
     }
 
@@ -712,6 +714,7 @@ mod shared_deps;
 mod solved_below;
 mod squashed;
 pub use brought_in::before_main_came_in;
+pub use build_output::Tidy;
 pub(crate) use build_output::is_marked_cache;
 pub use squashed::Landed;
 mod state;

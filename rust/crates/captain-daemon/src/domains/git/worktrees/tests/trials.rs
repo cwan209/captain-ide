@@ -206,8 +206,18 @@ async fn the_build_output_of_an_ended_evals_variants_goes_too() {
         let tag = "Signature: 8a477f597d28d172789f06886806bc55";
         std::fs::write(t.join("CACHEDIR.TAG"), tag).unwrap();
     }
-    assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
+    assert_eq!(
+        f.wt.drop_build_output(&crate::domains::git::Tidy::Finished)
+            .await
+            .unwrap(),
+        0
+    );
     end(&f, &id, 2);
-    assert_eq!(f.wt.drop_build_output().await.unwrap(), 2);
+    assert_eq!(
+        f.wt.drop_build_output(&crate::domains::git::Tidy::Finished)
+            .await
+            .unwrap(),
+        2
+    );
     assert!(targets.iter().all(|t| !t.exists()));
 }
