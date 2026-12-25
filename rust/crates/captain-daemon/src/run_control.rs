@@ -241,6 +241,17 @@ pub trait RunControl: Send + Sync {
         Box::pin(async { false })
     }
 
+    /// The person or Quoll answered the card about an agent that a restart did not bring back: it
+    /// goes on with these words. Default: no runs.
+    fn go_on_with_answer<'a>(
+        &'a self,
+        _run_id: &'a str,
+        _words: &'a str,
+        _origin: Origin,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// The person named another model on the card of a run whose model Claude refused: set it on the
     /// task and start the run again. Default: no runs.
     fn model_chosen<'a>(
