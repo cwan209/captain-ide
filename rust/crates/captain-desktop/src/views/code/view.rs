@@ -19,6 +19,7 @@ use serde_json::Value;
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
 use super::inner_draw::Inner;
+use super::list_edge::split;
 use super::live::Watch;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::notes::Notes;
@@ -492,7 +493,7 @@ impl CodeView {
         }
     }
 
-    fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let markdown = matches!(&self.shown, Shown::Text { path, body: Body::Text(_), .. }
             if is_markdown(Path::new(path)));
         let body = match &self.shown {
@@ -588,19 +589,8 @@ impl Render for CodeView {
         let body = if let Some(repo) = self.repo_on_screen() {
             repo.clone().into_any_element()
         } else {
-            div()
-                .size_full()
-                .flex()
-                .map(|d| {
-                    if self.stacked {
-                        d.flex_col()
-                    } else {
-                        d.items_start()
-                    }
-                })
-                .child(self.list(cx))
-                .child(self.detail(cx))
-                .into_any_element()
+            let (list, file) = (self.list(cx), self.detail(cx));
+            split(list, file, self.stacked, cx.entity_id()).into_any_element()
         };
         v_flex()
             .id("code")
