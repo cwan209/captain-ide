@@ -91,11 +91,19 @@ const OPEN_BASH_ALLOW: &[&str] = &["Bash", "Read", "Grep", "Glob"];
 
 /// What a verifier is started for. Without the blanket `Bash` only auto mode judged it, and it once
 /// refused the verdict: the check then ran a second time from the start (Mac mini, 12/25). The
-/// daemon takes a verdict only from the run that was asked for it.
+/// daemon takes a verdict only from the run that was asked for it. A rule covers one part of a
+/// line: with `| head -5` behind it the verdict went to auto mode all the same, and was refused
+/// again (12/25). Both only print what `Read` may read anyway.
 const VERDICT_BASH: &[&str] = &[
     "Bash(capi verdict record *)",
     "Bash(quoll verdict record *)",
+    "Bash(head -*)",
+    "Bash(tail -*)",
 ];
+
+/// A verifier wanted to stop its server with `pkill -f "next-server"`: that ends the person's own
+/// too (Mac mini, 12/25). Auto mode judged it right that time.
+const BY_NAME: &[&str] = &["Bash(pkill *)", "Bash(killall *)"];
 
 /// The tools a worker starts with. Claude Code's default set also carries cron, artifacts,
 /// workflows, plugin and connector search and the like: about 27k tokens a session that a worker
@@ -173,6 +181,7 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
                 // The sandbox holds only Bash. In auto mode (`agent_setup`) the edit tools wrote
                 // outside the worktree without a card (Mac mini, 12/22); a verifier changes nothing.
                 deny.extend(owned(EDIT_TOOLS));
+                deny.extend(owned(BY_NAME));
             }
             p.allow_rules = Some(allow);
             p.deny_rules = Some(deny);
@@ -373,6 +382,7 @@ mod tests {
         assert_eq!(v.permission_mode, Some(PermissionMode::DontAsk));
         let deny = v.deny_rules.unwrap_or_default();
         assert!(EDIT_TOOLS.iter().all(|t| deny.iter().any(|d| d == t)));
+        assert!(BY_NAME.iter().all(|t| deny.iter().any(|d| d == t)));
         assert_eq!(
             with_role_rules(RunRole::Captain, None),
             RunPolicy::default()
