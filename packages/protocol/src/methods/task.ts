@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { EventTypeSchema } from '../events.ts';
 import { TaskReportSchema } from '../entities/report.ts';
+import { ImprovementsSchema } from '../entities/improve.ts';
 import { TaskResultSchema } from '../entities/result.ts';
 import { FailedPrSchema, TaskPrSchema } from '../entities/source.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
@@ -373,6 +374,26 @@ export const taskMethods = defineMethods('task', {
     cli: {
       positional: ['id'],
       examples: ['capi task report t_9c1d', 'capi task report t_9c1d --json'],
+    },
+  }),
+
+  /** Since 1.76.0. Asks a model once, unless `saved`. */
+  improve: method({
+    summary:
+      'What could go better, from the tasks of the same repository: at most three points, each with what was counted and what to change. First what saves you being called back, then time, then tokens. Takes up to two minutes; --saved shows the last answer.',
+    params: z.object({
+      /** Any task of the repository. */
+      id: IdRefSchema,
+      lang: z.enum(['zh', 'en']).optional(),
+      /** Only the answer kept from last time, null when there is none. */
+      saved: z.boolean().optional(),
+    }),
+    result: z.object({ improvements: ImprovementsSchema.nullable() }),
+    mutates: false,
+    perm: { user: 'any', captain: 'any' },
+    cli: {
+      positional: ['id'],
+      examples: ['capi task improve t_9c1d', 'capi task improve t_9c1d --saved'],
     },
   }),
 
