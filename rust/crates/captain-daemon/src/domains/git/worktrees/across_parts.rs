@@ -212,11 +212,16 @@ mod tests {
         let f = fx();
         let [_, base, skeleton, pages, courses] = site(&f).await;
         assert_eq!(f.wt.still_ships(&base).await.unwrap(), None);
+        // Both parts are empty here: merged within one second, the same subtask made the same commit
+        // in each of them, which counts once.
+        works(&f, &pages, "pages.txt", "x\n").await;
         works(&f, &courses, "courses.txt", "x\n").await;
         let ships = f.wt.still_ships(&base).await.unwrap().unwrap();
         assert_eq!((&ships.task_id, ships.title.as_str()), (&pages, "pages"));
 
-        // One subtask alone: it is in its own part and in the other.
+        // One subtask alone: it is in its own part and in the other. The part has a commit already:
+        // two merges of the same commits in one second are one commit.
+        works(&f, &base, "own.txt", "b\n").await;
         f.wt.integrate(&base).await.unwrap();
         let ships = f.wt.still_ships(&skeleton).await.unwrap().unwrap();
         assert_eq!(ships.title, "base, pages");

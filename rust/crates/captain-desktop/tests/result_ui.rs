@@ -6,6 +6,7 @@ mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Node, Verdict};
+use captain_desktop::store::picks;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -264,4 +265,52 @@ fn the_tables_a_task_made_are_drawn_above_its_words(cx: &mut TestAppContext) {
         assert_eq!(tables.label(), Some("2 张表"));
         assert!(tables.bounds().origin.y < answer.bounds().origin.y);
     });
+}
+
+/// "Check: failed" stood there alone; why it failed was on another page.
+#[gpui_kit::test]
+fn a_failed_command_says_why(cx: &mut TestAppContext) {
+    let app = open(cx, json!({"reply": null, "subtasks": []}));
+    app.window(cx, |w, _| assert!(w.try_find("result-why").is_none()));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "verdict.list" => json!({"items": [{"stage": "commands", "result": "fail",
+                        "summary": "`make lint` failed:\nbad line 3"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |n| {
+        n.verdict = Some(Verdict {
+            stage: "commands".into(),
+            result: "fail".into(),
+            ..Verdict::default()
+        });
+    });
+    app.window(cx, |w, _| {
+        let (why, checks) = (w.find("result-why"), w.find("result-checks"));
+        assert!(why.bounds().origin.y < checks.bounds().origin.y);
+        assert_eq!(checks.label(), Some("Acceptance Criteria 2"));
+    });
+}
+
+#[gpui_kit::test]
+fn versions_to_pick_from_are_one_press_away(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let done = data.nodes.iter_mut().find(|n| n.id == "t_a").unwrap();
+    (done.display_state, done.current_run_id) = ("ready".into(), None);
+    data.picks = vec![picks::ask(picks::Row {
+        id: "tr_1".into(),
+        task_id: "t_a".into(),
+        state: "done".into(),
+        ended_at: None,
+    })];
+    let app = support::open(cx, data);
+    app.go(cx, at("t_a"));
+    app.window(cx, |w, cx| w.click("result-pick", cx));
+    let (id, tab) = ("t_a".into(), TaskTab::Trial);
+    assert_eq!(app.route(cx), Route::Task { id, tab });
 }

@@ -6,6 +6,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::{Session, err};
+use crate::domains::browser::cdp::unanswered;
 
 /// `done`: handled here. `null`: go on with real input. Anything else: why it can't be done. No
 /// page text in the reasons: they reach the agent outside the fence.
@@ -165,7 +166,7 @@ impl Session {
                 Some(session),
             )
             .await
-            .map_err(|_| stale(r))?;
+            .map_err(|e| gone_or(e, r))?;
         let object_id = obj
             .pointer("/object/objectId")
             .cloned()
@@ -187,7 +188,12 @@ impl Session {
     }
 }
 
-pub(super) fn stale(r: &str) -> CaptainError {
+/// Why an element could not be asked: its page says nothing, or it is gone.
+pub(super) fn gone_or(e: CaptainError, r: &str) -> CaptainError {
+    if unanswered(&e) { e } else { stale(r) }
+}
+
+fn stale(r: &str) -> CaptainError {
     err(ErrorCode::NotFound, format!("{r} is no longer on the page"))
         .with_hint("run capi browser snapshot again for fresh refs")
 }
