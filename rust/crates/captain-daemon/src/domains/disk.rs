@@ -7,7 +7,8 @@
 //! (runs, checks, landing), and leaves one card that says so.
 //!
 //! Long before that, at a hundred times the space that counts as low, the build output of finished
-//! tasks goes and their dependencies share their files (`git/worktrees/build_output.rs`).
+//! tasks goes and their dependencies share their files (`git/worktrees/build_output.rs`). Those of a
+//! merged subtask do so however much room there is, once it was left alone for half an hour.
 //!
 //! A disk that fails for a moment without being full (`SQLITE_IOERR`) loses the same things, so it
 //! is handled the same way, only not more often than every ten minutes: such a disk may be dying.
@@ -21,8 +22,9 @@ use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, TaskIntent};
 use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
+use crate::clock::iso_from_ms;
 use crate::domain::{BoxFuture, Domain, Registry};
-use crate::domains::git::Worktrees;
+use crate::domains::git::{Tidy, Worktrees};
 use crate::files::settle;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -63,6 +65,8 @@ const MIN_UPTIME_FAILED: Duration = Duration::from_secs(600);
 const TIDY: u64 = 100;
 /// Between two such rounds: each looks through every finished worktree.
 const TIDY_AGAIN: Duration = Duration::from_secs(600);
+/// A merged subtask keeps its build output this long: a correction mostly comes soon.
+const MERGED_IDLE: Duration = Duration::from_secs(1800);
 
 /// What the rest of the daemon needs to know about the disk.
 #[derive(Debug, Default)]
@@ -336,24 +340,35 @@ impl Domain for Disk {
             let every = cfg
                 .test_ms("CAPTAIN_TEST_DISK_EVERY_MS")
                 .map_or(EVERY, Duration::from_millis);
+            let test_idle = cfg.test_ms("CAPTAIN_TEST_MERGED_IDLE_MS");
+            let idle = test_idle.map_or(MERGED_IDLE, Duration::from_millis);
             let me = Arc::clone(&self);
             let timer = tokio::spawn(async move {
                 let (mut looks, started) = (Looks::default(), Instant::now());
-                let mut tidied: Option<(Instant, tokio::task::JoinHandle<()>)> = None;
+                let mut tidied: Option<(Instant, bool, tokio::task::JoinHandle<()>)> = None;
                 loop {
                     let tight = me.free().is_some_and(|f| f < low.saturating_mul(TIDY));
-                    let due = tidied
-                        .as_ref()
-                        .is_none_or(|(at, work)| at.elapsed() >= TIDY_AGAIN && work.is_finished());
-                    if tight && due {
+                    let due = tidied.as_ref().is_none_or(|(at, was_tight, work)| {
+                        // Just full: not only ten minutes after a round for merged subtasks.
+                        let soon = tight && !was_tight;
+                        (soon || at.elapsed() >= idle.min(TIDY_AGAIN)) && work.is_finished()
+                    });
+                    if due {
+                        let whose = if tight {
+                            Tidy::Finished
+                        } else {
+                            let idle = i64::try_from(idle.as_millis()).unwrap_or(i64::MAX);
+                            let then = me.rt.clock.now_ms().saturating_sub(idle);
+                            Tidy::MergedBefore(iso_from_ms(then))
+                        };
                         // On its own: it may take minutes, and the disk may run full meanwhile.
                         let worktrees = Arc::clone(&me.worktrees);
                         let work = tokio::spawn(async move {
-                            if let Err(e) = worktrees.drop_build_output().await {
+                            if let Err(e) = worktrees.drop_build_output(&whose).await {
                                 tracing::warn!(error = %e, "could not look for build output");
                             }
                         });
-                        tidied = Some((Instant::now(), work));
+                        tidied = Some((Instant::now(), tight, work));
                     }
                     if let Some(free) = me.free() {
                         // Before a restart, which reads these files.

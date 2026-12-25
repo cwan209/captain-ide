@@ -1,15 +1,22 @@
 //! Build output of finished tasks. Every Rust task kept its own `target/` until it was archived,
-//! about 11 GB each, and a few of them filled the Mac (#581). It is given up only once the disk
-//! gets full: until then it makes a reopened task's next build fast.
+//! about 11 GB each, and a few of them filled the Mac (#581); 15 finished parts of a website kept
+//! 2.6 GB (12/25). A subtask that was merged gives it up once nothing happened there for a while:
+//! its work goes on in its parent's worktree. Any other finished task keeps it for its next build
+//! until the disk gets full.
 //!
-//! Only directories that git ignores as a whole and whose tool marked them as a cache that may be
-//! deleted at any time (<https://bford.info/cachedir/>). Cargo does; `dist/` or `data/` could hold
-//! anything, so they stay. Installed dependencies stay too, but share their files (`shared_deps.rs`).
+//! Only directories that git ignores as a whole, and that their tool makes anew: marked as a cache
+//! that may be deleted at any time (<https://bford.info/cachedir/>), as Cargo does, or with a name
+//! only one tool uses ([`MADE_ANEW`]). `dist/` or `data/` could hold anything, and an ignored `.env`
+//! or database may be the only copy, so they stay. Installed dependencies stay too, but share their
+//! files (`shared_deps.rs`).
 //!
 //! The person may be building or trying out a finished task in a terminal of their own. No run
-//! says so, so a worktree that any process works in, or runs a program from, is left alone too.
+//! says so, so a worktree that any process works in, runs a program from or was told about is left
+//! alone too.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use captain_core::domains::runs::RunListParams;
@@ -25,6 +32,13 @@ use super::shared_deps::Shared;
 const TAG: &str = "CACHEDIR.TAG";
 const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 
+/// Build folders of web frameworks, which mark nothing. Each is written whole by the next build.
+const MADE_ANEW: [&str; 5] = [".next", ".nuxt", ".svelte-kit", ".angular", ".parcel-cache"];
+
+/// Beside the worktrees: what goes is moved here first, in one step, so that an agent started again
+/// meanwhile does not build in a folder that is being deleted.
+const GOING: &str = "worktrees-going";
+
 /// How often a worktree that something works in is looked at before it is left alone.
 const LOOKS: usize = 3;
 
@@ -32,17 +46,51 @@ pub(crate) fn is_marked_cache(dir: &Path) -> bool {
     std::fs::read(dir.join(TAG)).is_ok_and(|b| b.starts_with(SIGNATURE))
 }
 
-/// The folder each process works in and the program it runs, of those this user may see.
-fn folders_in_use() -> Vec<PathBuf> {
+fn is_made_anew(dir: &Path) -> bool {
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| MADE_ANEW.contains(&n))
+        || is_marked_cache(dir)
+}
+
+/// Whose build output goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tidy {
+    /// The disk gets full: every finished task's.
+    Finished,
+    /// Of merged subtasks where nothing happened since this time (ISO).
+    MergedBefore(String),
+}
+
+/// What earlier rounds did.
+#[derive(Debug, Default)]
+pub(super) struct Tidied {
+    /// Merged subtasks that were tidied, and when something had last happened there: until
+    /// something does again, there is nothing to look for.
+    merged: HashMap<String, String>,
+    shared: Shared,
+}
+
+/// Whether a process works in `dir`, runs a program from it or has it in its arguments
+/// (`next start /…/worktrees/t_1`), of those this user may see.
+fn is_used(dir: &Path) -> bool {
     let mut sys = System::new();
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         ProcessRefreshKind::new()
             .with_cwd(UpdateKind::Always)
-            .with_exe(UpdateKind::Always),
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always),
     );
-    let of = |p: &sysinfo::Process| [p.cwd(), p.exe()].map(|d| d.map(Path::to_owned));
-    sys.processes().values().flat_map(of).flatten().collect()
+    let name = dir.as_os_str().as_encoded_bytes();
+    sys.processes().values().any(|p| {
+        let told = |a: &std::ffi::OsString| {
+            let a = a.as_encoded_bytes();
+            a.windows(name.len()).any(|part| part == name)
+        };
+        let at = |d: Option<&Path>| d.is_some_and(|d| d.starts_with(dir));
+        at(p.cwd()) || at(p.exe()) || p.cmd().iter().any(told)
+    })
 }
 
 /// Asked anew for each worktree: deleting the one before may have taken a while. More than once,
@@ -56,8 +104,8 @@ async fn is_in_use(worktree: &Path) -> Result<bool, CaptainError> {
         if look > 0 {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        let real = real.clone();
-        let used = move || folders_in_use().iter().any(|d| d.starts_with(&real));
+        let (real, named) = (real.clone(), worktree.to_owned());
+        let used = move || is_used(&real) || (named != real && is_used(&named));
         let used = tokio::task::spawn_blocking(used).await;
         if !used.map_err(|e| super::internal(e.to_string()))? {
             return Ok(false);
@@ -66,32 +114,62 @@ async fn is_in_use(worktree: &Path) -> Result<bool, CaptainError> {
     Ok(true)
 }
 
+fn take_away(dir: &Path, going: &Path) -> Result<(), CaptainError> {
+    static NTH: AtomicU64 = AtomicU64::new(0);
+    let to = going.join(NTH.fetch_add(1, Ordering::Relaxed).to_string());
+    // Another disk, or the name is taken: then where it is.
+    let moved = std::fs::create_dir_all(going).and_then(|()| std::fs::rename(dir, &to));
+    remove_all(if moved.is_ok() { &to } else { dir })?;
+    let _ = std::fs::remove_dir(going);
+    Ok(())
+}
+
 impl Worktrees {
     /// Deletes it from the worktree of every finished task where nobody works, and shares the
     /// dependencies there; how many directories went.
-    pub async fn drop_build_output(&self) -> Result<usize, CaptainError> {
+    pub async fn drop_build_output(&self, whose: &Tidy) -> Result<usize, CaptainError> {
+        // One round at a time: the disk may get full during one.
+        let mut tidied = self.tidied.lock().await;
+        // Left by a daemon that stopped before it was done.
+        let left = self.going();
+        let _ = tokio::task::spawn_blocking(move || remove_all(&left)).await;
         let mut dropped = 0;
-        let mut shared = Shared::default();
         for w in self.store().query(captain_core::Core::worktrees_all)? {
             let path = Path::new(&w.path);
             if w.removed_at.is_some() || !self.is_owned(path) || !path.is_dir() {
                 continue;
             }
-            if self.is_at_rest(&w)? && !is_in_use(path).await? && self.is_at_rest(&w)? {
-                // One broken worktree must not keep the others full.
-                match self.drop_build_output_in(path).await {
-                    Ok(n) => dropped += n,
-                    Err(e) => {
-                        tracing::warn!(path = w.path, error = %e, "could not delete build output");
-                    }
-                }
-                if let Err(e) = self.share_deps(&w.repo, path, &mut shared).await {
-                    tracing::warn!(path = w.path, error = %e, "could not share dependencies");
+            let Some(since) = self.at_rest_since(&w, whose)? else {
+                continue;
+            };
+            let known = tidied.merged.get(&w.task_id) == Some(&since);
+            if known && *whose != Tidy::Finished {
+                continue;
+            }
+            // Asked again right before its files go: the task may have been reopened a moment ago.
+            if is_in_use(path).await? || self.at_rest_since(&w, whose)?.is_none() {
+                continue;
+            }
+            // One broken worktree must not keep the others full.
+            match self.drop_build_output_in(path).await {
+                Ok(n) => dropped += n,
+                Err(e) => {
+                    tracing::warn!(path = w.path, error = %e, "could not delete build output");
                 }
             }
+            if let Err(e) = self.share_deps(&w.repo, path, &mut tidied.shared).await {
+                tracing::warn!(path = w.path, error = %e, "could not share dependencies");
+            }
+            tidied.merged.insert(w.task_id, since);
         }
-        dropped += self.drop_build_output_of_evals().await?;
+        if *whose == Tidy::Finished {
+            dropped += self.drop_build_output_of_evals().await?;
+        }
         Ok(dropped)
+    }
+
+    fn going(&self) -> PathBuf {
+        self.d.worktrees_dir.with_file_name(GOING)
     }
 
     /// An ended eval has one `target/` per variant until the person picks one.
@@ -120,17 +198,34 @@ impl Worktrees {
         Ok(dropped)
     }
 
-    /// Asked again right before its files go: the task may have been reopened a moment ago.
-    fn is_at_rest(&self, w: &WorktreeRecord) -> Result<bool, CaptainError> {
-        let live = RunListParams {
+    /// When something last happened in a worktree that `whose` names and nobody works in.
+    fn at_rest_since(
+        &self,
+        w: &WorktreeRecord,
+        whose: &Tidy,
+    ) -> Result<Option<String>, CaptainError> {
+        let of = |live| RunListParams {
             task_id: Some(w.task_id.clone()),
-            live: Some(true),
+            live,
             ..RunListParams::default()
         };
         self.store().query(|c| {
-            let intent = c.task_row(&w.task_id)?.intent;
-            Ok(matches!(intent, TaskIntent::Done | TaskIntent::Cancelled)
-                && c.run_list(&live)?.items.is_empty())
+            let task = c.task_row(&w.task_id)?;
+            let over = matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled);
+            if !over || !c.run_list(&of(Some(true)))?.items.is_empty() {
+                return Ok(None);
+            }
+            let runs = c.run_list(&of(None))?.items;
+            let ended = runs.into_iter().filter_map(|r| r.ended_at);
+            let since = ended.fold(task.updated_at, Ord::max);
+            Ok(match whose {
+                Tidy::Finished => true,
+                Tidy::MergedBefore(then) => {
+                    let merged = task.parent_id.is_some() && w.merged_sha.is_some();
+                    merged && task.intent == TaskIntent::Done && since < *then
+                }
+            }
+            .then_some(since))
         })
     }
 
@@ -138,14 +233,14 @@ impl Worktrees {
         let mut dropped = 0;
         for dir in self.ignored_dirs(worktree).await? {
             let at = worktree.join(dir);
-            if !is_marked_cache(&at) {
+            if !is_made_anew(&at) {
                 continue;
             }
-            let gone = at.clone();
-            tokio::task::spawn_blocking(move || remove_all(&gone))
+            let (gone, going) = (at.clone(), self.going());
+            tokio::task::spawn_blocking(move || take_away(&gone, &going))
                 .await
                 .map_err(|e| super::internal(e.to_string()))??;
-            tracing::info!(path = %at.display(), "the disk is almost full: build output of a finished task deleted");
+            tracing::info!(path = %at.display(), "build output of a finished task deleted");
             dropped += 1;
         }
         Ok(dropped)
@@ -165,80 +260,5 @@ impl Worktrees {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use serde_json::json;
-
-    use super::super::tests::{Fx, fx};
-    use super::*;
-    use crate::testkit::{commit_file, create, live_run, set_intent};
-
-    /// A task whose worktree has what a build leaves, and other ignored files.
-    async fn built(f: &Fx, title: &str) -> (String, PathBuf) {
-        let id = create(&f.store, json!({"title": title})).id;
-        let dir = PathBuf::from(f.wt.ensure(&id).await.unwrap().path);
-        commit_file(&dir, ".gitignore", "target/\ndata/\n.env\n");
-        let put = |file: &str, text: &[u8]| {
-            let at = dir.join(file);
-            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::write(at, text).unwrap();
-        };
-        put("rust/target/CACHEDIR.TAG", SIGNATURE);
-        put("rust/target/debug/app", b"x");
-        put("data/set.csv", b"x");
-        put(".env", b"KEY=1");
-        put("notes.md", b"not committed");
-        (id, dir)
-    }
-
-    #[tokio::test]
-    async fn only_marked_caches_of_finished_tasks_go() {
-        let f = fx();
-        let (done, done_dir) = built(&f, "done").await;
-        let (_, open_dir) = built(&f, "open").await;
-        let (talking, talking_dir) = built(&f, "talking").await;
-        set_intent(&f.store, &done, TaskIntent::Done);
-        set_intent(&f.store, &talking, TaskIntent::Done);
-        live_run(&f.store, Some(&talking), captain_core::RunRole::Worker);
-
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
-        assert!(!done_dir.join("rust/target").exists());
-        for kept in ["data/set.csv", ".env", "notes.md"] {
-            assert!(done_dir.join(kept).exists(), "{kept}");
-        }
-        for dir in [open_dir, talking_dir] {
-            assert!(dir.join("rust/target/debug/app").exists());
-        }
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
-    }
-
-    #[tokio::test]
-    async fn a_directory_in_git_stays_whatever_it_says() {
-        let f = fx();
-        let (id, dir) = built(&f, "t").await;
-        std::fs::create_dir_all(dir.join("fixtures")).unwrap();
-        let tag = std::str::from_utf8(SIGNATURE).unwrap();
-        commit_file(&dir, "fixtures/CACHEDIR.TAG", tag);
-        set_intent(&f.store, &id, TaskIntent::Done);
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
-        assert!(dir.join("fixtures/CACHEDIR.TAG").exists());
-    }
-
-    #[tokio::test]
-    async fn a_worktree_with_the_persons_terminal_in_it_stays() {
-        let f = fx();
-        let (id, dir) = built(&f, "t").await;
-        set_intent(&f.store, &id, TaskIntent::Done);
-        let mut shell = std::process::Command::new("sleep")
-            .arg("60")
-            .current_dir(dir.join("rust"))
-            .spawn()
-            .unwrap();
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 0);
-        assert!(dir.join("rust/target/debug/app").exists());
-        shell.kill().unwrap();
-        shell.wait().unwrap();
-        assert_eq!(f.wt.drop_build_output().await.unwrap(), 1);
-    }
-}
+#[path = "build_output_tests.rs"]
+mod tests;

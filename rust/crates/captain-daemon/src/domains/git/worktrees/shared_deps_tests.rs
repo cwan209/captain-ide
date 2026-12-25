@@ -94,7 +94,9 @@ async fn finished_tasks_keep_their_dependencies_and_an_open_one_is_not_touched()
     }
     let file = |d: &Path| d.join("web/node_modules/pkg/index.js");
     let before: Vec<u64> = dirs.iter().map(|d| node(&file(d))).collect();
-    f.wt.drop_build_output().await.unwrap();
+    f.wt.drop_build_output(&crate::domains::git::Tidy::Finished)
+        .await
+        .unwrap();
     let after: Vec<u64> = dirs.iter().map(|d| node(&file(d))).collect();
     let d = tempfile::tempdir_in(&dirs[0]).unwrap();
     let can = reflink_copy::reflink(file(&dirs[0]), d.path().join("x")).is_ok();

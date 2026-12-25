@@ -48,14 +48,15 @@ impl Worktrees {
             }
             let like = before.0.entry((repo.to_owned(), rel)).or_default();
             let into = dir.clone();
-            let from: Vec<PathBuf> = like.iter().rev().take(2).cloned().collect();
+            let others = like.iter().rev().filter(|d| **d != dir && d.is_dir());
+            let from: Vec<PathBuf> = others.take(2).cloned().collect();
             let clone = |from: &Path, to: &Path| reflink_copy::reflink(from, to);
             let work = move || share(&into, &from, clone);
             let shared = tokio::task::spawn_blocking(work).await;
             match shared.map_err(|e| super::internal(e.to_string()))? {
                 Ok(0) => {}
                 Ok(freed) => {
-                    tracing::info!(path = %dir.display(), mb = freed >> 20, "the disk is almost full: dependencies of a finished task share their files with another's");
+                    tracing::info!(path = %dir.display(), mb = freed >> 20, "dependencies of a finished task share their files with another's");
                 }
                 Err(e) if e.kind() == ErrorKind::Unsupported => {
                     tracing::debug!(path = %dir.display(), error = %e, "this disk shares no files");
@@ -63,6 +64,7 @@ impl Worktrees {
                 }
                 Err(e) => return Err(super::internal(format!("{}: {e}", dir.display()))),
             }
+            like.retain(|d| *d != dir && d.is_dir());
             like.push(dir);
         }
         Ok(())
