@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use captain_core::domains::tasks::{HistoryParams, LogParams};
+use captain_core::domains::tasks::{HistoryItem, HistoryParams, LogParams};
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{Core, Task, TaskDep, TaskIntent};
 use captain_protocol::CaptainError;
@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::Scheduler;
 use crate::clock::ms_from_iso;
 use crate::domains::git::land::needs_no_pr;
-use crate::domains::git::ship::is_offline;
+use crate::domains::git::ship::{is_offline, waits_for_network};
 use crate::domains::git::worktrees::is_task_branch;
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
@@ -192,9 +192,15 @@ pub fn prs_waited_for(c: &Core) -> Result<HashSet<String>, CaptainError> {
     Ok(out)
 }
 
-/// So long that its PR should be there.
-fn done_long_ago(task: &Task, now_ms: i64) -> bool {
-    ms_from_iso(&task.updated_at).is_some_and(|at| now_ms - at > PR_COMES_MS)
+/// Done so long that its PR should be there. With GitHub away it comes later: called one that never
+/// comes, the next task was offered to the person without its work (exploratory 12/25).
+fn overdue(c: &Core, task: &Task, now_ms: i64) -> Result<bool, CaptainError> {
+    if ms_from_iso(&task.updated_at).is_none_or(|at| now_ms - at <= PR_COMES_MS) {
+        return Ok(false);
+    }
+    let past = c.task_past(&task.id)?;
+    let away = |i: &HistoryItem| i.ts >= task.updated_at && waits_for_network(&i.text);
+    Ok(!past.iter().any(away))
 }
 
 fn is_under(c: &Core, task: &str, top: &str) -> Result<bool, CaptainError> {
@@ -276,7 +282,11 @@ fn stand(
     let prs = match without_pr(c, &first.id)? {
         // The PRs that are there may all be merged while one could not be opened yet.
         Some(units) if !units.is_empty() => {
-            return Ok(if !units.iter().all(|t| done_long_ago(t, now_ms)) {
+            let mut late = true;
+            for unit in &units {
+                late = late && overdue(c, unit, now_ms)?;
+            }
+            return Ok(if !late {
                 Stand::Waits
             } else if units.iter().any(|t| t.id == first.id) {
                 Stand::Never("it is done and has no PR")
@@ -311,7 +321,7 @@ fn stand(
         if tree.is_none_or(|w| w.merged_sha.is_some()) {
             return Ok(Stand::Merged);
         }
-        return Ok(if done_long_ago(&first, now_ms) {
+        return Ok(if overdue(c, &first, now_ms)? {
             Stand::Never("it is done and has no PR")
         } else {
             Stand::Waits
@@ -458,8 +468,8 @@ impl Scheduler {
                 }
             }
             if how == Stand::Merged && self.grew(&dep.blocker_id).await? {
-                let first = self.store.query(|c| c.task_row(&dep.blocker_id))?;
-                how = if done_long_ago(&first, now) {
+                let late = |c: &Core| overdue(c, &c.task_row(&dep.blocker_id)?, now);
+                how = if self.store.query(late)? {
                     Stand::Never("it has newer work that is in no PR")
                 } else {
                     Stand::Waits
