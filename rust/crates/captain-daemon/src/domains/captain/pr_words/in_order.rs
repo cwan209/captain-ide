@@ -28,7 +28,7 @@ const CLICK: &str = "Answer to your question ";
 
 /// Whether the PR at `url` is one of the `n` whose order the person asked for before `said`, and
 /// Quoll told. `None` when they did not ask, or it is not plain which ones: Quoll's answer has to be
-/// about just these, as "leave #12, take #14" changes what "three" means.
+/// about just these, as "leave #12, take #14" changes what "three" means: then it is none of them.
 pub(super) fn is_of_the_asked(n: usize, said: &Said<'_>, url: &str) -> Option<bool> {
     if !matches(&AS_TOLD, &own_lines(said.words)) {
         return None;
@@ -64,7 +64,8 @@ pub(super) fn is_of_the_asked(n: usize, said: &Said<'_>, url: &str) -> Option<bo
         if open == prs {
             told = true;
         } else if open.len() == n {
-            return None;
+            // As many others: these or those.
+            return Some(false);
         }
     }
     told.then(|| prs.contains(url))
@@ -135,6 +136,10 @@ mod tests {
             let other = all(&[8, 9, 10]);
             assert!(
                 merged(asked, &[&answer, &other, &list], ORDER).is_empty(),
+                "{asked}"
+            );
+            assert!(
+                merged(asked, &[&answer, &other], ORDER).is_empty(),
                 "{asked}"
             );
             for words in [

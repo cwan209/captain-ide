@@ -34,7 +34,7 @@ static OF_SOMETHING_ELSE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:main|master|trunk|develop|upstream|origin|base|branch(?:es)?|commits?|code|besides)\b|",
         r"\b(?:in|on|from|with)\s*(?:#|prs?\b)?\s*#?\d|主干|主线|主分支|分支|上游|最新|代码|提交|函数|文件|重复|",
-        r"合(?:并)?成|#?\d+\s*(?:里|中|上|的\s*(?:[^\sp]|p[^r]))",
+        r"合并?\s*#?\d+\s*行|合(?:并)?成|#?\d+\s*(?:里|中|上|的\s*(?:[^\sp]|p[^r]))",
     ))
 });
 /// Where the PR goes anyway, and so nothing else: "把 #41 合进 main".
@@ -332,6 +332,7 @@ mod tests {
             // The page or the code is to be changed.
             "把 #41 的两个按钮合并成一个",
             "#41 里那两个函数合并一下",
+            "合并 #41 行",
             "#41 表格的两列合并",
             "#41 登录和注册合并一下",
             "merge the two functions in #41",
