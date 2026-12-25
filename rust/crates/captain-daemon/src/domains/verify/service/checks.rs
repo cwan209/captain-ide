@@ -117,7 +117,7 @@ impl Checks {
         };
         let rows = processes().await;
         let mut tree = Vec::new();
-        if rows.iter().any(|r| r.as_ref() == left) {
+        if rows.iter().any(|r| left.is_still(&r.as_ref())) {
             tree.extend(
                 collect_tree(&rows, left.pid, left.pid)
                     .iter()
