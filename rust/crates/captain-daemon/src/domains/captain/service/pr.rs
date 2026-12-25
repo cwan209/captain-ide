@@ -28,6 +28,7 @@ use crate::domains::captain::pr_words::{
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
+use crate::domains::sources::pace::PrMoved;
 use crate::run_control::short_id;
 
 /// Starts the history row that says an order was carried out: `pr order <action> <url> <source>`.
@@ -410,6 +411,9 @@ impl Captain {
             done,
             "PR order of the person carried out"
         );
+        if matches!(p.action, Action::Merge | Action::Close) {
+            self.rt.bus.emit(&PrMoved);
+        }
         self.note(&run.id, &row);
         begun.over(&row);
         let zh = answer_in(&p.words, self.reply_language()) == ReplyLanguage::Zh;
