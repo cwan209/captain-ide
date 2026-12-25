@@ -19,7 +19,7 @@ fn regex(pattern: &str) -> Option<Regex> {
 /// `gh pr comment`, `gh pr review`, `gh issue close --comment`.
 static GH: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"\bgh\s+(?:pr|issue)\s+(?:(?:-R|--repo)[\s=]\S+\s+)*",
+        r"\bgh\s+(?:pr|issue)(?:\s|\\\n)+(?:(?:-R|--repo)[\s=]\S+\s+)*",
         r"(?:(?:comment|review)\b|(?:close|reopen)\b[^;|&\n]*\s(?:--comment|-c)\b)"
     ))
 });
@@ -70,6 +70,9 @@ const RUNS_OTHERS: &[&str] = &[
     "command", "exec",
 ];
 
+/// Words of the shell with a command after them.
+const KEYWORDS: &[&str] = &["!", "do", "elif", "else", "if", "then", "until", "while"];
+
 /// What `command` would write on GitHub; `None` when it writes nothing there.
 pub(super) fn posting(command: &str) -> Option<Posting> {
     // Nearly every command ends here.
@@ -81,7 +84,8 @@ pub(super) fn posting(command: &str) -> Option<Posting> {
     };
     let mut found = Vec::new();
     for c in &all {
-        let words: Vec<&str> = c.words.iter().map(String::as_str).collect();
+        let words = c.words.iter().map(String::as_str);
+        let words: Vec<&str> = words.skip_while(|w| KEYWORDS.contains(w)).collect();
         let Some(program) = words.first().map(|w| w.rsplit('/').next().unwrap_or(w)) else {
             continue;
         };
@@ -92,7 +96,8 @@ pub(super) fn posting(command: &str) -> Option<Posting> {
         // Its own text may speak of another `gh` command.
         let other = program == "gh" && !starts(&line);
         if (talks || set_first) && !other && mentions(&line) {
-            found.push(if program == "gh" {
+            // In a loop it may write more than once.
+            found.push(if program == "gh" && words.len() == c.words.len() {
                 read(&words[1..])
             } else {
                 None
@@ -296,6 +301,9 @@ mod tests {
             "timeout 30 gh pr comment 1 --body hi",
             "GH_REPO=acme/app gh pr comment 1 --body hi",
             "gh pr close 1 --comment 'not needed'",
+            "for n in 1 2; do gh pr comment 1 --body hi; done",
+            "if gh pr checks 1; then gh pr comment 1 --body hi; fi",
+            "gh pr \\\n  comment 1 --body hi",
             "gh api repos/acme/app/pulls/1/reviews -f event=APPROVE",
             "gh api -X PATCH repos/acme/app/issues/comments/5 -f body=x",
             "gh api repos/acme/app/pulls/1/comments -F body=@/tmp/x -F in_reply_to=7",
