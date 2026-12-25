@@ -12,6 +12,7 @@ pub mod check;
 pub mod code;
 pub mod connectors;
 pub mod home;
+pub mod improve;
 pub mod lessons;
 pub mod library;
 pub mod newtask;

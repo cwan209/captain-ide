@@ -29,12 +29,21 @@ fn report() -> serde_json::Value {
                  "taskId": "t_a", "savingMs": 60_000}]})
 }
 
+/// How often the report itself was read.
+fn reports(store: &Store) -> usize {
+    let calls = store.fake_calls();
+    calls.iter().filter(|c| c.method == "task.report").count()
+}
+
 #[gpui_kit::test]
 fn draws_a_row_per_run_in_three_views(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let store = cx.new(|_| {
         let mut s = Store::fake(Data::default());
         s.answer_with(|method, params| {
+            if method == "task.improve" {
+                return Ok(json!({"improvements": null}));
+            }
             assert_eq!((method, params), ("task.report", &json!({"id": "t_a"})));
             Ok(report())
         });
@@ -110,7 +119,7 @@ fn draws_a_row_per_run_in_three_views(cx: &mut TestAppContext) {
     step(cx, &mut |window, _| {
         assert_eq!(label(window, "row-r_1"), "暗色模式 执行 $0.20");
     });
-    cx.update(|cx| assert_eq!(store.read(cx).fake_calls().len(), 1));
+    cx.update(|cx| assert_eq!(reports(store.read(cx)), 1));
 }
 
 /// A wait for the person is no event, so nothing moved on the page for as long as it took (P44).
@@ -139,7 +148,7 @@ fn a_working_agents_report_is_read_again_while_on_screen(cx: &mut TestAppContext
     let tab = tab.expect("built");
     cx.update(|cx| tab.update(cx, |t, cx| t.open("t_a", cx)));
     cx.run_until_parked();
-    let reads = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).fake_calls().len());
+    let reads = |cx: &mut TestAppContext| cx.update(|cx| reports(store.read(cx)));
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
             .unwrap();

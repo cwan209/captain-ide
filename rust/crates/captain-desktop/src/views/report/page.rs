@@ -27,6 +27,7 @@ use super::tips::{how_to_read, tip};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, scroll};
+use crate::views::improve::block::Improve;
 use crate::views::status::Status;
 use crate::views::status_mark::StatusMark;
 use crate::views::trial::page::moves;
@@ -50,6 +51,8 @@ pub struct ReportTab {
     seen: u64,
     _watch: Subscription,
     task: Option<String>,
+    /// What could go better in the task's repository: the last block of the page.
+    improve: Entity<Improve>,
     report: Option<Result<Shown, String>>,
     last: Option<Instant>,
     /// A read is out, or one is waiting for [`EVERY`] to pass.
@@ -92,6 +95,7 @@ impl ReportTab {
         let scroll = ScrollHandle::new();
         Self {
             seen: moves(&store, cx),
+            improve: cx.new(|_| Improve::new(store.clone())),
             store,
             _watch: watch,
             task: None,
@@ -122,6 +126,7 @@ impl ReportTab {
         (self.hot, self.tip, self.goal) = (None, None, None);
         self.last = None;
         self.stale = false;
+        self.improve.update(cx, |b, cx| b.open(task, cx));
         self.read(cx);
     }
 
@@ -521,7 +526,8 @@ impl Render for ReportTab {
                             &tab,
                             cx,
                         ))
-                        .child(list),
+                        .child(list)
+                        .child(self.improve.clone()),
                 ),
             &self.scroll,
         )
