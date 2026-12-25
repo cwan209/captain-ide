@@ -1,7 +1,8 @@
 //! The comments at the right of the plan, like in a document (Luke 12/24: "need a comments list on
 //! the right hand side"): the ones on the whole plan, then in the order of the page. A click goes to
-//! the words, a click on the words comes here, and the thread is read and answered in its card. Shut,
-//! or with no room beside the text, a narrow rail is left and the list opens over the page.
+//! the words, a click on the words comes here, and the thread is read and answered in its card. New
+//! ones are written at its head (`compose.rs`). Shut, or with no room beside the text, a narrow rail is
+//! left; writing or opening a comment brings the list back, without room over the page.
 
 use std::collections::HashMap;
 
@@ -14,7 +15,6 @@ use gpui_kit::{
 use super::document::Row;
 use super::model::{Card, can_comment};
 use super::page::PlanPage;
-use super::popover::Pop;
 use super::round::Stage;
 use super::sections::sections;
 use crate::ui::tone::Tone;
@@ -53,16 +53,32 @@ impl PlanPage {
     }
 
     fn has_list(&self) -> bool {
-        !self.talk.is_empty() || can_comment(&self.data)
+        !self.talk.is_empty() || can_comment(&self.data) || self.about.is_some()
     }
 
     fn show_list(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.lent = false;
         if self.narrow {
             self.list_over = on;
         } else {
             cx.set_global(Shut(!on));
         }
         cx.notify();
+    }
+
+    /// Shows the list for a comment that is written or read; `list_back` shuts it again.
+    pub(super) fn lend_list(&mut self, cx: &mut Context<Self>) {
+        if !self.list_shows(cx) {
+            self.show_list(true, cx);
+            self.lent = true;
+        }
+    }
+
+    pub(super) fn list_back(&mut self, cx: &mut Context<Self>) {
+        let busy = self.thread.is_some() || self.note_written(cx);
+        if self.lent && !busy {
+            self.show_list(false, cx);
+        }
     }
 
     /// Puts the comments in the order of the page, those on the whole plan first. Not by whether they
@@ -102,13 +118,8 @@ impl PlanPage {
         self.talk = talk;
     }
 
-    fn is_open(&self, c: &Card) -> bool {
-        matches!(&self.pop, Some(Pop::Thread(id)) if *id == c.id)
-    }
-
-    /// Whether the open thread is in the list, not in a box at its words.
-    pub(super) fn thread_in_list(&self, cx: &App) -> bool {
-        matches!(self.pop, Some(Pop::Thread(_))) && self.list_shows(cx)
+    pub(super) fn is_open(&self, c: &Card) -> bool {
+        self.thread.as_ref() == Some(&c.id)
     }
 
     /// The cards the list shows now, and how many settled ones it folds away.
@@ -125,7 +136,7 @@ impl PlanPage {
 
     /// Brings the open thread's card into the list's window.
     pub(super) fn reveal_card(&self) {
-        if let Some(Pop::Thread(id)) = &self.pop {
+        if let Some(id) = &self.thread {
             self.reveal(id);
         }
     }
@@ -224,7 +235,7 @@ impl PlanPage {
                             .on_click(cx.listener(|p, _, _, cx| p.show_list(true, cx))),
                     ),
             )
-            .children(self.whole_button("+", cx))
+            .children(self.write_button(cx))
             .into_any_element()
     }
 
@@ -235,8 +246,8 @@ impl PlanPage {
         let (open, done) = shown.split_at(cut.unwrap_or(shown.len()));
         let none = self.talk.is_empty().then(|| {
             div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
-                "在计划里选中文字就能评论，也可以评论整份计划。写计划的 agent 会马上回答，回答接在你的评论下面。",
-                "Select words in the plan to comment, or comment on the whole plan. The agent that wrote it answers at once, under your comment."
+                "在计划里选中文字，就是评论那段文字；不选就是评论整份计划。写计划的 agent 会马上回答，回答接在你的评论下面。",
+                "Select words in the plan to comment on them; with none selected the comment is on the whole plan. The agent that wrote it answers at once, under your comment."
             ))
         });
         let cards = |all: &[&Card], cx: &mut Context<Self>| -> Vec<AnyElement> {
@@ -274,8 +285,9 @@ impl PlanPage {
                     .p_4()
                     .gap_2()
                     .child(self.list_head(cx))
-                    .children(none)
-                    .children(self.loose_notice(cx)),
+                    .children(self.composer(cx))
+                    .children(self.notice_line(cx))
+                    .children(none),
             )
             .child(
                 div()
@@ -286,46 +298,32 @@ impl PlanPage {
             .into_any_element()
     }
 
-    /// The last notice, while no box carries it.
-    fn loose_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.pop.is_some() {
-            return None;
-        }
-        self.notice_line(cx)
-    }
-
     fn list_head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (words, n) = self.count();
-        let label = t!("评论整份计划", "Comment on the whole plan");
-        v_flex()
+        h_flex()
             .gap_2()
             .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("plan-comments-count")
-                            .test_support()
-                            .aria_label(SharedString::from(words.clone()))
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(words),
-                    )
-                    .child(
-                        parts::quiet("plan-list-shut", "»")
-                            .xsmall()
-                            .tooltip(t!("收起评论", "Hide the comments"))
-                            .on_click(cx.listener(|p, _, _, cx| p.show_list(false, cx))),
-                    ),
+                div()
+                    .id("plan-comments-count")
+                    .test_support()
+                    .aria_label(SharedString::from(words.clone()))
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(words),
             )
+            .children((n > 0).then(|| Self::steps(cx)))
             .child(
-                h_flex()
-                    .gap_2()
-                    .children(self.whole_button(label, cx))
-                    .child(div().flex_1())
-                    .children((n > 0).then(|| Self::steps(cx))),
+                parts::quiet("plan-list-shut", "»")
+                    .xsmall()
+                    .tooltip(t!("收起评论", "Hide the comments"))
+                    .on_click(cx.listener(|p, _, window, cx| {
+                        if !p.reply_written(cx) {
+                            p.close_thread(window, cx);
+                        }
+                        p.show_list(false, cx);
+                    })),
             )
     }
 

@@ -15,12 +15,11 @@ use gpui_kit::{
 };
 
 use super::actions::{Action, refusal};
-use super::comments::Draft;
+use super::compose::About;
 use super::data::PlanData;
 use super::document::Document;
 use super::fetch::{apply, reads};
 use super::model::{Card, cards};
-use super::popover::Pop;
 use super::round_bar::Watch;
 use super::side::{LIST_W, RAIL_W, TEXT_W};
 use super::table::TaskTable;
@@ -47,18 +46,17 @@ pub struct PlanPage {
     pub(super) doc: Document,
     pub(super) shown: String,
     pub(super) highlights_stale: bool,
-    /// The last selection, kept while the person clicks into the comment box.
-    pub(super) pending: Option<Range<usize>>,
-    pub(super) drafting: Draft,
-    /// The comment popover, when open, and where the click that opened it was.
-    pub(super) pop: Option<Pop>,
-    pub(super) pop_at: Option<Point<Pixels>>,
+    /// The box for a new comment, and what it is about when not the whole plan (`compose.rs`).
+    pub(super) note: Entity<TextareaState>,
+    pub(super) about: Option<About>,
+    /// The open thread and the box for a reply (`threads.rs`).
+    pub(super) thread: Option<String>,
+    pub(super) reply: Entity<TextareaState>,
     /// The thread opened last: where "next comment" goes on from.
     pub(super) last_thread: Option<String>,
-    pub(super) pop_input: Entity<TextareaState>,
     /// The thread's list, and how many comments it showed: a new one scrolls it to the bottom.
-    pub(super) pop_scroll: ScrollHandle,
-    pub(super) pop_seen: usize,
+    pub(super) thread_scroll: ScrollHandle,
+    pub(super) thread_seen: usize,
     /// Where the left button went down in the document: a press that barely moved is a click.
     pub(super) down_at: Option<Point<Pixels>>,
     /// The last notice: (text, is an error).
@@ -66,7 +64,7 @@ pub struct PlanPage {
     /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
     said: u64,
     /// A box's text is on its way to the daemon; it leaves the box when that worked.
-    pub(super) sending: Option<Draft>,
+    pub(super) sending: bool,
     /// How many comments of the person's the page shows once it has read the last one sent.
     pub(super) commented: usize,
     pub(super) source: bool,
@@ -106,6 +104,8 @@ pub struct PlanPage {
     pub(super) narrow: bool,
     /// They are open over it.
     pub(super) list_over: bool,
+    /// The list was shut, and shows only for the comment that is written or read now.
+    pub(super) lent: bool,
     pub(super) list_scroll: ScrollHandle,
     /// The settled ones show too.
     pub(super) settled_open: bool,
@@ -117,9 +117,8 @@ pub struct PlanPage {
     /// The questions its writer still has for the person.
     pub(super) asks: Entity<Cards>,
     _store: Subscription,
-    _pop_enter: Subscription,
+    _boxes: [Subscription; 5],
     _table: Subscription,
-    _kept: Subscription,
 }
 
 /// A box that grows with its text: a pasted list or code keeps its lines (12/22).
@@ -150,20 +149,27 @@ impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
-        let pop_input = cx.new(|cx| {
-            several_lines(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
-        });
-        let pop_enter = cx.subscribe_in(
-            &pop_input,
-            window,
-            |p, input, ev: &InputEvent, window, cx| {
-                if sends(ev, input, window, cx) {
-                    p.submit(window, cx);
-                }
-            },
-        );
         let task = task.into();
-        let kept = kept::keep(format!("plan {task} comment"), &pop_input, window, cx);
+        let hint = t!("写评论，回车发送", "Comment, Enter sends");
+        let note = cx.new(|cx| several_lines(window, cx).placeholder(hint));
+        let hint = t!("写回复，回车发送", "Reply, Enter sends");
+        let reply = cx.new(|cx| several_lines(window, cx).placeholder(hint));
+        let boxes = [
+            cx.subscribe_in(&note, window, |p, input, ev: &InputEvent, window, cx| {
+                if sends(ev, input, window, cx) {
+                    p.send_note(window, cx);
+                }
+            }),
+            cx.subscribe_in(&reply, window, |p, input, ev: &InputEvent, window, cx| {
+                if sends(ev, input, window, cx) {
+                    p.send_reply(window, cx);
+                }
+            }),
+            kept::keep(format!("plan {task} comment"), &note, window, cx),
+            kept::keep(format!("plan {task} reply"), &reply, window, cx),
+            // The buttons under the box come with its first words.
+            cx.observe(&note, |_, _, cx| cx.notify()),
+        ];
         let table = cx.new(|cx| TaskTable::new(&task, window, cx));
         let on_table = cx.subscribe_in(&table, window, |p, _, ev, window, cx| {
             p.on_table(ev, window, cx);
@@ -176,18 +182,17 @@ impl PlanPage {
             doc: Document::new(cx),
             shown: String::new(),
             highlights_stale: false,
-            pending: None,
-            drafting: Draft::Comment,
-            pop: None,
-            pop_at: None,
+            note,
+            about: None,
+            thread: None,
+            reply,
             last_thread: None,
-            pop_input,
-            pop_scroll: ScrollHandle::new(),
-            pop_seen: 0,
+            thread_scroll: ScrollHandle::new(),
+            thread_seen: 0,
             down_at: None,
             notice: None,
             said: 0,
-            sending: None,
+            sending: false,
             commented: 0,
             source: false,
             unfolded: false,
@@ -208,16 +213,17 @@ impl PlanPage {
             wide_contents: true,
             narrow: false,
             list_over: false,
+            lent: false,
             list_scroll: ScrollHandle::new(),
             settled_open: false,
             focus: cx.focus_handle(),
             store,
             table,
             _store: sub,
-            _pop_enter: pop_enter,
+            _boxes: boxes,
             _table: on_table,
-            _kept: kept,
         };
+        page.about_again(cx);
         page.pick_up(cx);
         cx.observe_self(|p, cx| p.keep_picks(cx)).detach();
         page.sync(cx);
@@ -242,8 +248,9 @@ impl PlanPage {
     pub fn unsent_words(&self, cx: &App) -> Option<String> {
         let words = self.table.read(cx).unsent_text(cx);
         words
-            .or_else(|| Some(self.pop_input.read(cx).value().to_string()))
-            .filter(|w| !w.trim().is_empty())
+            .into_iter()
+            .chain([&self.note, &self.reply].map(|b| b.read(cx).value().to_string()))
+            .find(|w| !w.trim().is_empty())
     }
 
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
@@ -346,7 +353,7 @@ impl PlanPage {
         let newest = self.newest_answers().first().map(|c| c.id.clone());
         // In the list it may stand below the window. Not from under a thread that is being read.
         if newest != had
-            && self.pop.is_none()
+            && self.thread.is_none()
             && let Some(id) = newest
         {
             self.reveal(&id);
@@ -529,6 +536,5 @@ impl Render for PlanPage {
                     .children(self.side(cx))
                     .children(self.toast(cx)),
             )
-            .children(self.popover(cx))
     }
 }
