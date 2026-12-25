@@ -280,6 +280,22 @@ mod tests {
 
         let text = told(&f, &second).await.unwrap();
         assert!(text.contains(&f.wt.branch_of(&first.id)), "{text}");
+        // One that waited for a task of another part, too (`across_parts.rs`).
+        let part = create(&f.store, json!({"title": "part", "parentId": root.id}));
+        let third = create(&f.store, json!({"title": "third", "parentId": part.id}));
+        let dep = AddDepParams {
+            blocker_id: first.id.clone(),
+            blocked_id: third.id.clone(),
+        };
+        f.store
+            .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+            .unwrap();
+        let of_part = f.wt.ensure(&part.id).await.unwrap().path;
+        let of_part = Path::new(&of_part);
+        commit_file(of_part, "a.txt", "of the part");
+        sh_git(of_part, &["-c", begin, "begin"]);
+        let text = told(&f, &third).await.unwrap();
+        assert!(text.contains(&f.wt.branch_of(&first.id)), "{text}");
         let merging = sh_git(above, &["diff", "--name-only", "--diff-filter=U"]);
         assert_eq!(merging.trim(), "a.txt");
     }

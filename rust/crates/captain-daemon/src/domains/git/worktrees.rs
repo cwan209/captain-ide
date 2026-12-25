@@ -601,22 +601,23 @@ impl Worktrees {
         if let Some(cut) = self.unit_cut(Path::new(repo), &task).await? {
             return Ok(cut);
         }
-        let Some(parent_id) = task.parent_id else {
+        let Some(parent_id) = task.parent_id.clone() else {
             return self.fresh_default_sha(Path::new(repo)).await;
         };
         let parent = self.ensure(&parent_id).await?;
         // The agent there, or the person, solves a merge: this one starts from what is committed, and
         // `work_not_here` names what it lacks. Refused, it was not started when that merge was done
         // either (exploratory TQ109, 12/25).
-        match self.integrate(&parent_id).await {
+        let brought = async {
+            self.integrate(&parent_id).await?;
+            self.bring_waited(Path::new(repo), &task, &parent_id, Path::new(&parent.path))
+                .await
+        };
+        match brought.await {
             Err(e) if is_half_way(&e.body.message) => {
-                tracing::info!(
-                    task_id,
-                    parent = parent_id,
-                    "starts beside an unfinished merge"
-                );
+                tracing::info!(task_id, parent_id, "starts beside an unfinished merge");
             }
-            other => drop(other?),
+            other => other?,
         }
         self.g(
             Path::new(repo),
@@ -668,6 +669,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+mod across_parts;
 mod artifacts;
 mod aside;
 mod brought_in;

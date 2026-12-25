@@ -61,7 +61,7 @@ impl Worktrees {
         if rec.merged_sha.is_none() && base == tip.stdout.trim() {
             base.clone_from(&rec.base_sha);
         }
-        Ok(base)
+        self.after_brought_in(rec, base).await
     }
 
     /// The same for a subtask with its own PR once something was merged in. Its parent's branch says
