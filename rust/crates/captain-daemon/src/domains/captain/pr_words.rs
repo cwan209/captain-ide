@@ -16,10 +16,12 @@ use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
+pub use agreed::{about, agrees_to};
 pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
 
+mod agreed;
 mod beside;
 mod given;
 mod own;
@@ -81,6 +83,12 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static AROUND_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
         r#"(?i)\b(?:on|to|as|with|in|under|that|saying|a|the|add|leave|put|review)\b|一[个条句]|[出上]去|可以|[在上下里加打个条说为就按照]|["'`“”‘’「」]"#,
+    )
+});
+/// Whom the words are for: "在 #5 回 Ana：…" with all of the text was refused (real Claude, 12/25).
+static TO_SOMEBODY: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:回复?|答复|告诉|\b(?:reply to|answer|tell))\s*@?[a-z][\w-]*(?:\s*的(?:问题|评论))?",
     )
 });
 /// An approval may hold up the merge in the same breath, of the PR it is for.
@@ -364,6 +372,9 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
             return Some("the person did not write this text, word for word".to_owned());
         };
         words = all_words.replacen(given, " ", 1);
+        if action == Action::Comment {
+            words = replaced(&TO_SOMEBODY, &words, "回复 ");
+        }
     }
     let words = if action == Action::Merge {
         own::numbered(&words, said)
