@@ -38,6 +38,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "36f21090e4ee71db1b1c9b825dd3f2836fb0eefc7ff07806898d04b61ced3c56",
     "b9b18a3ddaa57b16a1d97e12538f62ef01c7ca517318bad6a3faf34bd72bf7b4",
     "52f8d9ddd99c9876ae03e00f5a95423ece9a115d9cd2c70a9310dc002ab6252d",
+    "81e7b2284298bfd69d3f649939b38d0a9004bab9199c197712a892dea60febda",
     "3825e0949f4c3c8c99ec84758d0181f222b14fc8ec5f2cc30a21f85e85fd3360",
     "4eb1167e66ca129e139ef4fb1ce818e4fcf2b7461c20fdbaa7401847de76730f",
 ];
@@ -184,9 +185,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default before Gemini could be a task's worker (12/26).
+    fn old_with_codex_alone() -> String {
+        TASK_SIZING_SKILL.replace(
+            "Codex (OpenAI) and Gemini (Google) can be a task's worker too, in place of Claude. Choose one only
+when the person asks for it: `--model codex` or `--model gemini`, or the `gpt-…` or `gemini-…` name
+they gave. On a planned task it holds for every subtask's worker; leaders and verifiers stay on
+Claude by themselves.
+",
+            "Codex (OpenAI) can be a task's worker too, in place of Claude. Choose it only when the person asks
+for it: `--model codex`, or the `gpt-…` name they gave. On a planned task it holds for every
+subtask's worker; leaders and verifiers stay on Claude by themselves.
+",
+        )
+    }
+
     /// The default before the person could say of one task to merge it when it is done (12/25).
     fn old_without_when_done() -> String {
-        let now = TASK_SIZING_SKILL;
+        let now = old_with_codex_alone();
         let start = now.find("### Merge it when it is done").unwrap();
         let end = now.find("### A question about a PR").unwrap();
         format!("{}{}", &now[..start], &now[end..])
@@ -379,11 +395,17 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "81e7b2284298bfd69d3f649939b38d0a9004bab9199c197712a892dea60febda",
+            "9119d2e4a3f4fd3514e6c73a081825f998110cd1e7fdd0e4c959d29ff7b56691",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
-        let before = sha256_hex(old_without_codex().as_bytes());
-        assert!(EARLIER_DEFAULTS.contains(&before.as_str()), "{before}");
+        for old in [
+            old_with_codex_alone(),
+            old_without_when_done(),
+            old_without_codex(),
+        ] {
+            let before = sha256_hex(old.as_bytes());
+            assert!(EARLIER_DEFAULTS.contains(&before.as_str()), "{before}");
+        }
         assert_eq!(
             sha256_hex(old_without_after_merge().as_bytes()),
             "407780f7f1602eb896eb19cf4f65229febbb7834c31750555145cd06e63f35bf"

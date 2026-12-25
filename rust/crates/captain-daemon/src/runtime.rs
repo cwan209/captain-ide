@@ -55,7 +55,7 @@ pub struct Runtime {
     /// Finished subtasks whose merge into their tree, or the card about it, is still under way.
     pub joining: Archiving,
     pub apps: Apps,
-    /// Which of Claude and Codex this computer has.
+    /// Which of Claude, Codex and Gemini this computer has.
     pub programs: Looks,
     phase: watch::Sender<Phase>,
     epoch: AtomicU64,

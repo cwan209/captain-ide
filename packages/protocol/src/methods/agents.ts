@@ -3,7 +3,7 @@ import { USER_ONLY } from '../permissions.ts';
 import { defineMethods, method } from './define.ts';
 
 /** The programs Quoll can start agents with. More may come: clients keep what they do not know. */
-export const AgentProgramSchema = z.enum(['claude', 'codex']);
+export const AgentProgramSchema = z.enum(['claude', 'codex', 'gemini']);
 export type AgentProgram = z.infer<typeof AgentProgramSchema>;
 
 /** The leader also writes the plan, so there is no planner. The chat agent is always Claude. */
@@ -34,11 +34,14 @@ export const AgentsSchema = z.object({
 });
 export type Agents = z.infer<typeof AgentsSchema>;
 
-/** Claude or Codex, and which model, for each role, since 1.82 (`agents.models` in config.json). */
+/**
+ * Claude, Codex or, since 1.87, Gemini, and which model, for each role, since 1.82 (`agents.models`
+ * in config.json).
+ */
 export const agentsMethods = defineMethods('agents', {
   list: method({
     summary:
-      'Which of Claude and Codex is installed and signed in on this computer, and which model each role runs on.',
+      'Which of Claude, Codex and Gemini is installed and signed in on this computer, and which model each role runs on.',
     params: z.object({}),
     result: AgentsSchema,
     mutates: false,
@@ -48,7 +51,7 @@ export const agentsMethods = defineMethods('agents', {
 
   choose: method({
     summary:
-      "Choose the model of a role, and with it Claude or Codex: a model's name, claude or codex for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",
+      "Choose the model of a role, and with it Claude, Codex or Gemini: a model's name, claude, codex or gemini for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",
     params: z.object({ role: ChoosableRoleSchema, model: z.string().min(1) }),
     result: AgentsSchema,
     mutates: true,
