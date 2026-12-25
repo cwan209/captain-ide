@@ -191,6 +191,19 @@ fn code() -> Vec<Row> {
         ),
         row(
             g,
+            "verify.all",
+            [
+                t!("全部验收的仓库", "Repositories with every task checked"),
+                t!(
+                    "这些仓库的新任务，一开始就打开「全部验收」",
+                    "New plans there start with “Check every task” on"
+                ),
+            ],
+            t!("无", "None"),
+            r#""verify": { "all": ["my-repo"] }"#,
+        ),
+        row(
+            g,
             "setup.auto",
             [
                 t!("开工前自动装依赖", "Install worktree dependencies"),

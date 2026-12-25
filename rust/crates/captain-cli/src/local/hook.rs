@@ -24,30 +24,30 @@ use crate::args::GlobalOpts;
 
 use super::hook_mcp::Rest;
 
-const BUDGET: Duration = Duration::from_secs(1);
+pub(super) const BUDGET: Duration = Duration::from_secs(1);
 /// The command waits for this one, so a daemon that hangs may cost it no more.
-const NOTE_BUDGET: Duration = Duration::from_millis(200);
+pub(super) const NOTE_BUDGET: Duration = Duration::from_millis(200);
 /// The daemon looks at the PR on GitHub first. Below the hook's timeout: past that the command runs.
-const POST_BUDGET: Duration = Duration::from_secs(40);
+pub(super) const POST_BUDGET: Duration = Duration::from_secs(40);
 /// Words on GitHub cannot be taken back, so no answer is a no.
 const NOT_NOW: &str = r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Not run: Quoll does not answer, and it has to see first what is written on GitHub. Try this once more in a minute; if it still fails, go on without it and say so in your evidence."}}"#;
 /// `PermissionRequest` waits for the person's decision in Captain (§8.2). The daemon gives up first
 /// (24 h less a minute); this only bounds a daemon that hangs. Below the 24 h hook timeout in the
 /// per-run settings, so Claude never sees our hook as failed.
-const APPROVAL_BUDGET: Duration = Duration::from_secs(24 * 60 * 60 - 10);
+pub(super) const APPROVAL_BUDGET: Duration = Duration::from_secs(24 * 60 * 60 - 10);
 
 #[derive(Debug, Clone)]
-struct HookEnv {
-    run_id: Option<String>,
-    token: Option<String>,
+pub(super) struct HookEnv {
+    pub(super) run_id: Option<String>,
+    pub(super) token: Option<String>,
     socket: PathBuf,
     spool_dir: PathBuf,
     record_dir: Option<PathBuf>,
-    home: PathBuf,
+    pub(super) home: PathBuf,
     build_hash: String,
 }
 
-fn hook_env(env: &Env) -> HookEnv {
+pub(super) fn hook_env(env: &Env) -> HookEnv {
     let non_empty = |k: &str| env.get(k).filter(|v| !v.is_empty()).map(str::to_owned);
     let home = env
         .get("HOME")
@@ -70,6 +70,10 @@ fn hook_env(env: &Env) -> HookEnv {
 }
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
+    if args.first().is_some_and(|a| a == "--gemini") {
+        super::hook_gemini::run(&args[1..], ctx);
+        return Ok(0);
+    }
     let event = args.first().cloned();
     let env = hook_env(&ctx.env);
     let at = now_iso();
@@ -155,20 +159,19 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         }
         // A request nobody can answer any more is not worth replaying: the agent has already shown
         // its own dialog, and a replayed ask would wait on a decision no hook can carry.
-        Delivery::Unreachable if !waits => {
-            let line = json!({"runId": run_id, "event": event, "payload": payload, "at": at});
-            let _ = fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&env.spool_dir);
-            let _ = append_line(
-                &env.spool_dir.join(format!("{run_id}.jsonl")),
-                &line.to_string(),
-            );
-        }
+        Delivery::Unreachable if !waits => spool(&env, &run_id, &event, &payload, &at),
         _ => {}
     }
     Ok(0)
+}
+
+/// Keeps a signal for the daemon's next start.
+pub(super) fn spool(env: &HookEnv, run_id: &str, event: &str, payload: &Value, at: &str) {
+    let line = json!({"runId": run_id, "event": event, "payload": payload, "at": at});
+    let _ = append_line(
+        &env.spool_dir.join(format!("{run_id}.jsonl")),
+        &line.to_string(),
+    );
 }
 
 /// The hook that every command passes, and not one for other tools.
@@ -177,18 +180,17 @@ fn sees_every_command(args: &[String]) -> bool {
         .is_none_or(|a| ["--sandbox-locked", "--starts", "--refuse"].contains(&a.as_str()))
 }
 
-/// Whether a command may write on a PR or an issue on GitHub. A rough look: the daemon reads it.
 fn may_post(args: &[String], payload: &Value) -> bool {
     let command = payload
         .pointer("/tool_input/command")
         .and_then(Value::as_str);
-    sees_every_command(args)
-        && command.is_some_and(|c| {
-            ["gh", "github"].iter().any(|w| c.contains(w))
-                && ["comment", "review", "repl", "graphql"]
-                    .iter()
-                    .any(|w| c.contains(w))
-        })
+    sees_every_command(args) && command.is_some_and(writes_on_github)
+}
+
+/// Whether a command may write on a PR or an issue on GitHub. A rough look: the daemon reads it.
+pub(super) fn writes_on_github(command: &str) -> bool {
+    let has = |words: &[&str]| words.iter().any(|w| command.contains(w));
+    has(&["gh", "github"]) && has(&["comment", "review", "repl", "graphql"])
 }
 
 /// Prints what the check named in `args` decides about a call, if anything.
@@ -248,14 +250,14 @@ fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Delivery {
+pub(super) enum Delivery {
     Delivered(Option<String>),
     Unreachable,
     Refused,
 }
 
 /// hello + one `run.signal` on a fresh connection, inside `budget`.
-fn deliver_signal(
+pub(super) fn deliver_signal(
     env: &HookEnv,
     run_id: String,
     token: String,
@@ -302,7 +304,7 @@ fn deliver_signal(
 }
 
 /// Whatever arrives on stdin within `limit` (hooks never block the agent on a silent pipe).
-fn read_stdin(limit: Duration) -> String {
+pub(super) fn read_stdin(limit: Duration) -> String {
     let (tx, rx) = mpsc::channel();
     let _ = thread::Builder::new().name("stdin".into()).spawn(move || {
         let mut buf = Vec::new();
@@ -440,7 +442,7 @@ fn extra_hosts(payload: &Value) -> Vec<String> {
 }
 
 /// `2026-12-18T07:50:11.123Z`, as JS `toISOString`.
-fn now_iso() -> String {
+pub(super) fn now_iso() -> String {
     let d = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();

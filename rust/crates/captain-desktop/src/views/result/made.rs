@@ -12,6 +12,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, rems,
 };
 
+use super::model::Reply;
 use super::sites::{self, Site};
 use crate::store::Store;
 use crate::ui::parts;
@@ -103,14 +104,15 @@ impl Made {
         self.files.update(cx, |f, _| f.rest());
     }
 
-    /// The agent's closing words, which name the pages.
-    pub fn read(&mut self, words: &str, cx: &mut Context<Self>) {
-        let start = sites::start(words);
+    /// The agent's closing words, which name the pages, and those of its subtasks.
+    pub fn read(&mut self, words: &str, below: &[Reply], cx: &mut Context<Self>) {
+        let sites = sites::read(words);
+        let below = below.iter().map(|r| r.text.as_str());
+        let start = sites::start(words).or_else(|| sites::start_below(&sites, below));
         if self.start != start {
             self.start = start;
             cx.notify();
         }
-        let sites = sites::read(words);
         if self.sites.iter().map(|s| &s.0).eq(&sites) {
             return;
         }
@@ -151,7 +153,7 @@ impl Made {
                     )),
             )
             .child(
-                parts::primary("result-start-copy", t!("复制命令", "Copy command"))
+                parts::primary("result-start-copy", t!("复制完整命令", "Copy full command"))
                     .xsmall()
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(whole.clone()));
@@ -172,8 +174,8 @@ impl Made {
             None => ("", Tone::Muted),
         };
         let url = site.url.clone();
-        // Nothing is there to open while it does not run (real run, 12/25).
-        let open = (up != Some(false)).then(|| {
+        // Nothing is there to open while it does not run, or before that is known (real runs, 12/25).
+        let open = (up == Some(true)).then(|| {
             let open = parts::primary(id("open-"), t!("打开", "Open")).xsmall();
             open.on_click(move |_, _, cx| cx.open_url(&url))
         });

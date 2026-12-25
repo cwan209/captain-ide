@@ -3,7 +3,7 @@
 //! part; a third passed a new script from reading it (real Claude, 12/25). Telling them was not
 //! enough, so the verdict is held to what the check did.
 
-use captain_core::{ReadEventsParams, Run, RunRole, Task, VerdictResult, VerdictStage};
+use captain_core::{Event, ReadEventsParams, Run, RunRole, Task, VerdictResult, VerdictStage};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{Flight, RecordParams, Verify, only_merged, proven, whole};
@@ -147,9 +147,8 @@ enum Looked {
 }
 
 impl Verify {
-    /// A look at a mockup is none at the work: it opens no address.
-    fn looked(&self, run_id: &str) -> Result<Looked, CaptainError> {
-        let events = self.store.query(|c| {
+    pub(super) fn did(&self, run_id: &str) -> Result<Vec<Event>, CaptainError> {
+        self.store.query(|c| {
             c.read_events(&ReadEventsParams {
                 since: 0,
                 limit: Some(10_000),
@@ -157,7 +156,12 @@ impl Verify {
                 entity: Some("task".into()),
                 ..ReadEventsParams::default()
             })
-        })?;
+        })
+    }
+
+    /// A look at a mockup is none at the work: it opens no address.
+    fn looked(&self, run_id: &str) -> Result<Looked, CaptainError> {
+        let events = self.did(run_id)?;
         let looks = events.iter().map(|e| {
             let text = |key: &str| e.payload.get(key).and_then(|v| v.as_str());
             if !text("url").is_some_and(|u| u.starts_with("http")) {

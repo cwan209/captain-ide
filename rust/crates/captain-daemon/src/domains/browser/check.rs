@@ -105,6 +105,7 @@ impl Browser {
     ) -> Result<Value, CaptainError> {
         s.follow_requests(tab, true).await?;
         let mut views = Vec::new();
+        let mut cut = Vec::new();
         for (width, height) in sizes {
             s.resize(tab, *width, *height).await?;
             // Loaded again at each size: many pages choose what they show while they load.
@@ -131,6 +132,7 @@ impl Browser {
                 Self::write_png(&path, png)?;
                 paths.push(path.display().to_string());
             }
+            let top = paths.first().cloned();
             views.push(json!({
                 "width": width, "height": height, "pictures": paths,
                 "pageHeight": m.page_height, "sideways": m.sideways,
@@ -138,6 +140,10 @@ impl Browser {
             }));
             if let (false, Some(v)) = (m.sideways_inside.is_empty(), views.last_mut()) {
                 v["sidewaysInside"] = json!(m.sideways_inside);
+                // Kept with the event: a verdict has to account for it (`verify/service/cut_off.rs`).
+                cut.extend(m.sideways_inside.iter().map(
+                    |i| json!({ "element": i.element, "px": i.px, "width": width, "picture": top }),
+                ));
             }
         }
         let (console, _) = s
@@ -145,7 +151,9 @@ impl Browser {
             .unwrap_or_default();
         let at = s.where_is(tab).await?;
         let source = format!("console of {}", at.0);
-        let mut out = self.acted(call, s, tab, "check", at);
+        let widths: Vec<u32> = sizes.iter().map(|(w, _)| *w).collect();
+        let kept = json!({ "widths": widths, "cutOff": cut });
+        let mut out = self.acted_with(call, s, tab, "check", at, kept);
         out["views"] = json!(views);
         let wrong = errors(&console);
         if !wrong.is_empty() {

@@ -254,7 +254,7 @@ impl TreeView {
     }
 
     /// Click, double-click and pointer over a card.
-    fn press<E>(el: E, item: &Item, cx: &Context<Self>) -> E
+    pub(super) fn press<E>(el: E, item: &Item, cx: &Context<Self>) -> E
     where
         E: StatefulInteractiveElement,
     {
@@ -282,7 +282,7 @@ impl TreeView {
     }
 
     /// The task menu the sidebar has, too.
-    fn hang_menu<E>(&self, el: E, item: &Item) -> AnyElement
+    pub(super) fn hang_menu<E>(&self, el: E, item: &Item) -> AnyElement
     where
         E: InteractiveElement + ParentElement + Styled + IntoElement + 'static,
     {
@@ -297,7 +297,7 @@ impl TreeView {
     }
 }
 
-fn said(item: &Item) -> SharedString {
+pub(super) fn said(item: &Item) -> SharedString {
     format!("{} {}", item.title, item.status.label()).into()
 }
 

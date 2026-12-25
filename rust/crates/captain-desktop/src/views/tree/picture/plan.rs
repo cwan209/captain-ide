@@ -9,7 +9,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, EventEmitter, SharedString, TestSupportExt as _, div, px};
 
 use super::{Picture, TreeView};
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::plan::table::{RowDrag, WaitDrag};
@@ -18,6 +17,7 @@ use crate::views::status_mark::StatusMark;
 use crate::views::tree::flow::{around, columns};
 use crate::views::tree::items::{chain, items, nests};
 use crate::views::tree::shape::Rect;
+use crate::{t, tf};
 
 /// What the plan says about one task.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,10 +28,21 @@ pub struct Note {
     pub part: Option<u8>,
     /// When it can start, for a task that has not: `等 2、3`.
     pub when: Option<String>,
+    /// What it waits for in the plan, each by id and number, done or not.
+    pub after: Vec<(String, String)>,
     /// Nothing stands before it: it can start as soon as the plan is approved.
     pub ready: bool,
     /// Comments and changes on it: `1 条评论`.
     pub talk: Option<String>,
+    /// The same for a row of the list, where the title needs the room: `💬1`.
+    pub talk_short: Option<String>,
+}
+
+/// `等 2、3`; nothing without a number.
+pub fn after<'a>(numbers: impl Iterator<Item = &'a str>) -> Option<String> {
+    let numbers: Vec<_> = numbers.collect();
+    let numbers = (!numbers.is_empty()).then(|| numbers.join(t!("、", ", ")))?;
+    Some(tf!("等 {numbers}", "After {numbers}"))
 }
 
 /// What the person did on the picture that the plan beside it follows.
@@ -137,13 +148,19 @@ impl TreeView {
         if id != self.root {
             self.touched();
             self.opened.extend(chain(&self.data, id));
-            if self.data.children(id).next().is_some() {
+            // In a list a click only chooses: its rows would jump under the pointer.
+            if !self.lists(cx) && self.data.children(id).next().is_some() {
                 self.opened.insert(id.to_owned());
             }
             self.picture = None;
         }
         self.looking = None;
         let (scene, p) = (self.scene(), self.picture());
+        if self.lists(cx) {
+            self.scroll_to_row(id, &p);
+            cx.notify();
+            return;
+        }
         // Not all of that may have room: its subtasks come before the task above it, the task itself
         // first of all.
         for near in [p.near(id, true), p.near(id, false)].into_iter().flatten() {

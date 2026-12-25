@@ -18,6 +18,7 @@ use super::Captain;
 use super::pr::{conflict, gh, spoken, squeezed};
 use super::pr_list::LOOK_BACK;
 use super::pr_promised::Kept;
+use super::pr_when_ready::HOLDS;
 use crate::domains::captain::pr_words::{Action, holds_up, is_named, is_of_others, takes_back};
 use crate::domains::git::ship::recheck::pending;
 use crate::domains::sources::pr_checks::has_checks;
@@ -265,9 +266,7 @@ impl Captain {
     ) -> Result<(), CaptainError> {
         let wait = |why: &str| {
             self.merge_later(url, &s.root);
-            Err(conflict(format!(
-                "not merged yet: {why}. The person's words hold: no card. You hear when nothing is in the way any more; run this again then"
-            )))
+            Err(conflict(format!("not merged yet: {why}. {HOLDS}")))
         };
         let AtCheck {
             done,

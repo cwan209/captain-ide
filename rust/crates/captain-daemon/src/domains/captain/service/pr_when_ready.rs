@@ -10,6 +10,7 @@ use captain_protocol::CaptainError;
 use serde::{Deserialize, Serialize};
 
 use super::Captain;
+use super::pr::{PrOrder, conflict};
 use super::pr_promised::Kept;
 use super::pr_when_done::{at_check, standing};
 use crate::clock::ms_from_iso;
@@ -20,6 +21,8 @@ use crate::domains::verify::in_flight::InFlightFile;
 
 /// GitHub's list and its page of one PR can say different things for good: not a turn for each look.
 const TRIES: u8 = 5;
+/// What the chat agent reads after the reason why it cannot merge yet.
+pub(super) const HOLDS: &str = "The person's words hold: no card. You hear when nothing is in the way any more; run this again then";
 const FORGET_MS: i64 = 24 * 3_600_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +117,16 @@ impl Captain {
         if !self.done_is_held(root) {
             self.merge_refused.add(url, self.rt.clock.now_ms());
         }
+    }
+
+    /// GitHub did not answer an order. One given for when the task is done is told again once it does:
+    /// the person expects no question, and nothing else brings it up (exploratory 12/25).
+    pub(super) fn when_back(&self, p: &PrOrder, e: CaptainError) -> CaptainError {
+        let Ok(Some(s)) = self.standing_order(p) else {
+            return e;
+        };
+        self.merge_later(&p.url, &s.root);
+        conflict(format!("{}. {HOLDS}", e.body.message.trim_end()))
     }
 
     pub(super) async fn say_merge_now(&self) {

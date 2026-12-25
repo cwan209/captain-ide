@@ -26,6 +26,10 @@ impl TreeView {
             return;
         }
         let chosen = self.selected.clone();
+        if self.lists(cx) && self.list_key(ev.keystroke.key.as_str(), cx) {
+            cx.stop_propagation();
+            return;
+        }
         match ev.keystroke.key.as_str() {
             "up" => self.step((0., -1.), cx),
             "down" => self.step((0., 1.), cx),
