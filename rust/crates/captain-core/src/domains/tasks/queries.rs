@@ -441,7 +441,9 @@ impl Core {
             out.push(format!("## Where this sits\n\n{}", place.join("\n\n")));
         }
 
-        out.extend(decided::section(&self.plan_decided(&task.task.id)?));
+        let decided = self.plan_decided(&task.task.id)?;
+        let since = self.plan_said_since(&task.task.id)?;
+        out.extend(decided::section(&decided, &since));
 
         if self.is_pr_unit(&task.task)? {
             out.push("## Pull request\n\nThis subtask goes out as its own draft PR, which Quoll opens when it passes its check. Its branch holds only this subtask’s work, on top of the subtask it waits for: do not merge other `captain/` branches into it unless you are told to. If you are asked to open the PR yourself, `capi task pr` works for this subtask.".to_owned());

@@ -11,7 +11,7 @@ use super::super::{RecordParams, Verify, lessons};
 
 const RULE: &str = "Then hold the work against each of these. They are no criteria and take no place in --passed and --total. For each one, find the place in this work that it is about, and compare what the code does there with the words of the decision:\n\
 - not touched: this work has nothing to do with it. That is so for most; do not look for ways in which it might;\n\
-- kept: the work does what it says;\n\
+- kept: the work does what it says, or what newer words of the person, quoted in this brief, say instead of it;\n\
 - against: the work does something else, or something more that the decision rules out. It is against also when every criterion holds, and also when the brief, the task's title, a document or a code comment asks for just that: a brief is written by an agent, a decision is the person's. Only the person's own words, quoted in this brief, change one. For each of these add the line `- [fail] <\"decided in the plan\", in the language of the summary>: <the decision in a few words>: <what the work does instead, in a case the person can picture>`. The result is then at most partial.\n\n\
 Under Details, account for each with one line, also when all criteria hold: `Decision <number>: <kept | not touched | against>, <what the work does there, in a few words>` (these words stay English).";
 

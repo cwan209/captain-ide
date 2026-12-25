@@ -51,10 +51,18 @@ fn as_approved(conn: &Connection, id: &str) -> Result<Option<PlanParts>> {
 }
 
 /// The section of a task's brief, or nothing.
-pub(crate) fn section(lines: &[String]) -> Option<String> {
+pub(crate) fn section(lines: &[String], since: &[String]) -> Option<String> {
+    let since = if since.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nAfter the approval the person wrote this in the chat, word for word. Where it says something else than a line above, it is the newer decision and holds instead: no need to ask them again.\n\n{}",
+            since.join("\n")
+        )
+    };
     (!lines.is_empty()).then(|| {
         format!(
-            "## Decided with the person\n\nThe person approved these with the plan, so they hold for this task too, before anything its brief says. When the brief goes against one, or you find that one cannot be kept, do not choose yourself and do not only note it somewhere: ask before you build it (`capi ask create`). It stands until the person says otherwise.\n\n{}",
+            "## Decided with the person\n\nThe person approved these with the plan, so they hold for this task too, before anything its brief says. When the brief goes against one, or you find that one cannot be kept, do not choose yourself and do not only note it somewhere: ask before you build it (`capi ask create`). It stands until the person says otherwise.\n\n{}{since}",
             lines.join("\n")
         )
     })
