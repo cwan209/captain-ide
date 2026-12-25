@@ -43,6 +43,7 @@ import {
   Refused,
   scopeOf,
   STATUS,
+  stepProblem,
   stopped,
   type Scope,
   type Step,
@@ -253,7 +254,8 @@ try {
     // The driver writes its screenshots and recording to the directory it runs in.
     const cwd = step.stdin === undefined ? join(dir, 'rust') : join(report, 'real');
     mkdirSync(cwd, { recursive: true });
-    needDisk(0);
+    const full = stepProblem(freeBytes());
+    if (full !== '') throw new NoRoom(full);
     const t = Date.now();
     say(`${step.name}: ${step.cmd.join(' ')}`);
     // The driver opens a real window, which other tests on this Mac do too: one at a time.
