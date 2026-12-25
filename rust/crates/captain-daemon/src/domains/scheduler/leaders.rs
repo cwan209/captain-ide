@@ -451,8 +451,10 @@ impl Leaders {
                 }
             }
             // Not while its last check's failure is open: checking again before anyone acted on
-            // it would only fail again.
+            // it would only fail again. A draft has nothing to check: its leader folded the only
+            // subtask back into it (Mac mini, 12/25).
             if open.is_empty()
+                && root.task.phase == TaskPhase::Approved
                 && failed_check.is_none()
                 && !self.not_joined(&below)?
                 && self.lock().told_done.insert(root.task.id.clone())

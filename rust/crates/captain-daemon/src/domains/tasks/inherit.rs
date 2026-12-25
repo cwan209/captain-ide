@@ -7,8 +7,7 @@
 //! still reaches its tree. Where nobody chose, the person's choice for the role holds
 //! ([`super::role_models`]).
 
-use captain_adapters::AgentRole;
-use captain_adapters::pick::{agent_of, can_be};
+use captain_adapters::pick::agent_of;
 use captain_core::{Core, Event, RunRole, Task};
 use captain_protocol::{CaptainError, Role};
 
@@ -49,9 +48,7 @@ pub(super) fn decided(
             line.push(c.task_row(&id)?);
         }
         let works = role != RunRole::Leader;
-        // A model for the work that cannot lead it: the leader keeps the default.
-        let by_person = named(c, &line, "model", |t| t.model.as_ref())?
-            .filter(|m| works || can_be(m, AgentRole::Leader));
+        let by_person = named(c, &line, "model", |t| t.model.as_ref())?;
         let own = line.first().filter(|_| works);
         let sized = own.and_then(|t| t.model.clone());
         let effort = named(c, &line, "effort", |t| t.effort.as_ref())?
@@ -182,7 +179,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got, (Some("opus".into()), Some("low".into())));
-        // Codex does the work and cannot lead it.
+        // The person's model is for whoever leads the task too.
         let codex = create(
             &h,
             json!({"title": "c", "brief": "b", "model": "gpt-6.2-sol"}),
@@ -194,7 +191,7 @@ mod tests {
                 .0
         };
         assert_eq!(of(RunRole::Worker).as_deref(), Some("gpt-6.2-sol"));
-        assert_eq!(of(RunRole::Leader), None);
+        assert_eq!(of(RunRole::Leader).as_deref(), Some("gpt-6.2-sol"));
         let alone = create(&h, json!({"title": "a", "brief": "b"})).await;
         assert_eq!(
             decided(

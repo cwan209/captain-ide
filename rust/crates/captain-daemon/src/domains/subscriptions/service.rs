@@ -470,6 +470,9 @@ impl Subscriptions {
         let mut asked: HashSet<String> = HashSet::new();
         let mut stormed: Vec<&str> = Vec::new();
         for o in observed {
+            if self.is_own(&self.rt.config.home, o) {
+                continue;
+            }
             let storm = per_source.get(o.source_id.as_str()).copied().unwrap_or(0)
                 > self.cfg.storm_threshold;
             let subs = self.matching(o, false)?;
@@ -588,7 +591,7 @@ impl Subscriptions {
 
     /// Who wrote the comment, or the review that asks for changes, to GitHub, and its text from the
     /// item snapshot (it is not in the event, which stays template-only). `None` without words.
-    fn item_comment(&self, o: &Observed) -> Option<(String, String)> {
+    pub(super) fn item_comment(&self, o: &Observed) -> Option<(String, String)> {
         let snap = self
             .store
             .query(|c| c.source_item(&o.source_id, &o.item_key))

@@ -153,10 +153,10 @@ mod tests {
             model(&h, &named, RunRole::Worker).as_deref(),
             Some("sonnet")
         );
-        // Codex cannot lead yet, and a list is no model.
+        // A list is no model.
         choose(&h, &json!({"worker": ["opus"], "leader": "codex"}));
         assert_eq!(model(&h, &plain, RunRole::Worker), None);
-        assert_eq!(model(&h, &plain, RunRole::Leader), None);
+        assert_eq!(model(&h, &plain, RunRole::Leader).as_deref(), Some("codex"));
         choose(&h, &json!({"worker": "claude"}));
         assert_eq!(
             model(&h, &plain, RunRole::Worker),
@@ -193,7 +193,7 @@ mod tests {
         );
     }
 
-    /// Luke 12/25: a new computer with Codex alone just works, as far as Codex can do it.
+    /// Luke 12/25: a new computer with Codex alone just works.
     #[tokio::test]
     async fn without_a_choice_the_program_that_is_ready_gets_the_work() {
         let h = Harness::new(true).await;
@@ -202,7 +202,10 @@ mod tests {
         let codex_alone = found(Found::SignedOut, Found::SignedIn);
         let worker = |f| chosen(cfg, f, RunRole::Worker);
         assert_eq!(worker(codex_alone).as_deref(), Some("codex"));
-        assert_eq!(chosen(cfg, codex_alone, RunRole::Leader), None);
+        assert_eq!(
+            chosen(cfg, codex_alone, RunRole::Leader).as_deref(),
+            Some("codex")
+        );
         assert_eq!(worker(found(Found::SignedIn, Found::SignedIn)), None);
         assert_eq!(worker(found(Found::Missing, Found::SignedOut)), None);
         choose(&h, &json!({"worker": "opus"}));

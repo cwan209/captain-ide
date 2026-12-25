@@ -5,6 +5,7 @@ pub mod answered;
 pub mod coalesce;
 pub mod matching;
 pub mod outbox;
+pub mod own_words;
 pub mod pr_links;
 pub mod service;
 pub mod task_prs;

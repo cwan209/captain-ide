@@ -10,6 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Instant;
 
+use captain_adapters::pick;
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, TaskPhase,
 };
@@ -26,6 +27,8 @@ pub const ENDED_AT_START: &str = "process:exit_at_start";
 
 /// How the card starts: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LEAD: &str = "Claude ended right after it started ";
+/// The same after the name of the agent, which need not be Claude.
+const ENDED: &str = "ended right after it started";
 /// What only the card says that stops every other start.
 const HELD: &str = "Quoll starts no other agent";
 
@@ -181,20 +184,25 @@ impl Runs {
         } else {
             String::new()
         };
+        let agent = pick::called(&run.adapter);
         let next = match &run.task_id {
             _ if tell == Tell::Held => format!(
-                "Agents on two tasks in a row ended like this. {HELD} until one works; now and then it tries one again. Fix it (`capi doctor` checks Claude), then close this card to go on at once."
+                "Agents on two tasks in a row ended like this. {HELD} until one works; now and then it tries one again. Fix it (`capi doctor` checks {agent}), then close this card to go on at once."
             ),
-            _ if again => "Quoll tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks Claude.".to_owned(),
+            _ if again => format!(
+                "Quoll tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks {agent}."
+            ),
             Some(id) => format!(
-                "Fix it (`capi doctor` checks Claude), then start the task again (`capi run start {}`).",
+                "Fix it (`capi doctor` checks {agent}), then start the task again (`capi run start {}`).",
                 short_id(id)
             ),
-            None => "Fix it (`capi doctor` checks Claude), then send Quoll a message.".to_owned(),
+            None => format!("Fix it (`capi doctor` checks {agent}), then send Quoll a message."),
         };
         let p = CreateAskParams {
             // Not on the run: its cards close when it ends, and it has.
-            body: format!("{LEAD}{on} ({how}), before it did anything.\n{words}\n{next}{old}"),
+            body: format!(
+                "{agent} {ENDED} {on} ({how}), before it did anything.\n{words}\n{next}{old}"
+            ),
             task_id: run.task_id.clone(),
             kind: Some(AskKind::Stuck),
             reason: Some(AskReason::EndedAtStart),

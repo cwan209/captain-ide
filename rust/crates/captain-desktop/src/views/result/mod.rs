@@ -4,6 +4,8 @@
 //! 12/25). Time and cost stay on 报告, pull requests on the strip above.
 
 pub mod dropped;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod made;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;

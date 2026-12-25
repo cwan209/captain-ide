@@ -12,6 +12,7 @@ use super::{LOOK, read};
 use crate::clock::{iso_from_ms, ms_from_iso};
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::subscriptions::answered::close_answered;
+use crate::domains::subscriptions::own_words::remember;
 
 /// This computer's clock may be ahead of GitHub's.
 const CLOCKS_MS: i64 = 5 * 60 * 1000;
@@ -80,6 +81,7 @@ impl Runs {
                 Err(why) => return self.not_posted(ask, &url, &why),
             }
         }
+        remember(&self.rt.config.home, &text, self.rt.clock.now_ms());
         let input = serde_json::json!({ "body": text }).to_string();
         let args = ["api", "-X", "POST", &path, "--input", "-"];
         let opts = GhOptions {
