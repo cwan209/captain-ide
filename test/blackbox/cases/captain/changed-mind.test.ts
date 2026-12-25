@@ -1,0 +1,32 @@
+// Real Claude, 12/25: "until 18:00, not 23:00" became a task that quoted nobody. Its verifier held it
+// against the approved plan, and a card asked the person what they had said four minutes before.
+import type { Task, TaskNode } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+describe.skipIf(!realDaemonAvailable())(
+  'a decision changed in the chat',
+  { timeout: 90_000 },
+  () => {
+    test('stands in the brief of the task it became, in the words of the person', async () => {
+      const w = await world({ agents: { captain: 'captain-changed-mind' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new Booking --phase draft`;
+      await w.capJson`task new List --parent ${root.id} --phase draft --brief b --acceptance ok`;
+      const parts = { goal: 'g', decisions: [{ choice: 'Until 23:00', why: 'w' }] };
+      await w.capJson`plan write ${root.id} --expect-version 0 --parts ${JSON.stringify(parts)}`;
+      const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
+      await w.capJson`plan approve ${root.id} --expect-version ${now.version}`;
+      await w.capJson`captain send ${'until 18:00, not 23:00'}`;
+
+      const brief = async () => {
+        const { nodes } = await w.capJson<{ nodes: TaskNode[] }>`task tree ${root.id}`;
+        const made = nodes.find((n) => n.title === 'Close earlier');
+        return made ? (await w.capJson<{ brief: string }>`task brief ${made.id}`).brief : '';
+      };
+      await expect.poll(brief, { timeout: 40_000 }).toContain('“until 18:00, not 23:00”');
+      expect(await brief()).toContain('- Until 23:00');
+    });
+  },
+);
