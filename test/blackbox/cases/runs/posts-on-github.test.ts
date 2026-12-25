@@ -32,7 +32,10 @@ const posted = (w: World) =>
 
 /** A worker on a task with this brief, and what the hook says before a command of its. */
 async function worker(brief: string) {
-  const w = await world({ github: { viewer: 'luke' }, agents: { worker: 'captain-exec' } });
+  const w = await world({
+    github: { viewer: 'luke' },
+    agents: { worker: 'captain-exec', captain: 'captain-exec', verifier: 'verify-pass' },
+  });
   const { task } = await w.capJson<{
     task: Task;
   }>`task new Greeting --phase approved --brief ${brief} --acceptance ok`;
@@ -106,6 +109,32 @@ describe.skipIf(!realDaemonAvailable())('words on GitHub', { timeout: 120_000 },
     await new Promise((r) => setTimeout(r, 1000));
     expect(posted(w)).toEqual([[REPLIES, '{"body":"It gets a 409."}']]);
     expect(await cards(w)).toEqual([]);
+  });
+
+  // Real Claude, 12/26: such an agent gets no card of its own, and its finished work was "partial".
+  test('that Quoll asks about itself are no fault of the work', async () => {
+    const { w, task, before } = await worker('Fix the 409. A reviewer had a question.');
+    const ask = `${PR}: post this?\\n\\n> It gets a 409.`;
+    await w.capJson`captain send ${`RUN capi ask create "$(printf '${ask}')" --route-to user`}`;
+    const quolls = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.find((a) =>
+        a.body.includes(PR),
+      );
+    const card = await until('the card of Quoll', quolls);
+    expect(await before(`gh pr comment ${PR} --body 'Fixed.'`)).toContain('Quoll is asking');
+    // Answered before the check, the card says nothing any more.
+    await w.capJson`ask answer ${card.id} --text ${'Not now'}`;
+    await w.capJson`task verify ${task.id}`;
+    const brief = await until('the check', () =>
+      Promise.resolve(
+        w
+          .agentLog()
+          .map((e) => (typeof e['text'] === 'string' ? e['text'] : ''))
+          .find((t) => t.includes('# Verify:')),
+      ),
+    );
+    expect(brief).toContain('## Its words for GitHub');
+    expect(brief).toContain(`- ${PR}: left to Quoll`);
   });
 
   test('go out when the person asked for them, or where nobody else wrote', async () => {
