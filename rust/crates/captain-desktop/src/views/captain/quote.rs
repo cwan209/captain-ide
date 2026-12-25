@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Windo
 
 use super::attach;
 use super::chat::{Line, Who};
+use super::refs::unlinked;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -156,24 +157,8 @@ pub fn split(message: &str) -> (Option<&str>, &str) {
 
 /// The quote as shown above the box: no Markdown marks, a link by its text.
 fn plain(quote: &str) -> String {
-    let mut rest = quote.strip_prefix("> ").unwrap_or(quote);
-    let mut out = String::new();
-    while let Some((before, link)) = rest.split_once('[') {
-        out.push_str(before);
-        let whole = link
-            .split_once("](")
-            .filter(|(text, _)| !text.contains(['[', ']']))
-            .and_then(|(text, to)| to.split_once(')').map(|(_, after)| (text, after)));
-        if let Some((text, after)) = whole {
-            out.push_str(text);
-            rest = after;
-        } else {
-            out.push('[');
-            rest = link;
-        }
-    }
-    out.push_str(rest);
-    out.replace("**", "").replace('`', "")
+    let quote = quote.strip_prefix("> ").unwrap_or(quote);
+    unlinked(quote).replace("**", "").replace('`', "")
 }
 
 /// The quote waiting above the input box.

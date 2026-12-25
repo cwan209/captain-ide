@@ -32,6 +32,43 @@ pub fn link(title: &str, url: &str) -> String {
     format!("[{text}]({url})")
 }
 
+/// `text` with every link as its words alone, for a line that is no Markdown: a closed card showed
+/// `[#3 Overdue](https://github.com/…` (real Claude, 12/25).
+#[must_use]
+pub fn unlinked(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, from)) = rest.split_once('[') {
+        out.push_str(before);
+        if let Some((words, after)) = words_of_link(from) {
+            out.push_str(&words);
+            rest = after;
+        } else {
+            out.push('[');
+            rest = from;
+        }
+    }
+    out + rest
+}
+
+/// The words of the link that `from` begins with, behind its `[`, and what follows the link.
+fn words_of_link(from: &str) -> Option<(String, &str)> {
+    let mut words = String::new();
+    let mut chars = from.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => words.extend(chars.next().map(|(_, c)| c)),
+            '[' | '\n' => return None,
+            ']' => {
+                let to = from.get(at + 1..)?.strip_prefix('(')?;
+                return Some((words, to.split_once(')')?.1));
+            }
+            c => words.push(c),
+        }
+    }
+    None
+}
+
 /// The task id in a link's destination, as written: it may be the short form.
 #[must_use]
 pub fn task_id(url: &str) -> Option<&str> {

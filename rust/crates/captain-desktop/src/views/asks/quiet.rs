@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use super::card::{ANSWER_IN_TERMINAL, Card, Kind, OUTSIDE_SANDBOX, STOPPED};
 use super::daemon_text::KEEPS_TRYING;
 use crate::store::model::{Ask, Data};
+use crate::views::captain::refs::unlinked;
 use crate::{t, tf};
 
 /// A sentence wider than this ends at its first clause.
@@ -95,8 +96,11 @@ pub fn gist(c: &Card) -> Option<String> {
         Kind::Note => return said(first().next().filter(|l| l.starts_with("PR #"))?),
         _ => return None,
     };
-    let line = line.replace("**", "").replace('`', "");
-    said(line.trim_start_matches(['#', '-', '>', ' ']))
+    let line = unlinked(&line).replace("**", "").replace('`', "");
+    let line = line.trim_start_matches(['-', '>', ' ']);
+    // A heading's mark, not the one of a PR's number.
+    let words = line.trim_start_matches('#');
+    said(if words.starts_with(' ') { words } else { line })
 }
 
 fn said(line: &str) -> Option<String> {
@@ -352,6 +356,12 @@ mod tests {
         assert_eq!(gist("question", asks).as_deref(), Some("用哪一份？"));
         let told = "\n## 数据库  没有\n细节";
         assert_eq!(gist("question", told).as_deref(), Some("数据库 没有"));
+        let linked = "[#3 \\[wip\\] Hours](https://github.com/o/r/pull/3) 和 [#4](https://github.com/o/r/pull/4) 合不合？\nA. 合\nB. 不合";
+        let shown = "#3 [wip] Hours 和 #4 合不合？";
+        assert_eq!(gist("question", linked).as_deref(), Some(shown));
+        let none = "用 a[0] 还是 [b]（见下）？\nA. 前\nB. 后";
+        let shown = "用 a[0] 还是 [b]（见下）？";
+        assert_eq!(gist("question", none).as_deref(), Some(shown));
         // A command keeps its own marks.
         let runs = "Deletes `*` in **build**";
         assert_eq!(gist("permission", runs).as_deref(), Some(runs));
