@@ -710,6 +710,7 @@ mod shared_deps;
 mod solved_below;
 mod squashed;
 pub use brought_in::before_main_came_in;
+pub(crate) use build_output::is_marked_cache;
 pub use squashed::Landed;
 mod state;
 mod still_ships;

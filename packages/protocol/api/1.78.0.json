@@ -4370,6 +4370,228 @@
         "type": "object"
       }
     },
+    "task.improve": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "lang": {
+            "enum": [
+              "zh",
+              "en"
+            ],
+            "type": "string"
+          },
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "improvements": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "calledBack": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "closedByThemselves": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "times": {
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "times",
+                      "closedByThemselves"
+                    ],
+                    "type": "object"
+                  },
+                  "costUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "generatedAt": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "points": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "after": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "before": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "change": {
+                          "type": "string"
+                        },
+                        "evidence": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "taskId": {
+                                "anyOf": [
+                                  {
+                                    "pattern": "^t_[0-9a-f]{32}$",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "taskId"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "now": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "calledBack": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "ms": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "usd": {
+                              "minimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "calledBack",
+                            "ms",
+                            "usd"
+                          ],
+                          "type": "object"
+                        },
+                        "problem": {
+                          "type": "string"
+                        },
+                        "saves": {
+                          "enum": [
+                            "attention",
+                            "time",
+                            "tokens"
+                          ],
+                          "type": "string"
+                        },
+                        "share": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "saves",
+                        "title",
+                        "problem",
+                        "change",
+                        "before",
+                        "after",
+                        "now",
+                        "share",
+                        "evidence"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "tasks": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "pattern": "^t_[0-9a-f]{32}$",
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "generatedAt",
+                  "tasks",
+                  "calledBack",
+                  "points",
+                  "costUsd"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "improvements"
+        ],
+        "type": "object"
+      }
+    },
     "task.result": {
       "mutates": false,
       "destructive": false,

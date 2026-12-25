@@ -1,5 +1,5 @@
 {
-  "protocol": "1.75.0",
+  "protocol": "1.76.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -834,6 +834,14 @@
       "summary": "Notes, evidence and changes of one task, newest last.",
       "examples": [
         "capi task history t_9c1d --limit 20"
+      ],
+      "hidden": false
+    },
+    "task.improve": {
+      "summary": "What could go better, from the tasks of the same repository: at most three points, each with what was counted and what to change. First what saves you being called back, then time, then tokens. Takes up to two minutes; --saved shows the last answer.",
+      "examples": [
+        "capi task improve t_9c1d",
+        "capi task improve t_9c1d --saved"
       ],
       "hidden": false
     },

@@ -8,6 +8,7 @@ pub mod ends_tree;
 pub mod fields;
 pub mod file_args;
 pub mod help;
+pub mod improve;
 pub mod invalid;
 pub mod lists;
 pub mod local;
