@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, SharedString, div};
 
@@ -10,6 +10,7 @@ use super::TaskPage;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::app::tab_keys;
+use crate::store::model::usd;
 use crate::t;
 use crate::ui::menu::{Pick, choose};
 use crate::ui::parts;
@@ -31,10 +32,10 @@ impl TaskPage {
             .py_1()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
-            .children(TaskTab::ALL.into_iter().map(|t| {
+            .children(TaskTab::shown().map(|t| {
                 let id = sel.clone();
                 let id_ = SharedString::from(format!("tab-{t:?}").to_lowercase());
-                let b = if t == self.tab {
+                let b = if t == self.tab.in_bar() {
                     parts::primary(id_, t.label())
                 } else {
                     parts::quiet(id_, t.label())
@@ -85,6 +86,49 @@ impl TaskPage {
                     .on_click(move |_, _, cx| tree::picture::show(&id, cx))
             }))
             )
+    }
+
+    /// The pages inside 结果, under the bar while one of them shows. In the same place on all three,
+    /// so the next click is where the last one was.
+    pub(super) fn result_pages(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if self.tab.in_bar() != TaskTab::Result {
+            return None;
+        }
+        let task = self.selected(cx);
+        let spent = self.store.read(cx).data().node(&task).map(|n| &n.badges);
+        // What it cost is the first thing people open the report for.
+        let spent = spent
+            .filter(|b| b.cost_usd > 0.)
+            .map(|b| usd(b.cost_usd, b.cost_is_estimate));
+        let pages = TaskTab::RESULTS.map(|t| {
+            let id = match t {
+                TaskTab::Result => "result-output".into(),
+                t => SharedString::from(format!("tab-{t:?}").to_lowercase()),
+            };
+            let label = match &spent {
+                Some(spent) if t == TaskTab::Report => format!("{} {spent}", t.inner_label()),
+                _ => t.inner_label().to_owned(),
+            };
+            let b = if t == self.tab {
+                parts::secondary(id, label, cx)
+            } else {
+                parts::quiet(id, label)
+            };
+            let id = task.clone();
+            b.small().on_click(move |_, _, cx| {
+                let id = id.clone();
+                nav::go(Route::Task { id, tab: t }, cx);
+            })
+        });
+        Some(
+            h_flex()
+                .id("result-pages")
+                .flex_wrap()
+                .gap_1()
+                .px_2()
+                .pt_2()
+                .children(pages),
+        )
     }
 
     /// Stopping was only in the right-click menu (Mac mini 12/22), and nothing on the page of a

@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::derive::{DeriveInput, RunBrief, derive_nodes};
+use super::passed_on;
 use super::rows::{children_of, deps_in, load_task, tasks_in};
 use super::scope::Scope;
 use crate::domains::comments;
-use crate::domains::plans::decided;
+use crate::domains::plans::{decided, mockup};
 use crate::domains::runs::session_costs;
 use crate::error::{OrInternal, not_found, validation};
 use crate::events::{ReadEventsParams, read_events};
@@ -27,13 +28,16 @@ use crate::{Core, Result};
 fn derive_input(conn: &Connection, scope: &Scope) -> Result<DeriveInput> {
     let part = scope.params();
     let mut current_run = HashMap::new();
+    // An agent from before the picked version did not do the task's work: the app wrote to it.
     for (task, id, state, role) in query(
         conn,
         &format!(
             "SELECT r.task_id, r.id, r.state, r.role FROM runs r
              WHERE r.task_id IS NOT NULL AND r.role <> 'verifier' AND r.trial_id IS NULL{}
                AND r.id = (SELECT max(id) FROM runs x
-                           WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL)",
+                           WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL
+                             AND x.id >= coalesce((SELECT picked_run_id FROM tasks
+                                                   WHERE id = x.task_id), ''))",
             scope.and("r.task_id")
         ),
         &part,
@@ -444,6 +448,10 @@ impl Core {
         let decided = self.plan_decided(&task.task.id)?;
         let since = self.plan_said_since(&task.task.id)?;
         out.extend(decided::section(&decided, &since));
+        let up: Vec<&str> = std::iter::once(id.as_str())
+            .chain(path.iter().rev().map(|n| n.task.id.as_str()))
+            .collect();
+        out.extend(mockup::section(conn, &up)?);
 
         if self.is_pr_unit(&task.task)? {
             out.push("## Pull request\n\nThis subtask goes out as its own draft PR, which Quoll opens when it passes its check. Its branch holds only this subtask’s work, on top of the subtask it waits for: do not merge other `captain/` branches into it unless you are told to. If you are asked to open the PR yourself, `capi task pr` works for this subtask.".to_owned());
@@ -460,6 +468,7 @@ impl Core {
         if !blockers.is_empty() {
             out.push(format!("## Waits on\n\n{}", blockers.join("\n")));
         }
+        out.extend(passed_on::section(conn, &task.task.id)?);
 
         let mut siblings: Vec<&TaskNode> = all
             .values()
@@ -506,6 +515,7 @@ impl Core {
                     let on = match (&t.code, t.field) {
                         (Some(at), _) => format!("the diff, {at}: `{}`", t.quote),
                         (None, CommentField::Node) => "the task".to_owned(),
+                        (None, CommentField::Mockup) => t.on_mockup(),
                         (None, field) => format!("{field}: \"{}\"", t.quote),
                     };
                     let mut lines = vec![format!("- {} on {on}", t.id)];

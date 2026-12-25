@@ -5,12 +5,14 @@ pub mod approval;
 mod check_call;
 mod check_places;
 pub mod closing_log;
+pub mod commands_log;
 pub mod context_log;
 mod draft;
+mod gh_post;
 mod gh_read;
 mod home_files;
 mod home_keys;
-mod input;
+pub(crate) mod input;
 mod jq_read;
 pub mod launch;
 pub mod models;
@@ -40,8 +42,8 @@ use serde_json::json;
 
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, ClosingReply, InboxFrame, InboxMessage,
-    LaunchKind, LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext, ScreenProbe,
-    SendAction, SessionContext, SessionStep, SignalSource, SpawnSpec,
+    LaunchKind, LaunchPlan, MessageSource, PlanError, Posting, Priority, RawSignal, RunContext,
+    ScreenProbe, SendAction, SessionCommand, SessionContext, SessionStep, SignalSource, SpawnSpec,
 };
 
 /// What a program prints to colour text, move the cursor or set a title. Only the ESC taken off, a
@@ -285,6 +287,25 @@ impl Adapter for ClaudeCode {
         }
     }
 
+    fn posting(&self, signal: &str, payload: &serde_json::Value) -> Option<Posting> {
+        let is = |key: &str, what: &str| payload.get(key).and_then(|v| v.as_str()) == Some(what);
+        if signal != "PreToolUse" || !is("tool_name", "Bash") {
+            return None;
+        }
+        gh_post::posting(payload.pointer("/tool_input/command")?.as_str()?)
+    }
+
+    fn refusal_reply(&self, why: &str) -> Option<String> {
+        Some(
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": why,
+            }})
+            .to_string(),
+        )
+    }
+
     fn runs_own_code(
         &self,
         signal: &str,
@@ -395,6 +416,10 @@ impl Adapter for ClaudeCode {
 
     fn session_closing(&self, log: &str) -> Option<ClosingReply> {
         closing_log::closing(log)
+    }
+
+    fn session_commands(&self, log: &str) -> Vec<SessionCommand> {
+        commands_log::commands(log)
     }
 
     fn session_unchecked(&self, log: &str, since: &str) -> bool {

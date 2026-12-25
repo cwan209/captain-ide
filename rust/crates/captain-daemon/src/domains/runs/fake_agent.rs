@@ -147,6 +147,16 @@ impl Adapter for FakeAgent {
     fn only_ends(&self, signal: &str, payload: &serde_json::Value) -> Vec<i32> {
         self.inner.only_ends(signal, payload)
     }
+    fn posting(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+    ) -> Option<captain_adapters::Posting> {
+        self.inner.posting(signal, payload)
+    }
+    fn refusal_reply(&self, why: &str) -> Option<String> {
+        self.inner.refusal_reply(why)
+    }
     fn runs_own_code(
         &self,
         signal: &str,

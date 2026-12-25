@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
-use captain_core::{Task, TaskIntent};
+use captain_core::{Task, TaskIntent, TaskTreeParams, WorktreeRecord};
 use captain_protocol::CaptainError;
 use serde::Serialize;
 
@@ -34,10 +34,20 @@ pub struct StillShips {
     pub branch: String,
     /// The command that takes them out of that branch.
     pub undo: String,
+    /// Further tasks they ship with, named in the texts above.
+    #[serde(skip)]
+    pub also: Vec<String>,
+}
+
+/// What `merged_into` found so far, and every merge it looked at.
+#[derive(Default)]
+struct Found {
+    ships: Option<StillShips>,
+    merges: HashSet<String>,
 }
 
 impl Worktrees {
-    /// `None` when nothing of `task_id` is in its parent's branch, or all of it is on the default
+    /// `None` when nothing of `task_id` is in its parent's branch or another part's, or all of it is on the default
     /// branch already. Also when git cannot tell (the repository was moved, the parent's branch is
     /// gone): it is a remark, and must not keep the task from being cancelled or deleted.
     pub async fn still_ships(&self, task_id: &str) -> Result<Option<StillShips>, CaptainError> {
@@ -57,61 +67,122 @@ impl Worktrees {
         if self.store().query(|c| c.is_pr_part(&task))? {
             return Ok(None);
         }
-        let into = self
-            .record_of(parent)?
-            .filter(|r| r.removed_at.is_none() && Path::new(&r.path).is_dir());
-        let Some(into) = into else {
-            return Ok(None);
+        // By subject (`merge_one`), which survives a parent branch that other work was merged into.
+        let subject = |id: &str| format!("Merge {}", self.branch_of(id));
+        let mut found = Found::default();
+        let own = HashSet::from([subject(&task.id)]);
+        if let Some(into) = self.record_of(parent)? {
+            self.merged_into(&into, &own, &mut found).await?;
+        }
+        // Subtasks of other parts that waited for one of these brought its work into theirs
+        // (`across_parts.rs`): it went out with those, though the whole part was cancelled
+        // (exploratory TQ111, 12/25).
+        let (root, going) = (self.root_of(&task.id)?.id, self.subtree(&task.id)?);
+        let all: HashSet<String> = going.iter().map(|id| subject(id)).collect();
+        let mut others = Vec::new();
+        for w in self.store().query(|c| c.worktrees_in_subtree(&root))? {
+            if w.task_id != *parent
+                && !going.contains(&w.task_id)
+                && let Some(depth) = self.depth_if_wanted(&w.task_id)?
+            {
+                others.push((depth, w));
+            }
+        }
+        // What was cut from a branch has its merges too: they are taken out there.
+        others.sort_by_key(|(depth, _)| *depth);
+        for (_, other) in others {
+            self.merged_into(&other, &all, &mut found).await?;
+        }
+        Ok(found.ships)
+    }
+
+    /// How far a task is from the top; `None` when it, or one above it, was given up.
+    fn depth_if_wanted(&self, id: &str) -> Result<Option<usize>, CaptainError> {
+        let (mut at, mut depth) = (Some(id.to_owned()), 0);
+        while let Some(id) = at {
+            let t = self.task(&id)?;
+            if t.archived_at.is_some() || t.intent == TaskIntent::Cancelled {
+                return Ok(None);
+            }
+            (at, depth) = (t.parent_id, depth + 1);
+        }
+        Ok(Some(depth))
+    }
+
+    /// The task and those under it.
+    fn subtree(&self, id: &str) -> Result<HashSet<String>, CaptainError> {
+        let tree = TaskTreeParams {
+            root_id: Some(id.to_owned()),
+            ..TaskTreeParams::default()
         };
+        let nodes = self.store().query(|c| c.task_tree(&tree))?.nodes;
+        Ok(nodes.into_iter().map(|n| n.task.id).collect())
+    }
+
+    /// Adds to `found` the merges with one of these subjects in the branch `into`, unless they were
+    /// taken out or are on the default branch.
+    async fn merged_into(
+        &self,
+        into: &WorktreeRecord,
+        subjects: &HashSet<String>,
+        found: &mut Found,
+    ) -> Result<(), CaptainError> {
+        if into.removed_at.is_some() || !Path::new(&into.path).is_dir() {
+            return Ok(());
+        }
         // It may be going in right now: said to be out, it shipped without a word (exploratory C22,
         // 12/23). Not for long: a hook of the repository can keep a merge busy.
-        let merging = lock_for(&self.merging, parent);
+        let merging = lock_for(&self.merging, &into.task_id);
         let _held = tokio::time::timeout(MERGE_WAIT, merging.lock()).await;
         let repo = Path::new(&into.repo);
-        // Every merge of it: one that was reopened and finished again has several. By subject
-        // (`merge_one`), which survives a parent branch that other work was merged into.
-        let subject = format!("Merge {}", self.branch_of(&task.id));
-        let grep = format!("--grep={subject}");
+        // Every merge of it: one that was reopened and finished again has several.
         let tip = format!("refs/heads/{}", into.branch);
         let not_landed = self.not_on(repo, &self.default_branch(repo).await).await;
-        let mut args = vec![
-            "log",
-            "--first-parent",
-            "--merges",
-            "--fixed-strings",
-            &grep,
-            "--format=%H %s",
-            &tip,
-        ];
+        let grep: Vec<String> = subjects.iter().map(|s| format!("--grep={s}")).collect();
+        let mut args = vec!["log", "--first-parent", "--merges", "--fixed-strings"];
+        args.extend(grep.iter().map(String::as_str));
+        args.extend(["--format=%H %s", &tip]);
         let mut taken_out = vec!["log", "--format=%b", "--grep=^This reverts commit", &tip];
         args.extend(not_landed.iter().map(String::as_str));
         taken_out.extend(not_landed.iter().map(String::as_str));
         let (log, taken_out) = match (self.g(repo, &args).await, self.g(repo, &taken_out).await) {
             (Ok(l), Ok(t)) => (l, t),
             (Err(e), _) | (_, Err(e)) => {
-                tracing::warn!(task = task_id, error = %e, "cannot tell whether its changes ship anyway");
-                return Ok(None);
+                tracing::warn!(into = into.task_id, error = %e, "cannot tell whether changes ship anyway");
+                return Ok(());
             }
         };
         let merges: Vec<&str> = log
             .lines()
             .filter_map(|l| l.split_once(' '))
-            .filter(|(sha, s)| *s == subject && !taken_out.contains(sha))
+            .filter(|(sha, s)| subjects.contains(*s) && found.merges.insert((*sha).to_owned()))
+            .filter(|(sha, _)| !taken_out.contains(sha))
             .map(|(sha, _)| sha.get(..12).unwrap_or(sha))
             .collect();
         if merges.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
-        Ok(Some(StillShips {
-            title: self.task(parent)?.title,
-            task_id: parent.clone(),
-            undo: format!(
-                "{} revert --no-edit -m 1 {}",
-                git_in(Path::new(&into.path)),
-                merges.join(" ")
-            ),
-            branch: into.branch,
-        }))
+        let undo = format!(
+            "{} revert --no-edit -m 1 {}",
+            git_in(Path::new(&into.path)),
+            merges.join(" ")
+        );
+        let title = self.task(&into.task_id)?.title;
+        if let Some(f) = &mut found.ships {
+            let _ = write!(f.title, ", {title}");
+            let _ = write!(f.branch, ", {}", into.branch);
+            let _ = write!(f.undo, " && {undo}");
+            f.also.push(into.task_id.clone());
+        } else {
+            found.ships = Some(StillShips {
+                task_id: into.task_id.clone(),
+                title,
+                branch: into.branch.clone(),
+                undo,
+                also: Vec::new(),
+            });
+        }
+        Ok(())
     }
 
     /// A subtask with its own PR goes away: the PRs stacked on it still have its commits, and
@@ -196,6 +267,7 @@ impl Worktrees {
                     title: t.title,
                     branch: w.branch,
                     undo,
+                    also: Vec::new(),
                 });
             }
         }
@@ -212,8 +284,10 @@ impl Worktrees {
             "\"{title}\" was {how}, but its changes are already in {} and ship with it. To take them out: {}",
             s.branch, s.undo
         );
-        if let Err(e) = self.log_note(&s.task_id, text) {
-            tracing::warn!(task = s.task_id, error = %e, "changes that ship anyway are not noted");
+        for id in std::iter::once(&s.task_id).chain(&s.also) {
+            if let Err(e) = self.log_note(id, text.clone()) {
+                tracing::warn!(task = id, error = %e, "changes that ship anyway are not noted");
+            }
         }
     }
 }

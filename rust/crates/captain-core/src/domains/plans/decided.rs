@@ -32,7 +32,7 @@ fn lines(parts: Option<&PlanParts>) -> Vec<String> {
 }
 
 /// The event that approved the plan of `id` last before event `until`, else 0.
-fn approved_at(conn: &Connection, id: &str, until: i64) -> Result<i64> {
+pub(super) fn approved_at(conn: &Connection, id: &str, until: i64) -> Result<i64> {
     let seq = query_one(
         conn,
         "SELECT max(seq) FROM events

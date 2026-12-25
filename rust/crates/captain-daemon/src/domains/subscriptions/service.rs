@@ -26,6 +26,7 @@ use crate::store::Store;
 
 mod approvals;
 mod escalate;
+mod foreign;
 mod restart;
 mod retire;
 mod unheard;
@@ -126,8 +127,10 @@ impl From<&DaemonConfig> for SubsConfig {
 /// The nearest live leader at or above a task (the asks domain's routing rule).
 pub type LeaderFor = Box<dyn Fn(&str) -> Option<Run> + Send + Sync>;
 
-/// What to tell a task's agent beside the news of a conflict: a subtask that solved it already.
-pub type SolvedBelow = HeadOf;
+/// What to tell a task's agent beside the news that its PR conflicts with a base branch: a subtask
+/// that solved it already. Given the task and the branch.
+pub type SolvedBelow =
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 /// The task worktree's HEAD, or none: a moved HEAD is work, merge commits included.
 pub type HeadOf = Arc<dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
@@ -475,6 +478,9 @@ impl Subscriptions {
             for sub in &subs {
                 let known = owned || heard.contains(&approvals::of(o));
                 if (known && sub.task_id.is_none()) || done.contains(&Fired::new(sub, o)) {
+                    continue;
+                }
+                if self.is_foreign(sub, o)? {
                     continue;
                 }
                 let planned = plan(sub, o, storm);

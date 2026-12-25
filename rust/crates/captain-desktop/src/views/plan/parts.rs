@@ -384,14 +384,24 @@ pub fn by_part(d: &PlanData) -> Option<Vec<(What, Range<usize>)>> {
     let (title, prose) = (at(Field::Title)?, at(Field::PlanProse)?);
     let found = find(parts, md.get(prose.clone())?, prose.start)?;
     let brief = title.end..md.get(..prose.start)?.rfind("## Plan")?;
+    // What the brief says to its agent only is not on the page.
+    let agents = at(Field::Brief).map_or(brief.end..brief.end, |r| {
+        let whole = md.get(r.clone()).unwrap_or_default();
+        match captain_protocol::for_the_person(whole) {
+            (persons, Some(_)) => r.start + persons.len()..r.end,
+            _ => r.end..r.end,
+        }
+    });
     let mut out = vec![(What::Title, title)];
-    out.extend(
-        cut(md.get(brief.clone())?)
-            .into_iter()
-            .map(|r| brief.start + r.start..brief.start + r.end)
-            .filter(|r| !md[r.clone()].trim().is_empty())
-            .map(|r| (What::Brief, r)),
-    );
+    for shown in [brief.start..agents.start, agents.end..brief.end] {
+        out.extend(
+            cut(md.get(shown.clone())?)
+                .into_iter()
+                .map(|r| shown.start + r.start..shown.start + r.end)
+                .filter(|r| !md[r.clone()].trim().is_empty())
+                .map(|r| (What::Brief, r)),
+        );
+    }
     out.extend(found);
     Some(out)
 }

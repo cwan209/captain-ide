@@ -233,11 +233,11 @@ impl Subscriptions {
 
     /// What an agent that hears of a conflict must know first: somebody below it solved it.
     async fn solved_already(&self, run: &Run, lines: &[String]) -> Option<String> {
-        let told = |l: &String| l.contains(CONFLICTS) && l.contains(HANDLING);
-        if !lines.iter().any(told) {
-            return None;
-        }
-        self.solved_below.get()?(run.task_id.clone()?).await
+        let told = |l: &&String| l.contains(CONFLICTS) && l.contains(HANDLING);
+        let line = lines.iter().find(told)?;
+        let mut bases = self.seen(line).into_iter().map(|s| s.base_ref);
+        let base = bases.find(|b| !b.is_empty())?;
+        self.solved_below.get()?(run.task_id.clone()?, base).await
     }
 
     fn later(&self, target: &str, lines: &[String]) {

@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::editor_line::{same_line, same_place};
 use super::grammars::with_languages;
 use super::inner_draw::Inner;
+use super::list_edge::split;
 use super::model::{
     Body, DiffResult, FileStatus, ReadResult, TreeResult, diff_call, parse, read_call, tree_call,
 };
@@ -492,12 +493,11 @@ fn line(path: &str, n: u32) -> DiffLinePosition {
 impl Render for RepoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_filter(window, cx);
-        div()
-            .id("repo")
-            .size_full()
-            .flex()
-            .when(self.stacked, Styled::flex_col)
-            .child(self.files(cx))
-            .child(self.detail(cx))
+        div().id("repo").size_full().child(split(
+            self.files(cx),
+            self.detail(cx),
+            self.stacked,
+            cx.entity_id(),
+        ))
     }
 }

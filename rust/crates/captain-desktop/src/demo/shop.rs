@@ -118,6 +118,26 @@ const TASKS: [Task; 12] = [
     ),
 ];
 
+/// What a leader makes of task 2.2 when it is asked to break it down: a level more.
+const DEEPER: [Task; 2] = [
+    (
+        "24",
+        "22",
+        "隔一会儿再问银行",
+        "银行没有回答时，过一会儿再问一次。",
+        "五次以后不再问。",
+        Some(1),
+    ),
+    (
+        "25",
+        "22",
+        "认出已扣的款",
+        "再试之前先看这笔钱扣过没有。",
+        "同一笔钱不会扣两次。",
+        Some(1),
+    ),
+];
+
 /// The first has to finish before the second.
 const WAITS: [(&str, &str); 7] = [
     ("11", "12"),
@@ -227,17 +247,18 @@ fn prose() -> String {
     o
 }
 
-fn nodes() -> Vec<Value> {
+fn nodes(deeper: &[Task]) -> Vec<Value> {
     let mut root = node(ROOT, None, "大促时的结账");
     root["childCount"] = json!(3);
-    let tasks = TASKS.iter().enumerate();
+    let all: Vec<&Task> = TASKS.iter().chain(deeper).collect();
+    let tasks = all.iter().enumerate();
     let rest = tasks.map(|(i, (end, up, title, brief, acceptance, wave))| {
         let mut n = node(&id(end), Some(&id(up)), title);
         n["ord"] = json!(i);
         n["brief"] = json!(brief);
         n["acceptance"] = json!(acceptance);
         n["wave"] = json!(wave);
-        n["childCount"] = json!(TASKS.iter().filter(|t| t.1 == *end).count());
+        n["childCount"] = json!(all.iter().filter(|t| t.1 == *end).count());
         n
     });
     std::iter::once(root).chain(rest).collect()
@@ -272,9 +293,19 @@ fn threads() -> [Value; 3] {
 /// A fake store that answers the plan page's reads with this plan.
 #[must_use]
 pub fn store() -> Store {
-    let mut s = Store::fake(known(nodes(), &deps()));
+    store_with(&[])
+}
+
+/// The same plan with a group inside its second part.
+#[must_use]
+pub fn deeper_store() -> Store {
+    store_with(&DEEPER)
+}
+
+fn store_with(deeper: &'static [Task]) -> Store {
+    let mut s = Store::fake(known(nodes(deeper), &deps()));
     let threads = threads();
-    s.answer_with(move |method, _| Ok::<_, CaptainError>(answer(method, &threads)));
+    s.answer_with(move |method, _| Ok::<_, CaptainError>(answer(method, &threads, deeper)));
     s
 }
 
@@ -282,10 +313,10 @@ fn deps() -> Value {
     json!(WAITS.map(|(a, b)| json!({"blockerId": id(a), "blockedId": id(b)})))
 }
 
-fn answer(method: &str, threads: &[Value]) -> Value {
+fn answer(method: &str, threads: &[Value], deeper: &[Task]) -> Value {
     match method {
         "task.tree" => json!({
-            "nodes": nodes(),
+            "nodes": nodes(deeper),
             "deps": deps(),
         }),
         "plan.get" => doc(),
@@ -316,8 +347,10 @@ mod tests {
             "ask.list",
             "run.list",
         ] {
-            api.check_result(m, &answer(m, &threads()))
-                .unwrap_or_else(|e| unreachable!("{m}: {e}"));
+            for deeper in [&[][..], &DEEPER] {
+                api.check_result(m, &answer(m, &threads(), deeper))
+                    .unwrap_or_else(|e| unreachable!("{m}: {e}"));
+            }
         }
     }
 }

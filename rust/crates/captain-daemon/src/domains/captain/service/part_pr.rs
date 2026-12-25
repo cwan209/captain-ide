@@ -26,7 +26,8 @@ fn part(c: &Core, id: &str) -> Result<Option<(Task, Task)>, CaptainError> {
 
 /// What Captain reads when a part is done that has a PR already: it was taken up again, for a
 /// conflict or a change. Told "do not merge it yet", the person never heard that they could
-/// (real Claude, 12/23).
+/// (real Claude, 12/23). Told every time, they got the same list five times in a quarter of an hour
+/// (real Claude, 12/25).
 fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
     let Some((task, top)) = part(c, id)? else {
         return Ok(None);
@@ -40,7 +41,7 @@ fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
         return Ok(None);
     };
     Ok(Some(format!(
-        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nBring your list of PRs up to date (`capi captain say --pr-list`): that they can merge it, or which PR goes first (`capi source pr {url} --json`), and in a few words what changed for them. If that PR is merged already, say nothing. No other step.{}",
+        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nSend a new list of PRs (`capi captain say --pr-list`) only when something is different for the person: a PR can be merged now that your last list called not ready, another one goes first (`capi source pr {url} --json`), or what they get with this one changed; then say in a few words what. Else say nothing: new commits, adjusted tests, a merge of main or checks that still run change nothing they can do, and you hear when its checks pass or a reviewer approves. Say nothing either if that PR is merged already. No other step.{}",
         task.title,
         top.title,
         no_answer_yet(c, id)?
@@ -124,6 +125,7 @@ mod tests {
         assert!(told.contains("\"Bookings\", one part of \"Restaurant\""));
         assert!(told.contains("https://github.com/a/b/pull/1"));
         let back = again(&part).unwrap();
+        assert!(back.contains("only when something is different for the person"));
         assert!(back.contains("taken up again") && back.contains("/pull/1"));
         assert_eq!(news(&part, "report"), None);
         assert_eq!(news(&step, "pr"), None);

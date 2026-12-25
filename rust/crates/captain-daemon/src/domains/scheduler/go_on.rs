@@ -5,7 +5,7 @@
 //! as a request of the person.
 
 use captain_adapters::Origin;
-use captain_core::Ask;
+use captain_core::{Ask, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -51,6 +51,9 @@ impl Watchdog {
         let Some(task) = &ask.task_id else {
             return Ok(());
         };
+        if self.lift(task)? {
+            return Ok(());
+        }
         let (planner, worker) = self
             .store
             .query(|c| Ok((last_planner(c, task)?, last_worker(c, task)?)))?;
@@ -72,6 +75,24 @@ impl Watchdog {
             Err(e) => self.lock().not_resumed.insert(run.id, with_fix(e)),
         };
         sent
+    }
+
+    /// Takes back "blocked" from a task that has no worker to go on. Whether it was that.
+    fn lift(&self, task: &str) -> Result<bool, CaptainError> {
+        let held = self.store.query(|c| {
+            let t = c.task_get(task)?.task;
+            Ok(t.task.intent == TaskIntent::Blocked
+                && (t.child_count > 0 || last_worker(c, task)?.is_none()))
+        })?;
+        if !held {
+            return Ok(false);
+        }
+        self.store.move_task(task, |_, t| {
+            Ok(match t.intent {
+                TaskIntent::Blocked => TaskIntent::Todo,
+                other => other,
+            })
+        })
     }
 
     /// For the card that comes after such an answer: the same words again, with nothing about the

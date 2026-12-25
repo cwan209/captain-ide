@@ -12,9 +12,12 @@ import {
   retryOf,
   keepBuild,
   macCheckPassed,
+  NoRoom,
   processTree,
   pullHead,
+  Refused,
   scopeOf,
+  stopped,
 } from './plan.ts';
 
 const opts = { jobs: 4, screens: '/r/screens', bless: false };
@@ -109,9 +112,29 @@ describe('Mac mini check', () => {
     expect(gateAction({ check_runs: [] })).toBe('none');
   });
 
+  it('writes no incremental data, which filled the disk', () => {
+    const steps = [false, true].flatMap((bless) =>
+      cargoSteps(scopeOf('all'), { ...opts, bless }).filter((s) => s.cmd[0] === 'cargo'),
+    );
+    expect(steps.length).toBeGreaterThan(0);
+    for (const { env } of steps) expect(env).toMatchObject({ CARGO_INCREMENTAL: '0' });
+  });
+
+  it('calls only a commit it refuses an error, not trouble on the Mac', () => {
+    expect(stopped(new Refused('on no branch'))).toEqual({
+      state: 'error',
+      description: 'on no branch',
+    });
+    expect(stopped(new NoRoom('only 20 GB free\nmore'))).toEqual({
+      state: 'pending',
+      description: 'waits for disk space: only 20 GB free',
+    });
+    expect(stopped('git fetch failed').state).toBe('pending');
+  });
+
   it('leaves room on the disk', () => {
-    expect(diskProblem(31e9, BUILD_BYTES.check)).toBe('');
-    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*31\.0 GB needed/);
+    expect(diskProblem(25e9, BUILD_BYTES.check)).toBe('');
+    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*25\.0 GB needed/);
     expect(diskProblem(14e9, 0)).not.toBe('');
     expect(keepBuild(16e9, 25e9)).toBe(true);
     expect(keepBuild(16e9, 24e9)).toBe(false);
