@@ -527,6 +527,7 @@ impl Runs {
             .is_ok_and(|r| r.state == RunState::Starting);
         if !starting {
             self.watch_popups(run_id);
+            self.watch_log(run_id);
             return;
         }
         if !lock(&self.st).probing.insert(run_id.to_owned()) {

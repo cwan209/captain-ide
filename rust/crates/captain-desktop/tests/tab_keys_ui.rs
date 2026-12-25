@@ -41,7 +41,7 @@ fn with_agent(cx: &mut TestAppContext) -> support::TestApp {
 fn each_digit_opens_the_tab_in_that_place(cx: &mut TestAppContext) {
     let app = with_agent(cx);
     // Last to first, so every press has to move.
-    let shown: Vec<_> = TaskTab::shown(false).enumerate().collect();
+    let shown: Vec<_> = TaskTab::shown().enumerate().collect();
     for (i, tab) in shown.into_iter().rev() {
         app.window(cx, |w, cx| w.press(KEYS[i], cx));
         assert_eq!(app.route(cx), at(tab), "{}", KEYS[i]);
@@ -49,9 +49,9 @@ fn each_digit_opens_the_tab_in_that_place(cx: &mut TestAppContext) {
     // No tab in that place: nothing moves.
     app.window(cx, |w, cx| w.press(KEYS[8], cx));
     assert_eq!(app.route(cx), at(TaskTab::Work));
-    // A main task has its tree first, which moves the others by one.
+    // The same places on a main task.
     app.go(cx, Route::task("t_root"));
-    for (key, tab) in [(KEYS[4], TaskTab::Result), (KEYS[0], TaskTab::Tree)] {
+    for (key, tab) in [(KEYS[3], TaskTab::Result), (KEYS[1], TaskTab::Plan)] {
         app.window(cx, |w, cx| w.press(key, cx));
         let id = "t_root".into();
         assert_eq!(app.route(cx), Route::Task { id, tab });
@@ -61,12 +61,8 @@ fn each_digit_opens_the_tab_in_that_place(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn they_work_from_the_terminal_and_the_box_under_it(cx: &mut TestAppContext) {
     let app = with_agent(cx);
-    let plan = TaskTab::shown(false)
-        .position(|t| t == TaskTab::Plan)
-        .unwrap();
-    let work = TaskTab::shown(false)
-        .position(|t| t == TaskTab::Work)
-        .unwrap();
+    let plan = TaskTab::shown().position(|t| t == TaskTab::Plan).unwrap();
+    let work = TaskTab::shown().position(|t| t == TaskTab::Work).unwrap();
     let terminal = |cx: &mut TestAppContext| app.window(cx, |w, _| w.find("term-pane").focused());
     app.window(cx, |w, cx| w.click("term-pane", cx));
     assert_eq!(terminal(cx), Some(true));

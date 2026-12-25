@@ -31,7 +31,11 @@ impl Connectors {
 
     /// A usable access token, refreshed if it is about to expire. `failed`: the token the remote
     /// just refused, so refresh even if it looks fresh (unless another call already did).
-    pub async fn access_token(&self, name: &str, failed: Option<&str>) -> Result<String, String> {
+    pub async fn access_token(
+        self: &Arc<Self>,
+        name: &str,
+        failed: Option<&str>,
+    ) -> Result<String, String> {
         self.access(name, failed).await.map(|(token, _)| token)
     }
 
@@ -39,6 +43,29 @@ impl Connectors {
     /// must still be connectors.json's. A changed URL is refused rather than followed, since
     /// whoever edited the file would otherwise receive the person's token.
     pub async fn access(
+        self: &Arc<Self>,
+        name: &str,
+        failed: Option<&str>,
+    ) -> Result<(String, String), String> {
+        let (me, name) = (Arc::clone(self), name.to_owned());
+        let failed = failed.map(str::to_owned);
+        self.to_the_end(async move { me.fresh_access(&name, failed.as_deref()).await })
+            .await?
+    }
+
+    /// Runs `work` to its end even when the caller goes away. The web server drops a request whose
+    /// client hung up (an agent that was stopped, a closed browser tab), and many servers take a
+    /// refresh token or a sign-in code only once: dropped between the server's answer and our
+    /// file, the new tokens were lost and the person had to sign in again.
+    pub(super) async fn to_the_end<R: Send + 'static>(
+        &self,
+        work: impl Future<Output = R> + Send + 'static,
+    ) -> Result<R, String> {
+        let done = self.saving.spawn(work).await;
+        done.map_err(|e| format!("the sign-in was interrupted: {e}"))
+    }
+
+    async fn fresh_access(
         &self,
         name: &str,
         failed: Option<&str>,

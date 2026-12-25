@@ -198,8 +198,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
     let report = (kind == Kind::VerifyFail && said.is_none()).then(|| verdict::read(&a.body));
     let label = match (&said, &report) {
         (Some(s), _) => s.label,
-        (_, Some(r)) if r.unread => t!("没法验收", "Couldn't check"),
-        (_, Some(r)) if r.unsure => t!("没法全部验收", "Couldn't check everything"),
+        (_, Some(r)) => r.label(),
         _ => kind.label(),
     };
     let daemons = said.is_some() || kind == Kind::Interrupted;

@@ -1,44 +1,48 @@
-//! The contents of a plan with several parts, at the left of the page: what there is in all, and a
-//! click shows one part of it (`sections.rs`).
+//! The ways through a plan with several parts, one of which shows at a time (`sections.rs`): what the
+//! tree beside it (`beside.rs`), a comment or a decision under the tree brings up.
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, ListOffset, SharedString, TestSupportExt as _,
-    Window, div, px,
+    AnyElement, Context, FontWeight, ListOffset, SharedString, TestSupportExt as _, Window, div, px,
 };
 
-use super::data::PlanNode;
 use super::document::Row;
 use super::model::Card;
 use super::page::PlanPage;
 use super::parts::{Decision, What};
-use super::sections::{Section, of_decision, of_task, part_of, parts, sections};
-use super::table::rows::{TaskRow, rows};
-use super::table::{RowDrag, WaitDrag};
+use super::sections::{Section, decided_for, holds, of_task, page_of, parts, sections};
+use crate::tf;
 use crate::ui::marks;
 use crate::ui::tone::Tone;
-use crate::{t, tf};
-
-/// The contents with every task named, and with the parts alone.
-pub(super) const WIDE: f32 = 264.;
-const SLIM: f32 = 148.;
 
 impl PlanPage {
-    /// The section on the page; `None` when the plan is one page. A part that is gone leaves the
-    /// overview.
+    /// The section on the page: any task, or the overview; `None` when all of the plan is on one
+    /// page. A task that is gone leaves the overview.
     pub(super) fn section(&self) -> Option<Section> {
-        self.parts().filter(|_| !self.source)?;
-        let all = sections(&self.data);
-        let kept = all.iter().find(|s| **s == self.chosen).cloned();
-        (!all.is_empty()).then(|| kept.unwrap_or_default())
+        if !self.in_sections() {
+            return None;
+        }
+        if let Section::Part(id) = &self.chosen
+            && page_of(&self.data, id) == self.chosen
+        {
+            return Some(self.chosen.clone());
+        }
+        (!sections(&self.data).is_empty()).then_some(Section::Overview)
+    }
+
+    /// Whether one task can show alone: not in the plan's source, one written as free text, or ways
+    /// to split the work, which are read side by side.
+    pub(super) fn in_sections(&self) -> bool {
+        !self.source && self.parts().is_some() && !parts(&self.data).is_empty()
     }
 
     /// Shows a section from its top. Nothing happens on a plan that is one page, or when it shows.
     pub(super) fn choose(&mut self, to: Section, cx: &mut Context<Self>) {
-        if self.section().is_none_or(|now| now == to) {
+        if !self.in_sections() || self.section().unwrap_or_default() == to {
             return;
         }
+        self.mark_section(&to, cx);
         self.chosen = to;
         self.split = None;
         self.lay_out(cx);
@@ -49,236 +53,61 @@ impl PlanPage {
         cx.notify();
     }
 
-    /// The page goes with the task on it: one moved under another task shows in that part, and the
-    /// first subtask of all, which divides a plan that was one page, brings up its own part. The
-    /// page fell back to the overview, away from what the person was editing (12/24).
+    /// The page goes with the task on it: one moved under another task stays the page, and
+    /// the first subtask of all, which divides a plan that was one page, brings up its own part.
+    /// The page fell back to the overview, away from what the person was editing (12/24).
     pub(super) fn stay_with_tasks(&mut self, cx: &mut Context<Self>) {
         let id = match (&self.chosen, &self.split) {
             (Section::Part(id), _) | (Section::Overview, Some(id)) => id,
             (Section::Overview, None) => return,
         };
         if self.data.live().any(|n| n.id == *id) {
-            self.choose(of_task(&self.data, id), cx);
+            self.choose(page_of(&self.data, id), cx);
         }
     }
 
-    /// The section with what a comment is about.
-    pub(super) fn section_of(&self, c: &Card) -> Option<Section> {
+    /// The task a comment is about: the root for one about the whole plan.
+    pub(super) fn task_of(&self, c: &Card) -> Option<String> {
         let Some(at) = &c.range else {
             let t = self.data.threads.iter().find(|t| t.id == c.id)?;
-            return Some(of_task(&self.data, &t.task_id));
+            return Some(t.task_id.clone());
         };
-        let (What::Question(i) | What::About(i) | What::Why(i) | What::Side(i, ..)) =
-            self.doc.what_at(at.start)?
-        else {
-            return Some(Section::Overview);
+        let about = self.doc.what_at(at.start)?;
+        let of = match about {
+            What::Question(i) | What::About(i) | What::Why(i) | What::Side(i, ..) => {
+                decided_for(&self.data, self.parts()?, i)
+            }
+            _ => None,
         };
-        Some(of_decision(&self.data, self.parts()?, i))
+        Some(of.unwrap_or_else(|| self.data.root_id.clone()))
+    }
+
+    /// The top-level section with what a comment is about.
+    pub(super) fn section_of(&self, c: &Card) -> Option<Section> {
+        Some(of_task(&self.data, &self.task_of(c)?))
+    }
+
+    /// The page of a task, or the overview; the page that shows stays when the task is on it.
+    pub(super) fn bring_up(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(now) = self.section() else {
+            return; // All of the plan is on the page.
+        };
+        let id = id.unwrap_or(&self.data.root_id).to_owned();
+        if now == Section::Overview || !holds(&self.data, &now, &id) {
+            self.choose(page_of(&self.data, &id), cx);
+        }
     }
 
     /// Shows a decision, or the first one.
     pub(super) fn go_to_decision(&mut self, i: Option<usize>, cx: &mut Context<Self>) {
         let first = i.unwrap_or(0);
-        if let Some(p) = self.parts() {
-            let to = of_decision(&self.data, p, first);
-            self.choose(to, cx);
+        let of = self.parts().map(|p| decided_for(&self.data, p, first));
+        if let Some(of) = of {
+            self.bring_up(of.as_deref(), cx);
         }
         let row = i.map_or(Row::Decisions, Row::Decision);
         self.doc.go_to(&row, px(0.));
         cx.notify();
-    }
-
-    /// What the contents take from the text.
-    pub(super) fn contents_take(&self) -> f32 {
-        match (self.section(), self.wide_contents) {
-            (None, _) => 0.,
-            (_, true) => WIDE,
-            (_, false) => SLIM,
-        }
-    }
-
-    pub(super) fn contents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let now = self.section()?;
-        let all = rows(&self.data);
-        let mut list = v_flex().w_full().gap_1().p_3().child(self.entry(
-            &Section::Overview,
-            &now,
-            None,
-            overview(self.wide_contents, cx),
-            cx,
-        ));
-        for (i, part) in parts(&self.data).into_iter().enumerate() {
-            let id = Section::Part(part.id.clone());
-            let inner = self.part_entry(i + 1, part, &all, cx);
-            list = list.child(self.entry(&id, &now, part_of(&self.data, &part.id), inner, cx));
-        }
-        let width = if self.wide_contents { WIDE } else { SLIM };
-        Some(
-            div()
-                .id("plan-contents")
-                .test_support()
-                .aria_label(t!("计划目录", "Contents of the plan"))
-                .w(px(width))
-                .flex_none()
-                .h_full()
-                .overflow_y_scroll()
-                .border_r_1()
-                .border_color(Tone::Border.hsla(cx))
-                .text_sm()
-                .child(list.children(self.decision_entries(cx)))
-                .into_any_element(),
-        )
-    }
-
-    /// One section: a click shows it. The one that shows has a frame in the colour of its part.
-    fn entry(
-        &self,
-        section: &Section,
-        now: &Section,
-        part: Option<u8>,
-        inner: Div,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id: SharedString = match section {
-            Section::Overview => "plan-go-overview".into(),
-            Section::Part(id) => format!("plan-go-{id}").into(),
-        };
-        let own = Tone::Part(part.unwrap_or_default()).hsla(cx);
-        let (line, fill) = match part {
-            Some(_) => (own, own.opacity(0.16)),
-            None => (Tone::Muted.hsla(cx), Tone::Selected.hsla(cx)),
-        };
-        let open = self.talk.iter().filter(|c| !c.resolved && !c.loose);
-        let talk = open
-            .filter(|c| self.section_of(c).as_ref() == Some(section))
-            .count();
-        let changed = self.marks_in(section);
-        let to = section.clone();
-        let onto = match section {
-            Section::Part(id) => Some(id.clone()),
-            Section::Overview => None,
-        };
-        let entry = div()
-            .id(id)
-            .test_support()
-            .w_full()
-            .px_2()
-            .py_2()
-            .rounded_md()
-            .border_1()
-            .border_color(gpui_kit::transparent_black())
-            .cursor_pointer()
-            .map(|d| {
-                if section == now {
-                    d.border_color(line).bg(fill)
-                } else {
-                    d.hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                }
-            })
-            .child(inner)
-            .children((talk > 0).then(|| {
-                div()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(tf!("{talk} 条评论没解决", "Open comments: {talk}"))
-            }))
-            .children((changed > 0).then(|| {
-                div()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(tf!("改过 {changed} 处", "Changed: {changed}"))
-            }))
-            .on_click(cx.listener(move |p, _, _, cx| p.choose(to.clone(), cx)));
-        match onto {
-            Some(id) => Self::takes_drops(entry, id, cx).into_any_element(),
-            None => entry.into_any_element(),
-        }
-    }
-
-    fn part_entry(
-        &self,
-        number: usize,
-        n: &PlanNode,
-        all: &[TaskRow],
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let own = Tone::Part(part_of(&self.data, &n.id).unwrap_or_default()).hsla(cx);
-        v_flex()
-            .gap_1()
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .text_color(own)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(number.to_string())
-                    .child(div().min_w_0().child(n.title.clone())),
-            )
-            .children(
-                all.iter()
-                    .find(|r| r.id == n.id && self.wide_contents)
-                    .and_then(|r| after(r, t!("等", "After"), cx)),
-            )
-            .children(self.tasks_in(&Section::Part(n.id.clone()), all, cx))
-    }
-
-    /// The tasks of a section, and which tasks of other parts they wait for.
-    fn tasks_in(
-        &self,
-        section: &Section,
-        all: &[TaskRow],
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        if !self.wide_contents {
-            return Vec::new();
-        }
-        let muted = Tone::Muted.hsla(cx);
-        let mine = all.iter().filter(|r| {
-            of_task(&self.data, &r.id) == *section && *section != Section::Part(r.id.clone())
-        });
-        let lines: Vec<(String, Div)> = mine
-            .map(|r| {
-                let line = h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(r.part.map_or(muted, |p| Tone::Part(p).hsla(cx)))
-                            .child(r.number.clone()),
-                    )
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .flex_wrap()
-                            .gap_x_1()
-                            .child(div().min_w_0().child(r.title.clone()))
-                            .children(after(r, t!("· 等", "· after"), cx)),
-                    );
-                (r.id.clone(), line)
-            })
-            .collect();
-        lines
-            .into_iter()
-            .map(|(id, line)| {
-                let to = id.clone();
-                let line = div()
-                    .id(SharedString::from(format!("plan-go-{id}")))
-                    .test_support()
-                    .w_full()
-                    .rounded_sm()
-                    .hover(Styled::underline)
-                    .child(line)
-                    .on_click(cx.listener(move |p, _, window, cx| {
-                        // Not also the click on its part, which would go back to the top.
-                        cx.stop_propagation();
-                        p.go_to_task_soon(&to, window, cx);
-                    }));
-                Self::takes_drops(line, id, cx).into_any_element()
-            })
-            .collect()
     }
 
     /// Goes to a task's row, once more on the next frame if the table was not drawn yet.
@@ -296,22 +125,6 @@ impl PlanPage {
         }
     }
 
-    /// A row of the table dropped on a task here moves there or waits for it: the other parts have
-    /// no rows on the page.
-    fn takes_drops<E: InteractiveElement>(el: E, id: String, cx: &mut Context<Self>) -> E {
-        let (onto, wait) = (id.clone(), id);
-        el.drag_over::<RowDrag>(|s, _, _, cx| s.bg(Tone::Selected.hsla(cx)))
-            .drag_over::<WaitDrag>(|s, _, _, cx| s.bg(Tone::Selected.hsla(cx)))
-            .on_drop(cx.listener(move |p, d: &RowDrag, _, cx| {
-                cx.stop_propagation();
-                p.table.update(cx, |t, cx| t.moved_onto(d, &onto, cx));
-            }))
-            .on_drop(cx.listener(move |p, d: &WaitDrag, _, cx| {
-                cx.stop_propagation();
-                p.table.update(cx, |t, cx| t.waits_for(d, &wait, cx));
-            }))
-    }
-
     fn standing(&self, d: &Decision) -> String {
         // Said "recommended" after the person had picked another (run with real Claude 12/24).
         match self.chosen(d) {
@@ -321,7 +134,7 @@ impl PlanPage {
     }
 
     /// Every decision, with what the person picked, or else what is recommended.
-    fn decision_entries(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn decision_entries(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let all = &self.parts()?.decisions;
         if all.is_empty() {
             return None;
@@ -337,7 +150,7 @@ impl PlanPage {
             .enumerate()
             .map(|(i, d)| {
                 let name = d.question.as_ref().unwrap_or(&d.choice);
-                let pick = (d.question.is_some() && self.wide_contents).then(|| self.standing(d));
+                let pick = d.question.is_some().then(|| self.standing(d));
                 div()
                     .id(SharedString::from(format!("plan-go-decision-{i}")))
                     .test_support()
@@ -359,8 +172,7 @@ impl PlanPage {
             .collect();
         Some(
             v_flex()
-                .mt_2()
-                .pt_3()
+                .p_3()
                 .gap_1()
                 .border_t_1()
                 .border_color(Tone::Border.hsla(cx))
@@ -369,38 +181,4 @@ impl PlanPage {
                 .into_any_element(),
         )
     }
-}
-
-fn overview(wide: bool, cx: &gpui_kit::App) -> Div {
-    let what = t!(
-        "为什么做、现在怎样、改完怎样",
-        "Why, how it works today and after"
-    );
-    v_flex()
-        .child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .child(t!("总览", "Overview")),
-        )
-        .children(wide.then(|| div().text_xs().text_color(Tone::Muted.hsla(cx)).child(what)))
-}
-
-/// Which tasks of other parts this one waits for: `等 2`.
-fn after(r: &TaskRow, word: &'static str, cx: &App) -> Option<Div> {
-    let muted = Tone::Muted.hsla(cx);
-    let far = r.after.iter().filter(|a| a.part != r.part);
-    let far: Vec<_> = far
-        .map(|a| {
-            let colour = a.part.map_or(muted, |p| Tone::Part(p).hsla(cx));
-            div().text_color(colour).child(a.number.clone())
-        })
-        .collect();
-    (!far.is_empty()).then(|| {
-        h_flex()
-            .gap_1()
-            .text_xs()
-            .text_color(muted)
-            .child(word)
-            .children(far)
-    })
 }

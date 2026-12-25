@@ -43,6 +43,9 @@ impl PlanPage {
             .any(|t| t.id == id && t.state != "orphaned" && t.task_id != self.data.root_id);
         self.thread = Some(id.to_owned());
         self.thread_seen = 0;
+        if go {
+            self.show_spot(id, cx);
+        }
         self.notice = None;
         self.lend_list(cx);
         self.follow_thread(cx);
@@ -57,8 +60,8 @@ impl PlanPage {
             self.lay_out(cx);
         }
         let card = self.talk.iter().find(|c| c.id == id);
-        if let Some(s) = card.and_then(|c| self.section_of(c)) {
-            self.choose(s, cx);
+        if let Some(about) = card.and_then(|c| self.task_of(c)) {
+            self.bring_up(Some(&about), cx);
         }
         match words {
             Some(r) => self.doc.reveal(&r, cx),

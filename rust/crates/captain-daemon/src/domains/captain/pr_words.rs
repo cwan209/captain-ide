@@ -13,6 +13,7 @@ use serde::Deserialize;
 use beside::without_kept_back;
 use except::without_left_out;
 use given::is_given_to;
+use in_order::is_of_the_asked;
 use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
@@ -21,14 +22,15 @@ pub use agreed::{about, agrees_to};
 pub use awaits::awaits_checks;
 use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
-pub use solve::says_to_solve;
 use solve::without_solving;
+pub use solve::{promises_to_solve, says_to_solve};
 
 mod agreed;
 mod awaits;
 mod beside;
 mod except;
 mod given;
+mod in_order;
 mod own;
 mod ranges;
 mod several;
@@ -51,6 +53,9 @@ pub struct Said<'a> {
     pub before: Vec<&'a str>,
     /// Of those, the person's own messages.
     pub mine: Vec<&'a str>,
+    /// What Quoll wrote, also in a turn that answered something else, each with how many of `mine`
+    /// came before it.
+    pub answers: Vec<(usize, &'a str)>,
     /// The open PRs of the repository of the PR in question, where GitHub was asked.
     pub open: BTreeSet<String>,
     /// The PRs Quoll opened.
@@ -547,6 +552,12 @@ fn which(
         return (!these).then(|| {
             "it is not clear which PRs are left: not every open one named in the chat is Quoll's own, or this is not one of them, or their number differs".to_owned()
         });
+    }
+    if let Some(HowMany::Count(n)) = how_many
+        && action == Action::Merge
+        && let Some(these) = is_of_the_asked(n, said, url)
+    {
+        return (!these).then(|| OTHER.to_owned());
     }
     if let Some(how) = how_many {
         let quoted = quoted(said.words);

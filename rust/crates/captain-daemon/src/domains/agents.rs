@@ -226,11 +226,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_role_the_program_cannot_do_is_refused_in_words() {
+    async fn what_is_no_model_changes_nothing() {
         let h = Harness::new(true).await;
-        let p = json!({"role": "leader", "model": "codex"});
-        let e = h.user("agents.choose", p).await.unwrap_err();
-        assert_eq!(e.message, "Codex cannot be a leader yet");
+        let p = json!({"role": "leader", "model": "two words"});
+        h.user("agents.choose", p).await.unwrap_err();
         assert!(!h.rt.config.home.join("config.json").exists());
     }
 }

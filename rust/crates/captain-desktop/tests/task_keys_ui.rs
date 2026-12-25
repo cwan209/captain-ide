@@ -46,19 +46,19 @@ fn up_and_down_follow_the_rows_and_open_the_next_tree(cx: &mut TestAppContext) {
         .push(support::node("t_o1", Some("t_other"), "改 README", "todo"));
     let app = support::open(cx, data);
     // From Home, to the task the sidebar is on.
-    let root = tab("t_root", TaskTab::Tree);
+    let root = tab("t_root", TaskTab::Plan);
     assert_eq!(press(&app, cx, DOWN), root);
     assert_eq!(press(&app, cx, UP), root);
     for to in [
         Route::task("t_a"),
         Route::task("t_b"),
-        tab("t_other", TaskTab::Tree),
+        tab("t_other", TaskTab::Plan),
         Route::task("t_o1"),
         Route::task("t_o1"),
     ] {
         assert_eq!(press(&app, cx, DOWN), to);
     }
-    assert_eq!(press(&app, cx, UP), tab("t_other", TaskTab::Tree));
+    assert_eq!(press(&app, cx, UP), tab("t_other", TaskTab::Plan));
     assert_eq!(press(&app, cx, UP), root);
 }
 

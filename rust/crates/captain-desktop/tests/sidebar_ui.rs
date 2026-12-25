@@ -123,7 +123,7 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
     // Opening the other main task folds the first back up and unfolds the other.
     let tree = Route::Task {
         id: "t_other".into(),
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     };
     app.window(cx, |w, cx| w.click("task-t_other", cx));
     assert_eq!(app.route(cx), tree);

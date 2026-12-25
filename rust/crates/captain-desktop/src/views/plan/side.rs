@@ -2,7 +2,7 @@
 //! the right hand side"): the ones on the whole plan, then in the order of the page. A click goes to
 //! the words, a click on the words comes here, and the thread is read and answered in its card. New
 //! ones are written at its head (`compose.rs`). Shut, or with no room beside the text, a narrow rail is
-//! left; writing or opening a comment brings the list back, without room over the page.
+//! left; writing or opening a comment brings the list back, without room the tree gives them some (`beside.rs`), or else they go over the page.
 
 use std::collections::HashMap;
 
@@ -17,13 +17,11 @@ use super::model::{Card, can_comment};
 use super::page::PlanPage;
 use super::round::Stage;
 use super::sections::sections;
+pub(super) use super::split::{LIST_W, RAIL_W};
 use crate::ui::tone::Tone;
 use crate::ui::{parts, scroll};
 use crate::{t, tf};
 
-/// The list's width, and that of what is left when it is shut.
-pub(super) const LIST_W: f32 = 340.;
-pub(super) const RAIL_W: f32 = 48.;
 /// The text keeps at least this much; the list goes first.
 pub(super) const TEXT_W: f32 = 560.;
 
@@ -45,14 +43,15 @@ impl PlanPage {
 
     /// What the list or its rail takes from the text.
     pub(super) fn list_takes(&self, cx: &App) -> f32 {
-        match (self.has_list(), self.list_shows(cx) && !self.narrow) {
+        let beside = self.tree_gives() || self.list_shows(cx) && !self.narrow;
+        match (self.has_list(), beside) {
             (false, _) => 0.,
             (_, true) => LIST_W,
             (_, false) => RAIL_W,
         }
     }
 
-    fn has_list(&self) -> bool {
+    pub(super) fn has_list(&self) -> bool {
         !self.talk.is_empty() || can_comment(&self.data) || self.about.is_some()
     }
 
@@ -191,7 +190,7 @@ impl PlanPage {
         if !self.list_shows(cx) {
             return Some(self.rail(cx));
         }
-        if !self.narrow {
+        if !self.narrow || self.tree_gives() {
             return Some(self.list(cx));
         }
         let over = div()

@@ -29,7 +29,7 @@ fn select(handle: WindowHandle<Root>, page: &Entity<PlanPage>, cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn the_whole_plan_can_be_commented_on(cx: &mut TestAppContext) {
-    for width in [1200., 800.] {
+    for width in [2000., 800.] {
         let (handle, page, _) = open_demo(width, 900., cx);
         let run = |cx: &mut TestAppContext,
                    f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {

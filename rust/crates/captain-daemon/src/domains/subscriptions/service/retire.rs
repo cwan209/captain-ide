@@ -9,6 +9,7 @@ use super::escalate::NO_SIGN;
 use super::unheard::news_on;
 use super::{Observed, Subscriptions, ci_failed_line, pr_key_in_body};
 use crate::domains::git::ship::outgrown::{CONFLICTS, NEEDS_YOU};
+use crate::domains::subscriptions::answered::has_answer;
 use crate::domains::subscriptions::pr_links::task_of_branch;
 
 /// The trouble `a` tells of, when it is a card about the PR at `url`.
@@ -185,6 +186,9 @@ impl Subscriptions {
                 Some(s @ ("MERGED" | "CLOSED")) => format!("is {}", s.to_lowercase()),
                 _ if self.is_foreign_card(&a, source, (key, of("headRef")))? => {
                     "is not of a task here".to_owned()
+                }
+                _ if item.as_ref().is_ok_and(|i| has_answer(&a, &i.snapshot)) => {
+                    "has an answer to that comment".to_owned()
                 }
                 _ if !trouble.is_some_and(|l| l.ends_with(CONFLICTS)) => continue,
                 _ if of("mergeable") == Some("MERGEABLE") => "has no conflict any more".to_owned(),

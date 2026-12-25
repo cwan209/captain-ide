@@ -240,3 +240,34 @@ async fn a_tree_moved_under_another_ends_its_leader_once_done() {
     s.pass().await;
     assert!(stops(&h, &leader));
 }
+
+/// Its leader merged the only subtask back into the draft and cancelled it: a verifier was started
+/// for work nobody had begun (Mac mini, 12/25).
+#[tokio::test]
+async fn a_draft_whose_only_subtask_is_cancelled_is_not_handed_over() {
+    let h = Harness::new(true).await;
+    let (task, leader) = planned(&h).await;
+    let part = new_task(
+        &h,
+        json!({"title": "Part", "phase": "draft", "parentId": task}),
+    )
+    .await;
+    let s = scheduler(&h);
+    s.pass().await;
+    let v = h.ok("task.get", json!({"id": part})).await["task"]["version"].clone();
+    h.ok(
+        "task.update",
+        json!({"id": part, "expectVersion": v, "patch": {"intent": "cancelled"}}),
+    )
+    .await;
+    settle().await;
+    s.pass().await;
+    let told: Vec<_> = h
+        .runs
+        .calls()
+        .into_iter()
+        .filter(|c| format!("{c:?}").contains("Every subtask is done or cancelled"))
+        .collect();
+    assert!(told.is_empty(), "{told:?}");
+    assert!(!stops(&h, &leader));
+}

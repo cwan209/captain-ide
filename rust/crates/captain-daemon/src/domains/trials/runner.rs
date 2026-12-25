@@ -28,6 +28,7 @@ mod brief;
 pub(super) mod cancelled;
 mod judging;
 mod numbers;
+mod own_cap;
 pub(super) mod pause;
 pub(super) mod restart;
 mod stop;
@@ -122,6 +123,10 @@ impl Trials {
         let ended =
             matches!(run.state, RunState::Idle | RunState::Errored) || run.state.is_terminal();
         if !ended {
+            if self.has_spent_its_share(run) {
+                self.work_ended(&run.id);
+                return;
+            }
             self.follow_asks(run);
             return;
         }
