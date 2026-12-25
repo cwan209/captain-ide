@@ -18,12 +18,14 @@ use several::{
 };
 
 pub use agreed::{about, agrees_to};
+pub use awaits::awaits_checks;
 use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 pub use solve::says_to_solve;
 use solve::without_solving;
 
 mod agreed;
+mod awaits;
 mod beside;
 mod except;
 mod given;
