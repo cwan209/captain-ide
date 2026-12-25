@@ -111,6 +111,8 @@ pub struct PlanPage {
     pub(super) settled_open: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
+    /// The mockup as the person looks at it (`mockup_view.rs`).
+    pub(super) mockup: super::mockup_view::Open,
     pub(super) store: Entity<Store>,
     /// The subtasks, edited in place under the plan prose.
     pub(super) table: Entity<TaskTable>,
@@ -217,6 +219,7 @@ impl PlanPage {
             list_scroll: ScrollHandle::new(),
             settled_open: false,
             focus: cx.focus_handle(),
+            mockup: super::mockup_view::Open::default(),
             store,
             table,
             _store: sub,
@@ -313,6 +316,7 @@ impl PlanPage {
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.show_talk(cx);
+        self.follow_mockup(cx);
         self.highlights_stale = true;
         self.follow_thread(cx);
         if self.reading == 0 {
@@ -529,6 +533,8 @@ impl Render for PlanPage {
                     .map(|row| {
                         if unread {
                             row.child(self.not_read(cx))
+                        } else if let Some(large) = self.mockup_large(cx) {
+                            row.child(large)
                         } else {
                             row.children(self.contents(cx)).child(self.document(cx))
                         }
