@@ -84,6 +84,9 @@ for (;;) {
   }
   // The same ones again: the check did not even get to write their status.
   if (next.length === 0 || names === last) break;
+  // Asking GitHub takes seconds. A check started meanwhile may hold the same PRs, and this one, waiting
+  // behind it, would write "running" over their green and test them all again (12/25).
+  if (busy()) break;
   last = names;
   say(`checking ${names}`);
   // Its own exit code says a PR is red, which is no failure of the watcher.
