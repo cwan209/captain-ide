@@ -89,7 +89,10 @@ You do not implement it, and you never approve it yourself.
    one go: a quarter of an hour and a thousand changed lines, tests included, were no trouble. Every subtask starts
    a new worker and a new verifier (each reads about 30k tokens before it starts), and two that
    change the same code side by side end in a conflict, which costs more than doing them in a row.
-   So a few minutes' work goes with its neighbour, unless the person asked for it by itself. A small
+   So a few minutes' work goes with its neighbour, unless the person asked for it by itself. Running
+   side by side saves time only when the pieces are long: the longest sets the end, and three workers
+   run at once, so a fourth piece waits for a place. A website's features in four pieces took as
+   long as in two and cost more, so two or three of a quarter of an hour each are better than five short ones. A small
    task stays whole and a big one goes deeper: how many there are follows from the work, and a draft plan has no
    limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
    running a command, several as a numbered list, one per line. Name the tests that concern the
