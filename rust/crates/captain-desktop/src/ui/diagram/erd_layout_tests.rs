@@ -54,8 +54,39 @@ fn tables_without_relations_fill_rows() {
     let p = layout(&erd, Dir::Right, &[(200., 100.); 6], &[]);
     let tops: Vec<f32> = p.nodes.iter().map(|r| r.y).collect();
     assert!(
-        (tops[0] - tops[1]).abs() < 0.1 && tops[2] > tops[1],
+        (tops[0] - tops[2]).abs() < 0.1 && tops[3] > tops[2],
         "{tops:?}"
     );
-    assert!(p.width <= 640.);
+    assert!(p.width <= 712.);
+}
+
+/// The six tables of Luke's website: in one column they were 1.5 screens high, both sides empty.
+#[test]
+fn islands_stand_beside_each_other() {
+    let erd = parse(
+        "erDiagram\nteachers ||--o{ sessions : \"\"\nstudents ||--o{ lessons : \"\"\nstudents ||--o{ payments : \"\"\ntrialRequests",
+    )
+    .unwrap();
+    let rows = |t: &str| match t {
+        "sessions" => 3.,
+        "teachers" => 4.,
+        "students" => 7.,
+        "payments" => 8.,
+        _ => 9.,
+    };
+    let sizes: Vec<(f32, f32)> = (erd.tables.iter())
+        .map(|t| (180., 28. + 20. * rows(&t.name)))
+        .collect();
+    let p = layout(&erd, Dir::Right, &sizes, &[None; 3]);
+    assert!(
+        p.width <= 712. && p.height < 560.,
+        "{} {}",
+        p.width,
+        p.height
+    );
+    for (i, a) in p.nodes.iter().enumerate() {
+        assert!(p.nodes[i + 1..].iter().all(|b| apart(a, b)), "{i}");
+    }
+    // A narrow panel takes them one below the other rather than smaller.
+    assert!(layout(&erd, Dir::Down, &sizes, &[None; 3]).width <= 460.);
 }
