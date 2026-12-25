@@ -9,6 +9,7 @@ pub mod hook_bash;
 mod hook_gemini;
 pub mod hook_keep_out;
 mod hook_mcp;
+mod hook_own;
 mod hook_refuse;
 pub mod hook_writes;
 pub mod mcp;
