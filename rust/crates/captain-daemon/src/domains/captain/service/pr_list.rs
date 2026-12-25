@@ -106,6 +106,12 @@ fn prs_of_tasks(c: &Core) -> Result<Vec<String>, CaptainError> {
     Ok(keys)
 }
 
+/// Whether the list that stands in the chat names the PR `key`: what happens to it there reaches
+/// the person in that list.
+pub(in crate::domains) fn is_listed(c: &Core, key: &str) -> Result<bool, CaptainError> {
+    Ok(last_list(c)?.is_some_and(|list| names(&list.body, key)))
+}
+
 /// Those that `list` names.
 fn prs_named(c: &Core, list: &str) -> Result<Vec<String>, CaptainError> {
     let mut keys = prs_of_tasks(c)?;

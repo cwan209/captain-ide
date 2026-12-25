@@ -314,6 +314,7 @@ impl RepoView {
         let (back, ahead) = (!self.trail.back.is_empty(), !self.trail.ahead.is_empty());
         h_flex()
             .flex_none()
+            .flex_wrap()
             .p_1()
             .gap_1()
             .child(go("repo-back", "←", t!("后退", "Back"), true, back))
