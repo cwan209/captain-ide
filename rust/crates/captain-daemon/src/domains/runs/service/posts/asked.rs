@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-fn regex(pattern: &str) -> Option<Regex> {
+pub(super) fn regex(pattern: &str) -> Option<Regex> {
     Regex::new(pattern).ok()
 }
 
@@ -30,7 +30,7 @@ static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static NUMBER: LazyLock<Option<Regex>> =
     LazyLock::new(|| regex(r"(?:#|/pull/|/issues/|(?i:\bPR\s?))(\d+)"));
 
-fn has(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
+pub(super) fn has(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
     re.as_ref().is_some_and(|re| re.is_match(text))
 }
 
@@ -46,7 +46,7 @@ fn numbers(text: &str) -> Vec<u64> {
 /// `text` without what the person quotes. Their click on a card stands in the chat with Quoll's
 /// question around it: "Post this comment on #3?" was taken for their request, and an agent's words
 /// went out while the card was still open (real Claude, 12/25).
-fn own_lines(text: &str) -> String {
+pub(super) fn own_lines(text: &str) -> String {
     let own = text.lines().filter(|l| !l.trim_start().starts_with('>'));
     own.collect::<Vec<_>>().join("\n")
 }
