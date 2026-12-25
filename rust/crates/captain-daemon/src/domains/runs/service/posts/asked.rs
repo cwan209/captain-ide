@@ -31,23 +31,31 @@ fn has(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
     re.as_ref().is_some_and(|re| re.is_match(text))
 }
 
-/// Whether `text` names a PR or an issue, and none of them is `number`.
-fn of_others(text: &str, number: u64) -> bool {
-    let Some(re) = NUMBER.as_ref() else {
-        return true;
-    };
-    let mut named = re
-        .captures_iter(text)
-        .filter_map(|c| c.get(1)?.as_str().parse::<u64>().ok())
-        .peekable();
-    named.peek().is_some() && named.all(|n| n != number)
+/// The numbers of the PRs and issues that `text` names.
+fn numbers(text: &str) -> Vec<u64> {
+    NUMBER.as_ref().map_or_else(Vec::new, |re| {
+        re.captures_iter(text)
+            .filter_map(|c| c.get(1)?.as_str().parse().ok())
+            .collect()
+    })
 }
 
 /// Whether one sentence of `text` asks for a comment or an answer on the PR or issue `number`.
-pub(super) fn asks_to_write(text: &str, number: u64) -> bool {
+/// A sentence that names none is about those the rest of `text` names, else about the task's PR if
+/// that is its `only` one: "reply on the PR" said about one part let out the words on all of them.
+pub(super) fn asks_to_write(text: &str, number: u64, only: bool) -> bool {
+    let near = numbers(text);
     text.split(['\n', '。', '！', '？', '；', ';', '!', '?'])
         .flat_map(|line| line.split(". "))
-        .any(|s| has(&PLACE, s) && has(&WRITE, s) && !has(&NOT, s) && !of_others(s, number))
+        .filter(|s| has(&PLACE, s) && has(&WRITE, s) && !has(&NOT, s))
+        .any(|s| {
+            let here = numbers(s);
+            match (here.is_empty(), near.is_empty()) {
+                (false, _) => here.contains(&number),
+                (true, false) => near.contains(&number),
+                (true, true) => only,
+            }
+        })
 }
 
 #[cfg(test)]
@@ -64,7 +72,7 @@ mod tests {
             "把结论发到 https://github.com/acme/app/pull/7 的评论里，写一条评论",
             "answer the reviewer's comments on GitHub",
         ] {
-            assert!(asks_to_write(said, 7), "{said}");
+            assert!(asks_to_write(said, 7, true), "{said}");
         }
         for said in [
             "Address the review comments on PR #7",
@@ -76,7 +84,17 @@ mod tests {
             "在 PR #8 上回复一下",
             "Add comments to the code. Open a PR",
         ] {
-            assert!(!asks_to_write(said, 7), "{said}");
+            assert!(!asks_to_write(said, 7, true), "{said}");
         }
+    }
+
+    #[test]
+    fn words_without_a_number_are_about_one_pr_only() {
+        let said = "修好之后在 PR 上回复一下";
+        assert!(asks_to_write(said, 7, true));
+        assert!(!asks_to_write(said, 7, false));
+        let said = "Look at #7. Fix it and reply on the PR";
+        assert!(asks_to_write(said, 7, false));
+        assert!(!asks_to_write(said, 8, true));
     }
 }

@@ -188,7 +188,11 @@ impl Runs {
             }
             (None, None) => return Ok(Some(UNCLEAR)),
         };
-        if said.iter().any(|s| asked::asks_to_write(s, post.number)) {
+        let only = own.is_some_and(|(key, _)| prs.iter().all(|(k, _)| k == key));
+        if said
+            .iter()
+            .any(|s| asked::asks_to_write(s, post.number, only))
+        {
             return Ok(None);
         }
         let url = match post.answers {
