@@ -61,11 +61,9 @@ fn approvals(p: &RunPolicy) -> [String; 2] {
 }
 
 pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
-    if !matches!(spec.role, AgentRole::Worker | AgentRole::Verifier)
-        || spec.interactive == Some(false)
-    {
+    if spec.role == AgentRole::Captain || spec.interactive == Some(false) {
         return Err(PlanError(format!(
-            "Codex works only as a task's worker or verifier, in its terminal, so far; \"{}\" cannot be the model here",
+            "Codex leads, works and checks only in its terminal so far, and is not the chat's agent; \"{}\" cannot be the model here",
             spec.model
         )));
     }

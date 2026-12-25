@@ -22,6 +22,8 @@ const VERIFIER_REVIEWED: &str = "The worker could run the repository’s own com
 
 const VERIFIER_INSIDE: &str = "Nothing runs outside it. When a check fails only for want of access, or a criterion cannot be checked at all, say so in your verdict: that alone says nothing against the work.";
 
+const LEADER_INSIDE: &str = "Your commands run without asking in Codex’s sandbox: they can read nearly everything and reach the network, and write only in the temporary directory. The repository is read-only for you, for patches too. That is no fault to work around or to ask the person about: give the change to a task. Nothing runs outside the sandbox.";
+
 const VERIFIER_RULES: &str = "Run what checks the work and nothing that changes or deletes anything else, deploys or publishes. Do not edit files: patches are refused. Stop only processes you started.";
 
 pub(super) fn instructions(spec: &SpawnSpec) -> String {
@@ -41,7 +43,9 @@ pub(super) fn instructions(spec: &SpawnSpec) -> String {
     .replace(IN_SANDBOX_PLAIN, SANDBOX)
     .replace(SANDBOX_STOPS, stops)
     .replace(INBOX_PARAGRAPH, RELAY_PARAGRAPH);
-    let prompt = if spec.role == AgentRole::Verifier {
+    let prompt = if spec.role == AgentRole::Leader {
+        format!("{prompt}\n\n{LEADER_INSIDE}")
+    } else if spec.role == AgentRole::Verifier {
         let outside = if p.sandbox_escape == Some(false) {
             VERIFIER_INSIDE
         } else {
