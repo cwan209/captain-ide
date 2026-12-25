@@ -42,6 +42,8 @@ pub(super) enum Why {
     Quiet(String),
     /// Its agent, this run, could not finish it and set it blocked, and everyone in the tree is quiet.
     Blocked(String),
+    /// An agent set it blocked, and it has subtasks: none of them starts.
+    HeldUp,
     /// Its agent waits for something only a person can give, and no card says so.
     Waiting(String),
     /// All that is left under it are drafts nobody approved, by their titles.
