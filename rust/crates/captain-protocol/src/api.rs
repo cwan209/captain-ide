@@ -343,6 +343,9 @@ fn display_option(v: &Value) -> String {
 pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
     Some(match pattern {
         r"^https:\/\/[^\s/?#]+[^\s]*$" => "an https:// address (plain http is not accepted)",
+        r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])$" => {
+            "a host in lower case, without https:// or a path, such as www.example.com"
+        }
         "^[a-z][a-z0-9-]{0,31}$" => {
             "a lowercase letter, then lowercase letters, digits or -, at most 32 characters"
         }
