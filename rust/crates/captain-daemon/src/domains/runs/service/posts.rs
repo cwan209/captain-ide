@@ -27,7 +27,7 @@ const LOOK: Duration = Duration::from_secs(15);
 const UNCLEAR: &str = "Refused: what stands on GitHub stands there under the person's own name, so they see it first, and this command does not show Quoll all of it. If the person should say this, write it as one plain command with nothing else in it: `gh pr comment <the PR's full URL> --body '<text>'`, or for the answer to a comment on the code `gh api repos/<owner>/<repo>/pulls/<number>/comments/<id>/replies -f body='<text>'`. They then get it as a card. Never approve or refuse a PR for them. Otherwise put it in your evidence.";
 const A_CHECK: &str =
     "Refused: a check writes nothing on GitHub. What you found goes in your verdict.";
-const ASKED: &str = "Not posted, and that is fine: what stands on GitHub stands there under the person's own name. They now have a card with these words, and Quoll posts them when they agree. Do not wait, do not post it another way, and do not ask about it: go on with your task. In your evidence say that the answer waits for them.";
+const ASKED: &str = "Not posted, and that is fine: what stands on GitHub stands there under the person's own name. They now have a card with these words, and Quoll posts them when they agree. Do not wait, do not post it another way, and do not ask about it: go on with your task, and do not call it blocked for this. In your evidence say that the answer waits for them.";
 const WAITS: &str = "Not posted: the person already has a card with words of yours for this place and has not answered yet. Do not post it another way; go on with your task.";
 const QUOLL_ASKS: &str = "Not posted: Quoll is asking the person right now about words for this PR, and posts those when they agree. Do not post it another way; go on with your task, and put what else there is to say in your evidence.";
 const NO: &str =
@@ -338,7 +338,9 @@ mod tests {
             .unwrap()
         };
         let quoted = format!("Post this on {place}?\n\n> Done, thanks!");
-        let named = format!("要在 [#3]({place}) 上留下面这句评论吗？\n\n“改好了”");
+        let named = format!(
+            "要在 acme/app#3（{place}）上用下面这段话回复 Ana 吗？\n\n拟发的评论：\n\"Yes, added.\""
+        );
         for body in [&quoted, &named] {
             assert!(quoll_asks(&card("captain", body), place, 3), "{body}");
             assert!(!quoll_asks(&card("run:r_1", body), place, 3), "{body}");
