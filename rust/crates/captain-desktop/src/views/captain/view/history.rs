@@ -68,7 +68,6 @@ impl CaptainPanel {
     fn show_pages(&mut self, cx: &mut Context<Self>) {
         let joined = self.pages.joined();
         let newest = self.chat.last().map(|(l, _)| l.clone());
-        self.step = chat::last_step(&joined);
         let mut old = VecDeque::from(std::mem::take(&mut self.chat));
         // Unchanged messages keep their laid-out Markdown: new states start empty, and a
         // list of empty states scrolled "to the bottom" ended up at the top.

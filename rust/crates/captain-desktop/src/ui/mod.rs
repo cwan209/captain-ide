@@ -1,6 +1,6 @@
 //! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English
 //! ([`language`]), how large text is ([`text_size`]), colour meanings ([`tone`]), code and bullets in short texts ([`marks`]),
-//! code colours (`syntax`), things that move (`motion`), the
+//! code colours (`syntax`), things that move (`motion`, Quoll's face in `quoll`), the
 //! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`), scroll bars (`scroll`), the app's own small files ([`saved`]).
 
 pub mod activity;
@@ -44,6 +44,8 @@ pub mod paths;
 pub mod pictures;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod progress;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod quoll;
 pub mod saved;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod scroll;

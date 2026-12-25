@@ -97,4 +97,36 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
             bubble.top() + px(5.)
         );
     });
+
+    // Going on after words of its own: the face that shows it thinks is there again, in line and
+    // close to the message above.
+    rows.push(row("t_3", "assistant_text", "先看日志。"));
+    chat(cx, &app, &rows, 3, "working");
+    app.window(cx, |w, _| {
+        let (said, thinks) = (w.find("captain-msg-4"), w.find("captain-thinking"));
+        assert_eq!(thinks.bounds().left(), said.bounds().left());
+        let face = w.find("captain-avatar-4").bounds();
+        assert_eq!(face.top(), thinks.bounds().top() + px(5.));
+        assert_eq!(
+            face.left(),
+            w.find("captain-avatar-3").bounds().left(),
+            "both faces stand in one column"
+        );
+    });
+
+    // An agent's report: Quoll is at work, but the person waits for nothing (Luke 12/25).
+    let mut news = row("t_4", "user_text", "[done] tests pass");
+    news["origin"] = json!("agent");
+    rows.push(news);
+    chat(cx, &app, &rows, 4, "working");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("captain-thinking").is_none());
+        assert!(w.try_find("captain-avatar-4").is_none());
+    });
+    // They write in the middle of that: now they do.
+    rows.push(row("t_5", "user_text", "还要多久？"));
+    chat(cx, &app, &rows, 5, "working");
+    app.window(cx, |w, _| {
+        assert!(w.try_find("captain-thinking").is_some());
+    });
 }

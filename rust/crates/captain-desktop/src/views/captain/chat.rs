@@ -216,37 +216,17 @@ pub fn recallable(shown: &[&Line], working: bool) -> Option<usize> {
     (working && waiting && message.sent == Sent::Plain).then_some(i)
 }
 
-/// The last thing Captain did in the turn it is in: its newest tool call after the newest words of
-/// either side. `None` when it has done nothing since.
+/// What stands in Captain's empty bubble: how long it has thought. Without that, minutes of it read
+/// as stuck (Luke 12/22: "跑了几分钟像卡住了一样"); that it thinks is what its face shows.
 #[must_use]
-pub fn last_step(history: &Value) -> Option<String> {
-    let page = Page::deserialize(history).ok()?;
-    let last = page.items.iter().rfind(|i| {
-        matches!(
-            i.kind.as_str(),
-            "user_text" | "assistant_text" | "tool_call"
-        )
-    })?;
-    let body = last.body.lines().next()?.trim();
-    // What it just said stands in the bubble above already.
-    let shows = last.kind == "tool_call" && !body.is_empty() && !body.contains("capi captain say");
-    shows.then(|| super::step::in_words(body)).flatten()
-}
-
-/// What stands in Captain's empty bubble. A bare "Thinking…" for minutes read as stuck (Luke
-/// 12/22: "跑了几分钟像卡住了一样"), so it says how long.
-#[must_use]
-pub fn thinking_text(elapsed: Duration) -> String {
-    let s = elapsed.as_secs();
-    if s < 5 {
-        return t!("在想…", "Thinking…").to_owned();
-    }
-    let time = if s < 60 {
+pub fn thinking_time(elapsed: Duration) -> String {
+    // Never "0": the bubble comes up with the person's message.
+    let s = elapsed.as_secs().max(1);
+    if s < 60 {
         tf!("{} 秒", "{}s", s)
     } else {
         tf!("{} 分 {} 秒", "{}m {}s", s / 60, s % 60)
-    };
-    tf!("在想… {}", "Thinking… {}", time)
+    }
 }
 
 /// After two minutes, where to see more: a line of its own, for the narrow panel cut a wrapped one
@@ -483,35 +463,12 @@ mod tests {
     }
 
     #[test]
-    fn the_last_step_is_this_turns_newest_tool_call() {
-        let page = |rows: &[(&str, &str)]| {
-            let items: Vec<Value> = rows
-                .iter()
-                .map(|(kind, body)| json!({"origin": "user", "kind": kind, "body": body}))
-                .collect();
-            json!({ "items": items })
-        };
-        let ask = ("user_text", "disk is full");
-        let (a, b) = (("tool_call", "Bash: ls"), ("tool_call", "Read: a.md\nx"));
-        let step = |rows: &[(&str, &str)]| last_step(&page(rows));
-        assert_eq!(step(&[ask, a, b]), Some("读 a.md".to_owned()));
-        assert_eq!(step(&[ask, a, ("event", "x")]), Some("看文件".to_owned()));
-        assert_eq!(step(&[ask, a, ("assistant_text", "done")]), None);
-        assert_eq!(step(&[a, ask]), None);
-        assert_eq!(last_step(&json!({"oops": 1})), None);
-        let say = ("tool_call", "Bash: capi captain say 'done'");
-        assert_eq!(step(&[ask, say]), None);
-        let capi = ("tool_call", "Bash: capi whoami --json");
-        assert_eq!(step(&[ask, capi]), Some("查看任务情况".to_owned()));
-    }
-
-    #[test]
     fn a_long_turn_says_how_long_and_then_where_to_look() {
-        let text = |s| thinking_text(Duration::from_secs(s));
-        assert_eq!(text(2), "在想…");
-        assert_eq!(text(42), "在想… 42 秒");
-        assert_eq!(text(75), "在想… 1 分 15 秒");
-        assert_eq!(text(130), "在想… 2 分 10 秒");
+        let text = |s| thinking_time(Duration::from_secs(s));
+        assert_eq!(text(0), "1 秒");
+        assert_eq!(text(42), "42 秒");
+        assert_eq!(text(75), "1 分 15 秒");
+        assert_eq!(text(130), "2 分 10 秒");
         assert_eq!(thinking_hint(Duration::from_secs(119)), None);
         assert!(thinking_hint(Duration::from_secs(130)).is_some());
     }

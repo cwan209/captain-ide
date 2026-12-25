@@ -1,8 +1,8 @@
 //! The conversation as chat bubbles (Luke 12/21: "说话要有泡泡、泡泡框组"): the person's on the
 //! right, Captain's on the left, a run of messages from one side beside one avatar. While Captain
-//! works, an empty Captain bubble with a spinner stands where its answer will come ("loading 时候
-//! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
-//! when under its bubble, small and muted; hovering it gives the full date and time.
+//! works, an empty Captain bubble stands where its answer will come and the face beside it looks
+//! about (Luke 12/25), not a mark on the person's own message. Every message says when under its
+//! bubble, small and muted; hovering it gives the full date and time.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -33,7 +33,6 @@ use super::run_block::{self, OnRun};
 use super::still::Still;
 use crate::ui::diagram::page::PictureFile;
 use crate::ui::diagram::with_opening_diagrams;
-use crate::ui::motion;
 use crate::ui::parts;
 use crate::ui::pictures;
 use crate::ui::tone::Tone;
@@ -54,8 +53,6 @@ const WIDEST: f32 = 0.85;
 #[derive(Debug)]
 pub struct Thinking {
     pub text: String,
-    /// The last thing it did in this turn.
-    pub step: Option<String>,
     /// Where to see more, once it takes long.
     pub hint: Option<&'static str>,
 }
@@ -206,11 +203,12 @@ impl Shown {
         let cx = &*cx;
         let Some(row) = self.rows.get(i) else {
             let last = self.rows.last();
-            let first = last.is_none_or(|r| r.line.who != Who::Captain);
+            let apart = last.is_none_or(|r| r.line.who != Who::Captain);
             let run = last.map_or(0, |r| r.run + 1);
             let bubble = self.thinking.as_ref().map(|t| placeholder(t, cx));
             let bubble = bubble.unwrap_or_else(|| div().into_any_element());
-            return beside(i, Who::Captain, first.then_some(run), bubble, cx);
+            // Its face is what says that it thinks, so it is there below Quoll's own words too.
+            return beside(i, Who::Captain, apart, avatar::thinking(run), bubble);
         };
         let line = &row.line;
         let now = now_secs();
@@ -233,7 +231,12 @@ impl Shown {
             ))
             .children(self.back.under(i, line, cx))
             .into_any_element();
-        beside(i, line.who, row.first.then_some(row.run), bubble, cx)
+        let face = if row.first {
+            avatar::avatar(line.who, row.run, cx)
+        } else {
+            avatar::space()
+        };
+        beside(i, line.who, row.first, face, bubble)
     }
 }
 
@@ -244,16 +247,16 @@ fn align(who: Who) -> MessageAlignment {
     }
 }
 
-/// A bubble beside its sender's avatar, which only the first of a `run` has; the others keep
-/// close to it, in line.
-fn beside(i: usize, who: Who, run: Option<usize>, bubble: AnyElement, cx: &App) -> AnyElement {
+/// A bubble beside its sender's avatar, or the room of one: only the first of a run has it. The
+/// others keep close to the first, in line; `apart` starts a new run.
+fn beside(i: usize, who: Who, apart: bool, face: AnyElement, bubble: AnyElement) -> AnyElement {
     h_flex()
         .w_full()
         .items_start()
         .gap_2()
-        .when(i > 0, |d| if run.is_some() { d.pt_3() } else { d.pt_1() })
+        .when(i > 0, |d| if apart { d.pt_3() } else { d.pt_1() })
         .when(who == Who::You, Styled::flex_row_reverse)
-        .child(run.map_or_else(avatar::space, |run| avatar::avatar(who, run, cx)))
+        .child(face)
         .child(div().flex_1().min_w_0().child(bubble))
         .into_any_element()
 }
@@ -465,7 +468,8 @@ fn has_table(text: &str) -> bool {
     })
 }
 
-/// Captain's answer before it has any words: a spinner, how long it has worked and its last step.
+/// Captain's answer before it has any words: how long it has worked. The face beside
+/// it shows that it thinks ([`avatar::thinking`]).
 fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
     let muted = Tone::Muted.hsla(cx);
     let (variant, content) = surface(Who::Captain, cx);
@@ -483,29 +487,10 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                 .content(content)
                 .max_w(relative(WIDEST))
                 .child(
-                    h_flex()
-                        .gap_2()
-                        .child(motion::spinner(px(14.), muted))
-                        .child(motion::thinking_text(
-                            SharedString::from(thinking.text.clone()),
-                            parts::card_ground(cx),
-                        )),
-                )
-                .children(thinking.step.clone().map(|step| {
-                    let label = SharedString::from(tf!("刚才：{}", "Just now: {}", step));
                     div()
-                        .id("captain-step")
-                        .test_support()
-                        .aria_label(label.clone())
-                        .text_xs()
                         .text_color(muted)
-                        // The end is the file name, all that tells two steps apart in the
-                        // narrow panel (Mac mini 12/22).
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_middle()
-                        .child(label)
-                }))
+                        .child(SharedString::from(thinking.text.clone())),
+                )
                 .children(
                     thinking
                         .hint
