@@ -553,6 +553,11 @@ fn pages(m: &str) -> Option<&'static str> {
             )
         } else if m.ends_with(" is not a file") {
             t!("这是一个文件夹，不是文件", "this is a folder, not a file")
+        } else if has(" browsers are running already") {
+            t!(
+                "同时开着的浏览器到上限了，先关掉别的任务的一个",
+                "no more browsers may be open at once; close another task's first"
+            )
         } else if has("search failed: timed out") {
             t!(
                 "仓库太大，15 秒没搜完：多打几个字再搜",

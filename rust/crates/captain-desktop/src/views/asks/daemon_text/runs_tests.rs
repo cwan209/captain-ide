@@ -8,6 +8,24 @@ fn the_cards_read_well() {
     reads_well(vec![
         (
             ask(
+                "stuck",
+                run,
+                "Claude has not been trusted in /w/shop. Open `claude` there once and choose \"Yes, I trust this folder\", then start the run again.",
+            ),
+            "/w/shop",
+            Next::Start { leader: false },
+        ),
+        (
+            ask(
+                "stuck",
+                run,
+                "Claude is showing its workspace trust dialog in /w/shop. Quoll does not answer it; take over the terminal and choose, or stop the run.",
+            ),
+            "/w/shop",
+            Next::Terminal,
+        ),
+        (
+            ask(
                 "question",
                 run,
                 "The leader of \"Shop\" (t_1) is waiting on you:\nWhich currency?",
@@ -222,7 +240,11 @@ fn the_daemon_still_writes_every_marker() {
                 " Start it by hand.",
             ],
         ),
-        ("runs/service/signals.rs", &[TRUST_FAILED, TRUST_FAILED_END]),
+        (
+            "runs/service/signals.rs",
+            &[TRUST_FAILED, TRUST_FAILED_END, TRUST_OPEN, TRUST_OPEN_END],
+        ),
+        ("runs/service/start.rs", &[NOT_TRUSTED, NOT_TRUSTED_END]),
         ("runs/service.rs", &[UNDELIVERED]),
         ("runs/service/drafts.rs", &[BY_ITSELF]),
         (

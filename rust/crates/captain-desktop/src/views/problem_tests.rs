@@ -54,6 +54,7 @@ core:domains/trials.rs | never ran | variant 2 never ran
 daemon:domains/trials/service.rs | cleaned up | variant 1's branch b_1 is gone (cleaned up 7 days after the pick)
 daemon:domains/git/worktrees/trials.rs | a pick would replace | task t_1's own worktree has uncommitted changes (a.rs); a pick would replace it
 daemon:domains/git/worktrees/trials.rs | before picking again | task t_1's worktree has uncommitted changes (a.rs); commit them before picking again
+daemon:domains/browser/mod.rs | browsers are running already | 3 browsers are running already (t_1, t_2, t_3)
 daemon:domains/code/service/browse.rs | has no files yet | task t_1 has no files yet
 daemon:domains/code/service/browse.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
 daemon:domains/code/paths.rs | no such file: | no such file: a.rs
