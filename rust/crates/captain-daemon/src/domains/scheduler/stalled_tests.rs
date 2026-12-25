@@ -124,6 +124,32 @@ async fn a_worker_that_ended_by_itself_leaves_its_task_standing() {
     assert_eq!(c.found(), vec![], "the person has been told");
 }
 
+/// Its program was not there when it was to go on: read as a stop, the task stood still for good
+/// with nobody told (exploratory 12/25).
+#[tokio::test]
+async fn a_worker_that_could_not_be_started_again_leaves_its_task_standing() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let run = c.run(&t, RunRole::Worker, &["working", "exited"]);
+    let again = |signal: &str| {
+        let p = serde_json::from_value(json!({
+            "taskId": t, "role": "worker", "adapter": "fake", "model": "haiku", "cwd": "/tmp",
+            "runToken": format!("tok-{signal:0>32}"), "logPath": "/tmp/x.log", "resumedFrom": run,
+        }))
+        .unwrap();
+        let next =
+            c.h.store
+                .command_as("system", |x, ctx| x.run_create(ctx, &p));
+        let next = next.unwrap().run.run.id;
+        assert_eq!(c.found(), vec![], "it is being started");
+        c.moved(&next, "killed", Some(signal));
+    };
+    again("spawn_failed");
+    assert_eq!(c.found(), vec![(t.clone(), Why::Ended(run.clone()))]);
+    again("user:stop");
+    assert_eq!(c.found(), vec![], "someone stopped it");
+}
+
 #[tokio::test]
 async fn a_task_whose_agent_is_being_started_is_not_a_stall() {
     let mut c = Case::new().await;
