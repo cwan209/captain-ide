@@ -7,12 +7,12 @@
 //! still reaches its tree. Where nobody chose, the person's choice for the role holds
 //! ([`super::role_models`]).
 
-use captain_adapters::pick::agent_of;
+use captain_adapters::pick::{agent_of, can_be};
 use captain_core::{Core, Event, RunRole, Task};
 use captain_protocol::{CaptainError, Role};
 
 use super::decided::events;
-use super::role_models::{ANY_CLAUDE, chosen, unless_begun};
+use super::role_models::{ANY_CLAUDE, ROLES, chosen, unless_begun};
 use crate::config::DaemonConfig;
 use crate::domains::programs::Programs;
 use crate::runtime::Runtime;
@@ -55,6 +55,9 @@ pub(super) fn decided(
             .or_else(|| own.and_then(|t| t.effort.clone()));
         Ok::<_, CaptainError>((by_person, sized, effort))
     })?;
+    // Gemini works and cannot check yet: such a task's check is left to who can.
+    let able = |m: &String| ROLES.iter().all(|(_, r, a)| *r != role || can_be(m, *a));
+    let (named, sized) = (named.filter(able), sized.filter(able));
     if named.is_some() {
         return Ok((named, effort));
     }
@@ -204,6 +207,19 @@ mod tests {
             .unwrap(),
             (None, None)
         );
+    }
+
+    #[tokio::test]
+    async fn a_program_that_only_works_leads_and_checks_nothing() {
+        let h = Harness::new(true).await;
+        let p = json!({"title": "g", "brief": "b", "model": "gemini-4-neon", "effort": "high"});
+        let task = create(&h, p).await;
+        let of = |role| decided(&h.rt.config, Programs::default(), &h.store, &task, role).unwrap();
+        let (model, effort) = of(RunRole::Worker);
+        assert_eq!(model.as_deref(), Some("gemini-4-neon"));
+        for role in [RunRole::Leader, RunRole::Verifier] {
+            assert_eq!(of(role), (None, effort.clone()), "{role:?}");
+        }
     }
 
     /// Luke 12/24: a one-command task on haiku must not pull the next task under it down.

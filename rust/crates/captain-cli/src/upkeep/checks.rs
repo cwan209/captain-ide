@@ -322,6 +322,27 @@ pub(super) fn codex_check(codex: Option<&PathBuf>, d: &Deps<'_>) -> Check {
     .fix("codex login")
 }
 
+/// Antigravity's CLI runs the tasks whose model is `gemini` or a `gemini-…` name.
+pub(super) fn gemini_check(agy: Option<&PathBuf>, d: &Deps<'_>) -> Check {
+    let Some(agy) = agy else {
+        return Check::new(
+            "gemini",
+            CheckStatus::Ok,
+            "Antigravity CLI (agy) not installed; only tasks with a gemini model need it",
+        );
+    };
+    let path = agy.display().to_string();
+    if (d.exec)(&path, &["models"], Duration::from_secs(10)).code == 0 {
+        return Check::new("gemini", CheckStatus::Ok, format!("{path}, signed in"));
+    }
+    Check::new(
+        "gemini",
+        CheckStatus::Warn,
+        format!("{path} is not signed in: tasks with a gemini model cannot start"),
+    )
+    .fix("agy")
+}
+
 /// The `LaunchAgent` under our label starts another Captain home: `capi daemon install` refuses, so
 /// it is no advice here.
 pub(super) fn label_taken_check(home: &Path, label: &str, plist: &str) -> Option<Check> {

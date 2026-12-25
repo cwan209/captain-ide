@@ -101,6 +101,8 @@ pub fn cannot_start(program: &str, cwd: &Path, e: &std::io::Error) -> CaptainErr
         "install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in. If `claude` works in your terminal, it has moved since Quoll was installed: run `capi daemon install` there"
     } else if program == "codex" {
         "install the Codex CLI (`brew install --cask codex`) and sign in with `codex login`. If `codex` works in your terminal, it came after Quoll was installed: run `capi daemon install` there"
+    } else if program == "agy" {
+        "install the Antigravity CLI, which runs Gemini (`brew install --cask antigravity-cli`), start `agy` once in your terminal and sign in. If `agy` works there, it came after Quoll was installed: run `capi daemon install` there"
     } else {
         "install it, then restart the daemon"
     };

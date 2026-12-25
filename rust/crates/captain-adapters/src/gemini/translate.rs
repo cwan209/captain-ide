@@ -164,12 +164,13 @@ fn usage(seen: &mut Seen, entries: &[Value], data: &Value, own: bool) -> Vec<Age
     }
     let costs: Vec<f64> = new.iter().filter_map(price::usd).collect();
     let mut out = Vec::new();
+    if own && let Some(r) = new.last() {
+        out.push(used(None, Some(r.input + r.cached + r.output)));
+    }
+    // Last: whether the numbers are an estimate is what the last of them says.
     if !costs.is_empty() {
         seen.spent += costs.iter().sum::<f64>();
         out.push(used(Some(seen.spent), None));
-    }
-    if own && let Some(r) = new.last() {
-        out.push(used(None, Some(r.input + r.cached + r.output)));
     }
     out
 }

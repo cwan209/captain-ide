@@ -72,8 +72,9 @@ pub(super) fn config(spec: &SpawnSpec, rules: &Rules) -> Value {
         paths.iter().map(|p| format!("{kind}({p})")).collect()
     };
     let mut allow = of("write_file", &rules.writes);
-    // Commands reach the daemon's socket and the network only with this.
-    allow.push("read_url(*)".to_owned());
+    // Without these, commands reach neither the network nor the daemon's socket, and on Linux see
+    // little outside the worktree, `capi` itself not.
+    allow.extend(["read_url(*)", "read_file(/)"].map(str::to_owned));
     let mut deny = of("write_file", &rules.closed);
     if let Some(s) = &spec.sandbox {
         let fs = fs_rules(s);

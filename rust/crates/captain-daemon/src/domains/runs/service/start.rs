@@ -400,6 +400,12 @@ impl Runs {
             {
                 spec.policy.sandbox_escape = Some(true);
             }
+        } else if adapter.capabilities().auto_judges == Judged::Nothing {
+            // Its sandbox and the refusals stay whole; what goes beyond them is a card, but for the
+            // repository's own commands. Its terminal never asks, so there is nobody else to.
+            let mut st = lock(&self.st);
+            st.own_code_free.insert(id.clone());
+            st.asks_only_here.insert(id.clone());
         } else if let Some(confine) = agent_config.worker_confine(&spec.policy) {
             spec.policy = if req.role == RunRole::Verifier {
                 with_looser_verifier(spec.policy, confine)

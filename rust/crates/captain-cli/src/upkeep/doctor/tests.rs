@@ -63,6 +63,7 @@ fn a_dev_binary_with_no_daemon_on_linux() {
             ("git", CheckStatus::Fail),
             ("gh", CheckStatus::Warn),
             ("codex", CheckStatus::Ok),
+            ("gemini", CheckStatus::Ok),
             ("claude-hooks", CheckStatus::Ok),
             ("claude-trust", CheckStatus::Ok),
             ("workspace", CheckStatus::Warn),

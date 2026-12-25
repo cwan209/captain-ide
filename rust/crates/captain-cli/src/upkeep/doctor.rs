@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, codex_check,
     config_check, connectors_check, connectors_file_check, daemon_workspace, db_backup_check,
-    gh_check, git_check, global_claude_hooks, home_check, home_length_check, label_taken_check,
-    on_path, path_line, proxy_check, short, workspace_check, workspace_closed,
+    gemini_check, gh_check, git_check, global_claude_hooks, home_check, home_length_check,
+    label_taken_check, on_path, path_line, proxy_check, short, workspace_check, workspace_closed,
     workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
@@ -438,6 +438,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     checks.push(git_check(on_path("git", agent_path).first(), d));
     checks.push(gh_check(on_path("gh", agent_path).first(), d));
     checks.push(codex_check(on_path("codex", agent_path).first(), d));
+    checks.push(gemini_check(on_path("agy", agent_path).first(), d));
 
     // 7. Global Claude hooks that also run inside agents, and ~/.claude.json for worktree trust.
     // Claude Code moves both into $CLAUDE_CONFIG_DIR when it is set.

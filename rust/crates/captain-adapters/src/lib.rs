@@ -1,5 +1,5 @@
 //! Agent adapters (TECH_DESIGN §8.1). Claude Code, the Codex CLI, and Gemini
-//! through the Antigravity CLI (in the making: nothing starts it yet).
+//! through the Antigravity CLI, as a worker so far.
 //! Adapters only translate; the daemon's supervisor owns processes.
 
 pub mod claude_code;
