@@ -74,8 +74,9 @@ impl WebPage {
         let file = address(&name);
         let url = parsed(&file).ok_or("the file's name makes no address")?;
         let (tell, events) = async_channel::unbounded();
-        let delegate = Delegate::new(folder, tell, mtm);
+        let delegate = Delegate::new(folder, tell.clone(), mtm);
         let view = make_view(&delegate, mtm)?;
+        view.listen(tell);
         let ptr = NonNull::from(&*view).cast();
         // SAFETY: a live view that is in no window; only GPUI moves it from here on.
         let native = unsafe { NativeView::new(ptr, window, cx) }.map_err(|e| format!("{e:#}"))?;

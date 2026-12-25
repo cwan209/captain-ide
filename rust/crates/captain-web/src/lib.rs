@@ -21,6 +21,8 @@ pub use mac::WebPage;
 pub enum Event {
     /// The page has begun to show.
     Shown,
+    /// The page is now at this place (`#home`; empty for its top), by `go`, a link in it or its script.
+    At(String),
     /// The person clicked a link that leads out of the page's folder.
     Link(String),
     /// It could not be shown, or its process ended; the reason in the system's words.

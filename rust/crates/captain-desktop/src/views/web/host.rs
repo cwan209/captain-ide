@@ -54,9 +54,12 @@ impl Host {
         self.0.reload();
     }
 
-    pub fn show(&self, at: &str, width: u32) {
-        self.0.width(width);
+    pub fn go(&self, at: &str) {
         self.0.go(at);
+    }
+
+    pub fn width(&self, width: u32) {
+        self.0.width(width);
     }
 }
 
@@ -77,7 +80,11 @@ impl Host {
         match *self {}
     }
 
-    pub fn show(&self, _: &str, _: u32) {
+    pub fn go(&self, _: &str) {
+        match *self {}
+    }
+
+    pub fn width(&self, _: u32) {
         match *self {}
     }
 }
