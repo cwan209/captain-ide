@@ -260,7 +260,7 @@ impl Tasks {
         }
         self.ask_which_tree(&p, call).await?;
         if p.model.is_none() && p.parent_id.is_some() && p.option != Some(true) {
-            p.model = inherit::ordinary(call.caller.kind, &self.rt.config.default_model);
+            p.model = inherit::ordinary(call.caller.kind, &self.rt.config);
         }
         let out = self.store.command(call, |c, ctx| c.task_create(ctx, &p))?;
         to_json(&out)
@@ -567,6 +567,7 @@ mod redecided;
 mod redone;
 mod repo_outside;
 mod reworded;
+pub mod role_models;
 mod title_length;
 mod tree;
 

@@ -8,6 +8,7 @@ use captain_core::VerdictResult;
 
 use super::facts::{Cost, Fact, FactKind};
 use super::gather::duration;
+use super::shown::{Shown, long};
 use crate::domains::text::clip;
 
 /// With fewer subtasks there is little to do at once.
@@ -104,6 +105,14 @@ pub fn at_once(root_id: &str, title: &str, approved: i64, workers: &[Span]) -> O
             duration(ms(t))
         );
     }
+    let title = clip(title, 60);
+    let ((all, all_en), (few, few_en)) = (long(ms(end - approved)), long(ms(held)));
+    let shown = Shown::new(
+        format!("「{title}」批准后做了 {all}，其中 {few}最多一个 agent 在做，而别的子任务还没开始"),
+        format!(
+            "“{title}” took {all_en} after its approval; for {few_en} at most one agent worked while other subtasks had not begun"
+        ),
+    );
     Some(Fact {
         kind: FactKind::Pace,
         cost: Cost {
@@ -112,6 +121,7 @@ pub fn at_once(root_id: &str, title: &str, approved: i64, workers: &[Span]) -> O
             usd: 0.0,
         },
         text,
+        shown,
         task_id: Some(root_id.to_owned()),
     })
 }
@@ -140,6 +150,19 @@ pub fn again(workers: &[Span], checks: &[Span]) -> Vec<Fact> {
                 Some(_) => "because its check did not pass",
                 None => "after a check without a result",
             };
+            let (zh, en) = long(ms(worked));
+            let title = clip(&before.title, 60);
+            let shown = if before.check == Some(VerdictResult::Pass) {
+                Shown::new(
+                    format!("「{title}」验收通过以后又做了 {zh}"),
+                    format!("“{title}” was worked on for {en} more after its check had passed"),
+                )
+            } else {
+                Shown::new(
+                    format!("「{title}」验收没过，又做了 {zh}"),
+                    format!("“{title}” was worked on for {en} more after a check"),
+                )
+            };
             out.push(Fact {
                 kind: FactKind::Again,
                 cost: Cost {
@@ -152,6 +175,7 @@ pub fn again(workers: &[Span], checks: &[Span]) -> Vec<Fact> {
                     clip(&before.title, 60),
                     duration(ms(worked)),
                 ),
+                shown,
                 task_id: Some(task_id.to_owned()),
             });
         }

@@ -11,7 +11,7 @@ use crate::text::{js_len, js_prefix};
 use crate::types::SessionCommand;
 
 const MAX_COMMAND: usize = 4000;
-const MAX_COMMANDS: usize = 500;
+pub(crate) const MAX_COMMANDS: usize = 500;
 
 /// Commands are kept longer than the agent's own log. What looks like a secret is not.
 static SECRETS: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -54,6 +54,16 @@ fn items(rec: &Value) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
+/// A command as it is kept.
+pub(crate) fn kept(command: &str) -> String {
+    // Masked first: cut in two, a secret is no longer known as one.
+    let command = without_secrets(command);
+    if js_len(&command) > MAX_COMMAND {
+        return format!("{}…", js_prefix(&command, MAX_COMMAND));
+    }
+    command
+}
+
 #[must_use]
 pub fn commands(log: &str) -> Vec<SessionCommand> {
     let mut out: Vec<SessionCommand> = Vec::new();
@@ -74,18 +84,13 @@ pub fn commands(log: &str) -> Vec<SessionCommand> {
                     let Some(command) = item.get("input").and_then(|i| text(i, "command")) else {
                         continue;
                     };
-                    // Masked first: cut in two, a secret is no longer known as one.
-                    let mut command = without_secrets(command);
-                    if js_len(&command) > MAX_COMMAND {
-                        command = format!("{}…", js_prefix(&command, MAX_COMMAND));
-                    }
                     if let Some(id) = text(item, "id") {
                         waiting.insert(id.to_owned(), out.len());
                     }
                     out.push(SessionCommand {
                         start: at.to_owned(),
                         end: at.to_owned(),
-                        command,
+                        command: kept(command),
                         ok: None,
                     });
                 }

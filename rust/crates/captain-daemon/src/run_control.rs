@@ -262,8 +262,9 @@ pub trait RunControl: Send + Sync {
         Box::pin(async {})
     }
 
-    /// The person agreed to words an agent wanted to post on GitHub. Default: nothing is posted.
-    fn post_agreed<'a>(&'a self, _ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
+    /// The person agreed to words an agent wanted to post on GitHub; `again`: the last daemon may
+    /// have posted them. Default: nothing is posted.
+    fn post_agreed<'a>(&'a self, _ask: &'a captain_core::Ask, _again: bool) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
 
