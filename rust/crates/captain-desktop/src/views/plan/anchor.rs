@@ -9,6 +9,7 @@
 
 use std::ops::Range;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::data::{Field, PlanData, PlanDoc, Thread};
@@ -79,7 +80,8 @@ pub fn spans(d: &PlanData, doc: &PlanDoc) -> Vec<Span> {
 }
 
 /// What `comment.add` takes for a selection.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct Quote {
     pub task_id: String,
     pub field: Field,
