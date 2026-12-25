@@ -6,10 +6,10 @@ use base64::Engine;
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
-use super::element::stale;
+use super::element::gone_or;
 use super::{Accept, Answered, ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
 
-/// A front tab draws well within this, also a long page.
+/// A picture is there well within this, also of a long page; one that is not may never come.
 const DRAWS_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long a click that expects a question waits for it.
@@ -98,6 +98,7 @@ impl Session {
     pub async fn navigate(&self, id: &str, url: &str) -> Result<(String, String), CaptainError> {
         self.revive(id);
         let (session, _) = self.ready(id)?;
+        self.unstick(id, &session).await;
         let r = self
             .until_dialog("Page.navigate", json!({ "url": url }), Some(&session))
             .await?;
@@ -165,6 +166,7 @@ impl Session {
     pub async fn reload(&self, id: &str) -> Result<(String, String), CaptainError> {
         self.revive(id);
         let (session, _) = self.ready(id)?;
+        self.unstick(id, &session).await;
         self.until_dialog("Page.reload", json!({}), Some(&session))
             .await?;
         self.ready(id)?;
@@ -212,7 +214,7 @@ impl Session {
                 Some(session),
             )
             .await
-            .map_err(|_| stale(r))?;
+            .map_err(|e| gone_or(e, r))?;
         let quad: Vec<f64> = q
             .pointer("/quads/0")
             .and_then(Value::as_array)
@@ -435,17 +437,24 @@ impl Session {
             let p = json!({ "format": "png", "captureBeyondViewport": full_page });
             self.cdp.call("Page.captureScreenshot", p, Some(session))
         };
-        if self.headed {
-            return take().await;
-        }
-        let _one = self.front.lock().await;
+        // A window's picture sometimes never came, and the next one at once.
+        let front = || {
+            if !self.headed {
+                self.cdp.send("Page.bringToFront", json!({}), Some(session));
+            }
+        };
+        let _one = if self.headed {
+            None
+        } else {
+            Some(self.front.lock().await)
+        };
         for _ in 0..2 {
-            self.cdp.send("Page.bringToFront", json!({}), Some(session));
+            front();
             if let Ok(r) = tokio::time::timeout(DRAWS_WITHIN, take()).await {
                 return r;
             }
         }
-        self.cdp.send("Page.bringToFront", json!({}), Some(session));
+        front();
         take().await
     }
 
