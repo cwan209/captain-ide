@@ -87,6 +87,8 @@ pub struct Tab {
     loading: HashSet<String>,
     console: VecDeque<ConsoleEntry>,
     console_seq: u64,
+    /// The last line from before the page that is there now.
+    console_before: u64,
     /// The alert, confirm or prompt the page waits in (`session/dialogs.rs`).
     dialog: Option<dialogs::Dialog>,
     /// The click that is on its way may have a question of the page answered with OK.

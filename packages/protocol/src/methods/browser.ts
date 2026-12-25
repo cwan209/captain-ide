@@ -348,7 +348,8 @@ export const browserMethods = defineMethods('browser', {
   }),
 
   console: method({
-    summary: "The tab's console messages and page errors after a sequence number. Text is fenced.",
+    summary:
+      'The console messages and errors of the page in the tab, or with --since all after a sequence number. Text is fenced.',
     params: TabParams.extend({ since: z.int().nonnegative().optional() }),
     result: z.object({
       entries: z.array(

@@ -17,6 +17,8 @@ const QUIET_AGAIN_WITHIN: Duration = Duration::from_secs(3);
 /// Text is still readable in a part this high once a model has scaled the picture down.
 const PART: u32 = 1600;
 const MAX_PARTS: usize = 5;
+/// Shown again in the next picture, so that no line of text is cut in two in both.
+const AGAIN: u32 = 80;
 
 /// Whether nothing moved for a moment. A blinking cursor or a spinner has no end: not waited for.
 const CALM: &str = r"(async()=>{
@@ -67,11 +69,12 @@ pub struct View {
 /// What of the page each picture shows, below the first one: from where, and how high.
 fn parts(window: u32, page: u32) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
-    let mut y = window;
-    while y < page && out.len() + 1 < MAX_PARTS {
+    let mut seen = window;
+    while seen < page && out.len() + 1 < MAX_PARTS {
+        let y = seen.saturating_sub(AGAIN);
         let high = PART.min(page - y);
         out.push((y, high));
-        y += high;
+        seen = y + high;
     }
     out
 }
@@ -194,7 +197,7 @@ mod tests {
     #[test]
     fn a_long_page_comes_in_parts_and_an_endless_one_is_cut() {
         assert_eq!(parts(844, 844), []);
-        assert_eq!(parts(844, 3000), [(844, 1600), (2444, 556)]);
+        assert_eq!(parts(844, 3000), [(764, 1600), (2284, 716)]);
         assert_eq!(parts(900, 90_000).len(), MAX_PARTS - 1);
     }
 }

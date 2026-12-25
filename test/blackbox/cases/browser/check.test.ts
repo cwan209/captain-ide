@@ -83,7 +83,7 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
         [390, 844],
         [390, 1600],
       ]);
-      expect(desktop?.pictures).toHaveLength(2);
+      expect(desktop?.pictures).toHaveLength(3);
       expect(r.env.data?.errors).toContain('price is missing');
       expect(r.env.data?.errors?.split('price is missing')).toHaveLength(2);
       expect(asked).toContain('/lazy.svg');
@@ -91,6 +91,17 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
         session: { tabs: unknown[] };
       }>`browser list --task-id ${task.id}`;
       expect(session.tabs).toEqual([]);
+
+      // What the page before this one said is over.
+      const { tab } = await w.capJson<{
+        tab: { id: string };
+      }>`browser open ${url}/ --task-id ${task.id}`;
+      const now = async (more = '') =>
+        (await sh<{ entries: unknown[] }>(`browser console ${tab.id}${more}`)).env.data?.entries;
+      expect(JSON.stringify(await now())).toContain('price is missing');
+      await w.capJson`browser goto ${tab.id} ${url}/lazy.svg`;
+      expect(await now()).toEqual([]);
+      expect(await now(' --since 0')).not.toEqual([]);
 
       expect((await sh(`browser check https://example.com/`)).env.error?.code).toBe('forbidden');
     } finally {
