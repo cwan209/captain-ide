@@ -27,7 +27,8 @@ describe.skipIf(!realDaemonAvailable())(
         await w.capJson`task new Part --parent ${top.id} --phase approved --brief hi --acceptance ok`;
       const creates = () =>
         (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] === 'create');
-      await until('the PR', () => Promise.resolve(creates().length === 1));
+      // Two checks come before it, which take over 30 s on a busy machine.
+      await until('the PR', () => Promise.resolve(creates().length === 1), 60_000);
 
       const { task: idea } = await w.capJson<{
         task: Task;
