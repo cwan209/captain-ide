@@ -1,6 +1,21 @@
 {
-  "protocol": "1.76.0",
+  "protocol": "1.84.0",
   "methods": {
+    "agents.choose": {
+      "summary": "Choose the model of a role, and with it Claude or Codex: a model's name, claude or codex for that program's default, or auto to leave it to Quoll. A model on a task wins, and a task that has begun keeps its program.",
+      "examples": [
+        "capi agents choose worker codex",
+        "capi agents choose worker auto"
+      ],
+      "hidden": false
+    },
+    "agents.list": {
+      "summary": "Which of Claude and Codex is installed and signed in on this computer, and which model each role runs on.",
+      "examples": [
+        "capi agents list"
+      ],
+      "hidden": false
+    },
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
       "examples": [
@@ -91,6 +106,15 @@
       ],
       "hidden": false
     },
+    "browser.check": {
+      "summary": "Look at a page in one call: loads it at each size (phone and desktop unless --sizes says else), waits until it is quiet, saves pictures of all of it, and tells what is wrong: console errors, pictures that did not load, scrolling sideways. Opens a tab of its own and closes it; give a tab id to look at that tab as it is now. With --mockup the page is one of that task's mockup.",
+      "examples": [
+        "capi browser check http://localhost:5173/prices",
+        "capi browser check b_3f2a --sizes 390x844",
+        "capi browser check prices --mockup t_9c1d"
+      ],
+      "hidden": false
+    },
     "browser.click": {
       "summary": "Click an element by its ref from the latest snapshot. A confirm or prompt that the page opens is cancelled; --dialog accept answers OK to the one this click opens (agents: on localhost pages only).",
       "examples": [
@@ -107,7 +131,7 @@
       "hidden": false
     },
     "browser.console": {
-      "summary": "The tab's console messages and page errors after a sequence number. Text is fenced.",
+      "summary": "The console messages and errors of the page in the tab, or with --since all after a sequence number. Text is fenced.",
       "examples": [
         "capi browser console b_3f2a --since 0 --json"
       ],

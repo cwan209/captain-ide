@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use captain_adapters::pick;
 use captain_adapters::role_prompt::{TaskLanguage, task_language};
 use captain_adapters::{
-    LaunchKind, LaunchPlan, Origin, Place, ReplyLanguage, SandboxSpec, SpawnSpec,
+    Judged, LaunchKind, LaunchPlan, Origin, Place, ReplyLanguage, SandboxSpec, SpawnSpec,
 };
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
@@ -209,7 +210,7 @@ impl Runs {
         let adapter_id = req
             .adapter
             .clone()
-            .unwrap_or_else(|| "claude-code".to_owned());
+            .unwrap_or_else(|| pick::agent_of(&req.model).to_owned());
         let adapter = self
             .adapters
             .get(&adapter_id)
@@ -230,6 +231,13 @@ impl Runs {
             // One process per session: the previous run must be over before it is reopened.
             if prev.state.is_live() {
                 return Err(conflict(format!("run {} is still live", prev.id)));
+            }
+            // The model was changed to another program's: the caller starts anew from the brief.
+            if prev.adapter != adapter_id {
+                return Err(conflict(format!(
+                    "{adapter_id} cannot go on with a session of {}",
+                    prev.adapter
+                )));
             }
             session_ref = s;
             // Claude keeps sessions per project directory: a resume only finds it from there.
@@ -340,7 +348,7 @@ impl Runs {
             resume: req.resume.as_ref().map(|r| captain_adapters::Resume {
                 note: r.note.clone(),
             }),
-            interactive: if req.headless {
+            interactive: if req.headless && adapter.capabilities().headless {
                 Some(false)
             } else {
                 req.interactive.then_some(true)
@@ -368,7 +376,7 @@ impl Runs {
             session_ref: session_ref.clone(),
             host_env: self.opts.host_env.clone(),
             captain_env,
-            agent_path: self.opts.agent_path.clone(),
+            agent_path: self.opts.agent_paths.get(&adapter_id).cloned(),
         };
         let tmp = spec.tmp_dir.as_deref().map(Path::new);
         if let Some(dir) = tmp.and_then(run_tmp::of_commands) {
@@ -383,6 +391,14 @@ impl Runs {
         } else if req.role == RunRole::Leader {
             if let Some(confine) = agent_config.reader_confine(&spec.policy) {
                 spec.policy = with_open_reads(spec.policy, confine);
+            }
+        } else if adapter.capabilities().auto_judges == Judged::LeavingSandbox {
+            // Nothing would judge what runs inside its sandbox: that and the refusals stay whole.
+            // A verifier may ask to leave it as the worker does, so it does not fail work whose
+            // tests need Docker or a sign-in.
+            if req.role == RunRole::Verifier && agent_config.worker_confine(&spec.policy).is_some()
+            {
+                spec.policy.sandbox_escape = Some(true);
             }
         } else if let Some(confine) = agent_config.worker_confine(&spec.policy) {
             spec.policy = if req.role == RunRole::Verifier {

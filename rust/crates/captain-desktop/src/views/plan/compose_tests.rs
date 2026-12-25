@@ -29,7 +29,7 @@ fn select(handle: WindowHandle<Root>, page: &Entity<PlanPage>, cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn the_whole_plan_can_be_commented_on(cx: &mut TestAppContext) {
-    for width in [1200., 800.] {
+    for width in [2000., 800.] {
         let (handle, page, _) = open_demo(width, 900., cx);
         let run = |cx: &mut TestAppContext,
                    f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
@@ -292,6 +292,11 @@ fn a_shut_list_opens_for_a_comment(cx: &mut TestAppContext) {
         act(cx, &|w, cx| {
             w.press(if sent { "enter" } else { "escape" }, cx);
         });
+        if !sent {
+            let kept = cx.update(|cx| page.read(cx).note.read(cx).value().to_string());
+            assert_eq!(kept, "五次吧", "one key does not throw it away");
+            act(cx, &|w, cx| w.click("plan-note-cancel", cx));
+        }
         act(cx, &|w, _| {
             assert_eq!(w.try_find("plan-column").is_some(), sent);
         });

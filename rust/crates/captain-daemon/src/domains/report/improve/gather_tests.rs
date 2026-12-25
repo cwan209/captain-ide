@@ -10,13 +10,23 @@ use crate::testkit::Harness;
 /// The harness's clock at its start.
 const T0: i64 = 1_797_000_000_000;
 
-pub(super) struct Kept {
+pub(in crate::domains) struct Kept {
     steps: Vec<Value>,
     commands: Vec<Value>,
 }
 
 /// One reply, and the command it ran.
 pub(super) fn turn(second: i64, output: u64, command: Option<&str>) -> Kept {
+    taking(second, output, command, 2)
+}
+
+/// The same, with a command that takes `seconds`.
+pub(in crate::domains) fn taking(
+    second: i64,
+    output: u64,
+    command: Option<&str>,
+    seconds: i64,
+) -> Kept {
     let at = |s: i64| crate::clock::iso_from_ms(T0 + s * 1000);
     let mut steps = vec![json!({
         "kind": "llm", "start": at(second), "end": at(second + 1), "label": "reply: nothing to do",
@@ -26,18 +36,18 @@ pub(super) fn turn(second: i64, output: u64, command: Option<&str>) -> Kept {
     let mut commands = Vec::new();
     if let Some(c) = command {
         steps.push(json!({
-            "kind": "tool", "start": at(second + 1), "end": at(second + 3), "label": c,
+            "kind": "tool", "start": at(second + 1), "end": at(second + 1 + seconds), "label": c,
             "tool": "Bash", "model": null, "tokens": null, "ok": true, "key": null,
         }));
         commands.push(
-            json!({"start": at(second + 1), "end": at(second + 3), "command": c, "ok": true}),
+            json!({"start": at(second + 1), "end": at(second + 1 + seconds), "command": c, "ok": true}),
         );
     }
     Kept { steps, commands }
 }
 
-/// A run that ended after a minute, with these turns, as they are kept of it.
-pub(super) fn ran(h: &Harness, task: &str, role: RunRole, turns: &[Kept]) {
+/// A run that ended after ten minutes, with these turns, as they are kept of it.
+pub(in crate::domains) fn ran(h: &Harness, task: &str, role: RunRole, turns: &[Kept]) {
     let id = h.agent(role, Some(task)).run.unwrap().id;
     let p = TransitionParams {
         id: id.clone(),
@@ -46,12 +56,12 @@ pub(super) fn ran(h: &Harness, task: &str, role: RunRole, turns: &[Kept]) {
         signal: None,
         exit_code: Some(Some(0)),
     };
-    h.rt.clock.advance(60_000);
+    h.rt.clock.advance(600_000);
     h.store
         .command_as("system", |c, ctx| c.run_transition(ctx, &p))
         .unwrap();
     // Every run begins at `T0`.
-    h.rt.clock.advance(-60_000);
+    h.rt.clock.advance(-600_000);
     let dir = h.rt.config.runs_dir.join(&id);
     std::fs::create_dir_all(&dir).unwrap();
     let steps: Vec<_> = turns.iter().flat_map(|t| &t.steps).collect();

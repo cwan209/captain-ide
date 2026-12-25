@@ -40,6 +40,8 @@ pub(super) enum Row {
     Piece(usize),
     /// The top of a plan in parts: what it is for.
     Goal,
+    /// How its pages will look (`mockup_view.rs`).
+    Mockup,
     /// How it works today and after, and the way there.
     Opening,
     Decisions,

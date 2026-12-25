@@ -11,20 +11,26 @@ use regex::Regex;
 use serde::Deserialize;
 
 use beside::without_kept_back;
+use except::without_left_out;
 use given::is_given_to;
+use in_order::is_of_the_asked;
 use several::{
     HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
 pub use agreed::{about, agrees_to};
+pub use awaits::awaits_checks;
 use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
-pub use solve::says_to_solve;
 use solve::without_solving;
+pub use solve::{promises_to_solve, says_to_solve};
 
 mod agreed;
+mod awaits;
 mod beside;
+mod except;
 mod given;
+mod in_order;
 mod own;
 mod ranges;
 mod several;
@@ -47,6 +53,9 @@ pub struct Said<'a> {
     pub before: Vec<&'a str>,
     /// Of those, the person's own messages.
     pub mine: Vec<&'a str>,
+    /// What Quoll wrote, also in a turn that answered something else, each with how many of `mine`
+    /// came before it.
+    pub answers: Vec<(usize, &'a str)>,
     /// The open PRs of the repository of the PR in question, where GitHub was asked.
     pub open: BTreeSet<String>,
     /// The PRs Quoll opened.
@@ -78,7 +87,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|很好|好的|我?(?:都|已经)?看过了|[好行]",
+        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|[好行]",
     ))
 });
 /// The words around a comment or a label.
@@ -385,7 +394,9 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     } else {
         words
     };
-    let words = without_solving(&words, action);
+    let Some(words) = without_left_out(&without_solving(&words, action), url) else {
+        return Some("the person's words leave this PR out, or may do so".to_owned());
+    };
     if action == Action::Merge && own::is_ordered(&words, said, url) {
         return None;
     }
@@ -431,6 +442,9 @@ pub fn card_refusal(
         );
     }
     let answer = &in_full(answer, &urls(question));
+    let Some(answer) = &without_left_out(answer, url) else {
+        return Some("their answer to the card leaves this PR out, or may do so".to_owned());
+    };
     let answer = without_kept_back(&without_solving(answer, action), action, url);
     let Some(answer) = answered(question, &answer) else {
         return Some(UNCLEAR.to_owned());
@@ -538,6 +552,12 @@ fn which(
         return (!these).then(|| {
             "it is not clear which PRs are left: not every open one named in the chat is Quoll's own, or this is not one of them, or their number differs".to_owned()
         });
+    }
+    if let Some(HowMany::Count(n)) = how_many
+        && action == Action::Merge
+        && let Some(these) = is_of_the_asked(n, said, url)
+    {
+        return (!these).then(|| OTHER.to_owned());
     }
     if let Some(how) = how_many {
         let quoted = quoted(said.words);

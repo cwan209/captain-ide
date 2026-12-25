@@ -138,7 +138,7 @@ impl TaskDomains {
         connect(&verify, &trials, &trial_picks, &report);
         Self {
             new_repos: NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees)),
-            lessons: LessonBook::new(rt, store, &worktrees),
+            lessons: LessonBook::new(rt, store, &worktrees, &report),
             worktrees,
             asks,
             tasks,
@@ -195,6 +195,7 @@ impl TaskDomains {
             Arc::clone(&self.report) as Arc<dyn Domain>,
             Arc::clone(&self.wiki) as Arc<dyn Domain>,
             Arc::clone(&self.lessons) as Arc<dyn Domain>,
+            Arc::new(super::agents::Agents::default()),
             Arc::clone(&self.new_repos) as Arc<dyn Domain>,
             Arc::clone(&self.absent) as Arc<dyn Domain>,
         ]

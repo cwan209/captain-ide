@@ -13,12 +13,14 @@ pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod marks;
+pub mod mockup;
 pub mod model;
 pub mod parts;
 pub mod pieces;
 pub mod plain;
 pub mod round;
 pub mod sections;
+pub mod split;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -31,6 +33,10 @@ mod approve;
 mod approve_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod bar;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod beside;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod beside_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod comments;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -49,6 +55,10 @@ mod marked_tests;
 mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod merging_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod mockup_view;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod mockup_view_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod opening;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

@@ -241,6 +241,32 @@ fn a_long_answer_shows_its_first_paragraph(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("result-rest").is_none()));
 }
 
+/// Six tables were named once in a paragraph and nowhere shown (Luke 12/25).
+#[gpui_kit::test]
+fn the_tables_a_task_made_are_drawn_above_its_words(cx: &mut TestAppContext) {
+    let app = open(cx, json!({"reply": null, "subtasks": []}));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", "建好了。"), "subtasks": []}),
+                    "code.diff" => json!({"files": [
+                        {"path": "db/1.sql", "status": "added"}, {"path": "a.ts", "status": "added"}]}),
+                    "code.read" if params["path"] == "db/1.sql" => json!({"content":
+                        "CREATE TABLE a (id int PRIMARY KEY); CREATE TABLE b (a_id int REFERENCES a(id));"}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |_| {});
+    app.window(cx, |w, _| {
+        let (tables, answer) = (w.find("result-tables"), w.find("result-answer"));
+        assert_eq!(tables.label(), Some("2 张表"));
+        assert!(tables.bounds().origin.y < answer.bounds().origin.y);
+    });
+}
+
 /// "Check: failed" stood there alone; why it failed was on another page.
 #[gpui_kit::test]
 fn a_failed_command_says_why(cx: &mut TestAppContext) {
@@ -287,4 +313,84 @@ fn versions_to_pick_from_are_one_press_away(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("result-pick", cx));
     let (id, tab) = ("t_a".into(), TaskTab::Trial);
     assert_eq!(app.route(cx), Route::Task { id, tab });
+}
+
+/// Luke 12/25: what was made first, in place of the words about it.
+#[gpui_kit::test]
+fn what_it_made_stands_above_its_words(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["REPORT.md", "home.png"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    // A port nothing listens on.
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let words = format!("网站做好了，在 http://localhost:{port} 打开。");
+    let app = open(cx, json!({}));
+    let root = dir.path().to_owned();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", &words), "subtasks": []}),
+                    "code.dir" => json!({"path": root, "kind": "worktree", "taskId": "t_a"}),
+                    "code.diff" => json!({"files": [
+                        {"path": "REPORT.md", "status": "added"},
+                        {"path": "home.png", "status": "added"},
+                        {"path": "lib.rs", "status": "added"}]}),
+                    "task.prs" => json!({"failed": [], "items": [{"taskId": "t_a",
+                        "url": "https://github.com/acme/app/pull/41",
+                        "title": "Make the site"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |_| {});
+    support::wait(cx, 1_000);
+    app.window(cx, |w, _| {
+        let made = w.find("result-made").bounds();
+        assert!(made.bottom() <= w.find("result-answer").bounds().top());
+        let site = w.find("result-site-0").label().unwrap().to_owned();
+        assert_eq!(site, format!("localhost:{port} 现在没在运行"));
+        assert!(made.contains(&w.find("pr-row-0").bounds().center()));
+        assert_eq!(w.find("task-file-0").label(), Some("REPORT.md"));
+        assert_eq!(w.find("task-picture-1").label(), Some("home.png"));
+    });
+    app.window(cx, |w, cx| w.click("result-site-open-0", cx));
+    assert_eq!(cx.opened_url(), Some(format!("http://localhost:{port}")));
+
+    // On every other page the PRs stand across the top.
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_a".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    app.window(cx, |w, _| {
+        assert!(w.try_find("pr-row-0").is_some());
+        assert!(w.try_find("result-made").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_task_that_made_nothing_yet_says_what_will_come(cx: &mut TestAppContext) {
+    let app = open(cx, json!({}));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|_, _| Ok(json!({"items": []})));
+        });
+    });
+    show(&app, cx, |n| {
+        n.display_state = "running".into();
+        n.verdict = None;
+    });
+    app.window(cx, |w, _| {
+        assert!(w.try_find("result-made").is_none());
+        let none = w.find("result-none").label().unwrap().to_owned();
+        assert!(none.starts_with("还没有产出"), "{none}");
+    });
 }

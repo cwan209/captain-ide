@@ -8,10 +8,10 @@ windows
 record start demo.mp4 fps=30
 wait 800
 screenshot real-01-plan.png
-# The tasks sit under the goal and how it works today and after.
-scroll 300 400 0 -500
+# The tasks sit under the goal and how it works today and after, in the right half: the tree is at the left.
+scroll 760 400 0 -500
 wait 300
-scroll 300 400 0 -400
+scroll 760 400 0 -600
 wait 300
 # Right-click a task row and set its model by the menu key.
 click id:table-row-t_00000000000000000000000000000004 right
@@ -28,6 +28,9 @@ click id:plan-note-input
 type delay=70 能不能和第 1 步合并？
 wait 300
 click id:plan-note-send
+wait 600
+# In this window the comments fold away again once one is sent.
+click id:plan-list-open
 wait 600
 find label:"任务表 2「只重试幂等调用」：能不能和第 1 步合并？"
 # ⌘↵ right after sending a comment approves nothing while it has no reply; the button does.

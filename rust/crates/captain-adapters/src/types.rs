@@ -357,7 +357,8 @@ pub struct ScreenProbe {
     pub rows: u16,
 }
 
-/// A raw native signal: a hook payload, one stream-json line, or a look at the screen.
+/// A raw native signal: a hook payload, one stream-json line, or a look at the screen or
+/// the log.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RawSignal {
     /// Hook event name (`Stop`, `PostToolUse`…) or `statusline`.
@@ -369,6 +370,8 @@ pub enum RawSignal {
         data: Value,
     },
     Screen(ScreenProbe),
+    /// The end of the session's log, while the agent works ([`Adapter::failures_in_log`]).
+    Log(String),
 }
 
 /// What the adapter knows about the run it translates for.
@@ -606,6 +609,15 @@ pub struct RecallKeys {
 pub trait Adapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
+    /// Whether the log says of a turn that it failed; the daemon then reads its end while the agent
+    /// works.
+    fn failures_in_log(&self) -> bool {
+        false
+    }
+    /// Whether a command may end, and say so, after the turn that started it: no sign of work then.
+    fn tools_outlive_turns(&self) -> bool {
+        false
+    }
     fn plan(&self, spec: &SpawnSpec) -> Result<LaunchPlan, PlanError>;
     /// Ways to deliver a message, tried in order. `msg_id` lets the daemon match the resulting
     /// `user_input` to the delivery.
@@ -736,6 +748,15 @@ pub trait Adapter: Send + Sync {
         &self,
         _env: &BTreeMap<String, String>,
         _cwd: &str,
+        _session_ref: &str,
+    ) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+    /// Folders that hold the session's log under a name that ends in `<session_ref>.jsonl`, for an
+    /// agent whose log has more in its name than can be known.
+    fn session_log_dirs(
+        &self,
+        _env: &BTreeMap<String, String>,
         _session_ref: &str,
     ) -> Vec<std::path::PathBuf> {
         Vec::new()

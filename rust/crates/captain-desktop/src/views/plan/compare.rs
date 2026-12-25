@@ -265,6 +265,7 @@ impl PlanPage {
                     .items_end()
                     .gap_2()
                     .children(button)
+                    .children(self.see_button(i, k, d, cx))
                     .children(mark)
             }))
             .into_any_element()

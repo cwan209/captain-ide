@@ -4,7 +4,8 @@
 //! tab. The folder comes from `code.dir`; when each was written is read from the disk, since the app
 //! runs on the machine the agents work on. Platform-free.
 
-use std::path::Path;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -17,6 +18,11 @@ use crate::store::model::ago;
 pub const SHOWN: usize = 3;
 /// Reading more than this from the disk would not help anyone find one.
 const MAX_READ: usize = 2000;
+
+/// Of a folder full of web pages, only the best few are looked into.
+const MAX_PAGES: usize = 20;
+/// An app's page is short; a report with all its data in it is not, and its start tells enough.
+const HEAD: u64 = 256 * 1024;
 
 /// Folders tools fill by themselves.
 const TOOL_DIRS: [&str; 5] = ["node_modules", "__pycache__", "target", "venv", "dist-info"];
@@ -80,6 +86,36 @@ pub fn documents(diff: &Value) -> Vec<String> {
     kept(files.map(|f| f.path).filter(|p| rank(p) <= NOTES).collect())
 }
 
+/// Folders a repository keeps the pictures of its own product in.
+const ASSET_DIRS: [&str; 7] = [
+    "public",
+    "assets",
+    "static",
+    "images",
+    "img",
+    "icons",
+    "resources",
+];
+
+/// The pictures `code.diff` says a task added to show its work, not to ship them.
+#[must_use]
+pub fn pictures(diff: &Value) -> Vec<String> {
+    let diff: Diff = serde_json::from_value(diff.clone()).unwrap_or_default();
+    let added = |f: &Changed| matches!(f.status.as_str(), "added" | "untracked");
+    let own = |p: &String| p.split('/').any(|part| ASSET_DIRS.contains(&part));
+    let files = diff.files.into_iter().filter(added).map(|f| f.path);
+    kept(files.filter(|p| is_picture(p) && !own(p)).collect())
+}
+
+/// One the app can draw small.
+#[must_use]
+pub fn is_picture(path: &str) -> bool {
+    matches!(
+        extension(path).as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp"
+    )
+}
+
 fn kept(mut files: Vec<String>) -> Vec<String> {
     files.retain(|f| {
         !f.split('/')
@@ -108,6 +144,34 @@ pub fn read(dir: &Path, names: Vec<String>, since: Option<i64>) -> Vec<File> {
         .collect();
     files.sort_by(|a, b| (rank(&a.path), -a.at, &a.path).cmp(&(rank(&b.path), -b.at, &b.path)));
     files
+}
+
+/// The page to show as the task's result: the best web page that needs nothing built first.
+#[must_use]
+pub fn page(dir: &Path, files: &[File]) -> Option<PathBuf> {
+    let web = |f: &&File| matches!(extension(&f.path).as_str(), "html" | "htm");
+    let mut pages = files.iter().filter(web).take(MAX_PAGES);
+    pages
+        .find(|f| stands_alone(&dir.join(&f.path)))
+        .map(|f| dir.join(&f.path))
+}
+
+/// Whether a browser can show the file as it is. The page of an app names sources that only its
+/// build turns into something a browser runs, and would stay blank.
+fn stands_alone(path: &Path) -> bool {
+    let mut text = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(HEAD).read_to_end(&mut text));
+    let text = String::from_utf8_lossy(&text).to_ascii_lowercase();
+    let mut sources = text.split("src=").skip(1).filter_map(|rest| {
+        let rest = rest.trim_start_matches(['"', '\'']);
+        rest.split(['"', '\'', '>', ' ', '?']).next()
+    });
+    let built = |s: &str| {
+        [".ts", ".tsx", ".jsx", ".vue", ".svelte"]
+            .iter()
+            .any(|e| s.ends_with(e))
+    };
+    read.is_ok() && !text.trim().is_empty() && !sources.any(built)
 }
 
 fn seconds(t: SystemTime) -> i64 {
@@ -187,6 +251,14 @@ mod tests {
     }
 
     #[test]
+    fn pictures_of_the_work_are_not_those_of_the_product() {
+        let f = |path: &str, status: &str| json!({"path": path, "status": status, "tasks": []});
+        let diff = json!({"files": [f("docs/Home.PNG", "added"), f("public/logo.png", "added"),
+            f("shots/a.jpg", "modified"), f("REPORT.md", "added"), f("app/icon.svg", "added")]});
+        assert_eq!(pictures(&diff), ["docs/Home.PNG"]);
+    }
+
+    #[test]
     fn what_a_person_reads_comes_first_then_the_newest() {
         let dir = tempfile::tempdir().unwrap();
         let old = SystemTime::now() - std::time::Duration::from_secs(3600);
@@ -205,6 +277,33 @@ mod tests {
         assert_eq!(all(Some(seconds(old))).len(), 4);
         let later = seconds(SystemTime::now()) + 60;
         assert!(all(Some(later)).is_empty());
+    }
+
+    #[test]
+    fn the_page_shown_is_one_a_browser_can_show_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for (name, text) in [
+            ("notes.md", "x"),
+            ("empty.html", " "),
+            (
+                "index.html",
+                r#"<div id="root"></div><script type="module" src="/src/main.tsx">"#,
+            ),
+            (
+                "report.HTML",
+                r#"<h1>Disk</h1><script src="https://cdn.example/chart.js">"#,
+            ),
+        ] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+            files.push(File {
+                path: name.into(),
+                at: 0,
+            });
+        }
+        let page = page(dir.path(), &files);
+        assert_eq!(page, Some(dir.path().join("report.HTML")));
+        assert_eq!(super::page(dir.path(), &files[..3]), None);
     }
 
     #[test]

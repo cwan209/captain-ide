@@ -31,7 +31,7 @@ const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
 
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
-const TRIES_AGAIN: &str = "Quoll has it go on by itself once Claude answers again";
+const TRIES_AGAIN: &str = "Quoll has it go on by itself once ";
 const NO_START_ON: &str = "The task could not start again on the model \"";
 const CLAUDE_SAYS: &str = "\nClaude says: ";
 

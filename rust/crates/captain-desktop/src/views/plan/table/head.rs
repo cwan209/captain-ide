@@ -6,7 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, TestSupportExt as _, Window, div};
 
-use super::super::sections::of_task;
+use super::super::sections::{Section, holds};
 use super::map::graph;
 use super::map_layout::place;
 use super::rows::TaskRow;
@@ -67,10 +67,11 @@ impl TaskTable {
         if !self.heads(r) {
             return None;
         }
+        let page = Section::Part(r.id.clone());
         let inside: Vec<TaskRow> = self
             .rows
             .iter()
-            .filter(|x| of_task(&self.data, &x.id) == of_task(&self.data, &r.id))
+            .filter(|x| holds(&self.data, &page, &x.id))
             .cloned()
             .collect();
         let waiting: Vec<&TaskRow> = self

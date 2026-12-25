@@ -30,7 +30,7 @@ fn approved(
 ) -> usize {
     cx.update_window(h.into(), |_, window, cx| {
         window.render_frame(cx);
-        let focus = page.read(cx).focus_handle();
+        let focus = page.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         window.render_frame(cx);
         let mac = cfg!(target_os = "macos");
@@ -169,6 +169,7 @@ fn a_pick_is_for_the_decision_it_was_made_in() {
         ..Decision::default()
     };
     let thread = |quote: &str, at: &str, body: String| Thread {
+        spot: None,
         id: at.into(),
         task_id: "t".into(),
         field: super::super::data::Field::PlanProse,

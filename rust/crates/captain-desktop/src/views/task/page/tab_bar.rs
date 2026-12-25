@@ -32,7 +32,7 @@ impl TaskPage {
             .py_1()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
-            .children(TaskTab::shown(self.is_main()).map(|t| {
+            .children(TaskTab::shown().map(|t| {
                 let id = sel.clone();
                 let id_ = SharedString::from(format!("tab-{t:?}").to_lowercase());
                 let b = if t == self.tab.in_bar() {
@@ -40,7 +40,7 @@ impl TaskPage {
                 } else {
                     parts::quiet(id_, t.label())
                 };
-                b.when_some(tab_keys::show(t, self.is_main()), |b, key| {
+                b.when_some(tab_keys::show(t), |b, key| {
                     b.tooltip_with_action(t.label(), &key, None)
                 })
                 .on_click(move |_, _, cx| {

@@ -262,8 +262,9 @@ pub trait RunControl: Send + Sync {
         Box::pin(async {})
     }
 
-    /// The person agreed to words an agent wanted to post on GitHub. Default: nothing is posted.
-    fn post_agreed<'a>(&'a self, _ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
+    /// The person agreed to words an agent wanted to post on GitHub; `again`: the last daemon may
+    /// have posted them. Default: nothing is posted.
+    fn post_agreed<'a>(&'a self, _ask: &'a captain_core::Ask, _again: bool) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
 
@@ -413,7 +414,16 @@ pub fn short_id(id: &str) -> String {
 /// Claude opened the git directory on its own) still leaves a read-only run unable to commit.
 #[must_use]
 pub fn git_writes() -> Vec<String> {
-    [
+    // Not `git merge*`: `merge-tree` and `merge-base` only read. A leader that looked whether a
+    // branch merges cleanly was refused, and asked the person instead (real Claude, 12/25).
+    let merges = [
+        "merge",
+        "merge *",
+        "merge-file*",
+        "merge-index*",
+        "mergetool*",
+    ];
+    let all = [
         "add",
         "am",
         "apply",
@@ -422,7 +432,6 @@ pub fn git_writes() -> Vec<String> {
         "cherry-pick",
         "clean",
         "commit",
-        "merge",
         "mv",
         "pull",
         "push",
@@ -436,8 +445,8 @@ pub fn git_writes() -> Vec<String> {
         "tag",
         "update-ref",
         "worktree",
-    ]
-    .iter()
-    .map(|c| format!("Bash(git {c}*)"))
-    .collect()
+    ];
+    let all = all.iter().map(|c| format!("Bash(git {c}*)"));
+    all.chain(merges.iter().map(|c| format!("Bash(git {c})")))
+        .collect()
 }

@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 
 use captain_protocol::CaptainError;
@@ -265,7 +266,7 @@ fn parts() -> Value {
 /// listed back, so a new comment shows up as a card.
 #[must_use]
 pub fn store() -> Store {
-    let mut s = Store::fake(Data::default());
+    let mut s = Store::fake(known(nodes(), &tree_deps()));
     let threads = Rc::new(RefCell::new(vec![thread(
         1,
         ROOT,
@@ -280,13 +281,26 @@ pub fn store() -> Store {
     s
 }
 
+/// The log is written by the retry of the first task.
+fn tree_deps() -> Value {
+    json!([{"blockerId": CHILDREN[0].0, "blockedId": CHILDREN[2].0}])
+}
+
+/// What the store knows of a plan's tasks: the tree beside the plan draws it.
+pub(super) fn known(nodes: Vec<Value>, deps: &Value) -> Data {
+    let nodes = nodes.into_iter();
+    Data {
+        nodes: nodes
+            .filter_map(|n| serde_json::from_value(n).ok())
+            .collect(),
+        deps: Vec::deserialize(deps).unwrap_or_default(),
+        ..Data::default()
+    }
+}
+
 fn answer(method: &str, params: &Value, threads: &RefCell<Vec<Value>>) -> Value {
     match method {
-        "task.tree" => json!({
-            "nodes": nodes(),
-            // The log is written by the retry of the first task.
-            "deps": [{"blockerId": CHILDREN[0].0, "blockedId": CHILDREN[2].0}],
-        }),
+        "task.tree" => json!({"nodes": nodes(), "deps": tree_deps()}),
         "plan.get" => doc(),
         "comment.list" => json!({"threads": *threads.borrow()}),
         "ask.list" => json!({"items": [review()], "nextCursor": null}),

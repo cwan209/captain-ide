@@ -149,6 +149,26 @@ fn what_waits_for_the_person_says_for_what() {
     says(&d, "t_3", "等你处理 · 看卡片", "Needs you · see the card");
 }
 
+/// "Failed" stood in the sidebar where the card said that nothing had (real run, 12/25).
+#[test]
+fn a_check_that_only_could_not_look_did_not_fail() {
+    let mut d = tree();
+    let body =
+        |line: &str| format!("Verification of \"t\" partial (1/2):\n{line}\n- [pass] builds");
+    let mut a = ask("t_3", "verify_fail");
+    a.body = body("- [unchecked] opens: no browser");
+    d.loose_asks = vec![a.clone()];
+    says(
+        &d,
+        "t_3",
+        "等你处理 · 没法全部验收",
+        "Needs you · Couldn't check everything",
+    );
+    a.body = body("- [fail] opens: a blank page");
+    d.loose_asks = vec![a];
+    says(&d, "t_3", "等你处理 · 验收没过", "Needs you · check failed");
+}
+
 /// "还没开始" on a task whose agent the person had just stopped (12/24).
 #[test]
 fn a_task_whose_agent_was_stopped_did_start() {

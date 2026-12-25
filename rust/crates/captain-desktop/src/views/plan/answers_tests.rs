@@ -57,7 +57,7 @@ fn click(handle: WindowHandle<Root>, id: String, cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_settled_answer_shows_whole_until_it_is_read(cx: &mut TestAppContext) {
     for by in ["plan-answer-read", "plan-card"] {
-        let (handle, page, _) = open_demo(1200., 2400., cx);
+        let (handle, page, _) = open_demo(2000., 2400., cx);
         cx.update(|cx| cx.set_global(Answers::default()));
         answered(&page, "2026-12-24T04:00:00.000Z", cx);
         let (head, tall) = seen(handle, cx);
@@ -87,7 +87,7 @@ fn a_settled_answer_shows_whole_until_it_is_read(cx: &mut TestAppContext) {
 /// The arrows lead to it too, and on from it once it is read.
 #[gpui_kit::test]
 fn the_arrows_go_to_a_new_answer(cx: &mut TestAppContext) {
-    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let (handle, page, _) = open_demo(2000., 2400., cx);
     cx.update(|cx| cx.set_global(Answers::default()));
     answered(&page, "2026-12-24T04:00:00.000Z", cx);
     click(handle, "plan-prev-comment".into(), cx);
@@ -101,7 +101,7 @@ fn the_arrows_go_to_a_new_answer(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_was_read_stays_read(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let (handle, page, _) = open_demo(2000., 2400., cx);
     let restart = |cx: &mut TestAppContext| {
         cx.update(|cx| {
             if cx.has_global::<Answers>() {
@@ -128,7 +128,7 @@ fn what_was_read_stays_read(cx: &mut TestAppContext) {
 /// The bar names the latest first, whatever its place in the plan.
 #[gpui_kit::test]
 fn the_latest_answer_comes_first(cx: &mut TestAppContext) {
-    let (_, page, _) = open_demo(1200., 2400., cx);
+    let (_, page, _) = open_demo(2000., 2400., cx);
     cx.update(|cx| cx.set_global(Answers::default()));
     answered(&page, "2026-12-24T04:00:00.000Z", cx);
     let (first, second) = cx.update(|cx| {

@@ -451,8 +451,10 @@ impl Leaders {
                 }
             }
             // Not while its last check's failure is open: checking again before anyone acted on
-            // it would only fail again.
+            // it would only fail again. A draft has nothing to check: its leader folded the only
+            // subtask back into it (Mac mini, 12/25).
             if open.is_empty()
+                && root.task.phase == TaskPhase::Approved
                 && failed_check.is_none()
                 && !self.not_joined(&below)?
                 && self.lock().told_done.insert(root.task.id.clone())
@@ -674,7 +676,8 @@ impl Leaders {
             brief.push_str("\n\n");
             brief.push_str(&e);
         }
-        let (model, effort) = model_and_effort(&self.store, &root.task, RunRole::Leader)?;
+        let (model, effort) =
+            model_and_effort(&self.rt, &self.store, &root.task, RunRole::Leader).await?;
         let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(&root.task.id, RunRole::Leader, brief, model);
         req.effort = effort;

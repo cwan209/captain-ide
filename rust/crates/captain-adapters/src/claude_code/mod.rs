@@ -129,6 +129,23 @@ pub(crate) fn approval_reply(decision: &ApprovalDecision) -> String {
         .to_string()
 }
 
+pub(crate) fn posting(signal: &str, payload: &serde_json::Value) -> Option<Posting> {
+    let is = |key: &str, what: &str| payload.get(key).and_then(|v| v.as_str()) == Some(what);
+    if signal != "PreToolUse" || !is("tool_name", "Bash") {
+        return None;
+    }
+    gh_post::posting(payload.pointer("/tool_input/command")?.as_str()?)
+}
+
+pub(crate) fn refusal_reply(why: &str) -> String {
+    json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": why,
+    }})
+    .to_string()
+}
+
 pub(crate) fn prompt_note_reply(note: &str) -> String {
     json!({ "hookSpecificOutput": {
         "hookEventName": "UserPromptSubmit",
@@ -312,22 +329,11 @@ impl Adapter for ClaudeCode {
     }
 
     fn posting(&self, signal: &str, payload: &serde_json::Value) -> Option<Posting> {
-        let is = |key: &str, what: &str| payload.get(key).and_then(|v| v.as_str()) == Some(what);
-        if signal != "PreToolUse" || !is("tool_name", "Bash") {
-            return None;
-        }
-        gh_post::posting(payload.pointer("/tool_input/command")?.as_str()?)
+        posting(signal, payload)
     }
 
     fn refusal_reply(&self, why: &str) -> Option<String> {
-        Some(
-            json!({ "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": why,
-            }})
-            .to_string(),
-        )
+        Some(refusal_reply(why))
     }
 
     fn runs_own_code(

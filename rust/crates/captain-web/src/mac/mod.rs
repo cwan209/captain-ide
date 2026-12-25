@@ -8,9 +8,11 @@
 mod delegate;
 mod view;
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
 use async_channel::Receiver;
 use block2::RcBlock;
@@ -39,7 +41,15 @@ pub struct WebPage {
     view: Retained<PageView>,
     /// The view holds it weakly.
     delegate: Retained<Delegate>,
+    at: Rc<RefCell<At>>,
+}
+
+/// Where the page is, or will be once the content rules stand.
+struct At {
+    /// Its address without a place in it.
+    file: String,
     url: Retained<NSURL>,
+    loading: bool,
 }
 
 impl std::fmt::Debug for WebPage {
@@ -61,10 +71,12 @@ impl WebPage {
     ) -> Result<(Self, Receiver<Event>), String> {
         let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
         let (folder, name) = Folder::of(file).ok_or("no such file")?;
-        let url = address(&name).ok_or("the file's name makes no address")?;
+        let file = address(&name);
+        let url = parsed(&file).ok_or("the file's name makes no address")?;
         let (tell, events) = async_channel::unbounded();
-        let delegate = Delegate::new(folder, tell, mtm);
+        let delegate = Delegate::new(folder, tell.clone(), mtm);
         let view = make_view(&delegate, mtm)?;
+        view.listen(tell);
         let ptr = NonNull::from(&*view).cast();
         // SAFETY: a live view that is in no window; only GPUI moves it from here on.
         let native = unsafe { NativeView::new(ptr, window, cx) }.map_err(|e| format!("{e:#}"))?;
@@ -72,7 +84,11 @@ impl WebPage {
             native,
             view,
             delegate,
-            url,
+            at: Rc::new(RefCell::new(At {
+                file,
+                url,
+                loading: false,
+            })),
         };
         page.fence_then_load(mtm)?;
         Ok((page, events))
@@ -96,8 +112,30 @@ impl WebPage {
 
     /// Text and all else this many times its size.
     pub fn zoom(&self, times: f32) {
+        self.view.zoom(times.into());
+    }
+
+    /// Lays the page out `width` points wide, whatever room it has, and scales it to fit. It then
+    /// takes no size from [`Self::zoom`].
+    pub fn width(&self, width: u32) {
+        self.view.lay_out(width.into());
+    }
+
+    /// Goes to `place` in the page (`#home`), without reading the file again.
+    pub fn go(&self, place: &str) {
+        let mut at = self.at.borrow_mut();
+        let Some(url) = parsed(&format!("{}{}", at.file, fragment(place))) else {
+            return;
+        };
+        at.url = url.clone();
+        // The page may have gone elsewhere by itself, so only `WebKit` knows where it is.
         // SAFETY: see the module's comment.
-        unsafe { self.view.setPageZoom(times.into()) };
+        let loading = at.loading && unsafe { self.view.URL() }.as_deref() != Some(&*url);
+        // `WebKit` may ask the delegate at once.
+        drop(at);
+        if loading {
+            load(&self.view, &url);
+        }
     }
 
     /// Whether a page that has dark colours of its own shows them.
@@ -116,7 +154,10 @@ impl WebPage {
 
     /// Reads the file again.
     pub fn reload(&self) {
-        load(&self.view, &self.url);
+        // Loading the address again would only go to its place in the page as it is. Before the first
+        // load there is nothing to do.
+        // SAFETY: see the module's comment.
+        unsafe { self.view.reload() };
     }
 
     /// Nothing is loaded before the content rules stand: without them the page could reach this
@@ -125,7 +166,7 @@ impl WebPage {
         // SAFETY: see the module's comment.
         let store = unsafe { WKContentRuleListStore::defaultStore(mtm) }
             .ok_or("no place for the content rules")?;
-        let (view, url) = (self.view.clone(), self.url.clone());
+        let (view, at) = (self.view.clone(), self.at.clone());
         let delegate = self.delegate.clone();
         let ready = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
             // SAFETY: `WebKit` passes live objects or null, on the main thread.
@@ -140,6 +181,11 @@ impl WebPage {
                 let controller = view.configuration().userContentController();
                 controller.addContentRuleList(list);
             }
+            let url = {
+                let mut at = at.borrow_mut();
+                at.loading = true;
+                at.url.clone()
+            };
             load(&view, &url);
         });
         // SAFETY: the block takes what this method hands over, and the store keeps it.
@@ -211,15 +257,32 @@ fn load(view: &PageView, url: &NSURL) {
 }
 
 /// The page's address, its name encoded.
-fn address(name: &str) -> Option<Retained<NSURL>> {
-    let mut url = format!("{SCHEME}://{HOST}/");
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte) {
-            url.push(byte.into());
+fn address(name: &str) -> String {
+    format!("{SCHEME}://{HOST}/{}", encoded(name, b"/-_.~"))
+}
+
+/// `#home` or `home` as the end of an address. What is encoded already stays as it is.
+fn fragment(place: &str) -> String {
+    match place.strip_prefix('#').unwrap_or(place) {
+        // Without the `#` the file would be read again.
+        "" => "#".to_owned(),
+        place => format!("#{}", encoded(place, b"/-_.~?=&!:,;+%")),
+    }
+}
+
+fn encoded(text: &str, kept: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || kept.contains(&byte) {
+            out.push(byte.into());
         } else {
             // Writing to a string never fails.
-            let _ = write!(url, "%{byte:02X}");
+            let _ = write!(out, "%{byte:02X}");
         }
     }
-    NSURL::URLWithString(&NSString::from_str(&url))
+    out
+}
+
+fn parsed(url: &str) -> Option<Retained<NSURL>> {
+    NSURL::URLWithString(&NSString::from_str(url))
 }

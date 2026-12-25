@@ -134,6 +134,7 @@ impl Translator {
     pub fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent> {
         match raw {
             RawSignal::Hook { name, data } => self.hook(name, data, ctx).unwrap_or_default(),
+            RawSignal::Log(_) => Vec::new(),
             RawSignal::Stream { data } => self.stream(data, ctx.run_id).unwrap_or_default(),
             RawSignal::Screen(probe) => {
                 if is_trust_dialog(probe) {

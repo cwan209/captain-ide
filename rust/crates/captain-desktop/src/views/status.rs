@@ -56,7 +56,7 @@ impl Status {
     #[must_use]
     pub fn work(d: &Data, n: &Node) -> Self {
         match Self::now(d, n) {
-            Self::Idle if d.between.contains(&n.id) => Self::Running,
+            Self::Idle | Self::Todo if d.between.contains(&n.id) => Self::Running,
             status => status,
         }
     }
@@ -118,6 +118,12 @@ impl Status {
             _ if worked_on(d, n) => Self::Idle,
             _ => Self::Todo,
         }
+    }
+
+    /// Not begun, or held up by something else: nothing to look at yet, so its name is quiet.
+    #[must_use]
+    pub fn is_later(self) -> bool {
+        matches!(self, Self::Blocked | Self::Draft | Self::Todo)
     }
 
     #[must_use]

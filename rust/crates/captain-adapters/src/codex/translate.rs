@@ -5,11 +5,11 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{price, screen};
+use super::{price, screen, session_log};
 use crate::claude_code::translate::Translator;
 use crate::types::{
     AgentEvent, BlockedKind, ErrorKind, RawSignal, Ref, RefKind, RunContext, RunState,
-    SessionSource, ToolStep, UsageSource,
+    SessionSource, ToolStep, ToolTalk, UsageSource,
 };
 
 /// How Codex names the tool that changes files.
@@ -17,7 +17,8 @@ const PATCH: &str = "apply_patch";
 /// How everything else here calls it.
 const EDIT: &str = "Edit";
 
-/// Codex tries a request this often before it gives the turn up.
+/// Codex tries a request this often before it gives the turn up, unless the person's config sets
+/// fewer: its log has that failure ([`session_log::failed`]).
 const TRIES: u64 = 6;
 
 /// Context windows (its model pages, 12/2026).
@@ -40,7 +41,13 @@ pub(super) fn translate(
             events
         }
         RawSignal::Screen(probe) => on_screen(probe, ctx).into_iter().collect(),
-        RawSignal::Stream { .. } => Vec::new(),
+        // A log read a moment after the turn ended tells what is known.
+        RawSignal::Log(log) if ctx.state == RunState::Working => session_log::failed(log)
+            .as_deref()
+            .map(gave_up)
+            .into_iter()
+            .collect(),
+        RawSignal::Log(_) | RawSignal::Stream { .. } => Vec::new(),
     }
 }
 
@@ -162,22 +169,28 @@ fn context(data: &Value) -> Option<AgentEvent> {
     })
 }
 
+const BUSY: [&str; 6] = [
+    "high demand",
+    "status 5",
+    "stream disconnected",
+    "error sending request",
+    "timed out",
+    "timeout",
+];
+
+/// A request that failed for good, unless Codex tries it again.
 fn failure(data: &Value) -> Option<AgentEvent> {
     let said = data["error"].as_str().unwrap_or("the request failed");
     let low = said.to_lowercase();
+    let retried = BUSY.iter().any(|w| low.contains(w)) || low.contains("unexpected status");
+    let again = retried && data["attempt_number"].as_u64().is_some_and(|n| n < TRIES);
+    (!again).then(|| gave_up(said))
+}
+
+fn gave_up(said: &str) -> AgentEvent {
+    let low = said.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    let busy = has(&[
-        "high demand",
-        "status 5",
-        "stream disconnected",
-        "error sending request",
-        "timed out",
-        "timeout",
-    ]);
-    let retried = busy || has(&["unexpected status"]);
-    if retried && data["attempt_number"].as_u64().is_some_and(|n| n < TRIES) {
-        return None;
-    }
+    let busy = has(&BUSY);
     let kind = if busy {
         ErrorKind::Api
     } else if has(&["status 401", "sign in again", "log in again"]) {
@@ -188,11 +201,32 @@ fn failure(data: &Value) -> Option<AgentEvent> {
         // Also a used-up limit: a rate limit would hold back every agent, Claude's too.
         ErrorKind::Other
     };
-    Some(AgentEvent::Error {
+    AgentEvent::Error {
         kind,
         message: format!("Codex: {said}"),
         retryable: busy,
-    })
+    }
+}
+
+/// A call that starts or ends, from the hooks: Codex has no stream to read it from.
+pub(super) fn tool_talk(raw: &RawSignal) -> Option<ToolTalk> {
+    let RawSignal::Hook { name, data } = raw else {
+        return None;
+    };
+    let id = data["tool_use_id"].as_str()?.to_owned();
+    let tool = data["tool_name"].as_str().unwrap_or("?");
+    match name.as_str() {
+        "PreToolUse" => {
+            let what = data["tool_input"]["command"].as_str().unwrap_or_default();
+            let what = format!("{tool}: {what}");
+            Some(ToolTalk::Starts { id, what })
+        }
+        "PostToolUse" => Some(ToolTalk::Ends {
+            id,
+            result: data["tool_response"].to_string(),
+        }),
+        _ => None,
+    }
 }
 
 /// As Claude's, but for how tests ended, which Codex does not say.
@@ -213,4 +247,32 @@ pub(super) fn tool_step(raw: &RawSignal) -> Option<ToolStep> {
         ToolStep::TestsPass => ToolStep::Other,
         other => other,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_command_is_heard_when_it_starts_and_when_it_ends() {
+        let hook = |name: &str| RawSignal::Hook {
+            name: name.to_owned(),
+            data: json!({
+                "tool_use_id": "c1", "tool_name": "Bash",
+                "tool_input": {"command": "make test"}, "tool_response": "ok",
+            }),
+        };
+        let (id, what) = ("c1".to_owned(), "Bash: make test".to_owned());
+        assert_eq!(
+            tool_talk(&hook("PreToolUse")),
+            Some(ToolTalk::Starts { id, what })
+        );
+        let (id, result) = ("c1".to_owned(), "\"ok\"".to_owned());
+        assert_eq!(
+            tool_talk(&hook("PostToolUse")),
+            Some(ToolTalk::Ends { id, result })
+        );
+        assert_eq!(tool_talk(&hook("Stop")), None);
+    }
 }

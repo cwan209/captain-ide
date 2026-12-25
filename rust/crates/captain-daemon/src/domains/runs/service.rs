@@ -32,6 +32,7 @@ mod approvals;
 mod drafts;
 pub mod early_exit;
 mod early_signal;
+mod failed_in_log;
 mod failed_turn;
 mod follow_up;
 mod held;
@@ -186,7 +187,8 @@ pub struct RunsOptions {
     pub worktrees_dir: PathBuf,
     pub backups_dir: PathBuf,
     pub cap_path: String,
-    pub agent_path: Option<String>,
+    /// Programs named by hand, by adapter id.
+    pub agent_paths: BTreeMap<String, String>,
     pub sandbox: Option<SandboxEnv>,
     pub host_env: BTreeMap<String, String>,
     pub default_model: String,
@@ -471,6 +473,7 @@ fn source_name(raw: &RawSignal) -> (&'static str, String) {
                 .to_owned(),
         ),
         RawSignal::Screen(_) => ("screen", "probe".to_owned()),
+        RawSignal::Log(_) => ("log", "turn".to_owned()),
     }
 }
 

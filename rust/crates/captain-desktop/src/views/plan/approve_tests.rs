@@ -53,7 +53,7 @@ impl Page {
     /// Clicks the page's plain text, so no box has the keyboard.
     fn leave_box(&self, cx: &mut TestAppContext) {
         self.window(cx, |w, cx| {
-            let focus = self.view.read(cx).focus_handle();
+            let focus = self.view.read(cx).focus_handle(cx);
             w.focus(&focus, cx);
         });
     }
@@ -134,6 +134,7 @@ fn cmd_enter_sends_the_comment(cx: &mut TestAppContext) {
 
 fn thread(comments: &[(&str, &str)], state: &str) -> Thread {
     Thread {
+        spot: None,
         id: "c_0001".into(),
         task_id: "t_0001".into(),
         field: Field::PlanProse,
