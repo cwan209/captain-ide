@@ -16,6 +16,10 @@ const WIDEST: usize = 280;
 /// All the person reads of one task, drawings not counted.
 const LONGEST: usize = 1_200;
 
+/// Rows of one table, its head and the line under it not counted. The guide says eight. A real leader
+/// listed fifteen rules of a calendar, and the two that mattered were among them (12/25).
+const MOST_ROWS: usize = 10;
+
 /// One sentence for each draft whose brief the person cannot read easily, and one with the way
 /// out. The top task is left out: its brief is what the person asked for.
 pub(super) fn hard_to_read(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
@@ -50,6 +54,7 @@ fn faults(brief: &str) -> Vec<String> {
     let person = for_the_person(brief).0;
     let (mut code, mut unknown) = (false, false);
     let (mut all, mut widest, mut paragraph) = (0, 0, 0);
+    let (mut rows, mut most) = (0_usize, 0);
     let mut fence: Option<(bool, String)> = None;
     for line in person.lines().map(str::trim) {
         if let Some(lang) = line.strip_prefix("```") {
@@ -67,6 +72,8 @@ fn faults(brief: &str) -> Vec<String> {
         } else {
             let w = width(line);
             all += w;
+            rows = if line.starts_with('|') { rows + 1 } else { 0 };
+            most = most.max(rows);
             // A list item, a heading and a table's row stand on their own.
             let own = line.is_empty() || line.starts_with(['-', '*', '#', '|']) || numbered(line);
             paragraph = if own { 0 } else { paragraph } + if line.starts_with('|') { 0 } else { w };
@@ -77,6 +84,7 @@ fn faults(brief: &str) -> Vec<String> {
         (code, "code, which is for the agent (a data model is an `erDiagram`)"),
         (unknown, "a drawing the app cannot show (it draws `flowchart`, `sequenceDiagram` and `erDiagram`)"),
         (widest > WIDEST, "a long block of text; make it one or two sentences, and a table where it names several things"),
+        (most > MOST_ROWS + 2, "a table of more than ten rows; put what belongs together in one row, and move small limits and usual practice below the line"),
         (all > LONGEST, "too long to read before a decision; draw what is a flow or a structure, and keep only what the person may want to change"),
     ]
     .into_iter()
@@ -108,6 +116,14 @@ mod tests {
         assert!(faults("Short.").is_empty());
         // As many short points as they like, as long as the whole stays short.
         assert!(faults(&"- a point of some length\n".repeat(20)).is_empty());
+    }
+
+    #[test]
+    fn a_long_table_hides_the_rows_that_matter() {
+        let table = |rows| format!("| a | b |\n|---|---|\n{}", "| x | y |\n".repeat(rows));
+        assert!(faults(&table(10)).is_empty());
+        assert!(faults(&format!("{}\n{}", table(6), table(6))).is_empty());
+        assert!(faults(&table(11))[0].starts_with("a table of more than ten rows"));
     }
 
     #[test]

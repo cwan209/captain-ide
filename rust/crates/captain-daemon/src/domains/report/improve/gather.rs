@@ -4,14 +4,18 @@
 #![allow(clippy::cast_precision_loss)]
 
 use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write as _;
 
-use captain_core::{Ask, AskKind, AskState, Core, Run, RunPurpose, Task, TaskPhase};
+use captain_core::{
+    Ask, AskKind, AskState, Core, Run, RunPurpose, RunRole, Task, TaskPhase, Verdict,
+};
 use captain_protocol::CaptainError;
 
 use super::super::build::{RunInput, build_run};
 use super::super::{Report, build::DEFAULT_MAX_SEGMENTS};
 use super::facts::{Cost, Fact, FactKind, Facts};
 use super::families::family;
+use super::pace::{Span, again, at_once};
 use super::turns::{Turn, turns};
 use crate::clock::ms_from_iso;
 use crate::domains::text::clip;
@@ -20,6 +24,7 @@ use crate::domains::text::clip;
 const MOST_TASKS: usize = 30;
 const MOST_CALLS: usize = 60;
 const MOST_CHECKS: usize = 30;
+const MOST_AGAIN: usize = 10;
 const MOST_FAMILIES: usize = 6;
 /// In fewer runs, a repetition is chance.
 const RUNS_FOR_A_FAMILY: usize = 3;
@@ -29,6 +34,7 @@ const EXAMPLE_RUNS: usize = 4;
 const COMMANDS_BEFORE: usize = 2;
 const COMMANDS_FROM: usize = 5;
 const EXAMPLE_CHARS: usize = 400;
+const LONG_SLEEP_MS: u64 = 60_000;
 
 /// One run's turns, and whose they are.
 struct RunTurns {
@@ -43,6 +49,8 @@ struct Family {
     runs: usize,
     turns: usize,
     cost: Cost,
+    /// Milliseconds of `sleep` written into its commands.
+    slept: u64,
     /// One for each run.
     examples: Vec<Vec<String>>,
 }
@@ -54,7 +62,7 @@ fn role_of(run: &Run) -> String {
     }
 }
 
-fn duration(ms: u64) -> String {
+pub(super) fn duration(ms: u64) -> String {
     match ms / 1000 {
         s @ 0..120 => format!("{s} s"),
         s @ 120..7200 => format!("{} min", s / 60),
@@ -108,6 +116,21 @@ fn called_back(a: &Ask, task: &Task) -> Fact {
     }
 }
 
+/// What the commands say they sleep; a loop counts once, a branch not taken counts too.
+fn slept(commands: &[String]) -> u64 {
+    let words = commands.iter().flat_map(|c| {
+        c.split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|' | '(' | ')'))
+            .filter(|w| !w.is_empty())
+    });
+    let next = words.clone().skip(1);
+    words
+        .zip(next)
+        .filter(|(w, _)| *w == "sleep")
+        .filter_map(|(_, s)| s.parse::<u64>().ok())
+        .map(|s| s.saturating_mul(1000))
+        .fold(0, u64::saturating_add)
+}
+
 /// What a run did around the command at `first`, the first of its kind.
 fn example(commands: &[&str], first: usize) -> Vec<String> {
     let from = first.saturating_sub(COMMANDS_BEFORE);
@@ -141,6 +164,7 @@ fn repeated(all: &[RunTurns]) -> Vec<Fact> {
                 let f = families.entry(k).or_default();
                 f.turns += 1;
                 f.cost.add(&t.cost);
+                f.slept += slept(&t.commands).min(t.cost.ms);
             }
         }
     }
@@ -154,12 +178,20 @@ fn repeated(all: &[RunTurns]) -> Vec<Fact> {
         .take(MOST_FAMILIES)
         .map(|(name, f)| {
             let mut text = format!(
-                "`{name}` in {} runs: {} turns, {}, ${:.2}. How some of the runs began it:",
+                "`{name}` in {} runs: {} turns, {}, ${:.2}.",
                 f.runs,
                 f.turns,
                 duration(f.cost.ms),
                 f.cost.usd
             );
+            if f.slept >= LONG_SLEEP_MS {
+                let _ = write!(
+                    text,
+                    " Up to {} of it was `sleep` that the agents wrote.",
+                    duration(f.slept)
+                );
+            }
+            text.push_str(" How some of the runs began it:");
             // Spread over all of them, so that they show what tasks far apart have in common.
             let step = f.examples.len().div_ceil(EXAMPLE_RUNS).max(1);
             for e in f.examples.iter().step_by(step) {
@@ -229,6 +261,24 @@ fn spent(all: &[RunTurns], usd: f64) -> Vec<Fact> {
         .collect()
 }
 
+/// Its worker runs and its checks, on the clock. An eval runs one task several times on purpose.
+fn on_the_clock(run: &Run, task: &Task, verdicts: &[Verdict], now: i64) -> Option<Span> {
+    let counts = match run.role {
+        RunRole::Worker | RunRole::Verifier => run.purpose.is_none() && run.trial_id.is_none(),
+        _ => false,
+    };
+    let check = verdicts
+        .iter()
+        .find(|v| v.verifier_run_id.as_ref() == Some(&run.id));
+    Some(Span {
+        task_id: task.id.clone(),
+        title: task.title.clone(),
+        from: ms_from_iso(&run.created_at).filter(|_| counts)?,
+        to: run.ended_at.as_deref().and_then(ms_from_iso).unwrap_or(now),
+        check: check.map(|v| v.result),
+    })
+}
+
 impl Report {
     /// The top-level task above `task_id`: only it knows its repository.
     pub(super) fn top_of(&self, task_id: &str) -> Result<Task, CaptainError> {
@@ -284,6 +334,8 @@ impl Report {
         let mut out = Facts::default();
         let mut all = Vec::new();
         let mut checks = Vec::new();
+        let mut pace = Vec::new();
+        let mut redone = Vec::new();
         for root in self.tasks_beside(task_id)? {
             if out.tasks.len() == MOST_TASKS {
                 break;
@@ -296,10 +348,19 @@ impl Report {
             };
             let after = |a: &Ask| approved.as_ref().is_some_and(|at| a.created_at > *at);
             let mut started = false;
+            let (mut workers, mut verifiers) = (Vec::new(), Vec::new());
             let mut seen = HashSet::new();
             for t in self.subtree(&root.id)? {
+                let verdicts = self.store.query(|c| c.verdict_list(&t.task.id))?;
                 for run in self.runs_of(&t.task.id)? {
                     started = true;
+                    if let Some(span) = on_the_clock(&run, &t.task, &verdicts, now) {
+                        if run.role == RunRole::Worker {
+                            workers.push(span);
+                        } else {
+                            verifiers.push(span);
+                        }
+                    }
                     out.usd += run.cost_usd.unwrap_or(0.0);
                     all.push(self.turns_of(run, now));
                 }
@@ -321,11 +382,19 @@ impl Report {
                     }
                 }
             }
+            if let Some(at) = approved.as_deref().and_then(ms_from_iso) {
+                pace.extend(at_once(&root.id, &root.title, at, &workers));
+            }
+            redone.extend(again(&workers, &verifiers));
             if started {
                 out.tasks.push((root.id, root.title));
             }
         }
         out.facts.truncate(MOST_CALLS);
+        out.facts.extend(pace);
+        redone.sort_by_key(|f| std::cmp::Reverse(f.cost.ms));
+        redone.truncate(MOST_AGAIN);
+        out.facts.extend(redone);
         out.facts.extend(repeated(&all));
         out.facts.extend(woken(&all));
         checks.truncate(MOST_CHECKS);
@@ -333,5 +402,16 @@ impl Report {
         let usd = out.usd;
         out.facts.extend(spent(&all, usd));
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slept;
+
+    #[test]
+    fn it_adds_up_what_commands_sleep() {
+        let commands = ["sleep 75; open x && (sleep 5)", "echo sleepy sleep $N"];
+        assert_eq!(slept(&commands.map(str::to_owned)), 80_000);
     }
 }

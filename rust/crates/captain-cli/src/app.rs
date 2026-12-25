@@ -356,7 +356,7 @@ fn call_method(
     let api = Api::get()?;
     let cmd = &instead_of(api, cmd, rest, globals)?;
     let mut params = parse_params(cmd, rest, globals, ctx.files)?;
-    if cmd.method == "task.report" && params["lang"].is_null() {
+    if matches!(cmd.method.as_str(), "task.report" | "task.improve") && params["lang"].is_null() {
         // The protocol's own default is Chinese.
         params["lang"] = "en".into();
     }
@@ -404,6 +404,7 @@ fn call_method(
         crate::wiki::render(&cmd.method, &result)
             .or_else(|| crate::result::render(&cmd.method, &result))
             .or_else(|| crate::steps::render(&cmd.method, &result))
+            .or_else(|| crate::improve::render(&cmd.method, &result))
             .or_else(|| {
                 let person = std::io::IsTerminal::is_terminal(&std::io::stdout());
                 person.then(|| {

@@ -21,7 +21,7 @@ const LABELS: [(&str, &str); 7] = [
         "_One draft PR per task below; in a part marked “a PR per task”, one for each task inside it instead. Each is based on the task it comes after, or on the default branch. The plan as a whole opens no PR._", // lang: as-is
         "_下面每个任务各开一个草稿 PR；标着「每个任务一个 PR」的部分，改成里面每个任务各开一个。有先后的叠在前一个任务的 PR 上，其余对默认分支。整个计划自己不开 PR。_", // lang: as-is
     ),
-    ("**Done when**", "**完成条件**"),              // lang: as-is
+    ("**Done when**", "**Acceptance Criteria**"), // lang: as-is
     ("_No plan prose yet._", "_还没有计划说明。_"), // lang: as-is
 ];
 
@@ -304,7 +304,7 @@ mod tests {
         let s = shown(MD);
         assert_eq!(
             s.text,
-            "# 登录\n\n## 计划\n\n先做后端\n\n## 任务\n\n### 1 后端\n\n**完成条件**\n\n能登录\n"
+            "# 登录\n\n## 计划\n\n先做后端\n\n## 任务\n\n### 1 后端\n\n**Acceptance Criteria**\n\n能登录\n"
         );
         assert_eq!(shown("_No plan prose yet._").text, "_还没有计划说明。_");
     }

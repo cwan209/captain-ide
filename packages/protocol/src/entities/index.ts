@@ -11,3 +11,4 @@ export * from './result.ts';
 export * from './trial.ts';
 export * from './wiki.ts';
 export * from './lesson.ts';
+export * from './improve.ts';

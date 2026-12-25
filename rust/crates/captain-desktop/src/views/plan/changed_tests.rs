@@ -85,6 +85,20 @@ fn every_kind_of_change_to_the_tasks_is_named() {
     );
 }
 
+/// The page does not show them, so there would be nothing to see for "changed" (12/25).
+#[test]
+fn details_for_the_agent_only_say_that_they_changed() {
+    let mut d = plan("x");
+    d.nodes[1].brief = "能登录\n\n## For the agent\n用 `scrypt`".into();
+    let read = Read::of(&d, &HashMap::new()).unwrap();
+    let mut now = d.clone();
+    now.nodes[1].brief = "能登录\n\n## For the agent\n用 `argon2`".into();
+    let c = read.changes(&now, &HashMap::new());
+    assert_eq!(c[0].lines.len(), 1);
+    assert_eq!(c[0].lines[0].0, Mark::Note);
+    assert!(!c[0].lines[0].1.contains("argon2"));
+}
+
 #[test]
 fn the_persons_own_changes_are_no_news() {
     let mut d = plan("x");
