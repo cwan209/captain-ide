@@ -23,11 +23,13 @@ const creates = (w: World) =>
   (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] === 'create');
 
 /** A finished task with its PR opened, as #1. */
-async function shipped(): Promise<{ w: World; task: Task; branch: string }> {
+async function shipped(
+  env: Record<string, string> = {},
+): Promise<{ w: World; task: Task; branch: string }> {
   const w = await world({
     github: { viewer: 'luke' },
     agents: { worker: 'commit-more', verifier: 'verify-pass' },
-    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', ...env },
   });
   const { task } = await w.capJson<{
     task: Task;
@@ -64,6 +66,25 @@ const past = (branch: string, state: 'OPEN' | 'MERGED' | 'CLOSED', headSha: stri
   state,
   headSha,
 });
+
+// Real Claude, 12/25: "desk: add 'renewals --by-street' …" became "Sort renewals by street" on main.
+test.skipIf(!realDaemonAvailable())(
+  'an open PR keeps the title that says what it changes when its task gets a small subtask',
+  { timeout: 180_000 },
+  async () => {
+    const { w, task } = await shipped({ CAPTAIN_SCHEDULER: '1' });
+    const { task: part } = await w.capJson<{
+      task: Task;
+    }>`task new Tidy --parent ${task.id} --phase approved --brief hi --acceptance ok`;
+    const edits = () => (w.github?.calls() ?? []).filter((a) => a[2] === 'PATCH');
+    const body = () =>
+      edits()
+        .at(-1)
+        ?.find((a) => a.startsWith('body=')) ?? '';
+    await until('its text to tell of the subtask', () => Promise.resolve(body().includes(part.id)));
+    expect(edits().at(-1)).toContain(`title=work on ${task.id}`);
+  },
+);
 
 // Real Claude, 12/23: the second PR showed the first one's work, and its text did not say so.
 test.skipIf(!realDaemonAvailable())(
