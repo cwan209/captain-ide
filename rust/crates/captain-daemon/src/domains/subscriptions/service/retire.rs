@@ -49,7 +49,7 @@ fn settles(kind: &str, trouble: &str) -> bool {
 }
 
 impl Subscriptions {
-    fn open_user_asks(&self) -> Result<Vec<Ask>, CaptainError> {
+    pub(super) fn open_user_asks(&self) -> Result<Vec<Ask>, CaptainError> {
         self.store.query(|c| {
             c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
@@ -59,7 +59,7 @@ impl Subscriptions {
         })
     }
 
-    fn dismiss(&self, id: &str, reason: String) -> Result<(), CaptainError> {
+    pub(super) fn dismiss(&self, id: &str, reason: String) -> Result<(), CaptainError> {
         let p = captain_core::domains::asks::DismissParams {
             id: id.to_owned(),
             reason: Some(reason),
@@ -118,6 +118,7 @@ impl Subscriptions {
     /// has polled since the ask was filed, so an item is never "missing" just because nobody
     /// looked yet.
     pub fn retire_finished(&self) -> Result<(), CaptainError> {
+        self.retire_stuck()?;
         let open = self.open_user_asks()?;
         let sources: HashMap<String, captain_core::Source> = self
             .store

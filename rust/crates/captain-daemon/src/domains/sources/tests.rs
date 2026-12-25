@@ -650,3 +650,40 @@ async fn a_pr_that_quoll_merged_is_looked_at_at_once() {
     assert_eq!(gh.calls(), 3, "GitHub asked for a pause");
     h.domain.clone().stop().await;
 }
+
+/// Five PRs were five cards since the Mac that tests them was full (Luke, 12/25).
+#[tokio::test]
+async fn a_check_that_could_not_run_is_held_back_for_half_an_hour() {
+    let gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let poll = || async {
+        let got = h.ok("source.poll", json!({"source": "mine"})).await;
+        let kinds = got["changes"].as_array().unwrap().iter();
+        kinds.map(|c| c["kind"].clone()).collect::<Vec<_>>()
+    };
+    poll().await;
+    // One answer for both questions: the PRs, and the checks of a commit.
+    let red = |state: &str| {
+        let commits = json!({"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]});
+        let mut out: Value =
+            serde_json::from_str(&answer(vec![pr(json!({"commits": commits}))]).stdout).unwrap();
+        out["data"]["repository"] = json!({"object": {"statusCheckRollup": {"contexts": {"nodes":
+            [{"context": "mac", "state": state, "description": "only 27 GB free"}]}}}});
+        GhOutput {
+            code: 0,
+            stdout: out.to_string(),
+            stderr: String::new(),
+        }
+    };
+    gh.set(red("ERROR"));
+    assert!(poll().await.is_empty());
+    h.rt.clock.advance(29 * 60_000);
+    assert!(poll().await.is_empty());
+    h.rt.clock.advance(2 * 60_000);
+    assert_eq!(poll().await, ["pr.ci_stuck"]);
+    assert!(poll().await.is_empty(), "once");
+    gh.set(red("FAILURE"));
+    assert_eq!(poll().await, ["pr.ci_failed"]);
+}

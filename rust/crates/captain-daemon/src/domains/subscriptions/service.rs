@@ -20,6 +20,7 @@ use crate::config::DaemonConfig;
 use crate::domain::BoxFuture;
 use crate::domains::git::ship::outgrown::looks_after;
 use crate::domains::sources::failing;
+use crate::domains::sources::stuck::CI_STUCK;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -29,6 +30,7 @@ mod escalate;
 mod foreign;
 mod restart;
 mod retire;
+mod stuck;
 mod unheard;
 mod wake;
 pub use restart::{Fired, Unrouted};
@@ -454,6 +456,7 @@ impl Subscriptions {
     /// `done`: what was already made to happen for these changes, before a restart.
     pub fn handle(&self, observed: &[Observed], done: &HashSet<Fired>) -> Result<(), CaptainError> {
         self.retire_stale(observed)?;
+        self.cannot_run(observed)?;
         let mut per_source: HashMap<&str, usize> = HashMap::new();
         for o in observed {
             *per_source.entry(o.source_id.as_str()).or_insert(0) += 1;
@@ -467,7 +470,7 @@ impl Subscriptions {
         let heard = self.known_approvals(observed)?;
         let mut asked: HashSet<String> = HashSet::new();
         let mut stormed: Vec<&str> = Vec::new();
-        for o in observed {
+        for o in observed.iter().filter(|o| o.change.kind != CI_STUCK) {
             let storm = per_source.get(o.source_id.as_str()).copied().unwrap_or(0)
                 > self.cfg.storm_threshold;
             let subs = self.matching(o, false)?;

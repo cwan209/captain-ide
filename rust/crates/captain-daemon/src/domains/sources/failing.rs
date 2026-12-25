@@ -19,10 +19,11 @@ const NAME_CHARS: usize = 80;
 const QUERY: &str = "query($owner: String!, $name: String!, $sha: GitObjectID!) {
   repository(owner: $owner, name: $name) { object(oid: $sha) { ... on Commit {
     statusCheckRollup { contexts(first: 100) { nodes {
-      ... on CheckRun { name conclusion } ... on StatusContext { context state }
+      ... on CheckRun { name conclusion } ... on StatusContext { context state description }
     } } } } } } }";
 
-/// Adds `failing`, the names of the failed checks, to each `pr.ci_failed` of `changes`. Without an
+/// Adds `failing`, the names of the failed checks, to each `pr.ci_failed` of `changes`, and `stuck`,
+/// what the first of them says of it, when none of them failed and all could not run. Without an
 /// answer from GitHub the change stays as it is.
 pub async fn name<'a>(
     gh: &GhFn,
@@ -37,12 +38,15 @@ pub async fn name<'a>(
         let Ok(out) = tokio::time::timeout(timeout, gh(args, input)).await else {
             return;
         };
-        let names =
-            serde_json::from_str::<Value>(&out.stdout).map_or_else(|_| vec![], |v| failed(&v));
+        let answer = serde_json::from_str::<Value>(&out.stdout).unwrap_or_default();
+        let names = failed(&answer);
         if names.is_empty() {
             tracing::warn!(item = c.item_key, "GitHub did not say which checks failed");
         } else if let Some(data) = c.change.get_mut("data").and_then(Value::as_object_mut) {
             data.insert("failing".into(), names.into());
+            if let Some(why) = stuck(&answer) {
+                data.insert("stuck".into(), why.into());
+            }
         }
     }))
     .await;
@@ -58,16 +62,17 @@ fn asks(c: &ObservedChange) -> Option<String> {
     Some(json!({"query": QUERY, "variables": variables}).to_string())
 }
 
-fn failed(answer: &Value) -> Vec<String> {
+fn text<'a>(node: &'a Value, k: &str) -> Option<&'a str> {
+    node.get(k).and_then(Value::as_str)
+}
+
+fn red(answer: &Value) -> impl Iterator<Item = &Value> {
     let nodes = answer
         .pointer("/data/repository/object/statusCheckRollup/contexts/nodes")
         .and_then(Value::as_array);
-    let mut names: Vec<String> = Vec::new();
-    for n in nodes.into_iter().flatten() {
-        let text = |k: &str| n.get(k).and_then(Value::as_str);
-        let said = text("conclusion").or_else(|| text("state"));
-        let red = matches!(
-            said,
+    nodes.into_iter().flatten().filter(|n| {
+        matches!(
+            text(n, "conclusion").or_else(|| text(n, "state")),
             Some(
                 "FAILURE"
                     | "ERROR"
@@ -76,8 +81,24 @@ fn failed(answer: &Value) -> Vec<String> {
                     | "ACTION_REQUIRED"
                     | "STARTUP_FAILURE"
             )
-        );
-        if let Some(name) = text("name").or_else(|| text("context")).filter(|_| red) {
+        )
+    })
+}
+
+/// A commit status is `failure` when what it checked is wrong and `error` when it could not check.
+/// GitHub's own check runs do not tell the two apart.
+fn stuck(answer: &Value) -> Option<String> {
+    if !red(answer).all(|n| text(n, "state") == Some("ERROR")) {
+        return None;
+    }
+    let first = red(answer).next()?;
+    Some(plain(text(first, "description").unwrap_or_default()))
+}
+
+fn failed(answer: &Value) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for n in red(answer) {
+        if let Some(name) = text(n, "name").or_else(|| text(n, "context")) {
             let name = plain(name);
             if !name.is_empty() && !names.contains(&name) {
                 names.push(name);
@@ -169,6 +190,23 @@ mod tests {
         }
         assert_eq!(told(0, nodes, "pr.conflict").await, None);
         assert_eq!(told(1, Value::Null, "pr.ci_failed").await, None);
+    }
+
+    #[test]
+    fn stuck_is_when_no_check_failed() {
+        let of = |nodes: Value| {
+            stuck(
+                &json!({"data": {"repository": {"object": {"statusCheckRollup": {"contexts": {"nodes": nodes}}}}}}),
+            )
+        };
+        let mac = json!({"context": "mac", "state": "ERROR", "description": "only 27 GB\nfree"});
+        let lint = |c: &str| json!({"name": "lint", "conclusion": c});
+        assert_eq!(
+            of(json!([lint("SUCCESS"), mac])).as_deref(),
+            Some("only 27 GB free")
+        );
+        assert_eq!(of(json!([mac, lint("FAILURE")])), None);
+        assert_eq!(of(json!([lint("SUCCESS")])), None);
     }
 
     #[tokio::test]

@@ -25,6 +25,7 @@ mod approvals;
 mod conflict_card;
 mod foreign;
 mod restart;
+mod stuck;
 mod task_prs;
 mod unheard;
 

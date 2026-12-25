@@ -17,7 +17,7 @@ fn is_default(sub: &Watch) -> bool {
 }
 
 /// Whether a task made the PR `key` on branch `head`, or has it as its own.
-fn of_a_task(c: &Core, key: &str, head: Option<&str>) -> Result<bool, CaptainError> {
+pub(super) fn of_a_task(c: &Core, key: &str, head: Option<&str>) -> Result<bool, CaptainError> {
     if let Some(head) = head
         && let Some(id) = task_of_branch(c, head)?
         // A branch can carry the id of another home's task.
@@ -36,7 +36,7 @@ fn of_a_task(c: &Core, key: &str, head: Option<&str>) -> Result<bool, CaptainErr
 }
 
 /// Whether the person named the PR in the source's config.
-fn named(source: &Source, key: &str) -> bool {
+pub(super) fn named(source: &Source, key: &str) -> bool {
     let prs = source.config.get("prs").and_then(Value::as_array);
     prs.is_some_and(|prs| prs.iter().any(|p| p.as_str() == Some(key)))
 }

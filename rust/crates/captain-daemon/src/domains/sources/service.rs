@@ -23,6 +23,7 @@ use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
 use super::reads::Reads;
+use super::stuck::Stuck;
 use super::writers::Writers;
 use super::{GhOutput, Polled};
 use crate::clock::ms_from_iso;
@@ -90,6 +91,7 @@ pub struct Sources {
     in_flight: Mutex<HashMap<String, PollFuture>>,
     pub reads: Reads,
     writers: Writers,
+    stuck: Stuck,
 }
 
 impl std::fmt::Debug for Sources {
@@ -176,6 +178,7 @@ impl Sources {
             in_flight: Mutex::new(HashMap::new()),
             reads: Reads::default(),
             writers: Writers::default(),
+            stuck: Stuck::default(),
         })
     }
 
@@ -314,6 +317,12 @@ impl Sources {
         Box::pin(shared)
     }
 
+    /// How long a check that could not run may take to run after all.
+    #[allow(clippy::cast_possible_truncation)]
+    fn stuck_ms(&self) -> i64 {
+        (self.rt.config.seconds("CAPTAIN_STUCK_CHECKS_S", 1800.0) * 1000.0) as i64
+    }
+
     async fn poll_once(
         self: Arc<Self>,
         source: Source,
@@ -362,6 +371,8 @@ impl Sources {
             .await;
         let new = changes.iter_mut().filter(|c| !baseline && is_new(&prev, c));
         failing::name(&self.gh, self.poll_timeout, new).await;
+        self.stuck
+            .hold(&source.id, now, self.stuck_ms(), &mut changes);
         if dry_run {
             let fresh = changes
                 .iter()

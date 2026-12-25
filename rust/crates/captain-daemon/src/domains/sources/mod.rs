@@ -13,6 +13,7 @@ pub mod pr_status;
 pub mod reads;
 pub mod scheduler;
 pub mod service;
+pub mod stuck;
 mod writers;
 
 use std::path::PathBuf;
