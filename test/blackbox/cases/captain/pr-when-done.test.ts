@@ -1,0 +1,140 @@
+// Luke 12/25: "merge it when it is done", said with a wish, holds for the task made from it, and
+// for no other: merged by itself once it is checked, green and without conflicts.
+import type { CaptainMessage, Task } from '@captain/protocol';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+const WISH = '加一个问候语，做完不用问我，直接合并';
+const URL = 'https://github.com/acme/app/pull/1';
+const RUN = `capi captain pr merge ${URL} --words '${WISH}`;
+const MERGE = `${RUN}'`;
+
+async function until(what: string, fn: () => Promise<boolean> | boolean): Promise<void> {
+  const end = Date.now() + 30_000;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+const rows = async (w: World) =>
+  (await w.capJson<{ items: CaptainMessage[] }>`captain history --limit 200`).items;
+
+const merges = (w: World) =>
+  (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] === 'merge').map((a) => a[2]);
+
+async function say(w: World, text: string): Promise<void> {
+  await w.capJson`captain send ${text}`;
+  await until(`"${text}" in the chat`, async () => (await rows(w)).some((m) => m.body === text));
+}
+
+/** Quoll runs `command` with its own identity, what came out. */
+async function asQuoll(w: World, command: string): Promise<string> {
+  const [script, out] = [join(w.home, 'order.sh'), join(w.home, 'order.out')];
+  rmSync(out, { force: true });
+  writeFileSync(`${script}.tmp`, `${command} >${out}.tmp 2>&1; mv ${out}.tmp ${out}\n`);
+  renameSync(`${script}.tmp`, script);
+  await until('the order', () => existsSync(out));
+  return readFileSync(out, 'utf8');
+}
+
+/** A world whose Quoll made a task from `wish`, and how its PR is shown on GitHub. */
+async function wished(wish: string) {
+  const w = await world({
+    github: { viewer: 'luke' },
+    agents: { captain: 'captain-exec', worker: 'pr-task', verifier: 'verify-pass' },
+    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+  });
+  const [loop, script] = [join(w.home, 'loop.sh'), join(w.home, 'order.sh')];
+  // It ends with the world, whose home goes away.
+  writeFileSync(
+    loop,
+    `while [ -e ${loop} ]; do\n  if [ -e ${script} ]; then mv ${script} ${script}.now; sh ${script}.now; fi\n  sleep 0.1\ndone\n`,
+  );
+  await say(w, `RUN nohup sh ${loop} >/dev/null 2>&1 &`);
+  await w.capJson`source add gh-mine --kind github-pr`;
+  // Two turns at once leave open which of them a task comes from.
+  await until('the end of that turn', async () => (await rows(w)).some((m) => m.body === 'ran it'));
+  await say(w, `${wish}\nRUN capi task new Greeting --phase approved --brief hi --acceptance ok`);
+  const find = async () =>
+    (await w.capJson<{ nodes: Task[] }>`task tree`).nodes.find((t) => t.title === 'Greeting');
+  await until('the task', async () => (await find()) !== undefined);
+  const task = await find();
+  if (task === undefined) throw new Error('no task');
+  const show = async (now: object) => {
+    const ref = branchOf(task);
+    const args = ['-C', w.repo, 'rev-parse', ref];
+    const headSha = execFileSync('git', args, { encoding: 'utf8' }).trim();
+    const pr = { repo: 'acme/app', number: 1, headRef: ref, title: 'Greeting', headSha };
+    w.github?.set([{ ...pr, ...now }]);
+    await w.capJson`source poll gh-mine`;
+  };
+  const finish = async () => {
+    await w.capJson`run start ${task.id}`;
+    const now = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    await until('the task to pass', async () => (await now()).intent === 'done');
+  };
+  const told = async (text: string) =>
+    (await rows(w)).filter((m) => m.origin === 'agent' && m.body.includes(text));
+  return { w, task, show, finish, told };
+}
+
+describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 120_000 }, () => {
+  test('holds for that task, once GitHub has nothing against it', async () => {
+    const { w, show, finish, told } = await wished(WISH);
+    expect(await asQuoll(w, MERGE)).not.toContain('已合并');
+    await finish();
+    await until('the news', async () => (await told(RUN)).length > 0);
+
+    for (const now of [
+      { checks: 'PENDING' },
+      { checks: 'FAILURE' },
+      { mergeable: 'CONFLICTING' },
+    ]) {
+      await show(now);
+      expect(await asQuoll(w, MERGE)).toContain('not merged yet');
+    }
+    expect(merges(w)).toEqual([]);
+    // Nobody asks again, so Quoll hears it when nothing is in the way.
+    const free = `Nothing is in the way of merging ${URL} any more.`;
+    expect(await told(free)).toEqual([]);
+    await show({ checks: 'SUCCESS' });
+    await until('the word that it can go on', async () => (await told(free)).length > 0);
+    expect((await told(free))[0]?.body).toContain(RUN);
+
+    // A commit the check did not see.
+    await show({ checks: 'SUCCESS', headSha: 'f'.repeat(40) });
+    expect(await asQuoll(w, MERGE)).toContain('Not done');
+    expect(merges(w)).toEqual([]);
+
+    await show({ checks: 'SUCCESS' });
+    expect(await asQuoll(w, MERGE)).toContain('已合并');
+    expect(merges(w)).toEqual([URL]);
+  });
+
+  test('does not hold for another task, nor once it is taken back', async () => {
+    const { w, show, finish, told } = await wished(WISH);
+    await finish();
+    await until('the news', async () => (await told(RUN)).length > 0);
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new Farewell --phase approved --brief bye --acceptance ok`;
+    await w.capJson`run start ${task.id}`;
+    const now = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+    await until('the other task to pass', async () => (await now()).intent === 'done');
+    const other = { repo: 'acme/app', number: 2, headRef: branchOf(task), title: 'Farewell' };
+    w.github?.set([other]);
+    const refused = await asQuoll(w, MERGE.replace('pull/1', 'pull/2'));
+    expect(refused).not.toContain('已合并');
+
+    await show({});
+    await say(w, '先别合，我想看看');
+    expect(await asQuoll(w, MERGE)).not.toContain('已合并');
+    expect(merges(w)).toEqual([]);
+  });
+});

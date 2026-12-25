@@ -93,6 +93,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, _: &WKWebView, _: Option<&WKNavigation>) {
+            self.tell(Event::Loaded);
+        }
+
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn never_came(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
             self.failed(error);

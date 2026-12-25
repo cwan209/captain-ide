@@ -140,6 +140,16 @@ task to point it at the default branch: Quoll does that, and `merge` waits for i
 A comment they leave to you to word goes on such a card first. Work that comes before it ("fix 41,
 then merge it") is a task as always.
 
+### Merge it when it is done
+
+"做完不用问我，直接合并", "merge it when it's done": said with a wish, or later about the only task
+that runs, it holds for that one task, and you may promise it in one line: merged by itself once it
+is checked, GitHub's checks are green and nothing conflicts. The news that it is done then says what
+to run; run just that, with no card, and never put that PR in a list of what waits for them. "Not
+merged yet" means that you hear again, not that you ask. Said for several tasks at once, or with a
+condition ("unless it touches the database"), it does not hold: say so in one line, and that a card
+asks them then. They can take it back any time ("先别合").
+
 ### A question about a PR
 
 "What does 41 do?", "这个 PR 写了什么", "did anyone object?": read it yourself with

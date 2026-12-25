@@ -140,6 +140,10 @@ pub(super) struct Waiting {
 }
 
 impl Waiting {
+    pub(super) fn worktrees(&self) -> Option<&Arc<Worktrees>> {
+        self.worktrees.get()
+    }
+
     fn lock(&self) -> OwnGuard<'_, Option<BTreeMap<String, Held>>> {
         own_lock::lock(&self.news)
     }
@@ -167,11 +171,18 @@ impl Captain {
         out
     }
 
-    /// What the news that a task is done also says: its open question, comments without an answer.
+    /// Whether such news about the task waits.
+    pub(super) fn done_is_held(&self, task_id: &str) -> bool {
+        self.with_waiting(|w| w.contains_key(task_id))
+    }
+
+    /// What the news that a task is done also says: its open question, comments without an answer, and
+    /// that the person said to merge it then.
     pub(super) fn left_open(&self, task_id: &str) -> String {
         self.store
             .query(|c| Ok(still_asked(c, task_id)? + &no_answer_yet(c, task_id)?))
             .unwrap_or_default()
+            + &self.to_merge(task_id).unwrap_or_default()
     }
 
     /// Whether the news that a task is done waits for the checks of its PR.
@@ -222,6 +233,7 @@ impl Captain {
                 let Some(me) = me.upgrade() else { break };
                 me.say_done_news().await;
                 me.say_list_moved().await;
+                me.say_merge_now().await;
             }
         });
         self.keep(h);
