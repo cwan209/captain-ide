@@ -126,6 +126,8 @@ impl Runs {
             .items
             .into_iter()
             .filter(|r| r.role == run.role && r.trial_id.is_none())
+            // An agent from before the eval did not do the work that was picked.
+            .filter(|r| run.trial_id.is_none() || r.created_at > run.created_at)
             .collect();
         // An older message box may name a run that others followed: resumed ones, a new session
         // where the old one was gone, or a worker the scheduler started after a reopen. The
@@ -188,13 +190,17 @@ impl Runs {
 
     /// The task of a run that may be written to after it ended, if this message may do that.
     pub(super) fn answers_for(&self, run: &Run) -> Result<Option<Task>, CaptainError> {
-        if !matches!(run.role, RunRole::Worker | RunRole::Leader) || run.trial_id.is_some() {
+        if !matches!(run.role, RunRole::Worker | RunRole::Leader) {
             return Ok(None);
         }
         let Some(id) = &run.task_id else {
             return Ok(None);
         };
         let task = self.store.query(|c| c.task_get(id))?.task.task;
+        // Of an eval only the version that was picked is the task's work.
+        if run.trial_id.is_some() && task.picked_run_id.as_ref() != Some(&run.id) {
+            return Ok(None);
+        }
         // A blocked task is paused by the person, one in verify is being judged: neither starts
         // an agent behind their back.
         // A draft has only its leader, which writes the plan: one that ended in the middle goes on
@@ -239,7 +245,9 @@ impl Runs {
 
     /// Its conversation can go on in a new process.
     pub(super) fn resumable(&self, run: &Run) -> bool {
-        run.session_ref.is_some()
+        // An eval's agent had other rules, and its directory is gone once a version is picked.
+        run.trial_id.is_none()
+            && run.session_ref.is_some()
             && Path::new(&run.cwd).is_dir()
             && self
                 .adapters
