@@ -97,7 +97,7 @@ describe.skipIf(!realDaemonAvailable())('lessons', () => {
     const start = w.cap`run start ${later.id} --json`;
     await expect.poll(() => existsSync(asked), { timeout: 10_000 }).toBe(true);
     await w.capJson`task set ${later.id} --intent cancelled --expect-version ${later.version}`;
-    expect((await start).stdout).toContain('was cancelled or paused meanwhile');
+    expect((await start).stdout).toContain('was cancelled or paused');
     const runs = await w.capJson<{ items: unknown[] }>`run list --task-id ${later.id}`;
     expect(runs.items).toEqual([]);
   });

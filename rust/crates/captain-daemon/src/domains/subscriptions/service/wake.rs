@@ -194,6 +194,7 @@ impl Subscriptions {
         let heard = self.now();
         self.handling.update(|m| {
             for h in m.values_mut().filter(|h| h.run_id == target) {
+                h.run_id.clone_from(&run.id);
                 if h.since < heard {
                     h.since.clone_from(&heard);
                 }
@@ -238,10 +239,19 @@ impl Subscriptions {
     fn current(&self, mut run: Run) -> Result<Run, CaptainError> {
         if let Some(task_id) = run.task_id.clone() {
             // Newest first, so walking back finds each resumed run after the one it came from.
-            for next in self.runs_of(&task_id, false)?.into_iter().rev() {
+            let all = self.runs_of(&task_id, false)?;
+            for next in all.iter().rev() {
                 if next.resumed_from.as_deref() == Some(run.id.as_str()) {
-                    run = next;
+                    run = next.clone();
                 }
+            }
+            // A run that a second restart ended before it began has no successor: the next one
+            // carries on what it was to carry on. The person read "nobody is on it" about an agent
+            // that was at work (exploratory C36, 12/25).
+            let up = |r: &Run| r.state.is_live() || r.state == RunState::Queued;
+            if !up(&run) {
+                let other = all.into_iter().find(|r| up(r) && r.role == run.role);
+                run = other.unwrap_or(run);
             }
         }
         Ok(run)

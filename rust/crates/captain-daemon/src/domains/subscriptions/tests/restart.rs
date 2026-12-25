@@ -148,3 +148,35 @@ async fn a_deleted_task_does_not_stop_the_others_from_being_escalated() {
             .all(|a| a.body.contains("shows no sign of handling it"))
     );
 }
+
+/// Restarted twice in a row, an agent that had not begun again is replaced by a run that carries on
+/// the one before it. The person read "nobody is on it" about an agent at work.
+#[tokio::test(start_paused = true)]
+async fn news_for_a_run_that_never_began_reaches_the_one_in_its_place() {
+    let h = H::new().await;
+    let t = create(&h.store, json!({"title": "fix", "noRepo": true}));
+    let never = live_run(&h.store, Some(&t.id), RunRole::Worker);
+    let head = format!("captain/{}", t.id);
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN"}))],
+        &[("acme/app#12", ci_failed(&head))],
+    );
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let p = captain_core::domains::runs::TransitionParams {
+        id: never.id,
+        to: captain_core::RunState::Killed,
+        confidence: captain_core::Confidence::Certain,
+        signal: None,
+        exit_code: None,
+    };
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap();
+    let up = live_run(&h.store, Some(&t.id), RunRole::Worker);
+    let h = h.restart().await;
+    wait().await;
+    let sends = h.sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert_eq!(sends[0].0, up.id);
+    assert!(h.open_asks().is_empty(), "{:?}", h.open_asks());
+}
