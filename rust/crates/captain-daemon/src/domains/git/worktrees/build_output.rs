@@ -27,7 +27,7 @@ const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// How often a worktree that something works in is looked at before it is left alone.
 const LOOKS: usize = 3;
 
-fn is_marked_cache(dir: &Path) -> bool {
+pub(crate) fn is_marked_cache(dir: &Path) -> bool {
     std::fs::read(dir.join(TAG)).is_ok_and(|b| b.starts_with(SIGNATURE))
 }
 
