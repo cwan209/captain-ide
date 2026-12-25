@@ -26,7 +26,7 @@ use crate::app::nav;
 use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::views::web::view::{WebView, browser};
+use crate::views::web::view::{Pick, WebView, browser};
 
 /// How wide the page is laid out: the two that the plan's writer was told to look at.
 const PHONE: u32 = 390;
@@ -44,6 +44,8 @@ pub(super) struct Open {
     view: Option<Entity<WebView>>,
     /// Hears when a link in the mockup leads to another page.
     seen: Option<Subscription>,
+    /// Hears which element was clicked while a comment on a page is written.
+    picked: Option<Subscription>,
     failed: Option<String>,
 }
 
@@ -94,11 +96,13 @@ impl PlanPage {
         self.mockup.at = Some(at.to_owned());
         self.follow_mockup(cx);
         self.show_page(cx);
+        self.aim(cx);
         cx.notify();
     }
 
     pub(super) fn look_away(&mut self, cx: &mut Context<Self>) {
         self.mockup.at = None;
+        self.mockup_picks(cx);
         cx.notify();
     }
 
@@ -129,10 +133,7 @@ impl PlanPage {
                         let now = nav::navigator(cx).read(cx).current().clone();
                         let here = move |cx: &App| *nav::navigator(cx).read(cx).current() == now;
                         p.mockup.failed = None;
-                        let view = WebView::new(file, Rc::new(here), cx);
-                        p.mockup.seen = Some(cx.observe(&view, |p, v, cx| p.page_moved(&v, cx)));
-                        p.mockup.view = Some(view);
-                        p.show_page(cx);
+                        p.show_in(WebView::new(file, Rc::new(here), cx), cx);
                     }
                     Ok(None) => p.mockup_failed(String::new()),
                     Err(e) => p.mockup_failed(crate::views::problem::reason(&e)),
@@ -153,8 +154,17 @@ impl PlanPage {
         };
         if self.mockup.at.is_some() && self.mockup.at != at {
             self.mockup.at = at;
+            self.aim(cx);
             cx.notify();
         }
+    }
+
+    pub(super) fn show_in(&mut self, view: Entity<WebView>, cx: &mut Context<Self>) {
+        self.mockup.seen = Some(cx.observe(&view, |p, v, cx| p.page_moved(&v, cx)));
+        // It heard the file before.
+        self.mockup.picked = None;
+        self.mockup.view = Some(view);
+        self.show_page(cx);
     }
 
     /// The next look asks for the file again.
@@ -287,14 +297,7 @@ impl PlanPage {
                 usize::from(self.mockup.phone),
                 resize,
             ))
-            .child(
-                parts::secondary("plan-mockup-comment", t!("评论", "Comment"), cx).on_click(
-                    cx.listener(|p, _, window, cx| {
-                        let about = p.on_this_page().map(About::Quote);
-                        p.write_about(about, window, cx);
-                    }),
-                ),
-            )
+            .child(self.comment_button(cx))
             .children(out.map(|f| browser(f, cx)))
     }
 
@@ -314,6 +317,74 @@ impl PlanPage {
                 .on_click(cx.listener(move |p, _, _, cx| p.pick(&d, l.side, cx)))
                 .into_any_element(),
         )
+    }
+
+    /// Writes about the page on show; from then on a click in it says which part is meant.
+    fn comment_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let on = self.on_mockup();
+        let view = self.mockup.view.as_ref().map(|v| v.read(cx));
+        let label = if view.is_some_and(|v| v.picking() && !v.stopped()) {
+            t!("点一处，或直接写", "Click a spot, or just write")
+        } else {
+            t!("评论", "Comment")
+        };
+        parts::choice("plan-mockup-comment", label, on, cx).on_click(cx.listener(
+            move |p, _, window, cx| {
+                if on {
+                    p.let_go(cx);
+                    return;
+                }
+                p.mockup.picked = p.mockup.view.clone().map(|v| {
+                    cx.subscribe_in(&v, window, |p, _, pick: &Pick, window, cx| {
+                        p.spot_clicked(pick, window, cx);
+                    })
+                });
+                let about = p.on_this_page().map(About::Quote);
+                p.write_about(about, window, cx);
+            },
+        ))
+    }
+
+    /// The comment that is being written is on the mockup.
+    fn on_mockup(&self) -> bool {
+        matches!(&self.about, Some(About::Quote(q)) if q.spot.is_some())
+    }
+
+    /// The comment is about the element that was clicked.
+    pub(super) fn spot_clicked(
+        &mut self,
+        pick: &Pick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut quote) = self.on_this_page() else {
+            return;
+        };
+        quote.quote.clone_from(&pick.text);
+        if let Some(spot) = &mut quote.spot {
+            spot.at = Some(pick.at.clone());
+            (spot.x, spot.y) = (Some(pick.x), Some(pick.y));
+        }
+        self.write_about(Some(About::Quote(quote)), window, cx);
+    }
+
+    /// A click in the page picks only while a comment on it is written; else the page works.
+    pub(super) fn mockup_picks(&self, cx: &mut Context<Self>) {
+        let on = self.mockup.at.is_some() && self.mockup.picked.is_some() && self.on_mockup();
+        if let Some(view) = self.mockup.view.clone()
+            && view.read(cx).picking() != on
+        {
+            view.update(cx, |v, cx| v.pick(on, cx));
+        }
+    }
+
+    /// A comment on a whole page goes along to the page that is shown now.
+    fn aim(&mut self, cx: &mut Context<Self>) {
+        let whole = matches!(&self.about, Some(About::Quote(q))
+            if q.spot.as_ref().is_some_and(|s| s.at.is_none()));
+        if whole && let Some(quote) = self.on_this_page() {
+            self.set_about(Some(About::Quote(quote)), cx);
+        }
     }
 
     /// What a comment on the whole page on show is about.
