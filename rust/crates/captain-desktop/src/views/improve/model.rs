@@ -95,13 +95,22 @@ impl Found {
 }
 
 impl Point {
+    /// Whether an agent can do it in the repository. What only Quoll's own program could change
+    /// starts so (`report::improve::judge`), and a task for it would find nothing to change.
+    #[must_use]
+    pub fn doable(&self) -> bool {
+        let change = self.change.trim_start();
+        let own = change.starts_with("Quoll 自己"); // lang: as-is
+        !own && !change.starts_with("Quoll itself")
+    }
+
     /// What Quoll is told when the person wants it. Not as a new task: some of it is about how the
     /// work is split, and Quoll knows which it is.
     #[must_use]
     pub fn words(&self, task: &str) -> String {
         tf!(
-            "照这条改进来做：{}\n{}\n\n原因：{}\n（来自任务 {task} 的报告，改的是它所在的仓库）",
-            "Make this improvement: {}\n{}\n\nWhy: {}\n(From the report of task {task}; it is about that task's repository.)",
+            "照这条改进来做：{}\n{}\n\n原因：{}\n（来自任务 {task} 的报告，改的是它所在的仓库：脚本，或 AGENTS.md 里给 agent 的要求）",
+            "Make this improvement: {}\n{}\n\nWhy: {}\n(From the report of task {task}; change that task's repository: a script, or what AGENTS.md asks of agents.)",
             self.title,
             self.change,
             self.problem
@@ -127,7 +136,7 @@ impl Point {
             return tf!("约省 {cash}", "about {cash} less");
         }
         // Seconds would claim more than an estimate knows.
-        let min = (part(self.now.ms) / 60_000).max(1);
+        let min = ((part(self.now.ms) + 30_000) / 60_000).max(1);
         if usd < 0.01 {
             tf!("约省 {min} 分钟", "about {min} minutes less")
         } else {
@@ -177,8 +186,23 @@ mod tests {
         assert_eq!(p.saving(), "约省 8 分钟，$3.20");
         p.now.usd = 0.0;
         assert_eq!(p.saving(), "约省 8 分钟");
+        // Rounded as in the evidence: 49 minutes there were 48 here.
+        (p.now.ms, p.share) = (2_935_000, 1.0);
+        assert_eq!(p.saving(), "约省 49 分钟");
+        (p.now.ms, p.share) = (600_000, 0.8);
         p.now.usd = 4.0;
         p.saves = "tokens".into();
         assert_eq!(p.saving(), "约省 $3.20");
+    }
+
+    #[test]
+    fn what_only_quoll_itself_could_change_is_not_a_task() {
+        let point = |change: &str| Point {
+            change: change.into(),
+            ..Point::default()
+        };
+        assert!(point("在 AGENTS.md 写清楚：自己启动的程序直接关。").doable());
+        assert!(!point("Quoll 自己：验收时允许开浏览器。").doable());
+        assert!(!point("Quoll itself: let the check open a browser.").doable());
     }
 }

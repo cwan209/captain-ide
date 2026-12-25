@@ -18,7 +18,7 @@ const VERDICT: &str = "task.verdict_recorded";
 
 /// The check that made the task done, when what it was judged by still holds: the same criteria,
 /// brief and decisions, and no new words of the person.
-fn still_holds(c: &Core, task_id: &str) -> Result<Option<Verdict>, CaptainError> {
+pub(super) fn still_holds(c: &Core, task_id: &str) -> Result<Option<Verdict>, CaptainError> {
     let last = c
         .verdict_list(task_id)?
         .into_iter()

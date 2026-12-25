@@ -206,9 +206,16 @@ fn worked_on(d: &Data, n: &Node) -> bool {
     d.runs.values().any(|r| {
         r.task_id.as_deref() == Some(n.id.as_str())
             && r.role != "verifier"
+            && !only_planned(n, r)
             && r.variant.is_none()
             && !live(r)
     })
+}
+
+/// Whether `r` wrote the plan of a task without parts, which another agent carries out. Just approved
+/// and waiting for a free place, it read "Not running" for up to 50 seconds (real Claude, 12/25).
+pub(super) fn only_planned(n: &Node, r: &Run) -> bool {
+    r.role == "leader" && n.child_count == 0
 }
 
 /// Whether work under this task goes on: an agent is at it, or the next step starts by itself.

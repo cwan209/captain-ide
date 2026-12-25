@@ -27,9 +27,19 @@ async function shop(asked: string[]): Promise<{ server: Server; url: string }> {
       res.setHeader('content-type', 'text/html');
       res.end(`<title>Shop</title><body style="margin:0"><h1 id="h">Loading</h1>
         <div style="width:600px;height:2400px">wide</div>
+        <div class="prices" style="width:300px;overflow-x:auto"><table style="width:420px"><tr><td>Lesson<td>Price</table></div>
         <img loading="lazy" src="/lazy.svg" width="40" height="40"><img src="/gone.png">
         <script>fetch('/late').then((r) => r.text()).then((t) => { h.textContent = t; });
           console.error('price is missing');</script>`);
+    } else if (req.url === '/form') {
+      res.setHeader('content-type', 'text/html');
+      res.end(`<title>Form</title><label>Email <input id="e"></label>
+        <button id="go" disabled>Sign in</button><p id="out"></p>
+        <button onclick="if (confirm('Sure?')) out.textContent = 'All gone'">Delete</button>
+        <a href="/" target="_blank">Shop</a><button>Edit</button><button onclick="out.textContent = 'second'">Edit</button>
+        <script>e.oninput = () => setTimeout(() => { go.disabled = false; }, 700);
+          go.onclick = () => { out.textContent = 'Wait'; setTimeout(() => { out.textContent = 'Welcome ' + e.value; }, 700); };
+        </script>`);
     } else {
       res.statusCode = 404;
       res.end();
@@ -47,6 +57,7 @@ interface Check {
     pictures: string[];
     pageHeight: number;
     sideways: number;
+    sidewaysInside?: { element: string; px: number }[];
     brokenImages: number;
     settled: boolean;
   }[];
@@ -79,6 +90,7 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
       const [phone, desktop] = r.env.data?.views ?? [];
       expect(phone).toMatchObject({ width: 390, sideways: 210, brokenImages: 1, settled: true });
       expect(desktop).toMatchObject({ width: 1280, sideways: 0, brokenImages: 1, settled: true });
+      expect(desktop?.sidewaysInside).toEqual([{ element: "div.prices 'Lesson Price'", px: 120 }]);
       expect(phone?.pictures.slice(0, 2).map(pngSize)).toEqual([
         [390, 844],
         [390, 1600],
@@ -104,6 +116,48 @@ describe.skipIf(!realDaemonAvailable() || CHROME === null)('browser: ready tools
       expect(await now(' --since 0')).not.toEqual([]);
 
       expect((await sh(`browser check https://example.com/`)).env.error?.code).toBe('forbidden');
+    } finally {
+      server.close();
+    }
+  }, 120_000);
+
+  test('do acts by name, waits by itself and stops at the step that fails', async () => {
+    const { server, url } = await shop([]);
+    try {
+      const { sh } = await worker();
+      const b =
+        (await sh<{ tab: { id: string } }>(`browser open ${url}/form`)).env.data?.tab.id ?? '';
+      const r = await sh<{ pictures: string[] }>(
+        `browser do ${b} "type Email = ann" "click Sign in" "see Welcome ann" picture`,
+      );
+      expect(r.env.error).toBeUndefined();
+      expect(pngSize(r.env.data?.pictures[0] ?? '')).not.toContain(0);
+
+      const no = await sh(`browser do ${b} "click Delete" "see All gone"`);
+      expect(no.env.error?.message).toContain('step 1 of 2, "click Delete"');
+      expect((await sh(`browser do ${b} "accept Delete" "see all gone"`)).code).toBe(0);
+
+      const two = await sh(`browser do ${b} "click Edit"`);
+      expect(two.env.error?.message).toContain('2 elements have that name');
+      expect((await sh(`browser do ${b} "click Edit #2" "see second" "gone All gone"`)).code).toBe(
+        0,
+      );
+      expect((await sh(`browser do ${b} "click Edit #2" "sleep 5"`)).env.error?.message).toContain(
+        'sleep 5',
+      );
+
+      // A link into a new tab: said with it, and also when the next step looks in the old one.
+      const link = await sh<{ opened?: string[] }>(`browser do ${b} "click Shop"`);
+      expect(link.env.data?.opened).toHaveLength(1);
+      expect(link.env.data?.opened).not.toContain(b);
+      const lost = await sh(`browser do ${b} "click Shop" "see Twelve guitars"`);
+      expect(lost.env.error?.hint).toContain('the page opened a new tab, b_');
+
+      // The tab as it is, at one size, and back at its own.
+      const now = await sh<Check>(`browser check ${b} --sizes 500x600`);
+      expect(now.env.data?.views).toHaveLength(1);
+      const shot = await sh<{ path: string }>(`browser screenshot ${b}`);
+      expect(pngSize(shot.env.data?.path ?? '')[0]).not.toBe(500);
     } finally {
       server.close();
     }

@@ -54,6 +54,17 @@ impl Asks {
         let (id, answer) = (short_id(&ask.id), ask.answer.as_deref().unwrap_or_default());
         let up = self.carrying_on(asker);
         let rc = self.rt.run_control();
+        // The daemon's card about an agent that did not come back after a restart. Nobody asked and
+        // nobody is up, so the words went nowhere and the task stood still (exploratory test, 12/25).
+        if ask.kind == AskKind::Interrupted && up.is_none() {
+            let origin = if by == "user" {
+                Origin::User
+            } else {
+                Origin::Agent
+            };
+            rc.go_on_with_answer(asker, answer, origin).await;
+            return;
+        }
         // The person's answer reaches the agent as the person's own words (#132); a leader's
         // or Captain's stays relayed, so it can't grant what only the person can.
         let (run, text, origin) = if by == "user" {

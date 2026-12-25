@@ -116,6 +116,19 @@ impl RunControl for RunsDomain {
         self.runs.is_awaiting_approval(ask_id)
     }
 
+    fn go_on_with_answer<'a>(
+        &'a self,
+        run_id: &'a str,
+        words: &'a str,
+        origin: Origin,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Err(e) = self.write(run_id, words, words, origin).await {
+                self.runs.still_not_started(run_id, &e);
+            }
+        })
+    }
+
     fn start_again_after_trust<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(self.runs.start_again_after_trust(run_id))
     }

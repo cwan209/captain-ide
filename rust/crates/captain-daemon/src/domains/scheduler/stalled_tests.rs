@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::super::next_step::{NEVER_STARTED, Wait};
 use super::*;
+use crate::domains::runs::service::STOPPED_BY_PERSON;
 use crate::testkit::{Harness, live_run, set_intent, set_intent_as};
 
 struct Case {
@@ -122,6 +123,32 @@ async fn a_worker_that_ended_by_itself_leaves_its_task_standing() {
     assert_eq!(c.found(), vec![(t.clone(), Why::Ended(run.clone()))]);
     c.card(&t, "user");
     assert_eq!(c.found(), vec![], "the person has been told");
+}
+
+/// Its program was not there when it was to go on: read as a stop, the task stood still for good
+/// with nobody told (exploratory 12/25).
+#[tokio::test]
+async fn a_worker_that_could_not_be_started_again_leaves_its_task_standing() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let run = c.run(&t, RunRole::Worker, &["working", "exited"]);
+    let again = |signal: &str| {
+        let p = serde_json::from_value(json!({
+            "taskId": t, "role": "worker", "adapter": "fake", "model": "haiku", "cwd": "/tmp",
+            "runToken": format!("tok-{signal:0>32}"), "logPath": "/tmp/x.log", "resumedFrom": run,
+        }))
+        .unwrap();
+        let next =
+            c.h.store
+                .command_as("system", |x, ctx| x.run_create(ctx, &p));
+        let next = next.unwrap().run.run.id;
+        assert_eq!(c.found(), vec![], "it is being started");
+        c.moved(&next, "killed", Some(signal));
+    };
+    again("spawn_failed");
+    assert_eq!(c.found(), vec![(t.clone(), Why::Ended(run.clone()))]);
+    again("user:stop");
+    assert_eq!(c.found(), vec![], "someone stopped it");
 }
 
 #[tokio::test]
@@ -309,8 +336,16 @@ async fn a_subtask_its_agent_set_blocked_counts_once_the_tree_is_quiet() {
     assert!(c.all()[0].slow);
     c.moved(&run, "exited", None);
     assert_eq!(c.found(), vec![(kid.clone(), Why::Ended(run))]);
-    let stopped = c.run(&kid, RunRole::Worker, &["working", "idle", "killed"]);
-    assert_eq!(c.found(), vec![], "{stopped}: someone stopped it");
+    let by_leader = c.run(&kid, RunRole::Worker, &["working", "idle"]);
+    c.moved(&by_leader, "killed", Some("process:exit"));
+    assert_eq!(
+        c.found(),
+        vec![(kid.clone(), Why::Ended(by_leader))],
+        "its leader stopped it and left it at that"
+    );
+    let stopped = c.run(&kid, RunRole::Worker, &["working", "idle"]);
+    c.moved(&stopped, "killed", Some(STOPPED_BY_PERSON));
+    assert_eq!(c.found(), vec![], "{stopped}: the person stopped it");
     c.moved(&leader, "exited", None);
     let id = serde_json::from_value(json!({"id": root})).unwrap();
     let store = &c.h.store;

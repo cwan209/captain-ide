@@ -28,6 +28,7 @@ import {
   parsePull,
   type Pull,
   refusal,
+  takenBy,
   testedAt,
   titles,
   undecided,
@@ -56,7 +57,17 @@ if (positionals.length === 0 || !positionals.every((n) => /^\d+$/.test(n))) {
 const say = (line: string) => process.stdout.write(`${line}\n`);
 const gh = (...args: string[]): string =>
   execFileSync('gh', ['api', ...args], { encoding: 'utf8' });
-const get = (path: string): unknown => JSON.parse(gh(`${REPO}/${path}`));
+/** Reads again when GitHub fails for a moment: a 502 ended a merge after 25 minutes of re-tests (12/25). */
+function get(path: string): unknown {
+  for (let left = 4; ; left--)
+    try {
+      return JSON.parse(gh(`${REPO}/${path}`));
+    } catch (e) {
+      if (left === 0 || !/HTTP 5\d\d/.test(String(e))) throw e;
+      say('GitHub does not answer, once more in 15 s');
+      execFileSync('sleep', [String(POLL_MS / 1000)]);
+    }
+}
 
 async function readPull(pr: string): Promise<Pull> {
   for (let i = 0; ; i++) {
@@ -236,9 +247,15 @@ async function merge(pr: string, sha: string): Promise<void> {
 }
 
 const prs = new Map<string, string>();
+const running = reTests();
 for (const pr of new Set(positionals)) {
   const pull = await readPull(pr);
-  const why = refusal(pull, OUR_NAMES);
+  const other = takenBy(running, pr, SINCE, new Date());
+  const why =
+    refusal(pull, OUR_NAMES) ??
+    (other === undefined
+      ? undefined
+      : `another merge.ts is landing it: ${other} (if that one was stopped, cancel its re-test and run this again)`);
   if (why === undefined) prs.set(pr, pull.sha);
   else leaveOut(pr, why);
 }

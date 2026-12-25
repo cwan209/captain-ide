@@ -45,6 +45,7 @@ mod rework;
 mod seen;
 mod settings_fixed;
 mod settle;
+mod shown;
 pub(crate) mod told;
 mod turn_over;
 mod whole;

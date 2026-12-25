@@ -17,6 +17,7 @@ mod jq_read;
 pub mod launch;
 pub mod models;
 mod question;
+mod quoted;
 mod read_only;
 pub mod recall;
 mod same_file;

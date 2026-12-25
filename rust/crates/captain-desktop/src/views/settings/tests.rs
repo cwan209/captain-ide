@@ -204,3 +204,17 @@ fn the_models_of_the_roles_are_shown_in_the_file() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn the_ai_of_each_role_counts_as_changed() {
+    let s = parsed(r#"{"agents": {"models": {"worker": "gpt-6.2-sol", "verifier": "codex"}}}"#);
+    let row = s.get("agents.models").unwrap();
+    assert!(!row.default);
+    assert!(row.value.contains("worker: gpt-6.2-sol") && row.value.contains("verifier: codex"));
+    assert!(
+        parsed(r#"{"agents": {"models": {}}}"#)
+            .rows
+            .iter()
+            .all(|r| r.default)
+    );
+}

@@ -3,10 +3,13 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root};
-use serde_json::json;
+use gpui_kit::{
+    AppContext as _, Entity, Image, ImageFormat, TestAppContext, WindowHandle, base::Root,
+};
+use serde_json::{Value, json};
 
 use super::mockup::{Mockup, Page};
 use super::page::PlanPage;
@@ -14,7 +17,7 @@ use super::page_tests::calls;
 use super::parts::Alternative;
 use super::parts_view_tests::open_demo;
 use crate::store::Store;
-use crate::views::web::view::WebView;
+use crate::views::web::view::{Pick, WebView};
 
 fn page(title: &str, at: &str) -> Page {
     Page {
@@ -91,6 +94,32 @@ fn a_page_opens_large_and_its_look_can_be_picked(cx: &mut TestAppContext) {
     assert!(said.starts_with("改用"), "{said}");
 }
 
+/// The spot and the quote of the comment "安静一点" on the page on show; `pick`: what was clicked in it.
+fn comment(
+    h: WindowHandle<Root>,
+    view: &Entity<PlanPage>,
+    store: &Entity<Store>,
+    pick: Option<Pick>,
+    cx: &mut TestAppContext,
+) -> Value {
+    click(h, "plan-mockup-comment", cx);
+    cx.update_window(h.into(), |_, window, cx| {
+        view.update(cx, |p, cx| {
+            if let Some(pick) = pick {
+                p.spot_clicked(&pick, window, cx);
+            }
+            p.note
+                .update(cx, |s, cx| s.set_value("安静一点", window, cx));
+            p.send_note(window, cx);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let p = calls(cx, store, "comment.add")[0].params.clone();
+    assert_eq!(p["field"], "mockup");
+    json!([p["spot"], p["quote"]])
+}
+
 #[gpui_kit::test]
 fn a_comment_goes_to_the_page_that_a_link_led_to(cx: &mut TestAppContext) {
     let (h, view, store) = with_mockup(cx);
@@ -101,19 +130,67 @@ fn a_comment_goes_to_the_page_that_a_link_led_to(cx: &mut TestAppContext) {
         web.update(cx, |w, cx| w.show("#thanks", 1280, cx));
         p.page_moved(&web, cx);
     });
-    click(h, "plan-mockup-comment", cx);
-    cx.update_window(h.into(), |_, window, cx| {
-        view.update(cx, |p, cx| {
-            p.note
-                .update(cx, |s, cx| s.set_value("安静一点", window, cx));
-            p.send_note(window, cx);
-        });
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let sent = calls(cx, &store, "comment.add");
-    let p = &sent[0].params;
-    assert_eq!(p["field"], "mockup");
     let spot = json!({"page": "#thanks", "hash": "a".repeat(64), "width": 1280});
-    assert_eq!(p["spot"], spot);
+    assert_eq!(comment(h, &view, &store, None, cx), json!([spot, ""]));
+}
+
+#[gpui_kit::test]
+fn a_comment_goes_to_the_spot_that_was_clicked(cx: &mut TestAppContext) {
+    let (h, view, store) = with_mockup(cx);
+    click(h, "plan-mockup-0", cx);
+    let pick = Pick {
+        at: "h1".into(),
+        x: 100,
+        y: 500,
+        text: "慢慢来".into(),
+    };
+    let spot = json!({
+        "page": "#home-a", "hash": "a".repeat(64), "width": 1280, "at": "h1", "x": 100, "y": 500,
+    });
+    let sent = comment(h, &view, &store, Some(pick), cx);
+    assert_eq!(sent, json!([spot, "慢慢来"]));
+}
+
+/// The page works again as soon as nothing is being written about it.
+#[gpui_kit::test]
+fn a_click_picks_only_while_a_comment_is_written(cx: &mut TestAppContext) {
+    let (h, view, _) = with_mockup(cx);
+    click(h, "plan-mockup-0", cx);
+    let web = view.update(cx, |p, cx| {
+        let web = WebView::new("/nowhere.html".into(), Rc::new(|_| true), cx);
+        p.show_in(web.clone(), cx);
+        web
+    });
+    let picking = |cx: &mut TestAppContext| web.read_with(cx, |w, _| w.picking());
+    assert!(!picking(cx));
+    click(h, "plan-mockup-comment", cx);
+    assert!(picking(cx));
+    // Nothing was written, so a second press ends it.
+    click(h, "plan-mockup-comment", cx);
+    assert!(!picking(cx));
+    click(h, "plan-mockup-comment", cx);
+    click(h, "plan-mockup-back", cx);
+    assert!(!picking(cx));
+}
+
+/// Before anything is opened the person sees the look; a page without a picture keeps its name.
+#[gpui_kit::test]
+fn the_card_shows_a_picture_of_each_page(cx: &mut TestAppContext) {
+    let (h, view, _) = with_mockup(cx);
+    assert!(!there(h, "plan-mockup-picture-0", cx));
+    let png = include_bytes!("../../../bundle/icon.png").to_vec();
+    let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+    view.update(cx, |p, cx| p.keep_picture("#home-b".into(), image, cx));
+    assert!(!there(h, "plan-mockup-picture-0", cx) && there(h, "plan-mockup-picture-1", cx));
+
+    // Another mockup has other pictures.
+    view.update(cx, |p, cx| {
+        let mut d = p.data.clone();
+        let plan = d.doc.as_mut().unwrap().plan.as_mut().unwrap();
+        plan.mockup.as_mut().unwrap().hash = Some("b".repeat(64));
+        p.show(d, cx);
+    });
+    assert!(!there(h, "plan-mockup-picture-1", cx));
+    click(h, "plan-mockup-1", cx);
+    assert!(there(h, "plan-mockup-large", cx));
 }

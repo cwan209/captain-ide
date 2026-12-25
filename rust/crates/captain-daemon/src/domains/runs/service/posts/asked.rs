@@ -18,7 +18,10 @@ static WRITE: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?i)\b(?:post|leave|write|add|submit)\b.{0,40}\b(?:comments?|reviews?|reply|replies|answers?)\b",
         r"|\b(?:reply|respond)\b|\banswer\b.{0,40}\b(?:on|reviewers?|comments?)\b|\bcomment on\b",
         r"|回复|答复|留言|留个言|回一下|回个话",
-        r"|(?:发|写|留|贴|提).{0,12}(?:评论|评审|意见|review|comment)|评论(?:到|在|一下)"
+        r"|(?:发|写|留|贴|提).{0,12}(?:评论|评审|意见|review|comment)|评论(?:到|在|一下)",
+        // "Answer me on #3", not "tell me when #3 is done", which is for the chat.
+        r"|在\s?(?:这个\s?)?(?:PR|#|GitHub)[^后完了时，,]{0,30}",
+        r"(?:回[^后完了时，,]{0,16}一[句声]|[跟和向][^后完了时，,]{1,20}说(?:一声|一下|明))"
     ))
 });
 static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -79,6 +82,8 @@ mod tests {
             "修好之后在 PR 上回复一下",
             "#7 上 benokafor 问的那个，你帮我回一下吧",
             "把结论发到 https://github.com/acme/app/pull/7 的评论里，写一条评论",
+            "让 agent 自己在 #7 回我一句",
+            "改好后在 PR 上跟 Tom 说一声",
             "answer the reviewer's comments on GitHub",
         ] {
             assert!(asks_to_write(said, 7, true), "{said}");
@@ -90,6 +95,9 @@ mod tests {
             "把 PR #7 的评审意见都改掉",
             "Fix it, but do not reply on the PR",
             "改完先不回复 PR",
+            "#7 好了回我一句",
+            "在 #7 合并后回我一句",
+            "跟我说一下 #7 的进度",
             "在 PR #8 上回复一下",
             "Add comments to the code. Open a PR",
         ] {

@@ -531,3 +531,45 @@ fn the_verdict_is_told_once_and_ends_the_progress(cx: &mut TestAppContext) {
     support::wait(cx, 1100);
     assert_eq!(height(cx), before);
 }
+
+/// Codex checks in its terminal: "this check left no log", the page said (Mac mini 12/25).
+#[gpui_kit::test]
+fn a_check_in_a_terminal_shows_the_steps_the_daemon_tells(cx: &mut TestAppContext) {
+    let app = support::open(cx, data(&[run("r_new", "verifier", true)]));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                Ok(match method {
+                    "run.log" => piece("\u{1b}[2J the picture\r\n", params),
+                    "run.steps" => json!({"earlier": 0, "steps": [
+                        {"kind": "said", "text": "I run the tests."},
+                        {"kind": "ran", "tool": "Bash", "what": "make test", "why": "Run the tests",
+                         "ok": true}]}),
+                    "verdict.list" => json!({"items": []}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, cx| w.click("front-check", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find(("check-step", 1usize)).label(),
+            Some("Run the tests")
+        );
+    });
+    let asked = app
+        .calls(cx)
+        .iter()
+        .filter(|c| c.method == "run.steps")
+        .count();
+    support::wait(cx, 3000);
+    let now = app
+        .calls(cx)
+        .iter()
+        .filter(|c| c.method == "run.steps")
+        .count();
+    assert_eq!((asked, now), (1, 1), "an ended check is read once");
+}

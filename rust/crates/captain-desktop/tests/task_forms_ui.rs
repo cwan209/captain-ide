@@ -474,3 +474,55 @@ fn a_cancelled_form_leaves_the_failure_to_the_page(cx: &mut TestAppContext) {
         assert!(!shown);
     }
 }
+
+/// One Escape threw away a brief that was being written, without a word.
+#[gpui_kit::test]
+fn escape_asks_before_it_throws_a_form_away(cx: &mut TestAppContext) {
+    let (handle, sent, _) = open(cx);
+    let (to_page, st) = (form_page(&sent), store(cx));
+    let d = data();
+    let press = |cx: &mut TestAppContext, text: &str| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            if !text.is_empty() {
+                window.input(text, cx);
+            }
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    for edit in [true, false] {
+        for typed in [false, true] {
+            let (st, to_page) = (st.clone(), Rc::clone(&to_page));
+            cx.update_window(handle.into(), |_, window, cx| {
+                if edit {
+                    open_edit(&st, &d.nodes[1], to_page, window, cx);
+                } else {
+                    open_child(&d.nodes[0], to_page, window, cx);
+                }
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click("form-title", cx);
+            })
+            .unwrap();
+            if typed {
+                for text in ["写文档", "二"] {
+                    press(cx, text);
+                    assert!(says(cx, handle, "form-title").is_some(), "{edit}");
+                    let asks = says(cx, handle, "form-leaving").expect("asks");
+                    assert!(asks.contains("再按一次 Esc"));
+                }
+            }
+            press(cx, "");
+            assert_eq!(says(cx, handle, "form-title"), None, "{edit} {typed}");
+        }
+    }
+    assert!(sent.borrow().is_empty());
+}

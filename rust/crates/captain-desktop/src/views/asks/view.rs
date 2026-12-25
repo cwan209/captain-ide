@@ -464,11 +464,18 @@ impl Cards {
         let cards = self.cards(cx);
         let open = self.open_at(&cards);
         let written = open.and_then(|at| self.box_of(&cards[at].ask_id));
-        // Esc drops what was written in the open card's box (nothing listened, 12/22).
-        if ev.keystroke.key == "escape" && in_box(window) && written.is_some() {
-            let id = written.map(|t| t.ask_id.clone()).unwrap_or_default();
+        // Esc leaves the open card's box, and keeps what is written there: one key threw it away, and
+        // no undo brought it back. In any other box it is not the card's: it came here from the chat,
+        // took the keyboard along, and the next number typed answered the card (real app, 12/26).
+        if ev.keystroke.key == "escape"
+            && let Some(t) = written
+            && t.state.read(cx).focus_handle(cx).is_focused(window)
+        {
+            let empty = (!t.written(cx)).then(|| t.ask_id.clone());
             cx.stop_propagation();
-            self.cancel(&id, cx);
+            if let Some(id) = empty {
+                self.cancel(&id, cx);
+            }
             return window.focus(&self.focus, cx);
         }
         let m = &ev.keystroke.modifiers;

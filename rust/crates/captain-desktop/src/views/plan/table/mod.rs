@@ -22,6 +22,8 @@ mod head;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod own_check;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod place;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;

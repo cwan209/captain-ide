@@ -166,6 +166,26 @@ describe.skipIf(!realDaemonAvailable())('a task that stands still', { timeout: 1
     expect(await card()).toBeUndefined();
   });
 
+  // Exploratory test 12/25: the button did nothing, since no agent is started on a blocked task.
+  test('a subtask set blocked whose agent died: "Go on" gets the agent going again', async () => {
+    const w = await start('verify-pass', 'blocks-task');
+    const { root, kids } = await approvedTree(w, ['A']);
+    const a = kids['A']?.id ?? '';
+    await approve(w, root);
+    await until('A to be blocked', async () => (await node(w, a)).intent === 'blocked');
+    const [run] = await workers(w, a);
+    const pid = w.agentLog().find((e) => e.t === 'start' && e['runId'] === run?.id)?.pid;
+    if (pid === undefined) throw new Error('no worker process');
+    process.kill(pid, 'SIGKILL');
+    const card = async () =>
+      (await openAsks(w)).find((x) => x.body.includes('its agent ended without handing it over.'));
+    await until('a card', async () => (await card()) !== undefined);
+    await w.capJson`ask answer ${(await card())?.id ?? ''} --text ${'Go on'}`;
+    await until('its agent again', async () =>
+      (await workers(w, a)).some((r) => r.resumedFrom === run?.id),
+    );
+  });
+
   test('paused, or stopped by the person: no card', async () => {
     const w = await start();
     const paused = await startedTask(w);

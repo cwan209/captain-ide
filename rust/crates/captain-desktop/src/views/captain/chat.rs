@@ -230,7 +230,7 @@ pub fn last_step(history: &Value) -> Option<String> {
     let body = last.body.lines().next()?.trim();
     // What it just said stands in the bubble above already.
     let shows = last.kind == "tool_call" && !body.is_empty() && !body.contains("capi captain say");
-    shows.then(|| in_words(&short_step(body)))
+    shows.then(|| super::step::in_words(body)).flatten()
 }
 
 /// What stands in Captain's empty bubble. A bare "Thinking…" for minutes read as stuck (Luke
@@ -254,51 +254,6 @@ pub fn thinking_text(elapsed: Duration) -> String {
 #[must_use]
 pub fn thinking_hint(elapsed: Duration) -> Option<&'static str> {
     (elapsed.as_secs() >= 120).then(|| t!("细节在「终端」里", "Details under “Terminal”"))
-}
-
-/// A step with its long paths cut to the last two parts: cut at the end instead, 45 different
-/// files all read `Read: /Users/…/workspace/n…` (Mac mini 12/22).
-fn short_step(step: &str) -> String {
-    step.split(' ')
-        .map(|w| {
-            let parts: Vec<&str> = w.split('/').collect();
-            match parts.as_slice() {
-                [first, .., dir, file] if parts.len() > 3 && matches!(*first, "" | "~") => {
-                    format!("…/{dir}/{file}")
-                }
-                _ => w.to_owned(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// A tool call as the person would say it: `Bash: capi whoami --json` is Captain looking at its own
-/// tasks, and the tools' names are Claude's.
-fn in_words(step: &str) -> String {
-    let Some((tool, what)) = step.split_once(": ") else {
-        return step.to_owned();
-    };
-    if let Some(capi) = what.strip_prefix("capi ").filter(|_| tool == "Bash") {
-        let mut words = capi.split_whitespace();
-        return match (words.next(), words.next()) {
-            (Some("task"), Some("create" | "new" | "add")) => t!("建任务", "created a task"),
-            (Some("task"), Some("update" | "set" | "move")) => t!("改任务", "changed a task"),
-            (Some("plan"), Some("show" | "get")) => t!("看计划", "read the plan"),
-            (Some("plan"), _) => t!("改计划", "worked on the plan"),
-            (Some("wiki" | "artifact"), _) => t!("查资料库", "looked in the library"),
-            _ => t!("查看任务情况", "looked at the tasks"),
-        }
-        .to_owned();
-    }
-    match tool {
-        "Bash" => tf!("运行 {what}", "ran {what}"),
-        "Read" => tf!("读 {what}", "read {what}"),
-        "Edit" | "Write" => tf!("改 {what}", "edited {what}"),
-        "Grep" | "Glob" => tf!("搜索 {what}", "searched for {what}"),
-        "WebFetch" | "WebSearch" => tf!("上网查 {what}", "looked up {what}"),
-        _ => step.to_owned(),
-    }
 }
 
 /// The daemon hands the person's click on a Captain ask to Captain as "Answer to your question
@@ -540,17 +495,10 @@ mod tests {
         let (a, b) = (("tool_call", "Bash: ls"), ("tool_call", "Read: a.md\nx"));
         let step = |rows: &[(&str, &str)]| last_step(&page(rows));
         assert_eq!(step(&[ask, a, b]), Some("读 a.md".to_owned()));
-        assert_eq!(step(&[ask, a, ("event", "x")]), Some("运行 ls".to_owned()));
+        assert_eq!(step(&[ask, a, ("event", "x")]), Some("看文件".to_owned()));
         assert_eq!(step(&[ask, a, ("assistant_text", "done")]), None);
         assert_eq!(step(&[a, ask]), None);
         assert_eq!(last_step(&json!({"oops": 1})), None);
-        let long = ("tool_call", "Read: /Users/a/b/repo/src/main.rs");
-        assert_eq!(step(&[ask, long]), Some("读 …/src/main.rs".to_owned()));
-        let web = ("tool_call", "Bash: ls https://x.y/a/b/c src/a/b/c");
-        assert_eq!(
-            step(&[ask, web]),
-            Some("运行 ls https://x.y/a/b/c src/a/b/c".to_owned())
-        );
         let say = ("tool_call", "Bash: capi captain say 'done'");
         assert_eq!(step(&[ask, say]), None);
         let capi = ("tool_call", "Bash: capi whoami --json");

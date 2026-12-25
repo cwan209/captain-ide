@@ -20,6 +20,7 @@ use captain_protocol::CaptainError;
 use super::stalled::Why;
 use super::watchdog::is_ours;
 use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::runs::service::STOPPED_BY_PERSON;
 use crate::domains::runs::service::early_exit::never_worked;
 
 /// How `runs` marks a run that was queued when the daemon stopped (runs/service/recovery.rs).
@@ -63,6 +64,13 @@ pub(in crate::domains) fn last_planner(c: &Core, task: &str) -> Result<Option<Ru
     last_run(c, task, |r| r.role == RunRole::Leader)
 }
 
+/// A try to go on that never got a process, as when the agent's program is not there. It is no one's
+/// stop, though its state is `killed`: the task stood still with nobody told (exploratory 12/25).
+/// The agent before it is still the last one.
+fn never_resumed(run: &Run) -> bool {
+    run.resumed_from.is_some() && run.last_signal.as_deref() == Some("spawn_failed")
+}
+
 fn last_run(c: &Core, task: &str, of: impl Fn(&Run) -> bool) -> Result<Option<Run>, CaptainError> {
     let runs = c
         .run_list(&RunListParams {
@@ -73,7 +81,7 @@ fn last_run(c: &Core, task: &str, of: impl Fn(&Run) -> bool) -> Result<Option<Ru
         .items;
     Ok(runs
         .into_iter()
-        .filter(|r| of(r) && r.trial_id.is_none())
+        .filter(|r| of(r) && r.trial_id.is_none() && !never_resumed(r))
         .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
 }
 
@@ -472,9 +480,10 @@ impl<'a> Look<'a> {
         if t.parent_id.is_none() {
             return Ok(Next::Wait(Wait::Person));
         }
-        // Stopped by someone since: on purpose, unless it was stopped to archive the tree, which is
-        // back now (exploratory P62b, 12/23).
-        if last.state == RunState::Killed && !self.c.reopened_since_run(&t.id, &last.id)? {
+        // Stopped by the person since: on purpose, unless it was stopped to archive the tree, which
+        // is back now (exploratory P62b, 12/23). A leader that stopped it told nobody (12/25).
+        let by_person = last.last_signal.as_deref() == Some(STOPPED_BY_PERSON);
+        if by_person && !self.c.reopened_since_run(&t.id, &last.id)? {
             return Ok(Next::Wait(Wait::Person));
         }
         // Words for an agent that ended reach nobody; that card lets it go on.

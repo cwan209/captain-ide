@@ -20,14 +20,18 @@ use several::{
 
 pub use agreed::{about, agrees_to};
 pub use awaits::awaits_checks;
+pub use both::agrees_in_chat;
+use both::only_about;
 use ranges::{TWO_OR_MORE, in_full};
 pub use several::{is_named, is_of_others};
 use solve::without_solving;
 pub use solve::{promises_to_solve, says_to_solve};
+pub use when_done::{WhenDone, holds_up, is_go_ahead, merges_when_done};
 
 mod agreed;
 mod awaits;
 mod beside;
+mod both;
 mod except;
 mod given;
 mod in_order;
@@ -35,6 +39,7 @@ mod own;
 mod ranges;
 mod several;
 mod solve;
+mod when_done;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,7 +231,8 @@ fn shown(card: &str) -> [String; 2] {
 }
 
 /// Every PR address in `text`.
-fn urls(text: &str) -> BTreeSet<String> {
+#[must_use]
+pub fn urls(text: &str) -> BTreeSet<String> {
     let found = all(&URL).into_iter().flat_map(|r| r.find_iter(text));
     found.map(|m| m.as_str().to_owned()).collect()
 }
@@ -378,6 +384,9 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     let mut known: BTreeSet<String> = said.before.iter().flat_map(|t| urls(t)).collect();
     known.extend(said.open.iter().cloned());
     let mut words = in_full(&own_lines(said.words), &known);
+    if text.is_none() {
+        words = only_about(&words, action);
+    }
     if let Some(text) = text {
         // It is theirs only word for word, and what it says is no order of its own.
         let all_words = squeezed(&words);

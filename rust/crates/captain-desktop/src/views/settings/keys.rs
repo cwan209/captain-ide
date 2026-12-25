@@ -9,6 +9,7 @@ use crate::t;
 #[must_use]
 pub fn rows() -> Vec<Row> {
     let mut out = agents();
+    out.extend(around_agents());
     out.extend(code());
     out.extend(browser());
     out.extend(evals());
@@ -53,12 +54,22 @@ fn agents() -> Vec<Row> {
         ),
         row(
             g,
+            "agents.models",
+            [
+                t!("每个角色用的 AI", "The AI of each role"),
+                t!("在这一页最上面选", "Choose at the top of this page"),
+            ],
+            t!("自动", "Automatic"),
+            r#""agents": { "models": { "worker": "sonnet" } }"#,
+        ),
+        row(
+            g,
             "agents.workerLimits",
             [
                 t!("worker 的限制", "Worker limits"),
                 t!(
-                    "auto：没有沙箱，全由 Claude 的 auto mode 判断；personal：另外关上你的个人配置和密钥；sandbox：只能写任务目录，其他先问你",
-                    "auto: no sandbox, Claude's auto mode judges everything; personal: your own settings and keys are closed too; sandbox: outside the task's folder it asks you"
+                    "auto：Claude 没有沙箱，由它的 auto mode 判断；personal：另外关上你的个人配置和密钥；sandbox：只能写任务目录，其他先问你。Codex 总在它自己的沙箱里",
+                    "auto: no sandbox for Claude, its auto mode judges everything; personal: your own settings and keys are closed too; sandbox: outside the task's folder it asks you. Codex always works in a sandbox of its own"
                 ),
             ],
             "auto",
@@ -93,6 +104,13 @@ fn agents() -> Vec<Row> {
             t!("是", "Yes"),
             r#""agents": { "userMcp": true }"#,
         ),
+    ]
+}
+
+/// More about the agents: what they are given, how they answer, their terminals.
+fn around_agents() -> Vec<Row> {
+    let g = t!("agent 怎么跑", "How agents run");
+    vec![
         row(
             g,
             "mcp.servers",

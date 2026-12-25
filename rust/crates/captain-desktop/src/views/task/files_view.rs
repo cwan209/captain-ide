@@ -167,6 +167,12 @@ impl FilesPanel {
         self.files.is_empty()
     }
 
+    /// The task's folder, empty until it is known.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     #[must_use]
     pub fn page(&self) -> Option<&Path> {
         self.page.as_deref()

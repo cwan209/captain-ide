@@ -11,6 +11,11 @@ use crate::domains::subscriptions::pr_links::prs_in;
 
 /// How a PR stands, as the source that looked at it last saw it.
 pub fn last_seen(c: &Core, key: &str) -> Result<Option<PrStatus>, CaptainError> {
+    Ok(last_look(c, key)?.map(|(_, s)| s))
+}
+
+/// The same, with when that was.
+pub fn last_look(c: &Core, key: &str) -> Result<Option<(String, PrStatus)>, CaptainError> {
     let mut newest = None;
     for source in c.source_list()? {
         if let Some(it) = c.source_items(&source.id)?.remove(key)
@@ -20,7 +25,7 @@ pub fn last_seen(c: &Core, key: &str) -> Result<Option<PrStatus>, CaptainError> 
             newest = Some((it.polled_at, status));
         }
     }
-    Ok(newest.map(|(_, s)| s))
+    Ok(newest)
 }
 
 /// The newest PR Captain opened for the task, and how it stands, as the sources last saw it.

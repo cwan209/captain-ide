@@ -8,18 +8,18 @@ use std::time::Duration;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, SharedString, Subscription, Task, TestSupportExt as _,
-    Window, div, rems,
+    AnyElement, App, ClipboardItem, Context, Entity, SharedString, Subscription, Task,
+    TestSupportExt as _, Window, div, rems,
 };
 
 use super::sites::{self, Site};
 use crate::store::Store;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::Say;
 use crate::views::task::files_view::FilesPanel;
 use crate::views::task::prs_view::PrStrip;
+use crate::{t, tf};
 
 /// A server is started or stopped without any news of it.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -29,6 +29,8 @@ pub struct Made {
     files: Entity<FilesPanel>,
     /// With whether something answers there; `None` until that is known.
     sites: Vec<(Site, Option<bool>)>,
+    /// The command that starts them, when the agent named one.
+    start: Option<String>,
     asking: Option<Task<()>>,
     _subs: [Subscription; 2],
 }
@@ -57,6 +59,7 @@ impl Made {
             prs,
             files,
             sites: Vec::new(),
+            start: None,
             asking: None,
             _subs: subs,
         }
@@ -102,6 +105,11 @@ impl Made {
 
     /// The agent's closing words, which name the pages.
     pub fn read(&mut self, words: &str, cx: &mut Context<Self>) {
+        let start = sites::start(words);
+        if self.start != start {
+            self.start = start;
+            cx.notify();
+        }
         let sites = sites::read(words);
         if self.sites.iter().map(|s| &s.0).eq(&sites) {
             return;
@@ -122,6 +130,36 @@ impl Made {
         self.sites.is_empty() && self.files.read(cx).is_empty() && !self.prs.read(cx).has_rows(cx)
     }
 
+    /// What to type to have the page there again.
+    fn starts_with(&self, command: &str, cx: &App) -> AnyElement {
+        let whole = sites::from_anywhere(command, self.files.read(cx).dir());
+        h_flex()
+            .id("result-start")
+            .test_support()
+            .aria_label(SharedString::from(whole.clone()))
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(tf!(
+                        "在终端启动：{command}",
+                        "Start it in a terminal: {command}"
+                    )),
+            )
+            .child(
+                parts::primary("result-start-copy", t!("复制命令", "Copy command"))
+                    .xsmall()
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(whole.clone()));
+                    }),
+            )
+            .into_any_element()
+    }
+
     fn site(n: usize, site: &Site, up: Option<bool>, cx: &App) -> AnyElement {
         let id = |what: &str| SharedString::from(format!("result-site-{what}{n}"));
         let (note, tone) = match up {
@@ -133,12 +171,12 @@ impl Made {
             Some(false) => (t!("现在没在运行", "Not running now"), Tone::Muted),
             None => ("", Tone::Muted),
         };
-        let open = if up == Some(true) {
-            parts::primary(id("open-"), t!("打开", "Open"))
-        } else {
-            parts::secondary(id("open-"), t!("打开", "Open"), cx)
-        };
         let url = site.url.clone();
+        // Nothing is there to open while it does not run (real run, 12/25).
+        let open = (up != Some(false)).then(|| {
+            let open = parts::primary(id("open-"), t!("打开", "Open")).xsmall();
+            open.on_click(move |_, _, cx| cx.open_url(&url))
+        });
         h_flex()
             .id(id(""))
             .test_support()
@@ -160,7 +198,7 @@ impl Made {
                     .text_color(tone.hsla(cx))
                     .child(note),
             )
-            .child(open.xsmall().on_click(move |_, _, cx| cx.open_url(&url)))
+            .children(open)
             .into_any_element()
     }
 }
@@ -194,7 +232,10 @@ impl Render for Made {
         if !self.sites.is_empty() {
             let sites = self.sites.iter().enumerate();
             let sites = sites.map(|(n, (s, up))| Self::site(n, s, *up, cx));
-            let sites = v_flex().gap_1().children(sites);
+            let down = self.sites.iter().any(|(_, up)| *up == Some(false));
+            let start = self.start.as_ref().filter(|_| down);
+            let start = start.map(|c| self.starts_with(c, cx));
+            let sites = v_flex().gap_1().children(sites).children(start);
             rows.push((t!("网站", "Site"), sites.into_any_element()));
         }
         if self.prs.read(cx).has_rows(cx) {

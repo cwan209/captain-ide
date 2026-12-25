@@ -2,7 +2,9 @@
 //! (`by_tests.rs`), so this is the first look anyone takes at them, and the last one before the person
 //! has the result (Luke 12/25). The brief names them with their criteria, and asks to use the thing.
 
-use captain_core::{Core, Task, TaskIntent, TaskNode, Verdict, VerdictResult, VerdictStage};
+use captain_core::{
+    Core, Task, TaskIntent, TaskNode, TaskVerify, Verdict, VerdictResult, VerdictStage,
+};
 use captain_protocol::CaptainError;
 
 use super::Verify;
@@ -12,13 +14,20 @@ const CHARS: usize = 700;
 
 const RULES: &str = "Quoll saw the tests of the subtasks below pass, but no verifier looked at them, and after you comes only the person. So do not judge from the code and the evidence alone: start what was built the way the person would, go through it once from beginning to end, and see on the way that what is listed here holds, above all where one subtask's work meets another's (a value one writes and another reads, a link, who may do what). Look at the code only for what does not show that way. Group it: a few walks through the program, not one check per line. Stop what you started.\n\nThese lines are not criteria of this task: they get no line of their own in the summary and no place in --total. Where one does not hold, a criterion of this task that rests on it is [fail]; when none does, record at most partial and say it in the first sentence, naming the subtask. Name everything you find now: another round costs as much as this one.";
 
+/// The check of a sign-in took 22 seconds and only read the code (real Claude, 12/25).
+const TRY_IT: &str = "## Why this task is checked by itself\n\nMost subtasks are finished by their tests. This one was marked because a mistake in it costs a lot, so reading the code and seeing its tests pass is not enough. Start it and try it: the way it is meant to be used, and the ways somebody could get around it or lose something by it (not signed in, a wrong password, another person's data, the same thing sent twice, a step that breaks off half-way), as far as they fit the task. Use made-up data only, in a copy of any database, and nothing outside this computer.";
+
+/// A test that failed on Python 3.11 reached main while every check had run on the machine's 3.9
+/// (real Claude, 12/25).
+const VERSIONS: &str = "## Which versions this holds for\n\nWhere the project promises versions of its language or runtime (README, `requires-python`, `engines`, a CI matrix), compare them with the one the tests ran on. Is another promised version installed on this computer already, run the tests once with the oldest and the newest of those too; install nothing for it. Under Details name the versions the tests ran on, and the promised ones that this final code was not run on. A version that is not installed never lowers the result; a test that fails on a promised one does.";
+
 fn newest(all: &[Verdict]) -> Option<&Verdict> {
     all.iter().find(|v| v.stage == VerdictStage::Verifier)
 }
 
 /// The finished work under `task` that no verifier passed. After an earlier check of `task` only what
 /// changed since: the rest was looked at then.
-fn unseen(c: &Core, task: &Task) -> Result<Vec<Task>, CaptainError> {
+pub(super) fn unseen(c: &Core, task: &Task) -> Result<Vec<Task>, CaptainError> {
     let nodes = c.task_nodes()?;
     let before = c.verdict_list(&task.id)?;
     let before = newest(&before).map(|v| v.created_at.as_str());
@@ -59,6 +68,17 @@ fn told(t: &Task) -> String {
 }
 
 impl Verify {
+    /// For the check of a main task, whose work goes out next, and of one marked for its own.
+    pub(super) fn deeper(task: &Task) -> String {
+        if task.parent_id.is_some() && task.verify == Some(TaskVerify::Own) {
+            TRY_IT.to_owned()
+        } else if task.parent_id.is_none() && !task.no_repo {
+            VERSIONS.to_owned()
+        } else {
+            String::new()
+        }
+    }
+
     /// For the brief of `task`; empty when nothing under it is left to look at.
     pub(super) fn whole(&self, task: &Task) -> Result<String, CaptainError> {
         let unseen = self.store.query(|c| unseen(c, task))?;
@@ -111,7 +131,11 @@ mod tests {
             new(&h, "login", Some(&part)).await,
             new(&h, "page", Some(&part)).await,
         );
-        let (run, _) = check(&h, &login).await;
+        let v = h.ok("task.get", json!({"id": login})).await["task"]["version"].clone();
+        let own = json!({"id": login, "expectVersion": v, "patch": {"verify": "own"}});
+        h.ok("task.update", own).await;
+        let (run, brief) = check(&h, &login).await;
+        assert!(brief.contains(super::TRY_IT) && !brief.contains(super::VERSIONS));
         let pass =
             json!({"result": "pass", "passed": 1, "total": 1, "summary": "all 1 criteria hold"});
         record(&h, &run, &login, pass).await;
@@ -122,6 +146,7 @@ mod tests {
         let list = brief.split("## Nobody has looked").nth(1).unwrap();
         assert!(list.contains("- page\n  1. page holds"), "{list}");
         assert!(!list.contains("login holds"), "{list}");
+        assert!(brief.contains(super::VERSIONS), "{brief}");
 
         // The next one looks at what came after.
         let partial =

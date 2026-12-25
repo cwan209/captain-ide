@@ -15,13 +15,15 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationType, WKURLSchemeHandler, WKURLSchemeTask, WKWebView,
+    WKNavigationType, WKScriptMessage, WKScriptMessageHandler, WKURLSchemeHandler, WKURLSchemeTask,
+    WKUserContentController, WKWebView,
 };
 
 use super::view::PageView;
 use crate::Event;
 use crate::fence::{POLICY, is_link, is_own};
 use crate::folder::Folder;
+use crate::pick::Pick;
 
 #[derive(Debug)]
 pub struct State {
@@ -52,6 +54,22 @@ define_class!(
         fn stop(&self, _: &WKWebView, _: &ProtocolObject<dyn WKURLSchemeTask>) {}
     }
 
+    unsafe impl WKScriptMessageHandler for Delegate {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn heard(&self, _: &WKUserContentController, message: &WKScriptMessage) {
+            // SAFETY: a plain getter of an object `WebKit` just passed.
+            let said = unsafe { message.body() }.downcast::<NSString>();
+            let picking = self.view().is_some_and(|v| v.picking());
+            // The press is used up: the page may not open a link with it.
+            if picking
+                && self.pressed()
+                && let Some(pick) = said.ok().and_then(|s| Pick::read(&s.to_string()))
+            {
+                self.tell(Event::Picked(pick));
+            }
+        }
+    }
+
     unsafe impl WKNavigationDelegate for Delegate {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide(
@@ -70,6 +88,14 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn began(&self, _: &WKWebView, _: Option<&WKNavigation>) {
             self.tell(Event::Shown);
+            if let Some(view) = self.view() {
+                view.keep_picking();
+            }
+        }
+
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, _: &WKWebView, _: Option<&WKNavigation>) {
+            self.tell(Event::Loaded);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -145,9 +171,12 @@ impl Delegate {
         false
     }
 
+    fn view(&self) -> Option<Retained<PageView>> {
+        self.ivars().view.get().and_then(Weak::load)
+    }
+
     fn pressed(&self) -> bool {
-        let view = self.ivars().view.get().and_then(Weak::load);
-        view.is_some_and(|v| v.take_press())
+        self.view().is_some_and(|v| v.take_press())
     }
 
     /// # Safety

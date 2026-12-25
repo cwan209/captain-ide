@@ -77,22 +77,24 @@ impl Watchdog {
         sent
     }
 
-    /// Takes back "blocked" from a task that has no worker to go on. Whether it was that.
+    /// Takes back "blocked" from a task nobody is at work on: its agent is not started again while
+    /// it is set so. Whether that is all there is to do, as no agent of its own goes on with it.
     fn lift(&self, task: &str) -> Result<bool, CaptainError> {
-        let held = self.store.query(|c| {
+        let (blocked, own) = self.store.query(|c| {
             let t = c.task_get(task)?.task;
-            Ok(t.task.intent == TaskIntent::Blocked
-                && (t.child_count > 0 || last_worker(c, task)?.is_none()))
+            let own = last_worker(c, task)?.filter(|_| t.child_count == 0);
+            Ok((t.task.intent == TaskIntent::Blocked, own))
         })?;
-        if !held {
+        if !blocked || own.as_ref().is_some_and(|r| r.state.is_live()) {
             return Ok(false);
         }
-        self.store.move_task(task, |_, t| {
+        let lifted = self.store.move_task(task, |_, t| {
             Ok(match t.intent {
                 TaskIntent::Blocked => TaskIntent::Todo,
                 other => other,
             })
-        })
+        })?;
+        Ok(lifted && own.is_none())
     }
 
     /// For the card that comes after such an answer: the same words again, with nothing about the
