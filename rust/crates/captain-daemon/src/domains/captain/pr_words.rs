@@ -16,9 +16,12 @@ use several::{
 };
 
 pub use several::{is_named, is_of_others};
+pub use solve::says_to_solve;
+use solve::without_solving;
 
 mod given;
 mod several;
+mod solve;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -292,7 +295,7 @@ fn is_plain(words: &str, action: Action) -> bool {
 /// again" or one more order of the same kind holds them up.
 #[must_use]
 pub fn takes_back(later: &str, action: Action) -> bool {
-    let own = own_lines(later);
+    let own = without_solving(&own_lines(later), action);
     if matches!(action, Action::Merge | Action::Close) {
         let other = ACTIONS
             .iter()
@@ -335,7 +338,7 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
         };
         words = all_words.replacen(given, " ", 1);
     }
-    let (words, repo_named) = without_repo(&words, url);
+    let (words, repo_named) = without_repo(&without_solving(&words, action), url);
     let (words, how_many) = match several(&spaced(&words)) {
         Some((words, how)) if text.is_none() => (words, Some(how)),
         _ => (words, None),
@@ -371,7 +374,7 @@ pub fn card_refusal(
     if text.is_some_and(|t| find_text(&squeezed(question), t).is_none()) {
         return Some("the card they answered does not show this text".to_owned());
     }
-    let Some(answer) = answered(question, answer) else {
+    let Some(answer) = answered(question, &without_solving(answer, action)) else {
         return Some(UNCLEAR.to_owned());
     };
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
