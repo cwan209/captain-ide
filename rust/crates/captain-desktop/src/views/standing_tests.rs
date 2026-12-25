@@ -89,6 +89,30 @@ fn work_says_what_kind_it_is_once_that_shows() {
     }
 }
 
+/// "Not running" beside a task they had stopped themselves (real Claude, 12/25).
+#[test]
+fn a_task_the_person_stopped_says_so() {
+    let mut d = tree();
+    let run = Run {
+        id: "r".into(),
+        task_id: Some("t_3".into()),
+        role: "worker".into(),
+        state: "killed".into(),
+        last_signal: Some("person:stop".into()),
+        ..Run::default()
+    };
+    d.runs.insert("r".into(), run);
+    let node = d.nodes.iter_mut().find(|n| n.id == "t_3").unwrap();
+    node.current_run_id = Some("r".into());
+    for status in [Status::Idle, Status::Todo] {
+        let said = |d: &Data| standing(d, get(d, "t_3"), status, None, None);
+        assert_eq!(said(&d).as_deref(), Some("你停掉了"));
+        d.runs.get_mut("r").unwrap().last_signal = Some("process:exit".into());
+        assert_eq!(said(&d).as_deref(), Some("没人在做"));
+        d.runs.get_mut("r").unwrap().last_signal = Some("person:stop".into());
+    }
+}
+
 #[test]
 fn a_task_nobody_is_at_says_so_and_what_is_left() {
     let mut d = tree();

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use captain_adapters::Origin;
 use captain_core::{Run, RunListParams, RunRole, TaskPhase};
 
-use super::{Runs, lock};
+use super::{Runs, STOPPED_BY_PERSON, lock};
 use crate::files::write_private_json;
 use crate::run_control::StartRunRequest;
 use crate::runtime::private_dir;
@@ -46,6 +46,10 @@ impl Runs {
 
     pub fn stopped_by_person(&self, run_id: &str) -> bool {
         lock(&self.st).stopped_by_person.contains(run_id)
+            // Before the daemon was started again.
+            || self
+                .get(run_id)
+                .is_ok_and(|r| r.last_signal.as_deref() == Some(STOPPED_BY_PERSON))
     }
 
     /// Keeps `text` for the leader `run_id` if the person stopped it while it wrote the plan. False:

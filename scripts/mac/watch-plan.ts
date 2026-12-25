@@ -28,12 +28,15 @@ const list = (o: unknown, key: string): unknown[] => {
 };
 
 /** The number and head of an open PR (one of `GET …/pulls`) the watcher may take, else undefined. */
-export function eligible(pr: unknown, repo: string): { number: number; sha: string } | undefined {
+export function eligible(
+  pr: unknown,
+  ours: readonly string[],
+): { number: number; sha: string } | undefined {
   const head = field(pr, 'head');
   const number = field(pr, 'number');
   const sha = field(head, 'sha');
   // Its code runs as Luke: never a fork's, never a stranger's.
-  if (field(field(head, 'repo'), 'full_name') !== repo) return undefined;
+  if (!ours.includes(String(field(field(head, 'repo'), 'full_name')))) return undefined;
   if (!AUTHORS.includes(String(field(field(pr, 'user'), 'login')))) return undefined;
   if (field(pr, 'draft') !== false || field(field(pr, 'base'), 'ref') !== 'main') return undefined;
   return typeof number === 'number' && typeof sha === 'string' ? { number, sha } : undefined;

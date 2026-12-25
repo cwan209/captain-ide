@@ -38,6 +38,9 @@ describe.skipIf(!realDaemonAvailable())('news Quoll does not need', { timeout: 9
     }, 'worker running');
     await w.capJson`run stop ${run.id} --yes`;
     await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+    // The app says by this who stopped it.
+    const { run: ended } = await w.capJson<{ run: Run }>`run get ${run.id}`;
+    expect(ended.lastSignal).toBe('person:stop');
 
     // A message after it: once Captain has answered, any news about the stop came before.
     await w.capJson`captain send ${'status?'}`;

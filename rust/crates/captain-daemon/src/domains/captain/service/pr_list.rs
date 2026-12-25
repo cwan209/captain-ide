@@ -51,19 +51,24 @@ fn last_list(c: &Core) -> Result<Option<CaptainMessage>, CaptainError> {
     Ok(standing(&page.items).cloned())
 }
 
-/// Whether a list names the PR `key` (`owner/repo#7`): by its address, or by its number.
+/// Whether a list names the PR `key` (`owner/repo#7`): by its address, or by its number. Next to an
+/// address the number is that one's: another repository may have a #7 too.
 fn names(list: &str, key: &str) -> bool {
     let Some((repo, n)) = key.rsplit_once('#') else {
         return false;
     };
-    [format!("{repo}/pull/{n}"), format!("#{n}")]
-        .iter()
-        .any(|name| {
-            list.match_indices(name).any(|(at, _)| {
-                let after = list.get(at + name.len()..).and_then(|s| s.chars().next());
-                !after.is_some_and(|c| c.is_ascii_digit())
-            })
+    let has = |name: &str| {
+        list.match_indices(name).any(|(at, _)| {
+            let after = list.get(at + name.len()..).and_then(|s| s.chars().next());
+            !after.is_some_and(|c| c.is_ascii_digit())
         })
+    };
+    let address = format!("/pull/{n}");
+    if has(&address) {
+        has(&format!("/{repo}{address}"))
+    } else {
+        has(&format!("#{n}"))
+    }
 }
 
 /// The PRs of tasks that `list` names, each once.
@@ -111,9 +116,19 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
     }
     let mut left = Vec::new();
     for key in prs_named(c, &list.body)? {
-        let Some(pr) = last_seen(c, &key)?.filter(|s| s.state == "OPEN") else {
+        if gone.contains(&key) {
+            continue;
+        }
+        // No source read it yet, or GitHub did not answer: that is not "closed".
+        let Some(pr) = last_seen(c, &key)? else {
+            left.push(format!(
+                "- {key}: not read yet; look at it before you say how it is"
+            ));
             continue;
         };
+        if pr.state != "OPEN" {
+            continue;
+        }
         let how = match (pr.mergeable.as_str(), pr.checks.as_deref()) {
             ("CONFLICTING", _) => "has conflicts, so it cannot be merged yet; Quoll sees to them",
             (_, Some("SUCCESS")) => "its checks passed",
@@ -234,6 +249,8 @@ mod tests {
         assert!(!names(list, "a/b#1") && !names(list, "a/b#2"));
         assert!(names("https://github.com/a/b/pull/3.", "a/b#3"));
         assert!(!names("https://github.com/a/b/pull/34", "a/b#3"));
+        // Another repository's PR of the same number is not in it.
+        assert!(!names(list, "c/d#7") && !names(list, "b/b#7"));
     }
 
     #[test]

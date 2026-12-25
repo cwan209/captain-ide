@@ -169,6 +169,7 @@ pub struct Run {
     pub cwd: String,
     pub cost_usd: Option<f64>,
     pub cost_is_estimate: bool,
+    pub last_signal: Option<String>,
     pub last_signal_at: Option<String>,
     pub ctx_pct: Option<f64>,
     /// From the agent's own status (OSC 7501, protocol 1.27.0): idle, working, blocked, done, error.
@@ -183,6 +184,12 @@ pub struct Run {
 }
 
 impl Run {
+    /// The person stopped it themselves (the daemon's `STOPPED_BY_PERSON`).
+    #[must_use]
+    pub fn stopped_by_person(&self) -> bool {
+        self.last_signal.as_deref() == Some("person:stop")
+    }
+
     /// Claude's own word that it is in a turn.
     #[must_use]
     pub fn reports_working(&self) -> bool {

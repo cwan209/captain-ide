@@ -20,14 +20,17 @@ const status = (state: string, description: string, updated_at = '2026-12-22T19:
 
 describe('Mac mini watcher', () => {
   it("takes our own PRs to main, never a fork's or a stranger's", () => {
-    expect(eligible(pr(), 'me/x')).toEqual({ number: 7, sha: 'abc' });
+    const ours = ['me/x', 'me/renamed'];
+    expect(eligible(pr(), ours)).toEqual({ number: 7, sha: 'abc' });
+    const renamed = { sha: 'abc', repo: { full_name: 'me/renamed' } };
+    expect(eligible(pr({ head: renamed }), ours)).toEqual({ number: 7, sha: 'abc' });
     const fork = { sha: 'abc', repo: { full_name: 'you/x' } };
-    expect(eligible(pr({ head: fork }), 'me/x')).toBeUndefined();
-    expect(eligible(pr({ head: { sha: 'abc', repo: null } }), 'me/x')).toBeUndefined();
-    expect(eligible(pr({ user: { login: 'you' } }), 'me/x')).toBeUndefined();
-    expect(eligible(pr({ draft: true }), 'me/x')).toBeUndefined();
-    expect(eligible(pr({ base: { ref: 'topic' } }), 'me/x')).toBeUndefined();
-    expect(eligible(null, 'me/x')).toBeUndefined();
+    expect(eligible(pr({ head: fork }), ours)).toBeUndefined();
+    expect(eligible(pr({ head: { sha: 'abc', repo: null } }), ours)).toBeUndefined();
+    expect(eligible(pr({ user: { login: 'you' } }), ours)).toBeUndefined();
+    expect(eligible(pr({ draft: true }), ours)).toBeUndefined();
+    expect(eligible(pr({ base: { ref: 'topic' } }), ours)).toBeUndefined();
+    expect(eligible(null, ours)).toBeUndefined();
   });
 
   it('reads from the status whether a check is wanted, and how', () => {

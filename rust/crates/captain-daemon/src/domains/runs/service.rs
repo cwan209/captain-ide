@@ -83,6 +83,10 @@ pub const RESTARTED_AT_TRUST: &str = "restarted:workspace_trust";
 /// The last signal of a run stopped to start again on another model (`failed_turn.rs`).
 pub const RESTARTED_ON_MODEL: &str = "restarted:model";
 
+/// The last signal of a run the person stopped themselves. The app says so by it (real Claude, 12/25:
+/// "Not running" beside a task they had stopped).
+pub const STOPPED_BY_PERSON: &str = "person:stop";
+
 /// `lastSignal` of a run held queued because Claude would stop at its trust dialog.
 pub const BLOCKED_AT_TRUST: &str = "blocked:workspace_trust";
 
