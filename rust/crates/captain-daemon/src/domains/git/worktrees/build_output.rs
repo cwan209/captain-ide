@@ -50,7 +50,15 @@ fn is_made_anew(dir: &Path) -> bool {
     dir.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| MADE_ANEW.contains(&n))
-        || is_marked_cache(dir)
+        || (is_marked_cache(dir) && !has_python_env(dir))
+}
+
+/// Whether `dir` is an installed Python environment or, as `direnv` keeps them, has one right in
+/// it. `uv` and `virtualenv` mark theirs as a cache, but only an install brings back what is in it.
+fn has_python_env(dir: &Path) -> bool {
+    let is_env = |d: &Path| d.join("pyvenv.cfg").exists();
+    let inside = || std::fs::read_dir(dir).into_iter().flatten().flatten();
+    is_env(dir) || inside().any(|e| is_env(&e.path()))
 }
 
 /// Whose build output goes.
