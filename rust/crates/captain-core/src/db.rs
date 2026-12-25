@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::backup::{BackupInfo, backup_before_migrate, list_backups, prune_premigrate};
+use crate::backup::{BackupInfo, backup_before_migrate, list_backups, prune_premigrate, size_mb};
 use crate::error::{ErrorExt, OrInternal, err, internal};
 use crate::sql::Obj;
 use crate::{Core, Result};
@@ -219,6 +219,15 @@ fn migration_failed(
     } else {
         format!("the database from before is in \"{}\"", copy.path.display())
     };
+    // The older version would not open a database that got part of the way, and need not: with room
+    // on the disk the next start goes on from there (exploratory test, 12/25).
+    let next = if e.body.message.contains("disk is full") {
+        let mb = 2 * size_mb(conn);
+        format!("free about {mb} MB on this disk, then start Quoll again: it goes on from here")
+    } else {
+        "install the version you had before with capi upgrade --version <tag> --allow-downgrade"
+            .to_owned()
+    };
     err(
         e.code(),
         format!(
@@ -226,9 +235,7 @@ fn migration_failed(
             e.body.message
         ),
     )
-    .hint(format!(
-        "{kept}; install the version you had before with capi upgrade --version <tag> --allow-downgrade"
-    ))
+    .hint(format!("{kept}; {next}"))
 }
 
 /// Only the user reads the database: it holds every task, message and secret reference.
