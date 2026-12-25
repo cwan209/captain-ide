@@ -18,6 +18,7 @@ use serde::Deserialize;
 use super::Captain;
 use super::pr::{conflict, gh, spoken};
 use super::pr_list::LOOK_BACK;
+use super::pr_when_ready::HOLDS;
 use crate::domains::captain::pr_words::{
     Action, WhenDone, holds_up, is_go_ahead, is_named, merges_when_done, takes_back,
 };
@@ -285,9 +286,7 @@ impl Captain {
     ) -> Result<(), CaptainError> {
         let wait = |why: &str| {
             self.merge_later(url, &s.root);
-            Err(conflict(format!(
-                "not merged yet: {why}. The person's words hold: no card. You hear when nothing is in the way any more; run this again then"
-            )))
+            Err(conflict(format!("not merged yet: {why}. {HOLDS}")))
         };
         let AtCheck {
             done,
