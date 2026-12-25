@@ -65,7 +65,7 @@ impl Browser {
             let html = std::fs::read_to_string(&file)
                 .map_err(|e| err(ErrorCode::Internal, format!("reading the mockup: {e}")))?;
             let at = p.page.trim_start_matches('#').to_owned();
-            let (s, tab) = self.new_tab(call, &root, "about:blank").await?;
+            let (s, tab) = self.new_tab(call, &root, "about:blank", false).await?;
             return Ok((Source::Mockup { html, at }, s, tab.id));
         }
         if p.page.starts_with("b_") && !p.page.contains(['.', '/', ':']) {
@@ -75,7 +75,7 @@ impl Browser {
         }
         let url = guards::address(&p.page);
         let root = self.tree_of_call(call, p.task_id.as_deref())?;
-        let (s, tab) = self.new_tab(call, &root, &url).await?;
+        let (s, tab) = self.new_tab(call, &root, &url, false).await?;
         Ok((Source::Url(url), s, tab.id))
     }
 
@@ -137,7 +137,9 @@ impl Browser {
                 "brokenImages": m.broken_images, "settled": settled,
             }));
         }
-        let (console, _) = s.console(tab, 0).unwrap_or_default();
+        let (console, _) = s
+            .console(tab, (!matches!(from, Source::Tab)).then_some(0))
+            .unwrap_or_default();
         let at = s.where_is(tab).await?;
         let source = format!("console of {}", at.0);
         let mut out = self.acted(call, s, tab, "check", at);

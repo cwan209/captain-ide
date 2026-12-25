@@ -7,7 +7,7 @@
 //! still reaches its tree.
 
 use captain_core::{Core, Event, RunRole, Task};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, Role};
 
 use super::decided::events;
 use crate::store::Store;
@@ -34,6 +34,14 @@ pub fn model_and_effort(
         let effort = pick(c, &line, "effort", sized, |t| t.effort.as_ref())?;
         Ok((model, effort))
     })
+}
+
+/// The model of a subtask that a leader makes without naming one. It used to run on the default,
+/// the dearest: in a real tree two pages of a website did, because their leader forgot to name one
+/// (12/25). Captain's sizing skill, which the person may edit, leaves it off for hard work. Hard work is named as such. It is set when the task is made, so the plan shows it, and
+/// tasks planned before, where no model meant hard work, keep the default.
+pub(super) fn ordinary(by: Role, default_model: &str) -> Option<String> {
+    (by == Role::Leader && default_model.contains("opus")).then(|| "sonnet".to_owned())
 }
 
 /// The nearest value the person set on `line` (a task, then those above it); else, when `sized`, the
@@ -148,6 +156,30 @@ mod tests {
         let own: Task =
             serde_json::from_value(h.ok("task.update", p).await["task"].clone()).unwrap();
         assert_eq!(of(&own, RunRole::Worker), (set("sonnet"), set("low")));
+    }
+
+    #[tokio::test]
+    async fn a_subtask_a_leader_makes_without_a_model_is_ordinary_work() {
+        let h = Harness::new(true).await;
+        let root = create(&h, json!({"title": "r", "brief": "b", "phase": "draft"})).await;
+        let l = h.agent(RunRole::Leader, Some(&root.id));
+        let make = async |p: serde_json::Value| -> Task {
+            let out = h.call_as(&l, "task.create", p, CallOptions::default());
+            serde_json::from_value(out.await.unwrap()["task"].clone()).unwrap()
+        };
+        let plain = make(json!({"title": "a", "brief": "b", "parentId": root.id})).await;
+        assert_eq!(plain.model.as_deref(), Some("sonnet"));
+        let hard =
+            make(json!({"title": "c", "brief": "b", "parentId": root.id, "model": "opus"})).await;
+        assert_eq!(hard.model.as_deref(), Some("opus"));
+        let own = create(&h, json!({"title": "d", "brief": "b", "parentId": root.id})).await;
+        assert_eq!(own.model, None);
+        // The person's word on the tree still wins, given later too.
+        let p = json!({"id": root.id, "expectVersion": root.version, "patch": {"model": "haiku"}});
+        h.ok("task.update", p).await;
+        let got = model_and_effort(&h.store, &plain, RunRole::Worker).unwrap();
+        assert_eq!(got.0.as_deref(), Some("haiku"));
+        assert_eq!(ordinary(Role::Leader, "gpt-5"), None);
     }
 
     /// "Do all of this on sonnet": Captain puts that on the draft of the plan.

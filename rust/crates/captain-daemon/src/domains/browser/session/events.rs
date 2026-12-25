@@ -286,6 +286,7 @@ impl Session {
                         loading: HashSet::new(),
                         console: VecDeque::new(),
                         console_seq: 0,
+                        console_before: 0,
                         dialog: None,
                         accept: None,
                         answered: None,
@@ -375,6 +376,13 @@ impl Session {
             "Runtime.bindingCalled" => self.on_outside(ev),
             "Network.requestWillBeSent" | "Network.loadingFinished" | "Network.loadingFailed" => {
                 self.on_request(ev);
+            }
+            "Page.frameNavigated" if ev.params.pointer("/frame/parentId").is_none() => {
+                let mut s = self.lock();
+                let of = |t: &&mut Tab| Some(t.session.as_str()) == ev.session.as_deref();
+                if let Some(t) = s.tabs.values_mut().find(of) {
+                    t.console_before = t.console_seq;
+                }
             }
             "Page.fileChooserOpened" => self.on_file_chooser(ev),
             "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded" => {

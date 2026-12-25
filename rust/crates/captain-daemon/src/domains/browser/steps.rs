@@ -89,12 +89,25 @@ fn parse(step: &str) -> Option<Step<'_>> {
     })
 }
 
-/// Upper case is often only style, and line breaks depend on the width.
+/// Line breaks depend on the width.
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Upper case is often only style.
 fn plain(s: &str) -> String {
-    s.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    one_line(s).to_lowercase()
+}
+
+/// Whether `text` is among the `words` of the page. For `gone` as it is written, or all in upper
+/// case as styles show it: a form's "Message" is gone though "Your message is sent" stands there.
+fn shows(words: &str, text: &str, gone: bool) -> bool {
+    if gone {
+        let (words, text) = (one_line(words), one_line(text));
+        words.contains(&text) || words.contains(&text.to_uppercase())
+    } else {
+        plain(words).contains(&plain(text))
+    }
 }
 
 /// Why no element was picked.
@@ -254,10 +267,9 @@ impl Browser {
         gone: bool,
     ) -> Result<(), CaptainError> {
         let deadline = Instant::now() + WITHIN;
-        let text = plain(text);
         loop {
             let s = self.tab_session(call, tab).await?;
-            if plain(&s.words(tab).await?).contains(&text) != gone {
+            if shows(&s.words(tab).await?, text, gone) != gone {
                 return Ok(());
             }
             if Instant::now() >= deadline {
@@ -361,6 +373,14 @@ mod tests {
         for bad in ["type Email", "sleep 3", "click", "picture of it"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_text_is_gone_though_another_has_the_word() {
+        let page = "Thanks\nYour message is on its way";
+        assert!(shows(page, "your  Message", false));
+        assert!(!shows(page, "Message", true));
+        assert!(shows("LOADING", "Loading", true));
     }
 
     fn page(all: &[(&str, &str)]) -> Vec<Named> {

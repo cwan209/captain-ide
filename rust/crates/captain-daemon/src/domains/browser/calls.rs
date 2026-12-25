@@ -42,6 +42,7 @@ impl Browser {
         call: &Call,
         root: &str,
         url: &str,
+        front: bool,
     ) -> Result<(Arc<Session>, TabInfo), CaptainError> {
         self.may_open(call, root, url)?;
         let mut s = self.session(root).await?;
@@ -60,7 +61,6 @@ impl Browser {
             );
         }
         let run_id = call.caller.run.as_ref().map(|r| r.id.clone());
-        let front = !is_agent(call);
         let tab = match s.new_tab(run_id.clone(), front).await {
             // For minutes no new page ran, whoever opened it (guitar site, 12/25).
             Err(e) if unanswered(&e) => {
@@ -81,7 +81,7 @@ impl Browser {
     pub(super) async fn open(&self, mut p: OpenParams, call: &Call) -> Result<Value, CaptainError> {
         p.url = guards::address(&p.url);
         let root = self.tree_of_call(call, p.task_id.as_deref())?;
-        let (s, tab) = self.new_tab(call, &root, &p.url).await?;
+        let (s, tab) = self.new_tab(call, &root, &p.url, !is_agent(call)).await?;
         let tab = if p.url == "about:blank" {
             tab
         } else {
@@ -354,7 +354,7 @@ impl Browser {
         let s = self.tab_session(call, &p.tab).await?;
         let (url, _) = s.where_is(&p.tab).await?;
         let (items, next) = s
-            .console(&p.tab, p.since.unwrap_or(0))
+            .console(&p.tab, p.since)
             .ok_or_else(|| err(ErrorCode::NotFound, format!("no browser tab {}", p.tab)))?;
         let source = format!("console of {url}");
         let entries: Vec<Value> = items

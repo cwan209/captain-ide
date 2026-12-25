@@ -490,14 +490,16 @@ impl Session {
         self.capture(session, p).await
     }
 
+    /// Without `since`, what the page there now said: after a fix and a reload the error of before
+    /// still stood there (real Claude, 12/25).
     #[must_use]
-    pub fn console(&self, id: &str, since: u64) -> Option<(Vec<ConsoleEntry>, u64)> {
+    pub fn console(&self, id: &str, since: Option<u64>) -> Option<(Vec<ConsoleEntry>, u64)> {
         let s = self.lock();
         let t = s.tabs.get(id)?;
         let items: Vec<ConsoleEntry> = t
             .console
             .iter()
-            .filter(|e| e.seq > since)
+            .filter(|e| e.seq > since.unwrap_or(t.console_before))
             .cloned()
             .collect();
         Some((items, t.console_seq))

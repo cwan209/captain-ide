@@ -8,6 +8,10 @@ use std::fmt::Write as _;
 pub enum FactKind {
     /// The person was called back to a task whose plan they had approved.
     CalledBack,
+    /// How many workers were at a task at once.
+    Pace,
+    /// Work on a subtask that had already been checked.
+    Again,
     /// The same kind of command in several runs.
     Repeated,
     /// Agents woken to say that there is nothing to do.
@@ -19,8 +23,10 @@ pub enum FactKind {
 }
 
 impl FactKind {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::CalledBack,
+        Self::Pace,
+        Self::Again,
         Self::Repeated,
         Self::Woken,
         Self::CheckFailed,
@@ -30,6 +36,8 @@ impl FactKind {
     const fn letter(self) -> char {
         match self {
             Self::CalledBack => 'C',
+            Self::Pace => 'P',
+            Self::Again => 'A',
             Self::Repeated => 'R',
             Self::Woken => 'W',
             Self::CheckFailed => 'F',
@@ -42,6 +50,10 @@ impl FactKind {
             Self::CalledBack => {
                 "Called back: each time the person was called back after they had approved the plan"
             }
+            Self::Pace => {
+                "Pace: how many workers were at a task at once after its plan was approved"
+            }
+            Self::Again => "Again: work on a subtask between two of its checks",
             Self::Repeated => "Repeated: the same kind of command in several runs",
             Self::Woken => "Woken: turns of an agent that was woken and did nothing",
             Self::CheckFailed => "Failed checks",

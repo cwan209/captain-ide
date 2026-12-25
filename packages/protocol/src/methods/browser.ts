@@ -79,7 +79,7 @@ const READ: PermRule = {
 /** Acting on a page: the tree's leader and workers, within allowHosts, and the person. */
 const WRITE: PermRule = { user: 'any', leader: 'subtree', worker: 'subtree' };
 
-/** The same for a verifier, who opens the page to see it work (1.77). */
+/** The same for a verifier, who opens the page to see it work (1.79). */
 const TRY: PermRule = { ...WRITE, verifier: 'subtree' };
 
 const TabParams = z.object({ tab: BrowserTabIdSchema });
@@ -366,7 +366,8 @@ export const browserMethods = defineMethods('browser', {
   }),
 
   console: method({
-    summary: "The tab's console messages and page errors after a sequence number. Text is fenced.",
+    summary:
+      'The console messages and errors of the page in the tab, or with --since all after a sequence number. Text is fenced.',
     params: TabParams.extend({ since: z.int().nonnegative().optional() }),
     result: z.object({
       entries: z.array(
