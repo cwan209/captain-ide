@@ -32,6 +32,7 @@ mod approvals;
 mod drafts;
 pub mod early_exit;
 mod early_signal;
+mod failed_in_log;
 mod failed_turn;
 mod follow_up;
 mod held;
@@ -472,6 +473,7 @@ fn source_name(raw: &RawSignal) -> (&'static str, String) {
                 .to_owned(),
         ),
         RawSignal::Screen(_) => ("screen", "probe".to_owned()),
+        RawSignal::Log(_) => ("log", "turn".to_owned()),
     }
 }
 

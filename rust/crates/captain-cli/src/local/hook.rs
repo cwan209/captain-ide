@@ -130,6 +130,14 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 return Ok(0);
             }
         }
+        if args.get(1).is_some_and(|a| a == "--refuse") {
+            let file = args.get(2).map_or("", String::as_str);
+            if let Some(no) = super::hook_refuse::output(&payload, file) {
+                // It never starts, so nothing would say that it is over.
+                let _ = ctx.out.write_all(no.as_bytes());
+                return Ok(0);
+            }
+        }
         pre_tool_use(args, &payload, ctx);
         // The hook every command passes also says that it starts: tests may take minutes, and the
         // daemon hears of a call only once it is over. Lost, it is not worth a replay.
@@ -185,7 +193,10 @@ fn may_post(args: &[String], payload: &Value) -> bool {
 
 /// Prints what the check named in `args` decides about a call, if anything.
 fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
-    if args.get(1).is_some_and(|a| a == "--starts") {
+    if args
+        .get(1)
+        .is_some_and(|a| a == "--starts" || a == "--refuse")
+    {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--user-mcp") {
@@ -206,13 +217,6 @@ fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
     }
     if args.get(1).is_some_and(|a| a == "--plain-bash") {
         if let Some(out) = super::hook_bash::output(payload) {
-            let _ = ctx.out.write_all(out.as_bytes());
-        }
-        return;
-    }
-    if args.get(1).is_some_and(|a| a == "--refuse") {
-        let file = args.get(2).map_or("", String::as_str);
-        if let Some(out) = super::hook_refuse::output(payload, file) {
             let _ = ctx.out.write_all(out.as_bytes());
         }
         return;

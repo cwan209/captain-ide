@@ -210,3 +210,21 @@ fn a_group_names_the_subtasks_at_work() {
     // Between two steps nothing can be named.
     assert_eq!(set("done", "done"), said("进行中"));
 }
+
+/// Quoll sized the task with sonnet, then the person chose Codex for the work in the settings.
+#[test]
+fn a_card_names_the_model_that_did_the_work() {
+    let mut d = nested();
+    let run = |role: &str| {
+        serde_json::from_value(json!({"id": "r", "taskId": "a1", "role": role, "model": "codex"}))
+            .unwrap()
+    };
+    d.nodes[2].model = Some("sonnet".into());
+    let meta = |d: &Data| items(d, "a", &open(&[]))[1].meta.clone();
+    assert_eq!(meta(&d), "sonnet");
+    d.nodes[2].current_run_id = Some("r".into());
+    d.runs.insert("r".into(), run("worker"));
+    assert_eq!(meta(&d), "codex");
+    d.runs.insert("r".into(), run("verifier"));
+    assert_eq!(meta(&d), "sonnet");
+}

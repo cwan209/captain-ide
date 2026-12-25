@@ -627,6 +627,9 @@ mod tests {
                     // What the caller read. Only compared with the tree of `id`, which is checked;
                     // a task that has left that tree must be a conflict, not a refusal.
                     || (method == "plan.approve" && id.starts_with(".seen."))
+                    // The browser domain refuses a task of another tree; a worker looks at its
+                    // leader's mockup, which is above its own subtree.
+                    || (method, id.as_str()) == ("browser.check", ".mockup")
                     // Says where the page shows a decision. Nothing is read from that task or
                     // done to it, and the page looks for it only in the plan's own tree.
                     || (method, id.as_str()) == ("plan.setParts", ".parts.decisions.task");

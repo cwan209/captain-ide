@@ -122,4 +122,28 @@ describe.skipIf(!realDaemonAvailable())('words on GitHub', { timeout: 120_000 },
     expect(await before(`gh pr comment 41 --body 'How to try it'`)).toContain('"deny"');
     expect(await cards(w)).toHaveLength(1);
   });
+
+  // A worker was started to answer what another one had written (real Claude, 12/25).
+  test('do not come back as news, while words the person wrote on GitHub do', async () => {
+    const { w, before } = await worker('Fix the 409, then reply to the reviewer on PR #41.');
+    const poll = async (...bodies: string[]) => {
+      const said = bodies.map((body, n) => ({ id: n + 1, author: 'luke', body }));
+      w.github?.set([{ repo: 'acme/app', number: 41, comments: said }]);
+      await w.capJson`source poll gh-mine`;
+    };
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.cap`watch add --source gh-mine --match ${{ kind: { eq: 'pr.commented' } }} --actions ${[{ do: 'ask_user' }]}`;
+    await poll();
+    expect(await before(`gh pr comment ${PR} --body 'It gets a 409.'`)).toBe('');
+    const news = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.filter(
+        (a) => a.kind === 'event',
+      );
+    await poll('It gets a 409.');
+    expect(await news()).toEqual([]);
+    await poll('It gets a 409.', 'Please rename it too.');
+    expect((await news()).map((a) => a.body)).toEqual([
+      expect.stringContaining('Please rename it too.'),
+    ]);
+  });
 });

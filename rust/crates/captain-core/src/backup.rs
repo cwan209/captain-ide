@@ -232,9 +232,8 @@ pub(crate) fn backup_before_migrate(
     )
 }
 
-/// Most likely the disk has no room for a second copy: only "database or disk is full" was said, and
-/// not that it was about an upgrade, nor how much it needs (exploratory test, 12/23).
-fn not_copied(conn: &Connection, dir: &Path, from: i64, e: &rusqlite::Error) -> CaptainError {
+/// How large the database is, rounded up.
+pub(crate) fn size_mb(conn: &Connection) -> i64 {
     let bytes = conn
         .query_row(
             "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
@@ -242,7 +241,13 @@ fn not_copied(conn: &Connection, dir: &Path, from: i64, e: &rusqlite::Error) -> 
             |r| r.get::<_, i64>(0),
         )
         .unwrap_or(0);
-    let mb = bytes / 1_000_000 + 1;
+    bytes / 1_000_000 + 1
+}
+
+/// Most likely the disk has no room for a second copy: only "database or disk is full" was said, and
+/// not that it was about an upgrade, nor how much it needs (exploratory test, 12/23).
+fn not_copied(conn: &Connection, dir: &Path, from: i64, e: &rusqlite::Error) -> CaptainError {
+    let mb = size_mb(conn);
     internal(format!(
         "the database (v{from}) was not upgraded: copying it first failed: {e}"
     ))

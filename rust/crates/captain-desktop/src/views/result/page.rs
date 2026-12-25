@@ -16,6 +16,7 @@ use gpui_kit::{
 use serde_json::Value;
 
 use super::dropped;
+use super::made::Made;
 use super::model::{self, Criterion, Replies, Sub};
 use super::tables::Drawn;
 use super::tables_view::{self, TablesView};
@@ -36,8 +37,8 @@ use crate::views::captain::links;
 use crate::views::problem::reason;
 use crate::views::sidebar::menu::Say;
 use crate::views::status_mark::StatusMark;
-use crate::views::task::files_view::FilesPanel;
 use crate::views::task::menu::calls::Call;
+use crate::views::task::prs_view::PrStrip;
 use crate::views::task::shipped::Item;
 use crate::views::task::{shipped, verdicts};
 use crate::{t, tf};
@@ -74,7 +75,7 @@ pub struct ResultTab {
     store: Entity<Store>,
     say: Say,
     task: String,
-    files: Entity<FilesPanel>,
+    made: Entity<Made>,
     web: Option<MadePage>,
     read: Option<Read>,
     /// The words shown, laid out.
@@ -102,17 +103,22 @@ impl std::fmt::Debug for ResultTab {
 }
 
 impl ResultTab {
-    pub fn new(store: Entity<Store>, say: Say, cx: &mut Context<Self>) -> Self {
-        let files = cx.new(|_| FilesPanel::new(store.clone(), Some(say.clone())));
+    pub fn new(
+        store: Entity<Store>,
+        prs: Entity<PrStrip>,
+        say: Say,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let made = cx.new(|cx| Made::new(store.clone(), prs, say.clone(), cx));
         let subs = [
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.observe(&files, |_, _, cx| cx.notify()),
+            cx.observe(&made, |_, _, cx| cx.notify()),
         ];
         Self {
             store,
             say,
             task: String::new(),
-            files,
+            made,
             web: None,
             read: None,
             body: None,
@@ -129,7 +135,7 @@ impl ResultTab {
 
     /// The page went away.
     pub fn rest(&mut self, cx: &mut Context<Self>) {
-        self.files.update(cx, |f, _| f.rest());
+        self.made.update(cx, Made::rest);
     }
 
     /// The page shows `task`. Called on every draw, so a tab nobody looks at reads nothing.
@@ -145,8 +151,8 @@ impl ResultTab {
             self.read_at = None;
             self.reading = None;
         }
-        self.files.update(cx, |f, cx| f.follow(task, cx));
-        let page = self.files.read(cx).page().map(Path::to_owned);
+        self.made.update(cx, |m, cx| m.follow(task, cx));
+        let page = self.made.read(cx).page(cx).map(Path::to_owned);
         MadePage::follow(&mut self.web, task, page, cx);
         let data = self.store.read(cx).data();
         let news = Self::news(data);
@@ -243,6 +249,8 @@ impl ResultTab {
             None => read.note.as_ref(),
         };
         let words = words.map(|w| model::without_images(w));
+        let named = words.as_deref().unwrap_or_default();
+        self.made.update(cx, |m, cx| m.read(named, cx));
         // The same words stay laid out, so a selection in them survives a read.
         if self.body.as_ref().map(|b| &b.words) != words.as_ref() {
             self.body = words.map(|words| {
@@ -303,6 +311,11 @@ impl ResultTab {
                 (None, true) => t!(
                     "没有找到 agent 最后写的话",
                     "The agent's last words were not found"
+                )
+                .into(),
+                (None, false) if self.made.read(cx).is_empty(cx) => t!(
+                    "还没有产出。做出来的网站、PR 和文件会出现在这里。",
+                    "Nothing yet. The pages, PRs and files it makes will show here."
                 )
                 .into(),
                 (None, false) => t!(
@@ -575,6 +588,7 @@ impl Render for ResultTab {
         } else {
             (None, checks)
         };
+        let made = (!self.made.read(cx).is_empty(cx)).then(|| self.made.clone());
         let tables = self.tables.as_ref().map(TablesView::show);
         // Of a task with parts they are one thing among others.
         let (tables, more_tables) = if subs.is_empty() {
@@ -614,11 +628,9 @@ impl Render for ResultTab {
             .children(why)
             .children(first)
             .children(tables)
+            .children(made)
             .children(answer)
             .children(more_tables)
-            .when(!self.files.read(cx).is_empty(), |c| {
-                c.child(self.files.clone())
-            })
             .children(checks)
             .children(section(t!("子任务", "Subtasks"), subs, cx));
         let words = scroll::page("result-scroll", page.child(words));

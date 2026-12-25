@@ -357,7 +357,8 @@ pub struct ScreenProbe {
     pub rows: u16,
 }
 
-/// A raw native signal: a hook payload, one stream-json line, or a look at the screen.
+/// A raw native signal: a hook payload, one stream-json line, or a look at the screen or
+/// the log.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RawSignal {
     /// Hook event name (`Stop`, `PostToolUse`…) or `statusline`.
@@ -369,6 +370,8 @@ pub enum RawSignal {
         data: Value,
     },
     Screen(ScreenProbe),
+    /// The end of the session's log, while the agent works ([`Adapter::failures_in_log`]).
+    Log(String),
 }
 
 /// What the adapter knows about the run it translates for.
@@ -606,6 +609,11 @@ pub struct RecallKeys {
 pub trait Adapter: Send + Sync {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> Capabilities;
+    /// Whether the log says of a turn that it failed; the daemon then reads its end while the agent
+    /// works.
+    fn failures_in_log(&self) -> bool {
+        false
+    }
     /// Whether a command may end, and say so, after the turn that started it: no sign of work then.
     fn tools_outlive_turns(&self) -> bool {
         false

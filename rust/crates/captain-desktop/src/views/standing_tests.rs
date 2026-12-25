@@ -149,6 +149,26 @@ fn what_waits_for_the_person_says_for_what() {
     says(&d, "t_3", "等你处理 · 看卡片", "Needs you · see the card");
 }
 
+/// "Failed" stood in the sidebar where the card said that nothing had (real run, 12/25).
+#[test]
+fn a_check_that_only_could_not_look_did_not_fail() {
+    let mut d = tree();
+    let body =
+        |line: &str| format!("Verification of \"t\" partial (1/2):\n{line}\n- [pass] builds");
+    let mut a = ask("t_3", "verify_fail");
+    a.body = body("- [unchecked] opens: no browser");
+    d.loose_asks = vec![a.clone()];
+    says(
+        &d,
+        "t_3",
+        "等你处理 · 没法全部验收",
+        "Needs you · Couldn't check everything",
+    );
+    a.body = body("- [fail] opens: a blank page");
+    d.loose_asks = vec![a];
+    says(&d, "t_3", "等你处理 · 验收没过", "Needs you · check failed");
+}
+
 /// "还没开始" on a task whose agent the person had just stopped (12/24).
 #[test]
 fn a_task_whose_agent_was_stopped_did_start() {
@@ -263,4 +283,29 @@ fn a_plan_with_nobody_at_work_names_what_it_waits_for() {
     assert_eq!(word(&d, &n, Status::Idle), "没人在做");
     set(&mut d, "t_3", "ready");
     assert_eq!(word(&d, &n, Status::Idle), "等着开始");
+}
+
+/// Its plan was just approved, and it waits for a free place: the agent that wrote the plan is gone,
+/// and "Not running" read as if somebody had to do something.
+#[test]
+fn a_task_whose_plan_was_just_approved_has_not_started() {
+    let mut d = tree();
+    d.runs.clear();
+    let run = |role: &str| Run {
+        id: "r_1".into(),
+        task_id: Some("t_3".into()),
+        role: role.into(),
+        state: "exited".into(),
+        ..Run::default()
+    };
+    set(&mut d, "t_3", "ready");
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.leader_run_id = Some("r_1".into());
+        n.current_run_id = None;
+        n.child_count = 0;
+    }
+    d.runs.insert("r_1".into(), run("leader"));
+    says(&d, "t_3", "还没开始", "Not started");
+    d.runs.insert("r_1".into(), run("worker"));
+    says(&d, "t_3", "没人在做", "Not running");
 }

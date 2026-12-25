@@ -3,11 +3,13 @@
 
 use std::sync::Arc;
 
+use captain_core::RunRole;
 use captain_protocol::{Api, CaptainError, ErrorCode, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::parse_duration;
 use crate::domain::{Call, Domain, Registry};
+use crate::domains::tasks::role_models::chosen;
 use crate::permissions::role_name;
 use crate::runtime::{Phase, Runtime};
 
@@ -131,6 +133,8 @@ pub fn status(rt: &Runtime) -> Status {
         pid: std::process::id(),
         started_at: rt.started_at.clone(),
         live_runs: rt.runs().live_count(),
-        default_model: rt.config.default_model.clone(),
+        // What a task without a model of its own runs on: the person may have chosen it.
+        default_model: chosen(&rt.config, rt.programs.last(), RunRole::Worker)
+            .unwrap_or_else(|| rt.config.default_model.clone()),
     }
 }

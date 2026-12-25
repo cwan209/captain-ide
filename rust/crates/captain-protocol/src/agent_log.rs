@@ -7,6 +7,7 @@
 use serde_json::Value;
 
 mod codex;
+pub mod told;
 
 /// How much of one command's output is kept: its end, where a test run says how it went.
 const OUT: usize = 12_000;

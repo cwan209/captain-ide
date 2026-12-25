@@ -17,6 +17,35 @@ pub struct ProcRef {
     pub start: String,
 }
 
+impl ProcRef {
+    /// Whether `now`, as just listed, is the recorded process. Linux works the start out from the boot
+    /// time, and the same process can read a second apart: a check command then ran on beside the
+    /// next one, and a recorded tree was taken for gone (CI, 12/25).
+    #[must_use]
+    pub fn is_still(&self, now: &Self) -> bool {
+        self.pid == now.pid
+            && (self.start == now.start
+                || cfg!(target_os = "linux") && a_second_apart(&self.start, &now.start))
+    }
+}
+
+/// `Fri Dec 25 15:24:08 2026` and `Fri Dec 25 15:24:09 2026`. Not across midnight, where it says no.
+fn a_second_apart(a: &str, b: &str) -> bool {
+    let read = |s: &str| -> Option<(String, i64)> {
+        let mut words: Vec<&str> = s.split_whitespace().collect();
+        let at = words.iter().position(|w| w.contains(':'))?;
+        let mut seconds = 0;
+        for part in words.remove(at).split(':') {
+            seconds = seconds * 60 + part.parse::<i64>().ok()?;
+        }
+        Some((words.join(" "), seconds))
+    };
+    let (Some((day, at)), Some((other, then))) = (read(a), read(b)) else {
+        return false;
+    };
+    day == other && (at - then).abs() <= 1
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcRow {
     pub pid: i32,
@@ -263,9 +292,9 @@ where
                 .ok()
                 .and_then(Result::ok)
                 .unwrap_or_default();
-            let by_pid: HashMap<i32, String> = rows.into_iter().map(|r| (r.pid, r.start)).collect();
+            let by_pid: HashMap<i32, ProcRef> = rows.iter().map(|r| (r.pid, r.as_ref())).collect();
             refs.iter()
-                .filter(|r| by_pid.get(&r.pid) == Some(&r.start))
+                .filter(|r| by_pid.get(&r.pid).is_some_and(|now| r.is_still(now)))
                 .map(|r| r.pid)
                 .collect::<Vec<_>>()
         }
@@ -297,6 +326,28 @@ const KILL_POLL: Duration = Duration::from_millis(100);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_a_second_apart_is_the_same_process_on_linux_only() {
+        let at = |pid, start: &str| ProcRef {
+            pid,
+            start: start.into(),
+        };
+        let was = at(42, "Fri Dec 25 15:24:59 2026");
+        assert!(was.is_still(&was));
+        let next = at(42, "Fri Dec 25 15:25:00 2026");
+        assert_eq!(was.is_still(&next), cfg!(target_os = "linux"));
+        assert_eq!(next.is_still(&was), cfg!(target_os = "linux"));
+        for other in [
+            at(43, "Fri Dec 25 15:24:59 2026"),
+            at(42, "Fri Dec 25 15:25:01 2026"),
+            at(42, "Sat Dec 26 15:24:59 2026"),
+            at(42, "Fri Dec 25 15:24:59 20260"),
+            at(42, "?"),
+        ] {
+            assert!(!was.is_still(&other), "{other:?}");
+        }
+    }
 
     #[test]
     fn ownership_needs_a_live_pid_naming_this_run_dir() {

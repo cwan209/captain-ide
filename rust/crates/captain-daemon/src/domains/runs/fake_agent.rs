@@ -41,6 +41,10 @@ impl Adapter for FakeAgent {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
     }
+    fn failures_in_log(&self) -> bool {
+        self.inner.failures_in_log()
+    }
+
     fn tools_outlive_turns(&self) -> bool {
         self.inner.tools_outlive_turns()
     }

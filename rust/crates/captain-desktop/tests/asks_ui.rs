@@ -660,3 +660,18 @@ fn a_long_command_unfolds_whole(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// Escape threw the answer away, and nothing brought it back.
+#[gpui_kit::test]
+fn escape_leaves_the_box_and_keeps_the_answer(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别动那个文件", cx));
+    app.window(cx, |w, cx| w.press("escape", cx));
+    // The keys are the cards' again: with words waiting a number answers nothing.
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert!(app.sent(cx).is_empty());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(app.sent(cx)[0].params["message"], "别动那个文件");
+}

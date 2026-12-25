@@ -1,4 +1,4 @@
-//! Settings page: a read-only view of the keys in `~/.captain/config.json` that change how
+//! Settings page: which AI does what ([`agents`]), and a read-only view of the keys in `~/.captain/config.json` that change how
 //! Captain behaves, and a button that opens the file in the editor. The file is the settings
 //! (decision 12/14: a config file, not a settings UI); the daemon reads it at each use, so an edit
 //! applies without a restart. Read here straight from disk, like `capi`: the app and the daemon
@@ -7,6 +7,9 @@
 //! Values that may hold secrets (MCP server commands, env and headers) are never shown: only
 //! names. What the page does not know is listed by name only, for the same reason ([`file`]).
 
+pub mod agents;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod agents_view;
 pub mod browser;
 pub mod file;
 mod keys;
@@ -114,6 +117,9 @@ impl Settings {
                     .as_object()
                     .filter(|m| !m.is_empty())
                     .map(|m| m.keys().map(String::as_str).collect::<Vec<_>>().join(", ")),
+                Some(Value::Object(m)) if r.key == "agents.models" => {
+                    (!m.is_empty()).then(|| each_model(m))
+                }
                 // A custom reply style is a list of rules: say that it is set, not all of it.
                 Some(_) if r.key == "replyStyle" => Some(t!("自定义", "custom").to_owned()),
                 v => v.map(show),
@@ -207,6 +213,14 @@ fn problem_text(p: &Problem) -> String {
 }
 
 /// A value in one short line.
+/// `worker: codex, verifier: opus`, with the names the file has.
+fn each_model(models: &Map<String, Value>) -> String {
+    let each = models
+        .iter()
+        .map(|(role, m)| format!("{role}: {}", show(m)));
+    each.collect::<Vec<_>>().join(", ")
+}
+
 fn show(v: &Value) -> String {
     match v {
         Value::Bool(true) => t!("是", "Yes").to_owned(),

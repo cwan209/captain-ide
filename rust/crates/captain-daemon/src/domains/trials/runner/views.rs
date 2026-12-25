@@ -3,6 +3,7 @@
 use super::{
     CaptainError, ListParams, RunRole, TrialListParams, Trials, Value, budget, cost_of, json,
 };
+use crate::domains::programs::Programs;
 
 impl Trials {
     // ---- reads ---------------------------------------------------------------------------------
@@ -107,7 +108,7 @@ impl Trials {
                 let budget = p.budget_usd?;
                 Some((name.clone(), json!({
                     "variants": p.variants,
-                    "verifier": p.verifier.clone().unwrap_or_else(|| self.verifier_model.clone()),
+                    "verifier": p.verifier.clone().unwrap_or_else(|| self.usual_verifier(Programs::default())),
                     "budgetUsd": budget,
                 })))
             }).collect::<serde_json::Map<String, Value>>(),

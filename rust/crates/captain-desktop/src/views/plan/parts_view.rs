@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, Context, Div, FontWeight, SharedString, TestSupportEx
 use super::document::Row;
 use super::page::PlanPage;
 use super::parts::{Parts, What};
-use super::sections::{Section, of_decision};
+use super::sections::{Section, decided_for, holds};
 use super::table::rows::children;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -43,12 +43,16 @@ impl PlanPage {
     /// The rows of one section of a plan with several parts.
     fn section_rows(&self, p: &Parts, section: &Section) -> Vec<Row> {
         let here: Vec<Row> = (0..p.decisions.len())
-            .filter(|i| of_decision(&self.data, p, *i) == *section)
+            .filter(|i| match decided_for(&self.data, p, *i) {
+                Some(id) => holds(&self.data, section, &id),
+                None => *section == Section::Overview,
+            })
             .map(Row::Decision)
             .collect();
         let mut rows = Vec::new();
         if *section == Section::Overview {
             rows.push(Row::Goal);
+            rows.extend(self.mockup_row());
             if p.opening.as_ref().is_some_and(super::opening::has_more) {
                 rows.push(Row::Opening);
             }
@@ -88,6 +92,7 @@ impl PlanPage {
         // What there is to do comes before what to choose: a decision about work the person has not
         // read of yet made no sense (Luke 12/24).
         let mut rows = vec![Row::Goal];
+        rows.extend(self.mockup_row());
         if p.opening.as_ref().is_some_and(super::opening::has_more) {
             rows.push(Row::Opening);
         }

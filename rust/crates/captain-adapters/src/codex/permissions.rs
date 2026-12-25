@@ -45,6 +45,14 @@ fn worktree_git_dir(cwd: &str) -> Option<String> {
     dir.is_absolute().then(|| dir.display().to_string())
 }
 
+/// The person's own temporary directory on macOS, for a daemon whose is `tmp`. `mktemp` goes there
+/// whatever `$TMPDIR` says, and a run's `$TMPDIR` is a directory of its own.
+fn users_tmp(tmp: &Path) -> Option<String> {
+    let dir = tmp.canonicalize().ok()?;
+    dir.starts_with("/private/var/folders")
+        .then(|| dir.display().to_string())
+}
+
 /// Each path once: what is closed wins over what is open.
 fn filesystem(spec: &SpawnSpec, s: &SandboxSpec) -> BTreeMap<String, &'static str> {
     let rules = fs_rules(s);
@@ -67,6 +75,9 @@ fn filesystem(spec: &SpawnSpec, s: &SandboxSpec) -> BTreeMap<String, &'static st
     }
     for dir in [&spec.tmp_dir, &s.tmp_dir].into_iter().flatten() {
         set(dir.clone(), "write");
+    }
+    if let Some(dir) = users_tmp(&std::env::temp_dir()) {
+        set(dir, "write");
     }
     let read_only = spec.policy.read_only_cwd == Some(true) || !rules.read_only.is_empty();
     if read_only {

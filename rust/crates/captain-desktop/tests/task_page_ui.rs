@@ -163,7 +163,7 @@ fn a_subtask_that_goes_leaves_its_tree(cx: &mut TestAppContext) {
     app.set_data(cx, support::sample());
     let tree = Route::Task {
         id: "t_root".into(),
-        tab: TaskTab::Tree,
+        tab: TaskTab::Plan,
     };
     assert_eq!(app.route(cx), tree);
     app.window(cx, |w, _| {

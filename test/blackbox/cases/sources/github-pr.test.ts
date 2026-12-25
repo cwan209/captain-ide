@@ -227,6 +227,24 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  // Real Claude, 12/25: an agent had answered in the reviewer's thread, and the card stayed.
+  test('a card about a comment goes once the person, or an agent for them, has answered', async () => {
+    const w = await world({ github: { viewer: 'luke' }, env: FAST });
+    const poll = async (...comments: NonNullable<FakePr['comments']>) => {
+      w.github?.set([{ repo: 'acme/app', number: 12, comments }]);
+      await w.capJson<PollResult>`source poll gh-mine`;
+    };
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.cap`watch add --source gh-mine --match ${{ 'data.self': { eq: false } }} --actions ${[{ do: 'ask_user' }]}`;
+    await poll();
+    const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+    const ana = { id: 1, author: 'ana', association: 'MEMBER', body: 'Why?', at: at(0) };
+    await poll(ana);
+    expect(await openEventAsks(w)).toHaveLength(1);
+    await poll(ana, { id: 2, author: 'luke', association: 'OWNER', body: 'Since.', at: at(1) });
+    expect(await openEventAsks(w)).toEqual([]);
+  });
+
   test('source pr answers from the last poll and says when it has no data', async () => {
     const w = await world({ github: { viewer: 'luke' }, env: FAST });
     const gh = w.github;

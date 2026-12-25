@@ -194,3 +194,27 @@ fn every_example_sets_its_own_row() {
         assert!(s.lines.iter().any(|l| l.key == Some(r.key)), "{}", r.key);
     }
 }
+
+#[test]
+fn the_models_of_the_roles_are_shown_in_the_file() {
+    let s = parsed(r#"{"agents": {"models": {"worker": "codex", "leader": ["x"]}}}"#);
+    let shown = s.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>();
+    assert!(
+        shown.contains(&r#""models": { "worker": "codex" }"#),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn the_ai_of_each_role_counts_as_changed() {
+    let s = parsed(r#"{"agents": {"models": {"worker": "gpt-6.2-sol", "verifier": "codex"}}}"#);
+    let row = s.get("agents.models").unwrap();
+    assert!(!row.default);
+    assert!(row.value.contains("worker: gpt-6.2-sol") && row.value.contains("verifier: codex"));
+    assert!(
+        parsed(r#"{"agents": {"models": {}}}"#)
+            .rows
+            .iter()
+            .all(|r| r.default)
+    );
+}

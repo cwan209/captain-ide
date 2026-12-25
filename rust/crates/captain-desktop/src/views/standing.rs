@@ -3,9 +3,9 @@
 //! 12/23), so every state but done is told in words.
 
 use super::asks::card::Kind;
-use super::asks::daemon_text;
+use super::asks::{daemon_text, verdict};
 use super::sidebar::rollup::awaits_word;
-use super::status::{Status, goes_on_below};
+use super::status::{Status, goes_on_below, only_planned};
 use super::task::rows::still_waits;
 use crate::store::model::{CheckNow, Data, Dep, Node, Run};
 use crate::ui::activity::Activity;
@@ -52,7 +52,7 @@ pub fn standing(
         }
         Status::Blocked => held_by(d, n).unwrap_or_else(|| label.to_owned()),
         // An agent was at it and was stopped: it did start.
-        Status::Todo if d.run_of(n).is_some() => nobody(d, n).to_owned(),
+        Status::Todo if d.run_of(n).is_some_and(|r| !only_planned(n, r)) => nobody(d, n).to_owned(),
         Status::Verifying => checking(label, d.checking.get(&n.id)),
         // The person has it before them already: they wrote on it, or its check found something.
         Status::Planning if handed_in(d, n) => t!("正在改计划", "Changing the plan").to_owned(),
@@ -119,7 +119,12 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
                 _ => question(),
             }),
         Kind::TerminalQuestion => question(),
-        Kind::VerifyFail | Kind::Void => t!("验收没过", "check failed"),
+        // In the words of its card, which knows whether anything failed.
+        Kind::VerifyFail => match verdict::read(&ask.body) {
+            r if r.unread || r.unsure => r.label(),
+            _ => t!("验收没过", "check failed"),
+        },
+        Kind::Void => t!("验收没过", "check failed"),
         Kind::Blocked => t!("没做完", "not finished"),
         Kind::Handover | Kind::Interrupted | Kind::Note => t!("停下来了", "stopped"),
     })

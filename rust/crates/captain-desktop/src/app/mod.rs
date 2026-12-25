@@ -36,6 +36,8 @@ pub mod strip;
 pub mod tab_keys;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod task_keys;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod window_keys;
 pub mod window_state;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -68,6 +70,9 @@ fn open_main_window() {
         ));
         cx.set_global(crate::views::home::beside_width::File(
             crate::views::home::beside_width::path(&env.captain_home()),
+        ));
+        cx.set_global(crate::views::plan::split::Split::kept_in(
+            &env.captain_home(),
         ));
         cx.set_global(crate::views::code::review::Drafts::load(
             crate::views::code::review::Drafts::path(&env.captain_home()),
