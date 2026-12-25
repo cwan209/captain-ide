@@ -2,7 +2,8 @@
 //! changes, in place of the last one. While somebody merged four stacked PRs one by one, twelve
 //! messages came in twelve minutes, "do not merge #8 yet" three times (real Claude, 12/24).
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::Path;
 
 use captain_core::domains::captain::CaptainHistoryParams;
 use captain_core::domains::wiki::ArtifactListParams;
@@ -16,7 +17,7 @@ use crate::domains::captain::chat::ChatRow;
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::subscriptions::service::Observed;
-use crate::own_lock;
+use crate::domains::verify::in_flight::InFlightFile;
 
 /// Starts the history row that names a list and the one it replaces, `-` for none:
 /// `pr-list <new> <old>`. The desktop hides the old one (`views/captain/chat.rs`).
@@ -135,24 +136,30 @@ fn moved_on(c: &Core, gone: &[String]) -> Result<Option<String>, CaptainError> {
     )))
 }
 
-/// PRs that ended on GitHub, until the person has been through with them.
-#[derive(Debug, Default)]
-pub(super) struct Ended {
-    keys: Mutex<Vec<(String, i64)>>,
+/// PRs that ended on GitHub, and when, until the person has been through with them. On disk: after
+/// a restart meanwhile the list called them ready to merge for good (exploratory round 123, 12/25).
+#[derive(Debug)]
+pub(super) struct Ended(InFlightFile<i64>);
+
+impl Ended {
+    pub(super) fn new(home: &Path) -> Self {
+        let file = InFlightFile::named(home, "captain-ended-prs.json");
+        file.load();
+        Self(file)
+    }
 }
 
 /// Those to tell of now: nothing more came for a while, or the first has waited long enough.
-fn due(ended: &mut Vec<(String, i64)>, now_ms: i64) -> Vec<String> {
-    let (first, last) = (
-        ended.iter().map(|(_, at)| *at).min(),
-        ended.iter().map(|(_, at)| *at).max(),
-    );
+fn due(ended: &HashMap<String, i64>, now_ms: i64) -> Vec<String> {
+    let (first, last) = (ended.values().min(), ended.values().max());
     let ripe = last.is_some_and(|at| now_ms - at >= QUIET_MS)
         || first.is_some_and(|at| now_ms - at >= AT_MOST_MS);
     if !ripe {
         return Vec::new();
     }
-    ended.drain(..).map(|(key, _)| key).collect()
+    let mut keys: Vec<String> = ended.keys().cloned().collect();
+    keys.sort();
+    keys
 }
 
 impl Captain {
@@ -162,8 +169,7 @@ impl Captain {
             return;
         };
         if matches!(o.change.kind.as_str(), "pr.merged" | "pr.closed") {
-            let now = self.rt.clock.now_ms();
-            own_lock::lock(&self.ended_prs.keys).push((o.item_key, now));
+            self.ended_prs.0.set(&o.item_key, self.rt.clock.now_ms());
         }
     }
 
@@ -171,18 +177,23 @@ impl Captain {
         if self.live().is_none() {
             return;
         }
-        let gone = due(
-            &mut own_lock::lock(&self.ended_prs.keys),
-            self.rt.clock.now_ms(),
-        );
+        let ended = self.ended_prs.0.all();
+        let gone = due(&ended, self.rt.clock.now_ms());
         if gone.is_empty() {
             return;
         }
         match self.store.query(|c| moved_on(c, &gone)) {
             Ok(Some(text)) => self.notify(Origin::Agent, &text).await,
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "Quoll does not hear that its list of PRs is old"),
+            Err(e) => {
+                tracing::warn!(error = %e, "Quoll does not hear yet that its list of PRs is old");
+                return;
+            }
         }
+        // Not one that ended again while Quoll was told.
+        self.ended_prs
+            .0
+            .update(|m| m.retain(|key, at| ended.get(key) != Some(at)));
     }
 
     /// `capi captain say --pr-list`. The same words again are no news: nothing moves in the chat.
@@ -226,12 +237,11 @@ mod tests {
 
     #[test]
     fn several_merges_in_a_row_are_one_message() {
-        let mut ended = vec![("a/b#1".to_owned(), 0), ("a/b#2".to_owned(), 10_000)];
-        assert!(due(&mut ended, 20_000).is_empty());
-        assert_eq!(due(&mut ended, 25_000), ["a/b#1", "a/b#2"]);
-        assert!(ended.is_empty());
+        let ended = |two| HashMap::from([("a/b#1".to_owned(), 0), ("a/b#2".to_owned(), two)]);
+        assert!(due(&HashMap::new(), 20_000).is_empty());
+        assert!(due(&ended(10_000), 20_000).is_empty());
+        assert_eq!(due(&ended(10_000), 25_000), ["a/b#1", "a/b#2"]);
         // Somebody who goes on and on is told in between.
-        let mut ended = vec![("a/b#1".to_owned(), 0), ("a/b#2".to_owned(), 59_000)];
-        assert_eq!(due(&mut ended, AT_MOST_MS).len(), 2);
+        assert_eq!(due(&ended(59_000), AT_MOST_MS).len(), 2);
     }
 }
