@@ -9,24 +9,33 @@ const PROMPT: &str = "› ";
 /// The first screen of a Codex that nobody signed in to.
 const SIGN_IN: [&str; 2] = ["Welcome to Codex", "Sign in with ChatGPT"];
 
-fn is_rule(line: Option<&String>) -> bool {
+/// The input box ends in a rule, or in an empty line of its own colour where Codex knows the
+/// terminal's.
+fn is_edge(line: Option<&String>) -> bool {
     line.is_some_and(|l| {
         let t = l.trim();
-        t.chars().count() >= 10 && t.chars().all(|c| c == '─')
+        t.is_empty() || (t.chars().count() >= 10 && t.chars().all(|c| c == '─'))
     })
 }
 
-/// The cursor stands first in the input box, which alone has a rule right above and right below.
-/// What follows it is a hint.
+/// `1. Yes`: the chosen line of a dialog.
+fn is_choice(text: &str) -> bool {
+    let rest = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    rest.len() < text.len() && rest.starts_with('.')
+}
+
+/// The cursor stands first in the input box. What follows it is a hint.
 #[must_use]
 pub fn is_at_input_prompt(screen: &ScreenProbe) -> bool {
     let row = screen.cursor.row;
     let line = screen.lines.get(row);
     row > 0
         && screen.cursor.col == PROMPT.chars().count()
-        && line.is_some_and(|l| l.starts_with(PROMPT))
-        && is_rule(screen.lines.get(row - 1))
-        && is_rule(screen.lines.get(row + 1))
+        && line
+            .and_then(|l| l.strip_prefix(PROMPT))
+            .is_some_and(|l| !is_choice(l))
+        && is_edge(screen.lines.get(row - 1))
+        && is_edge(screen.lines.get(row + 1))
 }
 
 /// What Codex asks before it takes any work, when it does.
@@ -57,14 +66,16 @@ mod tests {
     #[test]
     fn only_an_empty_input_box_takes_text() {
         let hint = "› Ask Codex to do anything";
-        assert!(is_at_input_prompt(&probe(&[RULE, hint, RULE], 1, 2)));
+        for edge in [RULE, ""] {
+            assert!(is_at_input_prompt(&probe(&[edge, hint, edge], 1, 2)));
+        }
         assert!(!is_at_input_prompt(&probe(&[RULE, "› fix it", RULE], 1, 8)));
-        // A dialog marks its choice the same way, and an earlier message its start.
-        for around in [
+        // A dialog marks its choice the same way.
+        for dialog in [
             ["Trust this folder?", "› 1. Yes", "  2. No"],
-            ["", hint, ""],
+            ["", "› 1. Yes", ""],
         ] {
-            assert!(!is_at_input_prompt(&probe(&around, 1, 2)));
+            assert!(!is_at_input_prompt(&probe(&dialog, 1, 2)));
         }
         assert!(!is_at_input_prompt(&probe(&[], 3, 2)));
     }

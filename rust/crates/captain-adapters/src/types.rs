@@ -403,6 +403,14 @@ pub enum Approvals {
     Decide,
 }
 
+/// The commands an agent's own auto mode looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judged {
+    Every,
+    /// What stays inside its sandbox runs unseen.
+    LeavingSandbox,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -411,6 +419,8 @@ pub struct Capabilities {
     pub tool_allow_list: bool,
     pub approvals: Approvals,
     pub headless: bool,
+    #[serde(skip)]
+    pub auto_judges: Judged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
