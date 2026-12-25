@@ -43,6 +43,8 @@ pub(super) mod pr_list;
 mod pr_read;
 mod pr_stacked;
 mod pr_theirs;
+mod pr_when_done;
+mod pr_when_ready;
 mod raw;
 mod recall;
 mod recheck_news;
@@ -215,6 +217,7 @@ pub struct Captain {
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     done_news: done_news::Waiting,
     ended_prs: pr_list::Ended,
+    merge_refused: pr_when_ready::Refused,
     /// Answers Captain may not have heard yet, with who gave them (`answers.rs`).
     untold: InFlightFile<String>,
     unrecorded: unrecorded::Rows,
@@ -259,6 +262,7 @@ impl Captain {
         untold.load();
         let unrecorded = unrecorded::Rows::new(&opts.home);
         let ended_prs = pr_list::Ended::new(&opts.home);
+        let merge_refused = pr_when_ready::Refused::new(&opts.home);
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -294,6 +298,7 @@ impl Captain {
             tasks: Mutex::new(Vec::new()),
             done_news: done_news::Waiting::default(),
             ended_prs,
+            merge_refused,
             untold,
             unrecorded,
             pr_orders,

@@ -57,6 +57,24 @@ impl Runs {
         }
     }
 
+    /// The words written on such a card did not get its agent going either: a card again, or the
+    /// task would stand still with nobody told.
+    pub(in crate::domains::runs) fn still_not_started(&self, run_id: &str, e: &CaptainError) {
+        let waits = self
+            .get(run_id)
+            .and_then(|run| Ok(self.answers_for(&run)?.map(|_| run)));
+        match waits {
+            Ok(Some(run)) => {
+                let what =
+                    format!("Run {run_id} was written to after it ended; starting it failed");
+                self.could_not_start(&run, RunState::Working, false, &what, e);
+            }
+            // Its task is paused or being checked: no agent goes on with it now.
+            Ok(None) => tracing::info!(run_id, error = %e, "nobody to hear an answer"),
+            Err(e) => tracing::warn!(run_id, error = %e, "could not read a run"),
+        }
+    }
+
     /// Whether `card` still waits; it closes, since the run is tried again now. One the person
     /// closed says that it is not wanted.
     pub(super) fn still_waits(&self, card: &str) -> bool {

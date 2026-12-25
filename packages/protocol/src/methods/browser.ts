@@ -123,6 +123,11 @@ export const BrowserViewSchema = z.object({
   pageHeight: z.int(),
   /** Pixels the page can be scrolled sideways; 0 is right. */
   sideways: z.int(),
+  /**
+   * Visible elements that scroll sideways, or are cut off, inside themselves, and by how many
+   * pixels. Not always wrong: a carousel or a block of code does it on purpose.
+   */
+  sidewaysInside: z.array(z.object({ element: z.string(), px: z.int() })).optional(),
   /** Pictures of the page that did not load. */
   brokenImages: z.int(),
   /** False when it still loaded or changed after the wait. */
@@ -149,7 +154,7 @@ export const browserMethods = defineMethods('browser', {
 
   check: method({
     summary:
-      "Look at a page in one call: loads it at each size (phone and desktop unless --sizes says else), waits until it is quiet, saves pictures of all of it, and tells what is wrong: console errors, pictures that did not load, scrolling sideways. Opens a tab of its own and closes it; give a tab id to look at that tab as it is now. With --mockup the page is one of that task's mockup.",
+      "Look at a page in one call: loads it at each size (phone and desktop unless --sizes says else), waits until it is quiet, saves pictures of all of it, and tells what is wrong: console errors, pictures that did not load, scrolling sideways, and what is cut off or scrolls sideways inside its own box (a table's last column; a carousel does it on purpose). Opens a tab of its own and closes it; give a tab id to look at that tab as it is now. With --mockup the page is one of that task's mockup.",
     params: z.object({
       /** An address, an open tab, or with `mockup` the name of its page. */
       page: z.string().min(1).max(8192),
@@ -183,6 +188,26 @@ export const browserMethods = defineMethods('browser', {
         'capi browser check http://localhost:5173/prices',
         'capi browser check b_3f2a --sizes 390x844',
         'capi browser check prices --mockup t_9c1d',
+      ],
+    },
+  }),
+
+  do: method({
+    summary:
+      'Do several steps in a tab, each on an element by the name a person reads. Waits for the element or the text by itself, so no sleep and no snapshot in between, and stops at the first step that fails. Steps: "click Save", "accept Delete" (click, and OK to the question it asks), "type Email = a@b.example", "press Enter", "see Saved" and "gone Loading" (wait for a text), "goto <url>", "picture". Several of one name: "click Edit #2"; a kind before the name: "click button Save".',
+    params: TabParams.extend({ steps: z.array(z.string().min(1).max(8192)).min(1).max(40) }),
+    result: Acted.extend({
+      /** The PNG files of the `picture` steps. */
+      pictures: z.array(z.string()),
+      /** New tabs that a step opened. The steps go on in the old one. */
+      opened: z.array(z.string()).optional(),
+    }),
+    mutates: true,
+    perm: TRY,
+    cli: {
+      positional: ['tab', 'steps'],
+      examples: [
+        'capi browser do b_3f2a "type Email = ann@shop.example" "click Sign in" "see Welcome"',
       ],
     },
   }),

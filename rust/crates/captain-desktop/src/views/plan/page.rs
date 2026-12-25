@@ -113,6 +113,8 @@ pub struct PlanPage {
     pub(super) focus: FocusHandle,
     /// The mockup as the person looks at it (`mockup_view.rs`).
     pub(super) mockup: super::mockup_view::Open,
+    /// Its pages as small pictures (`mockup_small.rs`).
+    pub(super) small: super::mockup_small::Small,
     pub(super) store: Entity<Store>,
     /// The subtasks, edited in place under the plan prose.
     pub(super) table: Entity<TaskTable>,
@@ -215,6 +217,7 @@ impl PlanPage {
             settled_open: false,
             focus: cx.focus_handle(),
             mockup: super::mockup_view::Open::default(),
+            small: super::mockup_small::Small::default(),
             store,
             table,
             _store: sub,
@@ -315,6 +318,7 @@ impl PlanPage {
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.show_talk(cx);
         self.follow_mockup(cx);
+        self.take_pictures(cx);
         self.highlights_stale = true;
         self.follow_thread(cx);
         if self.reading == 0 {

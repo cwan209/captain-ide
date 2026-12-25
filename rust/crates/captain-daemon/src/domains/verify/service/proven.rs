@@ -304,9 +304,18 @@ pub(super) fn noted(seen: &[Check]) -> String {
 /// Claude, 12/24).
 const NOT_YOURS: &str = "Tests that the brief leaves to another task, the slow part of a suite by itself too, are not yours to run: judge the criterion from the code and the other tests.";
 
+const TITLE: &str = "## Checks already run on these files";
+
+/// The commands that [`section`] told a verifier it need not run again.
+pub(super) fn told_in(brief: &str) -> Vec<String> {
+    let seen = brief.split_once(TITLE).map_or("", |(_, s)| s);
+    let seen = seen.split_once("\n## ").map_or(seen, |(s, _)| s);
+    let named = |l: &str| Some(l.strip_prefix("- `")?.split_once("`: ")?.0.to_owned());
+    seen.lines().filter_map(named).collect()
+}
+
 /// For the verifier's brief.
 pub(super) fn section(seen: &[Check]) -> String {
-    const TITLE: &str = "## Checks already run on these files";
     if seen.is_empty() {
         return format!(
             "{TITLE}\n\nQuoll has no record of any. What the evidence says about tests is the worker's word; where a criterion rests on it, run that check once, as narrowly as it allows. {NOT_YOURS}"
@@ -314,7 +323,7 @@ pub(super) fn section(seen: &[Check]) -> String {
     }
     let all: Vec<String> = seen.iter().map(Check::told).collect();
     format!(
-        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite). {NOT_YOURS}\n\n{}",
+        "{TITLE}\n\nQuoll itself saw these commands end on these very files, here or in a subtask, and none has changed since. Do not run them again, nor the same tests another way: judge from this. Only where the exit code was hidden and the output below does not say itself that everything passed, run that one once. Anything else the evidence says about tests is the worker's word. Run yourself only what this leaves open, as narrowly as you can (the one test a criterion names, not the whole suite). {NOT_YOURS}\n\n{}",
         all.join("\n")
     )
 }

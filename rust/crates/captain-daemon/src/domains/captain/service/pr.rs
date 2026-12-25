@@ -21,6 +21,7 @@ use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
 use super::pr_stacked::pointed_at_main;
+use super::pr_when_done::Standing;
 use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
@@ -397,7 +398,14 @@ impl Captain {
             ));
         }
         let begun = self.pr_orders.lock().await;
-        let (source, said_at, solves, condition) = self.ordered(p).await?;
+        // An order given now goes first: those words are newer.
+        let (source, said_at, solves, condition, standing) = match self.ordered(p).await {
+            Ok((source, at, solves, condition)) => (source, at, solves, condition, None),
+            Err(no) => match self.standing_order(p)? {
+                Some(s) => (s.message.clone(), 0, false, None, Some(s)),
+                None => return Err(no),
+            },
+        };
         let seen = look(&p.url).await?;
         let (action, url) = (p.action.name(), p.url.as_str());
         let row = format!("{DONE}{action} {url} {source}");
@@ -413,12 +421,20 @@ impl Captain {
             self.passed_as_asked(url, &seen, &said)?;
         }
         let own = self.opened(url)?;
+        if let (Some(s), false) = (&standing, done) {
+            self.ready_for(s, url, &seen.head_ref_oid).await?;
+        }
+        let was_on = seen.base_ref_name.clone();
         let seen = if !done && own && p.action == Action::Merge {
             pointed_at_main(url, seen).await?
         } else {
             seen
         };
-        let judged = !done && matches!(p.action, Action::Merge | Action::Approve);
+        if let Some(s) = standing.as_ref().filter(|_| seen.base_ref_name != was_on) {
+            self.ready_for(s, url, &seen.head_ref_oid).await?;
+        }
+        let judged =
+            !done && standing.is_none() && matches!(p.action, Action::Merge | Action::Approve);
         let since = (said_at, solves && own);
         if judged && grew(&self.opts.home, url, &seen, since).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
@@ -459,6 +475,16 @@ impl Captain {
         let said = line(p.action, merged, &seen.title, url, text, zh);
         self.say(&run.id, &said)?;
         Ok(json!({ "url": url, "action": action, "said": said, "source": source }))
+    }
+
+    /// What they said when they wished for the task: merge it once it is done (`pr_when_done.rs`).
+    fn standing_order(&self, p: &PrOrder) -> Result<Option<Standing>, CaptainError> {
+        if p.action != Action::Merge {
+            return Ok(None);
+        }
+        let words = squeezed(&p.words);
+        let found = self.when_done(&p.url)?;
+        Ok(found.filter(|s| !words.is_empty() && squeezed(&s.words).contains(&words)))
     }
 
     /// The PRs the daemon opened for tasks.

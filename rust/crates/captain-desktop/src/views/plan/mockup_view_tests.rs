@@ -3,9 +3,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root};
+use gpui_kit::{
+    AppContext as _, Entity, Image, ImageFormat, TestAppContext, WindowHandle, base::Root,
+};
 use serde_json::{Value, json};
 
 use super::mockup::{Mockup, Page};
@@ -168,4 +171,26 @@ fn a_click_picks_only_while_a_comment_is_written(cx: &mut TestAppContext) {
     click(h, "plan-mockup-comment", cx);
     click(h, "plan-mockup-back", cx);
     assert!(!picking(cx));
+}
+
+/// Before anything is opened the person sees the look; a page without a picture keeps its name.
+#[gpui_kit::test]
+fn the_card_shows_a_picture_of_each_page(cx: &mut TestAppContext) {
+    let (h, view, _) = with_mockup(cx);
+    assert!(!there(h, "plan-mockup-picture-0", cx));
+    let png = include_bytes!("../../../bundle/icon.png").to_vec();
+    let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+    view.update(cx, |p, cx| p.keep_picture("#home-b".into(), image, cx));
+    assert!(!there(h, "plan-mockup-picture-0", cx) && there(h, "plan-mockup-picture-1", cx));
+
+    // Another mockup has other pictures.
+    view.update(cx, |p, cx| {
+        let mut d = p.data.clone();
+        let plan = d.doc.as_mut().unwrap().plan.as_mut().unwrap();
+        plan.mockup.as_mut().unwrap().hash = Some("b".repeat(64));
+        p.show(d, cx);
+    });
+    assert!(!there(h, "plan-mockup-picture-1", cx));
+    click(h, "plan-mockup-1", cx);
+    assert!(there(h, "plan-mockup-large", cx));
 }

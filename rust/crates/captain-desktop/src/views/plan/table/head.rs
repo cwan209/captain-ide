@@ -20,7 +20,7 @@ use crate::{t, tf};
 type Go = std::rc::Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 impl TaskTable {
-    pub fn head(&self, go: Go, window: &mut Window, cx: &mut App) -> AnyElement {
+    pub fn head(&self, go: Go, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = Tone::Muted.hsla(cx);
         let count = match tasks_and_steps(&self.data) {
             (0, _) => Some(
@@ -49,7 +49,8 @@ impl TaskTable {
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(t!("要做的事", "Tasks")),
                     )
-                    .children(count.map(|c| div().text_sm().text_color(muted).child(c))),
+                    .children(count.map(|c| div().text_sm().text_color(muted).child(c)))
+                    .children(self.check_all_box(cx)),
             )
             .children(self.map(go, window, cx))
             .into_any_element()

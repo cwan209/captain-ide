@@ -18,12 +18,13 @@ use captain_protocol::CaptainError;
 /// The one judgement beyond the criteria: a task that did none of what it was for never passes.
 const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. A criterion that holds only because it accepts such a skip counts as not met in the score. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for. The goal is the outcome, not the way the brief says to get there: an order, a method or a pace that the result does not show is not a step that did not run.";
 
-/// A verifier started Chrome in its sandbox, got an error and called the criterion unmet; the next
-/// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
-const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, so do not start a Chrome. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
+/// A verifier could not open a page itself, and called a button missing that a screenshot happened not
+/// to show, or a page unproven for want of one (Luke's website, 12/25). It never starts a Chrome of
+/// its own: in its sandbox that fails (real Claude, 12/23).
+const PAGES: &str = "- A criterion about how a page looks or behaves: look at the page itself. Start the server as the repository says (in the background, on a free port), then `capi browser check http://localhost:<port>/<path>` shows it on a phone and on a desktop in one call: pictures of the whole page (open them with Read, and see that it is this project's page: the port may belong to another program), errors of the console, pictures that did not load, scrolling sideways. Do not start a Chrome of your own. What a task with subtasks does as a whole you walk through yourself: a subtask's screenshots show only its own part, before the parts were merged. What a page does, you do: `capi browser open <address> --json` gives a tab, and `capi browser do <tab> \"type Email = ann@example.com\" \"click Sign in\" \"see Welcome\"` works it by the names a person reads, several steps in one call (`capi browser snapshot <tab>` lists the names). The pages behind a sign-in or a sent form are the ones nobody has looked at: go there that way, then `capi browser check <tab>` shows that tab at both widths, and see in the pictures that no column or text is cut off. `curl` is for what no page shows, never in place of this. A worker's screenshot counts only for a state you cannot reach, and only once you opened it. That a screenshot is missing, or that something does not show in one, is never a [fail]: look yourself. [unchecked] is only for what none of this shows, never [pass] from reading the CSS. Stop every server you start and close your tabs before you record the verdict.";
 
 /// A website passed a check of its features, wording and width, and was plain (Luke 12/25).
-const LOOK: &str = "- A criterion about how a page looks: judge it as the person will see it, not from the CSS. Open the screenshots of the finished page and of the mockup's page side by side (Read), at both widths. [fail] when the page is visibly plainer than the mockup: a picture that is missing or an empty frame, a placeholder or its label, an unstyled button or field, type, colours or spacing that fell away, something cut off. Say in one sentence which page and what the worker has to change. That its features work says nothing about its look. Where the evidence has no screenshot of a page such a criterion is about, that is the worker's to add: [fail], not [unchecked], with \"no screenshot of …\".";
+const LOOK: &str = "- A criterion about how a page looks: judge it as the person will see it, not from the CSS. Have the finished page and the mockup's page side by side at both widths: `capi browser check` for the one, `capi browser check <page of the mockup> --mockup <task> --hash <hash>` (both stand in the brief's section on the mockup) for the other. [fail] when the page is visibly plainer than the mockup: a picture that is missing or an empty frame, a placeholder or its label, an unstyled button or field, type, colours or spacing that fell away, something cut off. Say in one sentence which page and what the worker has to change. That its features work says nothing about its look.";
 
 /// A verifier ran whole suites over and over for a small change, one of them on an old copy, and
 /// stopped containers that other tests may have used to clean up after itself (Luke 12/24). Another
@@ -52,9 +53,9 @@ const ALLOWED: &str = "- The person allowed the worker to run the commands below
 /// `brief`: the task as its worker got it.
 fn of_pages(brief: &str) -> String {
     if brief.contains(MOCKUP_HEADING) {
-        format!("{NO_BROWSER}\n{LOOK}")
+        format!("{PAGES}\n{LOOK}")
     } else {
-        NO_BROWSER.to_owned()
+        PAGES.to_owned()
     }
 }
 
@@ -150,7 +151,7 @@ impl Verify {
         };
         let given = lessons::section(&self.given(task)?);
         let before = self.only_merged(task, own, path).await?;
-        Ok([brief, before, found, seen, given]
+        Ok([brief, before, found, seen, given, Self::deeper(task)]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()

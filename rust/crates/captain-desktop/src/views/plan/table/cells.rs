@@ -183,6 +183,7 @@ impl TaskTable {
                         t.start(Target::Title(tid.clone()), &title, window, cx);
                     })),
             )
+            .children(self.own_check_mark(r, cx))
             .children(self.group_fold(r, cx))
             // It was under all the rest of an opened task, where nobody looked for it.
             .children(
@@ -233,7 +234,7 @@ impl TaskTable {
     }
 
     /// Size, model and effort, each a click away from the next choice.
-    fn settings(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+    fn settings(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let size = Self::size(r, cx).into_any_element();
         let cell =
             |name: &str, c: &super::rows::Cell, what: Setting, all: &'static [&'static str]| {
@@ -258,6 +259,7 @@ impl TaskTable {
                         }
                     }))
             };
+        let check = self.own_check_cell(r, cx);
         let label = |text: &'static str| div().text_color(Tone::Muted.hsla(cx)).child(text);
         h_flex()
             .flex_wrap()
@@ -278,6 +280,12 @@ impl TaskTable {
             .child(cell("model", &r.model, Setting::Model, &MODELS))
             .child(label(t!("· 思考力度", "· Effort")))
             .child(cell("effort", &r.effort, Setting::Effort, &EFFORTS))
+            .children(check.map(|c| {
+                h_flex()
+                    .gap_1()
+                    .child(label(t!("· 验收", "· Check")))
+                    .child(c)
+            }))
     }
 
     /// "New" or "changed", beside the title.
@@ -387,7 +395,7 @@ impl TaskTable {
             }))
             .child(head(t!("Acceptance Criteria", "Acceptance Criteria")))
             .child(self.lines(r, cx))
-            .child(div().pt_1().child(Self::settings(r, cx)))
+            .child(div().pt_1().child(self.settings(r, cx)))
     }
 
     fn lines(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {

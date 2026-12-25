@@ -54,7 +54,7 @@ async fn work_that_goes_against_the_approved_plan_does_not_pass() {
 
 /// Luke 12/25: a website passed every check of its features and was plain.
 #[tokio::test]
-async fn the_look_of_pages_with_a_mockup_is_judged_from_screenshots() {
+async fn the_look_of_pages_with_a_mockup_is_judged_beside_it() {
     const RULE: &str = "visibly plainer than the mockup";
     let h = Harness::new(true).await;
     for mockup in [false, true] {

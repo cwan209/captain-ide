@@ -11,8 +11,8 @@ use gpui_kit::{
     AnyElement, App, Entity, EventEmitter, SharedString, Task, TestSupportExt as _, Window, div,
 };
 
-pub use super::host::Pick;
 use super::host::{Event, Host};
+pub use super::host::{Pick, picture};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::PAGE;
@@ -196,6 +196,8 @@ impl WebView {
                     other => other,
                 };
             }
+            // It has shown since its first part was there.
+            Event::Loaded => return,
             Event::At(place) => self.at = place,
             Event::Link(url) => cx.open_url(&url),
             Event::Picked(pick) => {

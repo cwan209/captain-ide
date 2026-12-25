@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::args::command_spec;
 use crate::commands::{Command, CommandTable};
-use crate::fields::type_label;
+use crate::fields::{ValueKind, type_label};
 use crate::meta::method_meta;
 
 #[derive(Debug, Clone)]
@@ -142,7 +142,9 @@ pub fn command_help(cmd: &Command) -> Result<String, CaptainError> {
         .positional
         .iter()
         .map(|(k, f)| {
-            if f.optional {
+            if matches!(f.value, ValueKind::Array { .. }) {
+                format!("<{k}>...")
+            } else if f.optional {
                 format!("[{k}]")
             } else {
                 format!("<{k}>")

@@ -282,6 +282,7 @@ impl Session {
                         opened_at: (me.now_iso)(),
                         crashed: false,
                         refs: HashMap::new(),
+                        named: Vec::new(),
                         loading: HashSet::new(),
                         console: VecDeque::new(),
                         console_seq: 0,
