@@ -675,6 +675,7 @@ mod aside;
 mod brought_in;
 mod build_output;
 mod checked;
+pub use checked::Since;
 mod cleanup;
 mod closed;
 mod direct;

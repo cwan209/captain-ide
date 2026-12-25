@@ -71,7 +71,7 @@ fn hash(text: &str) -> String {
 
 /// Yes, in the words a person types into an ask.
 pub(crate) fn is_yes(answer: &str) -> bool {
-    const YES: [&str; 24] = [
+    const YES: [&str; 27] = [
         "yes",
         "y",
         "yep",
@@ -96,6 +96,9 @@ pub(crate) fn is_yes(answer: &str) -> bool {
         "批准",
         "开始",
         "开始吧",
+        "post",
+        "发",
+        "发吧",
     ];
     const WITH_IT: [&str; 8] = [
         "it", "this", "that", "ahead", "please", "thanks", "请", "谢谢",
@@ -576,6 +579,8 @@ mod tests {
             "好的",
             "可以，开始吧",
             "同意。",
+            "ok, post it",
+            "发吧",
         ] {
             assert!(is_yes(a), "{a}");
         }
