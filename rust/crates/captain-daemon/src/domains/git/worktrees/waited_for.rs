@@ -252,6 +252,54 @@ mod tests {
         assert_eq!(told(&f, &second).await, None);
     }
 
+    /// The start was refused, and not tried again once that merge was done.
+    #[tokio::test]
+    async fn a_subtask_starts_while_the_agent_above_it_is_in_a_merge() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "root"}));
+        let kid = |title: &str| create(&f.store, json!({"title": title, "parentId": root.id}));
+        let (first, second) = (kid("first"), kid("second"));
+        let dep = AddDepParams {
+            blocker_id: first.id.clone(),
+            blocked_id: second.id.clone(),
+        };
+        f.store
+            .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+            .unwrap();
+        let above = f.wt.ensure(&root.id).await.unwrap().path;
+        let above = Path::new(&above);
+        let w = f.wt.ensure(&first.id).await.unwrap();
+        commit_file(Path::new(&w.path), "first.txt", "1");
+        set_intent(&f.store, &first.id, TaskIntent::Done);
+        sh_git(above, &["checkout", "-q", "-b", "other"]);
+        commit_file(above, "a.txt", "theirs");
+        sh_git(above, &["checkout", "-q", "-"]);
+        commit_file(above, "a.txt", "mine");
+        let begin = "alias.begin=!git merge -q other || true";
+        sh_git(above, &["-c", begin, "begin"]);
+
+        let text = told(&f, &second).await.unwrap();
+        assert!(text.contains(&f.wt.branch_of(&first.id)), "{text}");
+        // One that waited for a task of another part, too (`across_parts.rs`).
+        let part = create(&f.store, json!({"title": "part", "parentId": root.id}));
+        let third = create(&f.store, json!({"title": "third", "parentId": part.id}));
+        let dep = AddDepParams {
+            blocker_id: first.id.clone(),
+            blocked_id: third.id.clone(),
+        };
+        f.store
+            .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+            .unwrap();
+        let of_part = f.wt.ensure(&part.id).await.unwrap().path;
+        let of_part = Path::new(&of_part);
+        commit_file(of_part, "a.txt", "of the part");
+        sh_git(of_part, &["-c", begin, "begin"]);
+        let text = told(&f, &third).await.unwrap();
+        assert!(text.contains(&f.wt.branch_of(&first.id)), "{text}");
+        let merging = sh_git(above, &["diff", "--name-only", "--diff-filter=U"]);
+        assert_eq!(merging.trim(), "a.txt");
+    }
+
     #[tokio::test]
     async fn squashed_work_is_there() {
         let f = fx();

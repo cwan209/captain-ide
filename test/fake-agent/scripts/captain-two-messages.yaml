@@ -1,0 +1,16 @@
+# The person asks something and changes a decision while Quoll is at it; Quoll puts that into a task.
+reply: 'Quoll: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      for i in $(seq 60); do
+        capi captain history --json | grep -q 'until 18:00' && break
+        sleep 0.5
+      done
+      sleep 1
+      ROOT=$(capi task tree --json | $J data.nodes.0.id)
+      TASK=$(capi task tree "$ROOT" --json | $J data.nodes.1.id)
+      V=$(capi task get "$TASK" --json | $J data.task.version)
+      capi task set "$TASK" --brief "a new decision" --expect-version "$V" --json
+  - stop: 'Changed it.'

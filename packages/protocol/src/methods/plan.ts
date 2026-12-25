@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AskSchema } from '../entities/ask.ts';
 import { CommentFieldSchema } from '../entities/comment.ts';
-import { PlanPartsSchema, PlanSchema } from '../entities/plan.ts';
+import { PlanMockupSchema, PlanPartsSchema, PlanSchema } from '../entities/plan.ts';
 import { TaskSchema } from '../entities/task.ts';
 import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
@@ -128,6 +128,49 @@ export const planMethods = defineMethods('plan', {
       positional: ['id'],
       fileArgs: ['parts'],
       examples: ['capi plan write t_7f3a --parts-file plan.json --expect-version 0'],
+    },
+  }),
+  setMockup: method({
+    summary:
+      'Show what the pages of a plan will look like: one self-contained HTML file with a page per address hash, or the reason why there is none.',
+    params: z.object({
+      id: IdRefSchema,
+      /** The whole file: styles, scripts and pictures inside, nothing loaded from elsewhere. */
+      html: z.string().min(1).max(2_000_000).optional(),
+      /** JSON. Needed with `html`. */
+      pages: PlanMockupSchema.shape.pages,
+      /** Instead of `html`: why the person needs no picture of these pages. */
+      without: PlanMockupSchema.shape.without,
+      /** The plan's version (CAS); 0 when the task has no plan yet. */
+      expectVersion: z.int().nonnegative(),
+    }),
+    result: z.object({ plan: PlanSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree' },
+    cli: {
+      path: ['plan', 'mockup'],
+      positional: ['id'],
+      fileArgs: ['html'],
+      examples: [
+        `capi plan mockup t_7f3a --html-file mockup.html --pages '[{"title":"Home","at":"#home"}]' --expect-version 1`,
+        'capi plan mockup t_7f3a --without "only a label on the settings page changes" --expect-version 1',
+      ],
+    },
+  }),
+  mockupFile: method({
+    summary: "Where a plan's mockup is on this computer, to open or read it.",
+    params: z.object({
+      id: IdRefSchema,
+      /** A version of it, as a brief names it; the plan's present one when left out. */
+      hash: PlanMockupSchema.shape.hash,
+    }),
+    result: z.object({ path: z.string(), pages: PlanMockupSchema.shape.pages }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: {
+      path: ['plan', 'mockup-file'],
+      positional: ['id'],
+      examples: ['capi plan mockup-file t_7f3a'],
     },
   }),
   approve: method({
