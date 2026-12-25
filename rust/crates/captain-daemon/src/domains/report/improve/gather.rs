@@ -21,7 +21,7 @@ use crate::clock::ms_from_iso;
 use crate::domains::text::clip;
 
 /// The newest tasks say how Quoll works now; older ones were run by an older one.
-const MOST_TASKS: usize = 30;
+pub(super) const MOST_TASKS: usize = 30;
 const MOST_CALLS: usize = 60;
 const MOST_CHECKS: usize = 30;
 const MOST_AGAIN: usize = 10;
@@ -37,7 +37,7 @@ const EXAMPLE_CHARS: usize = 400;
 const LONG_SLEEP_MS: u64 = 60_000;
 
 /// One run's turns, and whose they are.
-struct RunTurns {
+pub(super) struct RunTurns {
     role: String,
     model: String,
     turns: Vec<Turn>,
@@ -45,10 +45,10 @@ struct RunTurns {
 }
 
 #[derive(Default)]
-struct Family {
-    runs: usize,
-    turns: usize,
-    cost: Cost,
+pub(super) struct Family {
+    pub runs: usize,
+    pub turns: usize,
+    pub cost: Cost,
     /// Milliseconds of `sleep` written into its commands.
     slept: u64,
     /// One for each run.
@@ -138,7 +138,8 @@ fn example(commands: &[&str], first: usize) -> Vec<String> {
     shown.map(|c| clip(c, EXAMPLE_CHARS)).collect()
 }
 
-fn repeated(all: &[RunTurns]) -> Vec<Fact> {
+/// What at least a few runs have in common, the costliest first.
+pub(super) fn families(all: &[RunTurns]) -> Vec<(String, Family)> {
     let mut families: BTreeMap<String, Family> = BTreeMap::new();
     for run in all {
         let commands: Vec<&str> = run
@@ -174,39 +175,46 @@ fn repeated(all: &[RunTurns]) -> Vec<Fact> {
         .collect();
     families.sort_by(|(_, a), (_, b)| b.cost.usd.total_cmp(&a.cost.usd));
     families
+}
+
+/// A kind of command, what it cost, and how a few of its runs began it.
+pub(super) fn told(name: &str, f: &Family) -> String {
+    let mut text = format!(
+        "`{name}` in {} runs: {} turns, {}, ${:.2}.",
+        f.runs,
+        f.turns,
+        duration(f.cost.ms),
+        f.cost.usd
+    );
+    if f.slept >= LONG_SLEEP_MS {
+        let _ = write!(
+            text,
+            " Up to {} of it was `sleep` that the agents wrote.",
+            duration(f.slept)
+        );
+    }
+    text.push_str(" How some of the runs began it:");
+    // Spread over all of them, so that they show what tasks far apart have in common.
+    let step = f.examples.len().div_ceil(EXAMPLE_RUNS).max(1);
+    for e in f.examples.iter().step_by(step) {
+        text.push_str("\n   one run:");
+        for c in e {
+            text.push_str("\n     $ ");
+            text.push_str(&c.replace('\n', "\n       "));
+        }
+    }
+    text
+}
+
+fn repeated(all: &[RunTurns]) -> Vec<Fact> {
+    families(all)
         .into_iter()
         .take(MOST_FAMILIES)
-        .map(|(name, f)| {
-            let mut text = format!(
-                "`{name}` in {} runs: {} turns, {}, ${:.2}.",
-                f.runs,
-                f.turns,
-                duration(f.cost.ms),
-                f.cost.usd
-            );
-            if f.slept >= LONG_SLEEP_MS {
-                let _ = write!(
-                    text,
-                    " Up to {} of it was `sleep` that the agents wrote.",
-                    duration(f.slept)
-                );
-            }
-            text.push_str(" How some of the runs began it:");
-            // Spread over all of them, so that they show what tasks far apart have in common.
-            let step = f.examples.len().div_ceil(EXAMPLE_RUNS).max(1);
-            for e in f.examples.iter().step_by(step) {
-                text.push_str("\n   one run:");
-                for c in e {
-                    text.push_str("\n     $ ");
-                    text.push_str(&c.replace('\n', "\n       "));
-                }
-            }
-            Fact {
-                kind: FactKind::Repeated,
-                cost: f.cost,
-                text,
-                task_id: None,
-            }
+        .map(|(name, f)| Fact {
+            kind: FactKind::Repeated,
+            cost: f.cost,
+            text: told(&name, &f),
+            task_id: None,
         })
         .collect()
 }
@@ -293,7 +301,7 @@ impl Report {
     }
 
     /// Top-level tasks in the repository of `task_id`'s, newest first.
-    fn tasks_beside(&self, task_id: &str) -> Result<Vec<Task>, CaptainError> {
+    pub(super) fn tasks_beside(&self, task_id: &str) -> Result<Vec<Task>, CaptainError> {
         let like = self.top_of(task_id)?;
         let nodes = self.store.query(Core::task_nodes)?;
         let mut tasks: Vec<Task> = nodes
@@ -306,7 +314,7 @@ impl Report {
         Ok(tasks)
     }
 
-    fn turns_of(&self, run: Run, now: i64) -> RunTurns {
+    pub(super) fn turns_of(&self, run: Run, now: i64) -> RunTurns {
         let (role, model, usd) = (
             role_of(&run),
             run.model.clone(),

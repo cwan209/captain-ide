@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::Runs;
 use crate::domains::app_language::{answer_in, app_language};
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::subscriptions::answered::close_answered;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::trials::start::is_yes;
 
@@ -27,8 +28,9 @@ const LOOK: Duration = Duration::from_secs(15);
 const UNCLEAR: &str = "Refused: what stands on GitHub stands there under the person's own name, so they see it first, and this command does not show Quoll all of it. If the person should say this, write it as one plain command with nothing else in it: `gh pr comment <the PR's full URL> --body '<text>'`, or for the answer to a comment on the code `gh api repos/<owner>/<repo>/pulls/<number>/comments/<id>/replies -f body='<text>'`. They then get it as a card. Never approve or refuse a PR for them. Otherwise put it in your evidence.";
 const A_CHECK: &str =
     "Refused: a check writes nothing on GitHub. What you found goes in your verdict.";
-const ASKED: &str = "Not posted, and that is fine: what stands on GitHub stands there under the person's own name. They now have a card with these words, and Quoll posts them when they agree. Do not wait, do not post it another way, and do not ask about it: go on with your task. In your evidence say that the answer waits for them.";
+const ASKED: &str = "Not posted, and that is fine: what stands on GitHub stands there under the person's own name. They now have a card with these words, and Quoll posts them when they agree. Do not wait, do not post it another way, and do not ask about it: go on with your task, and do not call it blocked for this. In your evidence say that the answer waits for them.";
 const WAITS: &str = "Not posted: the person already has a card with words of yours for this place and has not answered yet. Do not post it another way; go on with your task.";
+const QUOLL_ASKS: &str = "Not posted: Quoll is asking the person right now about words for this PR, and posts those when they agree. Do not post it another way; go on with your task, and put what else there is to say in your evidence.";
 const NO: &str =
     "Not posted: the person was asked about these words and did not agree. Leave it, and go on.";
 const POSTED: &str = "Quoll has posted these words already, after the person agreed. Go on.";
@@ -95,6 +97,21 @@ pub fn is_to_post(ask: &Ask) -> bool {
 #[must_use]
 pub fn is_agreed(ask: &Ask) -> bool {
     is_to_post(ask) && ask.answer.as_deref().is_some_and(is_yes)
+}
+
+/// Whether `ask` is a card of the chat agent with words for the PR at `place`: the person said "tell
+/// Ana", and both it and the leader wrote to Ana (real Claude, 12/25).
+fn quoll_asks(ask: &Ask, place: &str, number: u64) -> bool {
+    let body = &ask.body;
+    let named = body.match_indices(place).any(|(at, _)| {
+        let after = body.get(at + place.len()..).unwrap_or_default();
+        !after.starts_with(|c: char| c.is_ascii_digit())
+    });
+    ask.state == AskState::Open
+        && ask.author == "captain"
+        && named
+        && (body.lines().any(|l| l.trim_start().starts_with('>'))
+            || asked::asks_to_write(body, number, false))
 }
 
 /// Where GitHub's API takes the words for `url`.
@@ -188,7 +205,11 @@ impl Runs {
             }
             (None, None) => return Ok(Some(UNCLEAR)),
         };
-        if said.iter().any(|s| asked::asks_to_write(s, post.number)) {
+        let only = own.is_some_and(|(key, _)| prs.iter().all(|(k, _)| k == key));
+        if said
+            .iter()
+            .any(|s| asked::asks_to_write(s, post.number, only))
+        {
             return Ok(None);
         }
         let url = match post.answers {
@@ -197,6 +218,10 @@ impl Runs {
         };
         if let Some(why) = self.asked_before(task, &url, &post.text)? {
             return Ok(Some(why));
+        }
+        let all = self.store.query(|c| c.ask_all(&AskListParams::default()))?;
+        if all.iter().any(|a| quoll_asks(a, &place, post.number)) {
+            return Ok(Some(QUOLL_ASKS));
         }
         // An answer is one to somebody.
         if own.is_some() && post.answers.is_none() && Self::is_only_ours(&place).await {
@@ -268,6 +293,10 @@ impl Runs {
         let out = run_gh(&args, &opts).await;
         if out.code == 0 {
             tracing::info!(ask = ask.id, url, "posted after the person's yes");
+            let pr = url.split('#').next().unwrap_or(&url);
+            if let Err(e) = close_answered(&self.store, pr) {
+                tracing::warn!(error = %e, "could not close the card about the comment");
+            }
             return;
         }
         let why = out.stderr.trim();
@@ -294,5 +323,36 @@ impl Runs {
         {
             tracing::error!(error = %e, "could not file an ask");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_card_of_the_chat_agent_holds_other_words_for_the_same_pr() {
+        let place = "https://github.com/acme/app/pull/3";
+        let card = |author: &str, body: &str| -> Ask {
+            serde_json::from_value(json!({
+                "id": "a_1", "seq": 1, "author": author, "kind": "question", "body": body,
+                "state": "open", "routeTo": "user", "createdAt": "2026-12-25T00:00:00.000Z",
+            }))
+            .unwrap()
+        };
+        let quoted = format!("Post this on {place}?\n\n> Done, thanks!");
+        let named = format!(
+            "要在 acme/app#3（{place}）上用下面这段话回复 Ana 吗？\n\n拟发的评论：\n\"Yes, added.\""
+        );
+        for body in [&quoted, &named] {
+            assert!(quoll_asks(&card("captain", body), place, 3), "{body}");
+            assert!(!quoll_asks(&card("run:r_1", body), place, 3), "{body}");
+        }
+        let other = quoted.replace("pull/3", "pull/31");
+        assert!(!quoll_asks(&card("captain", &other), place, 3));
+        let merge = format!("Merge {place}?");
+        assert!(!quoll_asks(&card("captain", &merge), place, 3));
     }
 }

@@ -4,11 +4,16 @@ pub mod hooks;
 mod instructions;
 pub mod launch;
 pub mod permissions;
+mod price;
 pub mod screen;
+mod servers;
 mod toml;
 mod translate;
 
 pub use launch::is_codex_model;
+
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 
 use crate::claude_code::translate::Translator;
 use crate::claude_code::{approval_reply, bracketed_paste, prompt_note_reply};
@@ -28,6 +33,8 @@ const QUIT: &str = "\u{4}";
 pub struct Codex {
     /// Codex took over Claude's hooks, names and payloads.
     hooks: Translator,
+    /// Dollars each run spent so far. A resumed session is a new run and counts from 0.
+    spent: Mutex<HashMap<String, f64>>,
 }
 
 impl Codex {
@@ -87,7 +94,14 @@ impl Adapter for Codex {
     }
 
     fn translate(&self, raw: &RawSignal, ctx: &RunContext<'_>) -> Vec<AgentEvent> {
-        translate::translate(&self.hooks, raw, ctx)
+        let mut events = translate::translate(&self.hooks, raw, ctx);
+        if let Some(usd) = translate::cost(raw) {
+            let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
+            let total = spent.entry(ctx.run_id.to_owned()).or_default();
+            *total += usd;
+            events.push(translate::spent(*total));
+        }
+        events
     }
 
     fn tool_step(&self, raw: &RawSignal) -> Option<ToolStep> {
@@ -108,5 +122,9 @@ impl Adapter for Codex {
 
     fn forget(&self, run_id: &str) {
         self.hooks.forget(run_id);
+        self.spent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(run_id);
     }
 }

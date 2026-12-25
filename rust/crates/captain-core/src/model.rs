@@ -45,6 +45,7 @@ string_enum!(
     }
 );
 string_enum!(Size { S = "S", M = "M", L = "L" });
+string_enum!(TaskVerify { Key = "key", Own = "own", All = "all" });
 string_enum!(
     /// Role of an agent run.
     RunRole { Captain = "captain", Leader = "leader", Worker = "worker", Verifier = "verifier" }
@@ -197,6 +198,9 @@ pub struct Task {
     /// chose, which means one PR for the tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_per_subtask: Option<bool>,
+    /// What a verifier checks here (1.78.0). `None`: nobody chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify: Option<TaskVerify>,
     /// CAS version: every write increments it.
     pub version: i64,
     pub created_at: String,

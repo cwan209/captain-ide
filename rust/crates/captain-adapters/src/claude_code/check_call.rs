@@ -51,6 +51,7 @@ pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
         edits,
         sure,
         checks,
+        again,
     } = places(&command, &text(Some(data), "cwd"), is_check)?;
     let end = match name.as_str() {
         "PreToolUse" => None,
@@ -86,6 +87,9 @@ pub fn check_call(raw: &RawSignal) -> Option<CheckCall> {
         key: if id.is_empty() { command.clone() } else { id },
         places,
         edits,
+        dir: text(Some(data), "cwd").into(),
+        tests: is_test_command(again.as_deref().unwrap_or(&command)),
+        again,
         command: if edits { checks } else { command },
         end,
     })

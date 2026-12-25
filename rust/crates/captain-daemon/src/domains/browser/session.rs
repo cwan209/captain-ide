@@ -153,6 +153,15 @@ fn err(code: ErrorCode, msg: impl Into<String>) -> CaptainError {
     CaptainError::new(code, msg)
 }
 
+/// Chrome with its helpers, which outlive it when it is killed alone (seen on the Mac mini, 12/25).
+async fn kill_group(chrome: &mut tokio::process::Child) {
+    if let Some(pid) = chrome.id().and_then(|p| i32::try_from(p).ok()) {
+        let group = nix::unistd::Pid::from_raw(pid);
+        let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+    }
+    let _ = chrome.kill().await;
+}
+
 fn new_tab_id() -> String {
     let mut b = [0u8; 4];
     rand::rng().fill_bytes(&mut b);
@@ -291,6 +300,10 @@ impl Session {
         let _ = std::fs::remove_dir_all(self.uploads());
         let child = self.chrome.lock().await.take();
         if let Some(mut c) = child {
+            if !self.is_alive() {
+                kill_group(&mut c).await;
+                return;
+            }
             // Browser.close lets Chrome flush the profile (cookies) before it goes.
             let _ = tokio::time::timeout(
                 Duration::from_secs(3),
@@ -301,9 +314,17 @@ impl Session {
                 .await
                 .is_err()
             {
-                let _ = c.kill().await;
+                kill_group(&mut c).await;
             }
         }
+    }
+
+    pub fn give_up(&self) {
+        self.cdp.give_up();
+    }
+
+    pub async fn check_pulse(&self) {
+        self.cdp.check_pulse().await;
     }
 
     pub fn touch(&self) {

@@ -39,11 +39,11 @@ pub struct StillShips {
     pub also: Vec<String>,
 }
 
-/// What `merged_into` found so far, and every merge it looked at.
+/// What `merged_into` found so far, and every merge it looked at with the task whose branch has it.
 #[derive(Default)]
 struct Found {
     ships: Option<StillShips>,
-    merges: HashSet<String>,
+    merges: HashSet<(String, String)>,
 }
 
 impl Worktrees {
@@ -109,6 +109,16 @@ impl Worktrees {
         Ok(Some(depth))
     }
 
+    /// The tasks above this one.
+    fn above(&self, id: &str) -> Result<Vec<String>, CaptainError> {
+        let (mut at, mut above) = (self.task(id)?.parent_id, Vec::new());
+        while let Some(id) = at {
+            at = self.task(&id)?.parent_id;
+            above.push(id);
+        }
+        Ok(above)
+    }
+
     /// The task and those under it.
     fn subtree(&self, id: &str) -> Result<HashSet<String>, CaptainError> {
         let tree = TaskTreeParams {
@@ -152,10 +162,19 @@ impl Worktrees {
                 return Ok(());
             }
         };
+        // Only what the branch was cut from can have handed it a merge. Two parts that take the same
+        // subtask in within one second make the same commit, each its own.
+        let above = self.above(&into.task_id)?;
+        let mut new = |sha: &str| {
+            let had = |id: &String| found.merges.contains(&(id.clone(), sha.to_owned()));
+            let cut_with_it = above.iter().any(had);
+            found.merges.insert((into.task_id.clone(), sha.to_owned()));
+            !cut_with_it
+        };
         let merges: Vec<&str> = log
             .lines()
             .filter_map(|l| l.split_once(' '))
-            .filter(|(sha, s)| subjects.contains(*s) && found.merges.insert((*sha).to_owned()))
+            .filter(|(sha, s)| subjects.contains(*s) && new(sha))
             .filter(|(sha, _)| !taken_out.contains(sha))
             .map(|(sha, _)| sha.get(..12).unwrap_or(sha))
             .collect();

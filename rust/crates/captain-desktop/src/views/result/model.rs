@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::store::model::{Data, Node, ago, unix_seconds};
 use crate::ui::tone::Tone;
-use crate::views::asks::verdict::{Check, Mark, check_line};
+use crate::views::asks::verdict::{Check, Mark, check_line, read};
 use crate::views::sidebar::rollup::Rollup;
 use crate::views::standing::word;
 use crate::views::status::Status;
@@ -173,7 +173,12 @@ pub struct Criterion {
 #[must_use]
 pub fn criteria(n: &Node, verdicts: &Value) -> Vec<Criterion> {
     let list: Verdicts = serde_json::from_value(verdicts.clone()).unwrap_or_default();
-    let newest = list.items.iter().find(|v| v.stage != "commands");
+    // After a failed command no verifier looks: what the last one saw is an earlier round's.
+    let failed = |v: &&Verdict| v.stage == "commands" && v.result != "pass";
+    let newest = match list.items.first() {
+        Some(v) if failed(&v) => None,
+        _ => list.items.iter().find(|v| v.stage != "commands"),
+    };
     // The row's verdict is newer than any here, or was withdrawn: these are an old round's.
     let newest = newest.filter(|_| n.verdict.is_some());
     let checks: Vec<Check> = newest
@@ -198,6 +203,17 @@ pub fn criteria(n: &Node, verdicts: &Value) -> Vec<Criterion> {
             text: l.to_owned(),
         })
         .collect()
+}
+
+/// Why the last check did not pass, when no criterion's own row says it: a command that failed, or a
+/// verifier that wrote no list. As its card says it.
+#[must_use]
+pub fn why(verdicts: &Value) -> Option<String> {
+    let list: Verdicts = serde_json::from_value(verdicts.clone()).unwrap_or_default();
+    let v = list.items.into_iter().next()?;
+    let listed = v.summary.lines().any(|l| check_line(l).is_some());
+    let lead = read(&v.summary).lead;
+    (v.result != "pass" && !listed && !lead.is_empty()).then_some(lead)
 }
 
 /// Beside the title of the criteria: `✓ 5/5`, or how many there are before anyone looked.
@@ -397,6 +413,28 @@ mod tests {
                 text: "有报告".into()
             }]
         );
+    }
+
+    /// "Check: failed", and under it five green ticks of the round before.
+    #[test]
+    fn a_failed_command_says_why_and_takes_the_marks_of_the_round_before_away() {
+        let list = json!({"items": [
+            {"stage": "commands", "result": "fail", "summary": "`make lint` failed:\nbad line 3"},
+            {"stage": "verifier", "result": "pass", "passed": 2, "total": 2,
+             "summary": "- [pass] 有报告\n- [pass] 数字有出处"}]});
+        let marks = criteria(&judged("fail", 0, 2), &list);
+        assert!(marks.len() == 2 && marks.iter().all(|c| c.mark.is_none()));
+        let said = "检查命令 `make lint` 没过，最后输出：\n`bad line 3`";
+        assert_eq!(why(&list).as_deref(), Some(said));
+        let one = |result: &str, summary: &str| {
+            why(&json!({"items": [{"stage": "verifier", "result": result, "summary": summary}]}))
+        };
+        assert_eq!(
+            one("fail", "The page is blank.").as_deref(),
+            Some("The page is blank.")
+        );
+        assert_eq!(one("fail", "- [fail] x: 少了"), None, "its row says it");
+        assert_eq!(one("pass", "All good."), None);
     }
 
     #[test]
