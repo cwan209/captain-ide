@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! The mockup of a plan (protocol 1.73): part of what is approved, and told to those who build it.
 
+use captain_core::domains::comments::AddCommentParams;
 use captain_core::domains::plans::{SetMockupParams, SetPartsParams};
 use captain_core::domains::tasks::{ApproveParams, TaskCreateParams};
-use captain_core::{Core, Ctx, TaskPhase};
+use captain_core::{CommentListParams, Core, Ctx, TaskPhase};
 use serde_json::{Value, json};
 
 fn ctx(actor: &str) -> Ctx {
@@ -109,4 +110,35 @@ fn every_task_below_hears_of_the_mockup_that_was_approved() {
     let brief = core.task_brief(&leaf).unwrap().brief;
     assert!(brief.contains(&"a".repeat(64)) && !brief.contains(&"b".repeat(64)));
     assert!(brief.contains("newer one"));
+}
+
+#[test]
+fn a_comment_on_a_mockup_keeps_the_spot_and_reaches_the_task() {
+    let mut core = Core::open_in_memory().unwrap();
+    let id = task(&mut core, None);
+    let spot = json!({"page": "#home", "hash": "a".repeat(64), "at": "main > h1",
+        "x": 500, "y": 250, "width": 390});
+    let add = |field: &str, spot: Option<&Value>| {
+        let p = json!({"taskId": id, "field": field, "spot": spot, "quote": "Clay, slowly",
+            "body": "Too big"});
+        serde_json::from_value::<AddCommentParams>(p).unwrap()
+    };
+    let user = ctx("user");
+    let t = core.comment_add(&user, &add("mockup", Some(&spot)));
+    let t = t.unwrap().result.thread;
+    assert_eq!(serde_json::to_value(&t.spot).unwrap(), spot);
+    // Another mockup later does not make it an orphan: the leader still has to answer.
+    core.plan_set_mockup(&user, &mockup(&id, 0, &site('b')))
+        .unwrap();
+    let all = CommentListParams {
+        root_id: Some(id.clone()),
+        ..CommentListParams::default()
+    };
+    assert_eq!(core.comment_list(&all).unwrap(), [t]);
+    let brief = core.task_brief(&id).unwrap().brief;
+    let on = "on the mockup, page #home at `main > h1`, seen 390 px wide: \"Clay, slowly\"";
+    assert!(brief.contains(on), "{brief}");
+
+    assert!(core.comment_add(&user, &add("mockup", None)).is_err());
+    assert!(core.comment_add(&user, &add("node", Some(&spot))).is_err());
 }

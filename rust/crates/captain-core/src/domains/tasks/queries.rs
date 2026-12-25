@@ -513,6 +513,7 @@ impl Core {
                     let on = match (&t.code, t.field) {
                         (Some(at), _) => format!("the diff, {at}: `{}`", t.quote),
                         (None, CommentField::Node) => "the task".to_owned(),
+                        (None, CommentField::Mockup) => t.on_mockup(),
                         (None, field) => format!("{field}: \"{}\"", t.quote),
                     };
                     let mut lines = vec![format!("- {} on {on}", t.id)];
