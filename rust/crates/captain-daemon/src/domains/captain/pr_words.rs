@@ -476,6 +476,11 @@ pub fn card_refusal(
     let Some(answer) = answered(question, &answer) else {
         return Some(UNCLEAR.to_owned());
     };
+    // Quoll's own button: "Ines 已同意，合并 #1" (real Claude, 12/25).
+    let answer = match their_yes(&answer) {
+        Some((_, rest)) if action == Action::Merge => rest,
+        _ => answer,
+    };
     let plain = action.asked_for(&answer) && is_plain(&answer, action);
     let this = names_only_this_or_its(question, &answer, url) && is_given_to(&answer, action, url);
     (!plain || !this).then(|| UNCLEAR.to_owned())
