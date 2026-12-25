@@ -7,6 +7,18 @@ globalThis.quollPicking = false;
   box.style.cssText =
     'position:fixed;z-index:2147483647;pointer-events:none;box-sizing:border-box;' +
     'border:2px solid #7c5cff;background:rgb(124 92 255 / 12%)';
+  // A frame keeps its clicks to itself and a disabled button gets none, so what is below them gets
+  // them, and `under` looks for them again.
+  const DEAF = 'iframe,object,embed,:disabled';
+  const deaf = document.createElement('style');
+  deaf.textContent = `:is(${DEAF}){pointer-events:none!important}`;
+  const under = ({ target, clientX: x, clientY: y }) => {
+    const hit = [...target.querySelectorAll(DEAF)].filter((e) => {
+      const { left, top, right, bottom } = e.getBoundingClientRect();
+      return left <= x && x < right && top <= y && y < bottom;
+    });
+    return hit.at(-1) ?? target;
+  };
 
   const only = (path) => document.querySelectorAll(path).length === 1;
   const step = (element) => {
@@ -29,8 +41,8 @@ globalThis.quollPicking = false;
     size > 0 ? Math.min(1000, Math.max(0, Math.round(((at - from) / size) * 1000))) : 500;
 
   const tell = (event) => {
-    let element = event.target;
-    if (!(element instanceof Element)) return;
+    if (!(event.target instanceof Element)) return;
+    let element = under(event);
     let at = path(element);
     // The app takes no longer one.
     while (at.length > 1000 && element.parentElement) {
@@ -68,15 +80,20 @@ globalThis.quollPicking = false;
     'pointermove',
     (event) => {
       if (!globalThis.quollPicking || !(event.target instanceof Element)) return box.remove();
-      const { left, top, width, height } = event.target.getBoundingClientRect();
+      const { left, top, width, height } = under(event).getBoundingClientRect();
       Object.assign(box.style, {
         left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
       });
       // Beside the body, so that no path to an element changes.
-      if (!box.isConnected) document.documentElement.append(box);
+      if (!box.isConnected) document.documentElement.append(deaf, box);
     },
     true,
   );
-  for (const kind of ['scroll', 'quollpick']) addEventListener(kind, () => box.remove(), true);
+  addEventListener('scroll', () => box.remove(), true);
+  addEventListener('quollpick', () => {
+    box.remove();
+    deaf.remove();
+    if (globalThis.quollPicking) document.documentElement?.append(deaf);
+  });
   document.addEventListener('pointerleave', () => box.remove(), true);
 })();
