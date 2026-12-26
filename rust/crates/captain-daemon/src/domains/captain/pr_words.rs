@@ -75,6 +75,8 @@ pub struct Said<'a> {
     pub open: BTreeSet<String>,
     /// The PRs Quoll opened.
     pub own: BTreeSet<String>,
+    /// Whether every PR Quoll has seen is in the repository of the one in question.
+    pub alone: bool,
     /// The titles of those that are `open`.
     pub titles: BTreeMap<String, String>,
 }
@@ -629,11 +631,12 @@ fn which(
             return Some("the chat has several PRs with this number".to_owned());
         }
         // Their own new PR, not named with its address yet: they give its number, and every
-        // PR here is of one repository.
+        // PR here is of one repository. In a new chat Quoll has opened none, and what its sources see
+        // says so.
         let here = format!("https://{repo}/pull/");
         let only_repo = said.open.contains(url)
             && self::numbers(said.words, &said.open).iter().any(this)
-            && !said.own.is_empty()
+            && (said.alone || !said.own.is_empty())
             && (said.own.iter().chain(&in_chat)).all(|u| u.starts_with(&here));
         let known = same.next().is_some() || open.contains(url) || only_repo;
         if !known && action == Action::Merge {

@@ -6,7 +6,7 @@ use captain_core::Core;
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_protocol::CaptainError;
 
-use super::pr_status::{PrStatus, pr_status_of};
+use super::pr_status::{PrStatus, pr_key_of, pr_status_of};
 use crate::domains::subscriptions::pr_links::prs_in;
 
 /// How a PR stands, as the source that looked at it last saw it.
@@ -26,6 +26,27 @@ pub fn last_look(c: &Core, key: &str) -> Result<Option<(String, PrStatus)>, Capt
         }
     }
     Ok(newest)
+}
+
+/// Whether the sources see PRs, and all of them are in the repository of the one at `url`.
+pub fn sees_only(c: &Core, url: &str) -> Result<bool, CaptainError> {
+    let repo_of = |key: &str| key.rsplit_once('#').map(|(repo, _)| repo.to_lowercase());
+    let Some(repo) = pr_key_of(url).and_then(|key| repo_of(&key)) else {
+        return Ok(false);
+    };
+    let mut any = false;
+    for source in c.source_list()? {
+        for (key, it) in c.source_items(&source.id)? {
+            if pr_status_of(&it.snapshot).is_none() {
+                continue;
+            }
+            if repo_of(&key).is_none_or(|r| r != repo) {
+                return Ok(false);
+            }
+            any = true;
+        }
+    }
+    Ok(any)
 }
 
 /// Whether the PR at `url` was merged or closed when a source last looked. An artifact stays "open".
