@@ -73,7 +73,12 @@ impl Verify {
 
     /// The change could not be undone, or it happened again: the verdict counts for nothing and the
     /// person decides.
-    pub(super) fn void(&self, task_id: &str, kept: Option<&Kept>) -> Result<(), CaptainError> {
+    pub(super) fn void(
+        &self,
+        task_id: &str,
+        place: &TaskPlace,
+        kept: Option<&Kept>,
+    ) -> Result<(), CaptainError> {
         let id = short_id(task_id);
         let what = kept.map_or_else(
             || "Nothing there was undone.".to_owned(),
@@ -85,6 +90,14 @@ impl Verify {
                 )
             },
         );
+        if let TaskPlace::Plain { path, .. } = place {
+            return self.stuck(
+                task_id,
+                format!(
+                    "The files of {id} changed while it was being verified, so the verdict is void. {what} You, the verifier or the worker changed them: look at the newest files in {path} (it has no git), undo what should not be there, and verify again (`capi task verify {id}`); what you leave is checked with the task."
+                ),
+            );
+        }
         self.stuck(
             task_id,
             format!(

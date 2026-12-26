@@ -7,10 +7,11 @@
 use std::time::{Duration, Instant};
 
 use captain_adapters::Origin;
-use captain_core::{ReadEventsParams, RunState, TaskIntent};
+use captain_core::domains::runs::RunListParams;
+use captain_core::{Event, ReadEventsParams, Run, RunRole, RunState, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
-use super::{Panel, Verify};
+use super::{Panel, TaskPlace, Verify};
 use crate::run_control::short_id;
 
 impl Verify {
@@ -98,6 +99,64 @@ impl Verify {
                     == Some("working")
             })
         })
+    }
+
+    /// Whether an agent of another task of the tree worked since event `seq` in the plain folder that
+    /// they share. It wrote its own files there, and each check of a neighbour ended with a card that
+    /// said "void" (exploratory test, 12/26). Other verifiers don't count: they must change nothing.
+    pub(super) fn others_wrote(
+        &self,
+        task_id: &str,
+        place: &TaskPlace,
+        seq: i64,
+    ) -> Result<bool, CaptainError> {
+        let TaskPlace::Plain { root_id, .. } = place else {
+            return Ok(false);
+        };
+        let p = TaskTreeParams {
+            root_id: Some(root_id.clone()),
+            ..TaskTreeParams::default()
+        };
+        let runs = self.store.query(|c| {
+            let mut runs = Vec::new();
+            for n in c.task_tree(&p)?.nodes {
+                if n.task.id != task_id {
+                    let p = RunListParams {
+                        task_id: Some(n.task.id),
+                        limit: Some(50),
+                        ..RunListParams::default()
+                    };
+                    runs.extend(c.run_list(&p)?.items);
+                }
+            }
+            Ok(runs)
+        })?;
+        Ok(runs
+            .iter()
+            .any(|r| r.role != RunRole::Verifier && self.worked_since(r, seq)))
+    }
+
+    /// Whether `run` is in a turn, or was in one at any time since event `seq`.
+    fn worked_since(&self, run: &Run, seq: i64) -> bool {
+        let p = ReadEventsParams {
+            since: seq,
+            limit: Some(1000),
+            entity: Some("run".into()),
+            entity_id: Some(run.id.clone()),
+            ..ReadEventsParams::default()
+        };
+        let in_turn = |e: &Event, side: &str| {
+            let state = e.payload.get(side).and_then(|s| s.get("state"));
+            matches!(
+                state.and_then(|s| s.as_str()),
+                Some("working" | "waiting_permission")
+            )
+        };
+        matches!(run.state, RunState::Working | RunState::WaitingPermission)
+            || self.store.query(|c| c.read_events(&p)).is_ok_and(|evs| {
+                evs.iter()
+                    .any(|e| in_turn(e, "before") || in_turn(e, "after"))
+            })
     }
 
     async fn back_to_worker(&self, task_id: &str, why: &str) -> Result<(), CaptainError> {

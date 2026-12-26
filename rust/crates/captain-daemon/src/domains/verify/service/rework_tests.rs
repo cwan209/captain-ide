@@ -216,3 +216,54 @@ fn words_just_before_or_during_the_check_count() {
         assert!(!spoke_near(t, started));
     }
 }
+
+/// The subtasks of a tree without a repository work in one folder.
+#[tokio::test]
+async fn a_neighbours_file_in_the_shared_folder_voids_no_check() {
+    for neighbour in ["works", "ended", "idle", "verifier"] {
+        let h = Harness::new(false).await;
+        let made = json!({"title": "trip", "brief": "b", "acceptance": "1. a", "noRepo": true});
+        let root = h.ok("task.create", made).await["task"]["id"].clone();
+        let mut ids = Vec::new();
+        for title in ["route", "budget"] {
+            let p = json!({"title": title, "brief": "b", "acceptance": "1. a", "parentId": root});
+            let id = h.ok("task.create", p).await["task"]["id"].clone();
+            ids.push(id.as_str().unwrap().to_owned());
+        }
+        let role = if neighbour == "verifier" {
+            RunRole::Verifier
+        } else {
+            RunRole::Worker
+        };
+        let worker = live_run(&h.store, Some(&ids[0]), RunRole::Worker).id;
+        let other = live_run(&h.store, Some(&ids[1]), role).id;
+        for run in [&worker, &other] {
+            state(&h, run, "working");
+        }
+        if neighbour == "idle" {
+            state(&h, &other, "idle");
+        }
+        let dir = h.domains.worktrees.place(&ids[0]).await.unwrap();
+        hand_over(&h, &ids[0]).await;
+        state(&h, &worker, "idle");
+        let out = h.ok("task.verify", json!({"id": ids[0]})).await;
+        let verifier = out["verifierRunId"].as_str().unwrap().to_owned();
+        std::fs::write(Path::new(dir.path()).join("budget.csv"), "x").unwrap();
+        if neighbour == "ended" {
+            state(&h, &other, "idle");
+        }
+        let v = json!({"result": "pass", "passed": 1, "total": 1, "summary": "ok"});
+        record(&h, &verifier, &ids[0], v).await;
+        let counts = ["works", "ended"].contains(&neighbour);
+        until(|| intent(&h, &ids[0]) == TaskIntent::Done || !asks(&h, &ids[0]).is_empty()).await;
+        let done = intent(&h, &ids[0]) == TaskIntent::Done;
+        assert_eq!(done, counts, "{neighbour}");
+        assert_eq!(asks(&h, &ids[0]).is_empty(), counts, "{neighbour}");
+        if !counts {
+            assert!(
+                !asks(&h, &ids[0])[0].body.contains("git status"),
+                "{neighbour}"
+            );
+        }
+    }
+}
