@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::theirs::TRIES;
 use super::{ShipTrees, gh_read};
+use crate::domains::captain::service::pr_solved::is_to_be_solved;
 use crate::domains::git::cmd::git;
 use crate::domains::git::send_back::logged;
 use crate::domains::git::worktrees::{Theirs, is_task_branch};
@@ -106,7 +107,9 @@ impl ShipTrees {
             ));
         };
         let number = url.rsplit('/').next().unwrap_or_default();
-        if !is_named(&self.store.query(|c| c.persons_words(&task.id))?, &url) {
+        let repo_p = Path::new(&rec.repo);
+        let named = is_named(&self.store.query(|c| c.persons_words(&task.id))?, &url);
+        if !named && !self.only_solves(&task, repo_p, &url).await? {
             return Err(refuse(
                 ErrorCode::Forbidden,
                 format!("nothing the person said for this task names #{number} as a PR to change"),
@@ -116,7 +119,6 @@ impl ShipTrees {
                 ),
             ));
         }
-        let repo_p = Path::new(&rec.repo);
         let pr = self.open_there(repo_p, &url).await?;
         let branch = pr.head_ref_name.as_str();
         if pr.is_cross_repository {
@@ -163,6 +165,44 @@ impl ShipTrees {
         })
     }
 
+    /// Whether the person ordered the merge of the PR at `url` with its conflicts solved, and all that
+    /// `task` has beside that PR and the default branch are merges.
+    async fn only_solves(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        url: &str,
+    ) -> Result<bool, CaptainError> {
+        let (home, now) = (&self.rt.config.home, self.rt.clock.now_ms());
+        if !self.store.query(|c| is_to_be_solved(home, c, url, now))? {
+            return Ok(false);
+        }
+        let pr = match self.open_there(repo_p, url).await {
+            Ok(pr) if !pr.is_cross_repository => pr,
+            Err(e) if e.body.code != ErrorCode::NotFound => return Err(e),
+            _ => return Ok(false),
+        };
+        let theirs = self
+            .worktrees
+            .fetch_branch(repo_p, &pr.head_ref_name)
+            .await?;
+        let default = self.worktrees.default_branch(repo_p).await;
+        let main = self.worktrees.fetch_branch(repo_p, &default).await?;
+        let mine = format!("refs/heads/{}", self.worktrees.branch_of(&task.id));
+        let args = [
+            "rev-list",
+            "--no-merges",
+            "--count",
+            &mine,
+            "--not",
+            &theirs,
+            &main,
+        ];
+        let opts = self.worktrees.git_options(repo_p);
+        let own = Box::pin(git(repo_p, &args, &opts)).await;
+        Ok(own.code == 0 && own.stdout.trim() == "0")
+    }
+
     /// The PR the task's commits went to with [`Self::push_to_pr`].
     fn went_to(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
         let notes = logged(&self.store, task_id)?;
@@ -183,8 +223,9 @@ impl ShipTrees {
             return Ok(false);
         };
         // They may have said since to leave it alone.
-        if !is_named(&self.store.query(|c| c.persons_words(&task.id))?, &url) {
-            return Ok(false);
+        let named = is_named(&self.store.query(|c| c.persons_words(&task.id))?, &url);
+        if !named && !self.only_solves(task, repo_p, &url).await? {
+            return self.ended_with_it(task, repo_p, branch, &url).await;
         }
         let pr = match self.open_there(repo_p, &url).await {
             Ok(pr) => pr,

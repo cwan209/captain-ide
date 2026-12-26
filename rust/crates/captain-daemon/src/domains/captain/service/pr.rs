@@ -397,7 +397,7 @@ async fn open_prs(url: &str) -> Result<BTreeMap<String, String>, CaptainError> {
 
 /// Merges `url` the way its repository does; whether it is merged now (a merge queue takes longer).
 /// Quoll opens its own PRs as drafts (`own`), so the order to merge one makes it ready too.
-async fn merge(url: &str, seen: &Seen, own: bool) -> Result<bool, CaptainError> {
+pub(super) async fn merge(url: &str, seen: &Seen, own: bool) -> Result<bool, CaptainError> {
     let repo = repo_of(url).ok_or_else(|| invalid("not a GitHub PR"))?;
     let fields = "viewerDefaultMergeMethod,defaultBranchRef";
     let about = gh(&["repo", "view", repo, "--json", fields]).await?.stdout;
@@ -513,7 +513,7 @@ impl Captain {
         let mut merged = done;
         match p.action {
             _ if done => {}
-            Action::Merge => merged = merge(url, &seen, own).await?,
+            Action::Merge => merged = self.merge_or_keep(p, &given, &seen, own).await?,
             Action::Approve => drop(gh(&["pr", "review", url, "--approve"]).await?),
             Action::Close => drop(gh(&["pr", "close", url]).await?),
             Action::Comment => {

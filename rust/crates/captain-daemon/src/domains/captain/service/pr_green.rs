@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use captain_core::domains::captain::CaptainHistoryParams;
-use captain_core::{Ask, CaptainMessage};
+use captain_core::{Ask, CaptainMessage, Core};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
@@ -24,11 +24,14 @@ const HOLDS_MS: i64 = 24 * 3_600_000;
 /// What they said, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Kept {
+pub(super) struct Kept {
     words: String,
     source: String,
     at_ms: i64,
-    solves: bool,
+    pub(super) solves: bool,
+    /// It did not wait for the checks: a conflict was in the way (`pr_solved.rs`).
+    #[serde(default)]
+    at_once: bool,
 }
 
 /// By the address of the PR.
@@ -52,10 +55,15 @@ impl Green {
                 source: given.source.clone(),
                 at_ms: given.at,
                 solves: given.solves,
+                at_once: given.condition.is_none(),
             };
             m.insert(url.to_owned(), kept);
         });
         new
+    }
+
+    pub(super) fn kept(&self, url: &str, now_ms: i64) -> Option<Kept> {
+        self.0.get(url).filter(|k| now_ms - k.at_ms < HOLDS_MS)
     }
 
     /// Where the person gave the order kept for the PR `key` (`owner/repo#7`).
@@ -115,30 +123,35 @@ fn stands(kept: &Kept, items: &[CaptainMessage], cards: &[Ask]) -> bool {
                 .is_some_and(|t| t <= kept.at_ms)
 }
 
+/// The chat since `kept` and the cards answered.
+fn since(c: &Core) -> Result<(Vec<CaptainMessage>, Vec<Ask>), CaptainError> {
+    let page = c.captain_history(&CaptainHistoryParams {
+        limit: Some(LOOK_BACK),
+        cursor: None,
+    })?;
+    Ok((page.items, answered(c)?))
+}
+
+/// Whether `kept` still stands, and nothing they wrote since is against it.
+pub(super) fn unopposed(c: &Core, kept: &Kept, url: &str) -> Result<bool, CaptainError> {
+    let (items, cards) = since(c)?;
+    Ok(stands(kept, &items, &cards) && against(kept, url, &items, &cards).is_none())
+}
+
 impl Captain {
     /// The order kept for the PR of `p`, when `p` rests on its words. An error when they took it back.
     pub(super) fn kept_green(&self, p: &PrOrder) -> Result<Option<Given>, CaptainError> {
         let words = squeezed(&p.words);
-        let now = self.rt.clock.now_ms();
-        let fits = |k: &Kept| {
-            now - k.at_ms < HOLDS_MS && !words.is_empty() && k.words.contains(words.as_str())
-        };
-        let Some(kept) =
-            (self.merge_green.0.get(&p.url)).filter(|k| p.action == Action::Merge && fits(k))
-        else {
+        let fits = |k: &Kept| !words.is_empty() && k.words.contains(words.as_str());
+        let kept = self.merge_green.kept(&p.url, self.rt.clock.now_ms());
+        let Some(kept) = kept.filter(|k| p.action == Action::Merge && fits(k)) else {
             return Ok(None);
         };
-        let (page, cards) = self.store.query(|c| {
-            let page = c.captain_history(&CaptainHistoryParams {
-                limit: Some(LOOK_BACK),
-                cursor: None,
-            })?;
-            Ok((page, answered(c)?))
-        })?;
-        if !stands(&kept, &page.items, &cards) {
+        let (items, cards) = self.store.query(since)?;
+        if !stands(&kept, &items, &cards) {
             return Ok(None);
         }
-        if let Some(later) = against(&kept, &p.url, &page.items, &cards) {
+        if let Some(later) = against(&kept, &p.url, &items, &cards) {
             let why = format!(
                 "Not done: they wrote since: \"{}\".",
                 clip(&squeezed(&later), 200)
@@ -149,7 +162,7 @@ impl Captain {
             source: kept.source,
             at: kept.at_ms,
             solves: kept.solves,
-            condition: Some(kept.words),
+            condition: (!kept.at_once).then_some(kept.words),
         }))
     }
 }
@@ -193,6 +206,7 @@ mod tests {
             source: "m_0".into(),
             at_ms: NOW,
             solves: false,
+            at_once: false,
         }
     }
 
@@ -228,7 +242,7 @@ mod tests {
             source: "m_0".into(),
             at: NOW,
             solves: false,
-            condition: None,
+            condition: Some("#2 绿了就合".into()),
         };
         assert!(Green::new(home.path()).keep(URL, &given, "#2  绿了就合"));
         let green = Green::new(home.path());

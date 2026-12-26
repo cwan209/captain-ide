@@ -43,6 +43,7 @@ mod pr_grew;
 pub(super) mod pr_list;
 mod pr_promised;
 mod pr_read;
+pub(in crate::domains) mod pr_solved;
 mod pr_stacked;
 mod pr_theirs;
 mod pr_when_done;
