@@ -220,3 +220,25 @@ fn taking_back_a_cancel_goes_on_where_the_tree_was() {
         assert_eq!(core.news_since_last_status(&root).unwrap(), news, "{was:?}");
     }
 }
+
+/// Its leader added "merge main" just before the check passed and took it back a moment later: the
+/// task stood in todo, and a card asked the person to have it checked (real Claude, 12/26).
+#[test]
+fn cancelling_the_subtask_that_opened_a_done_task_again_leads_to_its_check() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "root", None);
+    let a = create(&mut core, "a", Some(&root));
+    set_intent(&mut core, &a, TaskIntent::Done);
+    set_intent(&mut core, &root, TaskIntent::Done);
+    let more = create(&mut core, "merge main", Some(&root));
+    assert_eq!(intent(&core, &root), TaskIntent::Todo);
+    assert!(!core.news_since_last_status(&root).unwrap());
+    set_intent(&mut core, &more, TaskIntent::Cancelled);
+    assert!(core.news_since_last_status(&root).unwrap());
+    // A check that failed is not started again for that.
+    set_intent(&mut core, &root, TaskIntent::Verify);
+    set_intent(&mut core, &root, TaskIntent::Todo);
+    let other = create(&mut core, "other", Some(&root));
+    set_intent(&mut core, &other, TaskIntent::Cancelled);
+    assert!(!core.news_since_last_status(&root).unwrap());
+}
