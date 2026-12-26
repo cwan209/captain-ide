@@ -495,7 +495,7 @@ impl Verify {
         if self.withdrawn(task_id, flight.since)? {
             return self.note_dropped(task_id);
         }
-        if state != flight.before {
+        if state != flight.before && !self.others_wrote(task_id, &place, flight.seq)? {
             if self.worker_still_working(task_id, &flight).await? {
                 return Ok(());
             }
@@ -510,7 +510,7 @@ impl Verify {
                 self.undo(task_id, &place, &flight.before).await
             };
             if !undo.done {
-                return self.void(task_id, undo.kept.as_ref());
+                return self.void(task_id, &place, undo.kept.as_ref());
             }
             if let Some(kept) = &undo.kept
                 && let Err(err) = self.tell_undone(task_id, kept)

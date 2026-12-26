@@ -153,6 +153,45 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  // Exploratory test 12/26: they share one folder, so a neighbour's file read as tampering with the
+  // check, and three subtasks at once left two cards that said "void".
+  test('subtasks that work at the same time do not void each other’s checks', async () => {
+    const ws = workspace();
+    const slow = join(ws, 'slow-pass.yaml');
+    writeFileSync(
+      slow,
+      "- sleep: 6s\n- sh: capi verdict record --result pass --passed 1 --total 1 --summary 'all hold' --json\n- stop: 'Done.'\n",
+    );
+    const w = await world({
+      agents: { worker: 'write-report', verifier: slow },
+      env: { CAPTAIN_WORKSPACE: ws, CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Plan a trip'} --no-repo --phase draft`;
+    const kids: string[] = [];
+    for (const title of ['Route', 'Budget', 'Hotels']) {
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${title} --parent ${root.id} --brief ${'b'} --acceptance ${'a file'}`;
+      kids.push(task.id);
+    }
+    await w.capJson`plan approve ${root.id} --expect-version ${root.version}`;
+    const checking = async (id: string) =>
+      (await w.capJson<{ items: Run[] }>`run list --task-id ${id}`).items.some(
+        (r) => r.role === 'verifier',
+      );
+    for (const id of kids) {
+      await w.capJson`run start ${id}`;
+      await waitFor('its check to begin', () => checking(id));
+    }
+    const over = async (id: string) =>
+      (await w.capJson<{ task: Task }>`task get ${id}`).task.intent === 'done' ||
+      (await w.capJson<{ items: Ask[] }>`ask list --state open --task-id ${id}`).items.length > 0;
+    for (const id of kids) await waitFor('its check to end', () => over(id));
+    expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+  });
+
   test('delete --dry-run names the repository a tree works in (#183)', async () => {
     const ws = workspace();
     const w = await world({ env: { CAPTAIN_WORKSPACE: ws } });
