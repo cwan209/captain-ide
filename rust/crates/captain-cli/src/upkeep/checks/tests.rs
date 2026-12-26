@@ -37,6 +37,10 @@ fn a_config_that_is_not_json_is_a_problem() {
     assert!(c.summary.contains("not one of: auto, acceptEdits"));
     write(r#"{"agnets":{}}"#);
     assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Warn);
+    write(r#"{"browser":{"headed":"no"}}"#);
+    let c = config_check(d.path()).unwrap();
+    assert_eq!(c.status, CheckStatus::Warn);
+    assert!(c.fix.unwrap().contains("all of browser is at its default"));
 }
 
 #[test]

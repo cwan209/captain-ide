@@ -604,17 +604,28 @@ fn ignored_settings(path: &Path, problems: &[Problem]) -> Check {
         })
         .collect();
     let strict = problems.iter().any(Problem::makes_agents_strict);
-    let (status, fix) = if strict {
+    let mut defaulted: Vec<&str> = problems
+        .iter()
+        .filter_map(Problem::defaults_apply)
+        .collect();
+    defaulted.sort_unstable();
+    defaulted.dedup();
+    let (status, mut fix) = if strict {
         (
             CheckStatus::Fail,
-            "correct it; until then all of \"agents\" is ignored and agents run in the strict mode (acceptEdits, sandbox)",
+            "correct it; until then all of \"agents\" is ignored and agents run in the strict mode (acceptEdits, sandbox)".to_owned(),
         )
     } else {
         (
             CheckStatus::Warn,
-            "correct the name or value, or take it out",
+            "correct the name or value, or take it out".to_owned(),
         )
     };
+    if !defaulted.is_empty() {
+        fix.push_str("; until then all of ");
+        fix.push_str(&defaulted.join(", "));
+        fix.push_str(" is at its default");
+    }
     Check::new(
         "config",
         status,

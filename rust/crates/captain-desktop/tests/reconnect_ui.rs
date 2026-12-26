@@ -210,3 +210,25 @@ fn a_daemon_that_does_not_answer_is_said_in_the_title_bar(cx: &mut TestAppContex
     cx.update(|cx| app.store.update(cx, |s, cx| s.set_silent(false, cx)));
     assert_eq!(said(cx), None);
 }
+
+#[allow(clippy::unnecessary_wraps)] // the store's answer signature
+fn with_agents(method: &str, _: &Value) -> Reply {
+    Ok(match method {
+        "agents.list" => json!({
+            "programs": [{"program": "claude", "state": "signed_in"}],
+            "roles": [{"role": "worker", "chosen": null, "model": "opus", "program": "claude", "able": ["claude"]}],
+        }),
+        _ => json!({}),
+    })
+}
+
+/// The settings went on saying "not connected" where the AI of each role is chosen.
+#[gpui_kit::test]
+fn the_ai_of_each_role_shows_once_connected(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    answer(&app, cx, down);
+    app.go(cx, Route::Settings);
+    assert!(app.window(cx, |w, _| w.try_find("agent-worker-now").is_none()));
+    restart(&app, cx, with_agents);
+    assert!(app.window(cx, |w, _| w.try_find("agent-worker-now").is_some()));
+}
