@@ -142,6 +142,13 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 return Ok(0);
             }
         }
+        let claudes = args
+            .get(1)
+            .is_none_or(|a| a == "--starts" || a == "--sandbox-locked");
+        if claudes && let Some(no) = super::hook_verdict::output(&payload) {
+            let _ = ctx.out.write_all(no.as_bytes());
+            return Ok(0);
+        }
         pre_tool_use(args, &payload, ctx);
         // The hook every command passes also says that it starts: tests may take minutes, and the
         // daemon hears of a call only once it is over. Lost, it is not worth a replay.

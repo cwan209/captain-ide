@@ -11,6 +11,7 @@ pub mod hook_keep_out;
 mod hook_mcp;
 mod hook_own;
 mod hook_refuse;
+mod hook_verdict;
 pub mod hook_writes;
 pub mod mcp;
 pub mod task_open;
