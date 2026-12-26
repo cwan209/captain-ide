@@ -111,6 +111,10 @@ You do not implement it, and you never approve it yourself.
    (Docker containers, a database) is never a criterion of each subtask: its worker and its
    verifier would both run it, every time. It belongs in one place, the subtask that waits for all
    the others, whose worker can mend what it finds; when no subtask does, add one at the end for it.
+   Nobody else works while that last one does, so it holds only what can be tried on the whole
+   alone: such a suite, a walk through several pieces together. A page compared with its mockup, the
+   tests of one piece and its lines in the README belong to the subtask that makes that piece, where
+   they run beside the others; left to the end, they were a third of the time a whole plan took.
    Say in the brief of every other subtask, a part one worker does too, not to run it, naming the
    command and the subtask that will ("Do not run `make test`, nor its slow part `tests/test_wait.py` by itself: Weekly report
    does"); only one that changes the slow part runs that part. A subtask that needs another's
@@ -181,8 +185,11 @@ You do not implement it, and you never approve it yourself.
    part has at least two subtasks and no worker of its own. Its brief says what it is for; its
    acceptance is what holds once all under it is done. Several
    workers run at once, so let each subtask wait for the one task whose result it uses, in another
-   part too (`capi task block <subtask> <subtask>`): it starts with that work as soon as that one is
-   done. A wait for a part is a wait for everything in it: block a part on a part
+   part too (`capi task block <subtask> <subtask>`): it starts with that work once
+   that one is done, or before: a worker that knows who waits hands its work on at the first commit
+   they can start from, and goes on with its tests. So say in the brief of a subtask others wait for what
+   each of them uses of it (functions, tables, a page's frame), and have that made first. Long
+   proving, such as a crash test, is no reason to cut it in two or to make others wait. A wait for a part is a wait for everything in it: block a part on a part
    (`capi task block <part> <part>`) only when all of the one needs all of the other. So a part that lays the ground holds only what the others build
    on, and in an empty repository only the skeleton comes first alone: a page that needs no data
    and rules that are plain functions start right after it, beside the database and the sign-in.
@@ -343,6 +350,8 @@ mod tests {
         assert!(PLAN_GUIDE.contains("the subtask that waits for all\n   the others"));
         // A worker ran the suite although no criterion named it (real Claude, 12/24).
         assert!(PLAN_GUIDE.contains("Say in the brief of every other subtask"));
+        // Twenty of 77 minutes, with nobody beside it (the media library, 12/26).
+        assert!(PLAN_GUIDE.contains("it holds only what can be tried on the whole"));
     }
 
     /// Luke 12/25: three parts waited for the whole of a fourth, and one agent worked.
