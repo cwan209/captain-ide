@@ -750,6 +750,17 @@ fn a_card_about_the_network_says_that_captain_keeps_trying() {
     assert!(text.contains("继续自动重试"), "{text}");
     let (text, _) = shown(failed);
     assert!(!text.contains("继续"), "a card of an older daemon: {text}");
+    // One sign-in sends every task that waits for it.
+    let (text, _) = shown(&format!(
+        "Task t_2 \"子任务\" passed verification. Pushed quoll/t_2, but gh could not open a PR: To get started with GitHub CLI, please run:  gh auth login\n{}",
+        super::super::daemon_text::KEEPS_TRYING
+    ));
+    assert!(
+        text.ends_with(
+            "运行 gh auth login。登录后，Quoll 会自动交付所有做完的任务，这张卡片也会自己关掉。"
+        ),
+        "{text}"
+    );
 }
 
 /// Exploratory round 126: the card said "npm install fails here." and folded the question away.

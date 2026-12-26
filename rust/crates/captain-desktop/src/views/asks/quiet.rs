@@ -66,10 +66,18 @@ pub fn shorten(
     if captain_protocol::renamed(&a.body).ends_with(KEEPS_TRYING)
         && let Some(last) = shown.last_mut()
     {
-        *last += t!(
-            "Quoll 会继续自动重试，推上去后这张卡片会自己关掉。",
-            " Quoll keeps trying by itself, and this card closes once the code is out."
-        );
+        // One card for every task that waits for the sign-in.
+        *last += if a.body.contains(SIGN_IN) {
+            t!(
+                "登录后，Quoll 会自动交付所有做完的任务，这张卡片也会自己关掉。",
+                " Once you are signed in, Quoll delivers every finished task by itself, and this card closes."
+            )
+        } else {
+            t!(
+                "Quoll 会继续自动重试，推上去后这张卡片会自己关掉。",
+                " Quoll keeps trying by itself, and this card closes once the code is out."
+            )
+        };
     }
     (shown, Wish::default())
 }
@@ -302,11 +310,14 @@ const OFFLINE: [&str; 11] = [
     "no route to host",
 ];
 
+/// gh names it in each of its refusals.
+const SIGN_IN: &str = "gh auth login";
+
 /// The most common reasons, in the person's words.
 fn plainly(words: &str) -> Option<&'static str> {
     let low = words.to_lowercase();
     let has = |all: &[&str]| all.iter().any(|w| low.contains(w));
-    if has(&["gh auth login"]) {
+    if has(&[SIGN_IN]) {
         Some(t!(
             "gh 没有登录 GitHub，在终端里运行 gh auth login",
             "gh is not signed in to GitHub; run gh auth login in a terminal"
