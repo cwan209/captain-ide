@@ -8,6 +8,7 @@
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
 pub mod after_merge;
+mod away;
 pub mod finished;
 pub(super) mod go_on;
 pub mod handover_told;
@@ -181,7 +182,9 @@ impl Scheduler {
                     me.poke();
                 }
                 // No event says that a pause is over.
-                if let Some(at) = me.rt.run_control().next_start() {
+                let away = me.leaders.lock().away.next(Instant::now());
+                let paused = me.rt.run_control().next_start();
+                if let Some(at) = away.into_iter().chain(paused).min() {
                     tokio::time::sleep_until(at.into()).await;
                     me.poke();
                 }
@@ -249,7 +252,7 @@ impl Scheduler {
             };
             Ok::<_, CaptainError>((ready, free))
         })?;
-        ready.retain(|n| !rc.start_waits(Some(&n.task.id)));
+        ready.retain(|n| !rc.start_waits(Some(&n.task.id)) && !self.waits_for_network(&n.task.id));
         ready.sort_by(priority);
         ready.truncate(free.min(most));
         Ok(ready)
@@ -295,6 +298,7 @@ impl Scheduler {
         match started {
             Ok(run) => {
                 tracing::info!(task = task.task.id, run = run.id, "scheduler started a run");
+                self.leaders.lock().away.over(&task.task.id);
                 if let Err(err) = clear_start_failure(&self.store, &task.task.id) {
                     tracing::warn!(task = task.task.id, error = %err, "could not close a start failure");
                 }
@@ -302,6 +306,15 @@ impl Scheduler {
             // Someone started, cancelled or paused it between the pick and now.
             Err(err) if overtaken(&err) => {
                 tracing::info!(task = task.task.id, error = %err, "not started: overtaken");
+            }
+            Err(err)
+                if self
+                    .leaders
+                    .lock()
+                    .away
+                    .again(&task.task.id, &err, Instant::now()) =>
+            {
+                tracing::warn!(task = task.task.id, error = %err, "not started: the network is away");
             }
             Err(err) => {
                 // A task that can't start (bad model, git failure) must not block the rest of the
