@@ -383,7 +383,7 @@ fn delivery(rest: &str) -> Option<Said> {
         )
     } else if let Some(text) = branch_gone(rest).or_else(|| theirs::rewritten(rest)) {
         text
-    } else if let Some(text) = theirs::conflicting(rest) {
+    } else if let Some(text) = theirs::conflicting(rest).or_else(|| theirs::not_on_their_pr(rest)) {
         next = Next::OpenTask;
         text
     } else if rest.starts_with(PUSH) {

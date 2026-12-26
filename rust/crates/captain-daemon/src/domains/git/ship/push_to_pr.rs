@@ -211,7 +211,7 @@ impl ShipTrees {
             Err(e) if e.body.message.starts_with(MOVED) => self.ask_offering(
                 task,
                 &format!(
-                    "The task's latest commits are not on {url} yet: {MOVED} {theirs} meanwhile. Nothing is lost: they are on {branch} here. Merge {branch} into {theirs}, or reopen the task and say that it takes the new commits in."
+                    "The task's latest commits are not on {url} yet: {MOVED} {theirs} meanwhile, and the two do not go together by themselves. Nothing is lost: they are on {branch} here. Reopen the task and say what to keep."
                 ),
                 &[],
             )?,
