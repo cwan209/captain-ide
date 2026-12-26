@@ -17,7 +17,8 @@ use super::plans::{CommentRouting, PlanCheck, PlanReviews, Reshape};
 use super::policies::{ReplyStylePolicy, TypedInputNotes};
 use super::report::Report;
 use super::scheduler::{
-    FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, Watchdog, WorkerHandover,
+    FinishedTasks, LeaderQuestions, Leaders, Measured, Scheduler, SchedulerConfig, Watchdog,
+    WorkerHandover,
 };
 use super::system::AgentLimits;
 use super::tasks::Tasks;
@@ -47,6 +48,7 @@ pub struct TaskDomains {
     pub scheduler: Arc<Scheduler>,
     pub watchdog: Arc<Watchdog>,
     pub finished: Arc<FinishedTasks>,
+    pub measured: Arc<Measured>,
     pub leader_questions: Arc<LeaderQuestions>,
     pub worker_handover: Arc<WorkerHandover>,
     pub code: Arc<Code>,
@@ -119,7 +121,6 @@ impl TaskDomains {
             Arc::clone(&scheduler),
             Arc::clone(&verify),
         );
-        let finished = FinishedTasks::new(Arc::clone(rt), Arc::clone(store));
         let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
         let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
@@ -139,6 +140,7 @@ impl TaskDomains {
         Self {
             new_repos: NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees)),
             lessons: LessonBook::new(rt, store, &worktrees, &report),
+            measured: Measured::new(rt, store, &worktrees),
             worktrees,
             asks,
             tasks,
@@ -152,7 +154,7 @@ impl TaskDomains {
             verify,
             scheduler,
             watchdog,
-            finished,
+            finished: FinishedTasks::new(Arc::clone(rt), Arc::clone(store)),
             leader_questions,
             worker_handover,
             code,
@@ -185,6 +187,7 @@ impl TaskDomains {
             Arc::clone(&self.scheduler) as Arc<dyn Domain>,
             Arc::clone(&self.watchdog) as Arc<dyn Domain>,
             Arc::clone(&self.finished) as Arc<dyn Domain>,
+            Arc::clone(&self.measured) as Arc<dyn Domain>,
             Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
             Arc::clone(&self.code) as Arc<dyn Domain>,

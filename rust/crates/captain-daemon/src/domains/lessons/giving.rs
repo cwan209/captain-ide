@@ -151,7 +151,7 @@ fn one_line(s: &str) -> String {
 
 /// The top level of the repository a tree works in, as git names it. By the files alone: a brief
 /// is also made where nothing can wait for git.
-fn repo_of(rt: &Runtime, root: &Task) -> PathBuf {
+pub(crate) fn repo_of(rt: &Runtime, root: &Task) -> PathBuf {
     let workspace = workspace_config::workspace(&rt.config);
     let dir = workspace.join(root.repo.as_deref().unwrap_or_default());
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);

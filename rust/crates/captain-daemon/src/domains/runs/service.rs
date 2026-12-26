@@ -90,6 +90,9 @@ pub const RESTARTED_ON_MODEL: &str = "restarted:model";
 /// "Not running" beside a task they had stopped).
 pub const STOPPED_BY_PERSON: &str = "person:stop";
 
+/// How the last signal ends of a turn that left a command of its own running.
+pub const IN_BACKGROUND: &str = ":background";
+
 /// `lastSignal` of a run held queued because Claude would stop at its trust dialog.
 pub const BLOCKED_AT_TRUST: &str = "blocked:workspace_trust";
 

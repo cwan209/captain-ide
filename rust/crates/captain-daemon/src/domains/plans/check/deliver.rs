@@ -14,7 +14,7 @@ use super::{Check, PlanCheck};
 use crate::domains::plans::check_text::{findings_hint, handle_steps, open_findings};
 use crate::domains::plans::reshape::RESHAPE_LABEL;
 use crate::domains::plans::top_of;
-use crate::domains::scheduler::leader_guide::leader_brief;
+use crate::domains::scheduler::took::sized_brief;
 use crate::domains::tasks::inherit::model_and_effort;
 use crate::run_control::StartRunRequest;
 
@@ -155,7 +155,7 @@ impl PlanCheck {
         };
         let brief = format!(
             "{}\n\n## Start here: the split is there already\n\nThe person split this task by hand and had it checked. Keep their split: change only what a finding needs, and do not start over or add options.{submit}\n\n{head}\n{steps}",
-            leader_brief(&brief, id, draft)
+            sized_brief(&self.rt, &self.store, &brief, id, draft)
         );
         let (model, effort) =
             model_and_effort(&self.rt, &self.store, &root.task, RunRole::Leader).await?;
