@@ -100,6 +100,25 @@ impl Settings {
                 .to_owned(),
             );
         }
+        let mut dropped: Vec<&str> = found.iter().filter_map(Problem::defaults_apply).collect();
+        dropped.sort_unstable();
+        dropped.dedup();
+        if !dropped.is_empty() {
+            // What the file says there is not what applies: the row of `headed` said "no" while
+            // Chrome went on opening windows.
+            let of = |key: &str| key.split('.').next().is_some_and(|s| dropped.contains(&s));
+            let defaults = keys::rows();
+            for r in self.rows.iter_mut().filter(|r| of(r.key)) {
+                if let Some(d) = defaults.iter().find(|d| d.key == r.key) {
+                    d.clone_into(r);
+                }
+            }
+            let names = dropped.join(t!("、", ", "));
+            said.push(tf!(
+                "改好之前，{names} 整段按默认值",
+                "Until it is corrected, all of {names} is at its default"
+            ));
+        }
         if found.iter().any(|p| matches!(p, Problem::Unreadable(_))) {
             self.lines.clear();
         }
@@ -203,7 +222,12 @@ fn problem_text(p: &Problem) -> String {
             value,
             allowed,
         } => {
-            let allowed = allowed.join(", ");
+            let said = |a: &&'static str| match *a {
+                "a number" => t!("数字", "a number"),
+                "a whole number" => t!("整数", "a whole number"),
+                other => other,
+            };
+            let allowed = allowed.iter().map(said).collect::<Vec<_>>().join(", ");
             tf!(
                 "{key} 不能是 {value}，可以是：{allowed}",
                 "{key} cannot be {value}, only: {allowed}"
