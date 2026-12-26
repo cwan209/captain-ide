@@ -10,7 +10,7 @@ use super::Captain;
 use super::pr::{PrOrder, Seen, conflict, row_of, spoken, squeezed};
 use crate::clock::ms_from_iso;
 use crate::domains::captain::pr_words::{
-    Action, asks_for_later, corrected, once_passed, speaks_of_merging,
+    Action, asks_for_later, corrected, is_same_too, once_passed, speaks_of_merging,
 };
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::pr_key_of;
@@ -57,7 +57,7 @@ fn asks_else(m: &CaptainMessage) -> bool {
 }
 
 /// `p` as the order it is when it rests on a message that only corrects the number of the one before
-/// ("打错了，是 #7"). That message then reads so in `items` too.
+/// ("打错了，是 #7") or gives another PR the same ("#38 也一样"). That message then reads so in `items` too.
 pub(super) fn as_corrected(items: &mut [CaptainMessage], p: &PrOrder) -> Option<PrOrder> {
     let words = squeezed(&p.words);
     if p.action != Action::Merge || words.is_empty() {
@@ -65,7 +65,8 @@ pub(super) fn as_corrected(items: &mut [CaptainMessage], p: &PrOrder) -> Option<
     }
     let mut spoken = (0..items.len()).rev().filter(|i| spoken(&items[*i], items));
     let at = spoken.find(|i| squeezed(&items[*i].body).contains(&words))?;
-    let before = spoken.next()?;
+    // "#38 也一样", "#39 也一样": both repeat the order before them.
+    let before = spoken.find(|i| !is_same_too(&items[*i].body))?;
     let order = corrected(&items[before].body, &items[at].body)?;
     // "#7", said to "which PR changed the button?", is an answer.
     let said_wrong = WRONG
@@ -208,6 +209,8 @@ mod tests {
         assert!(read("#3 合好了。按钮是哪个 PR 改的？", "打错了，是 #7"));
         assert!(read("#3 有冲突。要合并哪一个？", "#7"));
         assert!(read("好，正在合并 #3。", "#7"));
+        assert!(read("好，正在合并 #3。", "#7 也一样"));
+        assert!(!read("#3 的标题改了。#7 的标题也要改吗？", "#7 也一样"));
     }
 
     #[test]

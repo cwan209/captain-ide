@@ -476,7 +476,7 @@ mod tests {
         }
         // Somebody else's PR keeps the strict reading.
         assert!(PR.ends_with("/41"));
-        assert_eq!(merged("#41 想好了，合了吧", Some(41)), Vec::<u32>::new());
+        assert_eq!(merged("#41 差不多了，合了吧", Some(41)), Vec::<u32>::new());
         assert_eq!(
             merged("把 Waiting 那个 PR 合掉", Some(41)),
             Vec::<u32>::new()

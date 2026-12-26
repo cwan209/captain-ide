@@ -13,9 +13,10 @@ use serde::Deserialize;
 use beside::without_kept_back;
 use except::without_left_out;
 use given::is_given_to;
+use held::is_held;
 use in_order::is_of_the_asked;
 use several::{
-    HowMany, answered, is_among, is_held, is_list, is_of_the_rest, names_only_this_or_its, several,
+    HowMany, answered, is_among, is_list, is_of_the_rest, names_only_this_or_its, several,
 };
 
 pub use after_checks::{asks_for_later, once_passed};
@@ -23,7 +24,7 @@ pub use agreed::{about, agrees_to, only_merges};
 pub use awaits::awaits_checks;
 use both::only_about;
 pub use both::{agrees_in_chat, is_aside, offers};
-pub use corrected::corrected;
+pub use corrected::{corrected, is_same_too};
 pub use only_others::undoes;
 use ranges::{TWO_OR_MORE, in_full};
 use said_yes::{their_yes, waited_for};
@@ -31,6 +32,7 @@ pub use several::{is_named, is_of_others};
 pub use since_green::undoes_green;
 use solve::{as_order, without_solving};
 pub use solve::{merges_and_solves, promises_to_solve, says_to_solve};
+use told_of_one::named_in_turn;
 pub use when_done::{WANTS_FIRST, holds_up, names_no_task, no_leave, speaks_of_merging};
 
 mod after_checks;
@@ -41,6 +43,7 @@ mod both;
 mod corrected;
 mod except;
 mod given;
+mod held;
 mod in_order;
 mod only_others;
 mod own;
@@ -49,6 +52,7 @@ mod said_yes;
 mod several;
 mod since_green;
 mod solve;
+mod told_of_one;
 mod when_done;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -104,7 +108,7 @@ static PRAISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:it )?(?:looks|is|are|all) (?:good|great|fine|ok|okay|ready)(?: to me)?|",
         r"no (?:problems?|issues?|bugs?|comments?)|not bad|good|great|nice|perfect)\b|",
-        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|[好行]",
+        r"没有?问题|没毛病|不错|看起来|看着|很好|好的|我?(?:都|已经)?看过了|我?(?:都|已经)?(?:想|考虑)(?:好|清楚)了|[好行]",
     ))
 });
 /// The words around a comment or a label.
@@ -584,9 +588,12 @@ fn which(
         }
         return mixed_up();
     }
+    let in_repo = |prs: &mut BTreeSet<String>| {
+        prs.retain(|u| !repo_named || u.starts_with(&format!("https://{repo}/pull/")));
+    };
     let in_question = |t: &str| {
         let mut prs = urls(t);
-        prs.retain(|u| !repo_named || u.starts_with(&format!("https://{repo}/pull/")));
+        in_repo(&mut prs);
         prs
     };
     let none = BTreeSet::new();
@@ -609,12 +616,13 @@ fn which(
         return (!these).then(|| OTHER.to_owned());
     }
     if let Some(how) = how_many {
-        let quoted = quoted(said.words);
-        let chat: Vec<&str> = quoted
-            .as_deref()
-            .map_or_else(|| said.before.iter().rev().copied().collect(), |q| vec![q]);
-        let chat = chat.into_iter().map(in_question);
-        return (!is_among(how, chat, open, url)).then(|| {
+        let mut chat = match (quoted(said.words), how) {
+            (Some(q), _) => vec![urls(&q)],
+            (None, HowMany::All) => named_in_turn(said),
+            (None, _) => said.before.iter().rev().map(|t| urls(t)).collect(),
+        };
+        chat.iter_mut().for_each(in_repo);
+        return (!is_among(how, chat.into_iter(), open, url)).then(|| {
             "it is not clear which PRs the person means: those named last in the chat are not as many, or not this one".to_owned()
         });
     }
