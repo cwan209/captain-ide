@@ -16,6 +16,11 @@ fn a_pass_names_what_it_made_go_wrong() {
     let few = "all 1 criteria hold\n- Tried a locked file: held\n- Tried a locked file: held\n- I tried hard: held";
     let no = check(&pass(few)).unwrap_err();
     assert!(no.body.message.contains("names 1 of at least 3"), "{no:?}");
+    let unsaid = TRIES.replace("locked file: held,", "locked file: stuck,");
+    let no = check(&pass(&unsaid)).unwrap_err();
+    assert!(no.body.message.contains("names 2 of at least 3"), "{no:?}");
+    let accepted = TRIES.replace("locked file: held,", "locked file: accepted,");
+    check(&pass(&accepted)).unwrap();
     let partial = json!({"result": "partial", "summary": "- [fail] a locked file: it stops"});
     check(&serde_json::from_value(partial).unwrap()).unwrap();
 }

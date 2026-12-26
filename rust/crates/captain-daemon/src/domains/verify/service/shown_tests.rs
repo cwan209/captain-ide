@@ -51,6 +51,13 @@ fn the_person_may_go_without_a_look_at_the_page() {
     assert!(!says("\"随便哪个都可以\""), "about something else");
     assert!(!says("按现状交付"), "no quote");
     assert!(!goes("- [unchecked] 显示正常：用户说\"按现状交付\""));
+    // What they asked for, quoted from the page, says nothing of a look.
+    let wish = ["网站首页加上\"开放时间\"一栏".to_owned()];
+    let on_it = verdict("pass", "- [pass] 首页有\"开放时间\"一栏，和网页设计一致");
+    assert!(!person_goes_without(&on_it, &wish));
+    let english = ["Leave the website as it is, no need to look".to_owned()];
+    let line = "- [pass] home page: not looked at, the person said \"as it is, no need to look\"";
+    assert!(person_goes_without(&verdict("pass", line), &english));
 }
 
 #[test]

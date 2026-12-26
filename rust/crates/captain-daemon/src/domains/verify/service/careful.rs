@@ -87,10 +87,11 @@ fn tried(summary: &str) -> HashSet<String> {
         .collect()
 }
 
-fn is_fault(line: &str) -> bool {
+/// Whether the line says that it came out as `outcome`.
+fn is(line: &str, outcome: &str) -> bool {
     line.split([':', '：']).skip(1).any(|rest| {
         rest.trim_start_matches(|c: char| !c.is_alphanumeric())
-            .starts_with("fault")
+            .starts_with(outcome)
     })
 }
 
@@ -104,17 +105,19 @@ fn check(p: &RecordParams) -> Result<(), CaptainError> {
             .with_hint(format!("nothing was recorded: {hint}")))
     };
     let tried = tried(&p.summary);
-    if tried.iter().any(|l| is_fault(l)) {
+    if tried.iter().any(|l| is(l, "fault")) {
         return refused(
             "something went wrong in a way that costs the person, so the task does not pass".into(),
             "record partial, one criterion less than the ones that hold, with a `- [fail] …` line that says what goes wrong and what happens then",
         );
     }
-    if tried.len() < LEAST {
+    // "Tried a locked file: the others stay behind" passed as one that held.
+    let held = tried.iter().filter(|l| is(l, "held") || is(l, "accepted"));
+    let held = held.count();
+    if held < LEAST {
         return refused(
             format!(
-                "a mistake in this work costs a lot, and the summary names {} of at least {LEAST} things this check made go wrong",
-                tried.len()
+                "a mistake in this work costs a lot, and the summary names {held} of at least {LEAST} things this check made go wrong and saw held"
             ),
             "try them now, as your brief says (a locked file or a folder without write access, a stop half-way, somebody without permission, the same thing twice), look at what is left, and add a line `Tried <what you made go wrong>: <held | fault>, <what happened>` for each under Details (these words stay English)",
         );
