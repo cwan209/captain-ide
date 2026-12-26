@@ -188,18 +188,37 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     );
     expect(git(w.remote, 'rev-parse', 'notes')).toBe(git(dir, 'rev-parse', 'HEAD'));
 
-    // Nor when somebody was faster there: the person hears it, and nobody's commit is lost.
+    // Nor when somebody was faster there: both are on it then, and nobody is asked.
     const late = await start('Say hi in #6 again, no PR of its own');
     git(late.dir, 'merge', '-q', '--no-edit', 'origin/notes');
     expect(await push(late.id)).toMatch(/true/);
-    git(late.dir, 'commit', '-q', '--allow-empty', '-m', 'late');
+    writeFileSync(join(late.dir, 'late.md'), 'late\n');
+    git(late.dir, 'add', 'late.md');
+    git(late.dir, 'commit', '-qm', 'late.md');
     theirs('c.md');
     await w.capJson`task verify ${late.id}`;
+    await until('it to ship', async () =>
+      (await notes(w, late.id)).some((t) => t.includes('gets no PR of its own')),
+    );
+    expect(there()).toContain('c.md');
+    expect(there()).toContain('late.md');
+    const { items } = await w.capJson<{ items: unknown[] }>`ask list --state open`;
+    expect(items).toEqual([]);
+
+    // Commits somebody took out of it do not come back: that is the person's to say.
+    const last = await start('Say bye in #6 too, no PR of its own');
+    git(last.dir, 'merge', '-q', '--no-edit', 'origin/notes');
+    expect(await push(last.id)).toMatch(/true/);
+    git(last.dir, 'commit', '-q', '--allow-empty', '-m', 'last');
+    git(w.repo, 'push', '-qf', 'origin', 'origin/notes~1:refs/heads/notes');
+    git(w.repo, 'fetch', '-q', 'origin');
+    theirs('d.md');
+    await w.capJson`task verify ${last.id}`;
     const cards = async () =>
       (await w.capJson<{ items: { body: string }[] }>`ask list --state open`).items;
     await until('a card', async () => (await cards()).length > 0);
     expect((await cards()).map((a) => a.body).join()).toContain('somebody pushed to notes');
-    expect(there().split('\n')[0]).toBe('c.md');
+    expect(there().split('\n')[0]).toBe('d.md');
     expect((w.github?.calls() ?? []).filter((a) => a[1] === 'create')).toEqual([]);
   });
 });

@@ -17,7 +17,7 @@ use crate::domains::git::worktrees::Theirs;
 use crate::run_control::short_id;
 
 /// Somebody can push again while the first push is merged in.
-const TRIES: usize = 3;
+pub(super) const TRIES: usize = 3;
 /// How often the agent gets such a conflict before the person is asked.
 const MAX_FIXES: usize = 2;
 /// Starts the note of each time.
@@ -59,7 +59,8 @@ impl ShipTrees {
                     ),
                 )?,
                 Theirs::Conflicts(files) => {
-                    self.conflicting(task, repo, branch, &files).await?;
+                    self.conflicting(task, repo, (branch, branch), &files)
+                        .await?;
                     return Ok(false);
                 }
                 Theirs::Rewritten(now) => {
@@ -80,11 +81,12 @@ impl ShipTrees {
         Ok(false)
     }
 
-    async fn conflicting(
+    /// `branch` is the task's own, `there` the one on origin that its commits go to.
+    pub(super) async fn conflicting(
         &self,
         task: &Task,
         repo: &Path,
-        branch: &str,
+        (branch, there): (&str, &str),
         files: &[String],
     ) -> Result<(), CaptainError> {
         let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
@@ -107,8 +109,8 @@ impl ShipTrees {
                 "{BACK_NOTE} somebody's commits on origin conflict with the task's in {files}; sent back to its agent ({} of {MAX_FIXES})",
                 tries + 1
             );
-            let theirs = self.worktrees.remote_ref(repo, branch).await;
-            let note = agent_note(&now, back.role(&now)?, &theirs, &files);
+            let theirs = self.worktrees.remote_ref(repo, there).await;
+            let note = agent_note(&now, back.role(&now)?, (there, &theirs), &files);
             match back.send(&now, log, &note).await {
                 Ok(_) => return Ok(()),
                 Err(e) => {
@@ -120,7 +122,7 @@ impl ShipTrees {
         self.ask_offering(
             task,
             &format!(
-                "Could not push {branch} to origin: somebody pushed commits to it there that change the same lines, in {files}. Nothing is lost: the task's work is on {branch} here, theirs is on origin. Reopen the task and say which side to keep. To see theirs: {} log {branch}..{}/{branch}",
+                "Could not push {there} to origin: somebody pushed commits to it there that change the same lines, in {files}. Nothing is lost: the task's work is on {branch} here, theirs is on origin. Reopen the task and say which side to keep. To see theirs: {} log {branch}..{}/{there}",
                 git_in(repo),
                 self.worktrees.remote_name(repo).await
             ),
@@ -136,7 +138,7 @@ fn rewritten(repo: &Path, remote: &str, branch: &str, now: &str) -> String {
     )
 }
 
-fn agent_note(task: &Task, role: RunRole, theirs: &str, files: &str) -> String {
+fn agent_note(task: &Task, role: RunRole, (there, theirs): (&str, &str), files: &str) -> String {
     let id = &task.id;
     let fix = format!(
         "Run `git merge {theirs}`, fix every conflicted file so that both sides' work survives (see theirs with `git log HEAD..{theirs}` and `git diff HEAD...{theirs}`), remove the markers, `git add` the files and `git commit --no-edit`. Theirs was made on purpose: do not undo it. Never `git merge --abort` and leave it, and never force a push."
@@ -151,7 +153,7 @@ fn agent_note(task: &Task, role: RunRole, theirs: &str, files: &str) -> String {
         )
     };
     format!(
-        "[capi] Task {} \"{}\" was done, but somebody pushed commits to its branch on origin meanwhile, and they conflict with yours in: {files}. The task is open again; resolving this is your job. {job} Quoll pushes it when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
+        "[capi] Task {} \"{}\" was done, but somebody pushed commits to {there} on origin meanwhile, where its work goes, and they conflict with yours in: {files}. The task is open again; resolving this is your job. {job} Quoll pushes it when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
         short_id(id),
         task.title
     )
