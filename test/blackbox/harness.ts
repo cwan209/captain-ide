@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptainError, ErrorBodySchema } from '@captain/protocol';
 import { z } from 'zod';
-import { writeState, type FakePr } from '../fake-gh/state.ts';
+import { locked, writeState, type FakePr } from '../fake-gh/state.ts';
 import { startStubDaemon, type StubDaemon } from './stub-daemon.ts';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -172,7 +172,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     github = {
       set(prs, { as, gone = [] } = {}) {
         viewer = as ?? viewer;
-        writeState(stateFile, { viewer, prs, gone });
+        locked(stateFile, () => {
+          writeState(stateFile, { viewer, prs, gone });
+        });
       },
       calls: () =>
         existsSync(callsFile)
@@ -428,7 +430,9 @@ function realHandle(env: Readonly<Record<string, string>>, cwd: string): DaemonH
       c.stdout.on('data', collect);
       c.stderr.on('data', collect);
       // Ready = the handshake succeeds; nothing else is visible from outside.
-      const deadline = Date.now() + 15_000;
+      // A CI machine stood still for longer than 15 s, and all three daemons it was starting were
+      // called broken (12/25). One that exits is noticed at once.
+      const deadline = Date.now() + 45_000;
       for (;;) {
         const r = await runCap(['whoami', '--json'], env, env['HOME'] ?? tmpdir());
         if (r.code === 0) return;

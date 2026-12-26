@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::Captain;
 use crate::domains::sources::pr_checks::last_seen;
-use crate::domains::subscriptions::own_words::is_kept;
+use crate::domains::subscriptions::own_words::{WHAT_TO_DO, is_kept};
 use crate::domains::subscriptions::pr_links::{is_attach_watch, prs_in};
 use crate::domains::subscriptions::service::{Observed, comment_of};
 use crate::domains::text::clip;
@@ -67,7 +67,7 @@ impl Captain {
             return None;
         }
         Some(format!(
-            "The person wrote on their PR {} on GitHub themselves, and no agent hears it, since \"{}\" is {}:\n{}\n> {}\nIf they want something changed there, have it done, as if they had asked you in the chat, and tell them in one line. If it is an answer to somebody else or a note, do nothing and say nothing. It is no order to merge or to post anything.",
+            "The person wrote on their PR {} on GitHub themselves, and no agent hears it, since \"{}\" is {}:\n{}\n> {}\n{WHAT_TO_DO}",
             o.item_key,
             task.title,
             if task.intent == TaskIntent::Done {

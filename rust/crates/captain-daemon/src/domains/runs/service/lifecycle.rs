@@ -542,6 +542,13 @@ impl Runs {
             let mut waiting = self.take_queued(&run.id);
             waiting.retain(|m| m.origin == Origin::User);
             self.hand_back(&run.id, waiting);
+            // Its process may be there already, with the row not saying so yet. Its start ends it
+            // too, but only later: the run read as stopped while its agent worked on (CI, 12/25).
+            let force = supervisor::StopOptions {
+                force: true,
+                ..supervisor::StopOptions::default()
+            };
+            self.sup.stop(&run.id, force).await;
             return self.get(&run.id);
         }
         if run.state.is_terminal() {

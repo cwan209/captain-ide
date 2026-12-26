@@ -53,6 +53,7 @@ mod unsaid;
 mod whole;
 mod withdraw;
 
+pub(crate) use judge::has_no_verdict;
 pub(crate) use reworded::reworded_since;
 
 use super::in_flight::{InFlightFile, Saved};

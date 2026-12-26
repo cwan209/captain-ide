@@ -2,6 +2,7 @@
 // cancelled) while it waited its turn got its process all the same: shown as killed, it worked on
 // unseen, and it held the start queue for 15 s. A daemon stopping at such a moment could hang for good
 // behind an agent let out after the stop began. Rust only: the TS daemon is frozen.
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -121,6 +122,29 @@ describe.skipIf(!realDaemonAvailable())(
         expect((await checkInvariants(w)).violations).toEqual([]);
       },
     );
+
+    test('stopped with its process just up: it is gone when the stop answers', async () => {
+      // After the spawn the daemon asks `ps` for the start time, and only then the run's row says
+      // that it runs. Slow, as on a busy machine.
+      const slow = mkdtempSync(join(tmpdir(), 'slow-ps-'));
+      const ps = spawnSync('sh', ['-c', 'command -v ps']).stdout.toString().trim();
+      writeFileSync(join(slow, 'ps'), `#!/bin/sh\nsleep 2\nexec ${ps} "$@"\n`, { mode: 0o755 });
+      const path = `${slow}:${process.env['PATH'] ?? '/usr/bin:/bin'}`;
+      const w = await world({ agents: { worker: 'idle' }, env: { PATH: path } });
+      const task = await newTask(w, 'Stopped');
+      const start = w.cap`run start ${task}`;
+      await until('its process', () => Promise.resolve(w.agentLog().some((e) => e.t === 'start')));
+      const run = await runOf(w, task);
+      expect(run?.state).toBe('queued');
+
+      await w.capJson`run stop ${run?.id ?? ''} --yes --force`;
+
+      const [agent] = processOf(w, run?.id ?? '');
+      expect(alive(agent?.pid ?? 0)).toBe(false);
+      expect((await start).code).not.toBe(0);
+      expect((await runOf(w, task))?.state).toBe('killed');
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
 
     test.each([0, 50, 300, 1200])(
       'the daemon stopped %i ms after four starts: it exits and leaves no agent',

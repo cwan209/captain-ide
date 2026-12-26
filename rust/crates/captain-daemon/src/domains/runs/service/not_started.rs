@@ -10,7 +10,7 @@ use super::Runs;
 use super::never_started::starts_again;
 use super::safe_mode::Left;
 use crate::domains::asks::with_fix;
-use crate::run_control::cut_off;
+use crate::run_control::{cut_off, stopped_early};
 
 impl Runs {
     /// `what`: the card's beginning, which says what failed; the reason and the way on follow it.
@@ -22,6 +22,11 @@ impl Runs {
         what: &str,
         e: &CaptainError,
     ) {
+        // Its task was paused, split or finished meanwhile: a card sent the person to start an agent
+        // that nobody wants (exploratory test, 12/26).
+        if stopped_early(e) {
+            return;
+        }
         // A verifier, a trial and Captain itself are taken up by their own domains.
         let again = starts_again(run);
         // The daemon's own stop is no failure: the next one goes on, and there is nothing to tell.
