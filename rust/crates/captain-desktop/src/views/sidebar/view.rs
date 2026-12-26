@@ -20,6 +20,7 @@ use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
 use crate::app::routes::Route;
 use crate::store::Store;
+use crate::ui::language::english;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::lessons::waiting;
@@ -308,14 +309,16 @@ impl Sidebar {
                 .justify_center()
                 .h(sized(34.))
                 // The four English names stand in one row at the default width.
-                .px(sized(2.))
+                .px(sized(if english() { 1. } else { 2. }))
                 .rounded_md()
                 .text_size(sized(13.))
                 .cursor_pointer()
                 .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
-                .when(chosen, |r| {
-                    r.bg(Tone::Selected.hsla(cx))
-                        .font_weight(FontWeight::SEMIBOLD)
+                .when(chosen, |r| r.bg(Tone::Selected.hsla(cx)))
+                // Not in English: the bold name was too wide for the row, so the buttons moved
+                // from under the pointer whenever a page opened.
+                .when(chosen && !english(), |r| {
+                    r.font_weight(FontWeight::SEMIBOLD)
                 })
                 .on_click(move |_, _, cx| nav::go(to.clone(), cx))
                 .child(label)
