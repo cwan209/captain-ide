@@ -23,7 +23,7 @@ static WISH: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static NO_WISH: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)[?？]|吗|什么|哪|怎么|的话|如果|有问题(?:就|再|找|跟|告诉)|冲突|标题|描述|",
-        r"(?:改|修)(?:好|完|过|了|得|动)|已经?(?:改|修)|刚(?:改|修)|",
+        r"(?:改|修)(?:好|完|过|了|得|动)|已经?(?:改|修)|刚(?:改|修)|是(?:来|用来)?(?:改|修)\S+的\s*$|",
         r"\b(?:if|conflicts?|title|description|fixed|changed)\b",
     ))
 });
@@ -35,6 +35,29 @@ static FINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?:改|修)(?:好|完)了|(?:改|修)得(?:很|挺)?(?:好|不错)|现在好了|",
         r"\b(?:no (?:changes?|problems?|issues?)|as (?:it )?is|(?:looks|is) (?:good|fine|ok|okay)(?: now)?|never mind)\b",
     ))
+});
+
+/// "#41 合吧" takes back what they found before.
+static MERGE_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)^(?:可以|能|那|就|现在|直接|你|先|都|把|一起)*(?:合并?|merge)(?:掉|了|进去|一下)*$|",
+        r"^(?:ok(?:ay)?|yes|please|now|you|can|go ahead|and|it|merge)*merge(?:it|now|please)*$",
+    ))
+});
+/// What finds no fault: they saw it, are fine with it, want to read it or tell what it is for. Or they
+/// wait with it, which is `held.rs`.
+static HARMLESS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)合|谢|辛苦|看(?:过|了|完|看|一?下|懂)|打开|[好行棒赞]|可以|能用|不错|喜欢|同意|收到|知道|明白|通过|绿了|过了|没(?:什么)?(?:意见|问题)|",
+        r"卡片|链接|截图|讲|说说|解释|告诉|发我|列|推到|推上|想|考虑|放|等|暂停|别|不急|是\S.*的\s*$|到哪|就是|试(?:过|了)|顺|(?:做|写|弄|搞)(?:完|好)|准备|批了|批准|点头|重新?跑|\bCI\b|review|",
+        r"\b(?:merge|thanks?|thx|ok|okay|good|great|nice|fine|lgtm|love|like|works|approved?|read|seen|saw|review(?:ed)?|check(?:ed)?|look at|tested|ready|done|passed|green|hold|wait|think|show|open|explain|tell|cards?|links?|push|is (?:about|for))\b",
+    ))
+});
+/// Turns such words round: "看不懂", "好像会坏", "not good".
+static TURNS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)不(?:[好行懂]|可以|能|喜欢|同意|通过|对)|好像|还没|没(?:看|通过|过)|n['’]t\b|\bnot?\b|\bbut\b",
+    )
 });
 
 /// Of what they say about the PR at `url` in `message`: whether they want it changed first. None when
@@ -62,14 +85,31 @@ fn wants(message: &str, said: &Said<'_>, url: &str) -> Option<bool> {
             if !about {
                 continue;
             }
-            if matches(&FINE, part) {
+            if matches(&FINE, part) || matches(&MERGE_IT, &bare(part)) {
                 found = Some(false);
-            } else if matches(&WISH, part) && !matches(&NO_WISH, part) {
+            } else if !matches(&NO_WISH, part) && (matches(&WISH, part) || finds_fault(part)) {
                 found = Some(true);
             }
         }
     }
     found
+}
+
+/// Whether `part`, said of a PR, is nothing known to be harmless. "#41 按钮太小了", "#41 会把登录弄坏" and
+/// "#41 breaks the login" have no word for a change, and "都合了吧" merged #41 (22 of 40 such sentences,
+/// exploratory TQ134, 12/26). Such words have no end, so it is the harmless ones that are known here.
+fn finds_fault(part: &str) -> bool {
+    !bare(part).is_empty() && (!matches(&HARMLESS, part) || matches(&TURNS, part))
+}
+
+/// `part` without the names of PRs, spaces and small words.
+fn bare(part: &str) -> String {
+    static NAMES: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)https://\S+|(?:[\w.-]+/[\w.-]+)?#\d+|\bprs?\b\s*\d*|[和跟与、呢吧啊的那这个]|\band\b|[\p{P}\s]",
+        )
+    });
+    without(&NAMES, part).split_whitespace().collect()
 }
 
 /// Which of their earlier messages (`said.mine`) asks for a change in the PR at `url` that is still to
@@ -114,6 +154,14 @@ mod tests {
             "#41 needs work",
             "PR 41 has a bug",
             "opening hours 那个 PR 还要改",
+            "#41 按钮太小了",
+            "#41 会把登录弄坏",
+            "#41 看过了，按钮太小了",
+            "#41 好像会卡",
+            "#41 少一个测试",
+            "#41 breaks the login",
+            "#41 is missing a test",
+            "add a test to #41",
         ] {
             assert_eq!(found(&[m], "都合了吧"), Some(0), "{m}");
         }
@@ -134,6 +182,20 @@ mod tests {
             "按钮还要改",
             "#41 Fix opening hours",
             "Is #41 broken?",
+            "#41",
+            "#41 和 #42 看过了，挺好",
+            "#41 谢谢",
+            "#41 是给首页加导航的",
+            "#41 是修导航的",
+            "#41 我试了一下，挺顺的",
+            "#41 Rosa 批了",
+            "review #41",
+            "#41 is ready",
+            "打开 #41",
+            "#41 给我张卡片",
+            "合并 #41",
+            "#41 looks good, thanks",
+            "show me #41",
         ] {
             assert_eq!(found(&[m], "都合了吧"), None, "{m}");
         }
@@ -144,6 +206,15 @@ mod tests {
         assert_eq!(found(&["#41 还要改", "#41 不用改了"], "都合了吧"), None);
         assert_eq!(found(&["#41 没问题", "#41 还要改"], "都合了吧"), Some(1));
         assert_eq!(found(&["#41 还要改", "#41 到哪了？"], "都合了吧"), Some(0));
+        assert_eq!(
+            found(&["#41 按钮太小了", "#41 想好了，合吧"], "都合了吧"),
+            None
+        );
+        assert_eq!(
+            found(&["#41 按钮太小了", "#41 改好再合"], "都合了吧"),
+            Some(0)
+        );
+        assert_eq!(found(&["#41 先别合，我再想想"], "都合了吧"), None);
         assert_eq!(found(&["#41 还要改"], "#41 合了吧"), None);
         assert_eq!(found(&["#41 还要改"], "opening hours 那个合了吧"), None);
     }

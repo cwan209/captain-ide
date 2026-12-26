@@ -84,9 +84,14 @@ static WORK_ON_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static AS_THEY_SAID: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)§\s*[里上]?面?.{0,6}(?:提|留|写|说|评论|意见)[^§¤，,。;；]{0,10}[，,\s]+(?:你|就|请|帮我|直接)*",
-        r"((?:照着?|按照?)\s*(?:ta|他|她|这|那)[^§¤，,。;；]{0,6}(?:说|提|写|意见|评论|要求|意思)的?\s*(?:去|来)?(?:改|修|补|做|处理|加|弄|办|来)[^。]*|(?:照着?|按照?)\s*[这那][个条]\s*(?:去|来)?(?:改|修|补|做|处理|加|弄|办|来)[^。]*)",
+        r"((?:(?:照着?|按照?)\s*(?:ta|他|她|这|那)[^§¤，,。;；]{0,6}(?:说|提|写|意见|评论|要求|意思)的?|(?:照着?|按照?)\s*[这那][个条])\s*(?:去|来)?(?:改|修|补|做|处理|加|弄|办|来)",
+        // "照 TA 说的改 #7" and "按那个做首页" are work somewhere else.
+        r"(?:一下|一改|[好掉完吧]|就行|就好|就可以)*)\s*(?:$|[，,。;；！!])",
     ))
 });
+/// They want to see it before it goes anywhere.
+static SEE_FIRST: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)先(?:让|给|发)我|\bshow me\b"));
 /// The PR is a model, a cause or a point in time, its author did it, or it is a question.
 static OTHERWISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
@@ -173,7 +178,12 @@ pub(super) fn is_named(words: &[String], url: &str) -> bool {
             let work = found.and_then(|f| f.get(1).map(|w| w.as_str()));
             work.is_some_and(|w| !has(&NOT, w) && !has(&OTHERWISE, w))
         };
-        let there_too = own_lines(m).any(as_they_said) && !own_lines(m).any(|l| has(&NO_PUSH, l));
+        let held = |l: &str| {
+            [&NO_PUSH, &HANDS_OFF, &SEE_FIRST]
+                .iter()
+                .any(|re| has(re, l))
+        };
+        let there_too = own_lines(m).any(as_they_said) && !own_lines(m).any(held);
         !elsewhere(m) && (there_too || about_it(m).iter().any(wanted))
     };
     let forbids = |m: &String| about_it(m).iter().any(|c| has(&HANDS_OFF, c));
@@ -244,6 +254,12 @@ mod tests {
             "Marco 在 #6 提了一条，别照 TA 说的改",
             "Marco 在 #6 提了一条，照 #7 那样改",
             "Marco 在 #6 提了一条，照 TA 说的改吗？",
+            "Marco 在 #6 提了一条，照 TA 说的改 #7",
+            "Ana 在 #6 说了做法，按那个做首页",
+            "Marco 在 #6 提了方案，按他的意思做，别碰他的 PR",
+            "Marco 在 #6 提了一条，照 TA 说的改，改好先给我看看",
+            "Dana 在 #6 写了步骤，照她写的改 README",
+            "Marco 在 #6 提了命名规则，照那个改我们的接口",
         ] {
             assert!(!named(&[words]), "{words}");
         }
