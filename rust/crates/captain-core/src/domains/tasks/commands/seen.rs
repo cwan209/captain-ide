@@ -12,7 +12,7 @@ use crate::Result;
 use crate::domains::plans::find_plan;
 use crate::domains::tasks::rows::all_deps;
 use crate::error::{ErrorExt, conflict};
-use crate::model::Task;
+use crate::model::{Task, TaskIntent};
 
 /// Refuses when the tree under `root` is not the one in `seen`, and says what differs.
 pub(super) fn refuse_unseen(
@@ -22,14 +22,22 @@ pub(super) fn refuse_unseen(
     in_subtree: &HashSet<String>,
     seen: &PlanSeen,
 ) -> Result<()> {
-    let now: HashMap<&str, i64> = tasks
-        .iter()
-        .filter(|t| in_subtree.contains(&t.id) && t.archived_at.is_none())
-        .map(|t| (t.id.as_str(), t.version))
-        .collect();
     let read: HashMap<&str, i64> = seen
         .tasks
         .iter()
+        .map(|t| (t.id.as_str(), t.version))
+        .collect();
+    // The app shows no cancelled task, and so does not send it: a plan whose leader had dropped one
+    // could never be approved there (real Claude, 12/26). One cancelled since it was read is sent.
+    let not_shown = |t: &Task| t.intent == TaskIntent::Cancelled && !read.contains_key(&*t.id);
+    let hidden: HashSet<&str> = (tasks.iter())
+        .filter(|t| not_shown(t))
+        .map(|t| t.id.as_str())
+        .collect();
+    let now: HashMap<&str, i64> = tasks
+        .iter()
+        .filter(|t| in_subtree.contains(&t.id) && t.archived_at.is_none())
+        .filter(|t| !hidden.contains(t.id.as_str()))
         .map(|t| (t.id.as_str(), t.version))
         .collect();
     // Added, changed, or gone.
@@ -53,6 +61,7 @@ pub(super) fn refuse_unseen(
         .deps
         .iter()
         .map(|d| (d.blocker_id.as_str(), d.blocked_id.as_str()))
+        .filter(|(a, b)| !hidden.contains(a) && !hidden.contains(b))
         .collect();
     let deps = order != order_read;
 
