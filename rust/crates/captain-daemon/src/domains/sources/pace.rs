@@ -3,6 +3,7 @@
 //! Claude, 12/23).
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{Core, ItemState, Source, TaskIntent, TaskNode};
@@ -27,7 +28,12 @@ const NEW_PR_MS: i64 = 5 * 60_000;
 /// Whether something waits for what this source would say next about a PR Captain opened: its checks
 /// run, the person waits for them, it stands in the list the chat agent gave the person, or it is done and open while its tree
 /// goes on.
-pub(super) fn is_awaited(c: &Core, source: &Source, now_ms: i64) -> Result<bool, CaptainError> {
+pub(super) fn is_awaited(
+    c: &Core,
+    source: &Source,
+    home: &Path,
+    now_ms: i64,
+) -> Result<bool, CaptainError> {
     let prs = c.artifact_list(&ArtifactListParams {
         kind: Some("pr".into()),
         ..ArtifactListParams::default()
@@ -38,7 +44,7 @@ pub(super) fn is_awaited(c: &Core, source: &Source, now_ms: i64) -> Result<bool,
         .filter(|(_, it)| pr_status_of(&it.snapshot).is_some_and(|s| s.state == "OPEN"))
         .map(|(key, _)| key)
         .collect();
-    if is_waited_for(c, &unmerged, now_ms)? {
+    if is_waited_for(c, &unmerged, home, now_ms)? {
         return Ok(true);
     }
     if prs.is_empty() {

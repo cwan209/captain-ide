@@ -559,6 +559,17 @@ async fn a_pr_whose_checks_the_person_waits_for_is_looked_at_every_minute() {
     say("#13 绿了就合");
     polls().await;
     assert!(polls().await <= 5, "it is another PR");
+    // "All three", clicked on a card: no message has the number (real Claude, 12/26).
+    std::fs::create_dir_all(&h.rt.config.home).unwrap();
+    let kept = h.rt.config.home.join("captain-merge-when-green.json");
+    let at = h.rt.clock.now_ms();
+    let click = json!({"https://github.com/acme/app/pull/12": {"words": "三个都合", "source": "a_1", "atMs": at, "solves": false}});
+    std::fs::write(&kept, click.to_string()).unwrap();
+    polls().await;
+    assert!((16..=24).contains(&polls().await), "a click waits for it");
+    std::fs::remove_file(&kept).unwrap();
+    polls().await;
+    assert!(polls().await <= 5, "it is over");
     say("#12 绿了就合");
     polls().await;
     assert!((16..=24).contains(&polls().await), "the person waits");

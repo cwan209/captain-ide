@@ -241,7 +241,8 @@ impl SourceScheduler {
 
     fn is_awaited(&self, s: &Source) -> bool {
         let now = self.service.now_ms();
-        let awaited = self.service.store().query(|c| is_awaited(c, s, now));
+        let home = self.service.home();
+        let awaited = (self.service.store()).query(|c| is_awaited(c, s, home, now));
         awaited.unwrap_or_else(|err| {
             tracing::warn!(source = s.name, error = %err, "could not tell whether a PR is awaited");
             false
