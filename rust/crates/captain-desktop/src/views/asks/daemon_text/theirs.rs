@@ -9,6 +9,9 @@ const IN_PLACE: &str = "in place of theirs: ";
 const SAME_LINES: &str = "pushed commits to it there that change the same lines, in ";
 const KEPT: &str = ". Nothing is lost: ";
 const SEE: &str = "To see theirs: ";
+const NOT_ON: &str = "latest commits are not on ";
+const YET: &str = " yet: ";
+const APART: &str = "the two do not go together by themselves";
 
 /// The branch was force-pushed: which version stays is the person's choice.
 pub(super) fn rewritten(rest: &str) -> Option<String> {
@@ -30,6 +33,19 @@ pub(super) fn conflicting(rest: &str) -> Option<String> {
     Some(tf!(
         "任务做完了，但有人往它在 GitHub 上的分支推了提交，和任务改了同样的地方：\n{files}\nagent 没能解决。重新打开任务，写清楚保留哪边。看对方改了什么，运行：\n{see}",
         "The work is done, but somebody pushed commits to its branch on GitHub that change the same lines:\n{files}\nAn agent could not settle it. Reopen the task and say which side to keep. To see what they changed, run:\n{see}"
+    ))
+}
+
+/// For the person's own PR, where somebody took commits out that the task still has.
+pub(super) fn not_on_their_pr(rest: &str) -> Option<String> {
+    let pr = rest.contains(APART).then(|| between(rest, NOT_ON, YET))??;
+    let pr = match pr.rsplit_once("/pull/") {
+        Some((_, number)) => format!("[#{number}]({pr})"),
+        None => pr.to_owned(),
+    };
+    Some(tf!(
+        "任务做完了，但最后几个提交还没推到 {pr}：这期间有人改过那个分支，两边不能自动合到一起。两边的代码都还在。重新打开任务，写清楚保留什么。",
+        "The work is done, but its last commits are not on {pr} yet: somebody changed that branch meanwhile, and the two cannot be combined automatically. Both versions are still there. Reopen the task and say what to keep."
     ))
 }
 
@@ -61,10 +77,21 @@ mod tests {
     }
 
     #[test]
+    fn work_that_is_not_on_their_pr_names_the_pr() {
+        let card = not_on_their_pr("The task's latest commits are not on https://github.com/acme/app/pull/6 yet: somebody pushed to notes meanwhile, and the two do not go together by themselves. Nothing is lost: they are on quoll/t_1 here. Reopen the task and say what to keep.").unwrap();
+        assert!(
+            card.contains("[#6](https://github.com/acme/app/pull/6)"),
+            "{card}"
+        );
+        assert!(!card.contains("quoll/t_1"), "{card}");
+    }
+
+    #[test]
     fn the_daemon_still_writes_every_marker() {
         daemon_writes(&[(
             "git/ship/theirs.rs",
             &[REWROTE, IN_PLACE, SAME_LINES, KEPT, SEE],
         )]);
+        daemon_writes(&[("git/ship/push_to_pr.rs", &[NOT_ON, YET, APART])]);
     }
 }
