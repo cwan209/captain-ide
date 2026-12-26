@@ -39,6 +39,7 @@ pub struct Tasks {
     asked: new_tree::Asked,
     untold: reworded::Untold,
     reworded: Heard,
+    redone: Heard,
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,6 +89,7 @@ impl Tasks {
         limits: Arc<Limiter>,
     ) -> Arc<Self> {
         let reworded = Heard::named(&rt.config.home, "reworded-heard.json");
+        let redone = Heard::named(&rt.config.home, "redone-heard.json");
         Arc::new(Self {
             rt,
             store,
@@ -97,6 +99,7 @@ impl Tasks {
             asked: new_tree::Asked::default(),
             untold: reworded::Untold::default(),
             reworded,
+            redone,
         })
     }
 
@@ -446,6 +449,9 @@ impl Domain for Tasks {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |b: &Committed| me.on_committed(b));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        if let Err(e) = self.catch_up_redone() {
+            tracing::warn!(error = %e, "could not look for finished tasks nobody was told of");
+        }
         if let Err(e) = self.catch_up_reworded() {
             tracing::warn!(error = %e, "could not look for changed tasks nobody was told of");
         }
