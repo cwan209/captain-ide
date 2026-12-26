@@ -143,6 +143,32 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await node(w, task.id)).intent).toBe('verify');
     });
 
+    // Exploratory test 12/26: the card said that it forgot a conversation, where there had been none.
+    test('killed before its agent said a word: a new session, and nothing to tell', async () => {
+      const agent = flaky();
+      const hang = join(dirname(agent.entry), 'hang');
+      writeFileSync(hang, '');
+      const main = readFileSync(agent.entry, 'utf8');
+      writeFileSync(
+        agent.entry,
+        `import { existsSync } from 'node:fs';
+while (existsSync(${JSON.stringify(hang)})) await new Promise((r) => setTimeout(r, 100));
+${main}`,
+      );
+      const w = await world({
+        agents: { worker: 'answer' },
+        env: { CAPTAIN_TEST_FAKE_AGENT: agent.entry, FAKE_AGENT_CLAUDE_LOG: '1' },
+      });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Just begun'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:starting --timeout 30s`;
+      await w.daemon.kill9();
+      rmSync(hang);
+      await w.daemon.start();
+      expect((await live(w, task)).sessionRef).not.toBe(run.sessionRef);
+      expect(await freshCards(w)).toEqual([]);
+    });
+
     test('several whose conversation is gone: one card names them all', async () => {
       const w = await world({ agents: { worker: 'answer' }, env: { FAKE_AGENT_CLAUDE_LOG: '1' } });
       const titles = ['First', 'Second', 'Third'];

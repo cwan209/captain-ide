@@ -140,6 +140,9 @@ impl Runs {
             if st.written_to.remove(&run.id) {
                 st.written_to.insert(next.id.clone());
             }
+            if st.nothing_said.remove(&run.id) {
+                st.nothing_said.insert(next.id.clone());
+            }
         }
         if self.is_follow_up(&next.id) {
             self.lead(&next);
