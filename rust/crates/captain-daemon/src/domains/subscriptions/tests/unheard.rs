@@ -220,6 +220,25 @@ async fn what_the_person_wrote_themselves_is_for_quoll_and_no_card() {
     assert_eq!(cards(&h), 2);
 }
 
+/// "照 Judith 说的改" was done, and a card said that nobody was on her review (real Claude, 12/26).
+#[tokio::test]
+async fn the_review_that_a_task_was_made_from_is_no_card() {
+    let h = H::new().await;
+    let about = async |title: &str, at: &str| {
+        let task = create(&h.store, json!({"title": title, "noRepo": true}));
+        let said = json!([{"id": "5", "kind": "review", "author": "judith", "at": at}]);
+        let pr = json!({"state": "OPEN", "comments": said});
+        let key = format!("review@{title}{at}");
+        let before = h.open_asks().len();
+        reviewed(&h, &task, &key, "changes requested by @judith", &pr).await;
+        h.open_asks().len() - before
+    };
+    let (old, new) = ("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z");
+    assert_eq!(about("Change #12 as asked", old).await, 0);
+    assert_eq!(about("Change #12 as asked", new).await, 1);
+    assert_eq!(about("Something else", old).await, 1);
+}
+
 /// Two agents solved one conflict, and the second result conflicted with the first (real Claude,
 /// 12/25).
 #[tokio::test]

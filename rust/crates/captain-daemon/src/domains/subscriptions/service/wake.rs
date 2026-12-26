@@ -312,6 +312,7 @@ impl Subscriptions {
         {
             return Ok(());
         }
+        let lines = self.without_its_reason(task.as_ref(), lines);
         let lines = self.without_their_own(task.as_ref(), lines).await;
         if lines.is_empty() {
             return Ok(());
