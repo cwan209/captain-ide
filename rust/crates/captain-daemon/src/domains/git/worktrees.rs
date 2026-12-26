@@ -178,6 +178,8 @@ pub struct Worktrees {
     d: WorktreeDeps,
     /// One ensure per task at a time: two runs started together must not both `worktree add`.
     ensuring: Locks,
+    /// Tasks whose trial is being got ready.
+    trying: Locks,
     /// Merges into one parent branch run one at a time.
     merging: Locks,
     /// `git worktree` commands on one repository run one at a time: git reads every worktree's
@@ -245,6 +247,7 @@ impl Worktrees {
             brought_in: brought_in::record(&deps.worktrees_dir),
             d: deps,
             ensuring: Mutex::default(),
+            trying: Mutex::default(),
             merging: Mutex::default(),
             admin: Mutex::default(),
             on_merge_problem: OnceLock::new(),

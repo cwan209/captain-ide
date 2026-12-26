@@ -395,12 +395,12 @@ impl Worktrees {
             .collect())
     }
 
-    /// Half-made for a task that still exists: its next start clears it, so nobody need look.
+    /// Half-made for a task that still exists, or for a trial on it: its next start clears it, so
+    /// nobody need look.
     fn is_retried(&self, path: &Path) -> bool {
-        self.unfinished(path)
-            && path
-                .file_name()
-                .is_some_and(|n| self.task(&n.to_string_lossy()).is_ok())
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let task = name.rsplit_once("-try-").map_or(&*name, |(t, _)| t);
+        self.unfinished(path) && self.task(task).is_ok()
     }
 
     /// `name` is a top-level task without a repository: the directory is its tree's (§15.2).
