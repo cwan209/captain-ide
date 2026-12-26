@@ -321,6 +321,12 @@ fn stand(
         if tree.is_none_or(|w| w.merged_sha.is_some()) {
             return Ok(Stand::Merged);
         }
+        // Nothing of it is missing on the default branch: the person merged it with a PR of their own
+        // before it was done, and the next one never started (exploratory test, 12/26).
+        let past = c.task_past(&first.id)?;
+        if (past.iter()).any(|i| i.ts >= first.updated_at && needs_no_pr(&i.text)) {
+            return Ok(Stand::Merged);
+        }
         return Ok(if overdue(c, &first, now_ms)? {
             Stand::Never("it is done and has no PR")
         } else {

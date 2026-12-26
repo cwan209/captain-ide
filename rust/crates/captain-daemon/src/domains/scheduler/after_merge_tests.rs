@@ -236,3 +236,29 @@ fn a_pr_merged_too_late_counts_only_when_nothing_else_tells_more() {
     let open = vec![Stand::Merged, Stand::Waits, Stand::Late];
     assert_eq!(together(open), Some(Stand::Waits));
 }
+
+#[tokio::test]
+async fn work_that_is_on_the_default_branch_already_needs_no_pr() {
+    let (store, first, dep) = waiting();
+    let p = RecordWorktreeParams {
+        task_id: first.id.clone(),
+        repo: "/r".into(),
+        path: format!("/w/{}", first.id),
+        branch: "captain/login".into(),
+        base_sha: "c".into(),
+    };
+    store
+        .command_as("system", |c, ctx| c.worktree_record(ctx, &p))
+        .unwrap();
+    testkit::set_intent(&store, &first.id, TaskIntent::Done);
+    assert_eq!(how(&store, &dep, 0), Stand::Waits);
+    let p = LogParams {
+        id: first.id.clone(),
+        kind: "note".into(),
+        text: "Nothing to open a PR for: captain/login has no commits beyond main.".into(),
+    };
+    store
+        .command_as("system", |c, ctx| c.task_log(ctx, &p))
+        .unwrap();
+    assert_eq!(how(&store, &dep, 0), Stand::Merged);
+}
