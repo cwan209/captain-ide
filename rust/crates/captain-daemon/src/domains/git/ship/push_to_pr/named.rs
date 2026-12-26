@@ -84,7 +84,7 @@ static WORK_ON_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static AS_THEY_SAID: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)§\s*[里上]?面?.{0,6}(?:提|留|写|说|评论|意见)[^§¤，,。;；]{0,10}[，,\s]+(?:你|就|请|帮我|直接)*",
-        r"((?:照着?|按照?)\s*(?:ta|他|她|这|那)[^§¤，,。;；]{0,6}(?:说|提|写|意见|评论|要求)的?\s*(?:去|来)?(?:改|修|补|做|处理|加)[^。]*)",
+        r"((?:照着?|按照?)\s*(?:ta|他|她|这|那)[^§¤，,。;；]{0,6}(?:说|提|写|意见|评论|要求|意思)的?\s*(?:去|来)?(?:改|修|补|做|处理|加|弄|办|来)[^。]*|(?:照着?|按照?)\s*[这那][个条]\s*(?:去|来)?(?:改|修|补|做|处理|加|弄|办|来)[^。]*)",
     ))
 });
 /// The PR is a model, a cause or a point in time, its author did it, or it is a question.
@@ -222,6 +222,8 @@ mod tests {
             "Say hi in #6 too, no PR of its own",
             "Marco 刚在 #6 提了一条，照 TA 说的改",
             "Dana 在 #6 上留了评论，按她的意见改一下",
+            "Selma 给 #6 留了个意见，按那个来",
+            "Judith 在 #6 留了句话，按 TA 的意思弄好",
         ] {
             assert!(named(&[words]), "{words}");
         }
