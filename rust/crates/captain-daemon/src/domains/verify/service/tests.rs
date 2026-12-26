@@ -457,12 +457,15 @@ async fn the_person_can_accept_a_failed_check_and_a_leader_cannot() {
     let ask = partial(&h, &other, "lint fails").await;
     let answer = |text: &str| json!({"id": ask.id, "text": text});
     let opts = crate::domain::CallOptions::default;
-    let e = h
-        .call_as(&leader, "ask.answer", answer(answers::ACCEPT), opts())
-        .await
-        .unwrap_err();
-    assert!(e.message.contains("only the person"), "{e:?}");
-    assert!(e.hint.unwrap().contains("--kind evidence"));
+    for said in [
+        answers::ACCEPT,
+        "accept as is。缺的一项等「整理」合并后再验",
+    ] {
+        let no = h.call_as(&leader, "ask.answer", answer(said), opts());
+        let e = no.await.unwrap_err();
+        assert!(e.message.contains("only the person"), "{e:?}");
+        assert!(e.hint.unwrap().contains("until that task is done"));
+    }
     let state = |id: &str| asks(&h, id).into_iter().find(|a| a.id == ask.id);
     assert_eq!(state(&other).unwrap().state, AskState::Open);
     assert_eq!(intent(&h, &other), TaskIntent::Todo);

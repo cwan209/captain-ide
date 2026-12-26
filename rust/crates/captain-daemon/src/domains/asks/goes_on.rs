@@ -3,11 +3,12 @@
 //! 12/24). The card stays when the task is done, and an answer that differs reaches somebody who can
 //! still change the work: the asker while it is at it, else the chat agent.
 
-use captain_core::{Ask, AskListParams, AskState, Core, TaskIntent, TaskTreeParams};
+use captain_core::{Ask, AskKind, AskListParams, AskState, Core, TaskIntent, TaskTreeParams};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{AnswerParams, Asks};
 use crate::domains::runs::service::posts::is_agreed;
+use crate::domains::verify::service::answers::ACCEPT;
 use crate::run_control::short_id;
 
 /// Whether the answer is what the asker went on with.
@@ -73,10 +74,13 @@ pub(super) fn nobody_hears(ask: &Ask) -> CaptainError {
 /// What an agent that is asked reads below the question: the answers it offers, and which one the
 /// asker works with meanwhile.
 pub(super) fn offered(ask: &Ask) -> String {
-    let offers = if ask.options.is_empty() {
+    // To take a failed check as it is, only the person may.
+    let theirs = |o: &&String| ask.kind != AskKind::VerifyFail || *o != ACCEPT;
+    let own: Vec<&str> = ask.options.iter().filter(theirs).map(|o| &**o).collect();
+    let offers = if own.is_empty() {
         String::new()
     } else {
-        format!("\nAnswers it offers: {}", ask.options.join(" | "))
+        format!("\nAnswers it offers: {}", own.join(" | "))
     };
     let meanwhile = ask.goes_on_with.as_ref().map_or_else(String::new, |went| {
         format!("\nIt does not wait: it goes on with \"{went}\". If that is wrong, say so soon.")
