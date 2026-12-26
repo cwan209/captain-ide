@@ -515,6 +515,10 @@ impl Core {
                 .map(|t| {
                     let on = match (&t.code, t.field) {
                         (Some(at), _) => format!("the diff, {at}: `{}`", t.quote),
+                        // Its text went when the task was split or merged.
+                        (None, CommentField::Node) if !t.quote.is_empty() => {
+                            format!("the task (it was on \"{}\")", t.quote)
+                        }
                         (None, CommentField::Node) => "the task".to_owned(),
                         (None, CommentField::Mockup) => t.on_mockup(),
                         (None, field) => format!("{field}: \"{}\"", t.quote),

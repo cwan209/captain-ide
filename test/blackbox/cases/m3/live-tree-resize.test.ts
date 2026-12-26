@@ -90,5 +90,36 @@ describe.skipIf(!realDaemonAvailable())(
       expect(items.filter((r) => r.taskId === hint)).toHaveLength(0);
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
+
+    test('what the person wrote on a subtask goes along when it is merged and split', async () => {
+      const w = await liveWorld(1);
+      const { root, kids } = await approvedTree(w, ['base', 'form', 'hint']);
+      const [base, form, hint] = ['base', 'form', 'hint'].map((k) => kids[k]?.id ?? '');
+      if (!base || !form || !hint) throw new Error('no subtasks');
+      await w.capJson`task block ${base} ${form}`;
+      await w.capJson`task block ${base} ${hint}`;
+      const criterion = 'it shows a hint';
+      await w.capJson`task set ${hint} --acceptance ${criterion} --expect-version ${(await node(w, hint)).version}`;
+      await w.capJson`comment add ${hint} --field acceptance --quote ${criterion} --body ${'in blue'}`;
+      await w.capJson`comment add ${hint} --field node --body ${'only once'}`;
+      await approve(w, root);
+      await until('base to work', () => working(w, base));
+
+      const brief = async (id: string) =>
+        (await w.capJson<{ brief: string }>`task brief ${id}`).brief.split('## Open comments')[1];
+      await w.capJson`task merge ${hint} ${form} --why ${'Both change the same form'}`;
+      expect(await brief(form)).toContain('in blue');
+      expect(await brief(form)).toContain('only once');
+
+      const file = join(w.home, 'brief.md');
+      writeFileSync(file, 'A hint under the form.');
+      const { task: again } = await w.capJson<{
+        task: Task;
+      }>`task split ${form} hint2 --criteria 2 --expect-version ${(await node(w, form)).version} --brief-file ${file} --why ${'It can run beside it'}`;
+      expect(await brief(again.id)).toContain('in blue');
+      expect(await brief(form)).not.toContain('in blue');
+      expect(await brief(form)).toContain('only once');
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
   },
 );

@@ -12,6 +12,7 @@ use super::{
     resolve_task, write_change,
 };
 use crate::domains::asks::{TASK_ARCHIVED, dismiss_open_asks};
+use crate::domains::comments;
 use crate::domains::runs::runs_of_tasks;
 use crate::domains::tasks::rows::{
     all_deps, all_tasks, children_of, insert_task, load_task, subtree_ids,
@@ -300,6 +301,7 @@ impl Core {
                 updated_at: tx.now().to_owned(),
                 ..before.clone()
             };
+            let said = comments::open_on(conn, &before)?;
             insert_task(conn, &new)?;
             tx.emit(
                 "task.created",
@@ -308,6 +310,7 @@ impl Core {
                 object(json!({ "task": new })),
             )?;
             write_change(tx, "task.updated", &before, &from)?;
+            said.settle(tx, &[&from, &new])?;
             share_waits(tx, &all_deps(conn)?, &before.id, &new.id)?;
             if p.after == Some(true) {
                 add_dep(
@@ -368,6 +371,7 @@ impl Core {
                 remove_dep_row(tx, d)?;
             }
             share_waits(tx, &deps, &gone.id, &before.id)?;
+            let said = [&gone, &before].map(|t| comments::open_on(conn, t));
             // Cancelled as well: taken out of the archive again, it does not start beside the other.
             let dropped = Task {
                 intent: TaskIntent::Cancelled,
@@ -387,6 +391,9 @@ impl Core {
                 object(json!({ "ids": archived, "archivedAt": now })),
             )?;
             write_change(tx, "task.updated", &before, &after)?;
+            for of_one in said {
+                of_one?.settle(tx, &[&after])?;
+            }
             refuse_new_deadlock(conn, &all_tasks(conn)?, &all_deps(conn)?, "this merge")?;
             Ok(TaskResult { task: after })
         })

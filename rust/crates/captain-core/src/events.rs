@@ -496,6 +496,13 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
             )
             .map(drop)
         }
+        // A split or a merge carried it to another task.
+        "comment.reopened" if p.get("thread").is_some() => update_row(
+            conn,
+            "comment_threads",
+            &text(p.get("threadId")),
+            &comments::thread_columns(obj(p, "thread")?)?,
+        ),
         "comment.resolved" | "comment.reopened" => execute(
             conn,
             "UPDATE comment_threads SET state = ?1, updated_at = ?2 WHERE id = ?3",
