@@ -79,6 +79,14 @@ static WORK_ON_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"\b(?:fix|update|change|resolve|address|make (?:the|this|that|these|those|her|his|their) changes?|finish|handle)\b.{1,60}\b(?:in|on|of|from)\s+(?:the\s+)?§",
     ))
 });
+/// "Marco 刚在 #51 提了一条，照 TA 说的改": the second half is the work, the first says where. The push to
+/// #51 was refused, and a card asked again (real Claude, 12/26).
+static AS_THEY_SAID: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)§\s*[里上]?面?.{0,6}(?:提|留|写|说|评论|意见)[^§¤，,。;；]{0,10}[，,\s]+(?:你|就|请|帮我|直接)*",
+        r"((?:照着?|按照?)\s*(?:ta|他|她|这|那)[^§¤，,。;；]{0,6}(?:说|提|写|意见|评论|要求)的?\s*(?:去|来)?(?:改|修|补|做|处理|加)[^。]*)",
+    ))
+});
 /// The PR is a model, a cause or a point in time, its author did it, or it is a question.
 static OTHERWISE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
@@ -159,7 +167,14 @@ pub(super) fn is_named(words: &[String], url: &str) -> bool {
         let there = own_lines(m).any(|l| has(&NO_OWN_PR, l));
         let wanted =
             |c: &String| (there || has(&WORK_ON_IT, c)) && !has(&NOT, c) && !has(&OTHERWISE, c);
-        !elsewhere(m) && about_it(m).iter().any(wanted)
+        let as_they_said = |l: &str| {
+            let line = marked(l);
+            let found = AS_THEY_SAID.as_ref().and_then(|re| re.captures(&line));
+            let work = found.and_then(|f| f.get(1).map(|w| w.as_str()));
+            work.is_some_and(|w| !has(&NOT, w) && !has(&OTHERWISE, w))
+        };
+        let there_too = own_lines(m).any(as_they_said) && !own_lines(m).any(|l| has(&NO_PUSH, l));
+        !elsewhere(m) && (there_too || about_it(m).iter().any(wanted))
     };
     let forbids = |m: &String| about_it(m).iter().any(|c| has(&HANDS_OFF, c));
     // "推到 #6", then "算了，另开一个 PR": what the task made later still went to #6, which nobody
@@ -205,6 +220,8 @@ mod tests {
             "Push them to #6",
             "推到 #6",
             "Say hi in #6 too, no PR of its own",
+            "Marco 刚在 #6 提了一条，照 TA 说的改",
+            "Dana 在 #6 上留了评论，按她的意见改一下",
         ] {
             assert!(named(&[words]), "{words}");
         }
@@ -219,6 +236,12 @@ mod tests {
             "Leave #6 alone",
             "> 要把提交推到 #6 吗？\n先放着",
             "参考 #6 的写法。别改 #6",
+            "Marco 在 #6 提了一条，照 TA 说的改，先别推",
+            "Marco 在 #6 提了一条，照 TA 说的改，另开一个 PR",
+            "Marco 在 #7 提了一条，照 TA 说的改",
+            "Marco 在 #6 提了一条，别照 TA 说的改",
+            "Marco 在 #6 提了一条，照 #7 那样改",
+            "Marco 在 #6 提了一条，照 TA 说的改吗？",
         ] {
             assert!(!named(&[words]), "{words}");
         }
