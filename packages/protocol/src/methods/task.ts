@@ -143,6 +143,32 @@ export const taskMethods = defineMethods('task', {
     },
   }),
 
+  /** 1.92. */
+  pushToPr: method({
+    summary:
+      "Push a task's commits to the branch of an open PR that no Quoll task made, for a task that is to change that PR. Never forced: the task's branch must hold everything the PR has. Refused unless the person's own words name the PR, for a PR from a fork, and when somebody pushed there meanwhile.",
+    params: z.object({
+      id: IdRefSchema,
+      /** The PR's full URL. */
+      url: z.string().min(1).max(500),
+    }),
+    result: z.object({
+      url: z.string(),
+      /** The PR's branch, and the commit it is at now. */
+      branch: z.string(),
+      headSha: z.string(),
+      /** false: it had all of the task's commits already. */
+      pushed: z.boolean(),
+    }),
+    mutates: true,
+    perm: { user: 'any', leader: 'subtree', worker: 'own_task' },
+    cli: {
+      path: ['task', 'push-to-pr'],
+      positional: ['id', 'url'],
+      examples: ['capi task push-to-pr t_9c1d https://github.com/acme/app/pull/6'],
+    },
+  }),
+
   prs: method({
     summary:
       'The PRs of a task and those under it, newest first: state as of the last poll, and what Quoll is doing about each. Titles are untrusted text from GitHub.',

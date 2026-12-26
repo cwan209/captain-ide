@@ -13,6 +13,8 @@
 1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
 1.91.0（12/26）：加 `task.split`（把一个没做完的子任务的几条验收条件变成旁边的一个新任务）和 `task.merge`（把一个还没人做的子任务并进旁边的一个）。条件原样搬过去，等它的任务跟着改。任务加可选 `reshaped`：从哪拆出来、拆出了什么、并进了什么、为什么。组长在自己的树里能用，有次数上限。
 1.90.0（12/26）：计划的 `parts` 可以带 `browserHosts`（最多 5 个域名）：agent 要在共用浏览器里操作的外部网站。人批准计划时，它们对这棵任务树一起放行，不再中途来问；不是人自己批准的计划不放行
+
+1.92.0（12/26）：加 `task.pushToPr`（`capi task push-to-pr <task> <PR 的地址>`）：任务要改的是人自己的、已经开着的 PR 时，把任务的提交推到那个 PR 的分支上。只快进，不强推；人的原话（或人批准过的任务文字）里要点名这个 PR；fork 来的 PR、默认分支、期间别人又推过的分支都拒绝，并说明该怎么问人。
 1.89.0（12/26）：`agents.list` 和 `agents.choose` 的程序多一个 `gemini`（通过 Antigravity CLI `agy` 运行）。现在只能当 worker；不会自动选中，要人选。
 1.88.0（12/26）：加 `captain.mergeWhenDone`（`capi captain merge-when-done <task>`）：人说过「做完直接合并」的那一个任务，由 Quoll 带着人的原话记下来，daemon 核对是不是人说的、有没有条件；`off` 取消，`notAbout` 说明后来的某句话讲的是别的事。只有 Quoll 能调用。
 1.86.0（12/26）：`browser.check` 的每个尺寸加可选 `sidewaysInside`：看得见、但在自己的框里横着滚或被切掉的元素（比如表格的最后一列），和差多少像素。轮播图和代码块是故意的，所以只当事实说，不算错。
