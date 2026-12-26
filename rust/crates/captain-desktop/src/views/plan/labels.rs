@@ -51,6 +51,19 @@ pub struct Shown {
     swaps: Vec<Swap>,
 }
 
+impl Shown {
+    /// `**` for the `src_len` bytes at `src`.
+    fn bold(&mut self, src: usize, src_len: usize) {
+        self.swaps.push(Swap {
+            src,
+            src_len,
+            shown: self.text.len(),
+            shown_len: 2,
+        });
+        self.text.push_str("**");
+    }
+}
+
 /// The page's text for `md`. Lines inside code fences stay as written.
 #[must_use]
 pub fn shown(md: &str) -> Shown {
@@ -97,6 +110,8 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
             None => {
                 let code = crate::ui::marks::code_spans(line);
                 let dash = bullet(line);
+                let head =
+                    heading(line).filter(|h| plain.iter().any(|r| r.contains(&(src + h.start))));
                 let names = if fenced {
                     Vec::new()
                 } else {
@@ -104,6 +119,14 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                 };
                 for (i, ch) in raw.char_indices() {
                     let at = src + i;
+                    if let Some(h) = &head {
+                        if i == h.start || i == h.end {
+                            out.bold(at, if i == h.start { h.marks } else { 0 });
+                        }
+                        if (h.start..h.start + h.marks).contains(&i) {
+                            continue;
+                        }
+                    }
                     let inside = plain.iter().any(|r| r.contains(&at));
                     // A line break inside the text stays a line break (a `\` before it is
                     // Markdown's hard break), so numbered criteria keep one per line (#650).
@@ -131,6 +154,9 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                         out.text.push('\\');
                     }
                     out.text.push(ch);
+                }
+                if let Some(h) = head.filter(|h| h.end == raw.len()) {
+                    out.bold(src + h.end, 0);
                 }
             }
         }
@@ -183,6 +209,32 @@ fn bullet(line: &str) -> Option<usize> {
     let at = line.len() - line.trim_start().len();
     let rest = line[at..].strip_prefix("- ")?;
     (!rest.trim().is_empty()).then_some(at)
+}
+
+/// A heading an agent wrote in a task's own text.
+struct Heading {
+    start: usize,
+    /// The bytes of its `### `.
+    marks: usize,
+    /// Where its words end.
+    end: usize,
+}
+
+/// The heading `line` is, if it is one. The page shows it bold: "### 怎么运作" stood there as written
+/// (real Claude, 12/26), and a real heading would read as one more task.
+fn heading(line: &str) -> Option<Heading> {
+    let start = line.len() - line.trim_start().len();
+    let rest = &line[start..];
+    let words = rest.trim_start_matches('#');
+    let hashes = rest.len() - words.len();
+    let blank = words.len() - words.trim_start_matches(' ').len();
+    let end = line.trim_end().len();
+    let marks = hashes + blank;
+    ((1..=6).contains(&hashes) && blank > 0 && start + marks < end).then_some(Heading {
+        start,
+        marks,
+        end,
+    })
 }
 
 /// The Chinese for a whole line `plan.get` writes, if it is one. In English the file's own words
@@ -329,6 +381,32 @@ mod tests {
         let src = MD.find("## Plan").unwrap_or_default();
         assert_eq!(s.to_source(at), src);
         assert_eq!(s.to_source(at + 3), src + "## Plan".len());
+    }
+
+    #[test]
+    fn a_heading_in_a_brief_is_bold() {
+        for md in [
+            "先说背景\n### 怎么运作\n每人 *一* 个\n\n## 范围\n",
+            "先说背景\n### 怎么运作\n每人 *一* 个\n\n## 范围",
+        ] {
+            let s = shown_plain(md, std::slice::from_ref(&(0..md.len())));
+            assert_eq!(
+                s.text.trim_end(),
+                "先说背景\\\n**怎么运作**\\\n每人 \\*一\\* 个\n\n**范围**"
+            );
+            for word in ["背景", "怎么运作", "每人", "范围"] {
+                let src = md.find(word).unwrap_or_else(|| unreachable!("{word}"));
+                let r = src..src + word.len();
+                let on_page = s.range_to_shown(&r);
+                // A mark put in right behind it goes along, as before every line break.
+                assert!(s.text[on_page.clone()].starts_with(word), "{word}");
+                assert_eq!(s.range_to_source(&on_page), r);
+            }
+        }
+        for md in ["#41 先合\n", "####### 七个\n", "### \n"] {
+            let s = shown_plain(md, std::slice::from_ref(&(0..md.len())));
+            assert!(!s.text.contains("**"), "{}", s.text);
+        }
     }
 
     #[test]
