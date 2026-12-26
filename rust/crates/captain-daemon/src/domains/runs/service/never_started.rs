@@ -16,7 +16,20 @@ pub(super) fn starts_again(run: &Run) -> bool {
 }
 
 impl Runs {
-    /// Starts `item`'s work again if its process never ran; `false` when it did.
+    /// Whether the daemon stopped before the agent said what its session is called. Nothing opens it
+    /// then: four tries took over a minute, and ended in a card for the person (12/26).
+    fn session_unknown(&self, item: &InterruptedRun) -> bool {
+        let run = &item.run.run;
+        item.was == RunState::Starting
+            && run.resumed_from.is_none()
+            && starts_again(run)
+            && self
+                .adapter(&run.adapter)
+                .is_ok_and(|a| a.names_own_session())
+    }
+
+    /// Starts `item`'s work again if its process never ran, or left no session to go on with;
+    /// `false` when it can be resumed.
     pub(super) async fn start_never_started(
         &self,
         item: &InterruptedRun,
@@ -25,7 +38,8 @@ impl Runs {
         later: &mut Vec<Later>,
     ) -> bool {
         let run = &item.run.run;
-        if item.was != RunState::Queued || self.was_idle(&run.id, item.was) {
+        let never_ran = item.was == RunState::Queued || self.session_unknown(item);
+        if !never_ran || self.was_idle(&run.id, item.was) {
             return false;
         }
         let brief = task

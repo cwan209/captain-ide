@@ -64,6 +64,10 @@ impl Adapter for Codex {
         }
     }
 
+    fn names_own_session(&self) -> bool {
+        true
+    }
+
     fn failures_in_log(&self) -> bool {
         true
     }

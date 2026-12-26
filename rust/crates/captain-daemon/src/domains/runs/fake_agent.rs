@@ -41,6 +41,9 @@ impl Adapter for FakeAgent {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
     }
+    fn names_own_session(&self) -> bool {
+        self.inner.names_own_session()
+    }
     fn failures_in_log(&self) -> bool {
         self.inner.failures_in_log()
     }

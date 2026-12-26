@@ -474,6 +474,11 @@ pub trait Adapter: Send + Sync {
     fn failures_in_log(&self) -> bool {
         false
     }
+    /// Whether the agent gives a new session its name itself. Until it says it, `session_ref` is a
+    /// stand-in that opens nothing.
+    fn names_own_session(&self) -> bool {
+        false
+    }
     /// Whether a command may end, and say so, after the turn that started it: no sign of work then.
     fn tools_outlive_turns(&self) -> bool {
         false
