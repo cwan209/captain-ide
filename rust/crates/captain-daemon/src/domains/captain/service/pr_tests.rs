@@ -280,6 +280,45 @@ fn an_order_may_rest_on_an_answer_that_also_went_to_a_notice() {
     assert!(merges(third, words).is_err());
 }
 
+/// "还开着哪些？" was answered in the turn of a notice, and "都合了吧" merged one PR of the list. The one they
+/// put aside before stays aside (real Claude, 12/26).
+#[test]
+fn a_list_in_the_turn_of_a_notice_is_what_they_mean() {
+    let site = |n: u32| format!("https://github.com/acme/site/pull/{n}");
+    let text = CaptainMessageKind::AssistantText;
+    let in_turn = |id: &str, min: i64, body: &str, kind| CaptainMessage {
+        turn_id: "t_notice".into(),
+        ..row(id, min, Origin::Agent, kind, body)
+    };
+    let list = [60, 66, 67, 68].map(site).join("\n");
+    let words = "都合了吧";
+    let items = [
+        row(
+            "m_1",
+            9,
+            Origin::User,
+            text,
+            &format!("{} is left", site(60)),
+        ),
+        in_turn("m_2", 8, "Task is now done", CaptainMessageKind::UserText),
+        said("m_3", 7, "#67 先放着，别合"),
+        said("m_4", 6, "还开着哪些？"),
+        in_turn("m_5", 5, &list, text),
+        said("m_6", 4, words),
+    ];
+    let open: BTreeSet<String> = [60, 66, 67, 68].map(site).into();
+    let merges = |n: u32| {
+        let p = PrOrder {
+            url: site(n),
+            action: Action::Merge,
+            words: words.into(),
+            text: None,
+        };
+        order(&items, &[], &p, NOW, &open, &BTreeSet::new()).is_ok()
+    };
+    assert_eq!([60, 66, 67, 68].map(merges), [true, true, false, true]);
+}
+
 /// "网站合了吧" for the task "重做网站首页", whose PR has an English title (real Claude, 12/26).
 #[test]
 fn a_word_of_the_task_names_its_pr() {
