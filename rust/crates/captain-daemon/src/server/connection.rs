@@ -31,8 +31,9 @@ use crate::terminal::{TerminalClient, TerminalSink, encode_snapshot};
 use super::credit::{Flow, snapshot_screen_len};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-/// Calls that run the repository's checks or wait for a server or a model, minutes sometimes. The next
-/// request does not wait for them. Not for one that carries words: those must arrive in order.
+/// Calls that run the repository's checks, install its dependencies, remove whole worktrees or wait
+/// for a server or a model, minutes sometimes. The next request does not wait for them. Not for one
+/// that carries words: those must arrive in order.
 const LONG: &[&str] = &[
     "agents.list",
     "captain.pr",
@@ -42,12 +43,17 @@ const LONG: &[&str] = &[
     "run.start",
     "source.poll",
     "source.pr",
+    "task.archive",
+    "task.delete",
     "task.improve",
     "task.mergePr",
     "task.openPr",
     "task.prs",
     "task.readyPr",
     "task.verify",
+    "trial.pick",
+    "trial.start",
+    "trial.stop",
 ];
 /// A client this far behind is dropped (`lagged`) and resubscribes or re-attaches (§9.1).
 pub const MAX_BACKLOG: usize = 1024 * 1024;
