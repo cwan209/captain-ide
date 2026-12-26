@@ -8,6 +8,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{Flight, RecordParams, Verify, only_merged, proven, whole};
 use crate::domains::report::commands_so_far;
+use crate::domains::text::clip;
 
 /// Words of a criterion that only an open page shows. "page" alone is also one of a manual or a list.
 const PAGE: [&str; 11] = [
@@ -120,6 +121,17 @@ fn runs(line: &str, wanted: &Wanted) -> bool {
     })
 }
 
+/// Whether the verdict itself says that a page could not be looked at. Its other lines may name the
+/// page all the same ("the news is still on the website", read in the code): each refusal of those
+/// cost another try, until the check ended without a verdict (real Claude, 12/26).
+fn admits_no_page(p: &RecordParams) -> bool {
+    p.result != VerdictResult::Pass
+        && p.summary
+            .lines()
+            .map(str::trim_start)
+            .any(|l| l.starts_with("- [unchecked]") && about_a_page(l))
+}
+
 /// The lines this verdict says are right.
 fn passed<'a>(acceptance: &'a str, p: &'a RecordParams) -> impl Iterator<Item = &'a str> {
     let all = if p.result == VerdictResult::Pass {
@@ -133,7 +145,7 @@ fn passed<'a>(acceptance: &'a str, p: &'a RecordParams) -> impl Iterator<Item = 
 
 fn refused(what: String, hint: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, what).with_hint(format!(
-        "nothing was recorded: {hint}, then record the verdict again. Where that cannot be done here, the criterion is [unchecked], with why, and the result partial"
+        "nothing was recorded: {hint}, then record the verdict again. Where that cannot be done here, make its line `- [unchecked] <the criterion>: <why>` and the result partial"
     ))
 }
 
@@ -215,7 +227,8 @@ impl Verify {
         } else {
             Vec::new()
         };
-        let page = passed(&task.acceptance, p).any(about_a_page)
+        let named = passed(&task.acceptance, p).find(|l| about_a_page(l));
+        let page = named.is_some() && !admits_no_page(p)
             || below.iter().any(|t| about_a_page(&t.acceptance));
         let all: Vec<Wanted> = passed(&task.acceptance, p).flat_map(wanted).collect();
         if run.role != RunRole::Verifier
@@ -231,13 +244,18 @@ impl Verify {
             Looked::Used
         };
         if looked == Looked::Not {
+            let line = named.map_or_else(String::new, |l| format!(": \"{}\"", clip(l.trim(), 160)));
             return Err(refused(
-                "a criterion of this task or a subtask is about a page, and this check opened none"
-                    .into(),
+                format!(
+                    "a criterion of this task or a subtask is about a page, and this check opened none{line}"
+                ),
                 "start the work's server and look with `capi browser check http://localhost:<port>/<path>`",
             ));
         }
-        if looked == Looked::Opened && passed(&task.acceptance, p).any(about_using_it) {
+        if looked == Looked::Opened
+            && !admits_no_page(p)
+            && passed(&task.acceptance, p).any(about_using_it)
+        {
             return Err(refused(
                 "a criterion is about using the pages, and this check only looked at them".into(),
                 "go through them with `capi browser open <address> --json` and `capi browser do <tab> \"click <name>\" \"see <text>\"`",

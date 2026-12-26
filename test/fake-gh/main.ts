@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { CommentSchema, StateSchema, writeState, type FakePrSchema } from './state.ts';
+import { CommentSchema, StateSchema, locked, writeState, type FakePrSchema } from './state.ts';
 
 const canPush = (c: z.infer<typeof CommentSchema>) =>
   c.canPush ?? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association);
@@ -237,6 +237,7 @@ function pr(
         url: url(p.number),
         title: p.title,
         state: p.state,
+        headRefName: p.headRef,
         headRefOid: p.headSha,
         baseRefName: p.baseRef,
         mergeCommit: p.mergeSha === null ? null : { oid: p.mergeSha },
@@ -390,4 +391,7 @@ function repoCreate(args: readonly string[], stateFile: string, viewer: string):
   return 0;
 }
 
-process.exitCode = main();
+const [what, how, method] = process.argv.slice(2);
+const changes =
+  (what === 'pr' && !['list', 'view', 'diff'].includes(how ?? '')) || method === 'PATCH';
+process.exitCode = changes ? locked(process.env['FAKE_GH_STATE'] ?? '', main) : main();

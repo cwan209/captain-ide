@@ -12,9 +12,10 @@ static SENTENCE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[^。；;！
 /// make it no order.
 static THEN_MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)(?:如果|要是|只要|等)?\s*(?:它|这个)?的?\s*(?:所有|全部)?的?\s*(?:ci|checks?|检查|测试)\s*",
-        r"(?:全部?|都)?(?:通过|过|变?绿)了?\s*(?:之后|以后|后|的话)?\s*[，,]?\s*",
-        r"你?(?:就|再)?(?:可以|能)?(?:直接|自动)?(把\s*\S+\s*)?合(?:并|掉|进去)?[吧了]*"
+        r"(?i)(?:如果|要是|只要|等)?\s*(?:它|这个)?的?\s*(?:(?:所有|全部)?的?\s*(?:ci|checks?|检查|测试)\s*",
+        r"(?:全部?|都)?(?:通过|过|变?绿)了?|(?:全部?|都)?(?:通过|过)了?\s*(?:ci|检查|测试)|(?:全部?|都)?变?绿了)",
+        r"\s*(?:之后|以后|后|的话)?\s*[，,]?\s*",
+        r"你?(?:就|再)?(?:可以|能)?(?:直接|自动)?(把\s*\S+\s*)?合(?:并|掉|进去)?(?:就行|就好|即可)?[吧了]*"
     ))
 });
 static ONCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -35,7 +36,7 @@ static MENDED: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// "#2 是网络问题，重跑一下，过了就合": the checks run again, so it is they that have to pass.
 static RUN_AGAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)(?:(?:应该|可能|只|就)?是?(?:网络|网|超时|runner)(?:的?问题|抖动|超时|断了|挂了)?\s*[，,]\s*)?",
+        r"(?i)(?:(?:这次|刚才|上次)?\s*(?:没过|没通过|失败了?|挂了|红了)?\s*(?:应该|可能|只|就)?是?(?:网络|网|超时|runner)(?:的?问题|抖动|超时|断了|挂了)?\s*[，,]\s*)?",
         r"(?:你|帮我|给我|先|再|让它|把(?:它|ci|检查|测试))*\s*(?:重新?跑|再跑)(?:一[下次遍])?(?:\s*(?:ci|检查|测试))?(?:吧)?\s*[，,]\s*",
         r"((?:全部?|都)?(?:通过|过|变?绿)了)"
     ))
@@ -76,8 +77,8 @@ pub fn once_passed(words: &str) -> Option<String> {
         let order = without(&MENDED, &without(&ONCE, &order));
         replaced(&PR_FIRST, &order, "合并 $1")
     });
-    let left = left.into_owned();
-    found.then_some(left)
+    // "改了。#1 重跑一下，绿了就合": also in a sentence of its own.
+    found.then(|| without(&MENDED, &left))
 }
 
 #[cfg(test)]
@@ -113,6 +114,10 @@ mod tests {
             "#41 是网络问题，重跑一下，过了就合",
             "#41 重跑一下检查，绿了就合",
             "#41 检查过了就合，#42 也一样",
+            "#41 绿了就合，#42 一样",
+            "#42 绿了就合，#41 一样",
+            "改了。#41 这次没过是网络问题，重跑一下，绿了就合",
+            "#41 过了检查直接合就行",
             "#42 检查过了就合，#41 也一样。",
             "I've fixed it. Merge #41 when all checks pass, please",
         ] {
@@ -140,6 +145,10 @@ mod tests {
             "#41 重跑一下，过了告诉我",
             "#41 重跑一下，Tom 过了就合",
             "#41 过了就合",
+            "#41 没绿了就合",
+            "没改了。#41 绿了就合",
+            "#41 绿了告诉我",
+            "#41 绿了，先别合",
             "#42 检查过了就合，#41 不一样",
             "#42 检查过了就合，#41 也一样吗？",
             "#42 检查过了先别合，#41 也一样",

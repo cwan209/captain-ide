@@ -7,7 +7,9 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, NOT, NUMBER, URL, all, is_plain, matches, own_lines, regex, squeezed};
+use super::{
+    Action, NOT, NUMBER, URL, all, is_plain, matches, own_lines, regex, squeezed, without,
+};
 use super::{agrees_to, spaced};
 use crate::domains::trials::start::is_yes;
 
@@ -22,6 +24,9 @@ static OFFERS: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"|\b(?:post|send|reply)\b.{0,40}\b(?:if you|once you|when you|say|your (?:ok|okay|yes|go-ahead))\b"
     ))
 });
+
+static THEN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)^\s*(?:然后|接着|再|and then|then)\s*[，,]?"));
 
 /// `words` without the sentences that are nothing but an order to post (for a merge or a close) or
 /// to merge (for a comment). A sentence that holds anything else stays, and so do words that hold
@@ -40,14 +45,15 @@ pub(super) fn only_about(words: &str, action: Action) -> String {
         other.asked_for(&own)
             && !action.asked_for(&own)
             && !matches(&NOT, &own)
-            && is_plain(s, other)
+            && is_plain(&without(&THEN, s), other)
     };
     let parts: Vec<&str> = end.split(words).filter(|s| !s.trim().is_empty()).collect();
     let left: Vec<&str> = parts.iter().copied().filter(|s| !is_other(s)).collect();
     if left.is_empty() || left.len() == parts.len() {
         words.to_owned()
     } else {
-        left.join("\n")
+        // "可以，发。然后把 #5 合了": what was to come first is said.
+        without(&THEN, &left.join("\n"))
     }
 }
 
@@ -221,6 +227,9 @@ mod tests {
         let left = |words: &str, action| only_about(words, action);
         assert_eq!(left("可以，发。把 #1 合了", Action::Merge), "把 #1 合了");
         assert_eq!(left("可以，发。把 #1 合了", Action::Comment), "可以，发");
+        let then = "可以，发。然后把 #1 合了";
+        assert_eq!(left(then, Action::Merge).trim(), "把 #1 合了");
+        assert_eq!(left(then, Action::Comment), "可以，发");
         for words in [
             "先不发。把 #1 合了",
             "发完再说。把 #1 合了",

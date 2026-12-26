@@ -7,8 +7,8 @@ use crate::run_control::{StopOptions, short_id};
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
 use captain_core::{
-    AskKind, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent, Verdict, VerdictResult,
-    VerdictStage,
+    Ask, AskKind, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent, Verdict,
+    VerdictResult, VerdictStage,
 };
 use captain_protocol::{AskReason, CaptainError};
 use std::collections::HashSet;
@@ -19,6 +19,15 @@ use std::sync::Arc;
 fn score_of(v: &Verdict) -> Option<String> {
     let (p, t) = (v.passed?, v.total?);
     (v.result == VerdictResult::Pass || p < t).then(|| format!("{p}/{t}"))
+}
+
+/// What the card of a check without a result says of it.
+const NO_VERDICT: &str = " stopped without a verdict.";
+
+/// Whether `a` is that card: closed by the person, the check is not to start again by itself.
+#[must_use]
+pub(crate) fn has_no_verdict(a: &Ask) -> bool {
+    a.kind == AskKind::Stuck && a.body.starts_with("The verifier ") && a.body.contains(NO_VERDICT)
 }
 
 /// How the card of a failed check starts: the desktop app reads it.
@@ -89,7 +98,7 @@ impl Verify {
             return self.stuck(
                 task_id,
                 format!(
-                    "The verifier {quiet} stopped without a verdict.{why} Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
+                    "The verifier {quiet}{NO_VERDICT}{why} Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
                     short_id(task_id)
                 ),
             );
