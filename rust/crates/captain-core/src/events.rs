@@ -392,12 +392,12 @@ use crate::domains::{asks, captain, comments, runs, tasks, verdicts};
 fn apply(conn: &Connection, e: &Event) -> Result<()> {
     let p = &e.payload;
     match e.kind.as_str() {
-        "task.created" => insert_row(conn, "tasks", &to_columns(obj(p, "task")?, tasks::COLUMNS)?),
+        "task.created" => insert_row(conn, "tasks", &tasks::columns(obj(p, "task")?)?),
         "task.updated" | "task.moved" => update_row(
             conn,
             "tasks",
             &e.entity_id,
-            &to_columns(obj(p, "after")?, tasks::COLUMNS)?,
+            &tasks::columns(obj(p, "after")?)?,
         ),
         "task.deps_changed" => {
             let one = |key: &str| p.get(key).and_then(Value::as_object);

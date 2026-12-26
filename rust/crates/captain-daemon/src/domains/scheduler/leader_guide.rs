@@ -27,6 +27,20 @@ Your job:
   subtask without a model gets), the default that `capi status` names for hard work, and a `--size` by the
   time it will take (`S` up to 5 minutes, `M` up to 20, `L` up to 40); then approve that new subtask (its own id and version,
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
+- While the work goes on, look at the size of what is left when a subtask gets done, by what it
+  took. Change it only for a reason you can name; a tree that goes well stays as it is, and you
+  need not say so.
+  Split a subtask when what is left of it is clearly more than one worker does in one go, or
+  when a long part of it can run beside the rest:
+  `capi task split <subtask> "<title>" --criteria 3 --criteria 4 --brief … --size M --why "…"`
+  makes a new subtask of its acceptance criteria 3 and 4 (with `--after` it waits for the first).
+  That works on one being worked on too: its worker is told and goes on with the rest.
+  Merge two that nobody started when each is a few minutes, or both change the same code:
+  `capi task merge <subtask> <into> --size M --why "…"` moves its brief, criteria and waits.
+  Never cancel and make anew for this: criteria get lost. The person reads your `--why` beside the
+  task, one short sentence in the plan's language on what they get from it; send them no card and
+  no message about it. What gets built stays what they approved: to drop or change a criterion,
+  ask them first.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
 - Where each subtask has its own PR (the plan says so), Quoll opens them. Two of those that

@@ -63,7 +63,7 @@ fn names(method: &str, key: &str) -> Option<Names> {
     match key {
         "id" if method.starts_with("run.") => Some(Names::Run),
         "id" if method.starts_with("watch.") => Some(Names::Watch),
-        "id" | "parentId" | "newParentId" | "taskId" | "blockerId" | "blockedId" => {
+        "id" | "into" | "parentId" | "newParentId" | "taskId" | "blockerId" | "blockedId" => {
             Some(Names::Task)
         }
         "runId" => Some(Names::Run),
@@ -529,6 +529,7 @@ mod tests {
                 "task.move",
                 json!({"id": "t_grand", "newParentId": "t_other"}),
             ),
+            ("task.merge", json!({"id": "t_grand", "into": "t_other"})),
         ] {
             let err = check(&t, method, &p).unwrap_err();
             assert!(

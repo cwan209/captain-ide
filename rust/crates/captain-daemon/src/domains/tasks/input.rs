@@ -3,7 +3,7 @@
 //! the caller hears it, not the person an hour later on a failed run.
 
 use captain_adapters::claude_code::models::{EFFORTS, misspelled};
-use captain_core::domains::tasks::UpdateParams;
+use captain_core::domains::tasks::{MergeParams, SplitParams, UpdateParams};
 use captain_core::{Task, TaskCreateParams};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 
@@ -138,6 +138,26 @@ pub fn changed_task(
     check_brief(
         patch.brief.as_deref().unwrap_or(&now.brief),
         patch.acceptance.as_deref().unwrap_or(&now.acceptance),
+    )
+}
+
+pub fn split_off(p: &mut SplitParams, by: Role) -> Result<(), CaptainError> {
+    p.title = clean_title(&p.title)?;
+    title_length::check(by, &p.title, None)?;
+    p.model.as_deref().map_or(Ok(()), check_model)?;
+    p.effort.as_deref().map_or(Ok(()), check_effort)?;
+    check_brief(&p.brief, "")
+}
+
+/// `gone` goes into `into`: one agent has to start with both.
+pub fn merged(p: &mut MergeParams, by: Role, gone: &Task, into: &Task) -> Result<(), CaptainError> {
+    if let Some(title) = &mut p.title {
+        *title = clean_title(title)?;
+        title_length::check(by, title, Some(&into.title))?;
+    }
+    check_brief(
+        &format!("{}{}", gone.brief, into.brief),
+        &format!("{}{}", gone.acceptance, into.acceptance),
     )
 }
 

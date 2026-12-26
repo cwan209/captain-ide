@@ -1,7 +1,9 @@
 mod after_merge;
 mod checks;
+mod criteria;
 mod delete;
 mod plan;
+mod reshape;
 mod seen;
 mod types;
 
@@ -10,6 +12,7 @@ use checks::{
     refuse_new_deadlock, refuse_repo_change, root_of, same_repo, tree_repo,
 };
 
+pub use reshape::{MergeParams, SplitParams, SplitResult};
 pub use types::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
     DeleteParams, DeleteResult, DeleteRoot, IdParams, LogParams, LogResult, MoveParams, PickResult,
@@ -294,6 +297,7 @@ impl Core {
                 no_repo: parent.is_none() && p.no_repo == Some(true),
                 pr_per_subtask: p.pr_per_subtask,
                 verify: p.verify,
+                reshaped: Vec::new(),
                 version: 0,
                 created_at: tx.now().to_owned(),
                 updated_at: tx.now().to_owned(),

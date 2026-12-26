@@ -10,6 +10,19 @@ import {
 } from '../enums.ts';
 import { RunIdSchema, TaskIdSchema } from '../ids.ts';
 
+/**
+ * How a task's size changed after its plan was approved (1.91.0): part of its work became a task of
+ * its own (`split_into`), it is such a part (`split_from`), or it took over the work of another
+ * (`merged`). What is to be built stayed the same.
+ */
+export const ReshapedSchema = z.object({
+  how: z.enum(['split_into', 'split_from', 'merged']),
+  /** The title of the other task then. */
+  title: z.string(),
+  why: z.string(),
+});
+export type Reshaped = z.infer<typeof ReshapedSchema>;
+
 /** A task definition (§5.2). Runs are separate (run.ts): one task, many runs. */
 export const TaskSchema = z.object({
   id: TaskIdSchema,
@@ -53,6 +66,8 @@ export const TaskSchema = z.object({
   prPerSubtask: z.boolean().optional(),
   /** What a verifier checks here (1.78.0); absent where nobody chose. */
   verify: TaskVerifySchema.optional(),
+  /** Oldest first (1.91.0); absent where nothing was split or merged. */
+  reshaped: z.array(ReshapedSchema).optional(),
   /** CAS version: every write increments it; writers must pass the version they read. */
   version: z.int().nonnegative(),
   createdAt: TimestampSchema,

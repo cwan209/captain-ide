@@ -165,6 +165,26 @@ impl RunState {
     }
 }
 
+/// What happened to a task's size (protocol 1.91.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReshapedHow {
+    /// Part of its work became a task of its own.
+    SplitInto,
+    /// It is such a part.
+    SplitFrom,
+    /// It took over the work of another.
+    Merged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reshaped {
+    pub how: ReshapedHow,
+    /// The title of the other task then.
+    pub title: String,
+    pub why: String,
+}
+
 /// A task definition (§5.2). Runs are separate: one task, many runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,6 +221,13 @@ pub struct Task {
     /// What a verifier checks here (1.78.0). `None`: nobody chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<TaskVerify>,
+    /// Splits and merges after the plan was approved, oldest first (1.91.0).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "json::list_or_text"
+    )]
+    pub reshaped: Vec<Reshaped>,
     /// CAS version: every write increments it.
     pub version: i64,
     pub created_at: String,
