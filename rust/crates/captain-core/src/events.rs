@@ -401,7 +401,7 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
         ),
         "task.deps_changed" => {
             let one = |key: &str| p.get(key).and_then(Value::as_object);
-            let set = one("waits").or_else(|| one("merged"));
+            let set = one("waits").or_else(|| one("merged")).or_else(|| one("handed"));
             let (added, dep) = match one("added").or(set) {
                 Some(d) => (true, d),
                 None => (false, obj(p, "removed")?),
@@ -413,12 +413,15 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
                 return execute(conn, sql, &[&from, &to]).map(drop);
             }
             let until = dep.get("untilMerged").and_then(Value::as_bool);
+            let handed = dep.get("handedOn").and_then(Value::as_bool);
             let sql = if set.is_some() {
-                "UPDATE task_deps SET until_merged = ?3 WHERE blocker_id = ?1 AND blocked_id = ?2"
+                "UPDATE task_deps SET until_merged = ?3, handed_on = ?4
+                   WHERE blocker_id = ?1 AND blocked_id = ?2"
             } else {
-                "INSERT INTO task_deps (blocker_id, blocked_id, until_merged) VALUES (?1, ?2, ?3)"
+                "INSERT INTO task_deps (blocker_id, blocked_id, until_merged, handed_on)
+                   VALUES (?1, ?2, ?3, ?4)"
             };
-            execute(conn, sql, &[&from, &to, &until]).map(drop)
+            execute(conn, sql, &[&from, &to, &until, &handed]).map(drop)
         }
         "task.archived" | "task.unarchived" => {
             let archived_at = if e.kind == "task.archived" {

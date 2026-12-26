@@ -143,6 +143,32 @@ export const taskMethods = defineMethods('task', {
     },
   }),
 
+  handOn: method({
+    summary:
+      'Let tasks that wait for this one start before it is done: merges what it has committed into the branch they start from. A worker may do this for its own task only.',
+    params: z.object({
+      id: IdRefSchema,
+      to: z
+        .array(IdRefSchema)
+        .min(1)
+        .max(50)
+        .optional()
+        .describe('The tasks that can start now; default: all that wait for this one'),
+    }),
+    /** `to`: those that no longer wait for this task. */
+    result: z.object({ commit: z.string(), to: z.array(TaskIdSchema) }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_task' },
+    cli: {
+      path: ['task', 'hand-on'],
+      positional: ['id'],
+      examples: [
+        'capi task hand-on t_1111 --to t_2222   # t_2222 starts on what t_1111 has committed',
+        'capi task hand-on t_1111',
+      ],
+    },
+  }),
+
   prs: method({
     summary:
       'The PRs of a task and those under it, newest first: state as of the last poll, and what Quoll is doing about each. Titles are untrusted text from GitHub.',

@@ -76,12 +76,18 @@ pub fn display_state_of(task: &Task, run: Option<&RunBrief>, ready: bool) -> Dis
     }
 }
 
+struct Blocker<'a> {
+    id: &'a str,
+    /// Its PR has to be merged first.
+    unmerged: bool,
+}
+
 struct Deriver<'a> {
     input: &'a DeriveInput,
     by_id: HashMap<&'a str, &'a Task>,
     children: HashMap<&'a str, Vec<&'a Task>>,
-    /// Each with whether its PR has to be merged first.
-    blockers: HashMap<&'a str, Vec<(&'a str, bool)>>,
+    /// Without those that handed on what is needed of them.
+    blockers: HashMap<&'a str, Vec<Blocker<'a>>>,
     held_back: HashMap<&'a str, bool>,
     positions: SchedulePositions,
     out: HashMap<String, TaskNode>,
@@ -115,9 +121,9 @@ impl<'a> Deriver<'a> {
         // A cancelled or archived blocker will never be done: its dependents go on without it
         // (#670, exploratory W2), as the batches already do.
         let waits = self.blockers.get(t.id.as_str()).is_some_and(|bs| {
-            bs.iter().any(|(b, unmerged)| {
-                *unmerged
-                    || !self.by_id.get(b).is_some_and(|x| {
+            bs.iter().any(|b| {
+                b.unmerged
+                    || !self.by_id.get(b.id).is_some_and(|x| {
                         x.archived_at.is_some()
                             || x.intent == TaskIntent::Done
                             || self.is_given_up(x)
@@ -225,7 +231,7 @@ impl<'a> Deriver<'a> {
 /// bottom-up, so the whole tree costs O(tasks + deps).
 ///
 /// - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker of
-///   it and of its ancestors done, cancelled or archived (and merged, where that is waited for), no ancestor done, cancelled or
+///   it and of its ancestors done, cancelled or archived (and merged, where that is waited for), or what it needs of it handed on, no ancestor done, cancelled or
 ///   blocked, and no active run.
 /// - badges count descendants (not the task itself), skipping archived ones unless the task is
 ///   archived too; asksForUser also counts the task's own asks.
@@ -238,12 +244,15 @@ pub fn derive_nodes(input: &DeriveInput) -> HashMap<String, TaskNode> {
             children.entry(p).or_default().push(t);
         }
     }
-    let mut blockers: HashMap<&str, Vec<(&str, bool)>> = HashMap::new();
+    let mut blockers: HashMap<&str, Vec<Blocker<'_>>> = HashMap::new();
     for d in &input.deps {
-        blockers
-            .entry(d.blocked_id.as_str())
-            .or_default()
-            .push((d.blocker_id.as_str(), d.until_merged == Some(true)));
+        let unmerged = d.until_merged == Some(true);
+        if d.handed_on == Some(true) && !unmerged {
+            continue;
+        }
+        let id = d.blocker_id.as_str();
+        let waits = blockers.entry(d.blocked_id.as_str()).or_default();
+        waits.push(Blocker { id, unmerged });
     }
     let mut d = Deriver {
         input,

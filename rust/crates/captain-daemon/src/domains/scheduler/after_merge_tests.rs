@@ -115,6 +115,7 @@ async fn a_subtask_merged_into_its_tree_waits_for_the_trees_pr() {
         blocker_id: part.clone(),
         blocked_id: blocked.to_owned(),
         until_merged: Some(true),
+        handed_on: None,
     };
     assert_eq!(how(&store, &after(&dep.blocked_id), 0), Stand::Waits);
     assert_eq!(how(&store, &after(&beside), 0), Stand::Merged);
@@ -137,6 +138,7 @@ async fn a_subtask_with_a_pr_of_its_own_waits_for_that_one() {
         blocker_id: part.clone(),
         blocked_id: beside,
         until_merged: Some(true),
+        handed_on: None,
     };
     assert_eq!(how(&store, &dep, 0), Stand::Waits);
     assert!(matches!(how(&store, &dep, i64::MAX), Stand::Never(_)));

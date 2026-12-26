@@ -216,6 +216,10 @@ pub struct TaskDep {
     /// The PR of the first has to be merged: true while it is not, false once it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until_merged: Option<bool>,
+    /// What the second needs of the first is on the branch it starts from: it does not wait for the
+    /// rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed_on: Option<bool>,
 }
 
 /// Aggregates over a subtree, for home-page badges.

@@ -686,6 +686,8 @@ mod first_commit;
 mod forget;
 mod gone;
 mod half_merged;
+mod hand_on;
+pub use hand_on::Handed;
 mod ignored;
 mod language;
 mod lazy;

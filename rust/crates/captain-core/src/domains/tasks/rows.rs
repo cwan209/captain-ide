@@ -92,7 +92,7 @@ pub(super) fn deps_in(conn: &Connection, scope: &Scope) -> Result<Vec<TaskDep>> 
     query(
         conn,
         &format!(
-            "SELECT blocker_id, blocked_id, until_merged FROM task_deps WHERE 1{} ORDER BY blocker_id, blocked_id",
+            "SELECT blocker_id, blocked_id, until_merged, handed_on FROM task_deps WHERE 1{} ORDER BY blocker_id, blocked_id",
             scope.and("blocked_id")
         ),
         &scope.params(),
@@ -101,6 +101,7 @@ pub(super) fn deps_in(conn: &Connection, scope: &Scope) -> Result<Vec<TaskDep>> 
                 blocker_id: r.get(0).or_internal()?,
                 blocked_id: r.get(1).or_internal()?,
                 until_merged: r.get(2).or_internal()?,
+                handed_on: r.get(3).or_internal()?,
             })
         },
     )

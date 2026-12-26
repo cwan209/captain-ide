@@ -1,0 +1,335 @@
+//! Work goes to those that wait for it before its task is done (core `commands/hand_on.rs`): what
+//! is committed so far is merged into the branch they start from, the way a finished subtask's is.
+
+use std::path::Path;
+
+use captain_core::domains::tasks::HandedOnParams;
+use captain_core::{Task, TaskIntent};
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::{OnBranch, Worktrees, lock_for};
+use crate::domains::git::land::has_no_origin;
+use crate::run_control::short_id;
+
+/// Names enough of the files.
+const FILES: usize = 5;
+
+/// What was handed on: the task's newest commit, and the tasks that need not wait for more.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Handed {
+    pub commit: String,
+    pub to: Vec<String>,
+}
+
+fn refuse(message: String, hint: &str) -> CaptainError {
+    CaptainError::new(ErrorCode::Validation, message).with_hint(hint)
+}
+
+impl Worktrees {
+    /// Merges what `id` has committed into its parent's branch and lets `to` start on it; without
+    /// `to`, all that wait for it.
+    pub async fn hand_on(&self, id: &str, to: Option<&[String]>) -> Result<Handed, CaptainError> {
+        let task = self.task(id)?;
+        let short = short_id(&task.id);
+        if matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled) {
+            return Err(refuse(
+                format!("{short} is finished"),
+                "what waits for a finished task starts by itself",
+            ));
+        }
+        let (Some(parent_id), false) = (task.parent_id.clone(), self.is_pr_unit(&task)?) else {
+            return Err(refuse(
+                format!("{short} has a pull request of its own: others start once it is done"),
+                "go on and hand the task over as usual",
+            ));
+        };
+        let Some(rec) = self.record_of(&task.id)?.filter(|_| !task.no_repo) else {
+            return Err(refuse(
+                format!("{short} has no branch"),
+                "only work in a repository can be handed on; go on and finish the task",
+            ));
+        };
+        let repo = Path::new(&rec.repo);
+        let to = self.those_that_can(repo, &task, to).await?;
+
+        if let OnBranch::Stray(why) = self.settle_branch(&task.id).await? {
+            return Err(refuse(why, "put your commits on the task's branch first"));
+        }
+        let dirty = self.dirty_files(Path::new(&rec.path)).await?;
+        if !dirty.is_empty() {
+            let more = if dirty.len() > FILES { ", …" } else { "" };
+            let files = dirty.iter().take(FILES).cloned().collect::<Vec<_>>();
+            return Err(refuse(
+                format!("not everything is committed: {}{more}", files.join(", ")),
+                "commit what others need (or ignore what does not belong in the repository), then run this again",
+            ));
+        }
+        let tip = format!("refs/heads/{}", rec.branch);
+        let commit = self.g(repo, &["rev-parse", &tip]).await?;
+        if commit == rec.base_sha {
+            return Err(refuse(
+                format!("{} has no commits yet", rec.branch),
+                "commit what others need first",
+            ));
+        }
+
+        let lock = lock_for(&self.merging, &parent_id);
+        let held = lock.lock().await;
+        let parent = self.ensure(&parent_id).await?;
+        let parent_path = Path::new(&parent.path);
+        if !self
+            .is_ancestor(repo, &commit, &format!("refs/heads/{}", parent.branch))
+            .await
+        {
+            let failed = self.merge_child(&parent_id, parent_path, &rec.branch);
+            if let Some((files, why)) = failed.await? {
+                let what = if files.is_empty() {
+                    why
+                } else {
+                    files.join(", ")
+                };
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!("your branch does not merge into {}: {what}", parent.branch),
+                )
+                .with_hint(format!(
+                    "run `git merge {}` here, resolve it so that both sides' work survives, commit, then run this again",
+                    parent.branch
+                )));
+            }
+            self.note_merged(&task.id, parent_path, &parent.branch)
+                .await?;
+        }
+        drop(held);
+
+        let p = HandedOnParams {
+            id: task.id,
+            to: to.into_iter().map(|t| t.id).collect(),
+        };
+        let deps = self
+            .store()
+            .command_as("system", |c, ctx| c.task_handed_on(ctx, &p))?;
+        Ok(Handed {
+            commit,
+            to: deps.into_iter().map(|d| d.blocked_id).collect(),
+        })
+    }
+
+    /// Of the tasks that wait for `task`, those in `to` whose branch gets its work.
+    async fn those_that_can(
+        &self,
+        repo: &Path,
+        task: &Task,
+        to: Option<&[String]>,
+    ) -> Result<Vec<Task>, CaptainError> {
+        let mut can = Vec::new();
+        for t in self.store().query(|c| c.task_waiting_for(&task.id))? {
+            if self.goes_out_with(repo, task, &t).await? {
+                can.push(t);
+            }
+        }
+        let Some(to) = to else {
+            return Ok(can);
+        };
+        let mut out: Vec<Task> = Vec::new();
+        for r in to {
+            let id = self.store().query(|c| c.task_row(r))?.id;
+            let Some(t) = can.iter().find(|t| t.id == id) else {
+                // Told twice, or it started some other way: nothing is wrong.
+                let given = self.store().query(|c| c.task_handed_to(&id))?;
+                if given.contains(&task.id) {
+                    continue;
+                }
+                let names: Vec<String> = can
+                    .iter()
+                    .map(|t| format!("{} \"{}\"", short_id(&t.id), t.title))
+                    .collect();
+                return Err(refuse(
+                    format!(
+                        "{r} does not wait for {}, or its work goes out apart",
+                        short_id(&task.id)
+                    ),
+                    &if names.is_empty() {
+                        "nothing can start on this task early: go on with it".to_owned()
+                    } else {
+                        format!("these wait for it: {}", names.join(", "))
+                    },
+                ));
+            };
+            if !out.iter().any(|o| o.id == t.id) {
+                out.push(t.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether the work of both reaches the default branch together: otherwise one would bring the
+    /// other's along.
+    pub(super) async fn goes_out_with(
+        &self,
+        repo: &Path,
+        a: &Task,
+        b: &Task,
+    ) -> Result<bool, CaptainError> {
+        if self.root_of(&a.id)?.id != self.root_of(&b.id)?.id {
+            return Ok(false);
+        }
+        let units = |id: &str| {
+            let units = self.store().query(|c| c.pr_units_of(id))?;
+            Ok::<_, CaptainError>(units.into_iter().map(|u| u.id).collect::<Vec<_>>())
+        };
+        Ok(units(&a.id)? == units(&b.id)? || has_no_origin(self, repo).await?)
+    }
+
+    /// What others may have of `task`: all of it once it is done, else what it handed on, which is
+    /// where its branch and its parent's part.
+    pub(super) async fn shared_tip(&self, repo: &Path, task: &Task) -> Option<String> {
+        let own = format!("refs/heads/{}", self.branch_of(&task.id));
+        if task.intent == TaskIntent::Done {
+            return Some(own);
+        }
+        let above = self.branch_of(task.parent_id.as_ref()?);
+        let args = ["merge-base", &own, &format!("refs/heads/{above}")];
+        let fork = self.raw(repo, &args).await;
+        (fork.code == 0).then(|| fork.stdout.trim().to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::domains::tasks::AddDepParams;
+    use serde_json::json;
+
+    use super::super::tests::{Fx, fx};
+    use super::*;
+    use crate::testkit::{commit_file, create, set_intent, sh_git};
+
+    fn sub(f: &Fx, title: &str, parent: &str) -> String {
+        create(&f.store, json!({"title": title, "parentId": parent})).id
+    }
+
+    fn waits(f: &Fx, later: &str, first: &str) {
+        let dep = AddDepParams {
+            blocker_id: first.to_owned(),
+            blocked_id: later.to_owned(),
+        };
+        f.store
+            .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+            .unwrap();
+    }
+
+    async fn dir(f: &Fx, id: &str) -> std::path::PathBuf {
+        f.wt.ensure(id).await.unwrap().path.into()
+    }
+
+    fn ready(f: &Fx, id: &str) -> bool {
+        f.store.query(|c| c.task_get(id)).unwrap().task.ready
+    }
+
+    async fn own_files(f: &Fx, id: &str) -> String {
+        let own = f.wt.own_work_of(id).await.unwrap().unwrap();
+        assert!(own.landed.is_empty(), "{own:?}");
+        sh_git(
+            &dir(f, id).await,
+            &["diff", "--name-only", &own.base, "HEAD"],
+        )
+    }
+
+    #[tokio::test]
+    async fn the_next_starts_on_it_and_the_rest_follows_when_it_is_done() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let (engine, page) = (sub(&f, "engine", &root), sub(&f, "page", &root));
+        waits(&f, &page, &engine);
+        let at = dir(&f, &engine).await;
+        let to = [page.clone()];
+        let early = f.wt.hand_on(&engine, Some(&to)).await.unwrap_err();
+        assert!(early.body.message.contains("no commits yet"), "{early:?}");
+        commit_file(&at, "engine.txt", "1");
+        std::fs::write(at.join("more.txt"), "x").unwrap();
+        let open = f.wt.hand_on(&engine, Some(&to)).await.unwrap_err();
+        assert!(open.body.message.contains("more.txt"), "{open:?}");
+        assert!(!ready(&f, &page));
+        std::fs::remove_file(at.join("more.txt")).unwrap();
+
+        let done = f.wt.hand_on(&engine, Some(&to)).await.unwrap();
+        assert_eq!(done.to, to);
+        assert!(ready(&f, &page));
+        // The whole of it is still judged as its own, with nothing after that commit too.
+        assert_eq!(own_files(&f, &engine).await.trim(), "engine.txt");
+        let its = dir(&f, &page).await;
+        assert!(its.join("engine.txt").exists());
+        commit_file(&at, "tests.txt", "1");
+        commit_file(&its, "page.txt", "1");
+        assert_eq!(own_files(&f, &page).await.trim(), "page.txt");
+        assert_eq!(own_files(&f, &engine).await, "engine.txt\ntests.txt");
+        let again = f.wt.hand_on(&engine, Some(&to)).await.unwrap();
+        assert!(again.to.is_empty(), "told twice is no mistake");
+
+        for id in [&engine, &page] {
+            set_intent(&f.store, id, TaskIntent::Done);
+        }
+        assert!(f.wt.integrate(&root).await.unwrap().is_empty());
+        let whole = dir(&f, &root).await;
+        for file in ["engine.txt", "tests.txt", "page.txt"] {
+            assert!(whole.join(file).exists(), "{file}");
+        }
+        assert_eq!(own_files(&f, &engine).await, "engine.txt\ntests.txt");
+    }
+
+    #[tokio::test]
+    async fn one_in_another_part_gets_what_was_handed_on_and_no_more() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let (base, pages) = (sub(&f, "base", &root), sub(&f, "pages", &root));
+        let (engine, page) = (sub(&f, "engine", &base), sub(&f, "page", &pages));
+        waits(&f, &page, &engine);
+        let at = dir(&f, &engine).await;
+        commit_file(&at, "engine.txt", "1");
+        f.wt.hand_on(&engine, None).await.unwrap();
+        commit_file(&at, "later.txt", "1");
+        let its = dir(&f, &page).await;
+        assert!(its.join("engine.txt").exists() && !its.join("later.txt").exists());
+        assert_eq!(f.wt.work_not_here(&its, &page).await, None);
+        commit_file(&its, "page.txt", "1");
+        assert_eq!(own_files(&f, &page).await.trim(), "page.txt");
+    }
+
+    #[tokio::test]
+    async fn a_conflict_is_told_to_its_worker_and_nothing_starts() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let (engine, page) = (sub(&f, "engine", &root), sub(&f, "page", &root));
+        waits(&f, &page, &engine);
+        let at = dir(&f, &engine).await;
+        commit_file(&at, "README.md", "engine");
+        let whole = dir(&f, &root).await;
+        commit_file(&whole, "README.md", "whole");
+        let e = f.wt.hand_on(&engine, None).await.unwrap_err();
+        assert!(e.body.message.contains("README.md"), "{e:?}");
+        assert!(!ready(&f, &page));
+        let status = sh_git(&whole, &["status", "--porcelain"]);
+        assert_eq!(status, "", "the merge is undone");
+    }
+
+    #[tokio::test]
+    async fn only_one_that_waits_and_goes_out_with_it_can_be_named() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let (engine, page) = (sub(&f, "engine", &root), sub(&f, "page", &root));
+        let other = create(&f.store, json!({"title": "other"})).id;
+        waits(&f, &other, &engine);
+        waits(&f, &page, &engine);
+        commit_file(&dir(&f, &engine).await, "engine.txt", "1");
+        let e =
+            f.wt.hand_on(&engine, Some(std::slice::from_ref(&other)))
+                .await;
+        let hint = e.unwrap_err().body.hint.unwrap();
+        assert!(
+            hint.contains("\"page\"") && !hint.contains("\"other\""),
+            "{hint}"
+        );
+        assert_eq!(f.wt.hand_on(&engine, None).await.unwrap().to, [page]);
+        assert!(!ready(&f, &other));
+    }
+}

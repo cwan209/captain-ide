@@ -6,14 +6,15 @@ use crate::views::status::Status;
 use crate::{t, tf};
 
 /// The task `x` holds back still waits: neither end is over. A dependency stays after its first
-/// task is done, and a task at work read as still waiting for it.
+/// task is done, or handed on what is needed of it, and a task at work read as still waiting for it.
 #[must_use]
 pub fn still_waits(d: &Data, x: &Dep) -> bool {
     let over = |id: &str| {
         d.node(id)
             .is_some_and(|n| matches!(n.intent.as_str(), "done" | "cancelled"))
     };
-    let first_over = || over(&x.blocker_id) || in_cancelled_part(d, &x.blocker_id);
+    let first_over =
+        || x.handed_on == Some(true) || over(&x.blocker_id) || in_cancelled_part(d, &x.blocker_id);
     (x.until_merged == Some(true) || !first_over()) && !over(&x.blocked_id)
 }
 

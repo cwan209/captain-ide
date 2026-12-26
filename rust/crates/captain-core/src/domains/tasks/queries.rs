@@ -468,6 +468,7 @@ impl Core {
         if !blockers.is_empty() {
             out.push(format!("## Waits on\n\n{}", blockers.join("\n")));
         }
+        out.extend(passed_on::early(&deps, &all, &up));
         out.extend(passed_on::section(conn, &task.task.id)?);
 
         let mut siblings: Vec<&TaskNode> = all
@@ -647,6 +648,7 @@ fn describe(e: &Event) -> String {
                 ("blocked by", "added"),
                 ("waits for the merge of", "waits"),
                 ("no longer waits for the merge of", "merged"),
+                ("can start on what was handed on by", "handed"),
             ]
             .into_iter()
             .find_map(|(does, key)| Some((does, get(key)?)))

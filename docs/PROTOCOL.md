@@ -11,6 +11,7 @@
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
 1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
+1.93.0（12/26）：新方法 `task.handOn`（`capi task hand-on`）：任务做完之前，把已提交的部分合进后面任务的起点，等它的任务可以先开工；依赖关系多一个 `handedOn`。
 1.90.0（12/26）：计划的 `parts` 可以带 `browserHosts`（最多 5 个域名）：agent 要在共用浏览器里操作的外部网站。人批准计划时，它们对这棵任务树一起放行，不再中途来问；不是人自己批准的计划不放行
 1.89.0（12/26）：`agents.list` 和 `agents.choose` 的程序多一个 `gemini`（通过 Antigravity CLI `agy` 运行）。现在只能当 worker；不会自动选中，要人选。
 1.88.0（12/26）：加 `captain.mergeWhenDone`（`capi captain merge-when-done <task>`）：人说过「做完直接合并」的那一个任务，由 Quoll 带着人的原话记下来，daemon 核对是不是人说的、有没有条件；`off` 取消，`notAbout` 说明后来的某句话讲的是别的事。只有 Quoll 能调用。

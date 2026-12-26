@@ -162,10 +162,12 @@ impl Core {
                 OR (entity = 'subscription' AND entity_id IN (SELECT value FROM json_each(?4)))
                 OR (type = 'task.deps_changed' AND (
                       coalesce(json_extract(payload, '$.added.blockerId'), json_extract(payload, '$.removed.blockerId'),
-                        json_extract(payload, '$.merged.blockerId'), json_extract(payload, '$.waits.blockerId'))
+                        json_extract(payload, '$.merged.blockerId'), json_extract(payload, '$.waits.blockerId'),
+                        json_extract(payload, '$.handed.blockerId'))
                         IN (SELECT value FROM json_each(?1))
                    OR coalesce(json_extract(payload, '$.added.blockedId'), json_extract(payload, '$.removed.blockedId'),
-                        json_extract(payload, '$.merged.blockedId'), json_extract(payload, '$.waits.blockedId'))
+                        json_extract(payload, '$.merged.blockedId'), json_extract(payload, '$.waits.blockedId'),
+                        json_extract(payload, '$.handed.blockedId'))
                         IN (SELECT value FROM json_each(?1))))",
                 &[&tasks_json, &runs_json, &asks_json, &subs_json],
             )?;

@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.90.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.93.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -387,7 +387,7 @@ pub fn has_dry_run(method: &str) -> bool {
     // These act outside the core: on GitHub, or by running checks.
     if matches!(
         method,
-        "task.openPr" | "task.mergePr" | "task.readyPr" | "task.verify"
+        "task.handOn" | "task.openPr" | "task.mergePr" | "task.readyPr" | "task.verify"
     ) {
         return false;
     }
@@ -407,7 +407,8 @@ pub fn has_dry_run(method: &str) -> bool {
 pub fn takes_idempotency_key(method: &str) -> bool {
     if matches!(
         method,
-        "task.openPr"
+        "task.handOn"
+            | "task.openPr"
             | "task.mergePr"
             | "task.readyPr"
             | "task.verify"
