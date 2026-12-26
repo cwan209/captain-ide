@@ -1,7 +1,7 @@
 // M5 #41 line D2: picking a trial variant makes its work the task's own (§21.3, §21.6). The picked
 // branch becomes quoll/<task> in the task's own worktree, the others' worktrees go at once and
 // their branches 7 days later, a pick can be changed, and deleting the task takes every variant.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -32,6 +32,8 @@ describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () =
     const w = await world({
       agents: { worker: 'trial-work', verifier: 'verify-pass' },
     });
+    // The person's own diffs have no `a/` and `b/`; what reads this patch needs them (12/26).
+    writeFileSync(join(w.home, '..', '.gitconfig'), '[diff]\n\tnoprefix = true\n');
     const { task, id } = await doneTrial(w);
     const own = join(w.home, 'worktrees', task.id);
     const v1 = `${own}-try-1`;

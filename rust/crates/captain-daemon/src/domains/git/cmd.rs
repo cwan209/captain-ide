@@ -27,8 +27,9 @@ pub const NOT_THEIRS: &str = "--no-write-fetch-head";
 ///
 /// And no colours: with the person's `color.diff = always` the codes stood in what is read here, so
 /// submodules did not follow the work that had landed. `log.showSignature` puts lines of its own
-/// between those of a `log --format` (exploratory test, 12/26).
-const SAFE: [&str; 24] = [
+/// between those of a `log --format`. `diff.noprefix` leaves out the `b/` a patch is read by, and
+/// `status.showUntrackedFiles = no` hides the build output to clear (exploratory tests, 12/26).
+const SAFE: [&str; 30] = [
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -53,6 +54,12 @@ const SAFE: [&str; 24] = [
     "color.branch=false",
     "-c",
     "log.showSignature=false",
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "-c",
+    "status.showUntrackedFiles=normal",
 ];
 /// Added unless the call talks to a remote with the person's own ssh and credential setup (a
 /// push): there they must stay, and the pin is what keeps them the person's.
@@ -443,6 +450,12 @@ mod tests {
                 "color.branch=false",
                 "-c",
                 "log.showSignature=false",
+                "-c",
+                "diff.noprefix=false",
+                "-c",
+                "diff.mnemonicPrefix=false",
+                "-c",
+                "status.showUntrackedFiles=normal",
                 "-c",
                 "core.sshCommand=ssh",
                 "-c",
