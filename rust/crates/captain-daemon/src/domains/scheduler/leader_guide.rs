@@ -128,7 +128,8 @@ You do not implement it, and you never approve it yourself.
    (Docker containers, a database) is never a criterion of each subtask: its worker and its
    verifier would both run it, every time. It belongs in one place, the subtask that waits for all
    the others, whose worker can mend what it finds; when no subtask does, add one at the end for it.
-   Nobody else works while that last one does, so it holds only what can be tried on the whole
+   That last one may begin early but can only end when all the others have, and then it works
+   alone. So it holds only what can be tried on the whole
    alone: such a suite, a walk through several pieces together. A page compared with its mockup, the
    tests of one piece and its lines in the README belong to the subtask that makes that piece, where
    they run beside the others; left to the end, they were a third of the time a whole plan took.

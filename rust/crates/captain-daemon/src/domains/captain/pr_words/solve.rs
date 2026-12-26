@@ -5,13 +5,14 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::several::several;
-use super::{Action, all, is_plain, own_lines, regex, spaced, without};
+use super::{Action, all, is_plain, own_lines, regex, replaced, spaced, without};
 
 /// Only what to do about them. "Solve it or leave it" and "解决不了就算了" leave words over, and those
 /// make it no plain order.
 static SOLVE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)(?:如果|要是|若)?还?有(?:合并)?冲突(?:的话)?[，, ]*(?:你|就|请|先|自己|直接)*(?:解决|处理|修|解)(?:一下|掉|好|了)?[，, ]*(?:(?:之?后)?再)?|",
+        r"(?:还?有)?冲突(?:的话)?(?:就|都|由|让|请)*你(?:来|去|先|自己|看着)*(?:解决|处理|搞定|修|解)(?:一下|掉|好|就行|就好|吧)?|",
         r"解(?:决)?完(?:了|之?后)?(?:就|再)?(?:接着|继续)合并?|",
         r"(?:你|请|先|自己)*(?:把冲突|解决冲突|处理冲突)(?:解决|处理)?(?:一下|掉|好|了)?[，, ]*(?:然后)?(?:(?:之?后)?再)?|",
         r"\b(?:and |but )?if (?:there (?:is|are)|there['’]s|it has|they have) (?:an?y? )?(?:merge )?conflicts?,? (?:please |just |first )*(?:resolve|fix|solve) (?:it|them|those|that)\b(?: first)?|",
@@ -37,6 +38,18 @@ pub(super) fn without_solving(words: &str, action: Action) -> String {
     }
 }
 
+/// "四个都合了，冲突你处理" orders it: of PRs that are merged nobody says what to do about conflicts. One
+/// with "合了" alone may be a report, and this was read as one (real Claude, 12/26).
+pub(super) fn as_order(words: &str, action: Action) -> String {
+    static ALL_MERGED: LazyLock<Option<Regex>> =
+        LazyLock::new(|| regex(r"(都合并?了)(\s*(?:[，,。；;！!\n]|$))"));
+    if action == Action::Merge && says_to_solve(words) {
+        replaced(&ALL_MERGED, words, "$1吧$2")
+    } else {
+        words.to_owned()
+    }
+}
+
 /// Whether the person said to solve conflicts first: the solution is then what they asked for, and
 /// needs no new word (real Claude, 12/25: "#8 也合了吧，有冲突就先解决" was asked about again).
 #[must_use]
@@ -47,6 +60,7 @@ pub fn says_to_solve(words: &str) -> bool {
 /// Whether `words` say to merge now and to solve what is in the way, and nothing else.
 #[must_use]
 pub fn merges_and_solves(words: &str) -> bool {
+    let words = &as_order(words, Action::Merge);
     let left = spaced(&without_solving(&own_lines(words), Action::Merge));
     let left = several(&left).map_or(left, |(words, _)| words);
     says_to_solve(words) && Action::Merge.asked_for(&left) && is_plain(&left, Action::Merge)
@@ -59,7 +73,7 @@ pub fn merges_and_solves(words: &str) -> bool {
 pub fn promises_to_solve(question: &str) -> bool {
     static GOES_ON: LazyLock<Option<Regex>> = LazyLock::new(|| {
         regex(
-            r"(?i)(?:接着|继续)合|不(?:会|用|必)?再(?:来)?(?:问|找)你|\b(?:without asking|(?:won['’]t|will not|not) ask you)\b",
+            r"(?i)(?:接着|继续)合|不(?:会|用|必)?再(?:来|另外|单独|额外|另)*(?:问|找)你|\b(?:without asking|(?:won['’]t|will not|not) ask you)\b",
         )
     });
     static ASKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -69,7 +83,7 @@ pub fn promises_to_solve(question: &str) -> bool {
     });
     static NO_ASKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
         regex(
-            r"(?i)不(?:会|用|必)?再(?:来)?(?:问|找)你|\b(?:without asking you|(?:won['’]t|will not|not) ask you)\b",
+            r"(?i)不(?:会|用|必)?再(?:来|另外|单独|额外|另)*(?:问|找)你|\b(?:without asking you|(?:won['’]t|will not|not) ask you)\b",
         )
     });
     // Quoll speaks of itself on a card: "如果有冲突，我先解决再合，不再问你" was not known, and neither
@@ -90,7 +104,7 @@ pub fn promises_to_solve(question: &str) -> bool {
 mod tests {
     use super::super::takes_back;
     use super::super::tests::{PR, ok};
-    use super::{Action, promises_to_solve, says_to_solve};
+    use super::{Action, merges_and_solves, promises_to_solve, says_to_solve};
 
     #[test]
     fn a_card_may_promise_to_solve_conflicts() {
@@ -104,6 +118,7 @@ mod tests {
         for q in [
             "合并 #2、#3 和 #4 吗？\n#4 在 #3 之后合。\n如果有冲突，我先解决再合，不再问你。",
             "合并 #3 吗？有冲突的话我会先解掉，接着合。",
+            "把这三个 PR 合了吗？有冲突我先解掉，补齐后的那一份也是 tuple，不再另外问你。",
             "Merge #2 and #3? If there are conflicts, I resolve them first, without asking you again.",
             "Merge #3? If there are conflicts, I'll fix them first. I won't ask you again.",
         ] {
@@ -176,5 +191,34 @@ mod tests {
         assert!(!says_to_solve("合了吧") && !says_to_solve("> 有冲突就先解决\n合了吧"));
         assert!(!says_to_solve("合并 41，有冲突就先别合"));
         assert!(!says_to_solve("合并 41，有冲突我先解决"), "they do it");
+    }
+
+    #[test]
+    fn who_solves_them_may_be_said_in_other_words() {
+        let four = [41, 42, 43, 44].map(|n| format!("https://github.com/acme/site/pull/{n}"));
+        let chat = [four.join(" ")];
+        let chat = [chat[0].as_str()];
+        for words in [
+            // The order of the real run.
+            "四个都合了，冲突你处理",
+            "四个都合了，有冲突就解掉",
+            "都合了吧，冲突你来解决",
+            "全部合并，冲突你自己解决一下",
+        ] {
+            assert!(ok(words, &chat, Action::Merge, None), "{words}");
+            assert!(says_to_solve(words) && merges_and_solves(words), "{words}");
+        }
+        for words in [
+            "四个都合了",
+            "四个都合了，冲突我处理",
+            "四个都合了吗，冲突你处理",
+            "四个都合了，冲突你处理了吗",
+            "三个都合了，冲突你处理",
+            "冲突你处理",
+            "先别合，冲突你处理",
+            "四个都合了，冲突你处理完我再看",
+        ] {
+            assert!(!ok(words, &chat, Action::Merge, None), "{words}");
+        }
     }
 }

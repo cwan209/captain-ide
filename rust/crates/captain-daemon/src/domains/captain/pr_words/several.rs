@@ -228,7 +228,9 @@ pub(super) fn prs_by_number(text: &str) -> BTreeSet<String> {
 
 /// Whether `url` is one of "the rest". `named`: every PR the chat named. Nobody says which these are,
 /// so only Quoll's own count, and all that are open and named must be its own: a colleague's PR that
-/// was once spoken of is not merged along.
+/// was once spoken of is not merged along. Of another repository only Quoll's own are known to be open
+/// or not: with those the rest may be in two ("其余的都合了吧" was refused 4 times of 4, real Claude,
+/// 12/26).
 pub(super) fn is_of_the_rest(
     count: Option<usize>,
     named: &BTreeSet<String>,
@@ -239,10 +241,18 @@ pub(super) fn is_of_the_rest(
     // Those of another repository may be open too.
     let repo = url.rsplit_once('/').map_or(url, |(repo, _)| repo);
     let here = |u: &String| u.rsplit_once('/').is_some_and(|(r, _)| r == repo);
+    let elsewhere = named.iter().filter(|u| !here(u));
+    let (ours, others): (Vec<&String>, Vec<&String>) =
+        elsewhere.partition(|u| said.own.contains(*u));
+    let left = rest.len()
+        + ours
+            .iter()
+            .filter(|u| said.titles.contains_key(**u))
+            .count();
     rest.iter().any(|u| *u == url)
-        && named.iter().all(here)
+        && others.is_empty()
         && rest.iter().all(|u| said.own.contains(*u))
-        && count.is_none_or(|n| n == rest.len())
+        && count.is_none_or(|n| n == left)
 }
 
 /// The sentence of `question` with the first question mark, up to that.
@@ -619,6 +629,32 @@ mod tests {
         }
         let words = "那三个都合了吧";
         assert_eq!(given(words, &["43 先别合"]), [41, 42, 43]);
+    }
+
+    #[test]
+    fn the_rest_may_be_in_two_repositories() {
+        let given = |words: &str, not_own: Option<&str>| {
+            let here: BTreeSet<String> = [41, 42].map(site).into();
+            let every: BTreeSet<String> = here.iter().cloned().chain([API.to_owned()]).collect();
+            let ready = format!("{} {} {API}", site(41), site(42));
+            let said = Said {
+                words,
+                before: vec![&ready, "先别合：#41"],
+                mine: vec!["先别合：#41"],
+                open: here,
+                own: (every.iter())
+                    .filter(|u| Some(u.as_str()) != not_own)
+                    .cloned()
+                    .collect(),
+                titles: every.iter().map(|u| (u.clone(), String::new())).collect(),
+                answers: vec![],
+            };
+            [41, 42].map(|n| refusal(&said, Action::Merge, &site(n), None).is_none())
+        };
+        assert_eq!(given("其余的都合了吧", None), [false, true]);
+        assert_eq!(given("其余的都合了吧", Some(API)), [false, false]);
+        assert_eq!(given("其余的都合了吧", Some(&site(42))), [false, false]);
+        assert_eq!(given("剩下的四个都合了吧", None), [false, false]);
     }
 
     #[test]

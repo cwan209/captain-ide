@@ -80,7 +80,7 @@ fn own_lines(words: &str) -> impl Iterator<Item = &str> {
     words.lines().filter(|l| !l.trim_start().starts_with('>'))
 }
 
-/// Whether the person's `words`, message by message, say to work on the PR at `url`. What they quote
+/// Whether the person's `words`, message by message and oldest first, say to work on the PR at `url`. What they quote
 /// is not theirs.
 pub(super) fn is_named(words: &[String], url: &str) -> bool {
     let Some((repo, number)) = url
@@ -126,7 +126,9 @@ pub(super) fn is_named(words: &[String], url: &str) -> bool {
         !elsewhere(m) && about_it(m).iter().any(wanted)
     };
     let forbids = |m: &String| about_it(m).iter().any(|c| has(&HANDS_OFF, c));
-    words.iter().any(said) && !words.iter().any(forbids)
+    // The newest that says either: "别动 #6" was for good, also after a "推到 #6" on the card that asked.
+    let newest = words.iter().rev().find(|m| forbids(m) || said(m));
+    newest.is_some_and(|m| !forbids(m))
 }
 
 #[cfg(test)]
@@ -201,5 +203,7 @@ mod tests {
     fn a_later_yes_counts_beside_an_earlier_own_pr() {
         assert!(named(&["修页脚，另开一个 PR", "推到 #6"]));
         assert!(!named(&["推到 #6", "别动 #6"]));
+        assert!(named(&["别动 #6", "推到 #6"]));
+        assert!(!named(&["推到 #6", "别动 #6", "#6 合了以后再做"]));
     }
 }

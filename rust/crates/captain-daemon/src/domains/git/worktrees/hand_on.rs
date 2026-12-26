@@ -162,6 +162,8 @@ impl Worktrees {
             let mut args = vec!["log", "-1", "--no-merges", "--format=%ct", &tip, "--not"];
             args.extend([rec.base_sha.as_str()]);
             args.extend(more);
+            // An empty commit gives nobody anything to start from.
+            args.extend(["--", "."]);
             self.g(repo, &args).await
         };
         if let Ok(at) = newest(&[&above]).await?.trim().parse::<i64>() {
