@@ -1,4 +1,6 @@
 use rusqlite::Connection;
+use rusqlite::types::Value as SqlValue;
+use serde_json::Value;
 
 use super::scope::Scope;
 use crate::Result;
@@ -28,6 +30,7 @@ pub(crate) const COLUMNS: &[&str] = &[
     "no_repo",
     "pr_per_subtask",
     "verify",
+    "reshaped",
     "version",
     "created_at",
     "updated_at",
@@ -35,7 +38,7 @@ pub(crate) const COLUMNS: &[&str] = &[
 
 const SELECT: &str = "SELECT id, parent_id, ord, title, brief, acceptance, phase, archived_at, intent, \
     model, effort, size, leader_run_id, picked_run_id, repo, is_option, no_repo, \
-    pr_per_subtask, verify, version, created_at, updated_at FROM tasks";
+    pr_per_subtask, verify, reshaped, version, created_at, updated_at FROM tasks";
 
 pub(crate) fn find_task(conn: &Connection, id: &str) -> Result<Option<Task>> {
     select_one(conn, &format!("{SELECT} WHERE id = ?1"), &[&id])
@@ -63,12 +66,24 @@ pub(crate) fn children_of(conn: &Connection, parent_id: Option<&str>) -> Result<
     )
 }
 
+/// The one field that is a list stands in its column as JSON text ([`Task::reshaped`] reads both).
+pub(crate) fn columns(obj: &Obj) -> Result<Vec<(String, SqlValue)>> {
+    match obj.get("reshaped") {
+        Some(list @ Value::Array(_)) => {
+            let mut obj = obj.clone();
+            obj.insert("reshaped".into(), Value::String(list.to_string()));
+            to_columns(&obj, COLUMNS)
+        }
+        _ => to_columns(obj, COLUMNS),
+    }
+}
+
 pub(crate) fn insert_task(conn: &Connection, task: &Task) -> Result<()> {
-    insert_row(conn, "tasks", &to_columns(&to_obj(task)?, COLUMNS)?)
+    insert_row(conn, "tasks", &columns(&to_obj(task)?)?)
 }
 
 pub(crate) fn write_task(conn: &Connection, id: &str, patch: &Obj) -> Result<()> {
-    update_row(conn, "tasks", id, &to_columns(patch, COLUMNS)?)
+    update_row(conn, "tasks", id, &columns(patch)?)
 }
 
 /// The task and all its descendants, root first.

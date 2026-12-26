@@ -26,8 +26,8 @@ use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
 use crate::domains::app_language::answer_in;
 use crate::domains::captain::pr_words::{
-    Action, Said, card_refusal, holds_up, is_named, is_of_others, is_pr, is_the_yes,
-    promises_to_solve, refusal, says_to_solve, speaks_of_merging, takes_back,
+    Action, Said, card_refusal, holds_up, is_named, is_of_others, is_only_of_others, is_pr,
+    is_the_yes, promises_to_solve, refusal, says_to_solve, speaks_of_merging, takes_back,
 };
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::is_offline;
@@ -164,7 +164,7 @@ fn order(
         let message = items
             .iter()
             .filter(|m| spoken(m, items) && m.created_at.as_str() > at && !of_card(m))
-            .any(|m| takes_back(&m.body, p.action));
+            .any(|m| takes_back(&m.body, p.action) && !is_only_of_others(&m.body, &p.url));
         let card = cards.iter().any(|a| {
             let later = a.answered_at.as_deref().is_some_and(|t| t > at);
             let answer = a.answer.as_deref().unwrap_or_default();

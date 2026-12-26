@@ -63,7 +63,7 @@ fn names(method: &str, key: &str) -> Option<Names> {
     match key {
         "id" if method.starts_with("run.") => Some(Names::Run),
         "id" if method.starts_with("watch.") => Some(Names::Watch),
-        "id" | "parentId" | "newParentId" | "taskId" | "blockerId" | "blockedId" => {
+        "id" | "into" | "parentId" | "newParentId" | "taskId" | "blockerId" | "blockedId" => {
             Some(Names::Task)
         }
         "runId" => Some(Names::Run),
@@ -529,6 +529,7 @@ mod tests {
                 "task.move",
                 json!({"id": "t_grand", "newParentId": "t_other"}),
             ),
+            ("task.merge", json!({"id": "t_grand", "into": "t_other"})),
         ] {
             let err = check(&t, method, &p).unwrap_err();
             assert!(
@@ -630,6 +631,9 @@ mod tests {
                     // The browser domain refuses a task of another tree; a worker looks at its
                     // leader's mockup, which is above its own subtree.
                     || (method, id.as_str()) == ("browser.check", ".mockup")
+                    // Refused unless that task waits for `id`, in the same tree: all it can do is let
+                    // it start (`git/worktrees/hand_on.rs`).
+                    || (method, id.as_str()) == ("task.handOn", ".to")
                     // Says where the page shows a decision. Nothing is read from that task or
                     // done to it, and the page looks for it only in the plan's own tree.
                     || (method, id.as_str()) == ("plan.setParts", ".parts.decisions.task");
