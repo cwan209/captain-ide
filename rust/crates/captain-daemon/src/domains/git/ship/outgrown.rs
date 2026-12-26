@@ -443,7 +443,7 @@ pub(super) fn agent_note(
             "Run `git fetch {remote} {base}` and `git merge {at}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{at}` and `git diff HEAD...{at}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push."
         ),
         Trouble::Ci => format!(
-            "Find out which check fails and why ({}), fix the cause here and commit. If the failure has nothing to do with this task's change, change nothing and say so in the evidence.",
+            "Find out which check fails and why ({}), fix the cause here and commit. If the failure has nothing to do with this task's change, change nothing here. Where it came from outside the code (the network, a runner, a service that was away), run the failed jobs again, once: `gh run rerun <run id> --failed`, then `gh run watch <run id>` until they end. Say in the evidence what failed and how the second try ended.",
             o.detail_hint()
         ),
         Trouble::Review => {
