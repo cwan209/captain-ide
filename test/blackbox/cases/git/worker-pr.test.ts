@@ -91,10 +91,13 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
   });
 
   // Real Claude, 12/26: the person had pushed the task's commit to their own PR, and got a second PR.
+  // It was the same when they had merged theirs before the task was checked (12/26).
   test.each([
-    ['fix-key', 0],
-    ['quoll/another-task-1a2b', 1],
-  ])('work that the open PR of %s has already gets %i more', async (headRef, more) => {
+    ['open', 'fix-key', 0],
+    ['open', 'quoll/another-task-1a2b', 1],
+    ['merged', 'fix-key', 0],
+    ['reverted', 'fix-key', 1],
+  ])('work that the %s PR of %s has already gets %i more', async (how, headRef, more) => {
     const w = await world({
       github: { viewer: 'luke' },
       agents: { worker: 'commit-once', verifier: 'verify-pass' },
@@ -104,10 +107,24 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     await w.capJson`run start ${task.id}`;
     const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
     await until('the work', async () => (await intent()) === 'verify');
-    const headSha = execFileSync('git', ['-C', w.repo, 'rev-parse', branchOf(task)], {
-      encoding: 'utf8',
-    }).trim();
-    w.github?.set([{ repo: 'acme/app', number: 6, title: 'Say hi', headRef, headSha }]);
+    const git = (dir: string, ...args: string[]) =>
+      execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
+    const headSha = git(w.repo, 'rev-parse', branchOf(task));
+    const pr = { repo: 'acme/app', number: 6, title: 'Say hi', headRef, headSha };
+    if (how === 'open') w.github?.set([pr]);
+    else {
+      // GitHub squashes: main gets another commit than the task has.
+      const squash = join(w.home, '..', 'squash');
+      git(w.repo, 'push', '-q', 'origin', `${headSha}:refs/heads/${headRef}`);
+      execFileSync('git', ['clone', '-q', '-b', 'main', w.remote, squash]);
+      const me = ['-c', 'user.name=luke', '-c', 'user.email=luke@example.com'];
+      git(squash, 'merge', '-q', '--squash', `origin/${headRef}`);
+      git(squash, ...me, 'commit', '-qm', 'Say hi (#6)');
+      const mergeSha = git(squash, 'rev-parse', 'HEAD');
+      if (how === 'reverted') git(squash, ...me, 'revert', '--no-edit', 'HEAD');
+      git(squash, 'push', '-q', 'origin', 'main');
+      w.github?.set([{ ...pr, state: 'MERGED', mergeSha }]);
+    }
     await w.capJson`task verify ${task.id}`;
     const shipped = more === 0 ? 'gets no PR of its own' : 'PR attached';
     await until('it to ship', async () =>

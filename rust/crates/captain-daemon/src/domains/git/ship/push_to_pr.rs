@@ -311,9 +311,8 @@ impl ShipTrees {
             "--limit",
             "200",
         ];
-        let found = gh_read::ask(&args, &self.gh(repo_p).await).await?;
-        let open: Vec<Open> =
-            serde_json::from_str(found.as_deref().unwrap_or_default()).unwrap_or_default();
+        let found = gh_read::about_named(&args, &self.gh(repo_p).await).await?;
+        let open: Vec<Open> = serde_json::from_str(&found).unwrap_or_default();
         open.into_iter().find(|p| p.url == url).ok_or_else(|| {
             refuse(
                 ErrorCode::NotFound,

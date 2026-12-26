@@ -3,6 +3,7 @@
 //! reacting to changes is the subscriptions domain's (it listens to `source.observed` events).
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -183,6 +184,10 @@ impl Sources {
     #[must_use]
     pub(super) fn now_ms(&self) -> i64 {
         self.rt.clock.now_ms()
+    }
+
+    pub(super) fn home(&self) -> &Path {
+        &self.rt.config.home
     }
 
     pub fn store(&self) -> &Arc<Store> {

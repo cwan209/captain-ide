@@ -136,6 +136,7 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     await until('the work', async () => (await intent()) === 'verify');
     const tip = ['-C', w.repo, 'rev-parse', branchOf(first)];
     const headSha = execFileSync('git', tip, { encoding: 'utf8' }).trim();
+    execFileSync('git', ['-C', w.repo, 'push', '-q', 'origin', `${headSha}:refs/heads/fix-key`]);
     const look = async (state: 'OPEN' | 'MERGED') => {
       w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'fix-key', headSha, state }]);
       await w.capJson`source poll gh-mine`;

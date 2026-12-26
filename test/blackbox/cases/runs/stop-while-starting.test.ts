@@ -2,7 +2,6 @@
 // cancelled) while it waited its turn got its process all the same: shown as killed, it worked on
 // unseen, and it held the start queue for 15 s. A daemon stopping at such a moment could hang for good
 // behind an agent let out after the stop began. Rust only: the TS daemon is frozen.
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +15,7 @@ import {
   type World,
 } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
+import { pathWithSlowPs } from '../../slow-ps.ts';
 
 afterEach(closeAllWorlds);
 
@@ -124,12 +124,7 @@ describe.skipIf(!realDaemonAvailable())(
     );
 
     test('stopped with its process just up: it is gone when the stop answers', async () => {
-      // After the spawn the daemon asks `ps` for the start time, and only then the run's row says
-      // that it runs. Slow, as on a busy machine.
-      const slow = mkdtempSync(join(tmpdir(), 'slow-ps-'));
-      const ps = spawnSync('sh', ['-c', 'command -v ps']).stdout.toString().trim();
-      writeFileSync(join(slow, 'ps'), `#!/bin/sh\nsleep 2\nexec ${ps} "$@"\n`, { mode: 0o755 });
-      const path = `${slow}:${process.env['PATH'] ?? '/usr/bin:/bin'}`;
+      const path = pathWithSlowPs(2);
       const w = await world({ agents: { worker: 'idle' }, env: { PATH: path } });
       const task = await newTask(w, 'Stopped');
       const start = w.cap`run start ${task}`;

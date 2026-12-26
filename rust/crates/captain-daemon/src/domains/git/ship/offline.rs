@@ -91,7 +91,10 @@ const SIGNED_OUT_NOTE: &str = "gh is not signed in to GitHub: ";
 /// Whether a history entry says that a task is delivered later, by itself.
 pub(crate) fn waits_for_network(note: &str) -> bool {
     let note = note.strip_prefix("note: ");
-    note.is_some_and(|n| n.starts_with(AWAY_NOTE) || n.starts_with(SIGNED_OUT_NOTE))
+    note.is_some_and(|n| {
+        // The last is what a card says that Quoll goes on trying behind.
+        n.starts_with(AWAY_NOTE) || n.starts_with(SIGNED_OUT_NOTE) || n.ends_with(KEEPS_TRYING)
+    })
 }
 
 /// The last line of such a card. The desktop app reads it (`views/asks/quiet.rs`).
