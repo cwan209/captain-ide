@@ -213,6 +213,29 @@ mod tests {
         assert!(Path::new(&whole).join("courses.txt").exists());
     }
 
+    /// What an agent is told to do once the work it began on is finished: merge the branch.
+    #[tokio::test]
+    async fn work_merged_from_a_finished_task_is_not_ones_own() {
+        let f = fx();
+        let site = create(&f.store, json!({"title": "site"})).id;
+        let tables = sub(&f, "tables", &site);
+        let pages = sub(&f, "pages", &site);
+        waits(&f, &pages, &tables);
+        works(&f, &tables, "tables.txt", "one\n").await;
+        f.wt.hand_on(&tables, None).await.unwrap();
+        let at = works(&f, &pages, "app.txt", "app\n").await;
+        works(&f, &tables, "tables.txt", "one\ntwo\n").await;
+        set_intent(&f.store, &tables, TaskIntent::Done);
+        assert!(f.wt.integrate(&site).await.unwrap().is_empty());
+        let theirs = f.wt.branch_of(&tables);
+        sh_git(Path::new(&at), &["merge", "-q", "--no-edit", &theirs]);
+
+        let own = f.wt.own_work_of(&pages).await.unwrap().unwrap();
+        assert_eq!(own.landed, []);
+        let changed = ["diff", "--name-only", &own.base, "HEAD"];
+        assert_eq!(sh_git(Path::new(&at), &changed).trim(), "app.txt");
+    }
+
     /// The skeleton handed on, then took in the rest of the tables, which its part has too: the two
     /// branches share that commit as well, and it is the newer one.
     #[tokio::test]
@@ -240,6 +263,17 @@ mod tests {
 
         let path = f.wt.ensure(&courses).await.unwrap().path;
         assert!(Path::new(&path).join("app.txt").exists());
+
+        // And the rest of the tables is not what the skeleton's agent did.
+        let own = f.wt.own_work_of(&skeleton).await.unwrap().unwrap();
+        let mut ranges = own.landed;
+        ranges.push((own.base, "HEAD".into()));
+        let mut changed = String::new();
+        for (from, to) in &ranges {
+            let diff = ["diff", "--name-only", from, to];
+            changed += &sh_git(Path::new(&at), &diff);
+        }
+        assert_eq!(changed.trim(), "app.txt");
     }
 
     #[tokio::test]

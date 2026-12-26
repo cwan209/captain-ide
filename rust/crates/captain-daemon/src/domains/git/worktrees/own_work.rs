@@ -49,11 +49,10 @@ impl Worktrees {
         let tip = format!("refs/heads/{}", rec.branch);
         let mut base = rec.base_sha.clone();
         for other in others {
-            let fork = self.raw(repo, &["merge-base", &other, &tip]).await;
-            let fork = fork.stdout.trim();
+            let fork = self.shared_with(repo, &other, &tip).await;
             // Never an older one: the other branch was rewritten, or is behind.
-            if !fork.is_empty() && fork != base && self.within(repo, &base, fork).await {
-                fork.clone_into(&mut base);
+            if !fork.is_empty() && fork != base && self.within(repo, &base, &fork).await {
+                base = fork;
             }
         }
         // Its own commits got there without a landing on record: there is nothing to start from.
@@ -62,6 +61,24 @@ impl Worktrees {
             base.clone_from(&rec.base_sha);
         }
         self.after_brought_in(rec, base).await
+    }
+
+    /// Where what the branch `tip` shares with `other` ends. An agent told to merge the finished work
+    /// of another task, which `other` has too, leaves two such commits: where it began, and the other
+    /// task's. From either one alone the other task's changes count as its own, so it is a commit
+    /// that has both (random test, 12/26).
+    pub async fn shared_with(&self, repo: &Path, other: &str, tip: &str) -> String {
+        let forks = self.raw(repo, &["merge-base", "--all", other, tip]).await;
+        let mut forks = forks.stdout.lines();
+        let mut all = forks.next().unwrap_or_default().to_owned();
+        for fork in forks {
+            // Two that conflict, or a git too old to say: as before, the one git names.
+            let both = self.merged_commit(repo, &all, fork, None, "base").await;
+            if let Ok(Ok(both)) = both {
+                all = both;
+            }
+        }
+        all
     }
 
     /// The same for a subtask with its own PR once something was merged in. Its parent's branch says
@@ -199,7 +216,8 @@ impl Worktrees {
             .collect()
     }
 
-    /// A merged subtask whose branch never got anything from its parent's: one diff shows it all.
+    /// A merged subtask whose branch never got anything from its parent's or another task's: one diff
+    /// shows it all.
     async fn only_its_own(
         &self,
         rec: &WorktreeRecord,
@@ -216,6 +234,11 @@ impl Worktrees {
             if self.within(repo, to, &rec.branch).await {
                 return Ok(false);
             }
+        }
+        let range = format!("{}..{}", rec.base_sha, rec.branch);
+        let took = ["rev-list", "--first-parent", "--merges", "-n1", &range];
+        if !self.raw(repo, &took).await.stdout.trim().is_empty() {
+            return Ok(false);
         }
         let fork = self.raw(repo, &["merge-base", from, &rec.branch]).await;
         Ok(fork.stdout.trim() == rec.base_sha)
