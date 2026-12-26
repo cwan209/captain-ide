@@ -54,6 +54,14 @@ static DOUBTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?i)该|大概|估计|可能|好像|似乎|差不多|早|又|快\s*合|自动|昨|有点|问题|毛病|坏|错|\b(?:bugs?|broken|wrong|issues?|problems?|should|probably|maybe)\b",
     )
 });
+/// It stays open, or is somebody's to look at first. "#41 留着，都合了吧" merged #41, and "合之前问我" and "Rosa
+/// 看过再合" beside a list held up none of it (8582 made-up sentences, 12/26).
+static KEPT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)留(?:[^言意神]|$)|放着|除|例外|看过\s*(?:就|才)?\s*合|合并?(?:之|以)?前|的话|",
+        r"\b(?:waits?|waiting|keep|leave|hold|skip|except|stays?|belongs?|for (?:now|later))\b",
+    ))
+});
 /// What makes the rest of its sentence wait, also when it stands with another PR: "如果 #42 没冲突，#41
 /// 就合了吧".
 static WAITS: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -229,7 +237,7 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
         let said = without(&PRAISE, part);
         matches(&SPOILS, part)
             || matches(&OF_SOMETHING_ELSE, part)
-            || [&NOT, &DOUBTS].iter().any(|re| matches(re, &said))
+            || [&NOT, &DOUBTS, &KEPT].iter().any(|re| matches(re, &said))
     };
     let words = replaced(&INTO_MAIN, &spaced(words), "合并");
     let mut ordered = false;
@@ -240,6 +248,8 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
         let parts: Vec<&str> = sentence.split(PARTS).collect();
         // Whom each part is about: the PRs it names, or else those of the part before.
         let mut about: Vec<String> = Vec::new();
+        // Nothing was said about those but that they are fine.
+        let mut only_fine = true;
         for (i, part) in parts.iter().enumerate() {
             let Some(names) = named(part, url, said) else {
                 return false;
@@ -247,6 +257,7 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
             let carried = names.is_empty();
             if !carried {
                 about = names;
+                only_fine = true;
             }
             let others = !about.is_empty() && !about.iter().any(|n| n == number);
             if others {
@@ -267,7 +278,22 @@ pub(super) fn is_ordered(words: &str, said: &Said<'_>, url: &str) -> bool {
             if (ACTIONS.iter()).any(|a| *a == Action::Close && a.asked_for(&plain)) {
                 return false;
             }
-            if about.is_empty() || !Action::Merge.asked_for(part) {
+            if !Action::Merge.asked_for(part) {
+                only_fine &= !says_more(&plain);
+                // "合之前问我" is about the merge as well.
+                if part.contains('合') {
+                    return false;
+                }
+                continue;
+            }
+            // "都" behind a part of its own is not only for the one named there.
+            if carried && !only_fine && matches(&EACH, part) {
+                return false;
+            }
+            if about.is_empty() {
+                if says_more(&plain) {
+                    return false;
+                }
                 continue;
             }
             // A list has words around it that say how: "手册从 #3 到 #12 按顺序都合了吧".
@@ -360,6 +386,34 @@ mod tests {
             ("Merge #41, then #42. Leave #43 for now", vec![41]),
             ("I looked at #42 and it is fine, merge it", vec![42]),
             ("#41 没什么要改的了", vec![]),
+        ] {
+            assert_eq!(merged(words, None), prs, "{words}");
+        }
+    }
+
+    #[test]
+    fn what_stands_around_a_list_holds_it_up_too() {
+        for words in [
+            "#41 到 #43 都合了，合之前问我",
+            "合之前问我 把 #41 到 #43 都合了",
+            "Rosa 看过再合，把 #41 到 #43 都合了",
+            "把 #41 到 #43 都合了。没问题的话",
+            "#41 和 #42 留着，#43 也留着，都合了吧",
+        ] {
+            assert_eq!(merged(words, None), Vec::<u32>::new(), "{words}");
+        }
+        for words in [
+            "#41 留着，都合了吧",
+            "#41 留给 Ines，都合了吧",
+            "#41 waits for Rosa，都合了吧",
+            "#41 留着，合了吧",
+        ] {
+            assert!(!merged(words, None).contains(&41), "{words}");
+        }
+        for (words, prs) in [
+            ("#41 没问题，都合了吧", vec![41]),
+            ("我都看过了，把 #41 到 #43 都合了", vec![41, 42, 43]),
+            ("#41 和 #42 我看过了，都合了吧", vec![41, 42]),
         ] {
             assert_eq!(merged(words, None), prs, "{words}");
         }
