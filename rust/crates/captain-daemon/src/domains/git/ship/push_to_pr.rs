@@ -16,9 +16,14 @@ use serde::{Deserialize, Serialize};
 
 use super::{ShipTrees, gh_read};
 use crate::domains::git::cmd::git;
+use crate::domains::git::send_back::logged;
 use crate::domains::git::worktrees::is_task_branch;
-use crate::domains::subscriptions::pr_links::{PrLinks, prs_in};
+use crate::domains::subscriptions::pr_links::{PrLinks, prs_in, record_pr};
 use crate::run_control::short_id;
+
+/// In the note about the PR a task's commits went to; shipping finds that PR by it.
+const WENT: &str = "its commits went there, as the person asked";
+const MOVED: &str = "somebody pushed to";
 
 #[derive(Debug, Deserialize)]
 pub struct Params {
@@ -184,12 +189,11 @@ impl ShipTrees {
         let pushed = self
             .push_there(&task, repo_p, branch, &default, number)
             .await?;
-        PrLinks::new(std::sync::Arc::clone(&self.store), None).attach(
-            &task.id,
-            &key,
-            &url,
-            "its commits went there, as the person asked",
-        )?;
+        let links = PrLinks::new(std::sync::Arc::clone(&self.store), None);
+        // Attached for another reason before, it has no note yet that says so.
+        if !links.attach(&task.id, &key, &url, WENT)? && self.went_to(&task.id)?.is_none() {
+            self.note(&task.id, format!("PR attached ({WENT}): {url}"))?;
+        }
         tracing::info!(
             task = task.id,
             url,
@@ -202,6 +206,64 @@ impl ShipTrees {
             head_sha: pushed.0,
             pushed: pushed.1,
         })
+    }
+
+    /// The PR the task's commits went to with [`Self::push_to_pr`].
+    fn went_to(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
+        let notes = logged(&self.store, task_id)?;
+        let last = notes.iter().rev().find(|t| t.contains(WENT));
+        Ok(last.and_then(|t| Some(prs_in(t).into_iter().next()?.1)))
+    }
+
+    /// A finished task's commits since its last push go to that PR too: it got a second one with the
+    /// person's own commits in it when its agent did not run the command again (12/26). `true` when
+    /// the task needs no PR of its own.
+    pub(super) async fn went_there(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+    ) -> Result<bool, CaptainError> {
+        let Some(url) = self.went_to(&task.id)? else {
+            return Ok(false);
+        };
+        // They may have said since to leave it alone.
+        if !is_named(&self.store.query(|c| c.persons_words(&task.id))?, &url) {
+            return Ok(false);
+        }
+        let pr = match self.open_there(repo_p, &url).await {
+            Ok(pr) => pr,
+            Err(e) if e.body.code == ErrorCode::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let theirs = &pr.head_ref_name;
+        let default = self.worktrees.default_branch(repo_p).await;
+        let number = url.rsplit('/').next().unwrap_or_default();
+        match self
+            .push_there(task, repo_p, theirs, &default, number)
+            .await
+        {
+            Ok(_) => {
+                record_pr(&self.store, &task.id, &url);
+                self.note(
+                    &task.id,
+                    format!("{branch} gets no PR of its own: its work is on {url}."),
+                )?;
+            }
+            // Trying again only meets the same commits.
+            Err(e) if e.body.message.starts_with(MOVED) => self.ask_offering(
+                task,
+                &format!(
+                    "The task's latest commits are not on {url} yet: {MOVED} {theirs} meanwhile. Nothing is lost: they are on {branch} here. Merge {branch} into {theirs}, or reopen the task and say that it takes the new commits in."
+                ),
+                &[],
+            )?,
+            Err(e) => self.not_sent(
+                task,
+                &format!("The task's latest commits are not on {url} yet. {}", e.body.message),
+            )?,
+        }
+        Ok(true)
     }
 
     /// The open PR at `url`, when it is one of the repository at `repo_p`.
@@ -243,9 +305,7 @@ impl ShipTrees {
         let moved = || {
             refuse(
                 ErrorCode::Conflict,
-                format!(
-                    "somebody pushed to {branch} since this task took it in: nothing was pushed"
-                ),
+                format!("{MOVED} {branch} since this task took it in: nothing was pushed"),
                 ask_them(
                     number,
                     &format!(
