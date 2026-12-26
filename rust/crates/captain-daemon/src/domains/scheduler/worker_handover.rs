@@ -59,6 +59,17 @@ pub fn carried_over(
     is_card(ask, reason).then(|| (reason, ask.body.replace(&short_id(from), &short_id(to))))
 }
 
+fn waits(rest: &[String]) -> String {
+    if rest.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = rest.iter().map(|t| format!("\"{t}\"")).collect();
+    format!(
+        " If all that is left needs the rest of {}, end your turn and do not hand over yet: you are told when it is done.",
+        names.join(", ")
+    )
+}
+
 /// Whether `ask` is this module's card for `reason`, also one from before cards had a reason.
 fn is_card(ask: &Ask, reason: AskReason) -> bool {
     let said = if reason == AskReason::WorkerBlocked {
@@ -208,11 +219,21 @@ impl WorkerHandover {
         if self.over(&run, &task)? {
             return Ok(());
         }
+        // It began on the first part of others' work, and is told when the rest is there: one that
+        // tries the finished whole has nothing to hand over before that.
+        let rest = self.store.query(|c| c.task_rest_to_come(&task.id))?;
+        if told == Told::Reminded && !rest.is_empty() && failing.is_none() {
+            return Ok(());
+        }
         if told == Told::Nothing {
             self.set_told(&run.id, Told::Reminded);
             let text = format!(
-                "[capi] Your turn ended and \"{}\" is still todo. If the work is done and committed, hand it over: `capi task set {} --intent verify --expect-version {}`. If you are stuck or need a decision, ask: `capi ask create --task-id {} --body \"…\"`. Otherwise carry on.",
-                task.title, task.id, task.version, task.id
+                "[capi] Your turn ended and \"{}\" is still todo. If the work is done and committed, hand it over: `capi task set {} --intent verify --expect-version {}`. If you are stuck or need a decision, ask: `capi ask create --task-id {} --body \"…\"`. Otherwise carry on.{}",
+                task.title,
+                task.id,
+                task.version,
+                task.id,
+                waits(&rest)
             );
             rc.send_to_run(&run.id, &text, Origin::System).await?;
             return Ok(());

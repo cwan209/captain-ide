@@ -17,14 +17,22 @@ use super::Tasks;
 use crate::events::Committed;
 use crate::run_control::short_id;
 
-/// A task that others may build on, opened again or done.
+/// What became of a task that others may build on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Now {
+    OpenAgain,
+    Done,
+    Cancelled,
+}
+
+/// A task that others may build on, and what became of it.
 #[derive(Debug)]
 struct Turn {
     task: String,
     /// Who did it, and when.
     actor: String,
     at: String,
-    done: bool,
+    now: Now,
 }
 
 fn turns(batch: &Committed) -> Vec<Turn> {
@@ -35,16 +43,17 @@ fn turns(batch: &Committed) -> Vec<Turn> {
         .filter(|e| e.entity == "task" && text(e.json.get("type")) == "task.updated")
         .filter_map(|e| {
             let intent = |side: &str| text(e.json.pointer(&format!("/payload/{side}/intent")));
-            let done = match (intent("before").as_str(), intent("after").as_str()) {
-                ("done", "todo") => false,
-                (before, "done") if before != "done" => true,
+            let now = match (intent("before").as_str(), intent("after").as_str()) {
+                ("done", "todo") => Now::OpenAgain,
+                (before, "done") if before != "done" => Now::Done,
+                (before, "cancelled") if before != "cancelled" => Now::Cancelled,
                 _ => return None,
             };
             Some(Turn {
                 task: e.entity_id.clone(),
                 actor: text(e.json.get("actor")),
                 at: text(e.json.get("ts")),
-                done,
+                now,
             })
         })
         .collect()
@@ -74,17 +83,19 @@ impl Tasks {
         }
         let id = short_id(&t.task);
         for (run, theirs) in runs {
-            let text = if t.done {
-                format!(
+            let text = match t.now {
+                Now::Done => format!(
                     "[capi] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
                     self.place_of(&tree, &theirs)
                         .await
                         .where_it_is(&t.task, &self.worktrees.branch_of(&t.task))
-                )
-            } else {
-                format!(
+                ),
+                Now::Cancelled => format!(
+                    "[capi] Task {id} \"{title}\", which your task builds on, was cancelled: nothing more comes of it. What you have of it stays on your branch. Go on without the rest, and say what is missing when you hand over."
+                ),
+                Now::OpenAgain => format!(
                     "[capi] Task {id} \"{title}\", which your task builds on, was opened again: its result may change. See what is asked of it now (`capi task brief {id}`), and go on with what does not depend on that. You hear when it is done again."
-                )
+                ),
             };
             self.rt
                 .run_control()
