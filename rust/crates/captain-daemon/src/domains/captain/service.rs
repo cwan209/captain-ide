@@ -38,6 +38,7 @@ mod pr_after;
 mod pr_agreed;
 mod pr_awaited;
 mod pr_begun;
+mod pr_green;
 mod pr_grew;
 pub(super) mod pr_list;
 mod pr_promised;
@@ -156,6 +157,7 @@ pub struct Captain {
     ended_prs: pr_list::Ended,
     merge_refused: pr_when_ready::Refused,
     merge_promises: pr_promised::Promises,
+    merge_green: pr_green::Green,
     /// Answers Captain may not have heard yet, with who gave them (`answers.rs`).
     untold: InFlightFile<String>,
     unrecorded: unrecorded::Rows,
@@ -202,6 +204,7 @@ impl Captain {
         let ended_prs = pr_list::Ended::new(&opts.home);
         let merge_refused = pr_when_ready::Refused::new(&opts.home);
         let merge_promises = pr_promised::Promises::new(&opts.home);
+        let merge_green = pr_green::Green::new(&opts.home);
         Arc::new_cyclic(|me| Self {
             rt,
             store,
@@ -239,6 +242,7 @@ impl Captain {
             ended_prs,
             merge_refused,
             merge_promises,
+            merge_green,
             untold,
             unrecorded,
             pr_orders,
