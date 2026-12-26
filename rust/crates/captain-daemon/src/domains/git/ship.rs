@@ -405,6 +405,9 @@ impl ShipTrees {
             record_pr(&self.store, &task.id, &url);
             return Ok(None);
         }
+        if self.went_there(task, repo_p, branch).await? {
+            return Ok(None);
+        }
         let text = self.whole_text(task, repo_p, base).await?;
         let hook = self.skipped_hook(repo_p).await;
         let body = signed(By::Captain, &text.title, &text.body);
