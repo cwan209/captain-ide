@@ -68,6 +68,8 @@ describe.skipIf(!realDaemonAvailable())('the disk fills up', { timeout: 120_000 
   // #581: every finished Rust task kept about 11 GB of build output until it was archived.
   test('getting full: the build output of a finished task goes, an open one keeps its own', async () => {
     const { w, free } = await worldOnDisk(90_000);
+    // For whom git lists no untracked files, it named no ignored ones either (12/26).
+    writeFileSync(join(w.home, '..', '.gitconfig'), '[status]\n\tshowUntrackedFiles = no\n');
     const { root, kids } = await approvedTree(w, ['A', 'B']);
     const [a, b] = Object.values(kids);
     if (!a || !b) throw new Error('no subtasks');
