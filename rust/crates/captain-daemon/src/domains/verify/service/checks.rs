@@ -328,7 +328,8 @@ mod tests {
     fn slow() -> Child {
         let mut c = Command::new("sh");
         std::os::unix::process::CommandExt::process_group(&mut c, 0);
-        c.args(["-c", "sleep 60 & wait"]).spawn().unwrap()
+        // A bare `wait` succeeds when `sleep` is ended a moment before the shell (CI, 12/26).
+        c.args(["-c", "sleep 60 & wait $!"]).spawn().unwrap()
     }
 
     async fn noted(home: &Path, child: &Child) -> ProcRef {
