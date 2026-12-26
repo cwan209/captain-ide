@@ -221,3 +221,33 @@ async fn the_build_output_of_an_ended_evals_variants_goes_too() {
     );
     assert!(targets.iter().all(|t| !t.exists()));
 }
+
+/// A power cut left git's lock in the variant's worktree: the rename went half through, and the
+/// next pick took that for all of it.
+#[tokio::test]
+async fn a_pick_cut_by_a_leftover_lock_ends_on_the_tasks_branch() {
+    let f = fx();
+    let t = create(&f.store, json!({"title": "t"}));
+    let base = sh_git(f.wt.workspace(), &["rev-parse", "HEAD"]);
+    let (_, v) = trial(&f, &t.id, &base, 1);
+    let (p1, b1) = v[0].clone();
+    commit_file(Path::new(&p1), "one.txt", "1\n");
+    let git_dir = sh_git(Path::new(&p1), &["rev-parse", "--absolute-git-dir"]);
+    let lock = Path::new(&git_dir).join("HEAD.lock");
+    std::fs::write(&lock, "").unwrap();
+    for _ in 0..2 {
+        let e =
+            f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &base)
+                .await
+                .unwrap_err();
+        assert!(e.body.message.contains("HEAD.lock"), "{e:?}");
+    }
+    std::fs::remove_file(&lock).unwrap();
+    let w =
+        f.wt.adopt_variant(&t.id, Path::new(&p1), &b1, &base)
+            .await
+            .unwrap();
+    let here = Path::new(&w.path);
+    assert_eq!(sh_git(here, &["branch", "--show-current"]), w.branch);
+    assert_eq!(sh_git(here, &["status", "--porcelain"]), "");
+}

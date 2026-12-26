@@ -1,0 +1,5 @@
+# Leaves its last change uncommitted, and the lock a git cut off by a power cut leaves behind.
+steps:
+  - sh: echo one > one.txt && git add one.txt && git commit -qm one
+  - sh: echo two > two.txt && touch "$(git rev-parse --absolute-git-dir)/HEAD.lock"
+  - stop: Done.

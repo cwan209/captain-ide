@@ -239,6 +239,21 @@ impl Trials {
         });
     }
 
+    /// Commits what a variant left uncommitted; why that could not be done. A pick gives what is
+    /// committed, so a check of the directory would pass more than that.
+    async fn not_committed(&self, path: &Path, base: &str) -> Result<Option<String>, CaptainError> {
+        let committed = self.worktrees.commit_leftovers(path).await;
+        // Says it better when the repository itself is gone.
+        self.worktrees.comparable(path, base).await?;
+        Ok(committed.err().map(|e| {
+            format!(
+                "Its last changes could not be committed, so they are only in {}: {}",
+                path.display(),
+                e.body.message
+            )
+        }))
+    }
+
     async fn collect(
         self: &Arc<Self>,
         trial_id: &str,
@@ -282,10 +297,18 @@ impl Trials {
                 tracing::warn!(trial = trial_id, variant = k, error = %e, "a variant's commits may not be on its branch");
             }
         }
-        if let Err(e) = self.worktrees.commit_leftovers(path).await {
-            tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
+        if let Some(why) = self.not_committed(path, base).await? {
+            tracing::warn!(
+                trial = trial_id,
+                variant = k,
+                why,
+                "a variant cannot be judged"
+            );
+            let judged = Judged::unchecked(&why);
+            return self
+                .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
+                .await;
         }
-        self.worktrees.comparable(path, base).await?;
         let (files, _, _) = self.worktrees.diff_size(path, &full.trial.base_sha).await;
         if files == 0 {
             // Nothing to judge: a verifier shown a finished base would pass the empty work.

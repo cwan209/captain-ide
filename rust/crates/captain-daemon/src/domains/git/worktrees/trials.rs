@@ -8,11 +8,12 @@ use captain_core::{RecordWorktreeParams, TrialState};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
-use super::pin::{check_registered, check_registered_as, pin_repo};
+use super::pin::{check_registered, check_registered_as, pin_repo, pin_worktree, pin_worktree_as};
 use super::saved::Snapshot;
 use super::{
     EnsuredWorktree, OnBranch, Worktrees, is_trial_branch, lock_for, same_path, validation,
 };
+use crate::domains::git::cmd::{GitOptions, GitPin, git_ok};
 
 fn cleaned_up(branch: &str) -> CaptainError {
     CaptainError::new(
@@ -253,6 +254,8 @@ impl Worktrees {
                 self.g(repo_p, &["branch", "-m", from_branch, &branch])
                     .await?;
             }
+            self.on_renamed(task_id, repo_p, Path::new(&path), from_branch, &branch)
+                .await?;
             return self.record_adopted(task_id, &repo, &path, &branch, base_sha);
         }
         if !from_exists {
@@ -328,6 +331,35 @@ impl Worktrees {
         }
         tracing::info!(task_id, from_branch, path, "trial variant adopted");
         self.record_adopted(task_id, &repo, &path, &branch, base_sha)
+    }
+
+    /// Git renames the branch first and the worktree's HEAD after it. Cut in between, or with a lock
+    /// a killed git left, HEAD names a branch that is gone, and what the next agent commits there
+    /// starts a history of its own.
+    async fn on_renamed(
+        &self,
+        task_id: &str,
+        repo: &Path,
+        path: &Path,
+        from: &str,
+        to: &str,
+    ) -> Result<(), CaptainError> {
+        if self.branch_at(repo, path).await.as_deref() != Some(from) {
+            return Ok(());
+        }
+        // Pinned here: nothing is recorded for the directory yet.
+        let moved = self.moved_variant_name(task_id, repo, path);
+        let pin = match &moved {
+            Some(name) => pin_worktree_as(repo, path, name),
+            None => pin_worktree(repo, path),
+        };
+        let options = GitOptions {
+            pin: Some(pin.unwrap_or_else(GitPin::Refused)),
+            ..self.git_options(repo)
+        };
+        let to = format!("refs/heads/{to}");
+        git_ok(path, &["symbolic-ref", "HEAD", &to], &options).await?;
+        Ok(())
     }
 
     pub(super) fn record_adopted(
