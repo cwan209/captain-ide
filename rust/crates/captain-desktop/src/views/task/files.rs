@@ -4,6 +4,7 @@
 //! tab. The folder comes from `code.dir`; when each was written is read from the disk, since the app
 //! runs on the machine the agents work on. Platform-free.
 
+use std::collections::HashSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::links::{Artifact, parse};
 use super::menu::calls::Call;
 use crate::store::model::ago;
 
@@ -135,6 +137,22 @@ fn kept(mut files: Vec<String>) -> Vec<String> {
     files.sort_by_key(|f| rank(f));
     files.truncate(MAX_READ);
     files
+}
+
+/// Which of `names` other tasks of the tree said are theirs (`artifact.list`). Without a repository
+/// the whole tree works in one folder, and a subtask showed its sibling's page as its own result.
+/// `other` says whether a task is one of those; what the subtask named too stays its own.
+#[must_use]
+pub fn of_others(listed: &Value, dir: &Path, other: impl Fn(&str) -> bool) -> HashSet<PathBuf> {
+    let all: Vec<Artifact> = parse(listed);
+    let inside = |a: &Artifact| {
+        let path = Path::new(&a.target);
+        path.strip_prefix(dir).unwrap_or(path).to_owned()
+    };
+    let (theirs, own): (Vec<_>, Vec<_>) = all.iter().partition(|a| other(&a.task_id));
+    let own: HashSet<PathBuf> = own.into_iter().map(inside).collect();
+    let theirs = theirs.into_iter().map(inside);
+    theirs.filter(|p| !own.contains(p)).collect()
 }
 
 /// Reads when each was written, best first. `since`: only files written after it, for a folder that
@@ -381,6 +399,18 @@ mod tests {
         let diff = json!({"files": [f("docs/Home.PNG", "added"), f("public/logo.png", "added"),
             f("shots/a.jpg", "modified"), f("REPORT.md", "added"), f("app/icon.svg", "added")]});
         assert_eq!(pictures(&diff), ["docs/Home.PNG"]);
+    }
+
+    #[test]
+    fn what_another_task_named_is_not_this_ones() {
+        let a = |task: &str, target: &str| json!({"id": "af", "taskId": task, "ref": target});
+        let listed = json!({"items": [a("t_b", "site/index.html"), a("t_b", "/w/plan.csv"),
+            a("t_a", "report.md"), a("t_b", "both.md"), a("t_a", "/w/both.md")]});
+        let of = of_others(&listed, Path::new("/w"), |t| t == "t_b");
+        let mut of: Vec<_> = of.iter().map(|p| p.display().to_string()).collect();
+        of.sort();
+        assert_eq!(of, ["plan.csv", "site/index.html"]);
+        assert!(of_others(&json!({}), Path::new("/w"), |_| true).is_empty());
     }
 
     #[test]

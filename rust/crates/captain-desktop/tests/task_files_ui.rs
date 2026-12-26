@@ -180,6 +180,53 @@ fn a_file_in_the_list_is_not_said_again_among_the_links(cx: &mut TestAppContext)
     });
 }
 
+/// The tree works in one folder: the page of `t_a` stood as the result of `t_b`.
+#[gpui_kit::test]
+fn a_file_another_subtask_named_is_not_in_the_list(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["index.html", "notes.md", "REPORT.md"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    let app = open(cx, dir.path(), true);
+    let root = dir.path().to_owned();
+    let made = |id: &str, task: &str, target: &str| json!({"id": id, "kind": "report", "ref": target, "title": id, "state": "final", "taskId": task});
+    let items = json!({"items": [
+        made("af_1", "t_a", "index.html"),
+        // The main task lists what the whole tree made once it is done.
+        made("af_2", "t_root", "REPORT.md"),
+    ]});
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    "code.tree" => json!({"files": ["index.html", "notes.md", "REPORT.md"]}),
+                    "code.dir" => json!({"path": root, "kind": "plain", "taskId": "t_b"}),
+                    "artifact.list" => items.clone(),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    let listed = |app: &support::TestApp, cx: &mut TestAppContext| {
+        support::wait(cx, 3000);
+        app.window(cx, |w, _| {
+            ["task-file-0", "task-file-1", "task-file-2"].map(|id| {
+                w.try_find(id)
+                    .and_then(|f| f.label().map(str::to_owned))
+                    .unwrap_or_default()
+            })
+        })
+    };
+    let mut data = app.store.read_with(cx, |s, _| s.data().clone());
+    data.bumps.insert("task".into(), 1);
+    app.set_data(cx, data);
+    let mut own = listed(&app, cx);
+    own.sort();
+    assert_eq!(own, ["", "REPORT.md", "notes.md"]);
+    app.go(cx, Route::task("t_root"));
+    assert!(listed(&app, cx).contains(&"index.html".to_owned()));
+}
+
 /// Up to eight pages are kept after someone leaves them. Each went on reading at every change, and
 /// the daemon was never done (12/23, ten agents at work).
 #[gpui_kit::test]
