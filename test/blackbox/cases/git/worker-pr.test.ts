@@ -135,8 +135,10 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
       env: { CAPTAIN_AUTO_VERIFY: '0', CAPTAIN_AUTO_PR: '1' },
     });
     const url = 'https://github.com/acme/app/pull/6';
+    // GitHub's machines have no name to commit with.
+    const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
     const git = (at: string, ...args: string[]) =>
-      execFileSync('git', ['-C', at, ...args], { encoding: 'utf8' }).trim();
+      execFileSync('git', ['-C', at, ...who, ...args], { encoding: 'utf8' }).trim();
     const theirs = (file: string) => {
       git(w.repo, 'checkout', '-q', '-B', 'notes', file === 'a.md' ? 'main' : 'origin/notes');
       writeFileSync(join(w.repo, file), `${file}\n`);
