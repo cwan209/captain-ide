@@ -269,6 +269,13 @@ impl Worktrees {
         if let Some(had) = self.handed_and_rewritten(repo, &branch, &above).await {
             return Some(had);
         }
+        if let Ok(Some(rec)) = self.record_of(&task.id)
+            && let Some(had) = self
+                .handed_before_a_move(repo, &branch, &above, &rec.base_sha)
+                .await
+        {
+            return Some(had);
+        }
         let args = ["merge-base", &own, &format!("refs/heads/{above}")];
         let fork = self.raw(repo, &args).await;
         (fork.code == 0).then(|| fork.stdout.trim().to_owned())
@@ -403,6 +410,47 @@ mod tests {
         let whole = dir(&f, &root).await;
         let engine = std::fs::read_to_string(whole.join("engine.txt")).unwrap();
         assert_eq!(engine, "2\n", "the newest, without a conflict");
+    }
+
+    /// Exploratory 12/26: the person moved a task that had handed on its work, into the part of one
+    /// that waited for it or into a third: both began without it and were told that they had it.
+    #[tokio::test]
+    async fn what_was_handed_on_is_there_after_the_task_is_moved() {
+        for into_its_part in [true, false] {
+            let f = fx();
+            let root = create(&f.store, json!({"title": "site"})).id;
+            let (base, pages) = (sub(&f, "base", &root), sub(&f, "pages", &root));
+            let third = sub(&f, "third", &root);
+            let (engine, page) = (sub(&f, "engine", &base), sub(&f, "page", &pages));
+            waits(&f, &page, &engine);
+            let at = dir(&f, &engine).await;
+            commit_file(&at, "engine.txt", "1");
+            f.wt.hand_on(&engine, None).await.unwrap();
+            commit_file(&at, "later.txt", "1");
+            let to = if into_its_part { &pages } else { &third };
+            let version = f.store.query(|c| c.task_row(&engine)).unwrap().version;
+            let p = json!({"id": engine, "newParentId": to, "expectVersion": version});
+            let p = serde_json::from_value(p).unwrap();
+            f.store
+                .command_as("user", |c, ctx| c.task_move(ctx, &p))
+                .unwrap();
+            let its = dir(&f, &page).await;
+            assert!(its.join("engine.txt").exists(), "{into_its_part}");
+            assert!(!its.join("later.txt").exists());
+            commit_file(&its, "page.txt", "1");
+            assert_eq!(own_files(&f, &page).await.trim(), "page.txt");
+
+            for id in [&page, &engine, &base, &third, &pages] {
+                set_intent(&f.store, id, TaskIntent::Done);
+            }
+            for part in [&pages, &third, &base, &root] {
+                assert!(f.wt.integrate(part).await.unwrap().is_empty());
+            }
+            let whole = dir(&f, &root).await;
+            for file in ["engine.txt", "later.txt", "page.txt"] {
+                assert!(whole.join(file).exists(), "{file}");
+            }
+        }
     }
 
     #[tokio::test]

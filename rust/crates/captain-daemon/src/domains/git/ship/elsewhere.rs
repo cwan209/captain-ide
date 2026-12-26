@@ -4,12 +4,15 @@
 
 use std::path::Path;
 
+use captain_core::Task;
 use captain_protocol::CaptainError;
 use serde::Deserialize;
 
+use super::again::Pr;
 use super::{ShipTrees, gh_read};
 use crate::domains::git::cmd::git;
 use crate::domains::git::worktrees::is_task_branch;
+use crate::domains::subscriptions::pr_links::record_pr;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,5 +62,44 @@ impl ShipTrees {
             }
         }
         Ok(None)
+    }
+
+    /// Whether the person's PR at `url`, which the task's commits went to, was merged or closed with
+    /// all of `branch` in it. It was merged half a minute before the task ended, and the task got a
+    /// second PR with the same work (real Claude, 12/26).
+    pub(super) async fn ended_with_it(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+        url: &str,
+    ) -> Result<bool, CaptainError> {
+        let fields = "number,url,state,headRefOid,baseRefName,mergeCommit,isCrossRepository";
+        let args = ["pr", "view", url, "--json", fields];
+        let Some(found) = gh_read::ask(&args, &self.gh(repo_p).await).await? else {
+            return Ok(false);
+        };
+        let Ok(pr) = serde_json::from_str::<Pr>(&found) else {
+            tracing::warn!(url, "gh pr view answered something else");
+            return Ok(false);
+        };
+        self.fetch_head(repo_p, &pr).await;
+        let tip = format!("refs/heads/{branch}");
+        if !self
+            .worktrees
+            .is_ancestor(repo_p, &tip, &pr.head_ref_oid)
+            .await
+        {
+            return Ok(false);
+        }
+        record_pr(&self.store, &task.id, url);
+        self.note(
+            &task.id,
+            format!(
+                "{branch} gets no PR of its own: all of its work was in {url}, which is {}.",
+                pr.state.to_lowercase()
+            ),
+        )?;
+        Ok(true)
     }
 }
