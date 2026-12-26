@@ -396,19 +396,29 @@ jobs:
         if (!ok) process.exit(1);
 
   hourly-report:
-    # Makes a red hourly run visible: the issue labelled ci-hourly names the commits since the last green
-    # hourly run, so the change that broke main can be found. A green run closes it.
+    # Makes a red hourly run visible: the issue labelled ci-hourly names the tests that fail for the first
+    # time and the PRs landed since the run before (scripts/red-main.ts). A green run closes it.
     needs: [changes, blackbox-rust, rust]
     if: always() && github.event_name != 'pull_request' && github.workflow == 'CI' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     permissions:
       issues: write
+      contents: read
+      actions: read
+      pull-requests: read
     steps:
+      # The whole history, without the files' contents: red-main.ts reads what each commit changed.
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - env:
           GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
           GREEN: ${{ needs.changes.outputs.last_green }}
           SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           failed=$(node -e 'const n=JSON.parse(process.env.NEEDS);console.log(Object.entries(n).filter(([,v])=>v.result!=="success"&&v.result!=="skipped").map(([k,v])=>k+": "+v.result).join(", "))')
@@ -422,6 +432,9 @@ jobs:
           range="since the last green heavy run (${GREEN:-none})"
           [ -n "$GREEN" ] && range="$range: https://github.com/$GITHUB_REPOSITORY/compare/$GREEN...$SHA"
           body=$(printf 'Heavy CI on main is red at %s.\n\nFailed: %s\nRun: %s\nCommits %s\n' "$SHA" "$failed" "$RUN_URL" "$range")
+          # Without the details the issue is still worth having.
+          details=$(ISSUE=$issue node scripts/red-main.ts) || details=
+          body=$(printf '%s\n\n%s\n' "$body" "$details")
           echo "$body" >> "$GITHUB_STEP_SUMMARY"
           gh api "repos/$GITHUB_REPOSITORY/labels" -f name=ci-hourly -f color=d73a4a >/dev/null 2>&1 || true
           if [ -n "$issue" ]; then

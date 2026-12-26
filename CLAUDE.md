@@ -68,7 +68,7 @@ the PRs other re-tests are about to land, about 4 min. If your permission checks
 counts check runs and commit statuses, and `mac-mini` is a status, so a list of check runs misses it. Screenshot baselines are the
 Mac mini's render (`--bless`). Pushes to main test nothing again: the Rust black-box suite
 and `rust` run on main at most once an hour when it moved, and before every release; a red run
-opens an issue labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs the
+opens an issue labelled `ci-hourly` with the newly failing tests and the PRs landed since the run before. So a PR that changes the daemon, mux or `capi` runs the
 black-box files it affects locally (`CAPTAIN_BLACKBOX_REAL=1 pnpm
 test:blackbox <files>`) before merging, and whoever broke main fixes it first.
 
