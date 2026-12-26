@@ -6,6 +6,7 @@ use captain_core::{RunListParams, RunRole, Task, TaskIntent};
 use serde_json::Value;
 
 use super::Subscriptions;
+use crate::clock::ms_from_iso;
 use crate::domains::git::ship::auto_pr;
 use crate::domains::sources::pr_status::{PrStatus, pr_status_of};
 use crate::domains::subscriptions::own_words::WHAT_TO_DO;
@@ -23,6 +24,12 @@ pub(super) const COPY: &str = ". FYI: run ";
 const CI_FAILED: &str = ": CI failed on ";
 /// An approval, with words or without: Quoll hears of it (`captain/service/pr_list.rs`).
 pub(super) const APPROVED: &str = ": approved";
+/// Someone's words on the PR, before their login.
+const WORDS_OF: [&str; 3] = [
+    ": new review by @",
+    ": new comment by @",
+    ": changes requested by @",
+];
 /// How the card ends.
 const NOBODY: &str = " ended before it heard this, and nobody is on it.";
 
@@ -89,6 +96,44 @@ impl Subscriptions {
         others
     }
 
+    /// `lines` without what a colleague had written on the PR before the task that names this PR was
+    /// made: its text came from that. "照 Judith 说的改" was done, and a red card said for 13 minutes
+    /// that nobody was on her review (real Claude, 12/26).
+    pub(super) fn without_its_reason(
+        &self,
+        task: Option<&Task>,
+        lines: Vec<String>,
+    ) -> Vec<String> {
+        let Some(task) = task else {
+            return lines;
+        };
+        let known = |l: &String| self.is_its_reason(task, l);
+        lines.into_iter().filter(|l| !known(l)).collect()
+    }
+
+    fn is_its_reason(&self, task: &Task, line: &str) -> bool {
+        let words = WORDS_OF.iter().find_map(|w| line.split_once(w));
+        let Some(who) = words.and_then(|(_, rest)| rest.split_whitespace().next()) else {
+            return false;
+        };
+        let Some((key, _)) = prs_in(line).into_iter().next() else {
+            return false;
+        };
+        let text = format!("{}\n{}", task.title, task.brief);
+        let made = ms_from_iso(&task.created_at);
+        if !names(&text, &key) || made.is_none() {
+            return false;
+        }
+        let theirs: Vec<Option<i64>> = (self.snapshots(line).iter())
+            .filter_map(|s| s.get("comments")?.as_array().cloned())
+            .flatten()
+            .filter(|c| c.get("author").and_then(Value::as_str) == Some(who))
+            .map(|c| c.get("at").and_then(Value::as_str).and_then(ms_from_iso))
+            .collect();
+        // One without a time may be the new one.
+        !theirs.is_empty() && theirs.iter().all(|at| at.is_some() && *at < made)
+    }
+
     fn quoll_runs(&self) -> bool {
         let live = RunListParams {
             live: Some(true),
@@ -132,6 +177,18 @@ impl Subscriptions {
     }
 }
 
+/// Whether `text` names the PR `key` (`owner/repo#7`), by its address or its number.
+fn names(text: &str, key: &str) -> bool {
+    let Some((_, number)) = key.rsplit_once('#') else {
+        return false;
+    };
+    prs_in(text).iter().any(|(k, _)| k == key)
+        || text.split('#').skip(1).any(|t| {
+            t.strip_prefix(number)
+                .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+}
+
 fn left_behind(line: &str, head: &str) -> bool {
     line.split_once(CI_FAILED)
         .and_then(|(_, rest)| rest.split_whitespace().next())
@@ -171,6 +228,16 @@ pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_task_names_a_pr_by_number_or_address() {
+        for text in ["按评审改 #1", "https://github.com/a/b/pull/1", "#1"] {
+            assert!(names(text, "a/b#1"), "{text}");
+        }
+        for text in ["#12", "改 1 处", "https://github.com/a/c/pull/1", ""] {
+            assert!(!names(text, "a/b#1"), "{text}");
+        }
+    }
 
     #[test]
     fn the_person_reads_no_orders_to_an_agent_or_a_leader() {
