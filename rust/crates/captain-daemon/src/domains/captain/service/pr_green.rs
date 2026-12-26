@@ -34,6 +34,20 @@ pub(super) struct Kept {
     at_once: bool,
 }
 
+impl Kept {
+    /// What the person wrote in `m`, when it is no older than an order kept may be.
+    pub(super) fn of(m: &CaptainMessage, now_ms: i64) -> Option<Self> {
+        let at_ms = ms_from_iso(&m.created_at).filter(|t| now_ms - t < HOLDS_MS)?;
+        Some(Self {
+            words: squeezed(&m.body),
+            source: m.id.clone(),
+            at_ms,
+            solves: true,
+            at_once: true,
+        })
+    }
+}
+
 /// By the address of the PR.
 #[derive(Debug)]
 pub(super) struct Green(InFlightFile<Kept>);
@@ -124,7 +138,7 @@ fn stands(kept: &Kept, items: &[CaptainMessage], cards: &[Ask]) -> bool {
 }
 
 /// The chat since `kept` and the cards answered.
-fn since(c: &Core) -> Result<(Vec<CaptainMessage>, Vec<Ask>), CaptainError> {
+pub(super) fn since(c: &Core) -> Result<(Vec<CaptainMessage>, Vec<Ask>), CaptainError> {
     let page = c.captain_history(&CaptainHistoryParams {
         limit: Some(LOOK_BACK),
         cursor: None,

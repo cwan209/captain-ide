@@ -517,72 +517,79 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
   });
 
   // Each of the two steps took one more click (real Claude, 12/26).
-  test('"solve the conflicts" covers the push that does it and the merge after it', async () => {
-    const w = await captainIn({ worker: 'commit-once' });
-    const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
-    const git = (at: string, ...args: string[]) =>
-      execFileSync('git', ['-C', at, ...who, ...args], { encoding: 'utf8' }).trim();
-    git(w.repo, 'checkout', '-q', '-b', 'notes', 'main');
-    writeFileSync(join(w.repo, 'a.md'), 'a\n');
-    git(w.repo, 'add', 'a.md');
-    git(w.repo, 'commit', '-qm', 'Notes');
-    git(w.repo, 'push', '-q', 'origin', 'notes');
-    git(w.repo, 'checkout', '-q', 'main');
-    writeFileSync(join(w.repo, 'b.md'), 'b\n');
-    git(w.repo, 'add', 'b.md');
-    git(w.repo, 'commit', '-qm', 'Something else');
-    git(w.repo, 'push', '-q', 'origin', 'main');
-    const theirs = git(w.repo, 'rev-parse', 'notes');
-    const pr = { repo: 'acme/app', number: 41, title: 'Notes', headRef: 'notes' };
-    w.github?.set([{ ...pr, headSha: theirs, mergeable: 'CONFLICTING' }]);
+  test.each(['#41 合了吧，有冲突你解决', '#41 能合的话给我张卡片，有冲突你直接解决，别再问我'])(
+    '"solve the conflicts" covers the push that does it and a merge ordered: %s',
+    async (said) => {
+      const w = await captainIn({ worker: 'commit-once' });
+      const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
+      const git = (at: string, ...args: string[]) =>
+        execFileSync('git', ['-C', at, ...who, ...args], { encoding: 'utf8' }).trim();
+      git(w.repo, 'checkout', '-q', '-b', 'notes', 'main');
+      writeFileSync(join(w.repo, 'a.md'), 'a\n');
+      git(w.repo, 'add', 'a.md');
+      git(w.repo, 'commit', '-qm', 'Notes');
+      git(w.repo, 'push', '-q', 'origin', 'notes');
+      git(w.repo, 'checkout', '-q', 'main');
+      writeFileSync(join(w.repo, 'b.md'), 'b\n');
+      git(w.repo, 'add', 'b.md');
+      git(w.repo, 'commit', '-qm', 'Something else');
+      git(w.repo, 'push', '-q', 'origin', 'main');
+      const theirs = git(w.repo, 'rev-parse', 'notes');
+      const pr = { repo: 'acme/app', number: 41, title: 'Notes', headRef: 'notes' };
+      w.github?.set([{ ...pr, headSha: theirs, mergeable: 'CONFLICTING' }]);
 
-    const { task } = await w.capJson<{
-      task: Task;
-    }>`task new Solve --phase approved --brief ${'Solve the conflict'} --acceptance ok`;
-    await w.capJson`run start ${task.id}`;
-    const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
-    await until('the work', async () => (await intent()) === 'verify');
-    const dir = `${w.home}/worktrees/${task.id}`;
-    const push = async () => {
-      const r = await w.cap`task push-to-pr ${task.id} ${PR}`;
-      return r.stdout + r.stderr;
-    };
-    git(dir, 'fetch', '-q', 'origin');
-    git(dir, 'reset', '-q', '--hard', 'origin/main');
-    git(dir, 'merge', '-q', '--no-edit', 'origin/notes');
-    const merge = () => order(w, `merge ${PR} --words '#41 合了吧，有冲突你解决'`);
-    expect(await push()).toContain('nothing the person said');
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new Solve --phase approved --brief ${'Solve the conflict'} --acceptance ok`;
+      await w.capJson`run start ${task.id}`;
+      const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
+      await until('the work', async () => (await intent()) === 'verify');
+      const dir = `${w.home}/worktrees/${task.id}`;
+      const push = async () => {
+        const r = await w.cap`task push-to-pr ${task.id} ${PR}`;
+        return r.stdout + r.stderr;
+      };
+      git(dir, 'fetch', '-q', 'origin');
+      git(dir, 'reset', '-q', '--hard', 'origin/main');
+      git(dir, 'merge', '-q', '--no-edit', 'origin/notes');
+      const merge = () => order(w, `merge ${PR} --words '#41 合了吧，有冲突你解决'`);
+      expect(await push()).toContain('nothing the person said');
 
-    await say(w, `${PR} 是我的`);
-    await say(w, '#41 合了吧，有冲突你解决');
-    const refused = await merge();
-    expect(refused).toContain('not mergeable');
-    expect(refused).toContain('no card');
+      await say(w, `${PR} 是我的`);
+      await say(w, said);
+      const ordered = said.includes('合了吧');
+      if (ordered) {
+        const refused = await merge();
+        expect(refused).toContain('not mergeable');
+        expect(refused).toContain('no card');
+      }
 
-    // Only what solves it: not the task's own work.
-    git(dir, 'commit', '-q', '--allow-empty', '-m', 'More');
-    expect(await push()).toContain('nothing the person said');
-    git(dir, 'reset', '-q', '--hard', 'HEAD~1');
-    for (const other of ['页脚改深一点', '再加个目录', '搜索框放右边', '标题短一点', '谢谢'])
-      await say(w, other);
-    expect(await push()).toMatch(/true/);
-    const headSha = git(w.remote, 'rev-parse', 'notes');
-    expect(headSha).toBe(git(dir, 'rev-parse', 'HEAD'));
+      // Only what solves it: not the task's own work.
+      git(dir, 'commit', '-q', '--allow-empty', '-m', 'More');
+      expect(await push()).toContain('nothing the person said');
+      git(dir, 'reset', '-q', '--hard', 'HEAD~1');
+      for (const other of ['页脚改深一点', '再加个目录', '搜索框放右边', '标题短一点', '谢谢'])
+        await say(w, other);
+      expect(await push()).toMatch(/true/);
+      const headSha = git(w.remote, 'rev-parse', 'notes');
+      expect(headSha).toBe(git(dir, 'rev-parse', 'HEAD'));
+      if (!ordered) return;
 
-    const main = git(w.repo, 'rev-parse', 'main');
-    const late = '2999-01-01T00:00:00Z';
-    const solved = {
-      ...pr,
-      headSha,
-      headAt: late,
-      pushedAt: late,
-      parents: [main, theirs],
-      earlier: [{ sha: theirs, at: '2026-01-01T00:00:00Z' }],
-    };
-    const landed = { repo: 'acme/app', number: 2, state: 'MERGED', mergeSha: main } as const;
-    w.github?.set([solved, landed]);
-    expect(await merge()).toContain('已合并');
-  });
+      const main = git(w.repo, 'rev-parse', 'main');
+      const late = '2999-01-01T00:00:00Z';
+      const solved = {
+        ...pr,
+        headSha,
+        headAt: late,
+        pushedAt: late,
+        parents: [main, theirs],
+        earlier: [{ sha: theirs, at: '2026-01-01T00:00:00Z' }],
+      };
+      const landed = { repo: 'acme/app', number: 2, state: 'MERGED', mergeSha: main } as const;
+      w.github?.set([solved, landed]);
+      expect(await merge()).toContain('已合并');
+    },
+  );
 
   // The same, taken back.
   test('"solve the conflicts" ends with a "wait"', async () => {

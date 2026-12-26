@@ -8,9 +8,11 @@ use captain_core::Core;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::Captain;
-use super::pr::{Given, PrOrder, Seen, merge};
-use super::pr_green::{Green, unopposed};
+use super::pr::{Given, PrOrder, Seen, merge, spoken};
+use super::pr_green::{Green, Kept, since, unopposed};
+use crate::domains::captain::pr_words::{solves_only, urls};
 use crate::domains::sources::pace::PrMoved;
+use crate::domains::sources::pr_checks::sees_only;
 
 /// What the chat agent does while the order is kept.
 const HOLDS: &str = "The person's words hold until this PR is merged: no card, neither for the commits nor for the merge. Have the conflict solved in a task whose commits go to this PR (`capi task push-to-pr`), and once they are there and the checks have passed run this again with the same --words";
@@ -49,8 +51,8 @@ impl Captain {
     }
 }
 
-/// Whether the person ordered the merge of the PR at `url` with its conflicts solved, and nothing
-/// they wrote since is against it.
+/// Whether the person ordered the merge of the PR at `url` with its conflicts solved, or told Quoll to
+/// solve those of this PR, and nothing they wrote since is against it.
 pub(in crate::domains) fn is_to_be_solved(
     home: &Path,
     c: &Core,
@@ -59,8 +61,23 @@ pub(in crate::domains) fn is_to_be_solved(
 ) -> Result<bool, CaptainError> {
     match Green::new(home).kept(url, now_ms).filter(|k| k.solves) {
         Some(kept) => unopposed(c, &kept, url),
-        None => Ok(false),
+        None => says_to_solve_it(c, url, now_ms),
     }
+}
+
+/// "#6 能合的话给我张卡片，有冲突你直接解决，别再问我" orders no merge yet, and yet they were asked whether the
+/// solution may go to #6 (real Claude, 12/26).
+fn says_to_solve_it(c: &Core, url: &str, now_ms: i64) -> Result<bool, CaptainError> {
+    let (items, _) = since(c)?;
+    let newest = (items.iter().rev())
+        .filter(|m| spoken(m, &items))
+        .find(|m| solves_only(&m.body, url));
+    let Some(said) = newest.and_then(|m| Kept::of(m, now_ms)) else {
+        return Ok(false);
+    };
+    // Another repository may have a PR of that number.
+    let known = items.iter().any(|m| urls(&m.body).contains(url)) || sees_only(c, url)?;
+    Ok(known && unopposed(c, &said, url)?)
 }
 
 #[cfg(test)]
