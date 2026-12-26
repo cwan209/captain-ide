@@ -27,7 +27,7 @@ pub use only_others::undoes;
 use ranges::{TWO_OR_MORE, in_full};
 use said_yes::{their_yes, waited_for};
 pub use several::{is_named, is_of_others};
-use solve::without_solving;
+use solve::{as_order, without_solving};
 pub use solve::{merges_and_solves, promises_to_solve, says_to_solve};
 pub use when_done::{WANTS_FIRST, holds_up, names_no_task, no_leave, speaks_of_merging};
 
@@ -395,7 +395,7 @@ fn without_repo(words: &str, url: &str) -> (String, bool) {
 pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -> Option<String> {
     let mut known: BTreeSet<String> = said.before.iter().flat_map(|t| urls(t)).collect();
     known.extend(said.open.iter().cloned());
-    let mut words = in_full(&own_lines(said.words), &known);
+    let mut words = in_full(&as_order(&own_lines(said.words), action), &known);
     if text.is_none() {
         words = only_about(&words, action);
     }
