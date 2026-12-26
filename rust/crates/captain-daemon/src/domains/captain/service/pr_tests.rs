@@ -381,6 +381,32 @@ fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
         let found = agreed(&items, "Yes, it stays.");
         assert_eq!(found.is_some(), heard, "{turn} {body}");
     }
+    // Told of news, it sent its list; the person wrote meanwhile, and the turn ends with the answer.
+    let answer = CaptainMessage {
+        turn_id: "t_3".into(),
+        ..row(
+            "m_5",
+            2,
+            Origin::Agent,
+            CaptainMessageKind::AssistantText,
+            &quoll,
+        )
+    };
+    let list = CaptainMessage {
+        turn_id: "t_3".into(),
+        ..shown("m_4", "#41 可以合。")
+    };
+    let mut items = vec![list, said("m_6", 3, "Mira 问的怎么回？"), answer];
+    items.push(said("m_2", 1, "发吧"));
+    let yes = PrOrder {
+        words: "发吧".into(),
+        ..post("Yes, it stays.")
+    };
+    let hears =
+        |items: &[CaptainMessage]| super::super::pr_agreed::agreed(items, &[], &yes, NOW).is_some();
+    assert!(hears(&items));
+    items.remove(1);
+    assert!(!hears(&items), "nobody asked: the chat leaves it out");
 }
 
 /// Real Claude, 12/25: "合并" on one card, then "加目录" on another a moment later, and the merge was
