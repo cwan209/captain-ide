@@ -79,6 +79,8 @@ impl Site {
 async fn the_first_commit_lets_the_next_one_start() {
     let s = site().await;
     let mut seen = Seen::default();
+    let empty = ["commit", "-q", "--allow-empty", "-m", "begin"];
+    sh_git(Path::new(&s.at), &empty);
     s.integ.look(&mut seen).await;
     assert!(!s.started());
     commit_file(Path::new(&s.at), "first.txt", "1");
