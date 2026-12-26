@@ -83,6 +83,9 @@ impl ShipTrees {
             tracing::warn!(url, "gh pr view answered something else");
             return Ok(false);
         };
+        if pr.state == "OPEN" {
+            return Ok(false);
+        }
         self.fetch_head(repo_p, &pr).await;
         let tip = format!("refs/heads/{branch}");
         if !self
