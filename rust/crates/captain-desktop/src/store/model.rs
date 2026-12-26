@@ -83,7 +83,8 @@ pub struct Node {
 #[serde(rename_all = "camelCase", default)]
 pub struct Reshaped {
     pub how: String,
-    /// The task it was split from, the one split off, or the one put into it.
+    /// The task it was split from, the one split off, or the one put into it; its title then.
+    pub task_id: String,
     pub title: String,
     pub why: String,
 }

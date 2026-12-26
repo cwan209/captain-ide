@@ -203,17 +203,30 @@ fn a_change_of_size_says_what_and_why() {
         how: how.into(),
         title: title.into(),
         why: why.into(),
+        ..Reshaped::default()
     };
     d.nodes[3].reshaped = vec![
         one("split_into", "导出 PDF", "能和列表同时做"),
         one("merged", "空页面提示", "两分钟的事"),
         one("renamed", "x", "y"),
+        Reshaped {
+            task_id: "t_1".into(),
+            ..one("split_from", "旧名字", "太长")
+        },
     ];
     assert_eq!(
         detail(&d, get(&d, "t_3")).reshaped,
         [
-            "拆出「导出 PDF」：能和列表同时做",
-            "并入了「空页面提示」：两分钟的事"
+            "拆出「导出 PDF」：能和列表同时做".to_owned(),
+            "并入了「空页面提示」：两分钟的事".to_owned(),
+            format!("拆自「{}」：太长", get(&d, "t_1").title),
         ]
     );
+}
+
+#[test]
+fn the_brief_leaves_out_what_only_agents_read() {
+    let mut d = tree();
+    d.nodes[3].brief = "能导出。\n\n## For the agent\n\n用 `x.py`".into();
+    assert_eq!(detail(&d, get(&d, "t_3")).brief, "能导出。");
 }

@@ -226,8 +226,19 @@ fn cost_tile(n: &Node) -> Option<Tile> {
     })
 }
 
-fn reshaped(r: &Reshaped) -> Option<String> {
-    let (title, why) = (&r.title, &r.why);
+/// A brief down to the part that only agents read, which the Plan page leaves out too.
+fn for_the_person(brief: &str) -> &str {
+    let agents = brief
+        .match_indices("## For the agent")
+        .map(|(at, _)| at)
+        .find(|at| *at == 0 || brief[..*at].ends_with('\n'));
+    agents.map_or(brief, |at| &brief[..at]).trim()
+}
+
+fn reshaped(d: &Data, r: &Reshaped) -> Option<String> {
+    // By its name now; one put into another is archived and keeps the old one.
+    let title = d.node(&r.task_id).map_or(&r.title, |n| &n.title);
+    let why = &r.why;
     Some(match r.how.as_str() {
         "split_from" => tf!("拆自「{title}」：{why}", "Split from \"{title}\": {why}"),
         "split_into" => tf!("拆出「{title}」：{why}", "Split off \"{title}\": {why}"),
@@ -314,7 +325,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         holds: blocked(true),
         before: blockers(false),
         after: blocked(false),
-        reshaped: n.reshaped.iter().filter_map(reshaped).collect(),
+        reshaped: n.reshaped.iter().filter_map(|r| reshaped(d, r)).collect(),
         evidence,
         judged_by: judged,
         tiles: tiles(d, n),
@@ -323,7 +334,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         } else {
             0
         },
-        brief: n.brief.trim().to_owned(),
+        brief: for_the_person(&n.brief).to_owned(),
         acceptance: n.acceptance.trim().to_owned(),
     }
 }
