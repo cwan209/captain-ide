@@ -14,10 +14,11 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
+use super::theirs::TRIES;
 use super::{ShipTrees, gh_read};
 use crate::domains::git::cmd::git;
 use crate::domains::git::send_back::logged;
-use crate::domains::git::worktrees::is_task_branch;
+use crate::domains::git::worktrees::{Theirs, is_task_branch};
 use crate::domains::subscriptions::pr_links::{PrLinks, prs_in, record_pr};
 use crate::run_control::short_id;
 use named::is_named;
@@ -193,11 +194,13 @@ impl ShipTrees {
         let theirs = &pr.head_ref_name;
         let default = self.worktrees.default_branch(repo_p).await;
         let number = url.rsplit('/').next().unwrap_or_default();
-        match self
-            .push_there(task, repo_p, theirs, &default, number)
-            .await
-        {
-            Ok(_) => {
+        let to = (theirs.as_str(), default.as_str(), number);
+        match self.push_onto(task, repo_p, branch, to).await {
+            Ok(Some(files)) => {
+                self.conflicting(task, repo_p, (branch, theirs), &files)
+                    .await?;
+            }
+            Ok(None) => {
                 record_pr(&self.store, &task.id, &url);
                 self.note(
                     &task.id,
@@ -218,6 +221,39 @@ impl ShipTrees {
             )?,
         }
         Ok(true)
+    }
+
+    /// Puts the finished `task`'s commits on `theirs`, the branch of the person's PR, with whatever
+    /// somebody pushed there meanwhile merged in. That was a card with git commands, though nothing
+    /// was in doubt (real Claude, 12/26). The files that conflict, when some do.
+    async fn push_onto(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+        (theirs, default, number): (&str, &str, &str),
+    ) -> Result<Option<Vec<String>>, CaptainError> {
+        let mut tries = 0;
+        loop {
+            let pushed = self.push_there(task, repo_p, theirs, default, number);
+            let Err(e) = pushed.await else {
+                return Ok(None);
+            };
+            tries += 1;
+            if tries > TRIES || !e.body.message.starts_with(MOVED) {
+                return Err(e);
+            }
+            match self.worktrees.take_from(repo_p, task, theirs).await? {
+                Theirs::Merged(n) => self.note(
+                    &task.id,
+                    format!(
+                        "Somebody pushed {n} commit(s) to {theirs} on origin: merged them into {branch}. They were not verified."
+                    ),
+                )?,
+                Theirs::Conflicts(files) => return Ok(Some(files)),
+                _ => return Err(e),
+            }
+        }
     }
 
     /// The open PR at `url`, when it is one of the repository at `repo_p`.
@@ -282,7 +318,18 @@ impl ShipTrees {
                     ),
                 ));
             }
-            Stand::Moved => return Err(moved()),
+            Stand::Moved if self.worktrees.lost_there(repo_p, &mine, &theirs).await => {
+                return Err(moved());
+            }
+            Stand::Moved => {
+                return Err(refuse(
+                    ErrorCode::Conflict,
+                    format!("{MOVED} {branch} since this task took it in: nothing was pushed"),
+                    format!(
+                        "in the task's worktree run `git merge {there}`, check that both still work, then run this again. No need to ask the person: nobody's commits are lost. Ask only when the two sides contradict each other"
+                    ),
+                ));
+            }
         }
         self.upload_lfs(repo_p, &self.worktrees.branch_of(&task.id))
             .await

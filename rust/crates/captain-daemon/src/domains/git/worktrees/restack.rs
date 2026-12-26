@@ -232,22 +232,68 @@ impl Worktrees {
                 return Ok(Theirs::Own);
             }
         }
+        self.merge_in(repo, unit, &old, &branch, &theirs).await
+    }
+
+    /// Brings what is new on `branch`, as it was fetched last, into `unit`'s own: the branch of the
+    /// person's PR that its commits go to.
+    pub async fn take_from(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        branch: &str,
+    ) -> Result<Theirs, CaptainError> {
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
+        let theirs = self.remote_ref(repo, branch).await;
+        if self.lost_there(repo, &full, &theirs).await {
+            let now = self.g(repo, &["rev-parse", &theirs]).await?;
+            return Ok(Theirs::Rewritten(now));
+        }
+        let old = self.g(repo, &["rev-parse", &full]).await?;
+        self.merge_in(repo, unit, &old, branch, &theirs).await
+    }
+
+    /// Whether `mine` has commits that `theirs` had once and lacks now: somebody took them out.
+    pub async fn lost_there(&self, repo: &Path, mine: &str, theirs: &str) -> bool {
+        let seen = self
+            .raw(repo, &["log", "-g", "--format=%H", theirs, "--"])
+            .await;
+        for sha in seen.stdout.lines() {
+            if self.is_ancestor(repo, sha, mine).await && !self.is_ancestor(repo, sha, theirs).await
+            {
+                return true;
+            }
+        }
+        // Nothing says what was there before.
+        seen.code != 0 || seen.stdout.trim().is_empty()
+    }
+
+    /// Merges `theirs`, which is `branch` on origin, into `unit`'s branch, which is at `old`.
+    async fn merge_in(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        old: &str,
+        branch: &str,
+        theirs: &str,
+    ) -> Result<Theirs, CaptainError> {
+        let full = format!("refs/heads/{}", self.branch_of(&unit.id));
         let range = format!("{old}..{theirs}");
         let count = self.g(repo, &["rev-list", "--count", &range]).await?;
         let message = format!("Merge {}/{branch}", self.remote_name(repo).await);
         // With nothing new here a merge commit would only start the PR's CI again.
-        let new = if self.is_ancestor(repo, &old, &theirs).await {
-            self.g(repo, &["rev-parse", &theirs]).await?
+        let new = if self.is_ancestor(repo, old, theirs).await {
+            self.g(repo, &["rev-parse", theirs]).await?
         } else {
             match self
-                .merged_commit(repo, &old, &theirs, None, &message)
+                .merged_commit(repo, old, theirs, None, &message)
                 .await?
             {
                 Ok(sha) => sha,
                 Err(files) => return Ok(Theirs::Conflicts(files)),
             }
         };
-        Ok(match self.advance(repo, unit, &full, &old, &new).await? {
+        Ok(match self.advance(repo, unit, &full, old, &new).await? {
             Restacked::Busy(why) => Theirs::Busy(why),
             _ => Theirs::Merged(count),
         })
