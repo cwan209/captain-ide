@@ -429,7 +429,7 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       ]);
     prs();
     await asCaptain(w, `capi captain say '还开着：${PR} 、${STACKED}'`);
-    await say(w, '#42 还要改，按钮太小了');
+    await say(w, '#42 按钮太小了');
     await say(w, '都合了吧');
     expect(await order(w, `merge ${PR} --words 都合了吧`)).toContain('已合并');
     expect(await order(w, `merge ${STACKED} --words 都合了吧`)).toContain('nothing was pushed');

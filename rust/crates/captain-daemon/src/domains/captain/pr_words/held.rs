@@ -31,8 +31,8 @@ static WHETHER: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// nothing (made-up sentences, 12/26). No "#41 还要改" or "#41 有问题": that is over once it is mended.
 static KEPT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)留(?:[^言意神]|$)|除了|除外|例外|再说|明天|后天|下周|周[一二三四五六日末]|关掉|关了|",
-        r"\b(?:skip|except|waits?|waiting|tomorrow|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
+        r"(?i)留(?:[^言意神]|$)|除了|除外|例外|再说|明天|后天|下周|周[一二三四五六日末]|关(?:掉|了|吧)|作废|(?:我|他|她)自己|在看|发版|上线[之以]?后|",
+        r"n['’]t\b|\b(?:close|drop|myself|want to (?:review|look|check|see|read|try|test)|skip|except|waits?|waiting|tomorrow|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
     ))
 });
 
@@ -126,6 +126,14 @@ mod tests {
             "skip #7",
             "#7 waits for Rosa",
             "Opening hours 那个先放着",
+            "close #7",
+            "drop #7",
+            "I want to review #7 first",
+            "I haven't looked at #7",
+            "Rosa 在看 #7",
+            "#7 我自己来合",
+            "#7 作废",
+            "#7 要发版后才能进",
         ] {
             assert!(held(words), "{words}");
         }
