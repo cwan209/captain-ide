@@ -68,6 +68,7 @@ mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
+mod push_to_pr;
 pub mod recheck;
 mod restored;
 mod retry;
@@ -400,6 +401,8 @@ impl ShipTrees {
                     "{branch} gets no PR of its own: {url}, which is open, has all of its work."
                 ),
             )?;
+            // What waits for its merge would else wait for a PR that never comes (round 152, 12/26).
+            record_pr(&self.store, &task.id, &url);
             return Ok(None);
         }
         let text = self.whole_text(task, repo_p, base).await?;
@@ -597,6 +600,11 @@ impl Domain for ShipTrees {
         reg.method("task.openPr", move |p: open_pr::Params, _: Call| {
             let me = Arc::clone(&me);
             async move { me.open_for_worker(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.pushToPr", move |p: push_to_pr::Params, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.push_to_pr(&p).await }
         })?;
         let me = Arc::clone(&self);
         reg.method("task.mergePr", move |p: pr_buttons::Merge, _: Call| {

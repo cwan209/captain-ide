@@ -1,6 +1,8 @@
 // Luke 12/22 ("Worker should be able to raise PR"): a worker opens the draft PR of its own
 // top-level task with `capi task pr`, through the daemon, and shipping the passed task reuses it.
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { branchOf, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -123,5 +125,64 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     expect(r.code).not.toBe(0);
     expect(r.stderr + r.stdout).toContain('is a subtask');
     expect(w.github?.calls() ?? []).toEqual([]);
+  });
+
+  // Real Claude, 12/26: the person wanted one more paragraph in their own PR and had to push it there.
+  test("a task's commits go to the PR the person named, never over somebody's", async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-once', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '0', CAPTAIN_AUTO_PR: '1' },
+    });
+    const url = 'https://github.com/acme/app/pull/6';
+    const git = (at: string, ...args: string[]) =>
+      execFileSync('git', ['-C', at, ...args], { encoding: 'utf8' }).trim();
+    const theirs = (file: string) => {
+      git(w.repo, 'checkout', '-q', '-B', 'notes', file === 'a.md' ? 'main' : 'origin/notes');
+      writeFileSync(join(w.repo, file), `${file}\n`);
+      git(w.repo, 'add', file);
+      git(w.repo, 'commit', '-qm', file);
+      git(w.repo, 'push', '-q', 'origin', 'notes');
+      git(w.repo, 'checkout', '-q', 'main');
+    };
+    const there = () => git(w.remote, 'log', '--format=%s', 'main..notes');
+    theirs('a.md');
+    w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'notes' }]);
+    const start = async (brief: string) => {
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new Greeting --phase approved --brief ${brief} --acceptance ok`;
+      await w.capJson`run start ${task.id}`;
+      const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
+      await until('the work', async () => (await intent()) === 'verify');
+      return { id: task.id, dir: `${w.home}/worktrees/${task.id}` };
+    };
+    const push = async (id: string, to = url) => {
+      const r = await w.cap`task push-to-pr ${id} ${to}`;
+      return r.stdout + r.stderr;
+    };
+
+    const other = await start('Say hi');
+    expect(await push(other.id)).toContain('nothing the person said');
+
+    const { id, dir } = await start('Say hi in #6 too, no PR of its own');
+    expect(await push(id, 'https://github.com/acme/app/pull/7')).toContain('nothing the person');
+    expect(await push(id)).toContain('does not have the commits of #6 yet');
+    git(dir, 'merge', '-q', '--no-edit', 'origin/notes');
+    theirs('b.md');
+    expect(await push(id)).toContain('somebody pushed to notes');
+    expect(there()).toBe('b.md\na.md');
+    git(dir, 'merge', '-q', '--no-edit', 'origin/notes');
+    expect(await push(id)).toContain('notes');
+    expect(git(w.remote, 'rev-parse', 'notes')).toBe(git(dir, 'rev-parse', 'HEAD'));
+    expect(await push(id)).toMatch(/false/);
+    // Done, it needs none of its own.
+    const headSha = git(dir, 'rev-parse', 'HEAD');
+    w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'notes', headSha }]);
+    await w.capJson`task verify ${id}`;
+    await until('it to ship', async () =>
+      (await notes(w, id)).some((t) => t.includes('gets no PR of its own')),
+    );
+    expect((w.github?.calls() ?? []).filter((a) => a[1] === 'create')).toEqual([]);
   });
 });

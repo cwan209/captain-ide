@@ -114,6 +114,42 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     expect((await node(w, then.id)).currentRunId).toBeNull();
   });
 
+  // The person had pushed the first task's commit to a PR of their own, so it got none (12/26): the
+  // second then waited for good, and nobody was told.
+  test('starts once the PR of the person that has the work is merged', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-once', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '0', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
+    });
+    await w.capJson`source add gh-mine --kind github-pr`;
+    const make = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --phase approved --brief hi --acceptance ok --yes`
+      ).task;
+    const [first, then] = [await make('Login'), await make('Logout')];
+    await w.capJson`task block ${first.id} ${then.id} --until-merged`;
+    await w.capJson`run start ${first.id}`;
+    const intent = async () => (await node(w, first.id)).intent;
+    await until('the work', async () => (await intent()) === 'verify');
+    const tip = ['-C', w.repo, 'rev-parse', branchOf(first)];
+    const headSha = execFileSync('git', tip, { encoding: 'utf8' }).trim();
+    const look = async (state: 'OPEN' | 'MERGED') => {
+      w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'fix-key', headSha, state }]);
+      await w.capJson`source poll gh-mine`;
+    };
+    await look('OPEN');
+    await w.capJson`task verify ${first.id}`;
+    await until('the first to be done', async () => (await intent()) === 'done');
+    await new Promise((r) => setTimeout(r, 2000));
+    expect((await node(w, then.id)).currentRunId).toBeNull();
+    execFileSync('git', ['-C', w.remote, 'update-ref', 'refs/heads/main', headSha]);
+    await look('MERGED');
+    await until('the second to start', async () => (await node(w, then.id)).currentRunId !== null);
+  });
+
   // Taken up again after its merge, the first is done with only the old, merged PR on record until
   // the next one is there: the second was let go at once, without the new work (12/24).
   test('waits for the next PR of a task that went on after its merge', async () => {

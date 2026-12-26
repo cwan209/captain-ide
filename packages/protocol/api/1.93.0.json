@@ -1675,6 +1675,69 @@
         "type": "object"
       }
     },
+    "task.pushToPr": {
+      "mutates": true,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "leader": "subtree",
+        "worker": "own_task"
+      },
+      "cli": {
+        "path": [
+          "task",
+          "push-to-pr"
+        ],
+        "positional": [
+          "id",
+          "url"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "url": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "headSha": {
+            "type": "string"
+          },
+          "pushed": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "branch",
+          "headSha",
+          "pushed"
+        ],
+        "type": "object"
+      }
+    },
     "task.handOn": {
       "mutates": true,
       "destructive": false,

@@ -379,7 +379,15 @@ fn words_about_other_prs_undo_no_click() {
         order(&[said("m_1", 4, later)], &[card], &p, NOW, &none, &none).is_ok()
     };
     assert!(merges("#3 绿了就合，#4 一样"));
-    for later in ["#41 等等", "等一下", "#3 合了，其他的放着"] {
+    // The last three: they clicked on the wrong one.
+    for later in [
+        "#41 等等",
+        "等一下",
+        "#3 合了，其他的放着",
+        "点错了，是 #3",
+        "sorry, I meant #3",
+        "#3!",
+    ] {
         assert!(!merges(later), "{later}");
     }
 }

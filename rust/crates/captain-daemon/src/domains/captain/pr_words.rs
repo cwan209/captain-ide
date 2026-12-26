@@ -23,7 +23,7 @@ pub use agreed::{about, agrees_to};
 pub use awaits::awaits_checks;
 use both::only_about;
 pub use both::{agrees_in_chat, offers};
-pub use only_others::is_only_of_others;
+pub use only_others::undoes;
 use ranges::{TWO_OR_MORE, in_full};
 use said_yes::{their_yes, waited_for};
 pub use several::{is_named, is_of_others};
