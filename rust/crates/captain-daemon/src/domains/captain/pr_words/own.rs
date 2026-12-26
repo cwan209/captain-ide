@@ -12,7 +12,7 @@ use regex::Regex;
 use super::several::count_beside;
 use super::{
     ACTIONS, Action, BARE, FILLER, NOT, NUMBER, PRAISE, Said, URL, all, matches, regex, replaced,
-    reports, spaced, without,
+    reports, spaced, urls, without,
 };
 
 /// What makes a sentence with "merge" in it a question, a condition, a report, a later time or a
@@ -106,7 +106,7 @@ pub(super) fn numbered(words: &str, said: &Said<'_>) -> String {
     // "网站合了吧" was refused with one PR open, right after "say so and I merge it" (real Claude, 12/26).
     if let Some(c) = all(&ONLY).and_then(|r| r.captures(words))
         && !matches(&DOUBTS, &c[1])
-        && let Some(url) = of(&c[1])
+        && let Some(url) = of(&c[1]).or_else(|| the_only_one(&c[1], said))
     {
         return format!("{} {}", short(url), &c[2]);
     }
@@ -127,6 +127,34 @@ pub(super) fn numbered(words: &str, said: &Said<'_>) -> String {
         }
     });
     named.into_owned()
+}
+
+/// The one PR that is open anywhere, when Quoll's newest message was about it and they call it by
+/// what any work can be called: "网站合了吧" for "联系页加开放时间" (real Claude, 12/26). Any other
+/// word may be a person or a thing of its own.
+fn the_only_one<'a>(name: &str, said: &'a Said<'_>) -> Option<&'a String> {
+    const ANY: [&str; 13] = [
+        "网站",
+        "网页",
+        "页面",
+        "站点",
+        "项目",
+        "功能",
+        "新功能",
+        "改动",
+        "修改",
+        "修复",
+        "任务",
+        "这次的",
+        "刚才的",
+    ];
+    let mut open = said.titles.keys();
+    let url = open.next().filter(|_| ANY.contains(&name))?;
+    let told = said
+        .answers
+        .last()
+        .is_some_and(|(_, t)| urls(t).contains(url));
+    (told && open.next().is_none()).then_some(url)
 }
 
 /// The PRs a part of a sentence names, by number; `None` for one of another repository.
@@ -376,6 +404,38 @@ mod tests {
         ] {
             assert_eq!(merged(words, None), prs, "{words}");
         }
+    }
+
+    #[test]
+    fn a_common_word_is_the_only_open_pr_quoll_just_told_of() {
+        let given = |words: &str, open: &[u32], told: &str| {
+            let titles: BTreeMap<String, String> = open
+                .iter()
+                .map(|n| (site(*n), "Opening hours".to_owned()))
+                .collect();
+            let said = Said {
+                words,
+                answers: vec![
+                    (0, "[#40](https://github.com/acme/site/pull/40)"),
+                    (1, told),
+                ],
+                open: titles.keys().cloned().collect(),
+                own: titles.keys().cloned().collect(),
+                titles,
+                ..Said::default()
+            };
+            refusal(&said, Action::Merge, &site(41), None).is_none()
+        };
+        let told = format!("PR 已开，还没合并：[#41 Opening hours]({})", site(41));
+        assert!(given("网站合了吧", &[41], &told));
+        assert!(!given("网站合了吧", &[41, 42], &told), "which of two");
+        assert!(
+            !given("网站合了吧", &[41], "好的，记下了"),
+            "talked about something else"
+        );
+        assert!(!given("Rosa合了吧", &[41], &told));
+        assert!(!given("网站合了吧？", &[41], &told));
+        assert!(!given("网站合并吧", &[41], &told));
     }
 
     #[test]

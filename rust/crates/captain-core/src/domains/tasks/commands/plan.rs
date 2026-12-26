@@ -15,8 +15,38 @@ use crate::domains::tasks::rows::{all_deps, all_tasks, children_of, load_task, s
 use crate::error::{ErrorExt, conflict, forbidden, validation};
 use crate::model::{Task, TaskIntent, TaskPhase};
 use crate::sql::object;
-use crate::tx::Ctx;
+use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
+
+/// Archives what was cancelled while the plan was written and never was work. A task with nothing
+/// but such a subtask read as a tree whose work is all finished: approved, it went straight to its
+/// check with an empty branch, and no agent had started (real Claude, 12/26).
+fn put_away(tx: &mut Tx<'_>, cancelled: &[&Task]) -> Result<()> {
+    for t in cancelled {
+        let ids = subtree_ids(tx.conn, &t.id)?;
+        let mut only_drafts = true;
+        for id in &ids {
+            only_drafts &= load_task(tx.conn, id)?.phase == TaskPhase::Draft;
+        }
+        if !only_drafts || !live_runs_in(tx.conn, &ids)?.is_empty() {
+            continue;
+        }
+        let archived = archive_ids(tx, &ids)?;
+        // One inside another that was cancelled too.
+        if archived.is_empty() {
+            continue;
+        }
+        dismiss_open_asks(tx, &ids, "left out of the plan")?;
+        let now = tx.now().to_owned();
+        tx.emit(
+            "task.archived",
+            "task",
+            &t.id,
+            object(json!({ "ids": archived, "archivedAt": now })),
+        )?;
+    }
+    Ok(())
+}
 
 impl Core {
     /// Approve a plan (§5.2, §12): validate the draft part of the subtree and turn it approved in
@@ -139,6 +169,11 @@ impl Core {
                 .data(json!({ "problems": problems })));
             }
 
+            let given_up: Vec<&Task> = (tasks.iter())
+                .filter(|t| in_subtree.contains(&t.id) && t.id != root.id)
+                .filter(|t| t.archived_at.is_none() && t.intent == TaskIntent::Cancelled)
+                .collect();
+            put_away(tx, &given_up)?;
             let drafts: Vec<Task> = drafts.into_iter().cloned().collect();
             let mut approved = Vec::new();
             for t in drafts {

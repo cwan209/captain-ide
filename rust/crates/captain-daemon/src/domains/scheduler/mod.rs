@@ -99,6 +99,8 @@ struct State {
     ask_origin_at: Option<Instant>,
     subs: Vec<Subscription>,
     worker: Option<tokio::task::JoinHandle<()>>,
+    /// No event says that time went by.
+    timer: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[derive(Debug)]
@@ -378,8 +380,22 @@ impl Domain for Scheduler {
                     }
                 }
             });
+            let me = Arc::clone(&self);
+            let timer = tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    match me.leaders.tell_far_over() {
+                        Ok(true) => me.poke(),
+                        Ok(false) => {}
+                        Err(err) => {
+                            tracing::warn!(error = %err, "could not compare work with its estimate");
+                        }
+                    }
+                }
+            });
             let mut st = self.lock();
             st.subs.push(sub);
+            st.timer = Some(timer);
             st.worker = Some(worker);
             drop(st);
             self.poke();
@@ -390,8 +406,8 @@ impl Domain for Scheduler {
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         let mut st = self.lock();
         st.subs.clear();
-        if let Some(w) = st.worker.take() {
-            w.abort();
+        for t in [st.worker.take(), st.timer.take()].into_iter().flatten() {
+            t.abort();
         }
         drop(st);
         // A pending timer finds a newer poke count and does nothing.

@@ -530,3 +530,33 @@ fn an_answer_about_something_else_undoes_no_click() {
     assert!(after("README 要不要加一个目录？", "先别合并，等我看看").is_err());
     assert!(after("要不要等 Rosa 看过再合并？", "等 Rosa").is_err());
 }
+
+/// Real Claude, 12/26: a click was held up by later words, and the reason given came from an older
+/// card with the same choice.
+#[test]
+fn a_refusal_gives_the_reason_of_the_newest_words() {
+    let card = |id: &str, min_ago: i64, body: &str| -> Ask {
+        serde_json::from_value(json!({
+            "id": id, "author": "captain", "kind": "question", "body": body,
+            "options": ["合并 #41", "先不合"],
+            "routeTo": "user", "state": "answered", "answer": "合并 #41", "closedBy": "user",
+            "createdAt": crate::clock::iso_from_ms(NOW - 60 * 60_000),
+            "answeredAt": crate::clock::iso_from_ms(NOW - min_ago * 60_000),
+        }))
+        .unwrap()
+    };
+    let older = card("a_1", 30, &format!("两个都合吗？{PR} 等 #40 先合"));
+    let newer = card("a_2", 5, &format!("合并 {PR} 吗？"));
+    let p = PrOrder {
+        url: PR.into(),
+        action: Action::Merge,
+        words: "合并 #41".into(),
+        text: None,
+    };
+    let none = BTreeSet::new();
+    let items = [said("m_1", 4, "#41 先等等")];
+    for cards in [[older.clone(), newer.clone()], [newer, older]] {
+        let no = order(&items, &cards, &p, NOW, &none, &none).unwrap_err();
+        assert!(no.contains("against it afterwards"), "{no}");
+    }
+}

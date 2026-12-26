@@ -21,7 +21,7 @@ use super::pr_promised::Kept;
 use super::pr_when_ready::HOLDS;
 use crate::domains::captain::pr_words::{Action, holds_up, is_named, is_of_others, takes_back};
 use crate::domains::git::ship::recheck::pending;
-use crate::domains::sources::pr_checks::has_checks;
+use crate::domains::sources::pr_checks::{has_checks, is_over};
 use crate::domains::text::clip;
 use crate::run_control::short_id;
 
@@ -347,6 +347,11 @@ impl Captain {
             })?;
             let mut found = Vec::new();
             for a in prs.iter().filter(|a| a.created_by == "system") {
+                // Merged already: said again when a later wish was done, it read as an order for the
+                // PR of that one (real Claude, 12/26).
+                if is_over(c, &a.ref_)? {
+                    continue;
+                }
                 found.extend(standing(c, &a.ref_, &promised)?.map(|s| (a.ref_.clone(), s)));
             }
             Ok(found)

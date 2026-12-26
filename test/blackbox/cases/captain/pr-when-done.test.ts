@@ -132,8 +132,15 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
     expect(merges(w)).toEqual([]);
 
     await show({ checks: 'SUCCESS' });
+    // Said again now that the task is done, the order comes with it, until the PR is merged: the news
+    // about a later wish had it once more, and it read as an order for the PR of that one (12/26).
+    expect(await keep(`--words '${WORDS}'`)).toContain(MERGE);
     expect(await mergeAfterCheck(w)).toContain('已合并');
     expect(merges(w)).toEqual([URL]);
+    await show({ state: 'MERGED' });
+    const again = await keep(`--words '${WORDS}'`);
+    expect(again).toContain('for this task only');
+    expect(again).not.toContain(MERGE);
   });
 
   // Exploratory test 12/25: the merge failed that once, and nothing brought it up again.

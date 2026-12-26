@@ -34,6 +34,7 @@ use crate::domains::git::ship::is_offline;
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
 use crate::domains::sources::pace::PrMoved;
+use crate::domains::sources::pr_checks::is_over;
 use crate::domains::subscriptions::answered::close_answered;
 use crate::domains::subscriptions::own_words::remember;
 use crate::run_control::short_id;
@@ -125,10 +126,11 @@ fn order(
     own: &BTreeSet<String>,
 ) -> Result<String, String> {
     let words = squeezed(&p.words);
-    let numbers: BTreeSet<String> = open.keys().cloned().collect();
     let fresh = |at: &str| ms_from_iso(at).is_some_and(|t| now_ms - t <= FRESH_MS);
     let text = p.text.as_deref();
-    let mut why = "the person did not say this lately".to_owned();
+    // Of the newest words that have it: an older card with the same choice gave its reason for a click
+    // that something else held up, and Quoll asked about that (real Claude, 12/26).
+    let mut why = ("", "the person did not say this lately".to_owned());
     let said: Vec<(usize, &CaptainMessage)> = items
         .iter()
         .enumerate()
@@ -204,13 +206,14 @@ fn order(
                 .map(|m| m.body.as_str())
                 .collect(),
             answers: answers(items, *i),
-            open: with_done(items, &numbers, &m.id),
+            open: with_done(items, &open.keys().cloned().collect(), &m.id),
             own: own.clone(),
             titles: titles.clone(),
         };
         match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
             None => return Ok(m.id.clone()),
-            Some(no) => why = no,
+            Some(no) if m.created_at.as_str() > why.0 => why = (&m.created_at, no),
+            Some(_) => {}
         }
     }
     for a in cards {
@@ -226,10 +229,11 @@ fn order(
         let no = card_refusal(&a.body, answer, p.action, &p.url, text).filter(|_| !clicked);
         match allowed(&a.id, at, no) {
             None => return Ok(a.id.clone()),
-            Some(no) => why = no,
+            Some(no) if at.as_str() > why.0 => why = (at, no),
+            Some(_) => {}
         }
     }
-    Err(why)
+    Err(why.1)
 }
 
 /// What Quoll wrote before the row `end`, each with how many of the person's messages came before it.
@@ -549,8 +553,7 @@ impl Captain {
             let mut titles = open.clone();
             for a in prs.iter().filter(|a| a.created_by == "system") {
                 let here = repo_of(&a.ref_) == open.keys().next().and_then(|u| repo_of(u));
-                let gone = matches!(a.state.as_str(), "merged" | "closed");
-                if gone || here && !open.contains_key(&a.ref_) {
+                if here && !open.contains_key(&a.ref_) || !here && is_over(c, &a.ref_)? {
                     continue;
                 }
                 let task = c.task_get(&a.task_id)?.task.task.title;
