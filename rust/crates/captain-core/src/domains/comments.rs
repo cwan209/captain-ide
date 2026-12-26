@@ -1,6 +1,7 @@
 //! Plan review comments (§5.5): Confluence-style threads anchored to quoted text, not to an
 //! offset into PLAN.md, which is regenerated and would drift.
 
+mod carried;
 mod review;
 
 use captain_protocol::IdKind;
@@ -19,6 +20,7 @@ use crate::sql::{
 };
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
+pub(crate) use carried::open_on;
 pub use review::{CodeCommentInput, ReviewParams, ReviewResult};
 
 const THREAD_COLUMNS: &[&str] = &[

@@ -7,12 +7,15 @@
 //! A leader splits and merges subtasks while the tree is worked on (Luke 12/26). What is built
 //! stays the same: no acceptance criterion and no wait gets lost.
 
+use captain_core::domains::comments::AddCommentParams;
 use captain_core::domains::runs::CreateRunParams;
 use captain_core::domains::tasks::{
     AddDepParams, HandedOnParams, MergeParams, SplitParams, TaskCreateParams, TaskPatch,
     TaskTreeParams, UpdateParams,
 };
-use captain_core::{Core, Ctx, ReshapedHow, Size, Task, TaskIntent, TaskPhase, TaskVerify};
+use captain_core::{
+    CommentField, Core, Ctx, ReshapedHow, Size, Task, TaskIntent, TaskPhase, TaskVerify,
+};
 use captain_protocol::{CaptainError, ErrorCode};
 
 const AT: &str = "2026-12-26T00:30:00.000Z";
@@ -65,6 +68,27 @@ impl Tree {
 
     fn get(&self, id: &str) -> Task {
         self.core.task_get(id).unwrap().task.task
+    }
+
+    fn say(&mut self, id: &str, field: CommentField, quote: &str, body: &str) {
+        let p = AddCommentParams {
+            task_id: id.into(),
+            field,
+            quote: Some(quote.into()),
+            prefix: None,
+            suffix: None,
+            spot: None,
+            body: body.into(),
+            label: None,
+        };
+        self.core.comment_add(&user(), &p).unwrap();
+    }
+
+    /// Whether the agent of `id` reads `line` under its open comments.
+    fn reads(&self, id: &str, line: &str) -> bool {
+        let brief = self.core.task_brief(id).unwrap().brief;
+        let open = brief.split("## Open comments").nth(1).unwrap_or_default();
+        open.contains(line)
     }
 
     /// What `id` waits for, by title.
@@ -346,5 +370,49 @@ fn one_that_began_on_what_was_handed_on_gets_no_new_wait() {
     assert_eq!(t.waits(&c), ["A", "A2"], "it has not begun");
     assert!(!t.core.task_get(&c).unwrap().task.ready);
     assert_eq!(t.core.task_waiting_for(&new.id).unwrap().len(), 1);
+    assert_eq!(t.core.check_state().unwrap().replay, Vec::<String>::new());
+}
+
+/// The person's words stood in nobody's brief after a merge or a split (exploratory HS191).
+#[test]
+fn what_the_person_wrote_on_a_task_goes_where_its_text_goes() {
+    let mut t = Tree::new();
+    let (list, form) = (
+        t.add("List", "1. Lists orders\n2. Exports a file"),
+        t.add("Form", "1. Saves\n2. Clears"),
+    );
+    t.say(&list, CommentField::Acceptance, "Exports a file", "as CSV");
+    t.say(
+        &list,
+        CommentField::Acceptance,
+        "Lists orders",
+        "newest first",
+    );
+    t.say(&list, CommentField::Brief, "for all", "not for guests");
+    let export = t.split(&list, "Export", &[2]).unwrap().id;
+    assert!(t.reads(&export, "acceptance: \"Exports a file\"\n  - user: as CSV"));
+    assert!(!t.reads(&list, "as CSV"));
+    assert!(t.reads(&list, "newest first") && t.reads(&list, "not for guests"));
+    assert!(!t.reads(&export, "newest first"));
+
+    t.say(&export, CommentField::Title, "Export", "call it Download");
+    t.say(&export, CommentField::Node, "", "keep it small");
+    t.merge(&export, &form).unwrap();
+    assert!(t.reads(&form, "acceptance: \"Exports a file\"\n  - user: as CSV"));
+    assert!(t.reads(
+        &form,
+        "the task (it was on \"Export\")\n  - user: call it Download"
+    ));
+    assert!(t.reads(&form, "the task\n  - user: keep it small"));
+
+    // A comment on both of what is parted stays with the task it was on.
+    t.say(
+        &form,
+        CommentField::Acceptance,
+        "Saves\n2. Clears",
+        "at once",
+    );
+    let clear = t.split(&form, "Clear", &[2]).unwrap().id;
+    assert!(t.reads(&form, "at once") && !t.reads(&clear, "at once"));
     assert_eq!(t.core.check_state().unwrap().replay, Vec::<String>::new());
 }

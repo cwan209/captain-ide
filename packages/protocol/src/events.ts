@@ -33,7 +33,8 @@ export const EVENT_TYPES = [
   /**
    * Comment threads (§5.5), entity: the thread's task, so `task` subscribers see them. Payload
    * { threadId, thread, comment } for added, { threadId, comment } for replied, { threadId, state,
-   * updatedAt } for resolved and reopened. Deleting the task keeps them (its threads stay, orphaned).
+   * updatedAt } for resolved and reopened. A split or merge that carries an open thread to another
+   * task is a reopened one with its { thread }, entity: the task it is on now. Deleting the task keeps them (its threads stay, orphaned).
    */
   'comment.added',
   'comment.replied',
