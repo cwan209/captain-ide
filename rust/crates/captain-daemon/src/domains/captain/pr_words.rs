@@ -87,8 +87,8 @@ static BARE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"\d+"));
 static FILLER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)\b(?:(?:can|could) you|you can|go ahead(?: and)?|for me|thank you|(?:the |this |that )?(?:prs?|pull requests?)|",
-        r"please|pls|thanks|thx|ok|okay|yes|yep|as is|only|just|now|again|it|this|that|them|both|and)\b|",
-        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|现在|马上|直接|[请你把将给它这那吧和只都也]|👍",
+        r"please|pls|thanks|thx|ok|okay|yes|yep|as is|anyway|all the same|only|just|now|again|it|this|that|them|both|and)\b|",
+        r"帮我|帮忙|给我|麻烦|谢谢|好的|这个|那个|那就|一下|(?:现在|马上)就?|仍然|直接|[请你把将给它这那吧和只都也]|👍",
     ))
 });
 /// What a sentence of its own may say about the PR beside the order.

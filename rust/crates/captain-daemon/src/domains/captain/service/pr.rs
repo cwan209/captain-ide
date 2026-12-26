@@ -282,6 +282,13 @@ fn card_hint(p: &PrOrder) -> String {
     } else {
         ""
     };
+    // Refused for "Rosa 点头，合吧", it asked only "合并 #1 吗？": one careless tap would have merged
+    // what still waited for Rosa (real Claude, 12/26).
+    let waits = if more {
+        ""
+    } else {
+        "when their words wait for somebody, a day or a change, ask nothing now: say in one line what you wait for, and do it when they say that it has come. When you do need a card, its first sentence names what is still open (\"Rosa has not agreed yet. Merge #2 all the same?\"). Otherwise "
+    };
     // One card for five PRs was refused after the click (real Claude, 12/25).
     let several = if more {
         ""
@@ -292,7 +299,7 @@ fn card_hint(p: &PrOrder) -> String {
     // Claude, 12/26).
     let quiet = ". The card says all they need: no word in the chat about this command or its refusal, now or at a later order (\"it may ask you again\" is nothing they can use)";
     format!(
-        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}{quiet}"
+        "{waits}ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}{quiet}"
     )
 }
 
