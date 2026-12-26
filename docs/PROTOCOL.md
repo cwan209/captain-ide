@@ -11,6 +11,7 @@
 1.51.0（12/23）：`plan.approve` 加可选 `seen`（批准的人看到的计划：正文版本、每个任务的版本、依赖）。有一项变了就不批准：`conflict`，`data.changed` 写明变了什么。不带它的客户端照旧只比 `expectVersion`。
 1.52.0（12/23）：加 `browser.press`（按一个有名字的键，可带 `shift`）和 `browser.resize`（标签页的宽和高，CSS 像素）。权限同 `browser.click`。
 1.73.0（12/25）：加 `plan.setMockup`（`capi plan mockup`：计划里网页的样子，一个自带样式和脚本的 HTML 文件，每页一个 `#名字`；不需要时写 `without` 说为什么）和 `plan.mockupFile`（文件在哪里）。`plan` 加可选 `mockup`，算在计划的 `version` 里，所以批准的就是看到的那一版。decision 和它的选项加可选 `page`（选这个会是什么样子，指 mockup 的一页）。
+1.93.0（12/26）：新方法 `task.handOn`（`capi task hand-on`）：任务做完之前，把已提交的部分合进后面任务的起点，等它的任务可以先开工；依赖关系多一个 `handedOn`。
 1.91.0（12/26）：加 `task.split`（把一个没做完的子任务的几条验收条件变成旁边的一个新任务）和 `task.merge`（把一个还没人做的子任务并进旁边的一个）。条件原样搬过去，等它的任务跟着改。任务加可选 `reshaped`：从哪拆出来、拆出了什么、并进了什么、为什么。组长在自己的树里能用，有次数上限。
 1.90.0（12/26）：计划的 `parts` 可以带 `browserHosts`（最多 5 个域名）：agent 要在共用浏览器里操作的外部网站。人批准计划时，它们对这棵任务树一起放行，不再中途来问；不是人自己批准的计划不放行
 

@@ -219,7 +219,7 @@ impl Worktrees {
         Ok(left)
     }
 
-    async fn note_merged(
+    pub(super) async fn note_merged(
         &self,
         task_id: &str,
         parent_path: &Path,
@@ -296,7 +296,7 @@ impl Worktrees {
     /// branch has that sibling's own commits: git sees the same lines added twice and calls it a
     /// conflict nobody has (Mac mini 12/23). With that part of the default branch merged first, only
     /// the subtask's own change is left to compare.
-    async fn merge_child(
+    pub(super) async fn merge_child(
         &self,
         parent_id: &str,
         cwd: &Path,

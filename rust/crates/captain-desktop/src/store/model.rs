@@ -41,6 +41,8 @@ pub struct Dep {
     pub blocked_id: String,
     /// Done is not enough: true until the PR of the first is merged.
     pub until_merged: Option<bool>,
+    /// The first goes on, but what the second needs of it is there.
+    pub handed_on: Option<bool>,
 }
 
 #[allow(clippy::struct_excessive_bools)]

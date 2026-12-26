@@ -18,7 +18,7 @@ use super::send_back::{SendBack, after_conflict, logged};
 use super::worktrees::{MergeProblem, Worktrees};
 use crate::archiving::Held;
 use crate::bus::Subscription;
-use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::heard::Heard;
 use crate::domains::tasks::decided::halted_after;
@@ -27,6 +27,7 @@ use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+mod hand_on;
 mod in_its_merge;
 mod not_merged;
 mod parts;
@@ -123,6 +124,7 @@ impl Integration {
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
         self.on_moved(batch);
+        self.on_checked(batch);
         let done = finished(batch);
         if done.is_empty() {
             return;
@@ -343,8 +345,11 @@ impl Domain for Integration {
         "integration"
     }
 
-    fn register(self: Arc<Self>, _: &mut Registry) -> Result<(), CaptainError> {
-        Ok(())
+    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        reg.method("task.handOn", move |p: hand_on::Params, _: Call| {
+            let me = Arc::clone(&self);
+            async move { me.hand_on(&p).await }
+        })
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
@@ -408,6 +413,10 @@ fn conflict_note(task: &Task, p: &MergeProblem, onto: Onto) -> String {
 
 /// Tasks that just became done (the payload holds only the changed fields).
 pub(crate) fn finished(batch: &Committed) -> Vec<String> {
+    became(batch, "done")
+}
+
+fn became(batch: &Committed, intent: &str) -> Vec<String> {
     batch
         .0
         .iter()
@@ -416,7 +425,7 @@ pub(crate) fn finished(batch: &Committed) -> Vec<String> {
             e.json
                 .pointer("/payload/after/intent")
                 .and_then(|v| v.as_str())
-                == Some("done")
+                == Some(intent)
         })
         .map(|e| e.entity_id.clone())
         .collect()

@@ -135,6 +135,14 @@ pub struct BlockParams {
     pub until_merged: bool,
 }
 
+/// The tasks in `to` can start on what `id` handed on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandedOnParams {
+    pub id: String,
+    pub to: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddDepResult {
     pub dep: TaskDep,

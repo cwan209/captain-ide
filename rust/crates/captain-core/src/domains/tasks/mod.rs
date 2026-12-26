@@ -11,9 +11,9 @@ mod scope;
 
 pub use commands::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
-    DeleteParams, DeleteResult, IdParams, LogParams, MergeParams, MoveParams, PickResult, PlanSeen,
-    RemoveDepResult, SeenTask, SetLeaderParams, SplitParams, SplitResult, TaskCreateParams,
-    TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
+    DeleteParams, DeleteResult, HandedOnParams, IdParams, LogParams, MergeParams, MoveParams,
+    PickResult, PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, SplitParams, SplitResult,
+    TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
 };
 pub(crate) use queries::NodesCache;
 pub use queries::{

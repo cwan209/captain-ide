@@ -30,10 +30,13 @@ impl Worktrees {
         let _held = lock.lock().await;
         for t in waited {
             let branch = self.branch_of(&t.id);
-            let tip = format!("refs/heads/{branch}");
-            if !self.branch_exists(repo, &branch).await
-                || self.is_ancestor(parent_path, &tip, "HEAD").await
-            {
+            if !self.branch_exists(repo, &branch).await {
+                continue;
+            }
+            let Some(tip) = self.shared_tip(repo, &t).await else {
+                continue;
+            };
+            if self.is_ancestor(parent_path, &tip, "HEAD").await {
                 continue;
             }
             if let Some((files, why)) = self
@@ -52,17 +55,19 @@ impl Worktrees {
         Ok(())
     }
 
-    /// The finished tasks that `task`, or a part it is in, waits for and that go out with it.
+    /// The tasks that `task`, or a part it is in, waits for and that go out with it: finished, or
+    /// what it needs of them was handed on.
     async fn waited_across(&self, repo: &Path, task: &Task) -> Result<Vec<Task>, CaptainError> {
         let root = self.root_of(&task.id)?;
         let mut out: Vec<Task> = Vec::new();
         let mut at = Some(task.id.clone());
         while let Some(id) = at {
             let got = self.store().query(|c| c.task_get(&id))?;
+            let early = self.store().query(|c| c.task_handed_to(&id))?;
             for id in got.blockers {
                 let t = self.task(&id)?;
                 // Of its own part: there already, or on its way with a word about a conflict.
-                if t.intent == TaskIntent::Done
+                if (t.intent == TaskIntent::Done || early.contains(&t.id))
                     && t.parent_id != task.parent_id
                     && t.id != root.id
                     && self.root_of(&t.id)?.id == root.id

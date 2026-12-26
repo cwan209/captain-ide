@@ -95,7 +95,7 @@ impl Worktrees {
         if missing.is_empty() {
             return None;
         }
-        let mut text = "Your task waited for work that is done but not merged yet, so your branch does not have it:\n".to_owned();
+        let mut text = "Your task waited for work that is there but not merged yet, so your branch does not have it:\n".to_owned();
         for t in &missing {
             let _ = writeln!(
                 text,
@@ -115,8 +115,10 @@ impl Worktrees {
         }
         // A subtask starts only once what its tree waits for is done too.
         let (mut at, mut ids) = (Some(task_id.to_owned()), Vec::new());
+        let mut early = Vec::new();
         while let Some(id) = at {
             let got = self.store().query(|c| c.task_get(&id))?;
+            early.extend(self.store().query(|c| c.task_handed_to(&id))?);
             ids.extend(got.blockers);
             at = got.task.task.parent_id;
         }
@@ -124,10 +126,11 @@ impl Worktrees {
         for id in ids {
             let t = self.task(&id)?;
             let theirs = self.branch_of(&id);
-            if t.intent == TaskIntent::Done
+            if (t.intent == TaskIntent::Done || early.contains(&id))
                 && !out.iter().any(|o| o.id == t.id)
                 && self.branch_exists(repo, &theirs).await
-                && self.lacks(repo, &mine, &theirs).await?
+                && let Some(tip) = self.shared_tip(repo, &t).await
+                && self.lacks(repo, &mine, &theirs, &tip).await?
             {
                 out.push(t);
             }
@@ -184,13 +187,20 @@ impl Worktrees {
     }
 
     /// Whether `mine` is without the work of `theirs`. A squash has it under another commit.
-    async fn lacks(&self, repo: &Path, mine: &str, theirs: &str) -> Result<bool, CaptainError> {
-        let (m, t) = (format!("refs/heads/{mine}"), format!("refs/heads/{theirs}"));
-        if self.is_ancestor(repo, &t, &m).await {
+    /// `tip`: how far others may have it.
+    async fn lacks(
+        &self,
+        repo: &Path,
+        mine: &str,
+        theirs: &str,
+        tip: &str,
+    ) -> Result<bool, CaptainError> {
+        let m = format!("refs/heads/{mine}");
+        if self.is_ancestor(repo, tip, &m).await {
             return Ok(false);
         }
         let both = self
-            .raw(repo, &["merge-tree", "--write-tree", &m, &t])
+            .raw(repo, &["merge-tree", "--write-tree", &m, tip])
             .await;
         if both.code == 0 {
             let now = self

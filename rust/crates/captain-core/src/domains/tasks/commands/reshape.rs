@@ -174,8 +174,14 @@ fn add_dep(tx: &mut Tx<'_>, dep: &TaskDep) -> Result<()> {
     refuse_cycle(tx.conn, dep)?;
     execute(
         tx.conn,
-        "INSERT INTO task_deps (blocker_id, blocked_id, until_merged) VALUES (?1, ?2, ?3)",
-        &[&dep.blocker_id, &dep.blocked_id, &dep.until_merged],
+        "INSERT INTO task_deps (blocker_id, blocked_id, until_merged, handed_on)
+         VALUES (?1, ?2, ?3, ?4)",
+        &[
+            &dep.blocker_id,
+            &dep.blocked_id,
+            &dep.until_merged,
+            &dep.handed_on,
+        ],
     )?;
     tx.emit(
         "task.deps_changed",
@@ -191,6 +197,10 @@ fn share_waits(tx: &mut Tx<'_>, deps: &[TaskDep], from: &str, to: &str) -> Resul
     for d in deps {
         let mut d = d.clone();
         if d.blocker_id == from {
+            // It began on what was handed on: a wait now would tell it nothing.
+            if d.handed_on.take().is_some() && worked_on(tx.conn, &d.blocked_id)? {
+                continue;
+            }
             to.clone_into(&mut d.blocker_id);
         } else if d.blocked_id == from {
             to.clone_into(&mut d.blocked_id);
@@ -306,6 +316,7 @@ impl Core {
                         blocker_id: before.id.clone(),
                         blocked_id: new.id.clone(),
                         until_merged: None,
+                        handed_on: None,
                     },
                 )?;
             }

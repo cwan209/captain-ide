@@ -13,17 +13,23 @@ use crate::sql::{execute, object, resolve_id, scalar};
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
 
-fn on_record(conn: &Connection, dep: &TaskDep) -> Result<Option<TaskDep>> {
+pub(super) fn on_record(conn: &Connection, dep: &TaskDep) -> Result<Option<TaskDep>> {
     Ok(all_deps(conn)?
         .into_iter()
         .find(|d| d.blocker_id == dep.blocker_id && d.blocked_id == dep.blocked_id))
 }
 
-fn set_merged(tx: &mut Tx<'_>, dep: &TaskDep, kind: &str) -> Result<()> {
+pub(super) fn set_dep(tx: &mut Tx<'_>, dep: &TaskDep, kind: &str) -> Result<()> {
     execute(
         tx.conn,
-        "UPDATE task_deps SET until_merged = ?3 WHERE blocker_id = ?1 AND blocked_id = ?2",
-        &[&dep.blocker_id, &dep.blocked_id, &dep.until_merged],
+        "UPDATE task_deps SET until_merged = ?3, handed_on = ?4
+         WHERE blocker_id = ?1 AND blocked_id = ?2",
+        &[
+            &dep.blocker_id,
+            &dep.blocked_id,
+            &dep.until_merged,
+            &dep.handed_on,
+        ],
     )?;
     tx.emit(
         "task.deps_changed",
@@ -58,6 +64,7 @@ impl Core {
                 blocker_id: resolve_id(conn, IdKind::Task, &p.dep.blocker_id)?,
                 blocked_id: resolve_id(conn, IdKind::Task, &p.dep.blocked_id)?,
                 until_merged: p.until_merged.then_some(true),
+                handed_on: None,
             };
             refuse_cycle(conn, &dep)?;
             if let Some(known) = on_record(conn, &dep)? {
@@ -67,7 +74,11 @@ impl Core {
                         added: false,
                     });
                 }
-                set_merged(tx, &dep, "waits")?;
+                let dep = TaskDep {
+                    handed_on: known.handed_on,
+                    ..dep
+                };
+                set_dep(tx, &dep, "waits")?;
                 return Ok(AddDepResult { dep, added: false });
             }
             let mut deps = all_deps(conn)?;
@@ -96,7 +107,7 @@ impl Core {
                 return Ok(false);
             };
             dep.until_merged = Some(false);
-            set_merged(tx, &dep, "merged")?;
+            set_dep(tx, &dep, "merged")?;
             Ok(true)
         })
     }

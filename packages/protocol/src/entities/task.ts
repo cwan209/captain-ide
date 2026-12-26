@@ -87,6 +87,8 @@ export const TaskDepSchema = z.object({
    * it is merged. Absent: done is enough.
    */
   untilMerged: z.boolean().optional(),
+  /** Since 1.93: what the second needs of the first is on its branch, though the first goes on. */
+  handedOn: z.boolean().optional(),
 });
 export type TaskDep = z.infer<typeof TaskDepSchema>;
 

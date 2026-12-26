@@ -2,11 +2,15 @@
 //! (Luke 12/25), and the next agent never read them anyway: its brief only named the task it had
 //! waited on. So what the next one must know is a log entry of its own, and its brief quotes it.
 
+use std::collections::HashMap;
+
 use rusqlite::Connection;
 
+use super::commands::waiting_for;
 use super::rows::load_task;
 use crate::error::OrInternal as _;
 use crate::json::{js_len, js_prefix};
+use crate::model::{TaskDep, TaskIntent, TaskNode};
 use crate::sql::{query, resolve_id};
 use crate::{Core, Result};
 use captain_protocol::IdKind;
@@ -55,7 +59,49 @@ pub(super) fn section(conn: &Connection, task: &str) -> Result<Option<String>> {
     }))
 }
 
+/// What a task is told of those that handed something on to it and are not done.
+pub(super) fn early(
+    deps: &[TaskDep],
+    all: &HashMap<String, TaskNode>,
+    up: &[&str],
+) -> Option<String> {
+    let open: Vec<String> = deps
+        .iter()
+        .filter(|d| d.handed_on == Some(true) && up.contains(&d.blocked_id.as_str()))
+        .filter_map(|d| all.get(&d.blocker_id))
+        .filter(|n| !matches!(n.task.intent, TaskIntent::Done | TaskIntent::Cancelled))
+        .map(|n| format!("- {}", n.task.title))
+        .collect();
+    (!open.is_empty()).then(|| {
+        format!(
+            "## Not finished yet\n\nThese are still worked on; what you need of them was handed on and is on your branch:\n\n{}\n\nBuild on it and do not write or repair it yourself: tests and fixes for it still come from its own agent and are merged with your work at the end. Something you need is missing or wrong: log it on that task (`capi task log <its id> --kind note --text \"...\"`), go on with what does not need it, and say so when you hand over.",
+            open.join("\n")
+        )
+    })
+}
+
 impl Core {
+    /// How a worker lets those that wait start before it is done, when their work goes the same way.
+    fn hand_on_early(&self, id: &str) -> Result<String> {
+        let conn = &self.conn;
+        let task = load_task(conn, id)?;
+        if task.parent_id.is_none() || task.no_repo || self.is_pr_unit(&task)? {
+            return Ok(String::new());
+        }
+        let next = waiting_for(conn, id)?;
+        if next.is_empty() {
+            return Ok(String::new());
+        }
+        let list: Vec<String> = next
+            .iter()
+            .map(|t| format!("- {}: `capi task hand-on {id} --to {}`", t.title, t.id))
+            .collect();
+        Ok(format!(
+            "\n\nThey need not wait until you are done. As soon as the part one of them builds on is there, builds and is committed, run its command and go on with the rest (your tests, corner cases, docs):\n\n{}\n\nThat task then starts beside you, from your commit. So write what others use first, and hand it on at the first commit they can start from. From then on leave its names, signatures, files and data as they are; what has to change all the same, log for the next tasks as above. A task that checks or joins the finished whole needs all of yours: do not hand on to it.",
+            list.join("\n")
+        ))
+    }
+
     /// What a worker about to start is told when others wait on its task.
     pub fn task_passes_on(&self, r: &str) -> Result<Option<String>> {
         let conn = &self.conn;
@@ -75,8 +121,9 @@ impl Core {
         if next.is_empty() {
             return Ok(None);
         }
+        let early = self.hand_on_early(&id)?;
         Ok(Some(format!(
-            "## What waits on this\n\n{}\n\nTheir agents see your merged code and their own brief, never your closing message. When they need something the code does not show at a glance (a function to call, a command, a limit), log it before you hand over: `capi task log {id} --kind note --text \"{MARK} <one to three short sentences>\"`, beginning with those English words as they stand, whatever language the rest is in: the next brief is found by them. Nothing to pass on: log nothing.",
+            "## What waits on this\n\n{}\n\nTheir agents see your merged code and their own brief, never your closing message. When they need something the code does not show at a glance (a function to call, a command, a limit), log it before you hand over: `capi task log {id} --kind note --text \"{MARK} <one to three short sentences>\"`, beginning with those English words as they stand, whatever language the rest is in: the next brief is found by them. Nothing to pass on: log nothing.{early}",
             next.iter()
                 .map(|t| format!("- {t}"))
                 .collect::<Vec<_>>()

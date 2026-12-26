@@ -9,8 +9,8 @@
 
 use captain_core::domains::runs::CreateRunParams;
 use captain_core::domains::tasks::{
-    AddDepParams, MergeParams, SplitParams, TaskCreateParams, TaskPatch, TaskTreeParams,
-    UpdateParams,
+    AddDepParams, HandedOnParams, MergeParams, SplitParams, TaskCreateParams, TaskPatch,
+    TaskTreeParams, UpdateParams,
 };
 use captain_core::{Core, Ctx, ReshapedHow, Size, Task, TaskIntent, TaskPhase, TaskVerify};
 use captain_protocol::{CaptainError, ErrorCode};
@@ -324,4 +324,27 @@ fn an_agent_stops_at_some_point_and_leaves_agreed_prs_alone() {
     ] {
         assert!(e.body.message.contains("a PR the person approved"));
     }
+}
+
+/// A split gave a new wait to one that had begun on what was handed on; it never heard of it.
+#[test]
+fn one_that_began_on_what_was_handed_on_gets_no_new_wait() {
+    let mut t = Tree::new();
+    let (a, b) = (t.add("A", "1. a\n2. b"), t.add("B", "b"));
+    let c = t.add("C", "c");
+    t.block(&a, &b);
+    t.block(&a, &c);
+    let p = HandedOnParams {
+        id: a.clone(),
+        to: vec![b.clone(), c.clone()],
+    };
+    t.core.task_handed_on(&user(), &p).unwrap();
+    t.worker_on(&a);
+    t.worker_on(&b);
+    let new = t.split(&a, "A2", &[2]).unwrap();
+    assert_eq!(t.waits(&b), ["A"]);
+    assert_eq!(t.waits(&c), ["A", "A2"], "it has not begun");
+    assert!(!t.core.task_get(&c).unwrap().task.ready);
+    assert_eq!(t.core.task_waiting_for(&new.id).unwrap().len(), 1);
+    assert_eq!(t.core.check_state().unwrap().replay, Vec::<String>::new());
 }

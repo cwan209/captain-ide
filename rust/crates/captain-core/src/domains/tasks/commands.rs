@@ -2,6 +2,7 @@ mod after_merge;
 mod checks;
 mod criteria;
 mod delete;
+mod hand_on;
 mod plan;
 mod reshape;
 mod seen;
@@ -12,12 +13,13 @@ use checks::{
     refuse_new_deadlock, refuse_repo_change, root_of, same_repo, tree_repo,
 };
 
+pub(super) use hand_on::waiting_for;
 pub use reshape::{MergeParams, SplitParams, SplitResult};
 pub use types::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
-    DeleteParams, DeleteResult, DeleteRoot, IdParams, LogParams, LogResult, MoveParams, PickResult,
-    PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult,
-    UnarchiveResult, UpdateParams, UpdateResult,
+    DeleteParams, DeleteResult, DeleteRoot, HandedOnParams, IdParams, LogParams, LogResult,
+    MoveParams, PickResult, PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams,
+    TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
 };
 
 use captain_protocol::IdKind;
@@ -513,6 +515,7 @@ impl Core {
                 blocker_id: resolve_id(conn, IdKind::Task, &p.blocker_id)?,
                 blocked_id: resolve_id(conn, IdKind::Task, &p.blocked_id)?,
                 until_merged: None,
+                handed_on: None,
             };
             let n = execute(
                 conn,

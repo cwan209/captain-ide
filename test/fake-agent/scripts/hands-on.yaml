@@ -1,0 +1,32 @@
+# A worker others wait for: hands on its first commit, goes on until the next one has begun, then
+# finishes. One nobody waits for notes what it starts with, commits and finishes.
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    NEXT=$(capi task get "$TASK" --json | $J data.blocks.0 2>/dev/null)
+    note() { capi task log "$1" --kind note --text "$2" --json; }
+    commit() {
+      echo "$TASK" > "$1"
+      git add "$1"
+      git -c user.name=fake -c user.email=fake@example.com commit -q -m "$1"
+    }
+    case "$NEXT" in
+      t_*)
+        commit engine.txt
+        note "$TASK" "handed on: $(capi task hand-on "$TASK" --to "$NEXT" --json 2>&1 | tr '\n' ' ')"
+        for _ in $(seq 1 120); do
+          capi task history "$TASK" --json | grep -q 'the next has begun' && break
+          sleep 0.5
+        done
+        commit tests.txt
+        ;;
+      *)
+        note "$TASK" "starts with: $(ls | tr '\n' ' ')"
+        FIRST=$(capi task get "$TASK" --json | $J data.blockers.0)
+        note "$TASK" "the first is $(capi task get "$FIRST" --json | $J data.task.intent)"
+        commit page.txt
+        ;;
+    esac
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Handed over.'

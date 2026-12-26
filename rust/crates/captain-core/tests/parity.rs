@@ -327,6 +327,8 @@ fn replay(file: &Path) -> Vec<String> {
                         if k == "task_deps" {
                             // 1.58: neither do waits for a merge.
                             r.remove("until_merged");
+                            // 1.93: nor work handed on early.
+                            r.remove("handed_on");
                         }
                         if k == "plans" {
                             r.remove("parts");

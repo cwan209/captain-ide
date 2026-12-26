@@ -57,10 +57,16 @@ impl Measured {
             return Ok(());
         };
         let dir = Path::new(&rec.path);
-        if rec.removed_at.is_some() || rec.merged_sha.is_some() || !dir.exists() {
+        if rec.removed_at.is_some() || !dir.exists() {
             return Ok(());
         }
-        let base = self.worktrees.own_base(&rec).await?;
+        // Handed on to others early, part of it is merged; with others' work in between, the rest
+        // alone would read as a small task.
+        let own = self.worktrees.own_work(&rec).await?;
+        if !own.landed.is_empty() {
+            return Ok(());
+        }
+        let base = own.base;
         let (files, ins, del) = self.worktrees.diff_size(dir, &base).await;
         // Merged meanwhile, or nothing changed: what was measured before stands.
         if files == 0 {

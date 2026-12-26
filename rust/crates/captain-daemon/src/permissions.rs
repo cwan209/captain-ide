@@ -631,6 +631,9 @@ mod tests {
                     // The browser domain refuses a task of another tree; a worker looks at its
                     // leader's mockup, which is above its own subtree.
                     || (method, id.as_str()) == ("browser.check", ".mockup")
+                    // Refused unless that task waits for `id`, in the same tree: all it can do is let
+                    // it start (`git/worktrees/hand_on.rs`).
+                    || (method, id.as_str()) == ("task.handOn", ".to")
                     // Says where the page shows a decision. Nothing is read from that task or
                     // done to it, and the page looks for it only in the plan's own tree.
                     || (method, id.as_str()) == ("plan.setParts", ".parts.decisions.task");
