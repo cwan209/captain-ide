@@ -215,6 +215,8 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     '#40 检查过了就合，#41 也一样',
     '改了。#41 这次没过是网络问题，重跑一下，绿了就合',
     '#40 绿了就合，#41 一样',
+    // The first words of a new chat: the one repository Quoll sees PRs of is meant.
+    '#41 绿了就合，#40 一样',
   ])('it is the same order as people say it: %s', async (said) => {
     const w = await start();
     await w.capJson`source add gh-mine --kind github-pr`;
@@ -224,7 +226,7 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     };
     const merge = () => order(w, `merge ${PR} --words '${said}'`);
     await seen('PENDING');
-    await say(w, `${PR} 这个`);
+    if (!said.startsWith('#41 绿')) await say(w, `${PR} 这个`);
     await say(w, said);
     expect(await merge()).toContain('You get a message');
     expect(writes(w)).toEqual([]);

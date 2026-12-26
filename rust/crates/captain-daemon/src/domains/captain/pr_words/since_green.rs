@@ -7,19 +7,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::both::numbers;
-use super::only_others::{is_only_of_others, is_other_number};
+use super::only_others::{is_only_of_others, is_other_number, only_asks};
 use super::{
     Action, holds_up, matches, once_passed, own_lines, regex, speaks_of_merging, takes_back,
 };
 
-/// How the PR stands: asking that takes nothing back.
-static ASKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(concat!(
-        r"(?i)^\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*的?\s*(?:现在)?\s*(?:ci|检查|测试)?\s*(?:现在)?(?:怎么样|如何|",
-        r"(?:都|全)?(?:通过|过|绿|跑完|合|合并|好)了(?:吗|没有?))了?\s*[?？]?\s*$|",
-        r"^\s*(?:is|are)\s+(?:the checks of\s+)?#\d+\s+(?:merged|green|in|done|passed)(?:\s+yet)?\s*\?\s*$",
-    ))
-});
 /// Names only another PR, right after the order: the number was wrong, or the two belong together.
 static OF_THIS_ONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
@@ -59,14 +51,16 @@ static WAITS_FOR: LazyLock<Option<Regex>> = LazyLock::new(|| {
 pub fn undoes_green(later: &str, url: &str, next: bool) -> bool {
     let own = own_lines(later);
     let ours = url.rsplit('/').next().unwrap_or_default();
+    if only_asks(later) {
+        return false;
+    }
     let named = numbers(&own);
     if named.is_empty() {
         return holds_up(later) || matches(&GIVES_UP, &own);
     }
     if named.contains(ours) {
         let order = once_passed(later);
-        return !matches(&ASKS, &own)
-            && takes_back(order.as_deref().unwrap_or(later), Action::Merge)
+        return takes_back(order.as_deref().unwrap_or(later), Action::Merge)
             && !is_only_of_others(later, url);
     }
     if is_other_number(later, url) {
@@ -94,6 +88,7 @@ mod tests {
             "再给首页加一个搜索框",
             "页脚的颜色太浅了，改深一点",
             "谢谢",
+            "现在还有哪些 PR 没合？",
             "#3 的标题改短一点",
             "#3 为什么要动配置文件？",
             "#3 等 Selma 点头再合",

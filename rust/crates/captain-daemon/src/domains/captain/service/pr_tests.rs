@@ -13,7 +13,7 @@ fn order(
     own: &BTreeSet<String>,
 ) -> Result<String, String> {
     let open = open.iter().map(|u| (u.clone(), String::new())).collect();
-    super::order(items, cards, p, now_ms, (&open, &open), own)
+    super::order(items, cards, p, now_ms, (&open, &open), (own, false))
 }
 
 fn row(
@@ -299,7 +299,7 @@ fn a_word_of_the_task_names_its_pr() {
         ]);
         let own = titles.keys().cloned().collect();
         let items = [said("m_1", 5, "网站合了吧")];
-        super::order(&items, &[], &p, NOW, (&open, &titles), &own).is_ok()
+        super::order(&items, &[], &p, NOW, (&open, &titles), (&own, false)).is_ok()
     };
     assert!(given("加一个借用统计"));
     assert!(!given("网站的统计页"), "two have it");
@@ -311,7 +311,7 @@ fn a_word_of_the_task_names_its_pr() {
     ]);
     let own = titles.keys().cloned().collect();
     let items = [said("m_1", 5, "网站合了吧")];
-    let got = super::order(&items, &[], &not_it, NOW, (&open, &titles), &own);
+    let got = super::order(&items, &[], &not_it, NOW, (&open, &titles), (&own, false));
     assert!(got.is_err(), "the same number in another repository");
 }
 
@@ -559,4 +559,23 @@ fn a_refusal_gives_the_reason_of_the_newest_words() {
         let no = order(&items, &cards, &p, NOW, &none, &none).unwrap_err();
         assert!(no.contains("against it afterwards"), "{no}");
     }
+}
+
+/// The first message of a new chat, before Quoll opened any PR (real Claude, 12/26).
+#[test]
+fn a_number_is_enough_in_the_only_repository() {
+    let p = PrOrder {
+        url: PR.into(),
+        action: Action::Merge,
+        words: "合并 #41".into(),
+        text: None,
+    };
+    let open: BTreeMap<String, String> = [(PR.to_owned(), String::new())].into();
+    let none = BTreeSet::new();
+    let given = |alone: bool| {
+        let items = [said("m_1", 1, "合并 #41")];
+        super::order(&items, &[], &p, NOW, (&open, &open), (&none, alone)).is_ok()
+    };
+    assert!(given(true));
+    assert!(!given(false));
 }

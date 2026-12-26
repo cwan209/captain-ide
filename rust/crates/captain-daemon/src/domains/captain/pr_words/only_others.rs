@@ -25,11 +25,35 @@ static OF_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
+/// "现在还有哪些 PR 没合？", "#18、#19 检查都过了吗？": a question how things stand takes nothing back. The
+/// first undid a click on "合并 #17" (real Claude, 12/26).
+static HOW_IT_STANDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)^\s*(?:(?:那|现在|目前|还|我|有|剩)\s*)*(?:哪些|哪几个|几个|多少个?|什么)\s*(?:prs?|pull requests?)?\s*(?:是|还)?\s*",
+        r"(?:(?:没|没有|未)\s*合(?:并|进去)?|开着|没关|等我看?|(?:可以|能)\s*合(?:并)?)(?:的|了|呢|吗)*\s*$|",
+        r"^\s*(?:(?:[\w.-]+/[\w.-]+)?#\d+\s*(?:[、,，和与跟&]\s*)*)+的?\s*(?:现在)?\s*(?:ci|检查|测试)?\s*(?:现在)?(?:怎么样|如何|",
+        r"(?:都|全)?(?:通过|过|绿|跑完|合|合并|好)了(?:吗|没有?))了?\s*$|",
+        r"^\s*(?:which|what)\s+(?:prs?|pull requests?)\s+(?:is|are)\s+(?:still\s+|now\s+)*(?:open|left|unmerged|not merged(?: yet)?)\s*$|",
+        r"^\s*(?:is|are)\s+(?:the checks of\s+)?#\d+(?:(?:\s*,|\s+and)\s*#\d+)*\s+(?:merged|green|in|done|passed)(?:\s+yet)?\s*$",
+    ))
+});
+
+/// Whether all that the person typed is such questions.
+pub(super) fn only_asks(words: &str) -> bool {
+    let own = own_lines(words);
+    let mut sentences = own
+        .split(['。', '！', '!', '？', '?', '；', ';', '\n'])
+        .filter(|s| !s.trim().is_empty())
+        .peekable();
+    sentences.peek().is_some() && sentences.all(|s| matches(&HOW_IT_STANDS, s))
+}
+
 /// Whether `later`, said after the order to do `action` on the PR at `url`, takes that order back or
 /// holds it up.
 #[must_use]
 pub fn undoes(later: &str, action: Action, url: &str) -> bool {
-    is_other_number(later, url) || takes_back(later, action) && !is_only_of_others(later, url)
+    is_other_number(later, url)
+        || takes_back(later, action) && !only_asks(later) && !is_only_of_others(later, url)
 }
 
 /// Whether every sentence that the person typed names PRs, the one at `url` is none of them, and
@@ -98,6 +122,34 @@ mod tests {
             assert_eq!(is_other_number(words, url), other, "{words}");
         }
         assert!(!is_other_number("合并 #3", url));
+    }
+
+    #[test]
+    fn a_question_takes_nothing_back() {
+        let url = "https://github.com/acme/app/pull/17";
+        for words in [
+            "现在还有哪些 PR 没合？",
+            "还有哪些没合？",
+            "还有几个 PR 开着？",
+            "哪些可以合？",
+            "#18、#19、#20 检查都过了吗？",
+            "#17 合了吗？",
+            "#17 现在怎么样了？",
+            "Which PRs are still open?",
+            "Are #17 and #18 merged yet?",
+        ] {
+            assert!(!undoes(words, Action::Merge, url), "{words}");
+        }
+        for words in [
+            "还有哪些没合？先别合",
+            "还有哪些 PR 没看？都先放着",
+            "为什么 #17 要合？",
+            "#17 检查过了吗，没过就别合",
+            "哪些不该合？",
+            "What is #17 for?",
+        ] {
+            assert!(undoes(words, Action::Merge, url), "{words}");
+        }
     }
 
     #[test]

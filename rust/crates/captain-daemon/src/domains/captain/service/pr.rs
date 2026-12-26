@@ -34,7 +34,7 @@ use crate::domains::git::ship::is_offline;
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
 use crate::domains::sources::pace::PrMoved;
-use crate::domains::sources::pr_checks::is_over;
+use crate::domains::sources::pr_checks::{is_over, sees_only};
 use crate::domains::subscriptions::answered::close_answered;
 use crate::domains::subscriptions::own_words::remember;
 use crate::run_control::short_id;
@@ -145,13 +145,14 @@ fn told(items: &[CaptainMessage], end: usize) -> Vec<&str> {
 
 /// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
 /// repository, empty where GitHub was not asked. `titles`: what else the person may call them.
+/// `own`: Quoll's PRs, and whether Quoll has seen PRs of this repository only.
 fn order(
     items: &[CaptainMessage],
     cards: &[Ask],
     p: &PrOrder,
     now_ms: i64,
     (open, titles): (&BTreeMap<String, String>, &BTreeMap<String, String>),
-    own: &BTreeSet<String>,
+    (own, alone): (&BTreeSet<String>, bool),
 ) -> Result<String, String> {
     let words = squeezed(&p.words);
     let fresh = |at: &str| ms_from_iso(at).is_some_and(|t| now_ms - t <= FRESH_MS);
@@ -234,6 +235,7 @@ fn order(
             answers: answers(items, *i),
             open: with_done(items, &open.keys().cloned().collect(), &m.id),
             own: own.clone(),
+            alone,
             titles: titles.clone(),
         };
         match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
@@ -646,14 +648,15 @@ impl Captain {
             p,
             now,
             (&BTreeMap::new(), &BTreeMap::new()),
-            &BTreeSet::new(),
+            (&BTreeSet::new(), false),
         );
+        let alone = found.is_err() && self.store.query(|c| sees_only(c, &p.url))?;
         // Only of a repository Quoll works in: its name alone does not say whose it is.
-        if found.is_err() && self.works_in(&p.url)? {
+        if found.is_err() && (alone || self.works_in(&p.url)?) {
             let open = open_prs(&p.url).await.unwrap_or_default();
             let own = self.own_prs()?.into_iter().collect();
             let titles = self.with_task_titles(&open)?;
-            found = order(&page.items, &cards, p, now, (&open, &titles), &own);
+            found = order(&page.items, &cards, p, now, (&open, &titles), (&own, alone));
         }
         if found.is_err()
             && let Some(id) = agreed(&page.items, &self.open_cards()?, p, now)

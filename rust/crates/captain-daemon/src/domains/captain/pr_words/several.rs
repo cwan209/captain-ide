@@ -370,11 +370,15 @@ pub(super) fn is_among(
     url: &str,
 ) -> bool {
     let mut met = BTreeSet::new();
-    for prs in chat.filter(|prs| !prs.is_empty()) {
+    let mut chat = chat.filter(|prs| !prs.is_empty()).peekable();
+    while let Some(prs) = chat.next() {
         met.extend(prs);
         let enough = match how {
             HowMany::Count(n) => met.len() >= n,
-            HowMany::All | HowMany::Rest(_) => true,
+            // Nobody says "all" of one: a word about #1 came after the list that has it (real
+            // Claude, 12/26).
+            HowMany::All => met.len() > 1 || !chat.peek().is_some_and(|b| b.is_superset(&met)),
+            HowMany::Rest(_) => true,
         };
         if enough {
             break;
@@ -459,6 +463,11 @@ mod tests {
         ));
         // Without a number, only the newest message.
         assert!(!ok("都合了吧", &[&c, &a], Action::Merge, None));
+        // One of the list came up once more after it: the list is still what they mean.
+        let words = "看过了，现在都合了吧，有冲突你解决";
+        assert!(ok(words, &[&three, &a], Action::Merge, None));
+        assert!(!ok(words, &[&three, &a, API], Action::Merge, None));
+        assert!(!ok(words, &[&three, API, &a], Action::Merge, None));
         // Others' PRs do not count when they name the repository.
         let words = "site 那三个都合了吧";
         assert!(ok(words, &[&three, API], Action::Merge, None));
@@ -597,6 +606,7 @@ mod tests {
             let mut before = vec![ready.as_str()];
             before.extend(mine);
             let said = Said {
+                alone: false,
                 titles: std::collections::BTreeMap::new(),
                 words,
                 before,
@@ -645,6 +655,7 @@ mod tests {
             let every: BTreeSet<String> = here.iter().cloned().chain([API.to_owned()]).collect();
             let ready = format!("{} {} {API}", site(41), site(42));
             let said = Said {
+                alone: false,
                 words,
                 before: vec![&ready, "先别合：#41"],
                 mine: vec!["先别合：#41"],
