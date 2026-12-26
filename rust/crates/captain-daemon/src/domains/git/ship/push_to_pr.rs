@@ -10,12 +10,14 @@ mod named;
 
 use std::path::Path;
 
+use captain_adapters::ReplyLanguage;
 use captain_core::{Task, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 use super::theirs::TRIES;
 use super::{ShipTrees, gh_read};
+use crate::domains::app_language::{answer_in, app_language};
 use crate::domains::captain::service::pr_solved::is_to_be_solved;
 use crate::domains::git::cmd::git;
 use crate::domains::git::send_back::logged;
@@ -69,9 +71,16 @@ fn refuse(code: ErrorCode, message: impl Into<String>, hint: impl Into<String>) 
     CaptainError::new(code, message).with_hint(hint)
 }
 
-fn ask_them(number: &str, why: &str) -> String {
+/// `zh`: the person reads Chinese. Under a Chinese question the buttons stood in English, as the hint
+/// had them (real Claude, 12/26).
+fn ask_them(number: &str, why: &str, zh: bool) -> String {
+    let (yes, no) = if zh {
+        (format!("推到 #{number}"), "另开一个 PR")
+    } else {
+        (format!("Push them to #{number}"), "Open a PR of its own")
+    };
     format!(
-        "{why}. Ask with `capi ask create \"<that, and whether your commits may go to #{number}>\" --options \"Push them to #{number}\" --options \"Open a PR of its own\"` (in the person's language, the number in both the question and the yes), and run this again only after their yes"
+        "{why}. Ask with `capi ask create \"<that, and whether your commits may go to #{number}>\" --options \"{yes}\" --options \"{no}\"` (in the person's language, the number in both the question and the yes), and run this again only after their yes"
     )
 }
 
@@ -108,7 +117,9 @@ impl ShipTrees {
         };
         let number = url.rsplit('/').next().unwrap_or_default();
         let repo_p = Path::new(&rec.repo);
-        let named = is_named(&self.store.query(|c| c.persons_words(&task.id))?, &url);
+        let words = self.store.query(|c| c.persons_words(&task.id))?;
+        let zh = self.in_chinese(&task);
+        let named = is_named(&words, &url);
         if !named && !self.only_solves(&task, repo_p, &url).await? {
             return Err(refuse(
                 ErrorCode::Forbidden,
@@ -116,6 +127,7 @@ impl ShipTrees {
                 ask_them(
                     number,
                     "What an agent wrote does not count, nor does the PR itself",
+                    zh,
                 ),
             ));
         }
@@ -125,7 +137,7 @@ impl ShipTrees {
             return Err(refuse(
                 ErrorCode::Conflict,
                 format!("#{number} comes from a fork, where Quoll does not push"),
-                ask_them(number, "Say so, and offer a PR of its own instead"),
+                ask_them(number, "Say so, and offer a PR of its own instead", zh),
             ));
         }
         if is_task_branch(branch) {
@@ -140,7 +152,7 @@ impl ShipTrees {
             return Err(refuse(
                 ErrorCode::Forbidden,
                 format!("#{number} goes out from {branch} itself: Quoll never pushes there"),
-                ask_them(number, "Say so, and offer a PR of its own instead"),
+                ask_them(number, "Say so, and offer a PR of its own instead", zh),
             ));
         }
         let pushed = self
@@ -163,6 +175,11 @@ impl ShipTrees {
             head_sha: pushed.0,
             pushed: pushed.1,
         })
+    }
+
+    fn in_chinese(&self, task: &Task) -> bool {
+        let read = app_language(&self.rt.config.home);
+        answer_in(&format!("{}\n{}", task.title, task.brief), read) == ReplyLanguage::Zh
     }
 
     /// Whether the person ordered the merge of the PR at `url` with its conflicts solved, and all that
@@ -344,6 +361,7 @@ impl ShipTrees {
                     &format!(
                         "Look at what is new there (`git log HEAD..{there}`) and name it, with who made it"
                     ),
+                    self.in_chinese(task),
                 ),
             )
         };
