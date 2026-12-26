@@ -276,6 +276,21 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(writes(w)).toHaveLength(1);
   });
 
+  // Real Claude, 12/26: the list came with news while the person read the draft.
+  test('a list of PRs between a draft and the yes to it changes nothing', async () => {
+    const w = await start();
+    const tell = (text: string, list = '') => asCaptain(w, `capi captain say ${list} '${text}'`);
+    await say(w, 'Ana 问的怎么回？');
+    // What this agent answers by itself comes before the draft.
+    for (const own of ['ran it', 'noted'])
+      await until(own, async () => (await rows(w)).some((m) => m.body === own));
+    await tell(`${PR} 给 Ana 的草稿：\n\n> Yes, added.\n\n要我发到 #41 吗？`);
+    await tell(`[#42](${STACKED}) 可以合了。`, '--pr-list');
+    await say(w, '嗯，就这么发吧');
+    await order(w, `comment ${PR} --words '嗯，就这么发吧' --text 'Yes, added.'`);
+    expect(writes(w)).toEqual([['pr', 'comment', PR, '--body=Yes, added.']]);
+  });
+
   test('one card is enough for several PRs when it counts and lists them', async () => {
     const w = await start();
     const other = 'https://github.com/acme/app/pull/43';

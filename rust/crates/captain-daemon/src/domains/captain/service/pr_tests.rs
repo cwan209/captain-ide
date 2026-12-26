@@ -322,6 +322,33 @@ fn a_click_about_one_pr_does_not_hold_up_the_others() {
     assert!(!merges("Is the site down?", "wait"));
 }
 
+/// Real Claude, 12/26: "合并 #2" was clicked 0.4 s before "#3 绿了就合，#4 一样" was sent, and undone.
+#[test]
+fn words_about_other_prs_undo_no_click() {
+    let merges = |later: &str| {
+        let card: Ask = serde_json::from_value(json!({
+            "id": "a_1", "author": "captain", "kind": "question", "body": format!("合并 {PR} 吗？"),
+            "options": ["合并 #41", "先不合"],
+            "routeTo": "user", "state": "answered", "answer": "合并 #41", "closedBy": "user",
+            "createdAt": crate::clock::iso_from_ms(NOW - 8 * 60_000),
+            "answeredAt": crate::clock::iso_from_ms(NOW - 5 * 60_000),
+        }))
+        .unwrap();
+        let p = PrOrder {
+            url: PR.into(),
+            action: Action::Merge,
+            words: "合并 #41".into(),
+            text: None,
+        };
+        let none = BTreeSet::new();
+        order(&[said("m_1", 4, later)], &[card], &p, NOW, &none, &none).is_ok()
+    };
+    assert!(merges("#3 绿了就合，#4 一样"));
+    for later in ["#41 等等", "等一下", "#3 合了，其他的放着"] {
+        assert!(!merges(later), "{later}");
+    }
+}
+
 /// Real Claude, 12/25: both were refused, and the person had two cards to click.
 #[test]
 fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
@@ -362,6 +389,21 @@ fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
     items.truncate(2);
     items.insert(1, shown("m_3", "还有一件事。"));
     assert_eq!(agreed(&items, "Yes, it stays."), None, "not the last");
+    // Its list of PRs, renewed with the news, is no message to answer, unless it asks something.
+    let listed = event(0, "pr-list m_3 -");
+    for (body, heard) in [
+        ("#41 可以合了，#42 在等检查。", true),
+        ("#41 可以合了，要合吗？", false),
+        ("#41 可以合了。你同意我就回复 Ana。", false),
+        ("#41 可以合了。\n\n> Yes, it goes.", false),
+    ] {
+        items[1] = shown("m_3", body);
+        assert_eq!(agreed(&items, "Yes, it stays."), None, "{body}");
+        items.push(listed.clone());
+        let found = agreed(&items, "Yes, it stays.");
+        assert_eq!(found.is_some(), heard, "{body}");
+        items.pop();
+    }
     // What ends a turn about news is not in the chat.
     let ends = |turn: &str, body: &str| {
         let kind = CaptainMessageKind::AssistantText;

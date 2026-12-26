@@ -28,7 +28,7 @@ use crate::own_lock;
 
 /// Starts the history row that names a list and the one it replaces, `-` for none:
 /// `pr-list <new> <old>`. The desktop hides the old one (`views/captain/chat.rs`).
-const PR_LIST: &str = "pr-list ";
+pub(super) const PR_LIST: &str = "pr-list ";
 
 /// How many rows back the last list is looked for. Every command Quoll ran is a row too, so an
 /// afternoon is well over a thousand.

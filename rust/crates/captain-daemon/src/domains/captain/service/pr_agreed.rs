@@ -7,8 +7,9 @@ use captain_protocol::CaptainError;
 
 use super::Captain;
 use super::pr::{DONE, FRESH_MS, PrOrder, spoken, squeezed};
+use super::pr_list::PR_LIST;
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, about, agrees_in_chat, agrees_to, urls};
+use crate::domains::captain::pr_words::{Action, about, agrees_in_chat, agrees_to, offers, urls};
 
 /// Whether the person reads `m`, which Quoll wrote. Told of news, it speaks with `capi captain say`
 /// and then ends the turn with "ok": the chat leaves that out, and here it stood between a draft and
@@ -39,6 +40,19 @@ fn is_read(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
     m.kind == CaptainMessageKind::AssistantText && !(of_news && (closes || hidden()))
 }
 
+/// Whether `m` is a list of PRs that asks nothing and shows no words of its own. The list renews
+/// itself with the news, also between a draft and the "嗯，就这么发吧" to it, which was refused then
+/// (real Claude, 12/26).
+fn is_mere_list(m: &CaptainMessage, items: &[CaptainMessage]) -> bool {
+    let row = format!("{PR_LIST}{} ", m.id);
+    let of_list =
+        |i: &CaptainMessage| i.kind == CaptainMessageKind::Event && i.body.starts_with(&row);
+    items.iter().any(of_list)
+        && !m.body.contains(['?', '？'])
+        && !m.body.lines().any(|l| l.trim_start().starts_with('>'))
+        && !offers(&m.body)
+}
+
 /// The person's newest message, when it says to post what Quoll showed right before it, or one of the
 /// `open` cards shows, and that is what `p` posts.
 pub(super) fn agreed(
@@ -61,7 +75,7 @@ pub(super) fn agreed(
         .rev()
         .skip_while(|m| m.id != said.id)
         .skip(1)
-        .find(|m| spoken(m, items) || is_read(m, items))
+        .find(|m| spoken(m, items) || (is_read(m, items) && !is_mere_list(m, items)))
         .filter(|m| m.kind == CaptainMessageKind::AssistantText);
     if last.is_some_and(|m| agrees_in_chat(&said.body, &m.body, &p.url, text, &known))
         && !items.iter().any(|m| m.body == row)
