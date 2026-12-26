@@ -185,6 +185,9 @@ impl FinishedTasks {
             .into_iter()
             // Queued too: one resumed after a restart waits its turn, and would start for nothing.
             .filter(|r| r.role == RunRole::Worker)
+            // An eval compares models on finished tasks too: stopped here, a version read as failed.
+            // One whose task is cancelled is stopped as a whole, by the trials domain.
+            .filter(|r| r.trial_id.is_none())
             .filter(|r| r.state.is_live() || r.state == captain_core::RunState::Queued)
             // The person may have written to the task the moment it finished.
             .filter(|r| !self.rt.run_control().is_follow_up(&r.id))
