@@ -2,6 +2,8 @@
 //! one on the right with its text when it is a file. Its button opens it where it lives: a PR or a
 //! hosted report in the browser, a file in the person's editor.
 
+use std::collections::HashMap;
+
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -10,19 +12,21 @@ use gpui_kit::{
 };
 use serde_json::json;
 
+use super::find;
 use super::model::{Artifact, Open, matches, open_of, outputs, parse_list};
-use super::preview::{self, Preview};
+use super::preview::Preview;
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::Data;
-use crate::t;
 use crate::ui::open_path;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::archive::page::parse;
 use crate::views::library::article::Text;
 use crate::views::library::view::{self as library, Line};
 use crate::views::library::{self as shelves, Shelf};
 use crate::views::reader::text::prepare;
+use crate::{t, tf};
 use captain_client::CallOptions;
 
 /// Builds the page for the `Artifacts` route.
@@ -42,10 +46,14 @@ pub struct ArtifactsView {
     search: Entity<InputState>,
     scroll: ScrollHandle,
     items: Vec<Artifact>,
+    /// Of the tasks the store leaves out: what one made stays here when it is archived.
+    archived: Titles,
     listed: bool,
     /// The one on the right, by id.
     open: Option<String>,
     body: Body,
+    /// Its file is only on a branch: nothing on this Mac to open.
+    on_branch: bool,
     error: Option<SharedString>,
     /// Why the button did not open the file. Gone when the person leaves: the frame keeps the page.
     not_opened: Option<SharedString>,
@@ -54,8 +62,12 @@ pub struct ArtifactsView {
     _subs: Vec<Subscription>,
 }
 
-fn task_title<'a>(a: &Artifact, data: &'a Data) -> &'a str {
-    data.node(&a.task_id).map_or("", |n| n.title.as_str())
+type Titles = HashMap<String, String>;
+
+fn task_title<'a>(a: &Artifact, data: &'a Data, archived: &'a Titles) -> &'a str {
+    let live = data.node(&a.task_id).map(|n| &n.title);
+    live.or_else(|| archived.get(&a.task_id))
+        .map_or("", String::as_str)
 }
 
 impl ArtifactsView {
@@ -84,9 +96,11 @@ impl ArtifactsView {
             search,
             scroll: ScrollHandle::new(),
             items: Vec::new(),
+            archived: Titles::new(),
             listed: false,
             open: None,
             body: Body::Reading,
+            on_branch: false,
             error: None,
             not_opened: None,
             seen: store.read(cx).data().artifact_news(),
@@ -124,6 +138,29 @@ impl ArtifactsView {
         if self.shown() != was.as_ref() {
             self.read(cx);
         }
+        let store = nav::store(cx);
+        let data = store.read(cx).data();
+        let unnamed = |a: &Artifact| task_title(a, data, &self.archived).is_empty();
+        if self.items.iter().any(unnamed) {
+            Self::name_archived(cx);
+        }
+    }
+
+    fn name_archived(cx: &mut Context<Self>) {
+        let params = json!({"depth": 32, "includeArchived": true, "maxText": 0});
+        let store = nav::store(cx).read(cx);
+        let tree = store.call("task.tree", &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            // Without it the rows are as they were: no name.
+            let Ok(tree) = tree.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                let archived = parse(&tree).into_iter();
+                let archived = archived.filter(|n| n.archived_at.is_some());
+                this.archived = archived.map(|n| (n.id, n.title)).collect();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn shown(&self) -> Option<&Artifact> {
@@ -145,8 +182,9 @@ impl ArtifactsView {
         let Some(a) = self.shown() else {
             return;
         };
-        let id = a.id.clone();
-        self.body = match open_of(a) {
+        let (id, open) = (a.id.clone(), open_of(a));
+        self.on_branch = false;
+        self.body = match open {
             Open::Url(_) => Body::Note(t!(
                 "它在网上，点右上角打开。",
                 "It is on the web; open it at the top right."
@@ -154,21 +192,21 @@ impl ArtifactsView {
             Open::Wiki(_) => Body::Note(""),
             Open::Text(text) => Body::Text(Text::new(&prepare(&text).text, None, cx)),
             Open::File(made) => {
-                let file = open_path::find_made(&made, cx);
-                let read = cx.background_spawn(async move {
-                    match file.await {
-                        Ok(Some(path)) => preview::read(&path),
-                        Ok(None) => Preview::Missing,
-                        // The button says why.
-                        Err(_) => Preview::Elsewhere,
-                    }
-                });
+                let read = find::read(&made, cx);
                 cx.spawn(async move |this, cx| {
                     let got = read.await;
                     let _ = this.update(cx, |this, cx| {
                         // Another one was opened meanwhile.
                         if this.open.as_ref() == Some(&id) {
+                            this.on_branch = matches!(got, Preview::OnBranch(_));
                             this.body = match got {
+                                Preview::OnBranch(Some((md, dir))) => {
+                                    Body::Text(Text::new(&md, dir, cx))
+                                }
+                                Preview::OnBranch(None) => Body::Note(t!(
+                                    "它的工作目录已经清理了，文件在它的分支上。",
+                                    "Its working folder was cleaned up; the file is on its branch."
+                                )),
                                 Preview::Text(md, dir) => Body::Text(Text::new(&md, dir, cx)),
                                 Preview::Elsewhere => Body::Note(t!(
                                     "这里显示不了它，点右上角打开。",
@@ -216,7 +254,7 @@ impl ArtifactsView {
         let found = self
             .items
             .iter()
-            .filter(|a| matches(a, task_title(a, data), &words));
+            .filter(|a| matches(a, task_title(a, data, &self.archived), &words));
         let rows: Vec<_> = found
             .enumerate()
             .map(|(i, a)| {
@@ -224,7 +262,8 @@ impl ArtifactsView {
                     kind: a.kind_label().into(),
                     when: shelves::when(&a.created_at),
                     title: a.name().to_owned().into(),
-                    sub: Some(task_title(a, data).to_owned()).filter(|t| !t.is_empty()),
+                    sub: Some(task_title(a, data, &self.archived).to_owned())
+                        .filter(|t| !t.is_empty()),
                     old: None,
                     open: self.open.as_ref() == Some(&a.id),
                 };
@@ -255,6 +294,7 @@ impl ArtifactsView {
         let open = open_of(a);
         let label = match &open {
             Open::Url(_) => Some(t!("在浏览器里打开", "Open in the browser")),
+            Open::File(_) if self.on_branch => None,
             Open::File(_) => Some(t!("打开文件", "Open the file")),
             Open::Wiki(_) | Open::Text(_) => None,
         };
@@ -285,10 +325,29 @@ impl ArtifactsView {
                 .child(*n)
                 .into_any_element(),
         };
-        let task = data.node(&a.task_id).map(|n| {
-            let role = t!("做出它的任务", "Made by this task");
-            library::task_link("output-task".into(), &n.id, n.title.clone(), role, cx)
-        });
+        let role = t!("做出它的任务", "Made by this task");
+        let task = if let Some(n) = data.node(&a.task_id) {
+            Some(library::task_link(
+                "output-task".into(),
+                &n.id,
+                n.title.clone(),
+                role,
+                cx,
+            ))
+        } else {
+            let title = self.archived.get(&a.task_id);
+            title.map(|title| {
+                let title = tf!("{title}（已归档）", "{title} (archived)");
+                library::link(
+                    "output-task".into(),
+                    title,
+                    role,
+                    None,
+                    Some(Route::Archive),
+                    cx,
+                )
+            })
+        };
         let content = [
             error,
             Some(library::head(a.name(), meta.join(" · "), button, cx)),
