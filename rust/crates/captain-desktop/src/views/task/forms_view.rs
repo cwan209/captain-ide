@@ -179,7 +179,7 @@ pub fn open_rerun(
 ) {
     let d = store.read(cx).data();
     let (before, title) = (rerun_default(d, n), rerun_title(d, n));
-    let model = input(window, cx, &before, "haiku / sonnet / opus");
+    let model = input(window, cx, &before, &MODELS.join(" / "));
     let state = form_state::new(cx);
     let (store, n, typed, waits) = (store.clone(), n.clone(), model.clone(), state.clone());
     let submit: Submit = Rc::new(move |window, cx| {

@@ -183,18 +183,22 @@ fn the_roles_and_what_does_not_work_are_shown(cx: &mut TestAppContext) {
         ],
     }))
     .unwrap();
-    let handle = cx.open_window(
-        size(px(1280.), px(1400.)),
-        |window, cx: &mut Context<Root>| {
-            let view = cx.new(|cx| {
-                let mut page =
-                    SettingsPage::new(Settings::parse(Path::new("/h/config.json"), "{}"));
-                page.with_agents(cx.new(|_| AgentsBox::of(agents)), cx);
-                page
-            });
-            Root::new(view, window, cx)
-        },
-    );
+    let mut open = |width: f32| {
+        let agents = agents.clone();
+        cx.open_window(
+            size(px(width), px(1400.)),
+            |window, cx: &mut Context<Root>| {
+                let view = cx.new(|cx| {
+                    let mut page =
+                        SettingsPage::new(Settings::parse(Path::new("/h/config.json"), "{}"));
+                    page.with_agents(cx.new(|_| AgentsBox::of(agents)), cx);
+                    page
+                });
+                Root::new(view, window, cx)
+            },
+        )
+    };
+    let (handle, narrow) = (open(1280.), open(440.));
     cx.update_window(handle.into(), |_, w, cx| {
         w.render_frame(cx);
         assert_eq!(
@@ -209,6 +213,16 @@ fn the_roles_and_what_does_not_work_are_shown(cx: &mut TestAppContext) {
         );
         assert!(w.try_find("agent-worker-model-gpt-6.2-sol").is_some());
         assert!(w.try_find("agent-leader-model-opus").is_none());
+        let (now, programs) = ("agent-leader-now", "agent-leader-programs");
+        assert!(w.find(programs).bounds().top() < w.find(now).bounds().bottom());
+    })
+    .unwrap();
+    // The choices took all of it, and the role's name stood one letter a line.
+    cx.update_window(narrow.into(), |_, w, cx| {
+        w.render_frame(cx);
+        let programs = w.find("agent-leader-programs").bounds();
+        assert!(programs.top() >= w.find("agent-leader-now").bounds().bottom());
+        assert!(programs.right() <= px(440.));
     })
     .unwrap();
 }
