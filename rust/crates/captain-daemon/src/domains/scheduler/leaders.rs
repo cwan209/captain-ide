@@ -16,6 +16,7 @@ use captain_core::{Core, Run, RunRole, RunState, TaskIntent, TaskNode, TaskPhase
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
+use super::away::Away;
 use super::finished::last_words;
 use super::leader_guide::leader_brief;
 use super::shadow::{Step, acting};
@@ -66,6 +67,8 @@ pub(super) struct State {
     pub(super) told_done: HashSet<String>,
     /// Roots whose leader failed to start, at that version: retried once the task changes.
     failed: HashMap<String, i64>,
+    /// Starts, of workers too, that wait for the network.
+    pub(super) away: Away,
     /// Leaders of finished trees that may still end their turn, and since when.
     ending: HashMap<String, Instant>,
     /// A subtask still being merged, which kept its tree from its check in this pass.
@@ -483,7 +486,9 @@ impl Leaders {
     }
 
     fn blocked(&self, root: &TaskNode) -> Result<bool, CaptainError> {
-        if self.rt.run_control().start_waits(Some(&root.task.id)) {
+        let id = &root.task.id;
+        if self.rt.run_control().start_waits(Some(id)) || self.lock().away.waits(id, Instant::now())
+        {
             return Ok(true);
         }
         // A change that came during the start is older than the card and yet unheard of.
@@ -643,6 +648,10 @@ impl Leaders {
             Ok(()) => true,
             // The person finished or paused the task meanwhile.
             Err(err) if overtaken(&err) => false,
+            Err(err) if self.lock().away.again(id, &err, Instant::now()) => {
+                tracing::warn!(task = id, error = %err, "no leader started: the network is away");
+                false
+            }
             Err(err) => {
                 self.lock()
                     .failed
@@ -689,6 +698,7 @@ impl Leaders {
         self.set_leader(&root.task.id, &run.id)?;
         self.lock().notes.remove(&root.task.id);
         tracing::info!(task = root.task.id, run = run.id, "leader started");
+        self.lock().away.over(&root.task.id);
         clear_start_failure(&self.store, &root.task.id)?;
         Ok(())
     }

@@ -225,7 +225,11 @@ impl Watchdog {
             let outside = Outside {
                 startable: startable.into_iter().map(|n| n.task.id).collect(),
                 room: !waits && self.scheduler.free_slots(&active) > 0,
-                preparing: &|id| rc.is_preparing(id) || rc.start_waits(Some(id)),
+                preparing: &|id| {
+                    rc.is_preparing(id)
+                        || rc.start_waits(Some(id))
+                        || self.scheduler.waits_for_network(id)
+                },
                 checking: &|id| self.verify.is_checking(id),
                 background: &|id| rc.has_background_work(id),
                 auto_verify: self.verify.auto(),
