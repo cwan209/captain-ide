@@ -45,7 +45,7 @@ pub fn label(d: &PlanData, open: bool) -> String {
     let mark = if open { "▾" } else { "▸" };
     tf!(
         "{mark} 任务说明和完成条件（{n} 条）",
-        "{mark} Brief and done-when ({n})"
+        "{mark} Brief and acceptance criteria ({n})"
     )
 }
 

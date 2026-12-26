@@ -8,6 +8,10 @@ use std::ops::Range;
 
 use crate::ui::nesting::Nesting;
 
+/// The heading over a task's acceptance criteria. The page calls them that in both languages (Luke
+/// 12/25).
+const DONE_WHEN: (&str, &str) = ("**Done when**", "**Acceptance Criteria**");
+
 /// Whole lines `plan.get` writes, and what the page shows instead.
 const LABELS: [(&str, &str); 7] = [
     ("## Plan", "## 计划"),        // lang: as-is
@@ -21,7 +25,7 @@ const LABELS: [(&str, &str); 7] = [
         "_One draft PR per task below; in a part marked “a PR per task”, one for each task inside it instead. Each is based on the task it comes after, or on the default branch. The plan as a whole opens no PR._", // lang: as-is
         "_下面每个任务各开一个草稿 PR；标着「每个任务一个 PR」的部分，改成里面每个任务各开一个。有先后的叠在前一个任务的 PR 上，其余对默认分支。整个计划自己不开 PR。_", // lang: as-is
     ),
-    ("**Done when**", "**Acceptance Criteria**"), // lang: as-is
+    (DONE_WHEN.0, DONE_WHEN.1),
     ("_No plan prose yet._", "_还没有计划说明。_"), // lang: as-is
 ];
 
@@ -237,11 +241,11 @@ fn heading(line: &str) -> Option<Heading> {
     })
 }
 
-/// The Chinese for a whole line `plan.get` writes, if it is one. In English the file's own words
-/// are what the page shows, so nothing is swapped.
+/// The Chinese for a whole line `plan.get` writes, if it is one. In English the page shows the
+/// file's own words, but for one heading.
 fn swap(line: &str) -> Option<String> {
     if crate::ui::language::english() {
-        return None;
+        return (line == DONE_WHEN.0).then(|| DONE_WHEN.1.to_owned());
     }
     LABELS
         .iter()

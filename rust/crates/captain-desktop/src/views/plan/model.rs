@@ -81,7 +81,7 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     } else if !s.missing.is_empty() {
         lines.push(tf!(
             "{} 个缺说明或完成条件：{}",
-            "{} missing a brief or done-when: {}",
+            "{} missing a brief or acceptance criteria: {}",
             s.missing.len(),
             s.missing.join(t!("、", ", "))
         ));
@@ -129,7 +129,7 @@ pub fn no_plan(d: &PlanData) -> Option<&'static str> {
     (root.phase != "draft" && d.nodes.len() == 1 && !written).then(|| {
         t!(
             "这个任务是直接跑的，没有另外做计划。下面是它的说明和完成条件。",
-            "This task ran straight away, with no plan of its own. Below are its brief and done-when."
+            "This task ran straight away, with no plan of its own. Below are its brief and acceptance criteria."
         )
     })
 }

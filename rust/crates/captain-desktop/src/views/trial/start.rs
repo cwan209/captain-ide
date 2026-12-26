@@ -46,7 +46,7 @@ impl TrialPage {
         let what = preset.map(|p| {
             tf!(
                 "让 {} 各做一遍，同样的完成条件，做完告诉你选哪份。",
-                "{} each do the whole task against the same done-when; then this page says which to pick.",
+                "{} each do the whole task against the same acceptance criteria; then this page says which to pick.",
                 models(&p.variants)
             )
         });

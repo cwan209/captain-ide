@@ -196,7 +196,7 @@ impl TaskTable {
             )
             .item(
                 "form",
-                t!("编辑说明、完成条件…", "Edit brief, done-when…"),
+                t!("编辑说明、完成条件…", "Edit brief, acceptance criteria…"),
                 Some('e'),
             )
             .item(

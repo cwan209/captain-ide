@@ -84,6 +84,9 @@ fn plan_page_shows_the_file_words_in_english() {
     let md = "## Plan\n\n_size M · batch 1_\n";
     set_for_this_thread(Some(true));
     assert_eq!(shown(md).text, md);
+    // The other pages call them this in English too (exploratory test 12/26).
+    let done = shown("能登录\n\n**Done when**\n\n一秒内\n");
+    assert_eq!(done.text, "能登录\n\n**Acceptance Criteria**\n\n一秒内\n");
     set_for_this_thread(Some(false));
     assert_eq!(shown(md).text, "## 计划\n\n_大小 M · 批次 1_\n");
     set_for_this_thread(None);

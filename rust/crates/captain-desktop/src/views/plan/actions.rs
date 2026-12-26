@@ -173,7 +173,7 @@ pub fn refusal(a: &Action, e: &CaptainError) -> String {
             let msg = p.get("message").and_then(Value::as_str).unwrap_or("");
             let what = match kind {
                 "no_brief" => t!("缺说明", "has no brief"),
-                "no_acceptance" => t!("缺完成条件", "has no done-when"),
+                "no_acceptance" => t!("缺完成条件", "has no acceptance criteria"),
                 "deadlock" => t!(
                     "依赖成环，永远开始不了",
                     "has a dependency loop and can never start"
