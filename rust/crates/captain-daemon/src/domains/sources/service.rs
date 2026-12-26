@@ -11,7 +11,9 @@ use captain_core::domains::sources::{
     ObserveParams, ObservedChange, ObservedItem, PollFailedParams, SourceRef,
 };
 use captain_core::domains::wiki::ArtifactListParams;
-use captain_core::{AddSourceParams, ItemState, SetSourceParams, Source, SourceState, TaskIntent};
+use captain_core::{
+    AddSourceParams, ItemState, PrMoved, SetSourceParams, Source, SourceState, TaskIntent,
+};
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::FutureExt;
 use futures_util::future::Shared;
@@ -325,6 +327,34 @@ impl Sources {
         Box::pin(shared)
     }
 
+    /// What the source saw last, that by itself, and the tasks' PRs.
+    fn known(&self, source: &Source) -> Result<Known, CaptainError> {
+        let prev = self.store.query(|c| c.source_items(&source.id))?;
+        let previous = (prev.iter())
+            .map(|(k, v)| (k.clone(), v.snapshot.clone()))
+            .collect();
+        Ok((prev, previous, self.store.query(task_prs)?))
+    }
+
+    /// Gives the PRs we know the names their renamed repositories have now. The person's config may
+    /// go on naming one by its old name.
+    fn follow(
+        &self,
+        moved: &[PrMoved],
+        prev: &BTreeMap<String, ItemState>,
+        task_prs: &[TaskPr],
+    ) -> Result<bool, CaptainError> {
+        let ours =
+            |m: &&PrMoved| prev.contains_key(&m.from) || task_prs.iter().any(|p| p.key == m.from);
+        let ours: Vec<PrMoved> = moved.iter().filter(ours).cloned().collect();
+        if ours.is_empty() {
+            return Ok(false);
+        }
+        tracing::info!(prs = ?ours, "a repository has another name");
+        (self.store).command_as("system", |c, ctx| c.prs_moved(ctx, &ours))?;
+        Ok(true)
+    }
+
     async fn poll_once(
         self: Arc<Self>,
         source: Source,
@@ -332,12 +362,7 @@ impl Sources {
     ) -> Result<PollOutcome, CaptainError> {
         let mut cfg = Config::parse(&Value::Object(source.config.clone()))
             .map_err(|e| invalid_config(source.kind.as_str(), &e))?;
-        let prev: BTreeMap<String, ItemState> = self.store.query(|c| c.source_items(&source.id))?;
-        let previous: Vec<(String, Value)> = prev
-            .iter()
-            .map(|(k, v)| (k.clone(), v.snapshot.clone()))
-            .collect();
-        let task_prs = self.store.query(task_prs)?;
+        let (mut prev, mut previous, mut task_prs) = self.known(&source)?;
         if cfg.mine {
             let unseen = task_prs.iter().filter(|p| !prev.contains_key(&p.key));
             cfg.prs
@@ -356,6 +381,9 @@ impl Sources {
                 errors = answer.errors.join("; "),
                 "GitHub left out part of the answer"
             );
+        }
+        if !dry_run && self.follow(&answer.moved, &prev, &task_prs)? {
+            (prev, previous, task_prs) = self.known(&source)?;
         }
         let polled = answer.items;
         let mut changes = changes_since(&polled, &prev, source.last_polled_at.as_deref())?;
@@ -468,6 +496,12 @@ pub(super) fn waits_for_a_look(
     let seen = c.source_items(&source.id)?;
     Ok(task_prs(c)?.iter().any(|p| !seen.contains_key(&p.key)))
 }
+
+type Known = (
+    BTreeMap<String, ItemState>,
+    Vec<(String, Value)>,
+    Vec<TaskPr>,
+);
 
 /// A PR that Captain attached to a task.
 struct TaskPr {

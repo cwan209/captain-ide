@@ -183,7 +183,7 @@ struct Checked<'a> {
 }
 
 /// Whether the daemon or an agent opened the PR for the task, by the task's notes. One that the
-/// person opened themselves gets nothing added.
+/// person opened themselves gets nothing added. By its number: the repository may have been renamed.
 fn opened_by_quoll(c: &Core, task_id: &str, url: &str) -> Result<bool, CaptainError> {
     let events = c.read_events(&ReadEventsParams {
         limit: Some(i64::MAX),
@@ -191,10 +191,12 @@ fn opened_by_quoll(c: &Core, task_id: &str, url: &str) -> Result<bool, CaptainEr
         entity_id: Some(task_id.to_owned()),
         ..ReadEventsParams::default()
     })?;
+    let number = url.rfind("/pull/").map_or(url, |at| &url[at..]);
     Ok(events
         .iter()
         .filter_map(|e| e.payload.get("text")?.as_str())
-        .any(|t| t.contains("PR attached (opened by") && t.split_whitespace().any(|w| w == url)))
+        .filter(|t| t.contains("PR attached (opened by"))
+        .any(|t| t.split_whitespace().any(|w| w.ends_with(number))))
 }
 
 impl ShipTrees {
