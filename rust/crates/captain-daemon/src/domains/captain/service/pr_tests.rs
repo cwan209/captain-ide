@@ -13,7 +13,7 @@ fn order(
     own: &BTreeSet<String>,
 ) -> Result<String, String> {
     let open = open.iter().map(|u| (u.clone(), String::new())).collect();
-    super::order(items, cards, p, now_ms, &open, own)
+    super::order(items, cards, p, now_ms, (&open, &open), own)
 }
 
 fn row(
@@ -278,6 +278,41 @@ fn an_order_may_rest_on_an_answer_that_also_went_to_a_notice() {
     assert_eq!(merges(PR, words), Ok("m_4".into()));
     assert_eq!(merges(other, words), Ok("m_4".into()));
     assert!(merges(third, words).is_err());
+}
+
+/// "网站合了吧" for the task "重做网站首页", whose PR has an English title (real Claude, 12/26).
+#[test]
+fn a_word_of_the_task_names_its_pr() {
+    let elsewhere = "https://github.com/acme/tools/pull/41";
+    let merge = |url: &str| PrOrder {
+        url: url.into(),
+        action: Action::Merge,
+        words: "网站合了吧".into(),
+        text: None,
+    };
+    let p = merge(PR);
+    let given = |other: &str| {
+        let open = BTreeMap::from([(PR.to_owned(), "new home page".to_owned())]);
+        let titles = BTreeMap::from([
+            (PR.to_owned(), "new home page\n重做网站首页".to_owned()),
+            (elsewhere.to_owned(), other.to_owned()),
+        ]);
+        let own = titles.keys().cloned().collect();
+        let items = [said("m_1", 5, "网站合了吧")];
+        super::order(&items, &[], &p, NOW, (&open, &titles), &own).is_ok()
+    };
+    assert!(given("加一个借用统计"));
+    assert!(!given("网站的统计页"), "two have it");
+    let not_it = merge(elsewhere);
+    let open = BTreeMap::from([(elsewhere.to_owned(), "stats".to_owned())]);
+    let titles = BTreeMap::from([
+        (elsewhere.to_owned(), "stats".to_owned()),
+        (PR.to_owned(), "重做网站首页".to_owned()),
+    ]);
+    let own = titles.keys().cloned().collect();
+    let items = [said("m_1", 5, "网站合了吧")];
+    let got = super::order(&items, &[], &not_it, NOW, (&open, &titles), &own);
+    assert!(got.is_err(), "the same number in another repository");
 }
 
 #[test]

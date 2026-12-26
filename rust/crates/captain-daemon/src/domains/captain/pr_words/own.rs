@@ -78,8 +78,18 @@ pub(super) fn numbered(words: &str, said: &Said<'_>) -> String {
             r"(?:(?:的?那个|的?这个|的)\s*(?:prs?\b|pull requests?\b)?|(?:prs?|pull request|one)\b)",
         ))
     });
+    // All they wrote, and nothing between the name and the order. Not "按钮合并吧", which may ask for a
+    // change of the buttons, nor "Rosa 合吧", which leaves it to Rosa.
+    static ONLY: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(r"^\s*(?:把|那)?\s*([^\s,，.。;；!！?？#]+)\s*(合了吧|合掉吧|合进去吧)[\s。!！]*$")
+    });
     let Some(called) = all(&CALLED) else {
         return words.to_owned();
+    };
+    // One of another repository may have the same number.
+    let short = |url: &String| match url.rsplit('/').next() {
+        Some(number) if said.open.contains(url) => format!("#{number}"),
+        _ => url.clone(),
     };
     let of = |name: &str| {
         let name = super::squeezed(name).to_lowercase();
@@ -93,6 +103,13 @@ pub(super) fn numbered(words: &str, said: &Said<'_>) -> String {
         let url = hits.next()?;
         hits.next().is_none().then_some(url)
     };
+    // "网站合了吧" was refused with one PR open, right after "say so and I merge it" (real Claude, 12/26).
+    if let Some(c) = all(&ONLY).and_then(|r| r.captures(words))
+        && !matches(&DOUBTS, &c[1])
+        && let Some(url) = of(&c[1])
+    {
+        return format!("{} {}", short(url), &c[2]);
+    }
     let named = called.replace_all(words, |c: &regex::Captures<'_>| {
         // "merge the Waiting PR": the words before the name are none of it.
         let whole = c[2].trim();
@@ -104,8 +121,7 @@ pub(super) fn numbered(words: &str, said: &Said<'_>) -> String {
         match found {
             Some((from, url)) => {
                 let before = words.get(..from).unwrap_or_default().join(" ");
-                let number = url.rsplit('/').next().unwrap_or_default();
-                format!("{}{before} #{number} ", &c[1])
+                format!("{}{before} {} ", &c[1], short(url))
             }
             None => c[0].to_owned(),
         }
@@ -305,6 +321,8 @@ mod tests {
                 "把 Waiting 那个 PR 合掉，In kits 那个我还要再想想，别合",
                 vec![41],
             ),
+            ("Waiting 合了吧", vec![41]),
+            ("把 Reserved 合掉吧", vec![43]),
             ("Waiting 那个合了吧，In kits 那个先放着", vec![41]),
             ("#41 合了吧，#42 等等", vec![41]),
             ("#41 合了吧，#42 等一下", vec![41]),
@@ -365,6 +383,14 @@ mod tests {
         for words in [
             "把那个 PR 合掉",
             "把 column 那个 PR 合掉",
+            // In all three titles, in none, a change of the page, somebody else's job, a guess.
+            "column 合了吧",
+            "网站合了吧",
+            "Waiting 合并吧",
+            "Waiting 合吧",
+            "Waiting 应该合了吧",
+            "Waiting 合了吧？",
+            "Waiting 合了吧，不过等 Rosa 看过",
             "#41 CI 绿了再合",
             "Waiting 那个先别合",
             "#41 合了没",
