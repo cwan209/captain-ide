@@ -120,8 +120,8 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
     if voided(d, &n.id) {
         return Some(
             t!(
-                "验收作废（验收时工作区变了）",
-                "Verification void (the worktree changed during the check)"
+                "作废（验收时文件变了）",
+                "void (the files changed during the check)"
             )
             .into(),
         );

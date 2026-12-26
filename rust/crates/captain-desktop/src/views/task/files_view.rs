@@ -1,6 +1,7 @@
 //! The files a task made ([`super::files`]), at the top of its detail: a click opens one the way
 //! the person would look at it, and Finder is one more click away.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,6 +12,8 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, ObjectFit, SharedString, Task,
     TestSupportExt as _, Window, div, img, rems,
 };
+
+use serde_json::{Value, json};
 
 use super::editor::Dir;
 use super::files::{self, File, SHOWN};
@@ -116,21 +119,39 @@ impl FilesPanel {
             files::diff_call(task)
         };
         let dir = files::dir_call(task);
+        // The tasks beside this one: neither under it nor above it.
+        let beside: HashSet<String> = data
+            .nodes
+            .iter()
+            .filter(|_| plain && root.id != task)
+            .map(|n| &n.id)
+            .filter(|id| !data.is_under(id, task) && !data.is_under(task, id))
+            .cloned()
+            .collect();
+        let of_tree = (!beside.is_empty()).then(|| json!({ "rootId": root.id }));
         let boxed = self.boxed;
         let store = self.store.read(cx);
         let opts = CallOptions::default();
         let list = store.call(list.method, &list.params, &opts, cx);
         let dir = store.call(dir.method, &dir.params, &opts, cx);
+        let of_tree = of_tree.map(|p| store.call("artifact.list", &p, &opts, cx));
         self.reading = Some(cx.spawn(async move |this, cx| {
             // No folder before the task first runs: that is no files, not an error.
             let (list, dir) = (list.await, dir.await);
+            let of_tree = match of_tree {
+                Some(listed) => listed.await.unwrap_or_default(),
+                None => Value::Null,
+            };
             let found = match (list, dir.map(serde_json::from_value::<Dir>)) {
                 (Ok(list), Ok(Ok(dir))) => {
                     cx.background_spawn(async move {
                         let dir = PathBuf::from(dir.path);
                         let files = if plain {
                             let since = started.filter(|_| !in_captain_home(&dir));
-                            files::read(&dir, files::names(&list), since)
+                            let theirs = files::of_others(&of_tree, &dir, |t| beside.contains(t));
+                            let mut names = files::names(&list);
+                            names.retain(|n| !theirs.contains(Path::new(n)));
+                            files::read(&dir, names, since)
                         } else {
                             let mut names = files::documents(&list);
                             if boxed {

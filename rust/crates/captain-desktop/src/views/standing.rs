@@ -124,7 +124,7 @@ fn asked(d: &Data, n: &Node) -> Option<&'static str> {
             r if r.unread || r.unsure => r.label(),
             _ => t!("验收没过", "check failed"),
         },
-        Kind::Void => t!("验收没过", "check failed"),
+        Kind::Void => t!("验收作废", "check void"),
         Kind::Blocked => t!("没做完", "not finished"),
         Kind::Handover | Kind::Interrupted | Kind::Note => t!("停下来了", "stopped"),
     })
