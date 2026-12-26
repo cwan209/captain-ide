@@ -481,7 +481,7 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     };
     solved(landed.mergeSha);
     expect(await click('')).toContain('after the person');
-    const promise = ' If there are conflicts, resolve them first, without asking you again.';
+    const promise = ' If there are conflicts, I resolve them first, without asking you again.';
     expect(await click(promise)).toContain('Merged');
     solved(landed.mergeSha);
     await say(w, `merge ${url} now, and resolve any conflicts first`);
