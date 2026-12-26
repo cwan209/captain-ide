@@ -276,8 +276,15 @@ fn moved_on(
             left.join("\n")
         )
     };
+    // They had just said that #4 stays open, and got the list again for its checks and once more for
+    // its approval (real Claude, 12/26). One that names a merged PR as open is wrong, so it goes.
+    let quiet = if gone.is_empty() {
+        "Would the person now read or do something else than after your last list? If it says the same, or they have put off or refused what is possible now, write nothing at all: no list and no line. Otherwise bring"
+    } else {
+        "Bring"
+    };
     Ok(Some(format!(
-        "{}\n{left}\nBring the list up to date now (`capi captain say --pr-list`), with what holds now and without what is merged or closed. No other step.",
+        "{}\n{left}\n{quiet} the list up to date now (`capi captain say --pr-list`), with what holds now and without what is merged or closed. No other step.",
         news.join("\n")
     )))
 }
