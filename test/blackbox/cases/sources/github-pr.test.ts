@@ -234,17 +234,19 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
       w.github?.set([{ repo: 'acme/app', number: 12, comments }]);
       await w.capJson<PollResult>`source poll gh-mine`;
     };
+    // Cards come and go just after the poll has answered.
+    const cards = () => expect.poll(() => openEventAsks(w), { timeout: 10_000 });
     await w.capJson`source add gh-mine --kind github-pr`;
     await w.cap`watch add --source gh-mine --match ${{ 'data.self': { eq: false } }} --actions ${[{ do: 'ask_user' }]}`;
     await poll();
     const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
     const ana = { id: 1, author: 'ana', association: 'MEMBER', body: 'Why?', at: at(0) };
     await poll(ana);
-    expect(await openEventAsks(w)).toHaveLength(1);
+    await cards().toHaveLength(1);
     const luke = { author: 'luke', association: 'OWNER' };
     const since = { ...luke, id: 2, body: 'Since.', at: at(1) };
     await poll(ana, since);
-    expect(await openEventAsks(w)).toEqual([]);
+    await cards().toEqual([]);
 
     // Two are waiting, and the thread says whose answer it is.
     const line = { path: 'a.ts', line: 3 };
@@ -253,14 +255,15 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     const tom = { ...review, id: 4, author: 'tom', at: at(3) };
     const asked = { ...tom, inline: [{ ...line, id: 41, body: 'Why here?' }] };
     await poll(ana, since, ben, asked);
-    expect(await openEventAsks(w)).toHaveLength(2);
+    await cards().toHaveLength(2);
     const reply = [{ ...line, id: 51, thread: 41, reply: true, body: 'It is read there.' }];
     const answer = { ...review, ...luke, id: 5, at: at(4), inline: reply };
     await poll(ana, since, ben, asked, answer);
-    const left = await openEventAsks(w);
-    expect(left.map((a) => a.body)).toEqual([expect.stringContaining('@ben')]);
+    await cards().toEqual([
+      expect.objectContaining({ body: expect.stringContaining('@ben') as unknown }),
+    ]);
     await poll(ana, since, ben, asked, answer, { ...luke, id: 6, body: 'Two.', at: at(5) });
-    expect(await openEventAsks(w)).toEqual([]);
+    await cards().toEqual([]);
   });
 
   test('source pr answers from the last poll and says when it has no data', async () => {

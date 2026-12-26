@@ -99,9 +99,11 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     expect(refused.stdout + refused.stderr).toContain('uncommitted');
 
     await w.capJson`task unarchive ${task.id}`;
-    await expect.poll(() => existsSync(scratch), { timeout: 20_000 }).toBe(true);
+    // The file comes first, and is taken out of the index after that.
+    await expect
+      .poll(() => existsSync(scratch) && git(run.cwd, 'status', '--porcelain'), { timeout: 20_000 })
+      .toContain('?? scratch.txt');
     expect(readFileSync(scratch, 'utf8')).toBe(text);
-    expect(git(run.cwd, 'status', '--porcelain')).toContain('?? scratch.txt');
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
   // Exploratory G4 (12/22): a submodule's repository lives inside the task's worktree, so archiving
