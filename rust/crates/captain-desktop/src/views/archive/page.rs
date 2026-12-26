@@ -387,7 +387,7 @@ fn archive_again(id: &str, cx: &mut App) {
     .detach();
 }
 
-fn parse(v: &Value) -> Vec<Node> {
+pub(in crate::views) fn parse(v: &Value) -> Vec<Node> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Tree {

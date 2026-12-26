@@ -290,3 +290,51 @@ fn a_report_opens_web_pages_and_the_files_beside_it_and_nothing_else(cx: &mut Te
     let path = dir.path().join("data.md").to_str().unwrap().to_owned();
     assert_eq!(app.route(cx), Route::Reader { path, line: None });
 }
+
+/// "The file is no longer there", of a report that was on the branch (exploratory HS195).
+#[gpui_kit::test]
+fn what_an_archived_task_made_is_read_from_its_branch(cx: &mut TestAppContext) {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("old.md"), "an older one").unwrap();
+    let (root, asked) = (repo.path().to_owned(), std::sync::Arc::default());
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = std::sync::Arc::clone(&asked);
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, p| {
+                Ok(match method {
+                    "artifact.list" => json!({"items": [
+                        art(2, "t_gone", "report", "old.md", "报告"),
+                        art(1, "t_gone", "evidence", "/h/worktrees/t_gone/shot.png", "截图"),
+                    ]}),
+                    "task.tree" => json!({"nodes": [
+                        {"id": "t_gone", "title": "写报告", "archivedAt": "2026-12-22T00:00:00Z"},
+                    ]}),
+                    "code.dir" => json!({"path": root, "kind": "repo", "taskId": "t_gone",
+                        "note": "its worktree was cleaned up"}),
+                    "code.read" => {
+                        seen.lock().unwrap().push(p["path"].clone());
+                        let text = (p["path"] == "old.md").then_some("the newest");
+                        json!({"content": text})
+                    }
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::Artifacts);
+    cx.run_until_parked();
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("output-note").is_none());
+        // The checkout has an older one, which the button would open.
+        assert!(w.try_find("output-open").is_none());
+        assert_eq!(w.find("output-task").label(), Some("写报告（已归档）"));
+        w.click(("output-row", 1usize), cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let said = w.find("output-note").label().map(str::to_owned);
+        assert!(said.unwrap().contains("在它的分支上"));
+    });
+    assert_eq!(*asked.lock().unwrap(), ["old.md", "shot.png"]);
+}
