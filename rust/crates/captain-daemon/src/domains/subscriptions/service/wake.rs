@@ -312,6 +312,10 @@ impl Subscriptions {
         {
             return Ok(());
         }
+        let lines = self.without_their_own(task.as_ref(), lines).await;
+        if lines.is_empty() {
+            return Ok(());
+        }
         let p = event_ask(unheard::card(task.as_ref(), &lines), run.task_id.clone());
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
