@@ -53,6 +53,20 @@ describe.skipIf(!realDaemonAvailable())(
       expect(await runs(w, task)).toHaveLength(1);
     });
 
+    // Finished is not cancelled: evals run on finished tasks. The daemon stopped their workers with
+    // the task's own, and the version read as failed.
+    test('its task is marked done: every version goes on', async () => {
+      const w = await world({ agents: { worker: 'trial-work-cut', verifier: 'verify-pass' } });
+      const { task, id } = await start(w);
+      const half = join(w.home, 'worktrees', `${task.id}-try-1`, 'half.txt');
+      await until('half the work', () => Promise.resolve(existsSync(half)));
+      const { version } = await node(w, task.id);
+      await w.capJson`task set ${task.id} --intent done --expect-version ${version}`;
+      await new Promise((r) => setTimeout(r, 6_000));
+      expect((await runs(w, task)).filter((r) => LIVE.includes(r.state))).toHaveLength(1);
+      expect((await w.capJson<{ state: string }>`trial show ${id}`).state).toBe('running');
+    });
+
     test('it is stopped while its checker starts', async () => {
       const w = await world({ agents: { worker: 'trial-work', verifier: 'idle' } });
       const { task, id } = await start(w);
