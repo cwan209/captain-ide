@@ -85,7 +85,7 @@ daemon 把这棵树的记录交给模型读一次，最多提三条；只有出�
 | 批准后，从没有子任务、依赖已完成的叶子开始起 worker；有子任务的顶层任务起一个 leader | `scheduler/mod.rs`、`scheduler/leaders.rs` |
 | 准备 worktree：顶层从默认分支切，子任务从父任务的分支切 | `git/worktrees.rs` |
 | 起 agent，跟踪状态，处理权限请求、限额、断网 | `runs` |
-| agent 说做完了：先跑人配置的检查命令，再由一个只读 verifier 判断。没标 `verify: own` 的子任务测试通过就算完成：daemon 看见过它们在这些文件上通过，或者自己再跑一遍；没有测试、测试没过、有没提交的文件时仍由 verifier 看。顶层任务和自己开 PR 的任务总有 verifier。标了 `verify: own` 的任务、以及含有这种任务的树的最后一次检查，默认用 opus（其余 haiku），并且要写出至少三种它故意弄出错的情况才能记通过（`service/careful.rs`） | `verify`（`service/by_tests.rs`、`service/proven.rs`） |
+| agent 说做完了：先跑人配置的检查命令，再由一个只读 verifier 判断。没标 `verify: own` 的子任务测试通过就算完成：daemon 看见过它们在这些文件上通过，或者自己再跑一遍；没有测试、测试没过、有没提交的文件时仍由 verifier 看。顶层任务和自己开 PR 的任务总有 verifier。标了 `verify: own` 的任务、以及含有这种任务的树的最后一次检查，默认用 sonnet（其余 haiku），并且要写出至少三种它故意弄出错的情况才能记通过（`service/careful.rs`） | `verify`（`service/by_tests.rs`、`service/proven.rs`） |
 | 通过的子任务合进父任务的分支；冲突退回给 worker 解决 | `git/integration.rs` |
 | 整棵树通过：推分支、开 draft PR；没有 PR 平台就直接落到默认分支 | `git/ship.rs`、`git/land.rs` |
 | 计划定了"每个子任务一个 PR"时：每个子任务从默认分支（或它等的那个子任务的分支）切出，通过后开自己的 PR，父任务的分支只用来看整体，不推 | `git/worktrees/pr_units.rs`、`git/ship/units.rs` |

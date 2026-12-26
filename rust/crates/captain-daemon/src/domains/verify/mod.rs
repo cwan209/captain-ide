@@ -21,11 +21,12 @@ pub fn verifier_model(cfg: &DaemonConfig) -> String {
 }
 
 /// The model of a check where a mistake costs a lot (`service/careful.rs`): `CAPTAIN_VERIFIER_MODEL`
-/// when it is set, else opus.
+/// when it is set, else sonnet. Of the engine of a photo library with a known fault, two checks each
+/// (12/26): haiku found it never, sonnet and opus always, for $0.15, $0.68 and $1.25 a check.
 #[must_use]
 pub fn careful_model(cfg: &DaemonConfig) -> String {
     cfg.var("CAPTAIN_VERIFIER_MODEL")
-        .unwrap_or("opus")
+        .unwrap_or("sonnet")
         .to_owned()
 }
 

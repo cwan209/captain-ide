@@ -65,11 +65,11 @@ async fn work_that_can_lose_something_gets_a_stronger_check() {
     let page = new(&h, "page", Some(&library), false).await;
 
     let run = check_of(&h, &mover).await;
-    assert_eq!((run.model.as_str(), run.effort), ("opus", None));
+    assert_eq!((run.model.as_str(), run.effort), ("sonnet", None));
     assert!(run.brief.contains(ALONE), "{}", run.brief);
     // The last look before the person, at a tree with such a part.
     let run = check_of(&h, &library).await;
-    assert_eq!(run.model, "opus");
+    assert_eq!(run.model, "sonnet");
     let told = run.brief.split(WHOLE).nth(1).unwrap();
     assert!(told.trim_start().starts_with("- mover\n\nTake"), "{told}");
 
@@ -83,9 +83,9 @@ async fn work_that_can_lose_something_gets_a_stronger_check() {
 #[tokio::test]
 async fn the_persons_choice_of_a_model_stands() {
     let h = Harness::new(true).await;
-    config(&h, &json!({"agents": {"models": {"verifier": "sonnet"}}}));
+    config(&h, &json!({"agents": {"models": {"verifier": "opus"}}}));
     let id = new(&h, "mover", None, true).await;
-    assert_eq!(check_of(&h, &id).await.model, "sonnet");
+    assert_eq!(check_of(&h, &id).await.model, "opus");
 }
 
 #[tokio::test]
