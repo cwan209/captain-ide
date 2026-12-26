@@ -122,7 +122,7 @@ impl ShipTrees {
         self.ask_offering(
             task,
             &format!(
-                "Could not push {branch} to {there} on origin: somebody pushed commits there that change the same lines, in {files}. Nothing is lost: the task's work is on {branch} here, theirs is on origin. Reopen the task and say which side to keep. To see theirs: {} log {branch}..{}/{there}",
+                "Could not push {there} to origin: somebody pushed commits to it there that change the same lines, in {files}. Nothing is lost: the task's work is on {branch} here, theirs is on origin. Reopen the task and say which side to keep. To see theirs: {} log {branch}..{}/{there}",
                 git_in(repo),
                 self.worktrees.remote_name(repo).await
             ),
