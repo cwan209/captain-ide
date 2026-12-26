@@ -448,12 +448,12 @@ impl Code {
 
     /// Where `head` left `against`; the recorded base when git can't tell (unrelated history).
     async fn fork_point(&self, cwd: &str, against: &str, head: &str, fallback: &str) -> String {
-        let r = self.raw(cwd, &["merge-base", against, head], None).await;
-        let out = r.stdout.trim();
-        if r.code == 0 && !out.is_empty() {
-            out.to_owned()
-        } else {
+        let shared = self.worktrees.shared_with(Path::new(cwd), against, head);
+        let shared = shared.await;
+        if shared.is_empty() {
             fallback.to_owned()
+        } else {
+            shared
         }
     }
 
