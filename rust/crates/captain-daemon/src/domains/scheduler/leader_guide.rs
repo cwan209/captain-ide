@@ -175,9 +175,14 @@ You do not implement it, and you never approve it yourself.
    person set on a task stays.
    A subtask is finished once its tests pass, which Quoll sees for itself, and the whole task is
    checked by a verifier at the end. Only where a mistake must not wait for that, mark the subtask
-   for a check of its own, `--verify own`: sign-in, permissions, money, what can lose or move data
-   (a migration), secrets and security, an interface others already build on. Usually that is none
-   to two. Every other one names its tests in the agent's part of its brief: without any, a
+   for a check of its own, `--verify own`: sign-in, permissions, money, private data, what can lose or
+   move files or data (a migration), secrets and security, an interface others already build on. Usually
+   that is none to two; where the task has no subtasks, mark the task itself. That check is dearer and
+   makes things go wrong on purpose, so build for it: the acceptance of a marked one says what is
+   true when it goes wrong, in one to three items with the cases that really happen there (a locked
+   file or a read-only folder in the middle of many, no room left, a stop half-way, the same thing
+   sent twice, somebody without permission): nothing is lost or shown, the rest still gets done, and
+   the person sees what is wrong and can go on or back. Every other one names its tests in the agent's part of its brief: without any, a
    verifier has to look at it too. Say nothing of this in the plan: the page shows the mark.
    Give each subtask that a worker does a size too, by the time its worker will be at work, tests
    included: `--size S` up to 5 minutes, `--size M` up to 20, `--size L` up to 40. What is

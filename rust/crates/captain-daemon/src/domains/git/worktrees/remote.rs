@@ -128,6 +128,18 @@ impl Worktrees {
         out
     }
 
+    /// Pushes the commit `sha` to `branch` on the remote, never forced: git refuses it when that has
+    /// commits `sha` lacks.
+    pub async fn push_commit(&self, repo: &Path, sha: &str, branch: &str) -> Output {
+        let opts = GitOptions {
+            network: true,
+            ..self.git_options(repo)
+        };
+        let remote = self.remote_name(repo).await;
+        let spec = format!("{sha}:refs/heads/{branch}");
+        Box::pin(git(repo, &["push", &remote, &spec], &opts)).await
+    }
+
     /// `gh`'s name of the repository (`GH_REPO`), where its own guess between several remotes could
     /// be another one than Captain pushes to.
     pub async fn gh_repo(&self, repo: &Path) -> Option<String> {

@@ -30,7 +30,8 @@ pub(super) fn refuse(
     let task = c.task_get(id)?.task.task;
     let refused =
         |why: &str, hint: &str| Err(CaptainError::new(ErrorCode::Forbidden, why).with_hint(hint));
-    if task.parent_id.is_none() {
+    // Its own mark says how it is checked, not what else is.
+    if task.parent_id.is_none() && (to != TaskVerify::Own || task.verify == Some(TaskVerify::All)) {
         return refused(
             "whether every task is checked is the person's choice",
             "mark the subtasks that matter instead: `capi task set <subtask> --verify own --expect-version <v>`",
@@ -94,6 +95,8 @@ mod tests {
         let no = ask(set(sub, "key")).await.unwrap_err();
         assert_eq!(no.code, ErrorCode::Forbidden);
         ask(set(sub, "all")).await.unwrap();
+        // Its last check looks harder; nothing else changes.
+        ask(set(root, "own")).await.unwrap();
         for to in ["all", "key"] {
             let no = ask(set(root, to)).await.unwrap_err();
             assert_eq!(no.code, ErrorCode::Forbidden);

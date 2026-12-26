@@ -47,6 +47,7 @@ const LONG: &[&str] = &[
     "task.mergePr",
     "task.openPr",
     "task.prs",
+    "task.pushToPr",
     "task.readyPr",
     "task.verify",
 ];

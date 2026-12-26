@@ -935,6 +935,13 @@
       ],
       "hidden": false
     },
+    "task.pushToPr": {
+      "summary": "Push a task's commits to the branch of an open PR that no Quoll task made, for a task that is to change that PR. Never forced: the task's branch must hold everything the PR has. Refused unless the person's own words name the PR, for a PR from a fork, and when somebody pushed there meanwhile.",
+      "examples": [
+        "capi task push-to-pr t_9c1d https://github.com/acme/app/pull/6"
+      ],
+      "hidden": false
+    },
     "task.readyPr": {
       "summary": "Mark a draft PR of the task, or of one under it, as ready for review, with the person's gh login. GitHub then asks its reviewers.",
       "examples": [

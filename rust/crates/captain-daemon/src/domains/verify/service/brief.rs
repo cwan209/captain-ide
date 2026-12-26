@@ -133,7 +133,12 @@ impl Verify {
         commands: Option<&[String]>,
     ) -> Result<String, CaptainError> {
         let words = self.store.query(|c| told_to_a_check(c, &task.id))?;
-        let brief = [self.brief(task, own, commands)?, self.whole(task)?, words];
+        let brief = [
+            self.brief(task, own, commands)?,
+            self.whole(task)?,
+            self.carefully(task)?,
+            words,
+        ];
         let brief = brief.into_iter().filter(|s| !s.is_empty());
         let brief = brief.collect::<Vec<_>>().join("\n\n");
         let Some(own) = own else {
