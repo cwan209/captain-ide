@@ -33,6 +33,7 @@ use crate::domains::captain::pr_words::{
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::git::ship::is_offline;
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
+use crate::domains::git::ship::push_to_pr::went_by_us;
 use crate::domains::proc::Output;
 use crate::domains::sources::pace::PrMoved;
 use crate::domains::sources::pr_checks::{is_over, sees_only};
@@ -495,8 +496,7 @@ impl Captain {
         }
         let judged =
             !done && standing.is_none() && matches!(p.action, Action::Merge | Action::Approve);
-        let since = (given.at, given.solves && own);
-        if judged && grew(&self.opts.home, url, &seen, since).await? {
+        if judged && self.grew_since(url, &seen, (&given, own)).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
         }
@@ -594,6 +594,18 @@ impl Captain {
             }
             Ok(titles)
         })
+    }
+
+    /// Whether work came after the person's words. A solved conflict they asked for is none, on their
+    /// own PR as well when Quoll put it there.
+    async fn grew_since(
+        &self,
+        url: &str,
+        seen: &Seen,
+        (given, own): (&Given, bool),
+    ) -> Result<bool, CaptainError> {
+        let ours = own || went_by_us(&self.opts.home, &seen.head_ref_oid);
+        grew(&self.opts.home, url, seen, (given.at, given.solves && ours)).await
     }
 
     fn opened(&self, url: &str) -> Result<bool, CaptainError> {
