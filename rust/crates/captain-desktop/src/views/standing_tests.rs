@@ -253,6 +253,34 @@ fn a_task_names_what_it_waits_for() {
 }
 
 #[test]
+fn one_that_ended_its_turn_until_another_is_done_names_that_one() {
+    let mut d = tree();
+    let run = Run {
+        id: "r".into(),
+        task_id: Some("t_3".into()),
+        role: "worker".into(),
+        state: "idle".into(),
+        ..Run::default()
+    };
+    d.runs.insert("r".into(), run);
+    let node = d.nodes.iter_mut().find(|n| n.id == "t_3").unwrap();
+    node.current_run_id = Some("r".into());
+    let mut on = dep("t_4", "t_3");
+    on.handed_on = Some(true);
+    d.deps.push(on);
+    let idle = |d: &Data| standing(d, get(d, "t_3"), Status::Idle, None, None).unwrap();
+    assert_eq!(idle(&d), "等「任务t_4」做完");
+    assert_eq!(word(&d, get(&d, "t_3"), Status::Idle), "等待中");
+    // Nobody tells a stopped one.
+    d.runs.get_mut("r").unwrap().state = "exited".into();
+    assert_eq!(idle(&d), "没人在做");
+    d.runs.get_mut("r").unwrap().state = "idle".into();
+    let first = d.nodes.iter_mut().find(|n| n.id == "t_4").unwrap();
+    first.intent = "done".into();
+    assert_eq!(idle(&d), "没人在做");
+}
+
+#[test]
 fn a_plan_changed_after_it_was_handed_in_says_so() {
     let mut d = tree();
     let status = Status::Planning;

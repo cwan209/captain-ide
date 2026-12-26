@@ -5,7 +5,7 @@
 use super::asks::card::Kind;
 use super::asks::{daemon_text, verdict};
 use super::sidebar::rollup::awaits_word;
-use super::status::{Status, goes_on_below, only_planned};
+use super::status::{Status, goes_on_below, live, only_planned};
 use super::task::rows::still_waits;
 use crate::store::model::{CheckNow, Data, Dep, Node, Run};
 use crate::ui::activity::Activity;
@@ -175,7 +175,7 @@ pub fn word(d: &Data, n: &Node, status: Status) -> &'static str {
 /// What holds up a task where nobody works: what it waits for, or else the first of its subtasks
 /// that waits for a merge or for something outside it. "Not running" named no reason (12/24).
 fn waits_in(d: &Data, n: &Node) -> Option<String> {
-    held_by(d, n).or_else(|| {
+    held_by(d, n).or_else(|| rest_of(d, n)).or_else(|| {
         let from_outside = |x: &&Dep| {
             still_waits(d, x)
                 && d.is_under(&x.blocked_id, &n.id)
@@ -184,6 +184,30 @@ fn waits_in(d: &Data, n: &Node) -> Option<String> {
         let x = d.deps.iter().find(from_outside)?;
         waits_for(d, d.node(&x.blocked_id)?)
     })
+}
+
+/// It began on the first commit of another task, did what it could and ended its turn: its agent is
+/// told when the other is done. "Not running" read as if somebody had to start it (12/26).
+fn rest_of(d: &Data, n: &Node) -> Option<String> {
+    // One that was stopped goes on for no news.
+    d.run_of(n).filter(|r| live(r))?;
+    let unfinished = |x: &&Dep| {
+        x.handed_on == Some(true)
+            && (d.node(&x.blocker_id))
+                .is_some_and(|b| !matches!(b.intent.as_str(), "done" | "cancelled"))
+    };
+    let mut at = Some(n);
+    // A loop in bad data must end.
+    for _ in 0..64 {
+        let n = at?;
+        let mut on = d.deps.iter().filter(|x| x.blocked_id == n.id);
+        if let Some(b) = on.find(unfinished).and_then(|x| d.node(&x.blocker_id)) {
+            let title = &b.title;
+            return Some(tf!("等「{title}」做完", "Waits until “{title}” is done"));
+        }
+        at = n.parent_id.as_deref().and_then(|p| d.node(p));
+    }
+    None
 }
 
 fn waits_for(d: &Data, n: &Node) -> Option<String> {
