@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::own::numbered;
 use super::ranges::in_full;
 use super::several::{HowMany, found, prs_by_number};
 use super::{
@@ -24,6 +25,15 @@ static WHETHER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
         "合不合并?|要不要|能不能|可不可以|好不好|行不行|是不是|有没有|该不该|对不对|会不会|用不用",
     )
+});
+
+/// Words that keep a PR open and that [`NOT`] does not know: "#41 留着" and "Rosa 看过 #41 再说" held up
+/// nothing (made-up sentences, 12/26). No "#41 还要改" or "#41 有问题": that is over once it is mended.
+static KEPT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)留(?:[^言意神]|$)|除了|除外|例外|再说|明天|后天|下周|周[一二三四五六日末]|关掉|关了|",
+        r"\b(?:skip|except|waits?|waiting|tomorrow|next week|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b",
+    ))
 });
 
 /// How many messages back a "not yet" that names no PR may still be about one of the rest.
@@ -66,14 +76,14 @@ pub(super) fn is_held(how: HowMany, said: &Said<'_>, url: &str) -> bool {
         earlier.into_iter().any(|b| urls(b).contains(url))
     };
     let this = BTreeSet::from([url.to_owned()]);
+    let whole = said;
     let since = said.mine.iter().rev().take_while(|m| !orders(m, url));
     since.enumerate().any(|(ago, said)| {
-        let m = in_full(said, &this);
+        // "Waiting 那个先放着" names it too.
+        let m = in_full(&numbered(said, whole), &this);
         let m = m.as_str();
-        if !matches(
-            &NOT,
-            &without(&PRAISE, &spaced(&without(&WHETHER, &own_lines(m)))),
-        ) {
+        let own = without(&PRAISE, &spaced(&without(&WHETHER, &own_lines(m))));
+        if !matches(&NOT, &own) && !matches(&KEPT, &own) {
             return false;
         }
         // Also in what they quote or answer: "Merge <url>?" and "Leave it".
@@ -93,6 +103,36 @@ pub(super) fn is_held(how: HowMany, said: &Said<'_>, url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_may_be_kept_open_in_other_words() {
+        let url = "https://github.com/acme/app/pull/7";
+        let ready = format!("PR 已开：{url}");
+        let held = |mine: &str| {
+            let said = Said {
+                before: vec![&ready, mine],
+                mine: vec![mine],
+                titles: [(url.to_owned(), "Opening hours".to_owned())].into(),
+                open: [url.to_owned()].into(),
+                ..Said::default()
+            };
+            is_held(HowMany::All, &said, url)
+        };
+        for words in [
+            "#7 留着",
+            "#7 留给 Ines",
+            "Rosa 看过 #7 再说",
+            "#7 明天",
+            "skip #7",
+            "#7 waits for Rosa",
+            "Opening hours 那个先放着",
+        ] {
+            assert!(held(words), "{words}");
+        }
+        for words in ["#7 留言改短一点", "#7 还要改", "#8 留着", "#7 看过了"] {
+            assert!(!held(words), "{words}");
+        }
+    }
 
     #[test]
     fn a_later_order_for_it_lifts_it() {
