@@ -401,6 +401,8 @@ impl ShipTrees {
                     "{branch} gets no PR of its own: {url}, which is open, has all of its work."
                 ),
             )?;
+            // What waits for its merge would else wait for a PR that never comes (round 152, 12/26).
+            record_pr(&self.store, &task.id, &url);
             return Ok(None);
         }
         let text = self.whole_text(task, repo_p, base).await?;
