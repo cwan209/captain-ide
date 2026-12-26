@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! A task's own text counts as the person's words only as they wrote or approved it.
 
+use captain_core::domains::asks::AnswerParams;
 use captain_core::domains::tasks::{ApproveParams, TaskCreateParams};
 use captain_core::{Core, Ctx, TaskPhase};
 use serde_json::json;
@@ -55,4 +56,28 @@ fn what_an_agent_wrote_after_the_approval_is_not_theirs() {
 
     let own = task(&mut core, &at("user", 5), "own words", None);
     assert!(has(&core, &own, "own words"));
+}
+
+#[test]
+fn what_they_said_last_stands_last() {
+    let mut core = Core::open_in_memory().unwrap();
+    let id = task(&mut core, &at("user", 0), "own words", None);
+    for (minute, said) in [(1, "Leave #6 alone"), (2, "Alright, push them to #6")] {
+        let p = serde_json::from_value(json!({
+            "body": "?", "taskId": id, "kind": "question", "routeTo": "user"
+        }))
+        .unwrap();
+        let ask = core.ask_create(&at("run:r_1", minute), &p).unwrap().result;
+        let p = AnswerParams {
+            id: ask.ask.id,
+            text: said.into(),
+        };
+        core.ask_answer(&at("user", minute), &p).unwrap();
+    }
+    let words = core.persons_words(&id).unwrap();
+    let said: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert_eq!(
+        said,
+        ["own words\na", "Leave #6 alone", "Alright, push them to #6"]
+    );
 }
