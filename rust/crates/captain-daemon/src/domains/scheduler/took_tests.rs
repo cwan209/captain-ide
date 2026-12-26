@@ -5,7 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::testkit::{Harness, commit_file, create, live_run, set_intent};
 
-fn at_work(h: &Harness, run: &str, state: RunState, after_min: i64) {
+pub(in super::super) fn at_work(h: &Harness, run: &str, state: RunState, after_min: i64) {
     h.rt.clock.advance(after_min * MINUTE);
     let p = TransitionParams {
         id: run.to_owned(),

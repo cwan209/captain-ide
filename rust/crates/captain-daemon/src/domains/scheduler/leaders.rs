@@ -3,6 +3,7 @@
 //! finished. Like workers, a leader is started at most once per task (`tasks.leader_run_id` records
 //! it); a crashed leader is resumed by recovery, an ended one waits for a person.
 
+mod far_over;
 mod reopened;
 mod waking;
 
@@ -64,6 +65,8 @@ async fn stop_leader(rt: &Runtime, run_id: &str, root_id: &str) {
 pub(super) struct State {
     notes: HashMap<String, Vec<News>>,
     pub(super) told_done: HashSet<String>,
+    /// Subtasks far beyond their estimate that their leader heard of.
+    told_far_over: HashSet<String>,
     /// Roots whose leader failed to start, at that version: retried once the task changes.
     failed: HashMap<String, i64>,
     /// Leaders of finished trees that may still end their turn, and since when.
