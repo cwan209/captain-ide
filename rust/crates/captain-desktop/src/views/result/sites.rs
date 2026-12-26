@@ -119,6 +119,9 @@ const NO_START: [&str; 30] = [
     "help",
 ];
 
+/// Of those, what may come before the start in one line.
+const MAKES: [&str; 5] = ["build", "install", "ci", "compile", "generate"];
+
 /// The command in backticks or in a block of code that starts the page, among the agent's words.
 #[must_use]
 pub fn start(text: &str) -> Option<String> {
@@ -170,7 +173,7 @@ fn in_block(block: &str) -> Option<String> {
     None
 }
 
-/// `npm start`, or `cd web && npm start`.
+/// `npm start`, `cd web && npm start`, or `python3 build.py && python3 -m http.server -d out`.
 fn with_folder(command: &str) -> Option<String> {
     let command = command.trim();
     let then = command
@@ -178,7 +181,18 @@ fn with_folder(command: &str) -> Option<String> {
         .and_then(|c| c.split_once("&&"))
         .filter(|(to, _)| is_folder(to.trim()))
         .map_or(command, |(_, then)| then.trim());
-    starts(then).then(|| command.to_owned())
+    let mut steps: Vec<&str> = then.split("&&").map(str::trim).collect();
+    let last = steps.pop().unwrap_or_default();
+    // What makes the page comes first, in full view beside the button that copies it.
+    let makes = |c: &&str| {
+        let known = c
+            .split_whitespace()
+            .next()
+            .is_some_and(|p| SERVERS.contains(&p) || RUNNERS.contains(&p));
+        let mut parts = c.split([' ', ':', '-', '.', '/', '_']);
+        known && one_command(c) && parts.any(|w| MAKES.contains(&w))
+    };
+    (steps.len() < 2 && steps.iter().all(makes) && starts(last)).then(|| command.to_owned())
 }
 
 /// Plain enough to be copied into a terminal unquoted.
@@ -187,9 +201,13 @@ fn is_folder(to: &str) -> bool {
     !to.is_empty() && !to.starts_with('-') && to.chars().all(plain)
 }
 
+/// It is copied into a terminal: one line, nothing hidden after it.
+fn one_command(text: &str) -> bool {
+    !text.contains(['\n', '\r', ';', '|', '&', '$', '>', '<'])
+}
+
 fn starts(command: &str) -> bool {
-    // It is copied into a terminal: one line, nothing hidden after it.
-    if command.contains(['\n', '\r', ';', '|', '&', '$', '>', '<']) {
+    if !one_command(command) {
         return false;
     }
     // `PORT=3000 npm start`
@@ -257,6 +275,9 @@ mod tests {
             "node server.js",
             "PORT=1 pnpm dev",
             "docker compose up",
+            // A new home page, with nothing to click (real Claude, 12/26).
+            "python3 build.py && python3 -m http.server -d out",
+            "cd web && npm run build && npm start",
         ] {
             assert_eq!(of(c).as_deref(), Some(c));
         }
@@ -266,6 +287,10 @@ mod tests {
             "npm ci",
             "node",
             "npm start; rm -rf x",
+            "npm run db:reset && npm start",
+            "npm run build && rm -rf x",
+            "npm run build & npm start",
+            "rm -rf build && npm start",
             "getDb()",
             "X=1",
         ] {
