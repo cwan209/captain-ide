@@ -175,11 +175,22 @@ mod tests {
         let named = format!("合并 {} 这 11 个 PR 吗？\n{list}", each.join("、"));
         let counted = format!("合并这十一个 PR 吗？\n{list}");
         for q in [&ranged, &named, &counted] {
-            for yes in ["合并 #1 和 #3 到 #12", "11 个都合并", "合并", "都合并"] {
+            for yes in [
+                "合并 #1 和 #3 到 #12",
+                "合并 #1 和 #3 到 #12 这十一个",
+                "11 个都合并",
+                "合并",
+                "都合并",
+            ] {
                 assert_eq!(given(q, yes), every, "{q} {yes}");
             }
             assert_eq!(given(q, "只合并 #3 到 #12"), every[1..], "{q}");
-            for no in ["先都不合", "10 个都合并", "合并 #1 到 #13"] {
+            for no in [
+                "先都不合",
+                "10 个都合并",
+                "合并 #1 到 #13",
+                "合并 #3 到 #12 这九个",
+            ] {
                 assert_eq!(given(q, no), Vec::<u32>::new(), "{q} {no}");
             }
         }

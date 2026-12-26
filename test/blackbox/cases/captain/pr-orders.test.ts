@@ -279,12 +279,16 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       expect(writes(w).map((a) => a[2])).toEqual([PR]);
     });
 
-    test('also when it is a choice on a card', async () => {
+    // The second card did nothing when it was clicked (real Claude, 12/26).
+    test.each([
+      [`合并 ${PR} 吗？`, '检查过了就合'],
+      [`检查通过后就合并 #41、#42 这两个 PR 吗？\n${PR}\n${STACKED}`, '两个都是检查通过后就合并'],
+    ])('also when it is a choice on a card: %s', async (question, choice) => {
       const { w, seen } = await begin();
-      const card = `ask create '合并 ${PR} 吗？' --route-to user --options '检查过了就合' --options 先放着`;
+      const card = `ask create '${question}' --route-to user --options '${choice}' --options 先放着`;
       const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
-      await w.capJson`ask answer ${id} --text 检查过了就合`;
-      const merge = () => order(w, `merge ${PR} --words '检查过了就合'`);
+      await w.capJson`ask answer ${id} --text ${choice}`;
+      const merge = () => order(w, `merge ${PR} --words '${choice}'`);
       expect(await merge()).toContain('have not yet');
       for (const other of ['页脚改深一点', '再加个目录', '#40 先放着']) await say(w, other);
       await seen('SUCCESS');
