@@ -46,9 +46,10 @@ pub(super) const MOCKUP_GUIDE: &str = r##"   When the plan makes pages a person 
      something other than the pages changes. Do not describe the pages in words.
    - The workers and the verifier get the file the person approved. Name in the agent's part of a brief the
      page it builds ("mockup page `#lessons`").
-   - The look is checked like everything else, so it needs criteria: three to five in the task that waits for all the others,
-     and one in each task that builds a page. Each names a page of the mockup and what a screenshot shows: "At 1280 the
-     first screen of the home page has the photo across the full width with the heading on it, as mockup page `#home`".
+   - The look is checked like everything else, so it needs criteria: one or two in each task that builds a page, for that
+     page, which its worker compares while the others work, and two or three on this task for the whole, which the last
+     check looks at. None in a task at the end: it would look at every page once more, one after the other.
+     Each names a page of the mockup and what a screenshot shows: "At 1280 the first screen of the home page has the photo across the full width with the heading on it, as mockup page `#home`".
      Not "looks modern", which nobody can check. It must hold for the mockup itself: compare the two. For a page the
      mockup does not have (a sign-in, a list), name the page of the mockup whose style it follows. One of them: no page
      shows an empty frame, an unstyled button or field, or a made-up fact about the person as if it were true.

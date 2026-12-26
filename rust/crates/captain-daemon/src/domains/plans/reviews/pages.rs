@@ -95,7 +95,7 @@ pub(super) fn not_shown(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainE
 
 /// Every criterion of Luke's first website was about what it does. It passed them all and was plain
 /// (12/25), and a verifier judges nothing that no criterion asks for.
-const NO_LOOK: &str = "no acceptance criterion holds the built pages to the mockup, so nobody would check how they look: add three to five to the task that waits for all the others, each with a page of the mockup and what a screenshot of the built page shows (\"At 1280 the first screen has the photo across the full width, as mockup page `#home`\")";
+const NO_LOOK: &str = "no acceptance criterion holds the built pages to the mockup, so nobody would check how they look: add one or two to each task that builds a page and two or three to the main task, each with a page of the mockup and what a screenshot of the built page shows (\"At 1280 the first screen has the photo across the full width, as mockup page `#home`\")";
 
 /// What a leader hears whose plan has a mockup that nothing is held to.
 pub(super) fn unheld(c: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
