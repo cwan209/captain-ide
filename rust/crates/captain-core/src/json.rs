@@ -105,6 +105,20 @@ pub(crate) fn js_len(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
+/// A list that a column holds as JSON text (or NULL) and everything else as a list.
+pub(crate) fn list_or_text<'de, T, D>(d: D) -> Result<Vec<T>, D::Error>
+where
+    T: serde::de::DeserializeOwned,
+    D: Deserializer<'de>,
+{
+    use serde::de::Error;
+    match Value::deserialize(d)? {
+        Value::Null => Ok(Vec::new()),
+        Value::String(text) => serde_json::from_str(&text).map_err(D::Error::custom),
+        list => serde_json::from_value(list).map_err(D::Error::custom),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -311,6 +311,7 @@ fn replay(file: &Path) -> Vec<String> {
                         if k == "tasks" {
                             r.remove("pr_per_subtask");
                             r.remove("verify");
+                            r.remove("reshaped");
                         }
                         if k == "asks" {
                             r.remove("options");

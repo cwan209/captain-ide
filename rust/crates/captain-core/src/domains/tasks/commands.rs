@@ -1,8 +1,10 @@
 mod after_merge;
 mod checks;
+mod criteria;
 mod delete;
 mod hand_on;
 mod plan;
+mod reshape;
 mod seen;
 mod types;
 
@@ -12,6 +14,7 @@ use checks::{
 };
 
 pub(super) use hand_on::waiting_for;
+pub use reshape::{MergeParams, SplitParams, SplitResult};
 pub use types::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
     DeleteParams, DeleteResult, DeleteRoot, HandedOnParams, IdParams, LogParams, LogResult,
@@ -296,6 +299,7 @@ impl Core {
                 no_repo: parent.is_none() && p.no_repo == Some(true),
                 pr_per_subtask: p.pr_per_subtask,
                 verify: p.verify,
+                reshaped: Vec::new(),
                 version: 0,
                 created_at: tx.now().to_owned(),
                 updated_at: tx.now().to_owned(),

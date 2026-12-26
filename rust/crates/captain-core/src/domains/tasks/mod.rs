@@ -11,9 +11,9 @@ mod scope;
 
 pub use commands::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
-    DeleteParams, DeleteResult, HandedOnParams, IdParams, LogParams, MoveParams, PickResult,
-    PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult,
-    UnarchiveResult, UpdateParams, UpdateResult,
+    DeleteParams, DeleteResult, HandedOnParams, IdParams, LogParams, MergeParams, MoveParams,
+    PickResult, PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, SplitParams, SplitResult,
+    TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
 };
 pub(crate) use queries::NodesCache;
 pub use queries::{
@@ -22,4 +22,4 @@ pub use queries::{
 };
 
 pub(crate) use commands::write_change;
-pub(crate) use rows::{COLUMNS, all_tasks, depth_of, find_task, load_task, subtree_ids};
+pub(crate) use rows::{COLUMNS, all_tasks, columns, depth_of, find_task, load_task, subtree_ids};
