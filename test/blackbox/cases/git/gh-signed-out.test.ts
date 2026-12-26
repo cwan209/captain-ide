@@ -1,7 +1,7 @@
 // Exploratory round 159 (12/26): with gh signed out every finished task raised the same card, and
 // after the sign-in each of them wanted its own "Try again".
 import { execFileSync } from 'node:child_process';
-import { renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -37,7 +37,7 @@ function signOut(w: World): () => void {
   const gh = join((w.env['PATH'] ?? '').split(':')[0] ?? '', 'gh');
   const out = join(w.home, 'gh-signed-out');
   writeFileSync(out, '');
-  renameSync(gh, `${gh}.real`);
+  if (!existsSync(`${gh}.real`)) renameSync(gh, `${gh}.real`);
   writeFileSync(
     gh,
     `#!/bin/sh
@@ -89,5 +89,50 @@ describe.skipIf(!realDaemonAvailable())('gh is not signed in', { timeout: 120_00
     await w.cap`ask answer ${card?.id ?? ''} --text ${'Try again'}`;
     await until('three PRs', () => Promise.resolve(creates(w).length === 3));
     await until('no card', async () => (await cards(w)).length === 0);
+  });
+
+  // Exploratory round 161 (12/26): the agent heard that the person's open PR takes no more commits.
+  test('a PR the person named is not called closed, and gets the commits after the sign-in', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-once', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '0', CAPTAIN_AUTO_PR: '1' },
+    });
+    const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
+    const git = (at: string, ...args: string[]) =>
+      execFileSync('git', ['-C', at, ...who, ...args], { encoding: 'utf8' }).trim();
+    git(w.repo, 'push', '-q', 'origin', 'main:refs/heads/notes');
+    w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'notes' }]);
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new Greeting --phase approved --brief ${'Say hi in #6 too, no PR of its own'} --acceptance ok`;
+    await w.capJson`run start ${task.id}`;
+    const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
+    await until('the work', async () => (await intent()) === 'verify');
+    const push = async () => {
+      const r = await w.cap`task push-to-pr ${task.id} ${'https://github.com/acme/app/pull/6'}`;
+      return r.stdout + r.stderr;
+    };
+
+    let signIn = signOut(w);
+    const said = await push();
+    expect(said).toContain('gh auth login');
+    expect(said).not.toContain('is no open PR');
+    signIn();
+    expect(await push()).toMatch(/true/);
+
+    // Signed out again when the task is done, with one more commit.
+    const dir = `${w.home}/worktrees/${task.id}`;
+    git(dir, 'commit', '-q', '--allow-empty', '-m', 'last');
+    signIn = signOut(w);
+    await w.capJson`task verify ${task.id}`;
+    await until('the card', async () => (await cards(w)).length === 1);
+    signIn();
+    await w.capJson`ask answer ${(await cards(w))[0]?.id ?? ''} --text ${'Try again'}`;
+    await until('the commit on the PR', () =>
+      Promise.resolve(git(w.remote, 'log', '-1', '--format=%s', 'notes') === 'last'),
+    );
+    await until('no card', async () => (await cards(w)).length === 0);
+    expect(creates(w)).toEqual([]);
   });
 });

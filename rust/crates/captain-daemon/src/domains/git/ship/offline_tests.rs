@@ -5,7 +5,7 @@ use captain_core::domains::tasks::IdParams;
 
 use super::super::landing::tests::Setup;
 use super::super::retry::RETRY;
-use super::{KEEPS_TRYING, PAUSES, is_offline};
+use super::{KEEPS_TRYING, PAUSES, is_offline, waits_for_network};
 use crate::testkit::sh_git;
 
 /// Nothing listens there, so git cannot connect.
@@ -181,6 +181,11 @@ async fn one_card_asks_to_sign_in_and_then_every_task_goes_out() {
     s.ship.not_sent(&b, SIGNED_OUT).unwrap();
     let cards = s.open_cards();
     assert_eq!(cards.len(), 1, "{cards:?}");
+    // What waits for the merge of either does not hear that no PR comes.
+    for t in [&a, &b] {
+        let past = s.st.query(|c| c.task_past(&t.id)).unwrap();
+        assert!(past.iter().any(|i| waits_for_network(&i.text)), "{past:?}");
+    }
     assert_eq!(cards[0].task_id.as_ref(), Some(&a.id));
     assert!(cards[0].body.ends_with(KEEPS_TRYING));
     assert!(s.ship.waits.is_waiting(&b.id));
