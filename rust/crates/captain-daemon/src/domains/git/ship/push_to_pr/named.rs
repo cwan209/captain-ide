@@ -9,6 +9,8 @@ use regex::{Captures, Regex};
 /// Stands for the PR in question, and for any other one.
 const IT: &str = "§";
 const OTHER: &str = "¤";
+/// Words typed in the chat rather than the text of a task.
+const SHORT: usize = 200;
 
 fn regex(pattern: &str) -> Option<Regex> {
     Regex::new(pattern).ok()
@@ -29,6 +31,35 @@ static HANDS_OFF: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"(?:别|不要|不许|不能|不准|勿).{0,6}(?:动|改|推|碰)",
     ))
 });
+/// Said of the PR in a later message: its commits go elsewhere, or the person does it.
+static NOT_THERE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?:别|不要|不|甭)(?:再)?(?:用|往|给)\s*§|§\s*(?:就|先|都)*\s*(?:放|搁|不要了|不用了|关)|§.{0,4}我(?:来|自己)|",
+        r"\b(?:don['’]?t|do not|stop) us(?:e|ing)\s+§|§\s+is\s+(?:not|\w+['’]s\b)",
+    ))
+});
+/// A later message that names no PR: nothing is to be pushed, or not to "that PR".
+static NO_PUSH: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?:别|不要|不许|不能|不准|不用|勿|停)(?:再|先|急着|往|动|碰|用|给|到)*\s*(?:推|[那这]个\s*pr)|[那这]个\s*pr\s*(?:先|就)?(?:别|不要|不用)(?:动|碰|推|了)|",
+        r"\b(?:don['’]?t|do not|never|stop|no more)\b.{0,12}\b(?:push(?:ing|es)?|(?:that|this) pr)\b",
+    ))
+});
+/// Another PR was meant.
+static OTHER_ONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)(?:错了?|不对|不是|改成?|换成?|而是)(?:[\s，,。:：]|是|应该|推到?|到)*¤|\b(?:meant?|wrong|instead|oops|sorry)\b.{0,12}¤|¤\s+instead\b",
+    )
+});
+/// A PR of its own after all: "新开一个文件" and "把设置分开成两页" are about the work.
+static OWN_AFTER_ALL: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)另外?开(?:一?个|[吧。！!\s]*$)|(?:新开|开个?新|开一个新|单独开|分开).{0,8}\bpr|\b(?:separate|new|another|own) (?:pr|pull request)\b",
+    )
+});
+/// "别推到 main" says nothing about the PR.
+static MAIN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)\b(?:main|master)\b|主分支|主干"));
 /// Commits for the PR, or a change of it.
 static WORK_ON_IT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
@@ -96,21 +127,26 @@ pub(super) fn is_named(words: &[String], url: &str) -> bool {
         Some(r) => r.as_str() == repo && c.get(2).is_some_and(|n| n.as_str() == number),
         None => c.get(3).is_some_and(|n| n.as_str() == number),
     };
-    let about_it = |message: &str| -> Vec<String> {
+    let marked = |text: &str| {
+        let mark = |c: &Captures<'_>| if is_it(c) { IT } else { OTHER }.to_owned();
+        named.replace_all(text, mark).into_owned()
+    };
+    let clauses = |message: &str| -> Vec<String> {
         own_lines(message)
             .flat_map(|l| l.split_inclusive(['。', '！', '？', '；', '，', ';', '!', '?', ',']))
             .flat_map(|l| l.split(". "))
             .map(|clause| {
-                let marked = named.replace_all(clause, |c: &Captures<'_>| {
-                    if is_it(c) { IT } else { OTHER }.to_owned()
-                });
+                let marked = marked(clause);
                 let end = ['。', '！', '；', '，', ';', '!', ',', '.'];
                 listed
                     .replace_all(marked.trim_end_matches(end), IT)
                     .into_owned()
             })
-            .filter(|c| c.contains(IT))
             .collect()
+    };
+    let about_it = |message: &str| -> Vec<String> {
+        let all = clauses(message).into_iter();
+        all.filter(|c| c.contains(IT)).collect()
     };
     let elsewhere = |message: &str| {
         let own: Vec<&str> = own_lines(message).collect();
@@ -126,9 +162,21 @@ pub(super) fn is_named(words: &[String], url: &str) -> bool {
         !elsewhere(m) && about_it(m).iter().any(wanted)
     };
     let forbids = |m: &String| about_it(m).iter().any(|c| has(&HANDS_OFF, c));
+    // "推到 #6", then "算了，另开一个 PR": what the task made later still went to #6, which nobody
+    // asked for any more. In doubt it does not.
+    let undoes = |m: &String| {
+        // The approved text of a task tells its agent "do not push" too: Quoll does.
+        let is_short = m.chars().count() <= SHORT;
+        let plain =
+            |c: &String| is_short && !c.contains(['§', '¤']) && has(&NO_PUSH, c) && !has(&MAIN, c);
+        let own: Vec<&str> = own_lines(m).collect();
+        (elsewhere(m) && own.iter().any(|l| has(&OWN_AFTER_ALL, l)))
+            || has(&OTHER_ONE, &marked(&own.join("\n")))
+            || clauses(m).iter().any(|c| plain(c) || has(&NOT_THERE, c))
+    };
     // The newest that says either: "别动 #6" was for good, also after a "推到 #6" on the card that asked.
-    let newest = words.iter().rev().find(|m| forbids(m) || said(m));
-    newest.is_some_and(|m| !forbids(m))
+    let newest = (words.iter().rev()).find(|m| forbids(m) || said(m) || undoes(m));
+    newest.is_some_and(|m| said(m) && !forbids(m))
 }
 
 #[cfg(test)]
@@ -205,5 +253,48 @@ mod tests {
         assert!(!named(&["推到 #6", "别动 #6"]));
         assert!(named(&["别动 #6", "推到 #6"]));
         assert!(!named(&["推到 #6", "别动 #6", "#6 合了以后再做"]));
+    }
+
+    #[test]
+    fn a_change_of_mind_need_not_name_the_pr() {
+        for later in [
+            "算了，另开一个 PR 吧",
+            "还是单独开一个 PR 吧",
+            "别往那个 PR 上推",
+            "改主意了，不要动那个 PR",
+            "先别推",
+            "这个 PR 先别动",
+            "新开一个 PR 吧",
+            "打错了，是 #7",
+            "改推到 #7",
+            "#6 先放着",
+            "不要用 #6 了",
+            "#6 我自己弄",
+            "actually, use a new PR",
+            "don't push there",
+            "sorry, I meant #7",
+            "#6 is Ana's, open a new one",
+        ] {
+            assert!(!named(&["推到 #6", later]), "{later}");
+            assert!(named(&["推到 #6", later, "还是推到 #6"]), "{later}");
+        }
+        for later in [
+            "谢谢",
+            "标题写短一点",
+            "再加一个测试，别改接口",
+            "不用另开 PR",
+            "别推到 main",
+            "#7 的标题改短一点",
+            "#7 是做什么的？",
+            "把按钮换成红色",
+            "新开一个文件放工具函数",
+            "把设置分开成两页",
+            "no need for a new test",
+        ] {
+            assert!(named(&["推到 #6", later]), "{later}");
+        }
+        assert!(named(&["推到 #6，别推到 main"]));
+        let brief = format!("{} Do not push: Quoll does.", "Add the footer. ".repeat(20));
+        assert!(named(&["推到 #6", &brief]));
     }
 }
