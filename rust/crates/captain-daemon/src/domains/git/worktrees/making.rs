@@ -5,13 +5,14 @@
 //! so everything in them is Captain's to remove.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::cleanup::remove_all;
 use super::forget::forget_gone;
 use super::pin::pin_repo;
-use super::{Worktrees, clear_stale_dir, internal, mkdir_private};
+use super::{Worktrees, branch_target, clear_stale_dir, internal, lock_for, mkdir_private};
 use crate::domains::git::cmd::{GitError, GitOptions, GitPin, git_ok};
 use crate::domains::git::land::git_in;
 use crate::domains::git::leftover;
@@ -76,7 +77,7 @@ impl Worktrees {
 
     /// The worktree is complete and recorded: from here on what is in it is an agent's work, so
     /// no agent may start there while the note still says otherwise.
-    pub(super) fn made(&self, path: &Path) -> Result<(), CaptainError> {
+    pub fn made(&self, path: &Path) -> Result<(), CaptainError> {
         let note = self.making_file(path);
         match std::fs::remove_file(&note) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -91,9 +92,63 @@ impl Worktrees {
         self.making_file(path).exists()
     }
 
+    /// Held while the variants of a trial on `task_id` are made or cleared away.
+    pub fn trying(&self, task_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        lock_for(&self.trying, task_id)
+    }
+
+    /// The trials' variants whose dependencies a stopped daemon was still installing: no agent
+    /// worked in them and no trial names them, so their directories and branches go.
+    pub async fn clear_unfinished_variants(&self) {
+        let Ok(rd) = std::fs::read_dir(self.in_progress_dir()) else {
+            return;
+        };
+        for e in rd.filter_map(Result::ok) {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let Some(name) = file.strip_prefix("worktree-") else {
+                continue;
+            };
+            let Some((task_id, _)) = name.rsplit_once("-try-") else {
+                continue;
+            };
+            let lock = self.trying(task_id);
+            let _held = lock.lock().await;
+            let path = self.d.worktrees_dir.join(name);
+            // A trial started since then made it anew.
+            if !self.unfinished(&path) {
+                continue;
+            }
+            let gone = async {
+                let repo = self.repo_for(Some(task_id)).await?;
+                self.clear_variant(Path::new(&repo), &path, &format!("quoll/{name}"))
+                    .await
+            };
+            if let Err(e) = gone.await {
+                tracing::warn!(path = %path.display(), error = %e, "half-made variant not removed");
+            }
+        }
+    }
+
+    /// Takes away what an unfinished variant left. Its branch is Quoll's own: the note is written
+    /// only after the check that there was none.
+    pub(super) async fn clear_variant(
+        &self,
+        repo: &Path,
+        path: &Path,
+        branch: &str,
+    ) -> Result<(), CaptainError> {
+        if !self.unfinished(path) {
+            return Ok(());
+        }
+        // The note goes last, so that a stop in the middle is finished by the next start.
+        self.take_away(repo, path).await?;
+        let target = branch_target(Some(&repo.to_string_lossy()), branch);
+        self.delete_branch(&target).await?;
+        self.made(path)
+    }
+
     async fn clear_unfinished(&self, repo: &Path, path: &Path) -> Result<(), CaptainError> {
         self.require_owned(path)?;
-        let note = self.making_file(path);
         let admin = admin_dir(repo, path);
         if !self.unfinished(path) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -104,14 +159,20 @@ impl Worktrees {
                 return Ok(());
             }
         }
-        leftover::end(&note, &path.to_string_lossy())
+        self.take_away(repo, path).await?;
+        self.made(path)
+    }
+
+    /// The directory of an unfinished worktree and its registration, once no git works there.
+    async fn take_away(&self, repo: &Path, path: &Path) -> Result<(), CaptainError> {
+        self.require_owned(path)?;
+        leftover::end(&self.making_file(path), &path.to_string_lossy())
             .await
             .map_err(|why| internal(format!("{}: {why}; try again shortly", path.display())))?;
         remove_all(path)?;
-        if let Some(admin) = admin.filter(|a| is_for(a, path)) {
+        if let Some(admin) = admin_dir(repo, path).filter(|a| is_for(a, path)) {
             remove_all(&admin)?;
         }
-        self.made(path)?;
         tracing::info!(path = %path.display(), "removed a worktree that was never finished");
         Ok(())
     }
@@ -166,8 +227,6 @@ fn never_filled(admin: &Path, path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use serde_json::json;
 
     use super::*;

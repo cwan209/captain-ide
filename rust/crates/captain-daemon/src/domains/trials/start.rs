@@ -330,10 +330,14 @@ impl Trials {
         r: &Resolved,
         actor: &str,
     ) -> Result<Value, CaptainError> {
+        // A second start, such as a double click, took the first one's directories for leftovers
+        // and removed them. It waits, and then meets the running trial.
+        let lock = self.worktrees.trying(task_id);
+        let _held = lock.lock().await;
         self.await_finished_worker(task_id).await?;
         self.refuse_busy(task_id)?;
+        let was_cancelled = self.is_cancelled(task_id)?;
         let (repo, base_sha) = self.worktrees.trial_base(task_id).await?;
-        let snapshot = self.store.query(|c| c.task_brief(task_id))?.brief;
         // An earlier trial nobody picked keeps its variants' branches and worktrees: number on
         // past them, or a second trial on the task would trip over the first one's.
         let used = self
@@ -366,11 +370,13 @@ impl Trials {
                 worktree_path: path,
             });
         }
-        // Installing dependencies takes minutes: the person may have started the task meanwhile.
-        if let Err(e) = self.refuse_busy(task_id) {
-            self.undo_worktrees(&repo, &made).await;
-            return Err(e);
-        }
+        let snapshot = match self.still_wanted(task_id, was_cancelled, &made) {
+            Ok(brief) => brief,
+            Err(e) => {
+                self.undo_worktrees(&repo, &made).await;
+                return Err(e);
+            }
+        };
         let params = CreateTrialParams {
             task_id: task_id.to_owned(),
             brief_hash: hash(&snapshot),
@@ -514,6 +520,33 @@ impl Trials {
         Ok(())
     }
 
+    /// Installing dependencies takes minutes, and the person goes on meanwhile: they may have
+    /// started the task or cancelled it. Returns the brief as it reads now, so that an edit counts.
+    fn still_wanted(
+        &self,
+        task_id: &str,
+        was_cancelled: bool,
+        made: &[(String, String)],
+    ) -> Result<String, CaptainError> {
+        self.refuse_busy(task_id)?;
+        if !was_cancelled && self.is_cancelled(task_id)? {
+            return Err(conflict(format!(
+                "task {} was cancelled while its trial was being prepared",
+                short_id(task_id)
+            )));
+        }
+        let brief = self.store.query(|c| c.task_brief(task_id))?.brief;
+        for (path, _) in made {
+            self.worktrees.made(std::path::Path::new(path))?;
+        }
+        Ok(brief)
+    }
+
+    fn is_cancelled(&self, task_id: &str) -> Result<bool, CaptainError> {
+        let intent = self.store.query(|c| c.task_get(task_id))?.task.task.intent;
+        Ok(intent == TaskIntent::Cancelled)
+    }
+
     /// One trial per task at a time, and none next to a normal run of it.
     fn refuse_busy(&self, task_id: &str) -> Result<(), CaptainError> {
         let live = self.store.query(|c| {
@@ -561,6 +594,10 @@ impl Trials {
             let target = crate::domains::git::worktrees::branch_target(Some(repo), branch);
             if let Err(e) = self.worktrees.delete_branch(&target).await {
                 tracing::warn!(branch, error = %e, "could not delete a variant branch");
+                continue;
+            }
+            if let Err(e) = self.worktrees.made(std::path::Path::new(path)) {
+                tracing::warn!(path, error = %e, "could not forget a variant worktree");
             }
         }
     }

@@ -454,7 +454,9 @@ impl Worktrees {
     }
 
     /// A variant's worktree on a new branch at `sha`. Not recorded as the task's worktree: only
-    /// the picked variant becomes that.
+    /// the picked variant becomes that. It stays unfinished until the caller says [`Self::made`]:
+    /// installing takes minutes, and a daemon that ended meanwhile left directories and branches
+    /// that stood in the way of every later trial on the task.
     pub async fn add_trial_worktree(
         &self,
         task_id: &str,
@@ -464,6 +466,7 @@ impl Worktrees {
         sha: &str,
     ) -> Result<(), CaptainError> {
         let repo_p = Path::new(repo);
+        self.clear_variant(repo_p, Path::new(path), branch).await?;
         self.make_room(repo_p, Path::new(path)).await?;
         if self.branch_exists(repo_p, branch).await {
             return Err(CaptainError::new(
@@ -481,9 +484,9 @@ impl Worktrees {
                 .raw(repo_p, &["worktree", "remove", "--force", path])
                 .await;
             let _ = self.raw(repo_p, &["branch", "-D", branch]).await;
+            self.made(Path::new(path))?;
             return Err(CaptainError::new(ErrorCode::Conflict, e));
         }
-        self.made(Path::new(path))?;
         // Like a task's worktree (#346): hooks and dependencies, so a variant does not install
         // them itself from inside its sandbox (dogfood r4: pnpm then put a 160 MB `.pnpm-store`
         // in the worktree, and the trial counted its 8k files as the variant's changes).
