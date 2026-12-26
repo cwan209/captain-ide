@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use captain_core::domains::wiki::ArtifactAddParams;
+use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
 use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
@@ -51,10 +51,20 @@ pub fn record(store: &Store, worktrees: &Worktrees, id: &str) -> Result<(), Capt
     if task.parent_id.is_some() || !task.no_repo || task.intent != TaskIntent::Done {
         return Ok(());
     }
+    // What a task of the tree named itself has its title and its task: once more under the main
+    // task, the library showed every such file twice.
+    let of_tree = ArtifactListParams {
+        root_id: Some(task.id.clone()),
+        ..ArtifactListParams::default()
+    };
+    let named = store.query(|c| c.artifact_list(&of_tree))?;
     for dir in worktrees.tree_dirs(id)? {
         let dir = PathBuf::from(dir);
         let made = files(&dir).unwrap_or_else(|| vec![dir.clone()]);
         for path in made {
+            if named.iter().any(|a| dir.join(&a.ref_) == path) {
+                continue;
+            }
             let name = path.strip_prefix(&dir).ok().filter(|p| *p != Path::new(""));
             let title = name.or_else(|| path.file_name().map(Path::new));
             let p = ArtifactAddParams {
@@ -74,7 +84,6 @@ pub fn record(store: &Store, worktrees: &Worktrees, id: &str) -> Result<(), Capt
 mod tests {
     use std::sync::Arc;
 
-    use captain_core::domains::wiki::ArtifactListParams;
     use serde_json::json;
 
     use super::*;
@@ -132,5 +141,19 @@ mod tests {
         record(&st, &wt, &task.id).unwrap();
         record(&st, &wt, &task.id).unwrap();
         assert_eq!(listed(), ["img/cover.png", "story.md"]);
+
+        // Its agent named one itself, from its folder, as agents do.
+        std::fs::write(place.join("map.md"), "x").unwrap();
+        let own = ArtifactAddParams {
+            task_id: task.id.clone(),
+            kind: "report".into(),
+            ref_: "map.md".into(),
+            title: Some("the map".into()),
+            state: None,
+        };
+        st.command_as("system", |c, ctx| c.artifact_add(ctx, &own))
+            .unwrap();
+        record(&st, &wt, &task.id).unwrap();
+        assert_eq!(listed(), ["img/cover.png", "story.md", "the map"]);
     }
 }
