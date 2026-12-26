@@ -22,7 +22,7 @@ fn score_of(v: &Verdict) -> Option<String> {
 }
 
 /// What the card of a check without a result says of it.
-const NO_VERDICT: &str = "stopped without a verdict.";
+const NO_VERDICT: &str = " stopped without a verdict.";
 
 /// Whether `a` is that card: closed by the person, the check is not to start again by itself.
 #[must_use]
@@ -98,7 +98,7 @@ impl Verify {
             return self.stuck(
                 task_id,
                 format!(
-                    "The verifier {quiet} {NO_VERDICT}{why} Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
+                    "The verifier {quiet}{NO_VERDICT}{why} Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
                     short_id(task_id)
                 ),
             );
