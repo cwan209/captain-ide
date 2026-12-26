@@ -1,5 +1,6 @@
 # A worker others wait for: commits (and hands that on itself, in a task called "… by hand"), goes on until the next one has begun, then
-# finishes. One nobody waits for notes what it starts with, commits and finishes.
+# finishes. One nobody waits for notes what it starts with, commits, hands over and notes what it was told;
+# refused, it ends its turn and hands over once it is told that the first is done.
 - sh: |
     J="node $FAKE_AGENT_DIR/jget.ts"
     TASK=$(capi whoami --json | $J data.taskId)
@@ -29,6 +30,14 @@
         commit page.txt
         ;;
     esac
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    SAID=$(capi task set "$TASK" --intent verify --expect-version "$VERSION" --json 2>&1)
+    case "$SAID" in *'too early'*) note "$TASK" "refused: $SAID" ;; esac
+- stop: 'Handed over.'
+- wait_input: { contains: 'was finished after you started', timeout: 10m }
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
     VERSION=$(capi task get "$TASK" --json | $J data.task.version)
     capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
 - stop: 'Handed over.'

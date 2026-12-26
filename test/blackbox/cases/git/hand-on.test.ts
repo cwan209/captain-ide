@@ -42,6 +42,11 @@ describe.skipIf(!realDaemonAvailable())('work handed on early', { timeout: 120_0
       expect(await pageSays('starts with')).toContain('engine.txt');
       expect(await pageSays('starts with')).not.toContain('tests.txt');
       expect(await pageSays('the first is')).not.toContain('done');
+      // Nobody waits for the page, so it is handed over once the rest of the first is there: a
+      // closing task checked half of the whole, and the whole was checked once more (12/26).
+      await until('the page to be told so', async () => (await pageSays('refused: ')) !== '');
+      expect(await pageSays('refused: ')).toContain(first);
+      expect((await node(w, page.id)).intent).toBe('todo');
       await w.capJson`task log ${engine.id} --kind note --text ${'the next has begun'}`;
 
       await until('the whole to be done', async () => (await node(w, root.id)).intent === 'done');
@@ -49,6 +54,7 @@ describe.skipIf(!realDaemonAvailable())('work handed on early', { timeout: 120_0
         encoding: 'utf8',
       });
       for (const f of ['engine.txt', 'tests.txt', 'page.txt']) expect(files).toContain(f);
+      expect((await w.capJson<{ items: unknown[] }>`ask list --state open`).items).toEqual([]);
     },
   );
 });

@@ -330,6 +330,15 @@ async fn a_worker_that_waits_for_the_rest_of_others_work_is_left_alone() {
     for _ in 0..3 {
         wh.on_turn_ended(&w, "Waiting for Engine.").await.unwrap();
     }
+    assert!(reminders().is_empty(), "it cannot hand over yet");
+    assert!(stuck(&h, &close).is_empty());
+    // With one that waits for it, it may: it is asked once.
+    let last = task(&h, "Last", Some(&root)).await;
+    let dep = json!({"blockerId": close, "blockedId": last});
+    h.ok("task.addDep", dep).await;
+    for _ in 0..2 {
+        wh.on_turn_ended(&w, "Waiting for Engine.").await.unwrap();
+    }
     assert_eq!(reminders().len(), 1);
     assert!(reminders()[0].contains("needs the rest of \"Engine\", end your turn"));
     assert!(stuck(&h, &close).is_empty());

@@ -74,7 +74,7 @@ pub(super) fn early(
         .collect();
     (!open.is_empty()).then(|| {
         format!(
-            "## Not finished yet\n\nThese are still worked on; what you need of them was handed on and is on your branch:\n\n{}\n\nBuild on it and do not write or repair it yourself: tests and fixes for it still come from its own agent and are merged with your work at the end. Something you need is missing or wrong: log it on that task (`capi task log <its id> --kind note --text \"...\"`), go on with what does not need it, and say so when you hand over. What checks the finished whole comes last: you are told when one of these is done and how to get its newest work.",
+            "## Not finished yet\n\nThese are still worked on; what you need of them was handed on and is on your branch:\n\n{}\n\nBuild on it and do not write or repair it yourself: tests and fixes for it still come from its own agent and are merged with your work at the end. Something you need is missing or wrong: log it on that task (`capi task log <its id> --kind note --text \"...\"`), go on with what does not need it, and say so when you hand over. What checks the finished whole comes last: you are told when one of these is done and how to get its newest work. If no other task waits for yours, it can be handed over only once these are done: with nothing else left to do, end your turn until you are told.",
             open.join("\n")
         )
     })

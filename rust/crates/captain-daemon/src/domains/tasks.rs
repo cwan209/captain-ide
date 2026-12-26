@@ -40,6 +40,7 @@ pub struct Tasks {
     untold: reworded::Untold,
     reworded: Heard,
     redone: Heard,
+    waiting: too_early::Waiting,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +101,7 @@ impl Tasks {
             untold: reworded::Untold::default(),
             reworded,
             redone,
+            waiting: too_early::Waiting::default(),
         })
     }
 
@@ -168,6 +170,7 @@ impl Tasks {
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
         self.on_reworded(batch);
         self.on_redone(batch);
+        self.on_rest_gone(batch);
         let ids: Vec<String> = batch
             .0
             .iter()
@@ -325,6 +328,7 @@ impl Tasks {
             decided::refuse_dropping(c, &call.caller, &p.id, p.patch.intent)?;
             fewer_checks::refuse(c, &call.caller, &p.id, p.patch.verify)?;
             decided::refuse_leaving_open(c, &call.caller, &p.id, p.patch.intent)?;
+            too_early::refuse(c, &call.caller, &p.id, p.patch.intent)?;
             c.task_update(ctx, &p)
         })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).
@@ -455,7 +459,12 @@ impl Domain for Tasks {
         if let Err(e) = self.catch_up_reworded() {
             tracing::warn!(error = %e, "could not look for changed tasks nobody was told of");
         }
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            if let Err(e) = self.look_at_rests(false).await {
+                tracing::warn!(error = %e, "could not look for who waits for the rest of others' work");
+            }
+            Ok(())
+        })
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
@@ -583,6 +592,7 @@ mod repo_outside;
 mod reworded;
 pub mod role_models;
 mod title_length;
+mod too_early;
 mod tree;
 
 #[cfg(test)]
