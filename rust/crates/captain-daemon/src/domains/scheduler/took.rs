@@ -63,8 +63,10 @@ impl Took {
         out
     }
 
-    fn over(&self) -> bool {
-        self.size.is_some_and(|s| self.minutes > at_most(s))
+    /// Longer than the estimate, `times` over.
+    #[must_use]
+    pub fn beyond(&self, times: i64) -> bool {
+        self.size.is_some_and(|s| self.minutes > times * at_most(s))
     }
 }
 
@@ -205,7 +207,7 @@ fn section(rt: &Runtime, c: &Core, root: &str) -> Result<Option<String>, Captain
         .map(|(title, t)| format!("- \"{title}\": {}", t.said()))
         .collect();
     let sized = list.iter().filter(|(_, t)| t.size.is_some()).count();
-    let over = list.iter().filter(|(_, t)| t.over()).count();
+    let over = list.iter().filter(|(_, t)| t.beyond(1)).count();
     let held = if sized == 0 {
         String::new()
     } else {
@@ -235,4 +237,4 @@ pub fn sized_brief(rt: &Runtime, store: &Store, brief: &str, root: &str, plannin
 
 #[cfg(test)]
 #[path = "took_tests.rs"]
-mod tests;
+pub(super) mod tests;

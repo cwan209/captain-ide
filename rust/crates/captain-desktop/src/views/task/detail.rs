@@ -4,7 +4,7 @@
 use super::menu::is_live;
 use super::repo::Place;
 use super::rows::still_waits;
-use crate::store::model::{Ask, Data, Node, Run, usd};
+use crate::store::model::{Ask, Data, Node, Reshaped, Run, usd};
 use crate::views::score;
 use crate::views::sidebar::rollup::Rollup;
 use crate::views::standing::standing;
@@ -76,6 +76,8 @@ pub struct Detail {
     /// The same once nobody waits any more: what came before it, and what comes after.
     pub before: Vec<TaskRef>,
     pub after: Vec<TaskRef>,
+    /// `拆自「清单」：能同时做`: changes of its size after the plan was approved.
+    pub reshaped: Vec<String>,
     pub evidence: Option<(Evidence, String)>,
     /// Who gave the verdict: `验收者 opus` or `检查命令`. Clicking the line lists the verdicts.
     pub judged_by: Option<String>,
@@ -224,6 +226,28 @@ fn cost_tile(n: &Node) -> Option<Tile> {
     })
 }
 
+/// A brief down to the part that only agents read, which the Plan page leaves out too.
+fn for_the_person(brief: &str) -> &str {
+    let agents = brief
+        .match_indices("## For the agent")
+        .map(|(at, _)| at)
+        .find(|at| *at == 0 || brief[..*at].ends_with('\n'));
+    agents.map_or(brief, |at| &brief[..at]).trim()
+}
+
+fn reshaped(d: &Data, r: &Reshaped) -> Option<String> {
+    // By its name now; one put into another is archived and keeps the old one.
+    let title = d.node(&r.task_id).map_or(&r.title, |n| &n.title);
+    let why = &r.why;
+    Some(match r.how.as_str() {
+        "split_from" => tf!("拆自「{title}」：{why}", "Split from \"{title}\": {why}"),
+        "split_into" => tf!("拆出「{title}」：{why}", "Split off \"{title}\": {why}"),
+        "merged" => tf!("并入了「{title}」：{why}", "Took over \"{title}\": {why}"),
+        // A newer daemon's word.
+        _ => return None,
+    })
+}
+
 fn tiles(d: &Data, n: &Node) -> Vec<Tile> {
     let progress = done_of(d, n).map(|(done, total)| Tile {
         id: "detail-tile-progress",
@@ -301,6 +325,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         holds: blocked(true),
         before: blockers(false),
         after: blocked(false),
+        reshaped: n.reshaped.iter().filter_map(|r| reshaped(d, r)).collect(),
         evidence,
         judged_by: judged,
         tiles: tiles(d, n),
@@ -309,7 +334,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         } else {
             0
         },
-        brief: n.brief.trim().to_owned(),
+        brief: for_the_person(&n.brief).to_owned(),
         acceptance: n.acceptance.trim().to_owned(),
     }
 }
