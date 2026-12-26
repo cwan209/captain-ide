@@ -15,6 +15,8 @@ pub struct Entry {
     pub root: Node,
     /// The title of the task it was a part of: subtasks of two trees may have the same name.
     pub part_of: Option<String>,
+    /// The task that does its work now: a leader put it into that one.
+    pub merged_into: Option<String>,
     pub kids: Vec<(usize, Node)>,
 }
 
@@ -38,6 +40,10 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
             under.entry(p).or_default().push(n);
         }
     }
+    let took_over: HashMap<&str, &str> = nodes
+        .iter()
+        .flat_map(|n| n.taken_over().map(|id| (id, n.title.as_str())))
+        .collect();
     let under = |id: &str| under.get(id).into_iter().flatten().copied();
     let mut out: Vec<Entry> = nodes
         .iter()
@@ -63,6 +69,7 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
             Entry {
                 root: r.clone(),
                 part_of: parent.and_then(|p| titles.get(p)).map(|t| (*t).to_owned()),
+                merged_into: took_over.get(r.id.as_str()).map(|t| (*t).to_owned()),
                 kids,
             }
         })
@@ -87,6 +94,9 @@ impl Entry {
             self.part_of
                 .as_deref()
                 .map(|title| tf!("属于「{title}」", "part of “{title}”")),
+            self.merged_into
+                .as_deref()
+                .map(|title| tf!("并入了「{title}」", "merged into “{title}”")),
         ]
         .into_iter()
         .flatten()

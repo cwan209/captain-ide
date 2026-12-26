@@ -336,7 +336,13 @@ impl TaskPage {
             // page they are on.
             if !self.away {
                 let title = self.detail.read(cx).title().to_owned();
-                let to = if tree {
+                let into = data.merged_into(&self.opened);
+                let to = if let Some(n) = into {
+                    Route::Task {
+                        id: n.id.clone(),
+                        tab: self.tab,
+                    }
+                } else if tree {
                     Route::Task {
                         id: self.root.clone(),
                         tab: TaskTab::Plan,
@@ -350,7 +356,11 @@ impl TaskPage {
                     .as_ref()
                     .filter(|_| self.tab == TaskTab::Plan);
                 let words = plan.and_then(|p| p.read(cx).unsent_words(cx));
-                let gone = nav::Gone { title, words };
+                let gone = nav::Gone {
+                    title,
+                    into: into.map(|n| n.title.clone()),
+                    words,
+                };
                 cx.defer(|cx| nav::navigator(cx).update(cx, |n, cx| n.gone(gone, to, cx)));
             }
             return;
