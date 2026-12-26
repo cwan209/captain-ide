@@ -435,3 +435,29 @@ fn the_only_choice_that_posts_it_needs_no_known_words() {
     let true_or_not = format!("[#41]({PR}): 这句对吗？\n\n> {reply}");
     assert!(!click(&true_or_not, &["对", "不对"], "对"));
 }
+
+#[test]
+fn a_changed_mind_and_the_only_repository() {
+    let said = |words: &str, chat: &str, own: &[&str]| {
+        let said = Said {
+            words,
+            before: vec![chat],
+            open: BTreeSet::from([PR.to_owned()]),
+            own: own.iter().map(|u| (*u).to_owned()).collect(),
+            ..Said::default()
+        };
+        refusal(&said, Action::Merge, PR, None).is_none()
+    };
+    // #41 is the person's own, and nobody named it with its address.
+    let own = ["https://github.com/acme/site/pull/40"];
+    for words in ["合并 #41", "改主意了，#41 现在就合吧"] {
+        assert!(said(words, "ok", &own), "{words}");
+        assert!(!said(words, "ok", &[]), "{words}");
+        let two = [own[0], "https://github.com/acme/api/pull/3"];
+        assert!(!said(words, "ok", &two), "{words}");
+        assert!(!said(words, "https://github.com/acme/api/pull/3", &own));
+    }
+    for words in ["改主意了，#41 先不合", "改主意了", "合并 #41，改主意了"] {
+        assert!(!said(words, PR, &own), "{words}");
+    }
+}

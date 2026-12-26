@@ -19,13 +19,14 @@ static DONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)(?:全部|都)?(?:[做写改弄搞修][完好]|完成|搞定|好了|绿了)(?:了)?(?:之后|以后|后)?|",
         r"(?:验收|检查|测试|\bci\b)\s*(?:都|全)?(?:通过|过|变?绿|没问题)(?:了)?(?:之后|以后|后)?|",
+        r"(?:通过|过)了?\s*(?:验收|检查|测试|\bci\b)(?:之后|以后|后)?|",
         r"\b(?:when|once|as soon as|after)\s+(?:(?:it|that|this|(?:the|this) task|everything)(?:['’]s|\s+is)?\s+|you(?:['’]re|\s+are)\s+)?(?:all\s+)?(?:done|finished|ready|verified|checked|green)\b|",
         r"\b(?:when|once|as soon as|after)\s+(?:the\s+|its\s+)?(?:checks?|ci|tests?|verification)\s+(?:(?:all\s+)?pass(?:es)?|(?:is|are)\s+green)\b",
     ))
 });
 static MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
-        r"(?i)\bmerge\b|\b(?:ship|land) it\b|(?:直接|自己|自动|就)\s*[进上]\s*(?:main|master|主分支|主干)|合并(?:掉|进去|进主分支)?|合了|合掉|合进去|合进主分支|合吧|合(?:$|[\s，,。.；;！!])",
+        r"(?i)\bmerge\b|\b(?:ship|land) it\b|(?:直接|自己|自动|就)\s*[进上]\s*(?:main|master|主分支|主干)|合并(?:掉|进去|进主分支)?|合了|合掉|合进去|合进主分支|合吧|合(?:就行|就好|即可)|合(?:$|[\s，,。.；;！!])",
     )
 });
 static NO_ASKING: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -322,6 +323,7 @@ mod tests {
             "先去掉这句，再合并 #12",
             "修一下手机上的菜单，好了直接合，别问我了",
             "加导出 CSV，绿了就合",
+            "加导出 CSV，过了检查直接合就行",
             "首页显示周一的数据，做完直接合并，我不看了",
             "把按钮改成蓝色，做完直接合并",
             "把侧边栏收窄一点，没问题的话好了就合，不用管我",
