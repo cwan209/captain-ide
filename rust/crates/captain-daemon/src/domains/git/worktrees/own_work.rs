@@ -173,7 +173,11 @@ impl Worktrees {
     }
 
     /// The merges of a subtask into its parent's branch (`merge_one` names them).
-    async fn merges_of(&self, rec: &WorktreeRecord, into: &str) -> Vec<(String, String)> {
+    pub(super) async fn merges_of(
+        &self,
+        rec: &WorktreeRecord,
+        into: &str,
+    ) -> Vec<(String, String)> {
         let range = format!("{}..{into}", rec.base_sha);
         let log = [
             "log",

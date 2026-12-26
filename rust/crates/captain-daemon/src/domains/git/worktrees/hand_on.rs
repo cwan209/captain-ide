@@ -337,6 +337,7 @@ mod tests {
         assert!(ready(&f, &page));
         // The whole of it is still judged as its own, with nothing after that commit too.
         assert_eq!(own_files(&f, &engine).await.trim(), "engine.txt");
+        assert_eq!(f.wt.scan_commits(&engine, None).await.unwrap(), 1);
         let its = dir(&f, &page).await;
         assert!(its.join("engine.txt").exists());
         commit_file(&at, "tests.txt", "1");
