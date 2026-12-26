@@ -14,10 +14,10 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, ImageSource, ObjectFit, SharedString,
+    AnyElement, App, ClickEvent, Div, Entity, ImageSource, ObjectFit, Rems, SharedString,
     StyleRefinement, TestSupportExt as _, Window,
     base::text::{TextView, TextViewStyle},
-    div, img, px, relative,
+    div, img, px, relative, rems,
 };
 
 use super::attach::{self, Saved};
@@ -163,12 +163,12 @@ fn theirs(i: usize, mark: &'static str, cx: &App) -> AnyElement {
 
 /// How tall a mark is, and the row under a bubble with or without one: the chat must not move as
 /// marks come.
-const MARK_HEIGHT: f32 = 20.;
+const MARK_HEIGHT: Rems = rems(1.25);
 
 /// A reaction as group chats show it: the emoji and how many gave it, in a small rounded frame.
 fn pill(mark: &'static str, given: bool, cx: &App) -> Div {
     h_flex()
-        .h(px(MARK_HEIGHT))
+        .h(MARK_HEIGHT)
         .px_2()
         .gap_1()
         .rounded_full()
@@ -196,7 +196,7 @@ pub struct Shown {
 
 impl Shown {
     /// The list's item `i`.
-    pub fn item(&self, i: usize, cx: &mut App) -> AnyElement {
+    pub fn item(&self, i: usize, window: &Window, cx: &mut App) -> AnyElement {
         if let Some(on_oldest) = self.on_oldest.as_ref().filter(|_| i < pages::NEAR) {
             on_oldest(cx);
         }
@@ -208,7 +208,13 @@ impl Shown {
             let bubble = self.thinking.as_ref().map(|t| placeholder(t, cx));
             let bubble = bubble.unwrap_or_else(|| div().into_any_element());
             // Its face is what says that it thinks, so it is there below Quoll's own words too.
-            return beside(i, Who::Captain, apart, avatar::thinking(run), bubble);
+            return beside(
+                i,
+                Who::Captain,
+                apart,
+                avatar::thinking(run, window),
+                bubble,
+            );
         };
         let line = &row.line;
         let now = now_secs();
@@ -293,12 +299,7 @@ pub fn text_style(cx: &App) -> TextViewStyle {
 
 /// Under a bubble: its time at the sender's edge, then its marks and 引用.
 fn foot(who: Who, time: AnyElement, marks: Vec<AnyElement>, quote: AnyElement) -> AnyElement {
-    let row = h_flex()
-        .w_full()
-        .min_h(px(MARK_HEIGHT))
-        .px_1()
-        .pt_1()
-        .gap_1p5();
+    let row = h_flex().w_full().min_h(MARK_HEIGHT).px_1().pt_1().gap_1p5();
     match who {
         Who::You => row.justify_end().child(quote).children(marks).child(time),
         Who::Captain => row.child(time).children(marks).child(quote),

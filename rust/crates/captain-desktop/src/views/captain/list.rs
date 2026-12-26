@@ -160,8 +160,8 @@ impl List {
                 .size_0(),
             )
             .child(
-                MessageScroller::new("captain-list", self.state.clone(), move |i, _, cx| {
-                    shown.item(i, cx)
+                MessageScroller::new("captain-list", self.state.clone(), move |i, window, cx| {
+                    shown.item(i, window, cx)
                 })
                 .with_jump_button_label(t!("回到最新", "Jump to latest"))
                 .with_jump_button_transition(Duration::ZERO)

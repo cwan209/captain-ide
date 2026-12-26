@@ -8,17 +8,16 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Image, ImageFormat, SharedString, TestSupportExt as _, div, img, px,
+    AnyElement, App, Image, ImageFormat, Rems, SharedString, TestSupportExt as _, Window, div, img,
+    rems,
 };
 
 use super::chat::Who;
 use crate::ui::{quoll, tone::Tone};
 
-/// Next to a one-line bubble it is about as tall as the bubble.
-const SIZE: f32 = 30.;
-
-/// From the bubble's top, which puts it at the middle of a bubble of one line.
-const DROP: f32 = 5.;
+/// As tall as a bubble of one line, so both start and end together (Luke 12/25). In rems: the
+/// bubble grows with the text size, and a face of 30 px stayed small near its top.
+const SIZE: Rems = rems(2.5);
 
 /// The app icon's drawing, made for this size first: few, large shapes that stay apart at 30 px.
 static QUOLL: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -52,7 +51,7 @@ pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
             .bg(Tone::Series(0).hsla(cx))
             // Light on the light theme's deep blue, dark on the dark theme's pale one.
             .text_color(Tone::Background.hsla(cx))
-            .text_sm()
+            .text_base()
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .map(|d| match INITIAL.clone() {
                 Some(letter) => d.child(letter),
@@ -63,9 +62,9 @@ pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
 }
 
 /// Quoll's while it thinks, beside its empty bubble: the face looks about.
-pub fn thinking(group: usize) -> AnyElement {
+pub fn thinking(group: usize, window: &Window) -> AnyElement {
     circle(Who::Captain.label(), group)
-        .child(quoll::thinking(px(SIZE)))
+        .child(quoll::thinking(SIZE.to_pixels(window.rem_size())))
         .into_any_element()
 }
 
@@ -75,8 +74,7 @@ fn circle(name: &'static str, group: usize) -> impl IntoElement + ParentElement 
         .test_support()
         .aria_label(name)
         .flex_none()
-        .size(px(SIZE))
-        .mt(px(DROP))
+        .size(SIZE)
         .rounded_full()
         .overflow_hidden()
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
@@ -84,7 +82,7 @@ fn circle(name: &'static str, group: usize) -> impl IntoElement + ParentElement 
 
 /// The room of one, beside the messages after a run's first.
 pub fn space() -> AnyElement {
-    div().flex_none().w(px(SIZE)).into_any_element()
+    div().flex_none().w(SIZE).into_any_element()
 }
 
 #[cfg(test)]
