@@ -5,7 +5,9 @@ use serde_json::json;
 use super::state::{is_sha, status_path};
 use super::*;
 use crate::runtime::Runtime;
-use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
+use crate::testkit::{
+    commit_file, create, init_repo, runtime_at, runtime_with, set_intent, sh_git, store,
+};
 
 mod redirected;
 mod trials;
@@ -36,10 +38,14 @@ pub(in crate::domains::git) struct Fx {
 }
 
 pub(in crate::domains::git) fn fx() -> Fx {
+    fx_with(&[])
+}
+
+pub(in crate::domains::git) fn fx_with(vars: &[(&str, &str)]) -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     init_repo(&ws);
-    let rt = runtime_at(&dir.path().join("home"));
+    let rt = runtime_with(&dir.path().join("home"), vars);
     let store = store(&rt);
     let wt = Worktrees::new(WorktreeDeps {
         store: Arc::clone(&store),

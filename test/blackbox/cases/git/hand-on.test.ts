@@ -15,7 +15,7 @@ describe.skipIf(!realDaemonAvailable())('work handed on early', { timeout: 120_0
     async (first) => {
       const w = await world({
         agents: { worker: 'hands-on', verifier: 'verify-pass' },
-        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_SCHEDULER: '1' },
+        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_SCHEDULER: '1', CAPTAIN_HAND_ON: '1' },
       });
       const make = async (title: string, parent?: string) =>
         (

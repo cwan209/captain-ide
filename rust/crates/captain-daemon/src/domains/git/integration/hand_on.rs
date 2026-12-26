@@ -10,6 +10,9 @@ use super::{Integration, became};
 use crate::domains::git::worktrees::Handed;
 use crate::events::Committed;
 
+/// Off, tasks start only once what they wait for is done, or was handed on by its agent.
+pub(super) const BY_ITSELF: &str = "CAPTAIN_HAND_ON";
+
 #[derive(Debug, Deserialize)]
 pub struct Params {
     pub id: String,
@@ -53,12 +56,12 @@ mod tests {
     use super::*;
     use crate::domain::Domain as _;
     use crate::domains::asks::Asks;
-    use crate::domains::git::worktrees::tests::fx;
+    use crate::domains::git::worktrees::tests::fx_with;
     use crate::testkit::{commit_file, create, set_intent};
 
     #[tokio::test]
     async fn those_that_wait_do_not_wait_for_the_check() {
-        let f = fx();
+        let f = fx_with(&[(BY_ITSELF, "1")]);
         let asks = Asks::new(Arc::clone(&f.rt), Arc::clone(&f.store));
         let integ = Integration::new(Arc::clone(&f.rt), Arc::clone(&f.store), &f.wt, asks);
         Arc::clone(&integ).start().await.unwrap();

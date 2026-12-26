@@ -127,7 +127,9 @@ impl Integration {
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
         self.on_moved(batch);
-        self.on_checked(batch);
+        if self.rt.config.flag(hand_on::BY_ITSELF) {
+            self.on_checked(batch);
+        }
         let done = finished(batch);
         if done.is_empty() {
             return;
@@ -363,8 +365,10 @@ impl Domain for Integration {
             self.rt.bus.on(move |r: &RunChanged| b.on_run_changed(&r.0)),
         ];
         *self.subs.lock().unwrap_or_else(PoisonError::into_inner) = subs;
-        let looks = self.look_for_commits();
-        *self.looks.lock().unwrap_or_else(PoisonError::into_inner) = Some(looks);
+        if self.rt.config.flag(hand_on::BY_ITSELF) {
+            let looks = self.look_for_commits();
+            *self.looks.lock().unwrap_or_else(PoisonError::into_inner) = Some(looks);
+        }
         if let Err(e) = self.catch_up_moved() {
             tracing::warn!(error = %e, "could not look for moved tasks whose work stayed behind");
         }

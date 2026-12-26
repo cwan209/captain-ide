@@ -38,13 +38,9 @@ impl Worktrees {
         if r.code != 0 {
             return Ok(0);
         }
-        let shas: Vec<String> = r
-            .stdout
-            .lines()
-            .map(str::trim)
-            .filter(|l| is_sha(l))
-            .map(str::to_owned)
-            .collect();
+        let mut shas = self.merged_earlier(&rec).await?;
+        let new = r.stdout.lines().map(str::trim).filter(|l| is_sha(l));
+        shas.extend(new.map(str::to_owned));
         if shas.is_empty() {
             return Ok(0);
         }
@@ -66,6 +62,36 @@ impl Worktrees {
                 .command_as("system", |c, ctx| c.task_commits_changed(ctx, &p))?;
         }
         Ok(added)
+    }
+
+    /// Its commits that are in the parent's branch and still in its own. What it handed on while it
+    /// worked was there before anyone looked, and was on no list (12/26).
+    async fn merged_earlier(&self, rec: &WorktreeRecord) -> Result<Vec<String>, CaptainError> {
+        let repo = Path::new(&rec.repo);
+        if self.task(&rec.task_id)?.parent_id.is_none() {
+            return Ok(Vec::new());
+        }
+        let own = format!("refs/heads/{}", rec.branch);
+        let into = self.compared_with(repo, &rec.task_id).await?;
+        let mut shas = Vec::new();
+        for (before, merge) in self.merges_of(rec, &into).await {
+            let had = format!("{merge}^2");
+            if !self.is_ancestor(repo, &had, &own).await {
+                continue;
+            }
+            let not = format!("^{before}");
+            let args = [
+                "rev-list",
+                "--reverse",
+                "--first-parent",
+                "--no-merges",
+                &had,
+                &not,
+            ];
+            let found = self.raw(repo, &args).await.stdout;
+            shas.extend(found.lines().filter(|l| is_sha(l)).map(str::to_owned));
+        }
+        Ok(shas)
     }
 
     pub(super) async fn live_record(
