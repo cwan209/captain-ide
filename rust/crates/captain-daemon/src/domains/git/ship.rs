@@ -68,6 +68,7 @@ mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
+mod push_to_pr;
 pub mod recheck;
 mod restored;
 mod retry;
@@ -597,6 +598,11 @@ impl Domain for ShipTrees {
         reg.method("task.openPr", move |p: open_pr::Params, _: Call| {
             let me = Arc::clone(&me);
             async move { me.open_for_worker(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("task.pushToPr", move |p: push_to_pr::Params, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.push_to_pr(&p).await }
         })?;
         let me = Arc::clone(&self);
         reg.method("task.mergePr", move |p: pr_buttons::Merge, _: Call| {

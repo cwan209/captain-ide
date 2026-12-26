@@ -41,7 +41,7 @@ fn refuse(message: impl Into<String>, hint: &str) -> CaptainError {
 }
 
 /// What a worker can do about a push that failed: nothing, when only the network was away.
-fn push_hint(why: &str) -> &'static str {
+pub(super) fn push_hint(why: &str) -> &'static str {
     if is_offline(why) {
         "the network was away, which is not yours to fix and no reason to stop or ask: commit and hand the task over; Quoll pushes the branch and opens the PR itself once the task passes"
     } else {
