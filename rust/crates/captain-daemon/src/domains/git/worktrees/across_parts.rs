@@ -66,9 +66,10 @@ impl Worktrees {
             let early = self.store().query(|c| c.task_handed_to(&id))?;
             for id in got.blockers {
                 let t = self.task(&id)?;
-                // Of its own part: there already, or on its way with a word about a conflict.
-                if (t.intent == TaskIntent::Done || early.contains(&t.id))
-                    && t.parent_id != task.parent_id
+                // Finished in its own part: there already, or on its way with a word about a
+                // conflict. Handed on: maybe in another part, before it was moved here.
+                if (early.contains(&t.id)
+                    || t.intent == TaskIntent::Done && t.parent_id != task.parent_id)
                     && t.id != root.id
                     && self.root_of(&t.id)?.id == root.id
                     && !out.iter().any(|o| o.id == t.id)
