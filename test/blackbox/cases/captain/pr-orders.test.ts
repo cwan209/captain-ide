@@ -415,6 +415,30 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       expect(await order(w, `merge ${url} --words 都合了吧`)).toContain('已合并');
   });
 
+  test('"merge them all" leaves out one they wanted changed, until something was pushed to it', async () => {
+    const w = await start();
+    const prs = (headAt?: string) =>
+      w.github?.set([
+        { repo: 'acme/app', number: 41, title: 'Spacing' },
+        {
+          repo: 'acme/app',
+          number: 42,
+          title: 'Colours',
+          ...(headAt ? { headAt, headSha: 'b'.repeat(40) } : {}),
+        },
+      ]);
+    prs();
+    await asCaptain(w, `capi captain say '还开着：${PR} 、${STACKED}'`);
+    await say(w, '#42 还要改，按钮太小了');
+    await say(w, '都合了吧');
+    expect(await order(w, `merge ${PR} --words 都合了吧`)).toContain('已合并');
+    expect(await order(w, `merge ${STACKED} --words 都合了吧`)).toContain('nothing was pushed');
+    prs(new Date().toISOString());
+    await new Promise((r) => setTimeout(r, 50));
+    await say(w, '那都合了吧');
+    expect(await order(w, `merge ${STACKED} --words 那都合了吧`)).toContain('已合并');
+  });
+
   test("a draft that Quoll opened is made ready by the order to merge it, another's is not", async () => {
     const w = await captainIn({ worker: 'pr-task', verifier: 'verify-pass' });
     const { task } = await w.capJson<{

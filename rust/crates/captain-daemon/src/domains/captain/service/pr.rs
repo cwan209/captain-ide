@@ -20,6 +20,7 @@ use super::pr_after::{after_checks, as_corrected, waits_for_checks};
 use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
+use super::pr_mended::{Wish, met, wish};
 use super::pr_stacked::pointed_at_main;
 use super::pr_told::told;
 use super::pr_when_done::Standing;
@@ -113,6 +114,8 @@ pub(super) struct Given {
     pub solves: bool,
     /// Their words, when they ask for it once the checks have passed.
     pub condition: Option<String>,
+    /// The change they wanted in it before.
+    pub wish: Option<Wish>,
 }
 
 /// `text` with runs of white space as one space: a shell argument loses the line breaks.
@@ -470,6 +473,8 @@ impl Captain {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
+        let wish = given.wish.as_ref().filter(|_| !done);
+        met(&self.opts.home, p, &seen, wish).await?;
         if let Some(said) = given.condition.as_ref().filter(|_| !done) {
             // A run of the checks that began since the last look went unseen for minutes, and so did
             // its end (real Claude, 12/26).
@@ -515,13 +520,7 @@ impl Captain {
                 drop(gh(&["pr", "edit", url, &format!("--add-label={text}")]).await?);
             }
         }
-        tracing::info!(
-            action,
-            url,
-            source,
-            done,
-            "PR order of the person carried out"
-        );
+        tracing::info!(action, url, source, done, "PR order carried out");
         if matches!(p.action, Action::Merge | Action::Close) {
             self.merge_green.over(url);
             self.rt.bus.emit(&PrMoved);
@@ -651,6 +650,7 @@ impl Captain {
             (&BTreeMap::new(), &BTreeMap::new()),
             (&BTreeSet::new(), false),
         );
+        let mut names = (BTreeMap::new(), BTreeMap::new());
         let alone = found.is_err() && self.store.query(|c| sees_only(c, &p.url))?;
         // Only of a repository Quoll works in: its name alone does not say whose it is.
         if found.is_err() && (alone || self.works_in(&p.url)?) {
@@ -658,6 +658,7 @@ impl Captain {
             let own = self.own_prs()?.into_iter().collect();
             let titles = self.with_task_titles(&open)?;
             found = order(&page.items, &cards, p, now, (&open, &titles), (&own, alone));
+            names = (open, titles);
         }
         if found.is_err()
             && let Some(id) = agreed(&page.items, &self.open_cards()?, p, now)
@@ -679,12 +680,14 @@ impl Captain {
         let at = at.and_then(ms_from_iso).unwrap_or_default();
         let solves = said.is_some_and(says_to_solve)
             || (message.is_none() && card.is_some_and(|a| promises_to_solve(&a.body)));
+        let wish = wish(&page.items, &id, &p.url, (&names.0, &names.1));
         // Only what they said later without one is free of it.
         let condition = (after
             .filter(|a| a.source == id || at <= a.at)
             .map(|a| a.said))
         .or_else(|| card.and_then(waits_for_checks));
         Ok(Given {
+            wish,
             source: id,
             at,
             solves,

@@ -52,6 +52,7 @@ impl Standing {
             at: 0,
             solves: false,
             condition: None,
+            wish: None,
         }
     }
 }
