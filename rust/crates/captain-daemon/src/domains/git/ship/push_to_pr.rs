@@ -6,12 +6,12 @@
 //! The limits are code, not a prompt: only a PR the person's own words name, never the default
 //! branch or a fork, never forced, and never over commits that came there meanwhile.
 
+mod named;
+
 use std::path::Path;
-use std::sync::LazyLock;
 
 use captain_core::{Task, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::{ShipTrees, gh_read};
@@ -20,6 +20,7 @@ use crate::domains::git::send_back::logged;
 use crate::domains::git::worktrees::is_task_branch;
 use crate::domains::subscriptions::pr_links::{PrLinks, prs_in, record_pr};
 use crate::run_control::short_id;
+use named::is_named;
 
 /// In the note about the PR a task's commits went to; shipping finds that PR by it.
 const WENT: &str = "its commits went there, as the person asked";
@@ -60,53 +61,6 @@ enum Stand {
     Apart,
     /// It did, and others came to the PR since.
     Moved,
-}
-
-fn regex(pattern: &str) -> Option<Regex> {
-    Regex::new(pattern).ok()
-}
-
-static NAMED: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?i)https://([\w./-]+)/pull/(\d+)|(?:#|\bpr\s*#?)(\d+)"));
-static NOT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?i)\b(?:no|not|never|without|don['’]?t|leave)\b|不|别|勿|先放|等"));
-/// What forbids it, wherever else the PR is named.
-static HANDS_OFF: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    regex(concat!(
-        r"(?i)\b(?:not|never|don['’]?t)\b.{0,20}\b(?:touch|change|edit|push|modify)\b|\bleave\b.{0,20}\balone\b|",
-        r"(?:别|不要|不许|不能|不准|勿).{0,6}(?:动|改|推|碰)",
-    ))
-});
-
-fn has(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
-}
-
-/// Whether the person's `words` name the PR at `url` as one to work on. What they quote is not
-/// theirs, and in doubt they do not: then they are asked.
-fn is_named(words: &[String], url: &str) -> bool {
-    let Some((repo, number)) = url
-        .strip_prefix("https://")
-        .and_then(|u| u.split_once("/pull/"))
-    else {
-        return false;
-    };
-    let names = |clause: &str| {
-        NAMED.as_ref().is_some_and(|re| {
-            re.captures_iter(clause).any(|c| match c.get(1) {
-                Some(r) => r.as_str() == repo && c.get(2).is_some_and(|n| n.as_str() == number),
-                None => c.get(3).is_some_and(|n| n.as_str() == number),
-            })
-        })
-    };
-    let own = words.iter().flat_map(|w| w.lines());
-    let own = own.filter(|l| !l.trim_start().starts_with('>'));
-    let clauses: Vec<&str> = own
-        .flat_map(|l| l.split(['。', '！', '？', '；', '，', ';', '!', '?', ',']))
-        .flat_map(|l| l.split(". "))
-        .filter(|c| names(c))
-        .collect();
-    clauses.iter().any(|c| !has(&NOT, c)) && !clauses.iter().any(|c| has(&HANDS_OFF, c))
 }
 
 fn refuse(code: ErrorCode, message: impl Into<String>, hint: impl Into<String>) -> CaptainError {
@@ -385,43 +339,5 @@ impl ShipTrees {
             return Ok(Stand::Apart);
         }
         Ok(Stand::Moved)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const URL: &str = "https://github.com/acme/app/pull/6";
-
-    fn named(words: &str) -> bool {
-        is_named(&[words.to_owned()], URL)
-    }
-
-    #[test]
-    fn only_the_persons_words_that_name_it_count() {
-        for words in [
-            "把 Dana 说的加到 #6 里，不另开 PR",
-            "Dana 在 #6 提的要改",
-            "不要开新的 PR，直接改 #6",
-            "Add her wish to PR 6",
-            "Fix https://github.com/acme/app/pull/6 please",
-            "Push them to #6",
-        ] {
-            assert!(named(words), "{words}");
-        }
-        for words in [
-            "",
-            "加一段说明",
-            "照 #60 那样做",
-            "Fix https://github.com/acme/api/pull/6",
-            "别动 #6",
-            "先不管 #6",
-            "Leave #6 alone",
-            "> 要把提交推到 #6 吗？\n先放着",
-            "参考 #6 的写法。别改 #6",
-        ] {
-            assert!(!named(words), "{words}");
-        }
     }
 }
