@@ -2,10 +2,13 @@
 //! (the person wants CSV, not JSON), the second went on by the old result and landed it without a
 //! word (exploratory TQ37, 12/23). Its agent is told when the first is opened again, and once more
 //! when it is done, with the branch that has the new work. What a finished task was built on is for
-//! the tree's leader: its news says so (scheduler/leaders/reopened.rs).
+//! the tree's leader: its news says so (scheduler/leaders/reopened.rs). `redone-heard.json` says
+//! which of these were dealt with: the next daemon tells what this one did not get to.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+
+use tokio::task::JoinSet;
 
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
@@ -15,6 +18,7 @@ use serde_json::Value;
 
 use super::Tasks;
 use super::reworded::START_POLL;
+use crate::domains::heard::{agents_are_back, since};
 use crate::events::Committed;
 use crate::run_control::short_id;
 
@@ -44,6 +48,7 @@ struct Turn {
     actor: String,
     at: String,
     now: Now,
+    seq: u64,
 }
 
 fn turns(batch: &Committed) -> Vec<Turn> {
@@ -65,6 +70,7 @@ fn turns(batch: &Committed) -> Vec<Turn> {
                 actor: text(e.json.get("actor")),
                 at: text(e.json.get("ts")),
                 now,
+                seq: e.seq,
             })
         })
         .collect()
@@ -73,43 +79,75 @@ fn turns(batch: &Committed) -> Vec<Turn> {
 impl Tasks {
     /// Bus listener, under the store lock: only reads the batch.
     pub(super) fn on_redone(self: &Arc<Self>, batch: &Committed) {
-        let turns = turns(batch);
-        if turns.is_empty() {
-            return;
+        for t in turns(batch) {
+            self.redone.begin(t.seq);
+            let me = Arc::clone(self);
+            tokio::spawn(async move { me.tell_who_builds_on(t, false).await });
+        }
+    }
+
+    /// Tells what the last daemon did not get to.
+    pub(super) fn catch_up_redone(self: &Arc<Self>) -> Result<(), CaptainError> {
+        let head = self.store.query(Core::last_seq)?;
+        let missed = match self.redone.before {
+            Some(mark) => turns(&since(&self.store, mark, "task")?),
+            // The first start with this mark: nobody knows what became of older ones.
+            None => Vec::new(),
+        };
+        for t in &missed {
+            self.redone.begin(t.seq);
+        }
+        self.redone.saved(u64::try_from(head).unwrap_or(0));
+        if missed.is_empty() {
+            return Ok(());
         }
         let me = Arc::clone(self);
         tokio::spawn(async move {
-            for t in turns {
-                me.tell_who_builds_on(t);
+            if agents_are_back(&me.rt, &me.store).await {
+                for t in missed {
+                    me.tell_who_builds_on(t, true).await;
+                }
             }
         });
+        Ok(())
     }
 
-    /// Each on its own: one that is still being started can take minutes.
-    fn tell_who_builds_on(self: &Arc<Self>, t: Turn) {
+    /// `late`: the task may have changed once more since.
+    async fn tell_who_builds_on(self: &Arc<Self>, t: Turn, late: bool) {
         let found = match self.store.query(|c| builders(c, &t)) {
             Ok(found) => found,
             Err(e) => {
                 tracing::warn!(task = t.task, error = %e, "could not see who builds on a task");
-                return;
+                Vec::new()
             }
         };
         let t = Arc::new(t);
+        // Each on its own: one that is still being started can take minutes.
+        let mut all = JoinSet::new();
         for theirs in found {
             let (me, t) = (Arc::clone(self), Arc::clone(&t));
-            tokio::spawn(async move {
-                if let Err(e) = me.tell_builder(&t, &theirs).await {
+            all.spawn(async move {
+                if let Err(e) = me.tell_builder(&t, &theirs, late).await {
                     tracing::warn!(task = t.task, error = %e, "could not tell who builds on a task");
                 }
             });
         }
+        while all.join_next().await.is_some() {}
+        // While the daemon stops, an agent may not have got it: the next one tells it.
+        if !self.rt.shutdown.is_cancelled() {
+            self.redone.saved(t.seq);
+        }
     }
 
-    async fn tell_builder(&self, t: &Turn, theirs: &str) -> Result<(), CaptainError> {
+    async fn tell_builder(
+        &self,
+        t: &Turn,
+        theirs: &str,
+        mut late: bool,
+    ) -> Result<(), CaptainError> {
         let rc = self.rt.run_control();
         // An agent that is on its way read its brief before this, and cannot hear anything yet: it
         // waited for good for a word that had gone out (exploratory test, 12/26).
-        let mut late = false;
         while rc.is_preparing(theirs) {
             if self.rt.shutdown.is_cancelled() {
                 return Ok(());
@@ -253,22 +291,39 @@ fn at_work(
     if now.intent != TaskIntent::Todo || now.archived_at.is_some() {
         return Ok(Vec::new());
     }
-    let mut runs = core
+    let runs = core
         .run_list(&RunListParams {
             task_id: Some(task.to_owned()),
             limit: Some(50),
             ..RunListParams::default()
         })?
         .items;
-    runs.retain(|r| {
-        let read = briefed.filter(|b| r.created_at.as_str() >= *b);
-        matches!(r.role, RunRole::Worker | RunRole::Leader)
-            && r.trial_id.is_none()
-            && r.state.is_live()
-            && read.unwrap_or(&r.created_at) < t.at.as_str()
-            && t.actor != format!("run:{}", r.id)
-    });
-    Ok(runs)
+    // One that a restart carried on read its task when the first of its runs began.
+    let read_before = |r: &Run| {
+        let mut part = Some(r);
+        while let Some(r) = part {
+            if t.actor == format!("run:{}", r.id) {
+                return false;
+            }
+            let read = briefed.filter(|b| r.created_at.as_str() >= *b);
+            if read.unwrap_or(&r.created_at) < t.at.as_str() {
+                return true;
+            }
+            let before = r.resumed_from.as_deref().filter(|_| read.is_none());
+            part = runs.iter().find(|o| Some(o.id.as_str()) == before);
+        }
+        false
+    };
+    Ok(runs
+        .iter()
+        .filter(|r| {
+            matches!(r.role, RunRole::Worker | RunRole::Leader)
+                && r.trial_id.is_none()
+                && r.state.is_live()
+                && read_before(r)
+        })
+        .cloned()
+        .collect())
 }
 
 #[cfg(test)]
