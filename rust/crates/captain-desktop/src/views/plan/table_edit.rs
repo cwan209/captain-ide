@@ -201,7 +201,7 @@ fn stopped(why: &str, undone: bool) -> String {
     } else {
         tf!(
             "拆到一半停了：{why}。新任务已经建好，和原任务有重复的验收条，请删掉一边",
-            "The split stopped halfway: {why}. The new task exists and repeats done-when lines of the old one; remove them from one of the two"
+            "The split stopped halfway: {why}. The new task exists and repeats acceptance criteria of the old one; remove them from one of the two"
         )
     }
 }

@@ -216,7 +216,7 @@ fn moving_line(state: &Draft) -> Option<String> {
         .to_owned(),
         Draft::Added => t!(
             "这是后加的任务，还是草稿，不会自己开始。在「计划」页右键它：先「编辑说明、完成条件」，再「批准并开始」。",
-            "This task was added later and is still a draft: it won't start by itself. On the Plan page right-click it: “Edit brief, done-when”, then “Approve and start”."
+            "This task was added later and is still a draft: it won't start by itself. On the Plan page right-click it: “Edit brief, acceptance criteria”, then “Approve and start”."
         )
         .to_owned(),
         _ => return None,

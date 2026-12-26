@@ -528,12 +528,18 @@ impl TaskTable {
             .aria_label(if open {
                 t!("收起", "Show less")
             } else {
-                t!("完成条件、说明、模型", "Done-when, brief and model")
+                t!(
+                    "完成条件、说明、模型",
+                    "Acceptance criteria, brief and model"
+                )
             })
             .tooltip(parts::whole(if open {
                 t!("收起", "Show less")
             } else {
-                t!("完成条件、说明、模型", "Done-when, brief and model")
+                t!(
+                    "完成条件、说明、模型",
+                    "Acceptance criteria, brief and model"
+                )
             }))
             .w(px(FOLD_W))
             .flex_none()

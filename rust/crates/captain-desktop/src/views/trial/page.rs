@@ -73,11 +73,7 @@ impl TrialPage {
             window,
             cx,
         );
-        let budget = input(
-            t!("预算美元，比如 2", "Budget in dollars, e.g. 2"),
-            window,
-            cx,
-        );
+        let budget = input(t!("预算美元，比如 2", "Budget $, e.g. 2"), window, cx);
         let typed = [&variants, &budget]
             .map(|i| cx.observe(i, |page: &mut Self, _, cx| page.keep_open(cx)));
         Self {

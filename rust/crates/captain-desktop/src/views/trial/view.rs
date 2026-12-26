@@ -132,6 +132,7 @@ impl TrialPage {
         };
         (waiting && t.pickable()).then(|| {
             h_flex()
+                .flex_wrap()
                 .gap_3()
                 .child(
                     parts::secondary(

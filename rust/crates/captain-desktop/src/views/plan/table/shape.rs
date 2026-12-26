@@ -24,7 +24,7 @@ pub fn split(d: &PlanData, n: &PlanNode, at: usize) -> Result<Edit, String> {
     if at == 0 || at >= all.len() {
         return Err(t!(
             "拆分要两边都留至少一条验收条",
-            "A split needs at least one done-when line on each side"
+            "A split needs at least one acceptance criterion on each side"
         )
         .into());
     }

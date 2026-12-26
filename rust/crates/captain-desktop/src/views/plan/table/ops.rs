@@ -129,14 +129,18 @@ pub(super) fn acceptance(n: &PlanNode, new: &[Line]) -> Action {
     let ok = if n.intent == "done" {
         t!(
             "验收条已改，但它已经做完，不会再检查；要重做就在侧栏右键「重新打开」",
-            "Done-when changed, but this task is done and won't be checked again; to redo it, right-click it in the sidebar and pick “Reopen”"
+            "Acceptance criteria changed, but this task is done and won't be checked again; to redo it, right-click it in the sidebar and pick “Reopen”"
         )
     } else {
-        t!("验收条已改", "Done-when changed")
+        t!("验收条已改", "Acceptance criteria changed")
     };
     update(
         n,
-        tf!("改「{}」的验收条", "Change done-when of “{}”", n.title),
+        tf!(
+            "改「{}」的验收条",
+            "Change acceptance criteria of “{}”",
+            n.title
+        ),
         ok.into(),
         &json!({"acceptance": join(new)}),
     )
