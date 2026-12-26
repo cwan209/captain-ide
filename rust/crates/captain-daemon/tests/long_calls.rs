@@ -30,6 +30,8 @@ impl Domain for Slow {
             "run.start",
             "task.improve",
             "agents.list",
+            "trial.start",
+            "task.archive",
             "run.send",
         ] {
             let gate = Arc::clone(&self.0);
@@ -116,6 +118,9 @@ async fn a_long_call_holds_up_no_other_and_words_keep_their_order() {
         ("run.start", json!({"taskId": "t_abcd"})),
         ("task.improve", json!({"id": "t_abcd"})),
         ("agents.list", json!({})),
+        // Each version of an eval gets its dependencies installed first (HS188).
+        ("trial.start", json!({"taskId": "t_abcd"})),
+        ("task.archive", json!({"id": "t_abcd"})),
     ] {
         c.ask(1, method, &params).await;
         c.ask(2, "task.brief", &brief).await;

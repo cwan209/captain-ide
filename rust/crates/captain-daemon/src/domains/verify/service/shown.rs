@@ -132,6 +132,33 @@ fn admits_no_page(p: &RecordParams) -> bool {
             .any(|l| l.starts_with("- [unchecked]") && about_a_page(l))
 }
 
+/// Whether a line quotes the person's answer to go without a look at a page: "take it as it is" was
+/// followed by a card about the same criterion, 2 times of 2 (real Claude, 12/26). `told`: what they
+/// told the agents, as the brief has it. A question is the agent's, so only the answer is quoted.
+fn person_goes_without(p: &RecordParams, told: &[String]) -> bool {
+    let plain = |t: &str| {
+        let words: Vec<&str> = t.split_whitespace().collect();
+        words.join(" ").replace('’', "'")
+    };
+    let answers: Vec<String> = (told.iter())
+        .filter(|t| about_a_page(t))
+        .map(|t| {
+            let answer = t.split_once("The person answered: ");
+            plain(answer.map_or(t.as_str(), |(_, a)| a))
+        })
+        .collect();
+    let lines = p.summary.lines().map(str::trim_start);
+    lines.filter(|l| l.starts_with("- [pass]")).any(|l| {
+        let quotes = l
+            .split(['"', '“', '”', '「', '」', '『', '』'])
+            .skip(1)
+            .step_by(2);
+        quotes
+            .map(plain)
+            .any(|q| q.chars().count() >= 4 && answers.iter().any(|a| a.contains(&q)))
+    })
+}
+
 /// The lines this verdict says are right.
 fn passed<'a>(acceptance: &'a str, p: &'a RecordParams) -> impl Iterator<Item = &'a str> {
     let all = if p.result == VerdictResult::Pass {
@@ -220,6 +247,7 @@ impl Verify {
         task: &Task,
         run: &Run,
         p: &RecordParams,
+        told: &[String],
     ) -> Result<(), CaptainError> {
         // A subtask that its tests finished: this is the first look at its pages.
         let below = if p.result == VerdictResult::Pass {
@@ -227,9 +255,9 @@ impl Verify {
         } else {
             Vec::new()
         };
+        let excused = admits_no_page(p) || person_goes_without(p, told);
         let named = passed(&task.acceptance, p).find(|l| about_a_page(l));
-        let page = named.is_some() && !admits_no_page(p)
-            || below.iter().any(|t| about_a_page(&t.acceptance));
+        let page = named.is_some() && !excused || below.iter().any(|t| about_a_page(&t.acceptance));
         let all: Vec<Wanted> = passed(&task.acceptance, p).flat_map(wanted).collect();
         if run.role != RunRole::Verifier
             || !page && all.is_empty()
@@ -252,10 +280,7 @@ impl Verify {
                 "start the work's server and look with `capi browser check http://localhost:<port>/<path>`",
             ));
         }
-        if looked == Looked::Opened
-            && !admits_no_page(p)
-            && passed(&task.acceptance, p).any(about_using_it)
-        {
+        if looked == Looked::Opened && !excused && passed(&task.acceptance, p).any(about_using_it) {
             return Err(refused(
                 "a criterion is about using the pages, and this check only looked at them".into(),
                 "go through them with `capi browser open <address> --json` and `capi browser do <tab> \"click <name>\" \"see <text>\"`",

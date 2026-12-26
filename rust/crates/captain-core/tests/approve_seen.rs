@@ -7,7 +7,7 @@ use captain_core::domains::tasks::{
     AddDepParams, ApproveParams, IdParams, PlanSeen, SeenTask, TaskCreateParams, TaskPatch,
     TaskTreeParams, UpdateParams,
 };
-use captain_core::{Core, Ctx, TaskPhase};
+use captain_core::{Core, Ctx, TaskIntent, TaskPhase};
 use serde_json::json;
 
 fn ctx() -> Ctx {
@@ -150,4 +150,43 @@ fn a_client_that_does_not_say_what_it_read_approves_as_before() {
     let root = draft(&mut core, "root", None);
     draft(&mut core, "a", Some(&root));
     assert_eq!(approve(&mut core, &root, None).unwrap().len(), 2);
+}
+
+/// The leader dropped a subtask before it handed the plan in, and the app, which does not show it,
+/// said "the plan has just changed" at every click (real Claude, 12/26).
+#[test]
+fn a_cancelled_subtask_the_reader_was_not_shown_stops_nothing() {
+    let cancel = |core: &mut Core, id: &str| {
+        let p = UpdateParams {
+            id: id.into(),
+            expect_version: core.task_get(id).unwrap().task.task.version,
+            patch: TaskPatch {
+                intent: Some(TaskIntent::Cancelled),
+                ..TaskPatch::default()
+            },
+        };
+        core.task_update(&ctx(), &p).unwrap();
+    };
+    for with_deps in [false, true] {
+        let mut core = Core::open_in_memory().unwrap();
+        let root = draft(&mut core, "root", None);
+        let a = draft(&mut core, "a", Some(&root));
+        let b = draft(&mut core, "b", Some(&root));
+        let p = AddDepParams {
+            blocker_id: a.clone(),
+            blocked_id: b,
+        };
+        core.task_add_dep(&ctx(), &p).unwrap();
+        let before = read(&core, &root);
+        cancel(&mut core, &a);
+        let got = approve(&mut core, &root, Some(before)).unwrap_err();
+        assert_eq!(got["tasks"], json!([a]), "cancelled while they read it");
+
+        let mut shown = read(&core, &root);
+        shown.tasks.retain(|t| t.id != a);
+        if !with_deps {
+            shown.deps.clear();
+        }
+        assert!(approve(&mut core, &root, Some(shown)).is_ok());
+    }
 }

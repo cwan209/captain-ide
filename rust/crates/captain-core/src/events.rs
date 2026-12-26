@@ -239,7 +239,9 @@ impl Core {
     /// Whether a subtask was finished under the task, or the task came out of the archive, after
     /// its own last status change; or that change was someone resuming it (blocked back to todo:
     /// paused with every subtask done, a tree stood still for good, 12/23), or taking back that it
-    /// was cancelled before it was done (in the middle of its check, C28). One that was finished elsewhere and moved in later doesn't
+    /// was cancelled before it was done (in the middle of its check, C28). Or the subtask that opened
+    /// the done task again was cancelled: its leader had ended with the task, and nobody had it
+    /// checked (real Claude, 12/26). One that was finished elsewhere and moved in later doesn't
     /// count, nor does a tree the person took up again with nothing new done in it.
     pub fn news_since_last_status(&self, task_id: &str) -> Result<bool> {
         let v = crate::sql::scalar(
@@ -261,7 +263,11 @@ impl Core {
                              ORDER BY c.seq DESC LIMIT 1) <> 'done')
                     OR (e.entity_id <> ?1 AND e.type = 'task.updated' AND e.now = 'done' AND e.was <> 'done'
                         AND NOT EXISTS (SELECT 1 FROM ev m WHERE m.entity_id = e.entity_id
-                                        AND m.type = 'task.moved' AND m.seq > e.seq)))
+                                        AND m.type = 'task.moved' AND m.seq > e.seq))
+                    OR (e.entity_id <> ?1 AND e.type = 'task.updated' AND e.now = 'cancelled'
+                        AND e.was NOT IN ('done', 'cancelled')
+                        AND (SELECT o.was FROM ev o WHERE o.entity_id = ?1 AND o.type = 'task.updated'
+                               AND o.was <> o.now ORDER BY o.seq DESC LIMIT 1) = 'done'))
                AND e.seq >= coalesce((SELECT max(seq) FROM ev o WHERE o.entity_id = ?1
                                      AND o.type = 'task.updated' AND o.was <> o.now), 0)
              LIMIT 1",

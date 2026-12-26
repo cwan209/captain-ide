@@ -30,6 +30,11 @@ const ENOUGH: usize = 3;
 /// Finished tasks looked at for one brief: each costs a read of its runs' events.
 const LOOKED_AT: usize = 40;
 
+/// An agent at work gives a sign whenever it turns from reading to writing or to running commands.
+/// One without any for this long was not at work: the computer
+/// slept, or was off.
+const SILENT: i64 = 60 * MINUTE;
+
 /// The working minutes a size stands for, at most. The guide names the same numbers.
 #[must_use]
 pub const fn at_most(size: Size) -> i64 {
@@ -63,8 +68,10 @@ impl Took {
         out
     }
 
-    fn over(&self) -> bool {
-        self.size.is_some_and(|s| self.minutes > at_most(s))
+    /// Longer than the estimate, `times` over.
+    #[must_use]
+    pub fn beyond(&self, times: i64) -> bool {
+        self.size.is_some_and(|s| self.minutes > times * at_most(s))
     }
 }
 
@@ -85,28 +92,41 @@ fn handed_over(c: &Core, task: &str) -> Result<Vec<i64>, CaptainError> {
 
 /// How long a run's agent was at work: not what it waited for a person, a limit or its check. Its
 /// own commands count that ran on in the background until it took them up again: a build of 20
-/// minutes was told as one (real Claude, 12/26).
+/// minutes was told as one (real Claude, 12/26). A night that the computer slept through or was off
+/// does not (round 152, 12/26).
 fn worked_ms(c: &Core, run: &str, over: &[i64], now_ms: i64) -> Result<i64, CaptainError> {
     let mut total: i64 = 0;
     let mut since: Option<i64> = None;
+    // Its last sign while at work.
+    let mut sign: Option<i64> = None;
+    let step = |sign: Option<i64>, at: i64| {
+        let past = sign.map(|s| at - s);
+        past.filter(|d| (0..SILENT).contains(d)).unwrap_or(0)
+    };
     // When it began the turn that left a command running, and when that turn ended.
     let mut left: Option<(i64, i64)> = None;
     for e in events(c, "run", run, 10_000)? {
-        let Some(state) = field(&e, "after", "state") else {
+        let at = ms_from_iso(&e.ts).unwrap_or(now_ms);
+        let state = field(&e, "after", "state");
+        // Written by the next daemon, whenever that started.
+        if state != Some(RunState::Interrupted.as_str()) {
+            total += step(sign, at);
+        }
+        sign = sign.map(|_| at);
+        let Some(state) = state else {
             continue;
         };
-        let at = ms_from_iso(&e.ts).unwrap_or(now_ms);
         let from = since.take();
-        total += from.map_or(0, |from| (at - from).max(0));
         if state == RunState::Working.as_str() {
             if let Some((began, ended)) = left.take()
                 && !over.iter().any(|t| (began..=at).contains(t))
             {
                 total += (at - ended).max(0);
             }
-            since = Some(at);
+            (since, sign) = (Some(at), Some(at));
             continue;
         }
+        sign = None;
         let signal = field(&e, "after", "lastSignal");
         if let Some(from) = from {
             left = signal
@@ -116,7 +136,7 @@ fn worked_ms(c: &Core, run: &str, over: &[i64], now_ms: i64) -> Result<i64, Capt
             left = None;
         }
     }
-    Ok(total + since.map_or(0, |from| (now_ms - from).max(0)))
+    Ok(total + step(sign, now_ms))
 }
 
 /// What the workers of a task took until now; `None` when none worked on it.
@@ -205,7 +225,7 @@ fn section(rt: &Runtime, c: &Core, root: &str) -> Result<Option<String>, Captain
         .map(|(title, t)| format!("- \"{title}\": {}", t.said()))
         .collect();
     let sized = list.iter().filter(|(_, t)| t.size.is_some()).count();
-    let over = list.iter().filter(|(_, t)| t.over()).count();
+    let over = list.iter().filter(|(_, t)| t.beyond(1)).count();
     let held = if sized == 0 {
         String::new()
     } else {
@@ -235,4 +255,4 @@ pub fn sized_brief(rt: &Runtime, store: &Store, brief: &str, root: &str, plannin
 
 #[cfg(test)]
 #[path = "took_tests.rs"]
-mod tests;
+pub(super) mod tests;

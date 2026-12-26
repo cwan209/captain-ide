@@ -70,6 +70,7 @@ pub struct Node {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub size: Option<String>,
+    pub reshaped: Vec<Reshaped>,
     pub verdict: Option<Verdict>,
     pub wave: Option<u32>,
     pub on_critical_path: bool,
@@ -77,6 +78,17 @@ pub struct Node {
     pub no_repo: bool,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
+}
+
+/// How the leader changed the task's size while the work went on, and why (1.91.0).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Reshaped {
+    pub how: String,
+    /// The task it was split from, the one split off, or the one put into it; its title then.
+    pub task_id: String,
+    pub title: String,
+    pub why: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
