@@ -1,3 +1,4 @@
+use captain_core::domains::run_activity::ActivityParams;
 use captain_core::domains::runs::TransitionParams;
 use captain_core::{Confidence, RunRole, RunState, TaskIntent};
 use serde_json::json;
@@ -88,6 +89,41 @@ async fn a_command_in_the_background_is_work_and_the_check_is_not() {
     signalled(&h, &run, RunState::Idle, 2, Some("hook:Stop"));
     at_work(&h, &run, RunState::Working, 30);
     assert_eq!(minutes(), 22);
+}
+
+/// A night asleep in the middle of a turn, and one switched off, were eight hours of work each.
+#[tokio::test]
+async fn a_night_without_the_computer_is_no_work() {
+    let h = Harness::new(true).await;
+    let id = task(&h, "Login", None, None).await;
+    let minutes = || {
+        let now = h.rt.clock.now_ms();
+        let t = h.store.query(|c| took(c, &c.task_get(&id)?.task.task, now));
+        t.unwrap().unwrap().minutes
+    };
+    let step = |run: &str, after_min: i64| {
+        h.rt.clock.advance(after_min * MINUTE);
+        let p = ActivityParams {
+            id: run.to_owned(),
+            activity: None,
+        };
+        h.store
+            .command_as("system", |c, ctx| c.run_activity_changed(ctx, &p))
+            .unwrap();
+    };
+    let run = live_run(&h.store, Some(&id), RunRole::Worker).id;
+    at_work(&h, &run, RunState::Working, 0);
+    step(&run, 5);
+    step(&run, 8 * 60);
+    step(&run, 2);
+    assert_eq!(minutes(), 7);
+    let restart = Some("reconciler:daemon_restart");
+    signalled(&h, &run, RunState::Interrupted, 8 * 60, restart);
+    assert_eq!(minutes(), 7);
+    let next = live_run(&h.store, Some(&id), RunRole::Worker).id;
+    at_work(&h, &next, RunState::Working, 0);
+    at_work(&h, &next, RunState::Idle, 3);
+    assert_eq!(minutes(), 10);
 }
 
 #[tokio::test]
