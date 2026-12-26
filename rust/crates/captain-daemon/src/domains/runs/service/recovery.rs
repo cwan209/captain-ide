@@ -255,6 +255,9 @@ impl Runs {
                     self.queue(&p.run.id, left);
                     self.passed_on(&run.id);
                     let next = p.run.clone();
+                    if was == RunState::Starting && run.resumed_from.is_none() {
+                        lock(&self.st).nothing_said.insert(next.id.clone());
+                    }
                     let resumed = Later {
                         prepared: p,
                         again,
@@ -407,6 +410,7 @@ impl Runs {
         // The person just wrote to it or opened its task again, and the new session says that it
         // is new, as the task's history does: no card in Needs you.
         let written_to = lock(&self.st).written_to.remove(&run.id);
+        let nothing_said = lock(&self.st).nothing_said.remove(&run.id);
         let started = Box::pin(self.start_run(req, "system")).await;
         match &started {
             Ok(fresh) => {
@@ -424,8 +428,10 @@ impl Runs {
                 self.lead(&fresh);
                 self.note_new_agent(&fresh);
             }
-            // It reads the earlier conversation itself.
-            Ok(_) if knows => {}
+            // It reads the earlier conversation itself, or there was none: Quoll stopped as the
+            // agent came up, and the card asked the person to say again what nobody had said
+            // (exploratory test, 12/26).
+            Ok(_) if knows || nothing_said => {}
             Ok(fresh) => self.tell_started_over(&run, &fresh),
             Err(e) => {
                 let what = format!(

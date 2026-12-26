@@ -308,6 +308,8 @@ struct State {
     own_code_free: HashSet<String>,
     /// Runs resumed by a message to an ended run.
     written_to: HashSet<String>,
+    /// Runs resumed though the daemon stopped before the agent said anything (`recovery.rs`).
+    nothing_said: HashSet<String>,
     /// When the newest start of a task's agent read its brief, by task (`reopened.rs`).
     briefed_again: HashMap<String, String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).
