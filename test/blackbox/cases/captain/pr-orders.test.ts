@@ -517,9 +517,13 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
   });
 
   // Each of the two steps took one more click (real Claude, 12/26).
-  test.each(['#41 合了吧，有冲突你解决', '#41 能合的话给我张卡片，有冲突你直接解决，别再问我'])(
-    '"solve the conflicts" covers the push that does it and a merge ordered: %s',
-    async (said) => {
+  test.each([
+    ['#41 合了吧，有冲突你解决', 'merge tried first'],
+    ['#41 合了吧，有冲突你解决', 'solved at once'],
+    ['#41 能合的话给我张卡片，有冲突你直接解决，别再问我', 'no order to merge'],
+  ])(
+    '"solve the conflicts" covers the push that does it and a merge ordered: %s (%s)',
+    async (said, how) => {
       const w = await captainIn({ worker: 'commit-once' });
       const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
       const git = (at: string, ...args: string[]) =>
@@ -566,7 +570,7 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
         await say(w, said);
       }
       const ordered = said.includes('合了吧');
-      if (ordered) {
+      if (how === 'merge tried first') {
         const refused = await merge();
         expect(refused).toContain('not mergeable');
         expect(refused).toContain('no card');
@@ -576,8 +580,9 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       git(dir, 'commit', '-q', '--allow-empty', '-m', 'More');
       expect(await push()).toContain('nothing the person said');
       git(dir, 'reset', '-q', '--hard', 'HEAD~1');
-      for (const other of ['页脚改深一点', '再加个目录', '搜索框放右边', '标题短一点', '谢谢'])
-        await say(w, other);
+      // Only an order that was tried and kept outlasts any talk.
+      const talk = ['页脚改深一点', '再加个目录', '搜索框放右边', '标题短一点', '谢谢'];
+      for (const other of how === 'solved at once' ? [] : talk) await say(w, other);
       expect(await push()).toMatch(/true/);
       const headSha = git(w.remote, 'rev-parse', 'notes');
       expect(headSha).toBe(git(dir, 'rev-parse', 'HEAD'));

@@ -7,6 +7,7 @@
 //! branch or a fork, never forced, and never over commits that came there meanwhile.
 
 mod named;
+mod pushed;
 
 use std::path::Path;
 
@@ -25,6 +26,7 @@ use crate::domains::git::worktrees::{Theirs, is_task_branch};
 use crate::domains::subscriptions::pr_links::{PrLinks, prs_in, record_pr};
 use crate::run_control::short_id;
 use named::is_named;
+pub use pushed::went_by_us;
 
 /// In the note about the PR a task's commits went to; shipping finds that PR by it.
 const WENT: &str = "its commits went there, as the person asked";
@@ -396,6 +398,7 @@ impl ShipTrees {
             .map_err(|why| CaptainError::new(ErrorCode::Conflict, why))?;
         let out = self.worktrees.push_commit(repo_p, &sha, branch).await;
         if out.code == 0 {
+            pushed::record(&self.rt.config.home, &sha, self.rt.clock.now_ms());
             return Ok((sha, true));
         }
         let why = out.stderr.trim();

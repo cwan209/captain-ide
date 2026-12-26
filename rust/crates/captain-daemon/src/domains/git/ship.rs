@@ -68,7 +68,7 @@ mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
-mod push_to_pr;
+pub mod push_to_pr;
 pub mod recheck;
 mod restored;
 mod retry;
