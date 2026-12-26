@@ -302,7 +302,7 @@ impl Worktrees {
         cwd: &Path,
         branch: &str,
     ) -> Result<Option<Conflict>, CaptainError> {
-        let from = format!("refs/heads/{branch}");
+        let from = self.over_rewritten(cwd, branch).await?;
         let failed = self.merge_one(parent_id, cwd, branch, &from).await?;
         if failed.is_none() {
             return Ok(None);
