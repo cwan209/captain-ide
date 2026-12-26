@@ -68,9 +68,12 @@ impl Green {
 
     /// Where the person gave the order kept for the PR `key` (`owner/repo#7`).
     pub(super) fn source_of(&self, key: &str) -> Option<String> {
-        let (repo, number) = key.rsplit_once('#')?;
-        let url = format!("https://github.com/{repo}/pull/{number}");
-        self.0.get(&url).map(|k| k.source)
+        self.0.get(&address_of(key)?).map(|k| k.source)
+    }
+
+    /// Whether an order for the PR `key` waits.
+    pub(super) fn keeps(&self, key: &str, now_ms: i64) -> bool {
+        address_of(key).is_some_and(|url| self.kept(&url, now_ms).is_some())
     }
 
     pub(super) fn over(&self, url: &str) {
@@ -80,6 +83,11 @@ impl Green {
             });
         }
     }
+}
+
+fn address_of(key: &str) -> Option<String> {
+    let (repo, number) = key.rsplit_once('#')?;
+    Some(format!("https://github.com/{repo}/pull/{number}"))
 }
 
 /// What the person wrote since that takes the order for the PR at `url` back, or may do so.

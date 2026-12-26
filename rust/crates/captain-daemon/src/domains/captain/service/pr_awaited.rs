@@ -1,11 +1,14 @@
 //! The PR whose checks the person waits for: they said so in the chat, or it is the one thing the
 //! last list of PRs left open.
 
+use std::path::Path;
+
 use captain_core::domains::captain::CaptainHistoryParams;
 use captain_core::{CaptainMessage, CaptainMessageKind, Core, Origin};
 use captain_protocol::CaptainError;
 
 use super::pr::{DONE, row_of};
+use super::pr_green::Green;
 use super::pr_list::{AT_HAND_MS, LOOK_BACK, PASSED, how, prs_named};
 use crate::clock::ms_from_iso;
 use crate::domains::captain::pr_words::awaits_checks;
@@ -57,14 +60,21 @@ fn over(key: &str, how: Option<&PrStatus>) -> String {
     format!("{key} {how}, before its checks passed, {WAITS}")
 }
 
-/// The PR of `keys` whose checks the person waits for, as they said in the chat lately.
+/// Whether the person waits for the checks of one of the PRs `keys`: they said so in the chat lately,
+/// or an order for one is kept until then. A click on "all three" names none, and two PRs were merged
+/// 151 s after green, when the person wrote something else (real Claude, 12/26).
 pub(in crate::domains) fn is_waited_for(
     c: &Core,
     keys: &[&String],
+    home: &Path,
     now_ms: i64,
 ) -> Result<bool, CaptainError> {
     if keys.is_empty() {
         return Ok(false);
+    }
+    let orders = Green::new(home);
+    if keys.iter().any(|key| orders.keeps(key, now_ms)) {
+        return Ok(true);
     }
     let page = c.captain_history(&CaptainHistoryParams {
         limit: Some(LOOK_BACK),
