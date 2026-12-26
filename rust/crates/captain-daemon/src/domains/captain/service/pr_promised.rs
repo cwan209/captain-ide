@@ -16,7 +16,7 @@ use super::Captain;
 use super::pr::{spoken, squeezed};
 use super::pr_when_done::{against, answered, root_of};
 use crate::clock::iso_from_ms;
-use crate::domains::captain::pr_words::{WANTS_FIRST, names_no_task, no_leave};
+use crate::domains::captain::pr_words::{WANTS_FIRST, merges_and_solves, names_no_task, no_leave};
 use crate::domains::verify::in_flight::InFlightFile;
 
 /// How far back the words may stand: a promise is given when they are said.
@@ -132,6 +132,10 @@ fn said(
         Some(why) if aside.is_empty() && why == WANTS_FIRST => Err(no(&format!(
             "Not kept: {why}. Only when that part is plainly about another task, run this again and add --not-about '<that part, copied>'. Otherwise do not promise it: tell them in a few words that a card asks them when it is done"
         ))),
+        // "都合了吧，有冲突就解掉" was refused here, and a card asked for it again (real Claude, 12/26).
+        Some(_) if merges_and_solves(&words) => Err(no(
+            "Not kept, and not needed: this is an order to merge now, conflicts solved on the way. It holds until that is done, so promise nothing and ask nothing. Have the conflict solved, then run `capi captain pr merge <url>` with the same --words",
+        )),
         Some(why) => Err(no(&format!(
             "Not kept: {why}. Do not promise it: tell them in a few words that a card asks them when it is done"
         ))),
@@ -270,6 +274,17 @@ mod tests {
         assert_eq!((kept.source.as_str(), kept.off), ("m_1", false));
         assert!(found(&items, "登录页做完直接合并").is_err(), "made up");
         assert!(found(&items, "再加个登录页").is_err(), "says no such thing");
+        let refused = |words: &str| said(&[typed(1, words)], &[], words, "").unwrap_err();
+        let no = refused("都合了吧，有冲突就解掉").body.message;
+        assert!(no.contains("order to merge now"), "{no}");
+        for words in [
+            "有冲突就解掉",
+            "先别合，有冲突就解掉",
+            "明天合了吧，有冲突就解掉",
+        ] {
+            let no = refused(words).body.message;
+            assert!(no.contains("a card asks them"), "{words}: {no}");
+        }
         // Two tasks in one message: what is about the other one is copied too, and names it.
         let two = "money 那个做完直接合，names 那个做完我要自己看一眼";
         let both = [typed(1, two)];

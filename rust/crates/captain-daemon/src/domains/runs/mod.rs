@@ -321,6 +321,13 @@ impl RunsDomain {
         } else {
             self.runs.rt().clock.now_iso()
         };
+        let (tree_model, tree_effort) = crate::domains::tasks::inherit::model_and_effort(
+            self.runs.rt(),
+            &self.store,
+            &task,
+            role,
+        )
+        .await?;
         let brief = match p.brief {
             Some(b) => b,
             None => giving::hand(self.runs.rt(), &self.store, &task.id, role).await?,
@@ -351,13 +358,6 @@ impl RunsDomain {
         } else {
             brief
         };
-        let (tree_model, tree_effort) = crate::domains::tasks::inherit::model_and_effort(
-            self.runs.rt(),
-            &self.store,
-            &task,
-            role,
-        )
-        .await?;
         let effort = p.effort.or(tree_effort);
         let model = p
             .model

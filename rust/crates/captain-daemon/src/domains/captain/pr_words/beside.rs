@@ -17,7 +17,41 @@ pub(super) fn plain_question(asked: &str) -> String {
     static WHETHER: LazyLock<Option<Regex>> =
         LazyLock::new(|| regex("(?:要不要|能不能|可不可以|是不是|该不该|合不|合并不)合并?"));
     let asked = without_remarks(&replaced(&TITLED, asked, " #$1 "));
-    replaced(&WHETHER, &asked, "合并")
+    without_names(&replaced(&WHETHER, &asked, "合并"))
+}
+
+/// "合并工作坊报名 #1 和 hhmm 带秒 #8": what a PR is, in front of its number. The click on that card was
+/// refused, and the same asked again (real Claude, 12/26). A name that could hold the merge up, put it
+/// somewhere or leave one of two open stays and spoils the card.
+fn without_names(asked: &str) -> String {
+    static NAMED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)(合并|\bmerge\b|#\d+\s*(?:[、,，和与及&]|\band\b))(\s*[^\s#、,，。;；:：?？!！\n][^#、,，。;；:：?？!！\n]{0,40})(#\d+)",
+        )
+    });
+    static MORE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^\s*(?:[前后时到进入成给掉]|之[前后])|(?:[里中上进到入成]|的)\s*$|",
+            r"如果|要是|除非|只要|等|先|再|[之以][前后]|或|还是|不|别|没|到|成|主干|主分支|分支|",
+            r"\b(?:if|once|when|after|before|unless|until|or|not|no|in|into|to|of|from|with|on|then|main|master|branch)\b",
+        ))
+    });
+    let Some(named) = all(&NAMED) else {
+        return asked.to_owned();
+    };
+    let mut left = asked.to_owned();
+    // The number that ends one name begins the next, and so is not found in the same round.
+    for _ in 0..2 {
+        let plain = named.replace_all(&left, |c: &regex::Captures<'_>| {
+            let says = spaced(&c[2]);
+            let harmless = ![&MORE, &BARE].iter().any(|re| matches(re, &says))
+                && !ACTIONS.iter().any(|a| a.asked_for(&says));
+            let name = if harmless { " " } else { &c[2] };
+            format!("{}{name}{}", &c[1], &c[3])
+        });
+        left = plain.into_owned();
+    }
+    left
 }
 
 /// "#1（逾期总数）和 #2（套装总价值）": what a PR is, beside its number. The click on that card was refused
@@ -144,6 +178,42 @@ mod tests {
             ] {
                 assert_eq!(given(q, none), [false; 3], "{q} {none}");
             }
+        }
+    }
+
+    #[test]
+    fn a_card_may_name_each_pr_in_front_of_its_number() {
+        let api = "https://github.com/acme/api/pull/1".to_owned();
+        let (one, eight, nine) = (api, site(8), site(9));
+        let given = |q: &str, answer: &str| {
+            let q = format!("{q}\n\n{one}\n{eight}");
+            [&one, &eight, &nine]
+                .map(|u| card_refusal(&q, answer, Action::Merge, u, None).is_none())
+        };
+        for q in [
+            // The card of the real run.
+            "合并工作坊报名 #1 和 hhmm 带秒 #8？",
+            "合并修复登录页 #1 和 #8？",
+            "合并功能说明 #1、导入 CSV #8 吗？",
+            "Merge workshop signup #1 and seconds #8?",
+        ] {
+            assert_eq!(given(q, "两个都合并"), [true, true, false], "{q}");
+            assert_eq!(given(q, "只合并 #1"), [true, false, false], "{q}");
+            assert_eq!(given(q, "只合并 #8"), [false, true, false], "{q}");
+            assert_eq!(given(q, "都先不合"), [false; 3], "{q}");
+        }
+        for q in [
+            "合并前看看 #1 和 #8？",
+            "合并主分支到 #1 和 #8？",
+            "合并工作坊报名 #1 或 hhmm 带秒 #8？",
+            "合并工作坊报名 #1 和等 Rosa 点头的 #8？",
+            "合并工作坊报名 #1 和关闭 hhmm #8？",
+            "合并 #1 里的表格和 #8？",
+            "Merge workshop signup #1 into seconds #8?",
+            "Merge workshop signup #1 and close seconds #8?",
+            "Merge the two tables in #1 and #8?",
+        ] {
+            assert_eq!(given(q, "两个都合并"), [false; 3], "{q}");
         }
     }
 

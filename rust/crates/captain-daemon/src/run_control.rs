@@ -154,7 +154,7 @@ pub trait RunControl: Send + Sync {
         self.start_run(req, "system")
     }
 
-    /// When the task's agent was last given the brief as it then was, in [`Self::take_up_again`].
+    /// When the newest start of the task's agent read the brief: before its run was recorded.
     /// Not under the store lock. Default: never.
     fn briefed_again_at(&self, _task_id: &str) -> Option<String> {
         None

@@ -176,13 +176,30 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     expect(await push(id)).toContain('notes');
     expect(git(w.remote, 'rev-parse', 'notes')).toBe(git(dir, 'rev-parse', 'HEAD'));
     expect(await push(id)).toMatch(/false/);
-    // Done, it needs none of its own.
+    // Done, it needs none of its own; a commit since the last push goes there too.
     const headSha = git(dir, 'rev-parse', 'HEAD');
     w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'notes', headSha }]);
+    writeFileSync(join(dir, 'fix.md'), 'fix\n');
+    git(dir, 'add', 'fix.md');
+    git(dir, 'commit', '-qm', 'fix.md');
     await w.capJson`task verify ${id}`;
     await until('it to ship', async () =>
       (await notes(w, id)).some((t) => t.includes('gets no PR of its own')),
     );
+    expect(git(w.remote, 'rev-parse', 'notes')).toBe(git(dir, 'rev-parse', 'HEAD'));
+
+    // Nor when somebody was faster there: the person hears it, and nobody's commit is lost.
+    const late = await start('Say hi in #6 again, no PR of its own');
+    git(late.dir, 'merge', '-q', '--no-edit', 'origin/notes');
+    expect(await push(late.id)).toMatch(/true/);
+    git(late.dir, 'commit', '-q', '--allow-empty', '-m', 'late');
+    theirs('c.md');
+    await w.capJson`task verify ${late.id}`;
+    const cards = async () =>
+      (await w.capJson<{ items: { body: string }[] }>`ask list --state open`).items;
+    await until('a card', async () => (await cards()).length > 0);
+    expect((await cards()).map((a) => a.body).join()).toContain('somebody pushed to notes');
+    expect(there().split('\n')[0]).toBe('c.md');
     expect((w.github?.calls() ?? []).filter((a) => a[1] === 'create')).toEqual([]);
   });
 });
