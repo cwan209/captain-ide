@@ -51,6 +51,21 @@ const READERS: [&str; 20] = [
     "stat", "awk", "diff", "capi", "echo", "find", "cd",
 ];
 
+/// How a line says that nobody looked, as the brief asks for it, or in the task's language.
+const UNSEEN: [&str; 11] = [
+    "not looked at",
+    "没看",
+    "没有看",
+    "没打开",
+    "没有打开",
+    "没有查看",
+    "没有实际",
+    "未看",
+    "未查看",
+    "未打开",
+    "未实际",
+];
+
 fn about_a_page(text: &str) -> bool {
     let text = text.to_lowercase();
     PAGE.iter().any(|w| text.contains(w))
@@ -134,7 +149,8 @@ fn admits_no_page(p: &RecordParams) -> bool {
 
 /// Whether a line quotes the person's answer to go without a look at a page: "take it as it is" was
 /// followed by a card about the same criterion, 2 times of 2 (real Claude, 12/26). `told`: what they
-/// told the agents, as the brief has it. A question is the agent's, so only the answer is quoted.
+/// told the agents, as the brief has it. A question is the agent's, so only the answer is quoted. And
+/// the line says that nobody looked: "the page shows \"Opening hours\"" quotes their wish for it too.
 fn person_goes_without(p: &RecordParams, told: &[String]) -> bool {
     let plain = |t: &str| {
         let words: Vec<&str> = t.split_whitespace().collect();
@@ -148,7 +164,11 @@ fn person_goes_without(p: &RecordParams, told: &[String]) -> bool {
         })
         .collect();
     let lines = p.summary.lines().map(str::trim_start);
-    lines.filter(|l| l.starts_with("- [pass]")).any(|l| {
+    let unseen = |l: &str| {
+        let l = l.to_lowercase();
+        l.starts_with("- [pass]") && UNSEEN.iter().any(|w| l.contains(w))
+    };
+    lines.filter(|l| unseen(l)).any(|l| {
         let quotes = l
             .split(['"', '“', '”', '「', '」', '『', '』'])
             .skip(1)
