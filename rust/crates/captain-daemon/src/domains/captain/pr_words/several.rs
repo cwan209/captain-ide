@@ -120,9 +120,12 @@ pub(super) fn count_beside(words: &str) -> Option<(String, usize)> {
     Some((re.replace(words, " ").into_owned(), n))
 }
 
-/// The number of a point in a list: "4. ", "4) ", "4、".
-static POINT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?m)^[ \t]*\d+(?:[.)][ \t]|[、）．])"));
+/// The number of a point in a list: "4. ", "4) ", "4、", also in the middle of a line: "两件事，不要叠在
+/// 一起：1) …；2) …" held up a #1 that they had never spoken of (real Claude, 12/26). "先别合：41、42" is
+/// no list of points.
+static POINT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(r"(?m)^[ \t]*\d+(?:[.)][ \t]|[、）．])|[：:；;。][ \t]*\d+(?:[.)][ \t]|[）．])")
+});
 
 /// How a card begins to ask.
 static MAY_I: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -607,6 +610,10 @@ mod tests {
             let wish = "先给我看计划。\n42. 导出\n43、不要改名";
             assert_eq!(given(words, &[wish, "ok"]), [41, 42, 43], "{words}");
         }
+        let wish = "bits 两件事，两个 PR，不要叠在一起：42) hhmm 带秒；43）名字变短";
+        assert_eq!(given("都合了吧，有冲突就解掉", &[wish]), [41, 42, 43]);
+        let held = "先别合：42、43";
+        assert_eq!(given("都合了吧，有冲突就解掉", &[held]), [41]);
         for words in ["都合了吧", "merge them all"] {
             assert_eq!(given(words, &["43 先别合"]), [41, 42], "{words}");
         }

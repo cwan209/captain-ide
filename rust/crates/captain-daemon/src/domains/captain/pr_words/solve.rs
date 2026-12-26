@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{Action, all, own_lines, regex, without};
+use super::several::several;
+use super::{Action, all, is_plain, own_lines, regex, spaced, without};
 
 /// Only what to do about them. "Solve it or leave it" and "解决不了就算了" leave words over, and those
 /// make it no plain order.
@@ -41,6 +42,14 @@ pub(super) fn without_solving(words: &str, action: Action) -> String {
 #[must_use]
 pub fn says_to_solve(words: &str) -> bool {
     all(&SOLVE).is_some_and(|r| r.is_match(&own_lines(words)))
+}
+
+/// Whether `words` say to merge now and to solve what is in the way, and nothing else.
+#[must_use]
+pub fn merges_and_solves(words: &str) -> bool {
+    let left = spaced(&without_solving(&own_lines(words), Action::Merge));
+    let left = several(&left).map_or(left, |(words, _)| words);
+    says_to_solve(words) && Action::Merge.asked_for(&left) && is_plain(&left, Action::Merge)
 }
 
 /// Whether the card `question` told the person that conflicts are solved on the way, without asking
