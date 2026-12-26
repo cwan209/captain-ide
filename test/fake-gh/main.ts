@@ -256,6 +256,10 @@ function pr(
     const { title = '', text: body, state: at, headSha: headRefOid, baseRef: baseRefName } = seen;
     const [login = '', name = ''] = seen.repo.split('/');
     const about = {
+      number: seen.number,
+      url: url(seen.number),
+      mergeCommit: seen.mergeSha === null ? null : { oid: seen.mergeSha },
+      isCrossRepository: false,
       isDraft: seen.draft,
       author: { login: seen.author ?? state.viewer },
       headRefName: seen.headRef,
