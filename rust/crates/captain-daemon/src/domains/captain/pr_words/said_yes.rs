@@ -8,23 +8,28 @@ use regex::Regex;
 
 use super::{all, matches, regex, urls, without};
 
+/// Only a bare name may stand before the yes: what makes it one still to come has no end ("as soon
+/// as Ines says", "assuming Ines agreed", "当 Rosa 同意了", "Rosa 下午点头"), and here it would merge now.
+///
 /// Somebody's yes at the start of the words, up to the pause behind it. What it was for may stand
 /// there only as a number: "Rosa 说 names 可以了，合吧" says which one in words nobody reads here.
 static YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)^\s*(?:(?:好[了的]?|嗯|对了|ok(?:ay)?|good news)[,，\s]+)?(?:",
-        r"([\p{Han}a-z][\p{Han}\w .'’-]{0,20}?)\s*(?:看过?了?[,，\s]*)?",
-        r"(?:(?:回复|回我|回)?说(?:是)?\s*(#\s*\d+\s*)?(?:可以|行|没问题|没意见|同意|ok)|点头|同意|批准|签字|拍板)\s*(?:了|啦|的)*|",
-        r"([a-z][\w .'’-]{0,20}?)\s+(?:(?:just|has|have|already|also)\s+)*(?:",
+        r"(?i)^\s*(?:(?:好[了的]?|嗯|对了|ok(?:ay)?|good news|刚?问[过了]+)[,，\s]+)?(?:",
+        r"((?:[a-z][a-z0-9_.'’-]{0,20}|\p{Han}{1,4}?)(?:那边|这边|刚刚|刚才|刚|已经|已|今天|也|都|\s)*)(?:看过?了?[,，\s]*)?",
+        r"(?:(?:回复|回我|回)?说(?:是)?\s*(#\s*\d+\s*)?(?:可以|行|没问题|没意见|同意|ok)(?:了|啦|的)*|((?:点头|同意|批准|签字|拍板)(?:了|啦)*))|",
+        r"((?:the |my )?[a-z][a-z0-9_.'’-]{0,20})\s+(?:(?:just|has|have|already|also)\s+)*(?:",
         r"(?:says?|said)\s+(?:(?:it|that|this)(?:['’]s|\s+is|\s+looks?)\s+)?(?:all\s+)?(?:fine|ok(?:ay)?|good|yes|lgtm)|",
-        r"(?:signed|signs) (?:it )?off(?: on (?:it|this))?|approved(?: (?:it|this))?|agreed|is (?:fine|ok|okay|happy) with (?:it|this))",
+        r"signed (?:it )?off(?: on (?:it|this))?|approved(?: (?:it|this))?|agreed|is (?:fine|ok|okay|happy) with (?:it|this))",
         r")\s*[,，.。;；!！\n]+\s*(?:(?:so|and)\b\s*)?",
     ))
 });
+/// "Ines says ok, then merge": the order waits for the yes.
+static THEN: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)^\s*(?:then\b|再|才|就)"));
 /// What makes it no yes, or one that is still to come.
 static NO_YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)[不没别未无等待如若要除只问让叫请会能该若]|可能|大概|估计|好像|似乎|明天|后天|下周|谁|之前|上次|那个|这个|",
+        r"(?i)[不没别未无等待如若要除只问让叫请会能该若当看猜盯凡假]|回头|晚点|万一|[上下]午|今晚|可能|大概|估计|好像|似乎|明天|后天|下周|谁|之前|上次|那个|这个|",
         r"\b(?:not|never|nobody|no|if|once|when|until|unless|after|before|will|would|might|may|maybe|should|has to|have to|must|ask|wait|only|who|pr)\b|n['’]t",
     ))
 });
@@ -39,8 +44,13 @@ pub(super) fn their_yes(words: &str) -> Option<(String, String)> {
     let found = all(&YES)?.captures(words)?;
     let rest = words.get(found.get(0)?.end()..)?;
     // "没问题" is a yes with a "no" in it, so only what stands before the verb is looked at.
-    let who = found.get(1).or_else(|| found.get(3))?.as_str();
-    if rest.trim().is_empty() || matches(&NO_YES, who) {
+    let who = found.get(1).or_else(|| found.get(4))?.as_str();
+    if rest.trim().is_empty() || matches(&NO_YES, who) || matches(&THEN, rest) {
+        return None;
+    }
+    // "Rosa 点头，合吧" may be one to come: a yes that was given says so.
+    let given = |verb: &str| verb.ends_with(['了', '啦']) || who.contains(['已', '刚']);
+    if found.get(3).is_some_and(|m| !given(m.as_str())) {
         return None;
     }
     // "Rosa 说 #4 可以了，合吧" orders the merge of #4, unless the order names one itself.
@@ -115,6 +125,17 @@ mod tests {
             "Ines hasn't approved it, merge it",
             "Nobody said yes, merge it",
             "Ines says it's fine but slow, merge it",
+            "As soon as Ines says it's fine, merge it",
+            "Assuming Ines approved it, merge it",
+            "I think Ines said yes, merge it",
+            "Ines says ok, then merge it",
+            "当 Rosa 同意了，合吧",
+            "晚点老板同意了，合吧",
+            "回头 Rosa 点头了，合吧",
+            "Rosa 下午点头，合吧",
+            "Rosa 同意的，合吧",
+            "Rosa 点头，合吧",
+            "Rosa 说行，再合",
         ] {
             assert_eq!(their_yes(words), None, "{words}");
         }

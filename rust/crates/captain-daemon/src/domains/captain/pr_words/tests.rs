@@ -64,6 +64,8 @@ fn an_order_of_somebody_else_or_a_yes_to_come_is_none() {
         "Rosa 说可以了，#42 合吧",
         "Ines says it's fine",
         "Once Ines says it's fine, merge it",
+        "As soon as Ines says it's fine, merge it",
+        "Rosa 下午点头，合吧",
     ] {
         assert!(!ok(words, &[&link], Action::Merge, None), "{words}");
     }
