@@ -4,7 +4,7 @@
 use super::menu::is_live;
 use super::repo::Place;
 use super::rows::still_waits;
-use crate::store::model::{Ask, Data, Node, Run, usd};
+use crate::store::model::{Ask, Data, Node, Reshaped, Run, usd};
 use crate::views::score;
 use crate::views::sidebar::rollup::Rollup;
 use crate::views::standing::standing;
@@ -76,6 +76,8 @@ pub struct Detail {
     /// The same once nobody waits any more: what came before it, and what comes after.
     pub before: Vec<TaskRef>,
     pub after: Vec<TaskRef>,
+    /// `拆自「清单」：能同时做`: changes of its size after the plan was approved.
+    pub reshaped: Vec<String>,
     pub evidence: Option<(Evidence, String)>,
     /// Who gave the verdict: `验收者 opus` or `检查命令`. Clicking the line lists the verdicts.
     pub judged_by: Option<String>,
@@ -224,6 +226,17 @@ fn cost_tile(n: &Node) -> Option<Tile> {
     })
 }
 
+fn reshaped(r: &Reshaped) -> Option<String> {
+    let (title, why) = (&r.title, &r.why);
+    Some(match r.how.as_str() {
+        "split_from" => tf!("拆自「{title}」：{why}", "Split from \"{title}\": {why}"),
+        "split_into" => tf!("拆出「{title}」：{why}", "Split off \"{title}\": {why}"),
+        "merged" => tf!("并入了「{title}」：{why}", "Took over \"{title}\": {why}"),
+        // A newer daemon's word.
+        _ => return None,
+    })
+}
+
 fn tiles(d: &Data, n: &Node) -> Vec<Tile> {
     let progress = done_of(d, n).map(|(done, total)| Tile {
         id: "detail-tile-progress",
@@ -301,6 +314,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         holds: blocked(true),
         before: blockers(false),
         after: blocked(false),
+        reshaped: n.reshaped.iter().filter_map(reshaped).collect(),
         evidence,
         judged_by: judged,
         tiles: tiles(d, n),

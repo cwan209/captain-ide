@@ -698,6 +698,10 @@ impl Render for DetailPanel {
         }
         rows.extend(self.repo(&x, cx));
         rows.extend(dependencies(&x, cx));
+        if !x.reshaped.is_empty() {
+            let all = x.reshaped.join("\n");
+            rows.push(line("detail-reshaped", all, Tone::Muted, cx));
+        }
         if x.options > 0 {
             let t = tf!(
                 "{} 个拆法待选：在计划页选一个",
