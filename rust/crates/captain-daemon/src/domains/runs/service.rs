@@ -308,7 +308,7 @@ struct State {
     own_code_free: HashSet<String>,
     /// Runs resumed by a message to an ended run.
     written_to: HashSet<String>,
-    /// When a reopened task's agent was given its brief again, by task (`reopened.rs`).
+    /// When the newest start of a task's agent read its brief, by task (`reopened.rs`).
     briefed_again: HashMap<String, String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).
     early_exits: HashMap<String, ExitInfo>,

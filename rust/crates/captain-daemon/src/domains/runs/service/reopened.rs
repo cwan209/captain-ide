@@ -35,6 +35,20 @@ impl Runs {
         lock(&self.st).briefed_again.get(task_id).cloned()
     }
 
+    /// The brief in `req` was read just now, and its run is recorded once its worktree is made, which can
+    /// take minutes. A change of the task in between is one that the agent does not know.
+    pub(super) fn reads_brief(&self, req: &StartRunRequest) {
+        let works = matches!(req.role, RunRole::Worker | RunRole::Leader) && req.trial.is_none();
+        let Some(id) = req.task_id.as_ref().filter(|_| works) else {
+            return;
+        };
+        // Taken up again: read before that began.
+        if !self.is_preparing(id) {
+            let now = self.rt.clock.now_iso();
+            lock(&self.st).briefed_again.insert(id.clone(), now);
+        }
+    }
+
     /// See [`crate::run_control::RunControl::take_up_again`].
     pub async fn take_up_again(
         self: &Arc<Self>,
