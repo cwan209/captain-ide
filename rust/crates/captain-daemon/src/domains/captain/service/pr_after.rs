@@ -9,7 +9,9 @@ use regex::Regex;
 use super::Captain;
 use super::pr::{PrOrder, Seen, conflict, row_of, spoken, squeezed};
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, corrected, once_passed, speaks_of_merging};
+use crate::domains::captain::pr_words::{
+    Action, asks_for_later, corrected, once_passed, speaks_of_merging,
+};
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::pr_key_of;
 
@@ -33,9 +35,7 @@ static AT_ONCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 pub(super) fn waits_for_checks(card: &Ask) -> Option<String> {
     let answer = card.answer.as_deref().unwrap_or_default();
     let at_once = AT_ONCE.as_ref().is_none_or(|re| re.is_match(answer));
-    let first = card.body.lines().find(|l| !l.trim().is_empty())?;
-    let asked = first.replace(['?', '？'], " ");
-    (!at_once && once_passed(&asked).is_some()).then(|| answer.to_owned())
+    (!at_once && asks_for_later(&card.body)).then(|| answer.to_owned())
 }
 
 /// Whether they say themselves that the number was wrong.

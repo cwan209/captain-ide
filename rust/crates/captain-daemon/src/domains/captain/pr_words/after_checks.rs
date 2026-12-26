@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::several::asked_sentence;
 use super::{NUMBER, URL, all, matches, own_lines, regex, replaced, without};
 
 static SENTENCE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[^。；;！!\n]+"));
@@ -12,7 +13,7 @@ static SENTENCE: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[^。；;！
 /// make it no order.
 static THEN_MERGE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)(?:如果|要是|只要|等)?\s*(?:它|这个)?的?\s*(?:(?:所有|全部)?的?\s*(?:ci|checks?|检查|测试)\s*",
+        r"(?i)(?:都?是)?(?:如果|要是|只要|等)?\s*(?:它|这个)?的?\s*(?:(?:所有|全部)?的?\s*(?:ci|checks?|检查|测试)\s*",
         r"(?:全部?|都)?(?:通过|过|变?绿)了?|(?:全部?|都)?(?:通过|过)了?\s*(?:ci|检查|测试)|(?:全部?|都)?变?绿了)",
         r"\s*(?:之后|以后|后|的话)?\s*[，,]?\s*",
         r"你?(?:就|再)?(?:可以|能)?(?:直接|自动)?(把\s*\S+\s*)?合(?:并|掉|进去)?(?:就行|就好|即可)?[吧了]*"
@@ -58,8 +59,25 @@ pub(super) fn said_out(words: &str) -> String {
     replaced(&SAME, &own, "$1$2。$3$2$4")
 }
 
+/// Whether the PRs that `said` names stand on one side of its condition: then each waits for its own
+/// checks. "#40 检查通过后合 #41" leaves open whose are meant.
+fn on_one_side(said: &str) -> bool {
+    static JOINED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(r"(?i)^\s*#(?:\s*(?:[、,，和与跟&]|and)*\s*#)*\s*(?:这\s*\S{1,2}\s*个)?\s*$")
+    });
+    let plain = replaced(&NUMBER, &replaced(&URL, said, "#0"), "#");
+    let Some(then) = all(&THEN_MERGE).and_then(|re| re.find(&plain)) else {
+        // In English the condition has no place for a PR.
+        return true;
+    };
+    let before = plain.get(..then.start()).unwrap_or_default();
+    // "把 #2 合了" is in the match itself.
+    let after = plain.get(then.start()..).unwrap_or_default();
+    !before.contains('#') || (!after.contains('#') && matches(&JOINED, before))
+}
+
 /// `words` as the plain order they are once the checks have passed; `None` when they hold no such
-/// condition. In a sentence that names two PRs it is not certain whose checks are meant.
+/// condition.
 #[must_use]
 pub fn once_passed(words: &str) -> Option<String> {
     let own = said_out(words);
@@ -69,11 +87,18 @@ pub fn once_passed(words: &str) -> Option<String> {
         let named = [&URL, &NUMBER].into_iter().filter_map(|re| all(re));
         let zh = matches(&THEN_MERGE, said);
         let en = matches(&ONCE, said) && matches(&MERGE, said);
-        if !(zh || en) || named.map(|re| re.find_iter(said).count()).sum::<usize>() > 1 {
+        let several = named.map(|re| re.find_iter(said).count()).sum::<usize>() > 1;
+        if !(zh || en) || (several && !on_one_side(said)) {
             return said.to_owned();
         }
         found = true;
-        let order = replaced(&THEN_MERGE, said, " $1合并");
+        // "#2 和 #3 合并" could be to make one of the two.
+        let merge = if several && zh {
+            " $1都合并"
+        } else {
+            " $1合并"
+        };
+        let order = replaced(&THEN_MERGE, said, merge);
         let order = without(&MENDED, &without(&ONCE, &order));
         replaced(&PR_FIRST, &order, "合并 $1")
     });
@@ -81,9 +106,20 @@ pub fn once_passed(words: &str) -> Option<String> {
     found.then(|| without(&MENDED, &left))
 }
 
+/// Whether the card `question` asks about a merge once the checks have passed.
+#[must_use]
+pub fn asks_for_later(question: &str) -> bool {
+    let first = question.lines().find(|l| !l.trim().is_empty());
+    let waits = |t: &str| once_passed(&t.replace(['?', '？'], " ")).is_some();
+    [asked_sentence(question), first]
+        .into_iter()
+        .flatten()
+        .any(waits)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{Action, Said, refusal};
+    use super::super::{Action, Said, card_refusal, refusal};
     use super::*;
 
     const PR: &str = "https://github.com/acme/app/pull/41";
@@ -115,6 +151,9 @@ mod tests {
             "#41 重跑一下检查，绿了就合",
             "#41 检查过了就合，#42 也一样",
             "#41 绿了就合，#42 一样",
+            "检查通过后就合并 #41、#42 和 #43",
+            "#42 和 #41 绿了就合",
+            "Merge #41 and #42 once the checks have passed",
             "#42 绿了就合，#41 一样",
             "改了。#41 这次没过是网络问题，重跑一下，绿了就合",
             "#41 过了检查直接合就行",
@@ -134,6 +173,9 @@ mod tests {
             "#41 检查没通过就合",
             "#41 检查通过后就可以合吗？",
             "#40 检查通过后合 #41",
+            "#40 检查通过后把 #41 合了",
+            "看 #40，检查通过后合 #41",
+            "不是检查通过后合并 #41",
             "#41 检查通过后合适的话再说",
             "#41 检查通过后告诉我",
             "#41 检查通过后，Tom 同意了就合",
@@ -157,5 +199,48 @@ mod tests {
         ] {
             assert!(!orders(words), "{words}: {:?}", once_passed(words));
         }
+    }
+
+    fn site(n: u32) -> String {
+        format!("https://github.com/acme/app/pull/{n}")
+    }
+
+    /// Which of #1 to #5 a click on `answer` merges, once their checks have passed.
+    fn clicked(question: &str, answer: &str) -> Vec<u32> {
+        let answer = once_passed(answer).unwrap_or_else(|| answer.to_owned());
+        let given =
+            |n: &u32| card_refusal(question, &answer, Action::Merge, &site(*n), None).is_none();
+        (1..=5).filter(given).collect()
+    }
+
+    /// The two cards of the real run: the click did nothing (12/26).
+    #[test]
+    fn a_card_for_several_may_have_the_condition() {
+        let list: Vec<String> = (2..=5).map(|n| format!("- {} ：README", site(n))).collect();
+        let list = list.join("\n");
+        for (question, answer) in [
+            (
+                "检查通过后就合并 #2、#3、#4 和 #5 这四个 PR 吗？",
+                "四个都是检查通过后就合并",
+            ),
+            (
+                "检查通过后就合并 #2、#3、#4、#5 吗？",
+                "检查通过后就合并 #2、#3、#4、#5",
+            ),
+            ("Merge #2, #3, #4 and #5 once the checks pass?", "Merge all"),
+        ] {
+            let card = format!("{question}\n{list}");
+            assert!(asks_for_later(&card), "{question}");
+            assert_eq!(clicked(&card, answer), [2, 3, 4, 5], "{question}");
+            assert_eq!(clicked(&card, "先都不合并"), [0; 0], "{question}");
+        }
+        let card = format!("四个都看过了。检查通过后就合并 #2、#3、#4、#5 吗？\n{list}");
+        assert!(asks_for_later(&card));
+        assert!(!asks_for_later(&format!(
+            "合并 #2、#3、#4、#5 吗？\n{list}"
+        )));
+        // Whose checks is not said: no click on it counts.
+        let card = format!("#2 检查通过后合并 #3、#4、#5 吗？\n{list}");
+        assert_eq!(clicked(&card, "合并"), [0; 0]);
     }
 }

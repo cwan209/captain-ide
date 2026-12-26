@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::after_checks::once_passed;
 use super::beside::plain_question;
 use super::ranges::{TWO_OR_MORE, TWO_TO_TWELVE, counted, in_full};
 use super::{
@@ -139,7 +140,11 @@ static MAY_I: LazyLock<Option<Regex>> = LazyLock::new(|| {
 pub(super) fn answered(question: &str, answer: &str) -> Option<String> {
     let answer = spaced(answer);
     match several(&answer) {
-        None => Some(answer),
+        // "合并 #21 到 #30 这十个": all named, and counted as well (real Claude, 12/26).
+        None => match count_beside(&answer) {
+            Some((words, n)) if n == prs_by_number(&words).len() => Some(words),
+            _ => Some(answer),
+        },
         Some((words, HowMany::All)) => Some(words),
         Some((words, HowMany::Count(n))) => (n == asked_about(question).len()).then_some(words),
         Some((_, HowMany::Rest(_))) => None,
@@ -256,7 +261,7 @@ pub(super) fn is_of_the_rest(
 }
 
 /// The sentence of `question` with the first question mark, up to that.
-fn asked_sentence(question: &str) -> Option<&str> {
+pub(super) fn asked_sentence(question: &str) -> Option<&str> {
     static MARK: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[?？]"));
     // Not one inside an address or a PR's title.
     static LINK: LazyLock<Option<Regex>> =
@@ -318,6 +323,8 @@ pub(super) fn is_list(question: &str, action: Action) -> bool {
     let asked = asked_sentence(question);
     let in_question = asked.map(urls).unwrap_or_default();
     let asked = plain_question(asked.unwrap_or(question));
+    // What it waits for is kept beside the click (`service/pr_after.rs`).
+    let asked = once_passed(&asked).unwrap_or(asked);
     let asked = without(&MAY_I, &without(&URL, &asked));
     let asked =
         asked.trim_end_matches(|c: char| c.is_whitespace() || "-*、,，.。;；:：?？吗".contains(c));
