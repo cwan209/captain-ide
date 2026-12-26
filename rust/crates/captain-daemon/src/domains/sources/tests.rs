@@ -92,7 +92,10 @@ struct H {
 
 impl H {
     fn new(gh: &FakeGh) -> Self {
-        let rt = runtime();
+        Self::on(runtime(), gh)
+    }
+
+    fn on(rt: Arc<Runtime>, gh: &FakeGh) -> Self {
         let store = store(&rt);
         rt.plug_scope(Arc::clone(&store) as _).unwrap();
         let domain = SourcesDomain::new(&rt, &store, Some(gh.gh()));
@@ -529,7 +532,9 @@ async fn a_pr_something_waits_for_is_looked_at_every_minute() {
 #[tokio::test(start_paused = true)]
 async fn a_pr_whose_checks_the_person_waits_for_is_looked_at_every_minute() {
     let gh = FakeGh::new(answer(vec![pr(json!({}))]));
-    let h = H::new(&gh);
+    // The others share a home, and an order kept there would be for them too.
+    let dir = tempfile::tempdir().unwrap();
+    let h = H::on(crate::testkit::runtime_at(dir.path()), &gh);
     Arc::clone(&h.domain).start().await.unwrap();
     h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
         .await;
@@ -560,8 +565,7 @@ async fn a_pr_whose_checks_the_person_waits_for_is_looked_at_every_minute() {
     polls().await;
     assert!(polls().await <= 5, "it is another PR");
     // "All three", clicked on a card: no message has the number (real Claude, 12/26).
-    std::fs::create_dir_all(&h.rt.config.home).unwrap();
-    let kept = h.rt.config.home.join("captain-merge-when-green.json");
+    let kept = dir.path().join("captain-merge-when-green.json");
     let at = h.rt.clock.now_ms();
     let click = json!({"https://github.com/acme/app/pull/12": {"words": "三个都合", "source": "a_1", "atMs": at, "solves": false}});
     std::fs::write(&kept, click.to_string()).unwrap();
