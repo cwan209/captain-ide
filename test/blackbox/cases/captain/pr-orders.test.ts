@@ -209,6 +209,27 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(writes(w).map((a) => a.slice(0, 3))).toEqual([['pr', 'merge', PR]]);
   });
 
+  // Real Claude, 12/26: both were no order, and a card asked for each again.
+  test.each(['#41 是网络问题，重跑一下，过了就合', '#40 检查过了就合，#41 也一样'])(
+    'it is the same order as people say it: %s',
+    async (said) => {
+      const w = await start();
+      await w.capJson`source add gh-mine --kind github-pr`;
+      const seen = async (checks: 'PENDING' | 'SUCCESS') => {
+        w.github?.set([{ repo: 'acme/app', number: 41, title: 'Spacing', checks }]);
+        await w.capJson`source poll gh-mine`;
+      };
+      const merge = () => order(w, `merge ${PR} --words '${said}'`);
+      await seen('PENDING');
+      await say(w, `${PR} 这个`);
+      await say(w, said);
+      expect(await merge()).toContain('You get a message');
+      expect(writes(w)).toEqual([]);
+      await seen('SUCCESS');
+      expect(await merge()).toContain('已合并');
+    },
+  );
+
   // Real Claude, 12/25: Quoll names its buttons itself, and three clicks posted nothing.
   test('a comment goes out with one click, whatever its button says', async () => {
     const w = await start();
