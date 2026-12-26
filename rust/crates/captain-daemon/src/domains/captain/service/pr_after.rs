@@ -9,7 +9,7 @@ use regex::Regex;
 use super::Captain;
 use super::pr::{PrOrder, Seen, conflict, row_of, spoken, squeezed};
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, once_passed};
+use crate::domains::captain::pr_words::{Action, corrected, once_passed};
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::pr_key_of;
 
@@ -36,6 +36,25 @@ pub(super) fn waits_for_checks(card: &Ask) -> Option<String> {
     let first = card.body.lines().find(|l| !l.trim().is_empty())?;
     let asked = first.replace(['?', '？'], " ");
     (!at_once && once_passed(&asked).is_some()).then(|| answer.to_owned())
+}
+
+/// `p` as the order it is when it rests on a message that only corrects the number of the one before
+/// ("打错了，是 #7"). That message then reads so in `items` too.
+pub(super) fn as_corrected(items: &mut [CaptainMessage], p: &PrOrder) -> Option<PrOrder> {
+    let words = squeezed(&p.words);
+    if p.action != Action::Merge || words.is_empty() {
+        return None;
+    }
+    let mut spoken = (0..items.len()).rev().filter(|i| spoken(&items[*i], items));
+    let at = spoken.find(|i| squeezed(&items[*i].body).contains(&words))?;
+    let order = corrected(&items[spoken.next()?].body, &items[at].body)?;
+    items[at].body.clone_from(&order);
+    Some(PrOrder {
+        url: p.url.clone(),
+        action: p.action,
+        words: order,
+        text: None,
+    })
 }
 
 /// `p` without the condition, which is also taken out of `items` or `cards`, where the person said

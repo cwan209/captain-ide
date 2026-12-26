@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Captain;
-use super::pr_after::{after_checks, waits_for_checks};
+use super::pr_after::{after_checks, as_corrected, waits_for_checks};
 use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
@@ -481,7 +481,10 @@ impl Captain {
         if let Some(said) = given.condition.as_ref().filter(|_| !done) {
             // A run of the checks that began since the last look went unseen for minutes, and so did
             // its end (real Claude, 12/26).
-            if self.merge_green.keep(url, &given, said) {
+            if self
+                .merge_green
+                .keep(url, &given, &format!("{said} {}", p.words))
+            {
                 self.rt.bus.emit(&PrMoved);
             }
             self.passed_as_asked(url, &seen)?;
@@ -632,6 +635,8 @@ impl Captain {
             ..AskListParams::default()
         };
         let mut cards = self.store.query(|c| c.ask_all(&answered))?;
+        let right = as_corrected(&mut page.items, p);
+        let p = right.as_ref().unwrap_or(p);
         let after = after_checks(&mut page.items, &mut cards, p);
         let p = after.as_ref().map_or(p, |a| &a.order);
         let now = self.rt.clock.now_ms();

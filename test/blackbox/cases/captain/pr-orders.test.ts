@@ -264,6 +264,21 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       expect(writes(w).map((a) => a.slice(0, 3))).toEqual([['pr', 'merge', PR]]);
     });
 
+    // Real Claude, 12/26: the correction held the wrong PR up, and a card asked for the right one.
+    test('for the PR they name when the number was wrong', async () => {
+      const { w, seen } = await begin();
+      const merge = (url: string, words: string) => order(w, `merge ${url} --words '${words}'`);
+      await say(w, `${STACKED} 也开着`);
+      await say(w, '#42 绿了就合');
+      await say(w, '打错了，是 #41');
+      expect(await merge(STACKED, '#42 绿了就合')).toContain('against it');
+      expect(await merge(PR, '打错了，是 #41')).toContain('have not yet');
+      for (const other of ['页脚改深一点', '再加个目录', '谢谢', '好', '行']) await say(w, other);
+      await seen('SUCCESS');
+      expect(await merge(PR, '打错了，是 #41')).toContain('已合并');
+      expect(writes(w).map((a) => a[2])).toEqual([PR]);
+    });
+
     test('also when it is a choice on a card', async () => {
       const { w, seen } = await begin();
       const card = `ask create '合并 ${PR} 吗？' --route-to user --options '检查过了就合' --options 先放着`;
