@@ -8,7 +8,8 @@ use regex::Regex;
 
 use super::{all, matches, regex, urls, without};
 
-/// Only a bare name may stand before the yes: what makes it one still to come has no end ("as soon
+/// In Chinese characters nothing tells a name from "傍晚老板", so there who it can be is a closed list;
+/// anybody else costs a card. Only a bare name may stand before the yes: what makes it one still to come has no end ("as soon
 /// as Ines says", "assuming Ines agreed", "当 Rosa 同意了", "Rosa 下午点头"), and here it would merge now.
 ///
 /// Somebody's yes at the start of the words, up to the pause behind it. What it was for may stand
@@ -16,7 +17,7 @@ use super::{all, matches, regex, urls, without};
 static YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)^\s*(?:(?:好[了的]?|嗯|对了|ok(?:ay)?|good news|刚?问[过了]+)[,，\s]+)?(?:",
-        r"((?:[a-z][a-z0-9_.'’-]{0,20}|\p{Han}{1,4}?)(?:那边|这边|刚刚|刚才|刚|已经|已|今天|也|都|\s)*)(?:看过?了?[,，\s]*)?",
+        r"((?:[a-z][a-z0-9_.'’-]{0,20}|老板|领导|经理|主管|设计|产品|财务|法务|测试|运营|安全|客户|对方|同事|[他她]们?|[小老]\p{Han}|\p{Han}[总哥姐])(?:那边|这边|刚刚|刚才|刚|已经|已|今天|也|都|\s)*)(?:看过?了?[,，\s]*)?",
         r"(?:(?:回复|回我|回)?说(?:是)?\s*(#\s*\d+\s*)?(?:可以|行|没问题|没意见|同意|ok)(?:了|啦|的)*|((?:点头|同意|批准|签字|拍板)(?:了|啦)*))|",
         r"((?:the |my )?[a-z][a-z0-9_.'’-]{0,20})\s+(?:(?:just|has|have|already|also)\s+)*(?:",
         r"(?:says?|said)\s+(?:(?:it|that|this)(?:['’]s|\s+is|\s+looks?)\s+)?(?:all\s+)?(?:fine|ok(?:ay)?|good|yes|lgtm)|",
@@ -30,7 +31,7 @@ static THEN: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"(?i)^\s*(?:then\
 static NO_YES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
         r"(?i)[不没别未无等待如若要除只问让叫请会能该若当看猜盯凡假]|回头|晚点|万一|[上下]午|今晚|可能|大概|估计|好像|似乎|明天|后天|下周|谁|之前|上次|那个|这个|",
-        r"\b(?:not|never|nobody|no|if|once|when|until|unless|after|before|will|would|might|may|maybe|should|has to|have to|must|ask|wait|only|who|pr)\b|n['’]t",
+        r"\b(?:not|never|nobody|no|if|once|when|until|unless|after|before|will|would|might|may|maybe|should|has to|have to|must|ask|wait|only|who|pr|assuming|provided|providing|suppose|supposedly|presumably|hopefully|apparently|probably|perhaps|whenever|till|pending|tomorrow|later)\b|n['’]t",
     ))
 });
 
@@ -135,6 +136,13 @@ mod tests {
             "Rosa 下午点头，合吧",
             "Rosa 同意的，合吧",
             "Rosa 点头，合吧",
+            "傍晚老板同意了，合吧",
+            "周五财务批准了，合吧",
+            "月底老板点头了，合吧",
+            "改天老板同意了，合吧",
+            "等下老板同意了，合吧",
+            "张伟同意了，合吧",
+            "Assuming approved, merge it",
             "Rosa 说行，再合",
         ] {
             assert_eq!(their_yes(words), None, "{words}");
