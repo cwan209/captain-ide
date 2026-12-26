@@ -24,7 +24,10 @@ pub const NOT_THEIRS: &str = "--no-write-fetch-head";
 /// Everything config can make git run, off. Pinning already makes the config the person's own,
 /// which the sandbox keeps agents out of; these hold even when it is not (an unpinned discovery
 /// call, a repository the person keeps somewhere agents can write).
-const SAFE: [&str; 14] = [
+///
+/// And no colours: with the person's `color.diff = always` the codes stood in what is read here, so
+/// submodules did not follow the work that had landed (exploratory test, 12/26).
+const SAFE: [&str; 22] = [
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -39,6 +42,14 @@ const SAFE: [&str; 14] = [
     "core.pager=cat",
     "-c",
     "protocol.ext.allow=never",
+    "-c",
+    "color.ui=false",
+    "-c",
+    "color.diff=false",
+    "-c",
+    "color.status=false",
+    "-c",
+    "color.branch=false",
 ];
 /// Added unless the call talks to a remote with the person's own ssh and credential setup (a
 /// push): there they must stay, and the pin is what keeps them the person's.
@@ -419,6 +430,14 @@ mod tests {
                 "core.pager=cat",
                 "-c",
                 "protocol.ext.allow=never",
+                "-c",
+                "color.ui=false",
+                "-c",
+                "color.diff=false",
+                "-c",
+                "color.status=false",
+                "-c",
+                "color.branch=false",
                 "-c",
                 "core.sshCommand=ssh",
                 "-c",

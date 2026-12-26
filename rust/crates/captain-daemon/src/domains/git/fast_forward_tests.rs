@@ -212,7 +212,7 @@ async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
         panic!("landed")
     };
     assert!(why.contains("took too long"), "{why}");
-    assert!(why.ends_with("merge --no-edit next"), "{why}");
+    assert!(why.ends_with("merge --ff --no-edit next"), "{why}");
     w.is_as_before();
     assert!(matches!(w.land(&w.wt("60")).await, Landing::Merged(..)));
     assert_eq!(w.status(), "");

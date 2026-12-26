@@ -186,6 +186,8 @@ describe.skipIf(!realDaemonAvailable())(
         ...opts,
         agents: { worker: 'landing-conflict', verifier: 'verify-pass' },
       });
+      // Many people have this, and git then refused each merge the worker was sent back for (12/26).
+      writeFileSync(join(w.home, '..', '.gitconfig'), '[merge]\n\tff = only\n');
       const tasks = await Promise.all(['One', 'Two'].map((t) => begin(w, t)));
       for (const t of tasks) {
         await until(`${t.title} to land`, async () => (await landings(w, t.id)).length === 1);
@@ -215,7 +217,11 @@ describe.skipIf(!realDaemonAvailable())(
 
       // The person does what the card says: it closes by itself.
       execFileSync('git', ['stash', '-q'], { cwd: w.repo });
-      execFileSync('git', ['merge', '-q', '--no-edit', branchOf(task)], { cwd: w.repo });
+      const merge = `git -C ${w.repo} merge --ff --no-edit ${branchOf(task)}`;
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items[0]?.body).toContain(
+        merge,
+      );
+      execFileSync('sh', ['-c', `${merge} -q`]);
       await until('the card to close', async () => {
         const open = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
         return open.length === 0;

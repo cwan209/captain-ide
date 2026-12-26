@@ -1,6 +1,7 @@
 // Exploratory G4 (12/22): main took a pointer to a submodule commit that existed only inside the
 // task's own worktree, so no other clone could check it out. Rust only: the TS daemon is frozen.
 import { execFileSync, execSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -24,6 +25,9 @@ describe.skipIf(!realDaemonAvailable())(
         agents: { worker: 'idle', verifier: 'verify-pass' },
         env: { CAPTAIN_AUTO_PR: '1' },
       });
+      // Colours even where a program reads: the submodule did not follow then (12/26).
+      const always = ['ui', 'diff', 'status', 'branch'].map((k) => `\t${k} = always\n`).join('');
+      writeFileSync(join(w.home, '..', '.gitconfig'), `[color]\n${always}`);
       const lib = join(dirname(w.home), 'lib-origin');
       git(w.repo, 'clone', '-q', '--bare', w.repo, lib);
       git(w.repo, ...LOCAL, 'submodule', 'add', '-q', lib, 'lib');

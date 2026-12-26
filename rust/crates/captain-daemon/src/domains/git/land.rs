@@ -82,9 +82,10 @@ pub(super) fn no_host(base: &str) -> String {
     format!("{NO_HOST}merges finished work into {base} itself, but")
 }
 
-/// How the person merges `branch` by hand; the last thing on a card, on its own.
+/// How the person merges `branch` by hand; the last thing on a card, on its own. `--ff`: with
+/// `merge.ff = only` of their own, git would refuse it.
 pub(super) fn by_hand(repo: &Path, branch: &str) -> String {
-    format!("{} merge --no-edit {branch}", git_in(repo))
+    format!("{} merge --ff --no-edit {branch}", git_in(repo))
 }
 
 fn quoted(path: &Path) -> String {
@@ -571,7 +572,7 @@ mod tests {
         let out = land_tip(&wt, &ws).await;
         assert!(
             matches!(&out, Landing::Blocked(w) if w.contains("also adds: new.txt. Move them")
-                && w.ends_with("merge --no-edit captain/t")),
+                && w.ends_with("merge --ff --no-edit captain/t")),
             "{out:?}"
         );
         assert_eq!(
@@ -625,7 +626,7 @@ mod tests {
     fn a_path_with_spaces_is_quoted_in_the_command() {
         assert_eq!(
             by_hand(Path::new("/r/my app"), "b"),
-            "git -C '/r/my app' merge --no-edit b"
+            "git -C '/r/my app' merge --ff --no-edit b"
         );
     }
 
