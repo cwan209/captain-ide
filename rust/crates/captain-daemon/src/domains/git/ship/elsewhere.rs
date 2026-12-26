@@ -23,8 +23,12 @@ struct Theirs {
     base_ref_name: String,
 }
 
+fn was_in(url: &str, state: &str) -> String {
+    format!("all of its work was in {url}, which is {state}")
+}
+
 impl ShipTrees {
-    /// The PR that has everything `branch` has, and whether it is open or merged into `base`. Not one
+    /// The PR, open or merged into `base`, that has everything `branch` has, and that in words. Not one
     /// of a task: a task stacked on this one has its commits too, and this one's PR is still to come.
     ///
     /// Merged ones count too: the person merged theirs while the task was still being checked, squashed
@@ -34,7 +38,7 @@ impl ShipTrees {
         repo_p: &Path,
         branch: &str,
         base: &str,
-    ) -> Result<Option<(String, &'static str)>, CaptainError> {
+    ) -> Result<Option<(String, String)>, CaptainError> {
         let opts = self.worktrees.git_options(repo_p);
         let tip = format!("refs/heads/{branch}");
         let tip = Box::pin(git(repo_p, &["rev-parse", "--verify", &tip], &opts)).await;
@@ -61,7 +65,13 @@ impl ShipTrees {
                     Box::pin(git(repo_p, &args, &opts)).await.code == 0
                 };
                 if has {
-                    return Ok(Some((pr.url.clone(), state)));
+                    let url = pr.url.clone();
+                    let how = if state == "open" {
+                        format!("{url}, which is open, has all of its work")
+                    } else {
+                        was_in(&url, state)
+                    };
+                    return Ok(Some((url, how)));
                 }
             }
         }
@@ -103,8 +113,8 @@ impl ShipTrees {
         self.note(
             &task.id,
             format!(
-                "{branch} gets no PR of its own: all of its work was in {url}, which is {}.",
-                pr.state.to_lowercase()
+                "{branch} gets no PR of its own: {}.",
+                was_in(url, &pr.state.to_lowercase())
             ),
         )?;
         Ok(true)

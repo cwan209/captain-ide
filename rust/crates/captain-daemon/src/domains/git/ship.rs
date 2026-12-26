@@ -398,13 +398,8 @@ impl ShipTrees {
             )?,
             Past::Needs(None) => {}
         }
-        if let Some((url, state)) = self.stands_in(repo_p, branch, &base.branch).await? {
-            self.note(
-                &task.id,
-                format!(
-                    "{branch} gets no PR of its own: {url}, which is {state}, has all of its work."
-                ),
-            )?;
+        if let Some((url, how)) = self.stands_in(repo_p, branch, &base.branch).await? {
+            self.note(&task.id, format!("{branch} gets no PR of its own: {how}."))?;
             // What waits for its merge would else wait for a PR that never comes (round 152, 12/26).
             record_pr(&self.store, &task.id, &url);
             return Ok(None);
