@@ -86,7 +86,7 @@ fn substitutes(command: &str) -> bool {
 
 /// The simple commands of `command`: cut at `;`, `|`, `&` and newlines outside quotes, except the
 /// `&` of a redirection (`2>&1`, `&>f`).
-fn parts(command: &str) -> Vec<String> {
+pub(super) fn parts(command: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut quote = None;
     let mut chars = command.chars().peekable();
