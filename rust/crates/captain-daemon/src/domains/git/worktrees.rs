@@ -368,7 +368,7 @@ impl Worktrees {
         self.store().query(|c| c.task_row(id))
     }
 
-    fn record_of(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {
+    pub(super) fn record_of(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {
         self.store().query(|c| c.worktree_for_task(task_id))
     }
 
@@ -687,7 +687,7 @@ mod forget;
 mod gone;
 mod half_merged;
 mod hand_on;
-pub use hand_on::Handed;
+pub use hand_on::{Handed, SoFar};
 mod ignored;
 mod language;
 mod lazy;

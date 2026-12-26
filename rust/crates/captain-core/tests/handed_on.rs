@@ -1,10 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! A task can start on what another handed on, before that one is done (real plans, 12/26).
 
+use captain_core::domains::runs::{CreateRunParams, StartedParams, TransitionParams};
 use captain_core::domains::tasks::{
     AddDepParams, HandedOnParams, TaskCreateParams, TaskPatch, UpdateParams,
 };
-use captain_core::{Core, Ctx, TaskIntent, TaskPhase};
+use captain_core::{Confidence, Core, Ctx, RunState, TaskIntent, TaskPhase};
+use serde_json::json;
 
 fn ctx() -> Ctx {
     Ctx::new("user", "2026-12-26T03:30:00.000Z")
@@ -52,6 +54,34 @@ fn ready(core: &Core, id: &str) -> bool {
     core.task_get(id).unwrap().task.ready
 }
 
+fn work_on(core: &mut Core, task: &str) -> String {
+    let p: CreateRunParams = serde_json::from_value(json!({
+        "taskId": task, "role": "worker", "adapter": "fake", "model": "haiku",
+        "cwd": "/tmp", "runToken": "t".repeat(36), "logPath": "/tmp/x.log",
+    }))
+    .unwrap();
+    let id = core.run_create(&ctx(), &p).unwrap().result.run.run.id;
+    let p = StartedParams {
+        id: id.clone(),
+        pid: 1,
+        pgid: 1,
+        sid: 1,
+        pid_start: "x".into(),
+        daemon_epoch: 1,
+        session_ref: None,
+    };
+    core.run_started(&ctx(), &p).unwrap();
+    let p = TransitionParams {
+        id: id.clone(),
+        to: RunState::Working,
+        confidence: Confidence::Certain,
+        signal: None,
+        exit_code: None,
+    };
+    core.run_transition(&ctx(), &p).unwrap();
+    id
+}
+
 /// "site" holds "engine", "page" and "last"; both others wait for the engine.
 fn site(core: &mut Core) -> [String; 4] {
     let root = create(core, "site", None);
@@ -96,7 +126,7 @@ fn both_sides_are_told() {
     let [root, engine, page, _] = site(&mut core);
     let told = core.task_passes_on(&engine).unwrap().unwrap();
     assert!(
-        told.contains(&format!("capi task hand-on {engine} --to {page}")),
+        told.contains("from your first commit") && told.contains("- page\n"),
         "{told}"
     );
     let before = core.task_brief(&page).unwrap().brief;
@@ -112,5 +142,28 @@ fn both_sides_are_told() {
     let other = create(&mut core, "other", None);
     waits(&mut core, &other, &root);
     let told = core.task_passes_on(&root).unwrap().unwrap();
-    assert!(!told.contains("hand-on"), "{told}");
+    assert!(!told.contains("first commit"), "{told}");
+}
+
+/// Told to commit only when that would let something start: not while another task holds it up too.
+#[test]
+fn a_worker_is_known_by_what_waits_for_it_alone() {
+    let mut core = Core::open_in_memory().unwrap();
+    let [root, engine, page, last] = site(&mut core);
+    let shop = create(&mut core, "shop", Some(&root));
+    waits(&mut core, &last, &shop);
+    let run = work_on(&mut core, &engine);
+    let found = core.tasks_waited_for().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!((&found[0].task, &found[0].run), (&engine, &run));
+    let alone = |core: &Core| {
+        let found = core.tasks_waited_for().unwrap();
+        let titles = found[0].alone.iter().map(|(_, title)| title.clone());
+        titles.collect::<Vec<_>>()
+    };
+    assert_eq!(alone(&core), ["page"]);
+    hand_on(&mut core, &shop, &[&last]);
+    assert_eq!(alone(&core), ["page", "last"]);
+    hand_on(&mut core, &engine, &[&page, &last]);
+    assert_eq!(core.tasks_waited_for().unwrap(), []);
 }

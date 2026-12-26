@@ -11,6 +11,7 @@ use checks::{
     refuse_new_deadlock, refuse_repo_change, root_of, same_repo, tree_repo,
 };
 
+pub use hand_on::WaitedFor;
 pub(super) use hand_on::waiting_for;
 pub use types::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, BlockParams,
