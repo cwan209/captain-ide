@@ -19,6 +19,14 @@ fn only_what_passes_has_to_be_shown() {
     assert!(!about_using_it("the sign-in page is as in the mockup"));
     let no = "- [unchecked] 在浏览器里走一遍: 没有 Chrome\n- [pass] 测试通过";
     assert!(!page(&verdict("partial", no)));
+    // A check that says it saw no page may name the page in what it read.
+    let read = "- [pass] 原首页的新闻都仍在网站上\n- [unchecked] 手机宽度下的网页: 浏览器打不开";
+    assert!(admits_no_page(&verdict("partial", read)));
+    assert!(!admits_no_page(&verdict("pass", read)));
+    assert!(!admits_no_page(&verdict(
+        "partial",
+        "- [pass] 网站能打开\n- [unchecked] 部署: 没有网络"
+    )));
     let yes = "- [pass] 在浏览器里走一遍\n- [fail] 测试通过: 2 个失败";
     assert!(page(&verdict("partial", yes)));
 }
@@ -96,6 +104,7 @@ async fn a_page_passes_once_the_check_used_it() {
     does("opened", "", "about:blank");
     let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
     assert!(e.body.message.contains("opened none"), "{e}");
+    assert!(e.body.message.contains("a walk through the shop"), "{e}");
     does("opened", "", "http://localhost:3000/");
     does("acted", "goto", "http://localhost:3000/list");
     let e = h.domains.verify.record_from_verifier(&run, &p).unwrap_err();
