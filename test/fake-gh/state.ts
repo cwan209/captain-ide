@@ -1,5 +1,5 @@
 // The fake GitHub's state file: what the test says GitHub currently shows.
-import { renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 
 /** A comment on a line of the code, as part of a review. */
@@ -67,4 +67,28 @@ export function writeState(file: string, state: unknown): void {
   const next = `${file}.${String(process.pid)}`;
   writeFileSync(next, JSON.stringify(state));
   renameSync(next, file);
+}
+
+/** A `gh` that was killed leaves its lock behind. */
+const LEFT_BEHIND_MS = 3000;
+
+/** Reads and writes the state with nobody in between: GitHub loses no change of two made at once. */
+export function locked<T>(file: string, change: () => T): T {
+  const lock = `${file}.lock`;
+  const end = Date.now() + LEFT_BEHIND_MS;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (e) {
+      if (!(e instanceof Error && 'code' in e && e.code === 'EEXIST')) throw e;
+      if (Date.now() > end) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return change();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
