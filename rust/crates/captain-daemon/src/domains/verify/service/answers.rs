@@ -23,14 +23,21 @@ pub fn accepts(ask: &Ask, answer: &str) -> bool {
         && answer.trim() == ACCEPT
 }
 
+/// Whether an agent's answer is that one, with a reason behind it or not.
+fn means_accept(ask: &Ask, answer: &str) -> bool {
+    let said = answer.trim().get(..ACCEPT.len());
+    ask.kind == AskKind::VerifyFail && said.is_some_and(|s| s.eq_ignore_ascii_case(ACCEPT))
+}
+
 /// A leader that answered a failed check with the person's button changed nothing: the same check
-/// ran again and failed the same way, with the whole tree waiting (real Claude, 12/23).
+/// ran again and failed the same way, with the whole tree waiting (real Claude, 12/23). So it did
+/// with its reason behind the words, where another task's work was not there yet (12/27).
 pub fn only_the_person_accepts(
     ask: &Ask,
     p: &AnswerParams,
     actor: &str,
 ) -> Result<(), CaptainError> {
-    if actor == "user" || ask.state != AskState::Open || !accepts(ask, &p.text) {
+    if actor == "user" || ask.state != AskState::Open || !means_accept(ask, &p.text) {
         return Ok(());
     }
     let id = short_id(&ask.id);
@@ -43,7 +50,7 @@ pub fn only_the_person_accepts(
         format!("only the person can accept the result of {id} as it is"),
     )
     .with_hint(format!(
-        "what the check could not see: log it first (`capi task log {task} --kind evidence --text \"…\"`, with the path of a screenshot), then answer, which starts the next check; what is missing: add a subtask; to have it accepted: `capi ask route {id} --route-to user`"
+        "a criterion that needs another task's work, which is not on this branch yet: leave {id} open until that task is done, then have the worker of {task} merge it in and hand over again (`capi run send`); what the check could not see: log it first (`capi task log {task} --kind evidence --text \"…\"`, with the path of a screenshot), then answer, which starts the next check; what is missing: add a subtask; to have it accepted: `capi ask route {id} --route-to user`"
     )))
 }
 
