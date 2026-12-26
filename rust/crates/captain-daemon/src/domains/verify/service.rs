@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub mod answers;
 mod brief;
 mod by_tests;
+mod careful;
 mod changed;
 mod checks;
 mod commands;
@@ -323,8 +324,8 @@ impl Verify {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
         let found = self.rt.programs.known(&self.rt.config).await;
         let usual = chosen(&self.rt.config, found, captain_core::RunRole::Verifier);
-        let usual = usual.as_ref().unwrap_or(&self.model);
-        let models = verifier_models(model, verifiers, usual)?;
+        let usual = usual.map_or_else(|| self.own_choice(&task), Ok)?;
+        let models = verifier_models(model, verifiers, &usual)?;
         check_models(models.iter().map(String::as_str))?;
         {
             let mut st = self.lock();

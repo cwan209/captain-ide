@@ -20,6 +20,15 @@ pub fn verifier_model(cfg: &DaemonConfig) -> String {
         .to_owned()
 }
 
+/// The model of a check where a mistake costs a lot (`service/careful.rs`): `CAPTAIN_VERIFIER_MODEL`
+/// when it is set, else opus.
+#[must_use]
+pub fn careful_model(cfg: &DaemonConfig) -> String {
+    cfg.var("CAPTAIN_VERIFIER_MODEL")
+        .unwrap_or("opus")
+        .to_owned()
+}
+
 /// The plan checker's model: `CAPTAIN_VERIFIER_MODEL` when it is set, else opus. On two real plans
 /// with six known surprises, three checks each (12/25), opus reported 16 of 18, sonnet 8 and haiku 4;
 /// haiku's other findings were mostly wrong. It costs about $0.37 a plan and is read once.
