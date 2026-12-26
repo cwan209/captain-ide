@@ -28,6 +28,9 @@ const BAR_H: f32 = 18.0;
 const THIN_H: f32 = 2.0;
 /// In rems, so that it grows with the text.
 const VALUE_W: f32 = 5.25;
+/// In rems too: the task's name and "Eval #1 sonnet Worker". A share of a small window left no room
+/// for the name.
+const NAME_W: f32 = 16.25;
 const STEPS: usize = 5;
 
 /// The view the bars come from, the one they go to, and how far they are.
@@ -170,13 +173,8 @@ fn facts(run: &Run) -> String {
     out.join(" · ")
 }
 
-/// The name column: as wide as fits, never narrower than a few words.
 fn name_col() -> gpui_kit::Div {
-    h_flex()
-        .w(relative(0.28))
-        .min_w(rems(8.75))
-        .max_w(rems(16.25))
-        .flex_none()
+    h_flex().w(rems(NAME_W)).flex_none()
 }
 
 fn step(i: usize, s: &Step, longest: u64, cx: &App) -> impl IntoElement {

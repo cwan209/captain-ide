@@ -148,7 +148,7 @@ impl Render for AgentsBox {
                     .child(said)
             });
             out = out
-                .child(h_flex().px_3().gap_4().text_sm().children(programs))
+                .child(h_flex().flex_wrap().px_3().gap_x_4().text_sm().children(programs))
                 .children(a.roles.iter().map(|r| self.role(r, cx)))
                 .children(a.missing().into_iter().map(|line| {
                     div()
