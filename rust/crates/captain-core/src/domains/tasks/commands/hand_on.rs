@@ -109,6 +109,24 @@ impl Core {
         )
     }
 
+    /// The titles of the unfinished tasks whose first part `id`, or a part it is in, started from:
+    /// the rest of them is still to come.
+    pub fn task_rest_to_come(&self, id: &str) -> Result<Vec<String>> {
+        query(
+            &self.conn,
+            "WITH RECURSIVE up(id) AS (
+               SELECT ?1 UNION SELECT t.parent_id FROM up JOIN tasks t ON t.id = up.id
+               WHERE t.parent_id IS NOT NULL)
+             SELECT DISTINCT b.title FROM up JOIN task_deps d ON d.blocked_id = up.id
+             JOIN tasks b ON b.id = d.blocker_id
+             WHERE d.handed_on = 1 AND b.archived_at IS NULL
+               AND b.intent NOT IN ('done', 'cancelled')
+             ORDER BY b.ord, b.id",
+            &[&id as &dyn rusqlite::ToSql],
+            |r| r.get(0).or_internal(),
+        )
+    }
+
     /// What `p.to` need of `p.id` is on the branch they start from. Daemon-internal: it merged it.
     pub fn task_handed_on(
         &mut self,

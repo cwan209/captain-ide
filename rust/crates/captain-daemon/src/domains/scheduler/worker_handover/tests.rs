@@ -1,5 +1,5 @@
 use captain_core::domains::asks::AnswerParams;
-use captain_core::domains::tasks::LogParams;
+use captain_core::domains::tasks::{HandedOnParams, LogParams};
 use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole, TaskIntent};
 use captain_protocol::AskReason;
 use serde_json::json;
@@ -295,4 +295,54 @@ async fn a_blocked_subtask_tells_its_leader_once() {
         .count();
     assert_eq!(told, 1);
     assert!(stuck(&h, &t).is_empty());
+}
+
+/// Exploratory 12/26: a closing task that started from others' first commits is told to wait for
+/// them, and was pressed to hand over, then put on a card, for waiting.
+#[tokio::test]
+async fn a_worker_that_waits_for_the_rest_of_others_work_is_left_alone() {
+    let h = Harness::new(true).await;
+    let root = task(&h, "tree", None).await;
+    let engine = task(&h, "Engine", Some(&root)).await;
+    let close = task(&h, "Close", Some(&root)).await;
+    h.ok(
+        "task.addDep",
+        json!({"blockerId": engine, "blockedId": close}),
+    )
+    .await;
+    let p = HandedOnParams {
+        id: engine.clone(),
+        to: vec![close.clone()],
+    };
+    h.store
+        .command_as("system", |c, ctx| c.task_handed_on(ctx, &p))
+        .unwrap();
+    let w = h.agent(RunRole::Worker, Some(&close)).run.unwrap().id;
+    let wh = &h.domains.worker_handover;
+    let reminders = || {
+        let calls = h.runs.calls().into_iter();
+        let sent = calls.filter_map(|c| match c {
+            RunCall::Send(to, t) if to == w && t.contains("Your turn ended") => Some(t),
+            _ => None,
+        });
+        sent.collect::<Vec<_>>()
+    };
+    for _ in 0..3 {
+        wh.on_turn_ended(&w, "Waiting for Engine.").await.unwrap();
+    }
+    assert_eq!(reminders().len(), 1);
+    assert!(reminders()[0].contains("needs the rest of \"Engine\", end your turn"));
+    assert!(stuck(&h, &close).is_empty());
+
+    let v = h
+        .store
+        .query(|c| c.task_get(&engine))
+        .unwrap()
+        .task
+        .task
+        .version;
+    let done = json!({"id": engine, "expectVersion": v, "patch": {"intent": "done"}});
+    h.ok("task.update", done).await;
+    wh.on_turn_ended(&w, "Hm.").await.unwrap();
+    assert_eq!(stuck(&h, &close).len(), 1, "nothing is left to wait for");
 }

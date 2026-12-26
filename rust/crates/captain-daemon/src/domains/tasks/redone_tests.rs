@@ -181,3 +181,17 @@ async fn one_repository_by_two_names_is_one_place() {
     assert!(same.contains("git merge --no-edit captain/"), "{same}");
     assert!(!elsewhere.contains("git merge"), "{elsewhere}");
 }
+
+/// It began on the first part of the other's work and would wait for the rest for good.
+#[tokio::test]
+async fn an_agent_hears_that_what_it_builds_on_was_cancelled() {
+    let h = Harness::new(true).await;
+    let (a, b) = pair(&h).await;
+    let run = h.agent(RunRole::Worker, Some(&b)).run.unwrap().id;
+    set(&h, &a, "cancelled").await;
+    let heard = hears(&h, &run, 1).await;
+    assert!(
+        heard[0].contains("\"Export\", which your task builds on, was cancelled"),
+        "{heard:?}"
+    );
+}
