@@ -34,6 +34,7 @@ use crate::domains::git::ship::is_offline;
 use crate::domains::git::ship::pr_buttons::{How, failed, repo_of};
 use crate::domains::proc::Output;
 use crate::domains::sources::pace::PrMoved;
+use crate::domains::sources::pr_checks::is_over;
 use crate::domains::subscriptions::answered::close_answered;
 use crate::domains::subscriptions::own_words::remember;
 use crate::run_control::short_id;
@@ -549,8 +550,7 @@ impl Captain {
             let mut titles = open.clone();
             for a in prs.iter().filter(|a| a.created_by == "system") {
                 let here = repo_of(&a.ref_) == open.keys().next().and_then(|u| repo_of(u));
-                let gone = matches!(a.state.as_str(), "merged" | "closed");
-                if gone || here && !open.contains_key(&a.ref_) {
+                if here && !open.contains_key(&a.ref_) || !here && is_over(c, &a.ref_)? {
                     continue;
                 }
                 let task = c.task_get(&a.task_id)?.task.task.title;

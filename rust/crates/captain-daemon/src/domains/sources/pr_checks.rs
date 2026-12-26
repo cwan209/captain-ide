@@ -28,6 +28,14 @@ pub fn last_look(c: &Core, key: &str) -> Result<Option<(String, PrStatus)>, Capt
     Ok(newest)
 }
 
+/// Whether the PR at `url` was merged or closed when a source last looked. An artifact stays "open".
+pub fn is_over(c: &Core, url: &str) -> Result<bool, CaptainError> {
+    let Some((key, _)) = prs_in(url).into_iter().next() else {
+        return Ok(false);
+    };
+    Ok(last_seen(c, &key)?.is_some_and(|s| s.state != "OPEN"))
+}
+
 /// The newest PR Captain opened for the task, and how it stands, as the sources last saw it.
 pub fn newest_pr(
     c: &Core,

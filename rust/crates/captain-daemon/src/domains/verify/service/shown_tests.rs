@@ -32,6 +32,28 @@ fn only_what_passes_has_to_be_shown() {
 }
 
 #[test]
+fn the_person_may_go_without_a_look_at_the_page() {
+    let told = [
+        "an agent asked: Quoll 的浏览器反复崩溃，怎么办？ The person answered: 我看过了或不用看，按现状交付"
+            .to_owned(),
+        "an agent asked: which port? The person answered: 随便哪个都可以".to_owned(),
+    ];
+    let goes = |line: &str| person_goes_without(&verdict("pass", line), &told);
+    let says = |quote: &str| {
+        goes(&format!(
+            "- [pass] 在浏览器打开显示正常：没有看，用户说{quote}"
+        ))
+    };
+    assert!(says("\"不用看，按现状交付\""));
+    assert!(says("“我看过了或不用看，按现状交付”"));
+    assert!(!says("\"看过了，很好\""), "made up");
+    assert!(!says("\"浏览器反复崩溃\""), "the agent's words");
+    assert!(!says("\"随便哪个都可以\""), "about something else");
+    assert!(!says("按现状交付"), "no quote");
+    assert!(!goes("- [unchecked] 显示正常：用户说\"按现状交付\""));
+}
+
+#[test]
 fn a_criterion_names_what_has_to_run() {
     for (line, want) in [
         ("`npm run acceptance` ends with 0", Some("acceptance")),
@@ -147,7 +169,7 @@ async fn a_script_passes_once_somebody_ran_it() {
     let p = verdict("pass", "all 1 criteria hold");
     let verify = &h.domains.verify;
     // Without a log nobody can tell, and the verdict stands.
-    verify.accounts_for_what_runs(&task, &run, &p).unwrap();
+    verify.accounts_for_what_runs(&task, &run, &p, &[]).unwrap();
     let paths = ClaudeCode::new().session_log_paths(
         h.rt.config.vars(),
         &run.cwd,
@@ -161,10 +183,12 @@ async fn a_script_passes_once_somebody_ran_it() {
         std::fs::write(&paths[0], format!("{line}\n")).unwrap();
     };
     says("cat package.json scripts/acceptance.mjs");
-    let e = verify.accounts_for_what_runs(&task, &run, &p).unwrap_err();
+    let e = verify
+        .accounts_for_what_runs(&task, &run, &p, &[])
+        .unwrap_err();
     assert!(e.body.message.contains("`acceptance`"), "{e}");
     says("npm run acceptance && capi verdict record --result pass");
-    verify.accounts_for_what_runs(&task, &run, &p).unwrap();
+    verify.accounts_for_what_runs(&task, &run, &p, &[]).unwrap();
 }
 
 /// The leader may put what the pages look like into the subtask that builds them.

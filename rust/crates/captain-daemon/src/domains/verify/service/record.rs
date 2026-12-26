@@ -83,7 +83,7 @@ impl Verify {
         findings::check_total(&task.acceptance, !notes.person.is_empty(), p.total)?;
         self.accounts_for_lessons(&task, p)?;
         self.accounts_for_decisions(&task, p)?;
-        self.accounts_for_what_runs(&task, &run, p)?;
+        self.accounts_for_what_runs(&task, &run, p, &notes.person)?;
         self.accounts_for_what_is_cut_off(&run, p)?;
         self.record(&RecordVerdictParams {
             run_id: self.worker_of(&task_id)?.map(|w| w.id),
