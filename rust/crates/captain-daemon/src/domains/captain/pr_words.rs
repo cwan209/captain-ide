@@ -19,10 +19,10 @@ use several::{
 };
 
 pub use after_checks::once_passed;
-pub use agreed::{about, agrees_to};
+pub use agreed::{about, agrees_to, only_merges};
 pub use awaits::awaits_checks;
 use both::only_about;
-pub use both::{agrees_in_chat, offers};
+pub use both::{agrees_in_chat, is_aside, offers};
 pub use only_others::undoes;
 use ranges::{TWO_OR_MORE, in_full};
 use said_yes::{their_yes, waited_for};

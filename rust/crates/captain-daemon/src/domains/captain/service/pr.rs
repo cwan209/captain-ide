@@ -115,6 +115,23 @@ fn is_choice(card: &Ask, answer: &str) -> bool {
     card.options.iter().any(|o| o.trim() == answer.trim())
 }
 
+/// How the row of an answer to `card` begins in the chat.
+fn row_of(card: &Ask) -> String {
+    format!("Answer to your question {}:", short_id(&card.id))
+}
+
+/// What the person has read or written before the row `end`.
+fn told(items: &[CaptainMessage], end: usize) -> Vec<&str> {
+    let texts = |m: &&CaptainMessage| {
+        matches!(
+            m.kind,
+            CaptainMessageKind::UserText | CaptainMessageKind::AssistantText
+        ) && matches!(m.origin, Origin::User | Origin::CaptainSay)
+    };
+    let before = items.iter().take(end).filter(texts);
+    before.map(|m| m.body.as_str()).collect()
+}
+
 /// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
 /// repository, empty where GitHub was not asked. `titles`: what else the person may call them.
 fn order(
@@ -144,7 +161,6 @@ fn order(
     // up the rest (real Claude, 12/25).
     let of_card = |m: &CaptainMessage| {
         cards.iter().any(|a| {
-            let start = format!("Answer to your question {}:", short_id(&a.id));
             let answer = a.answer.as_deref().unwrap_or_default();
             let of_others = || {
                 is_of_others(&a.body, &p.url)
@@ -158,7 +174,8 @@ fn order(
                     .any(|t| speaks_of_merging(t) || t.contains("/pull/"))
                     && !holds_up(answer)
             };
-            m.body.starts_with(&start) && (is_named(&a.body, &p.url) || of_others() || of_none())
+            m.body.starts_with(&row_of(a))
+                && (is_named(&a.body, &p.url) || of_others() || of_none())
         })
     };
     let held_since = |at: &str| {
@@ -190,15 +207,13 @@ fn order(
         if words.is_empty() || !squeezed(&m.body).contains(&words) || !fresh(&m.created_at) {
             continue;
         }
-        let told = items.iter().take(*i).filter(|m| {
-            matches!(
-                m.kind,
-                CaptainMessageKind::UserText | CaptainMessageKind::AssistantText
-            ) && matches!(m.origin, Origin::User | Origin::CaptainSay)
-        });
+        // The row of a click has the question in it too: its reason hid the one of the card.
+        if cards.iter().any(|a| m.body.starts_with(&row_of(a))) {
+            continue;
+        }
         let said = Said {
             words: &m.body,
-            before: told.map(|m| m.body.as_str()).collect(),
+            before: told(items, *i),
             mine: items
                 .iter()
                 .take(*i)
@@ -443,7 +458,9 @@ impl Captain {
             Some(at) => went_through(p.action, url, &seen.state, text, at).await?,
             None => false,
         };
-        if !done && seen.state != "OPEN" {
+        // GitHub takes comments on a PR that is over. An answer to a reviewer waited on its card while
+        // the PR was merged, and was lost (real Claude, 12/26).
+        if !done && seen.state != "OPEN" && p.action != Action::Comment {
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
