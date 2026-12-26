@@ -34,6 +34,7 @@ pub use since_green::undoes_green;
 use solve::{as_order, without_solving};
 pub use solve::{keeps_off, merges_and_solves, promises_to_solve, says_to_solve, solves_only};
 use told_of_one::named_in_turn;
+use usual::in_known_words;
 pub use when_done::{WANTS_FIRST, holds_up, names_no_task, no_leave, speaks_of_merging};
 
 mod after_checks;
@@ -55,6 +56,7 @@ mod several;
 mod since_green;
 mod solve;
 mod told_of_one;
+mod usual;
 mod when_done;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -215,7 +217,7 @@ impl Action {
 /// The person's own lines: what they quote is somebody else's.
 fn own_lines(text: &str) -> String {
     let own = text.lines().filter(|l| !l.trim_start().starts_with('>'));
-    own.collect::<Vec<_>>().join("\n")
+    in_known_words(own.collect::<Vec<_>>().join("\n"))
 }
 
 /// What they quote, `None` when they quote nothing.

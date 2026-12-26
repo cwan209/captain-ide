@@ -217,6 +217,9 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     '#40 绿了就合，#41 一样',
     // The first words of a new chat: the one repository Quoll sees PRs of is meant.
     '#41 绿了就合，#40 一样',
+    // Words for a merge without 合 in them.
+    '#41 测试跑完没红就收进 main',
+    '#41 测试一过就并掉',
   ])('it is the same order as people say it: %s', async (said) => {
     const w = await start();
     await w.capJson`source add gh-mine --kind github-pr`;
