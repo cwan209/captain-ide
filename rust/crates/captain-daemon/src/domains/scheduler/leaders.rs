@@ -17,9 +17,9 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::finished::last_words;
-use super::leader_guide::leader_brief;
 use super::shadow::{Step, acting};
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
+use super::took::sized_brief;
 use super::unsplit::left_before_split;
 use crate::domains::git::integration::CONFLICT_NOTE;
 use crate::domains::git::send_back::logged;
@@ -671,7 +671,7 @@ impl Leaders {
         before: Option<&str>,
     ) -> Result<(), CaptainError> {
         let brief = giving::brief(&self.rt, &self.store, &root.task.id)?.brief;
-        let mut brief = leader_brief(&brief, &root.task.id, false);
+        let mut brief = sized_brief(&self.rt, &self.store, &brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");
             brief.push_str(&e);

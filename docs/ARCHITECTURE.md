@@ -77,6 +77,9 @@ flowchart LR
 **经验**（lesson，`domains/lessons/`）默认打开，`config.json` 里 `lessons.enabled: false` 关掉；测试模式和 `CAPTAIN_LESSONS=0` 时不读也不给。任务完成（PR 都合并或关掉）或归档几分钟后，
 daemon 把这棵树的记录交给模型读一次，最多提三条；只有出过错或人说过话的树才读，其余直接记为读过。记下的直接给同仓库以后的任务：第一个 agent 启动前由便宜模型挑（`picking.rs`：对得上这个任务的最多三条，每个任务都适用的最多三条；模型没回答就按字词匹配），之后这个任务的 agent 拿到的都一样，verifier 逐条核对（`verify/service/lessons.rs`）；每周整理一次（`tidy.rs`），人在资料里改或丢掉，agent 不能决定。
 
+**预估和实际**（`scheduler/took.rs`）：组长给每个子任务定大小（S 最多 5 分钟、M 20、L 40，算的是 agent 在干活的时间）。worker 交活时 `took/measured.rs` 把改动行数记在它的 run 上（合并以后 git 就分不出来了）；
+时间从 run 的状态事件算，等人、等限额、等检查都不算。同仓库最近做完的任务用了多久，写进组长的 brief，子任务做完时组长也会听到它自己的数字。
+
 ## 5. 一个任务从头到尾
 
 | 步骤 | 代码（`captain-daemon/src/domains/`） |

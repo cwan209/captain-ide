@@ -28,7 +28,7 @@ pub(super) fn refuse_while_stopping(rt: &Runtime, caller: &Caller) -> Result<(),
     }
 }
 
-pub(super) fn events(
+pub(crate) fn events(
     c: &Core,
     entity: &str,
     id: &str,

@@ -23,6 +23,7 @@ mod split;
 mod stalled;
 mod still_failing;
 pub mod stuck;
+pub mod took;
 mod unsplit;
 pub mod watchdog;
 pub mod worker_handover;
@@ -42,6 +43,7 @@ pub use finished::FinishedTasks;
 pub use leader_questions::LeaderQuestions;
 pub use leaders::Leaders;
 pub(in crate::domains) use next_step::{before_reopen, last_planner};
+pub use took::Measured;
 pub use watchdog::Watchdog;
 pub use worker_handover::WorkerHandover;
 
