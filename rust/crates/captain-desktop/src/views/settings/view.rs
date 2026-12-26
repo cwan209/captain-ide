@@ -94,6 +94,17 @@ impl SettingsPage {
             }
         })
         .detach();
+        let store = nav::store(cx);
+        let mut connects = store.read(cx).data().connects;
+        cx.observe(&store, move |this, store, cx| {
+            let now = store.read(cx).data().connects;
+            if std::mem::replace(&mut connects, now) != now
+                && let Some(agents) = &this.agents
+            {
+                agents.update(cx, AgentsBox::load);
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active()
                 && *nav::navigator(cx).read(cx).current() == Route::Settings

@@ -106,6 +106,22 @@ fn a_typo_is_named_and_the_file_still_shows() {
 }
 
 #[test]
+fn a_section_left_out_for_one_wrong_value_shows_its_defaults() {
+    let raw = r#"{"browser":{"headed":"no","idleMinutes":5},"git":{"pullRequest":"ready"}}"#;
+    let s = parsed(raw);
+    let said = s.problem.clone().unwrap_or_default();
+    assert!(said.contains("browser.headed 不能是"), "{said}");
+    assert!(said.contains("browser 整段按默认值"), "{said}");
+    for key in ["browser.headed", "browser.idleMinutes"] {
+        assert!(s.get(key).unwrap().default, "{key}");
+    }
+    assert!(s.browser_headed(), "the daemon opens a window");
+    assert!(!s.get("git.pullRequest").unwrap().default);
+    // The file still shows what is written.
+    assert!(s.lines.iter().any(|l| l.text.contains("\"no\"")));
+}
+
+#[test]
 fn ensure_file_writes_an_empty_object_once() {
     let dir = std::env::temp_dir().join(format!("captain-desktop-settings-{}", std::process::id()));
     let path = config_path(&dir.join("home"));

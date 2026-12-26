@@ -21,18 +21,33 @@ const SECTIONS: [&str; 12] = [
 ];
 
 /// Settings with a fixed set of values.
-const CHOICES: [(&str, &str, &[&str]); 4] = [
+const CHOICES: [(&str, &str, &[&str]); 5] = [
     ("agents", "permissionMode", &["auto", "acceptEdits"]),
     ("agents", "workerLimits", &["personal", "auto", "sandbox"]),
     ("git", "integration", &["tree", "direct"]),
     ("git", "pullRequest", &["draft", "ready", "off"]),
+    ("replyStyle", "language", &["zh", "en"]),
 ];
 
-const SWITCHES: [(&str, &str); 4] = [
+const SWITCHES: [(&str, &str); 7] = [
     ("agents", "loadUserSettings"),
     ("agents", "userMcp"),
+    ("browser", "headed"),
     ("lessons", "enabled"),
     ("notifications", "whenClosed"),
+    ("replyStyle", "enabled"),
+    ("setup", "auto"),
+];
+
+/// Sections that count as not written when one thing in them is wrong. With `git`, `verify` and
+/// `trials` the work itself waits instead, and `agents` turns stricter.
+const DEFAULTED: [&str; 6] = [
+    "browser",
+    "lessons",
+    "notifications",
+    "replyStyle",
+    "setup",
+    "terminal",
 ];
 
 /// The names a section knows. The daemon leaves out a whole section for one it does not know,
@@ -82,7 +97,7 @@ const KEYS: [(&str, &[&str]); 10] = [
 
 /// Settings of one kind of value, and how that kind is called.
 type Kind = (&'static str, &'static str, &'static str, fn(&Value) -> bool);
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 13] = [
     (
         "agents",
         "models",
@@ -97,9 +112,27 @@ const KINDS: [Kind; 6] = [
         "verify",
         "repos",
         "{\"repository\": [\"command\", …]}",
-        |v| v.as_object().is_some_and(|o| o.values().all(is_commands)),
+        is_repos,
     ),
+    (
+        "setup",
+        "repos",
+        "{\"repository\": [\"command\", …]}",
+        is_repos,
+    ),
+    ("browser", "chrome", "\"/path/to/chrome\"", Value::is_string),
+    ("browser", "maxRunning", "a whole number", Value::is_u64),
+    ("browser", "idleMinutes", "a number", Value::is_number),
+    ("replyStyle", "maxChars", "a whole number", Value::is_u64),
+    ("replyStyle", "cooldownMin", "a number", Value::is_number),
+    ("terminal", "keyframeEveryMin", "0 – 1440", |v| {
+        v.as_f64().is_some_and(|m| (0.0..=1440.0).contains(&m))
+    }),
 ];
+
+fn is_repos(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| o.values().all(is_commands))
+}
 
 fn is_models(v: &Value) -> bool {
     let role = |k: &str| ["leader", "worker", "verifier"].contains(&k);
@@ -135,6 +168,16 @@ impl Problem {
             Self::Unknown(_) => false,
             Self::Value { key, .. } => key.starts_with("agents") && key != "agents.models",
         }
+    }
+
+    /// The section that is at its defaults because of this, whatever else the file says in it.
+    #[must_use]
+    pub fn defaults_apply(&self) -> Option<&str> {
+        let (Self::Unknown(key) | Self::Value { key, .. }) = self else {
+            return None;
+        };
+        let section = key.split('.').next()?;
+        DEFAULTED.contains(&section).then_some(section)
     }
 }
 
@@ -233,6 +276,36 @@ mod tests {
         let good =
             r#"{"verify":{"commands":["a"],"repos":{"app":["b"]}},"trials":{"dailyBudgetUsd":5}}"#;
         assert_eq!(problems(good), []);
+    }
+
+    #[test]
+    fn a_wrong_value_that_puts_its_section_at_the_defaults_is_named() {
+        for (raw, key) in [
+            (r#"{"browser":{"headed":"no"}}"#, "browser.headed"),
+            (r#"{"browser":{"maxRunning":2.5}}"#, "browser.maxRunning"),
+            (r#"{"browser":{"idle":5}}"#, "browser.idle"),
+            (r#"{"setup":{"auto":"off"}}"#, "setup.auto"),
+            (r#"{"setup":{"repos":{"a":"make"}}}"#, "setup.repos"),
+            (
+                r#"{"terminal":{"keyframeEveryMin":5000}}"#,
+                "terminal.keyframeEveryMin",
+            ),
+            (
+                r#"{"replyStyle":{"maxChars":"long"}}"#,
+                "replyStyle.maxChars",
+            ),
+        ] {
+            let p = problems(raw);
+            assert_eq!(p.len(), 1, "{raw}: {p:?}");
+            assert!(format!("{p:?}").contains(key), "{raw}: {p:?}");
+            assert_eq!(p[0].defaults_apply(), key.split('.').next(), "{raw}");
+        }
+        let good = r#"{"browser":{"headed":false,"maxRunning":2,"idleMinutes":0.5,"chrome":"/c"},
+            "setup":{"auto":false,"repos":{"a":["make"]}},"terminal":{"keyframeEveryMin":0},
+            "replyStyle":{"enabled":true,"maxChars":null,"language":"zh","cooldownMin":5}}"#;
+        assert_eq!(problems(good), []);
+        let git = problems(r#"{"git":{"pullRequest":"no"}}"#);
+        assert_eq!(git[0].defaults_apply(), None);
     }
 
     #[test]
