@@ -22,7 +22,7 @@ use crate::run_control::short_id;
 
 /// Lines of a table are changed one after another: one message for all of them.
 const DEFAULT_WAIT_MS: u64 = 8000;
-const START_POLL: Duration = Duration::from_millis(200);
+pub(super) const START_POLL: Duration = Duration::from_millis(200);
 
 /// One change of a task's text.
 #[derive(Debug, Clone, Default)]

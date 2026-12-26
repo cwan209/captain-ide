@@ -4,7 +4,7 @@
 //! when it is done, with the branch that has the new work. What a finished task was built on is for
 //! the tree's leader: its news says so (scheduler/leaders/reopened.rs).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use captain_adapters::Origin;
@@ -14,6 +14,7 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Tasks;
+use super::reworded::START_POLL;
 use crate::events::Committed;
 use crate::run_control::short_id;
 
@@ -23,6 +24,16 @@ enum Now {
     OpenAgain,
     Done,
     Cancelled,
+}
+
+impl Now {
+    fn is(self, intent: TaskIntent) -> bool {
+        match self {
+            Self::OpenAgain => !matches!(intent, TaskIntent::Done | TaskIntent::Cancelled),
+            Self::Done => intent == TaskIntent::Done,
+            Self::Cancelled => intent == TaskIntent::Cancelled,
+        }
+    }
 }
 
 /// A task that others may build on, and what became of it.
@@ -69,20 +80,57 @@ impl Tasks {
         let me = Arc::clone(self);
         tokio::spawn(async move {
             for t in turns {
-                if let Err(e) = me.tell_who_builds_on(&t).await {
-                    tracing::warn!(task = t.task, error = %e, "could not tell who builds on a task");
-                }
+                me.tell_who_builds_on(t);
             }
         });
     }
 
-    async fn tell_who_builds_on(&self, t: &Turn) -> Result<(), CaptainError> {
-        let Builders { title, tree, runs } = self.store.query(|c| builders(c, t))?;
-        if runs.is_empty() {
+    /// Each on its own: one that is still being started can take minutes.
+    fn tell_who_builds_on(self: &Arc<Self>, t: Turn) {
+        let found = match self.store.query(|c| builders(c, &t)) {
+            Ok(found) => found,
+            Err(e) => {
+                tracing::warn!(task = t.task, error = %e, "could not see who builds on a task");
+                return;
+            }
+        };
+        let t = Arc::new(t);
+        for theirs in found {
+            let (me, t) = (Arc::clone(self), Arc::clone(&t));
+            tokio::spawn(async move {
+                if let Err(e) = me.tell_builder(&t, &theirs).await {
+                    tracing::warn!(task = t.task, error = %e, "could not tell who builds on a task");
+                }
+            });
+        }
+    }
+
+    async fn tell_builder(&self, t: &Turn, theirs: &str) -> Result<(), CaptainError> {
+        let rc = self.rt.run_control();
+        // An agent that is on its way read its brief before this, and cannot hear anything yet: it
+        // waited for good for a word that had gone out (exploratory test, 12/26).
+        let mut late = false;
+        while rc.is_preparing(theirs) {
+            if self.rt.shutdown.is_cancelled() {
+                return Ok(());
+            }
+            late = true;
+            tokio::time::sleep(START_POLL).await;
+        }
+        let briefed = rc.briefed_again_at(theirs);
+        let (task, runs) = self.store.query(|c| {
+            let runs = at_work(c, theirs, t, briefed.as_deref())?;
+            Ok((c.task_row(&t.task)?, runs))
+        })?;
+        // Changed again meanwhile: that has its own word.
+        if runs.is_empty() || (late && !t.now.is(task.intent)) {
             return Ok(());
         }
-        let id = short_id(&t.task);
-        for (run, theirs) in runs {
+        let (tree, theirs) = self
+            .store
+            .query(|c| Ok((root_of(c, &t.task)?, root_of(c, theirs)?)))?;
+        let (id, title) = (short_id(&t.task), task.title);
+        for run in runs {
             let text = match t.now {
                 Now::Done => format!(
                     "[capi] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
@@ -97,10 +145,7 @@ impl Tasks {
                     "[capi] Task {id} \"{title}\", which your task builds on, was opened again: its result may change. See what is asked of it now (`capi task brief {id}`), and go on with what does not depend on that. You hear when it is done again."
                 ),
             };
-            self.rt
-                .run_control()
-                .send_to_run(&run.id, &text, Origin::System)
-                .await?;
+            rc.send_to_run(&run.id, &text, Origin::System).await?;
         }
         Ok(())
     }
@@ -153,14 +198,6 @@ impl Place {
     }
 }
 
-/// Who is to hear of a task, `title`. Trees are given by their main task: it holds the repository.
-#[derive(Debug)]
-struct Builders {
-    title: String,
-    tree: Task,
-    runs: Vec<(Run, Task)>,
-}
-
 fn root_of(core: &Core, id: &str) -> Result<Task, CaptainError> {
     let mut t = core.task_row(id)?;
     while let Some(parent) = &t.parent_id {
@@ -169,51 +206,69 @@ fn root_of(core: &Core, id: &str) -> Result<Task, CaptainError> {
     Ok(t)
 }
 
-/// The agents at work on the tasks that wait for `t` and on the subtasks of those (a group in a
-/// tree has no agent of its own), that began before it and did not do it.
-fn builders(core: &Core, t: &Turn) -> Result<Builders, CaptainError> {
-    let got = core.task_get(&t.task)?;
-    let mut found = Builders {
-        title: got.task.task.title,
-        tree: root_of(core, &t.task)?,
-        runs: Vec::new(),
-    };
-    if got.blocks.is_empty() {
-        return Ok(found);
+/// The tasks at work that wait for `t`, and the subtasks of those: a group in a tree has no agent of
+/// its own.
+fn builders(core: &Core, t: &Turn) -> Result<Vec<String>, CaptainError> {
+    let mut todo = core.task_get(&t.task)?.blocks;
+    if todo.is_empty() {
+        return Ok(todo);
     }
     let nodes = core.task_nodes()?;
-    let mut below: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut below: HashMap<&str, Vec<&String>> = HashMap::new();
     for n in nodes.values() {
         if let Some(p) = &n.task.parent_id {
             below.entry(p).or_default().push(&n.task.id);
         }
     }
-    let mut todo: Vec<&str> = got.blocks.iter().map(String::as_str).collect();
-    let mut seen = HashSet::new();
+    let mut found = Vec::new();
     while let Some(id) = todo.pop() {
-        let at_work = nodes
-            .get(id)
+        let open = nodes
+            .get(&id)
             .is_some_and(|n| n.task.intent == TaskIntent::Todo && n.task.archived_at.is_none());
-        if !at_work || !seen.insert(id) {
+        if !open || found.contains(&id) {
             continue;
         }
-        todo.extend(below.get(id).into_iter().flatten());
-        let tree = root_of(core, id)?;
-        let runs = core.run_list(&RunListParams {
-            task_id: Some(id.to_owned()),
-            limit: Some(50),
-            ..RunListParams::default()
-        })?;
-        let at_work = runs.items.into_iter().filter(|r| {
-            matches!(r.role, RunRole::Worker | RunRole::Leader)
-                && r.trial_id.is_none()
-                && r.state.is_live()
-                && r.created_at < t.at
-                && t.actor != format!("run:{}", r.id)
-        });
-        found.runs.extend(at_work.map(|r| (r, tree.clone())));
+        todo.extend(
+            below
+                .get(id.as_str())
+                .into_iter()
+                .flatten()
+                .copied()
+                .cloned(),
+        );
+        found.push(id);
     }
     Ok(found)
+}
+
+/// The agents at work on `task` that read what it is to do before `t` and did not do that. The
+/// newest of them read it at `briefed`, before its run was recorded.
+fn at_work(
+    core: &Core,
+    task: &str,
+    t: &Turn,
+    briefed: Option<&str>,
+) -> Result<Vec<Run>, CaptainError> {
+    let now = core.task_row(task)?;
+    if now.intent != TaskIntent::Todo || now.archived_at.is_some() {
+        return Ok(Vec::new());
+    }
+    let mut runs = core
+        .run_list(&RunListParams {
+            task_id: Some(task.to_owned()),
+            limit: Some(50),
+            ..RunListParams::default()
+        })?
+        .items;
+    runs.retain(|r| {
+        let read = briefed.filter(|b| r.created_at.as_str() >= *b);
+        matches!(r.role, RunRole::Worker | RunRole::Leader)
+            && r.trial_id.is_none()
+            && r.state.is_live()
+            && read.unwrap_or(&r.created_at) < t.at.as_str()
+            && t.actor != format!("run:{}", r.id)
+    });
+    Ok(runs)
 }
 
 #[cfg(test)]
