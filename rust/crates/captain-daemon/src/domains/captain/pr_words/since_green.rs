@@ -27,6 +27,24 @@ static BEYOND: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
+/// Takes it back without a word about merging: the PR is given up or done over, main is closed, or it
+/// waits for another PR. The commands of the page they build ("取消按钮", "冻结表头") are no such thing.
+static GIVES_UP: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)把\s*(?:它|[这那]个\s*(?:pr)?)\s*(?:先|给)*关|[这那]个\s*pr\s*(?:先|就|也)*\s*(?:不要|不用|作废|关|放)|(?:它|[这那]个\s*pr)\s*的?(?:做法|思路|方向|改法)?(?:不对|有问题)|(?:它|[这那]个\s*pr).{0,12}(?:重写|重做|重来)|",
+        r"(?:取消|撤回|撤销|收回|作废)\s*(?:刚才|刚刚|之前|前面|上面|上一)(?:那|说|讲|的?[吧。！!\s]*$)|(?:刚才|刚刚|之前)(?:说|讲)的.{0,6}(?:取消|作废|不算|撤回|收回)|",
+        r"(?:main|master|主分支|主干)\s*(?:先|上|现在|已经|都|被|又|给)*\s*(?:冻结|锁|弄?坏|挂|红)|(?:冻结|锁住?|弄坏了?)\s*(?:main|master|主分支|主干)|什么都(?:先)?(?:别|不要)动|^\s*(?:下?周[一二三四五六日末天]?|明天|后天|过几天|改天)\s*再(?:说|弄[吧。！!\s]*$)|",
+        r"\b(?:scrap|drop|close|abandon|cancel) (?:it|(?:that|this)(?: (?:pr|one))?)\s*(?:[.,!]|$)|\b(?:freeze|lock) (?:main|master)\b|\b(?:main|master) is (?:frozen|locked|broken|red)\b|\bnothing (?:goes|gets|lands) (?:in|into|on) (?:main|master)\b",
+    ))
+});
+/// Waits for a PR that it names.
+static WAITS_FOR: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)等\s*(?:[\w.-]+/[\w.-]+)?#\d+\s*(?:先)?(?:合|进|上|过|好|完)?(?:并|去|线|了|完)*(?:之后|以后|后)?\s*(?:再(?:说|弄|看|动|合|进|来)|[吧。！!，,\s]*$)|#\d+\s*(?:得|要|必须|应该)?先进|",
+        r"\bwait(?:s|ing)? (?:for|until|on) (?:[\w.-]+/[\w.-]+)?#\d+",
+    ))
+});
+
 /// Whether `later` takes the order back, or may do so, that the person gave for the PR at `url` for
 /// when its checks have passed. `next`: it is the first they wrote after that.
 #[must_use]
@@ -38,7 +56,7 @@ pub fn undoes_green(later: &str, url: &str, next: bool) -> bool {
     }
     let named = numbers(&own);
     if named.is_empty() {
-        return holds_up(later);
+        return holds_up(later) || matches(&GIVES_UP, &own);
     }
     if named.contains(ours) {
         let order = once_passed(later);
@@ -51,7 +69,11 @@ pub fn undoes_green(later: &str, url: &str, next: bool) -> bool {
     let beyond = || {
         matches(&BEYOND, &own) && (own.contains('合') || speaks_of_merging(&own) || holds_up(later))
     };
-    !is_only_of_others(later, url) && (next && matches(&OF_THIS_ONE, &own) || beyond())
+    !is_only_of_others(later, url)
+        && (next && matches(&OF_THIS_ONE, &own)
+            || beyond()
+            || matches(&GIVES_UP, &own)
+            || matches(&WAITS_FOR, &own))
 }
 
 #[cfg(test)]
@@ -87,6 +109,18 @@ mod tests {
             "把按钮改成红色，加到 #3 里",
             "#3 里这个按钮太小了",
             "解决 #3 的冲突",
+            "取消按钮改成灰色",
+            "把表头冻结",
+            "把弹窗关掉的动画去掉",
+            "把这个按钮关掉以后的提示改一下",
+            "#3 等 Selma 看过再合",
+            "#3 的说明再写清楚一点",
+            "Close the menu when I click outside",
+            "drop this column",
+            "它的颜色不对",
+            "取消刚才的弹窗动画",
+            "这个 PR 模板有问题，改一下",
+            "等 #3 合了，再给首页加个搜索框",
         ] {
             assert!(!undoes_green(words, URL, true), "{words}");
         }
@@ -119,6 +153,21 @@ mod tests {
             "merge #3 first",
             "don't merge #2 yet",
             "don't merge anything yet",
+            "把它关了吧",
+            "那个 PR 不要了",
+            "取消刚才那个",
+            "撤回刚才说的",
+            "周一再说",
+            "main 先冻结",
+            "#3 把 main 弄坏了，什么都别动",
+            "等 #3 合了再说",
+            "等 #3 先进去",
+            "它要等 #3",
+            "#3 要先进去",
+            "scrap that PR",
+            "freeze main until Monday",
+            "nothing goes into main today",
+            "wait for #3",
         ] {
             assert!(undoes_green(words, URL, true), "{words}");
         }

@@ -135,14 +135,23 @@ impl Leaders {
         Ok(())
     }
 
-    /// A draft that a worker finished reopened what was done above it (core: `finished_draft`) with
-    /// no open subtask in between, so no pass saw that it is to be checked again.
-    fn checked_no_more(&self, nodes: &HashMap<String, TaskNode>, draft: &TaskNode) {
-        let mut up = draft.task.parent_id.as_ref();
+    /// Work that came under `parent` reopened what was done from there up, and no pass saw it open:
+    /// all of that is to be checked again.
+    fn checked_no_more(&self, nodes: &HashMap<String, TaskNode>, parent: Option<&str>) {
+        let mut up = parent;
         let mut told = self.lock();
         while let Some(n) = up.and_then(|id| nodes.get(id)) {
             told.told_done.remove(&n.task.id);
-            up = n.task.parent_id.as_ref();
+            up = n.task.parent_id.as_deref();
+        }
+    }
+
+    /// An open task that was moved can be finished before the next pass, and then nobody handed the
+    /// part it came to over again (exploratory test, 12/26).
+    fn moved_in(&self, nodes: &HashMap<String, TaskNode>, e: &Value) {
+        let after = |key: &str| e["payload"]["after"][key].as_str();
+        if e["type"] == "task.moved" && !matches!(after("intent"), Some("done" | "cancelled")) {
+            self.checked_no_more(nodes, after("parentId"));
         }
     }
 
@@ -183,6 +192,7 @@ impl Leaders {
             if actor == "system" && kind != "run.ended" && !moved {
                 continue;
             }
+            self.moved_in(&nodes, e);
             if kind == "task.updated" {
                 let Some(intent) = intent_of(e, "after") else {
                     continue;
@@ -197,8 +207,9 @@ impl Leaders {
                 if is_root {
                     continue;
                 }
+                // It held nothing above it open while it was a draft (core: `finished_draft`).
                 if intent == "done" && task.task.phase == TaskPhase::Draft {
-                    self.checked_no_more(&nodes, task);
+                    self.checked_no_more(&nodes, task.task.parent_id.as_deref());
                 }
                 if root
                     .task

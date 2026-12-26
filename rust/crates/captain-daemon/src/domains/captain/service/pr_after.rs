@@ -2,14 +2,16 @@
 
 use std::sync::LazyLock;
 
-use captain_core::{Ask, CaptainMessage};
+use captain_core::{Ask, CaptainMessage, CaptainMessageKind};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
 use super::Captain;
 use super::pr::{PrOrder, Seen, conflict, row_of, spoken, squeezed};
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, asks_for_later, corrected, once_passed};
+use crate::domains::captain::pr_words::{
+    Action, asks_for_later, corrected, once_passed, speaks_of_merging,
+};
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::pr_key_of;
 
@@ -36,6 +38,24 @@ pub(super) fn waits_for_checks(card: &Ask) -> Option<String> {
     (!at_once && asks_for_later(&card.body)).then(|| answer.to_owned())
 }
 
+/// Whether they say themselves that the number was wrong.
+static WRONG: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)错|不对|不是|我(?:说|指|要合)的|抱歉|不好意思|\b(?:oops|sorry|wrong|typo|meant?)\b",
+    )
+    .ok()
+});
+
+/// Whether Quoll asks something in `m` that is not what to merge.
+fn asks_else(m: &CaptainMessage) -> bool {
+    let sentences = m.body.split_inclusive(['。', '！', '!', '\n', '?', '？']);
+    m.kind == CaptainMessageKind::AssistantText
+        && sentences
+            .filter(|s| s.ends_with(['?', '？']))
+            .filter_map(|s| s.rsplit(". ").next())
+            .any(|s| !speaks_of_merging(s))
+}
+
 /// `p` as the order it is when it rests on a message that only corrects the number of the one before
 /// ("打错了，是 #7"). That message then reads so in `items` too.
 pub(super) fn as_corrected(items: &mut [CaptainMessage], p: &PrOrder) -> Option<PrOrder> {
@@ -45,7 +65,15 @@ pub(super) fn as_corrected(items: &mut [CaptainMessage], p: &PrOrder) -> Option<
     }
     let mut spoken = (0..items.len()).rev().filter(|i| spoken(&items[*i], items));
     let at = spoken.find(|i| squeezed(&items[*i].body).contains(&words))?;
-    let order = corrected(&items[spoken.next()?].body, &items[at].body)?;
+    let before = spoken.next()?;
+    let order = corrected(&items[before].body, &items[at].body)?;
+    // "#7", said to "which PR changed the button?", is an answer.
+    let said_wrong = WRONG
+        .as_ref()
+        .is_some_and(|re| re.is_match(&items[at].body));
+    if !said_wrong && items[before..at].iter().any(asks_else) {
+        return None;
+    }
     items[at].body.clone_from(&order);
     Some(PrOrder {
         url: p.url.clone(),
@@ -150,6 +178,36 @@ mod tests {
             "createdAt": "2026-12-26T01:00:00Z", "answeredAt": "2026-12-26T01:01:00Z",
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_number_that_answers_a_question_is_no_order() {
+        let says = |id: &str, by: &str, kind: &str, body: &str| -> CaptainMessage {
+            serde_json::from_value(json!({
+                "id": id, "runId": "r_1", "turnId": id, "origin": by, "kind": kind, "body": body,
+                "createdAt": "2026-12-26T01:00:00Z",
+            }))
+            .unwrap()
+        };
+        let read = |asked: &str, later: &str| {
+            let mut items = [
+                says("m_1", "user", "user_text", "合并 #3"),
+                says("m_2", "user", "assistant_text", asked),
+                says("m_3", "user", "user_text", later),
+            ];
+            let p = PrOrder {
+                url: URL.into(),
+                action: Action::Merge,
+                words: later.into(),
+                text: None,
+            };
+            as_corrected(&mut items, &p).is_some()
+        };
+        assert!(!read("#3 合好了。按钮是哪个 PR 改的？", "#7"));
+        assert!(!read("Merged #3. Which PR changed the button?", "#7"));
+        assert!(read("#3 合好了。按钮是哪个 PR 改的？", "打错了，是 #7"));
+        assert!(read("#3 有冲突。要合并哪一个？", "#7"));
+        assert!(read("好，正在合并 #3。", "#7"));
     }
 
     #[test]
