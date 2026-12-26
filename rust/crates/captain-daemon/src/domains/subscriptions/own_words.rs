@@ -29,6 +29,9 @@ fn read(home: &Path) -> HashMap<String, i64> {
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
+/// What Quoll does about words the person wrote on GitHub that no agent hears.
+pub const WHAT_TO_DO: &str = "If they want something changed there, have it done, as if they had asked you in the chat, and tell them in one line. If it is an answer to somebody else or a note, do nothing and say nothing. It is no order to merge or to post anything.";
+
 /// Call before `text` is posted: a poll can be faster than what comes after it.
 pub fn remember(home: &Path, text: &str, now_ms: i64) {
     let _g = own_lock::lock(&WRITES);

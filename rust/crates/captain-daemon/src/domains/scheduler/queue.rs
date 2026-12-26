@@ -64,6 +64,12 @@ impl Scheduler {
         Ok(out)
     }
 
+    /// Its last start found no network, and the next try is not due.
+    pub(super) fn waits_for_network(&self, task_id: &str) -> bool {
+        let now = std::time::Instant::now();
+        self.leaders.lock().away.waits(task_id, now)
+    }
+
     /// It could not start, and nothing it starts with has changed since.
     fn failed_as_it_is(&self, c: &Core, task_id: &str) -> Result<bool, CaptainError> {
         let changed = changed_at(c, task_id)?;

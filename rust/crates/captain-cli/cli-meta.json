@@ -891,6 +891,13 @@
       ],
       "hidden": false
     },
+    "task.merge": {
+      "summary": "Put a subtask nobody worked on yet into the one beside it: its brief, acceptance criteria and waits go there, and it leaves the tree.",
+      "examples": [
+        "capi task merge t_9c1d t_7f3a --size M --why \"Both change the same form, and each is a few minutes\""
+      ],
+      "hidden": false
+    },
     "task.mergePr": {
       "summary": "Merge an open PR of the task, or of one under it, on GitHub with the person's gh login. The person only: no agent may merge. Uses the way of merging gh would offer first in that repository.",
       "examples": [
@@ -953,6 +960,13 @@
       "summary": "What a task's agents said when they finished: the closing reply of its own agent, and a shortened one for each direct subtask.",
       "examples": [
         "capi task result t_9c1d"
+      ],
+      "hidden": false
+    },
+    "task.split": {
+      "summary": "Make a new task of some acceptance criteria of a subtask that is not finished. They move as they stand; what waits for the subtask waits for both. Requires the version you read: the criteria that stay get new numbers.",
+      "examples": [
+        "capi task split t_9c1d \"Export as PDF\" --criteria 3 --criteria 4 --expect-version 2 --size M --brief-file /tmp/new.md --left-file /tmp/left.md --why \"The export alone is a quarter of an hour\""
       ],
       "hidden": false
     },

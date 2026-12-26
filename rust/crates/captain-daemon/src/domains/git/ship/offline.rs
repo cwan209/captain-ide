@@ -18,7 +18,7 @@ use super::unfinished::BROKE_OFF;
 use crate::own_lock::{self, OwnGuard};
 
 /// How long to wait before each new try. After the last one comes the card.
-pub(super) const PAUSES: [Duration; 7] = [
+pub(crate) const PAUSES: [Duration; 7] = [
     Duration::from_secs(10),
     Duration::from_secs(30),
     Duration::from_secs(60),

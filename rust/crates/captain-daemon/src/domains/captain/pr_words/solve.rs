@@ -63,6 +63,16 @@ pub fn promises_to_solve(question: &str) -> bool {
             r"(?i)不(?:会|用|必)?再(?:来)?(?:问|找)你|\b(?:without asking you|(?:won['’]t|will not|not) ask you)\b",
         )
     });
+    // Quoll speaks of itself on a card: "如果有冲突，我先解决再合，不再问你" was not known, and neither
+    // was the sentence its own hint gives in English (real Claude, 12/26). Said by the person it
+    // means that they solve them.
+    static BY_QUOLL: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)(冲突(?:的话)?[，, ]*)(?:由?我|quoll)(?:会|来|就)*|(\bconflicts?,? )(?:i|quoll)(?:['’]ll| will)? ",
+        )
+    });
+    let mine = |r: &Regex| r.replace_all(question, "$1$2").into_owned();
+    let question = &all(&BY_QUOLL).map_or_else(|| question.to_owned(), mine);
     let asks = all(&ASKS).is_none_or(|r| r.is_match(&without(&NO_ASKING, question)));
     says_to_solve(question) && !asks && all(&GOES_ON).is_some_and(|r| r.is_match(question))
 }
@@ -83,6 +93,15 @@ mod tests {
             "Merge #3 and #7? If there are conflicts, resolve them first, without asking you again."
         ));
         for q in [
+            "合并 #2、#3 和 #4 吗？\n#4 在 #3 之后合。\n如果有冲突，我先解决再合，不再问你。",
+            "合并 #3 吗？有冲突的话我会先解掉，接着合。",
+            "Merge #2 and #3? If there are conflicts, I resolve them first, without asking you again.",
+            "Merge #3? If there are conflicts, I'll fix them first. I won't ask you again.",
+        ] {
+            assert!(promises_to_solve(q), "{q}");
+        }
+        for q in [
+            "合并 #3 吗？有冲突的话我先解决，解完再问你。",
             warned,
             "合并 #3 吗？",
             "合并 #3 吗？有冲突就先解决，解完再问你。",
@@ -147,5 +166,6 @@ mod tests {
         }
         assert!(!says_to_solve("合了吧") && !says_to_solve("> 有冲突就先解决\n合了吧"));
         assert!(!says_to_solve("合并 41，有冲突就先别合"));
+        assert!(!says_to_solve("合并 41，有冲突我先解决"), "they do it");
     }
 }

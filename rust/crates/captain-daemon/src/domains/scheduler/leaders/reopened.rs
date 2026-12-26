@@ -4,6 +4,7 @@
 use captain_core::{Core, TaskIntent};
 use captain_protocol::CaptainError;
 
+use super::super::took::took;
 use super::Leaders;
 
 impl Leaders {
@@ -31,6 +32,17 @@ impl Leaders {
         }
         if intent == "todo" && before == Some("done") {
             return self.built_on(id);
+        }
+        if intent == "done" {
+            let now = self.rt.clock.now_ms();
+            let took = self.store.query(|c| {
+                let n = c.task_get(id)?.task;
+                if n.child_count > 0 {
+                    return Ok(None);
+                }
+                took(c, &n.task, now)
+            })?;
+            return Ok(took.map_or_else(String::new, |t| format!(" It took {}.", t.said())));
         }
         Ok(String::new())
     }

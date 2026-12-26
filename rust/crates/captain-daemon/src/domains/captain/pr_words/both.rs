@@ -85,8 +85,14 @@ fn one_quote(message: &str) -> Option<(String, String, String)> {
     Some((quote.clone(), around, lead))
 }
 
+/// Whether `message` offers to post something, without a question mark.
+#[must_use]
+pub fn offers(message: &str) -> bool {
+    matches(&OFFERS, message)
+}
+
 /// The numbers of the PRs that `text` names.
-fn numbers(text: &str) -> BTreeSet<&str> {
+pub(super) fn numbers(text: &str) -> BTreeSet<&str> {
     [&NUMBER, &URL]
         .into_iter()
         .filter_map(|re| all(re))

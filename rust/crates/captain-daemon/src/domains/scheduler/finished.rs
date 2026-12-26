@@ -259,7 +259,7 @@ fn reopened_tasks(batch: &Committed) -> Vec<String> {
         .collect()
 }
 
-fn moved_into(batch: &Committed, into: &[&str], by_person: bool) -> Vec<String> {
+pub(super) fn moved_into(batch: &Committed, into: &[&str], by_person: bool) -> Vec<String> {
     batch
         .0
         .iter()

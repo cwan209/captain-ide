@@ -37,7 +37,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::lessons::giving;
 use crate::domains::limits::Limiter;
 use crate::domains::run_tmp;
-use crate::domains::scheduler::leader_guide::leader_brief;
+use crate::domains::scheduler::took::sized_brief;
 use crate::domains::scheduler::{SchedulerConfig, before_reopen};
 use crate::domains::tasks::decided::halted_after;
 use crate::domains::tasks::input::{check_effort, check_model};
@@ -341,7 +341,13 @@ impl RunsDomain {
         // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).
         let top = role == RunRole::Leader && task.parent_id.is_none();
         let brief = if top {
-            leader_brief(&brief, &task.id, task.phase == TaskPhase::Draft)
+            sized_brief(
+                self.runs.rt(),
+                &self.store,
+                &brief,
+                &task.id,
+                task.phase == TaskPhase::Draft,
+            )
         } else {
             brief
         };

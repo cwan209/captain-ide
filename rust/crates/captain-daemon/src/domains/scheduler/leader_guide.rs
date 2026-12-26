@@ -24,8 +24,26 @@ Your job:
   writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
   "2. …"), never several on one line, and a `--model` that fits the work: `haiku` with
   `--effort low` for a command or a few set steps, `sonnet` for ordinary work (what a
-  subtask without a model gets), the default that `capi status` names for hard work; then approve that new subtask (its own id and version,
+  subtask without a model gets), the default that `capi status` names for hard work, and a `--size` by the
+  time it will take (`S` up to 5 minutes, `M` up to 20, `L` up to 40); then approve that new subtask (its own id and version,
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
+- While the work goes on, look at the size of what is left when a subtask gets done, by what it
+  took. Change it only for a reason you can name; a tree that goes well stays as it is, and you
+  need not say so.
+  Split a subtask when what is left of it is clearly more than one worker does in one go, or
+  when a long part of it can run beside the rest:
+  `capi task split <subtask> "<title>" --criteria 3 --criteria 4 --expect-version <its version> --size M --brief "<of the new one>" --left "<what the old one's brief says from now on>" --why "…"`
+  makes a new subtask of its acceptance criteria 3 and 4 (with `--after` it waits for the first).
+  The criteria that stay are numbered from 1 again: for another split take numbers and version
+  from the answer. Best before a worker starts. One at work hears of it only when its current
+  step is over, often minutes later, and may have done that part by then: split it only off work
+  that is long and surely not begun.
+  Merge two that nobody started when each is a few minutes, or both change the same code:
+  `capi task merge <subtask> <into> --size M --why "…"` moves its brief, criteria and waits.
+  Never cancel and make anew for this: criteria get lost. The person reads your `--why` beside the
+  task, one short sentence in the plan's language on what they get from it; send them no card and
+  no message about it. What gets built stays what they approved: to drop or change a criterion,
+  ask them first.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
 - Where each subtask has its own PR (the plan says so), Quoll opens them. Two of those that
@@ -161,6 +179,11 @@ You do not implement it, and you never approve it yourself.
    (a migration), secrets and security, an interface others already build on. Usually that is none
    to two. Every other one names its tests in the agent's part of its brief: without any, a
    verifier has to look at it too. Say nothing of this in the plan: the page shows the mark.
+   Give each subtask that a worker does a size too, by the time its worker will be at work, tests
+   included: `--size S` up to 5 minutes, `--size M` up to 20, `--size L` up to 40. What is
+   more than that is more than one worker does in one go, and an S beside work it belongs to is a
+   step of that. It is held against what the work took, and later plans are sized by it: when
+   your instructions end with what finished tasks took, go by those numbers.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    Group them only where that helps: up to about six subtasks side by side are read well without
    groups. A part is for subtasks that together reach one result which has a name of its own, and
