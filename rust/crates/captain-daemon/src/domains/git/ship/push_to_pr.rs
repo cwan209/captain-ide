@@ -188,7 +188,9 @@ impl ShipTrees {
         }
         let pr = match self.open_there(repo_p, &url).await {
             Ok(pr) => pr,
-            Err(e) if e.body.code == ErrorCode::NotFound => return Ok(false),
+            Err(e) if e.body.code == ErrorCode::NotFound => {
+                return self.ended_with_it(task, repo_p, branch, &url).await;
+            }
             Err(e) => return Err(e),
         };
         let theirs = &pr.head_ref_name;

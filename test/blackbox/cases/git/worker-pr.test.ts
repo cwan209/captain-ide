@@ -190,6 +190,20 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     );
     expect(git(w.remote, 'rev-parse', 'notes')).toBe(git(dir, 'rev-parse', 'HEAD'));
 
+    // Nor when the PR was merged before the task ended: it has all of its work.
+    const merged = await start('Say hey in #6 too, no PR of its own');
+    git(merged.dir, 'merge', '-q', '--no-edit', 'origin/notes');
+    expect(await push(merged.id)).toMatch(/true/);
+    const at = git(merged.dir, 'rev-parse', 'HEAD');
+    w.github?.set([
+      { repo: 'acme/app', number: 6, headRef: 'notes', headSha: at, state: 'MERGED' },
+    ]);
+    await w.capJson`task verify ${merged.id}`;
+    await until('it to ship', async () =>
+      (await notes(w, merged.id)).some((t) => t.includes(`was in ${url}, which is merged`)),
+    );
+    w.github?.set([{ repo: 'acme/app', number: 6, headRef: 'notes', headSha: at }]);
+
     // Nor when somebody was faster there: both are on it then, and nobody is asked.
     const late = await start('Say hi in #6 again, no PR of its own');
     git(late.dir, 'merge', '-q', '--no-edit', 'origin/notes');
