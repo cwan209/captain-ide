@@ -265,8 +265,10 @@ impl Worktrees {
             return Some(own);
         }
         let above = self.branch_of(task.parent_id.as_ref()?);
-        // It amended or reset what it handed on: where the two part is before all of it.
-        if let Some(had) = self.handed_and_rewritten(repo, &branch, &above).await {
+        // Where the two part does not say it. After an amend or a reset that is before all of it; and
+        // when both took in the work of a third since, git names that one's commit, and what waited
+        // started without this one's work, told that it was there (random test, 12/26).
+        if let Some(had) = self.handed_to(repo, &branch, &above).await {
             return Some(had);
         }
         if let Ok(Some(rec)) = self.record_of(&task.id)

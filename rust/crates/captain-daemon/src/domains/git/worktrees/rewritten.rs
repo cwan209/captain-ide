@@ -33,17 +33,12 @@ impl Worktrees {
         merge_of(&self.raw(cwd, &log).await.stdout, branch)
     }
 
-    /// The commit of `branch` that `above` has, when the branch itself no longer has it.
-    pub(super) async fn handed_and_rewritten(
-        &self,
-        repo: &Path,
-        branch: &str,
-        above: &str,
-    ) -> Option<String> {
+    /// The commit of `branch` that `above` merged last, whether the branch still has it or rewrote it.
+    /// `None` once the branch has that merge itself.
+    pub(super) async fn handed_to(&self, repo: &Path, branch: &str, above: &str) -> Option<String> {
         let tip = format!("refs/heads/{branch}");
         let range = format!("{tip}..refs/heads/{above}");
-        let (_, had) = self.last_merge(repo, branch, &range).await?;
-        (!self.is_ancestor(repo, &had, &tip).await).then_some(had)
+        Some(self.last_merge(repo, branch, &range).await?.1)
     }
 
     /// The commit of `branch` that was handed on in the part its task was in before it was moved to

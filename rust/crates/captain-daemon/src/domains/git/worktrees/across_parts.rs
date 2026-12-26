@@ -213,6 +213,35 @@ mod tests {
         assert!(Path::new(&whole).join("courses.txt").exists());
     }
 
+    /// The skeleton handed on, then took in the rest of the tables, which its part has too: the two
+    /// branches share that commit as well, and it is the newer one.
+    #[tokio::test]
+    async fn what_was_handed_on_comes_along_though_its_task_took_in_others_work_since() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let base = sub(&f, "base", &root);
+        let tables = sub(&f, "tables", &base);
+        let skeleton = sub(&f, "skeleton", &base);
+        let pages = sub(&f, "pages", &root);
+        let courses = sub(&f, "courses", &pages);
+        waits(&f, &skeleton, &tables);
+        waits(&f, &courses, &skeleton);
+        works(&f, &tables, "tables.txt", "one\n").await;
+        f.wt.hand_on(&tables, None).await.unwrap();
+        let at = works(&f, &skeleton, "app.txt", "app\n").await;
+        f.wt.hand_on(&skeleton, None).await.unwrap();
+
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        works(&f, &tables, "tables.txt", "one\ntwo\n").await;
+        set_intent(&f.store, &tables, TaskIntent::Done);
+        assert!(f.wt.integrate(&base).await.unwrap().is_empty());
+        let theirs = f.wt.branch_of(&tables);
+        sh_git(Path::new(&at), &["merge", "-q", "--no-edit", &theirs]);
+
+        let path = f.wt.ensure(&courses).await.unwrap().path;
+        assert!(Path::new(&path).join("app.txt").exists());
+    }
+
     #[tokio::test]
     async fn the_work_of_a_cancelled_part_is_named_where_another_part_has_it() {
         let f = fx();
