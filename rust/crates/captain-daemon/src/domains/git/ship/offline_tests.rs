@@ -157,3 +157,76 @@ async fn an_archived_task_is_not_tried_for_ever() {
     assert!(!s.ship.waits.is_waiting(&t.id));
     assert!(s.ship.saved.get(&t.id).is_none());
 }
+
+const SIGNED_OUT: &str = "Pushed x, but gh could not open a PR: To get started with GitHub CLI, please run:  gh auth login";
+
+/// Two finished tasks that could not go out without a sign-in; the first has the card.
+async fn signed_out(s: &Setup) -> [captain_core::Task; 2] {
+    let two = [
+        s.work("a", "a.txt", "a\n").await,
+        s.work("b", "b.txt", "b\n").await,
+    ];
+    sh_git(&s.ws, &["remote", "add", "origin", NOWHERE]);
+    for t in &two {
+        s.pass(t).await;
+        s.ship.not_sent(t, SIGNED_OUT).unwrap();
+    }
+    two
+}
+
+#[tokio::test]
+async fn one_card_asks_to_sign_in_and_then_every_task_goes_out() {
+    let s = Setup::new();
+    let [a, b] = signed_out(&s).await;
+    s.ship.not_sent(&b, SIGNED_OUT).unwrap();
+    let cards = s.open_cards();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].task_id.as_ref(), Some(&a.id));
+    assert!(cards[0].body.ends_with(KEEPS_TRYING));
+    assert!(s.ship.waits.is_waiting(&b.id));
+    assert!(s.ship.saved.get(&b.id).is_some(), "a new daemon goes on");
+
+    back(&s);
+    // Long before the second is tried again by itself.
+    s.ship
+        .send_waiting(Instant::now() + super::SIGN_IN + Duration::from_secs(1));
+    until(|| s.open_cards().is_empty()).await;
+    until(|| {
+        s.ship.send_waiting(Instant::now());
+        s.ship.saved.get(&b.id).is_none()
+    })
+    .await;
+    let origin = s.home.join("origin.git");
+    for t in [&a, &b] {
+        let branch = format!("refs/heads/{}", s.wt.branch_of(&t.id));
+        assert_eq!(sh_git(&origin, &["rev-parse", &branch]).len(), 40);
+    }
+    assert!(s.open_cards().is_empty(), "{:?}", s.open_cards());
+}
+
+#[tokio::test]
+async fn the_card_about_the_sign_in_moves_on_when_its_task_is_put_away() {
+    let s = Setup::new();
+    let [a, b] = signed_out(&s).await;
+    let p = DismissParams {
+        id: s.open_cards()[0].id.clone(),
+        reason: None,
+    };
+    s.st.command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))
+        .unwrap();
+    s.ship.not_sent(&b, SIGNED_OUT).unwrap();
+    let cards = s.open_cards();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].task_id.as_ref(), Some(&b.id));
+
+    // The person closed it: they know, and no other task asks again.
+    let p = DismissParams {
+        id: cards[0].id.clone(),
+        reason: None,
+    };
+    s.st.command_as("user", |c, ctx| c.ask_dismiss(ctx, &p))
+        .unwrap();
+    s.ship.not_sent(&a, SIGNED_OUT).unwrap();
+    assert!(s.open_cards().is_empty());
+    assert!(s.ship.waits.is_waiting(&a.id), "the tries go on");
+}

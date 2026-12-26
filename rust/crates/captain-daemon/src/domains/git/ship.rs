@@ -218,6 +218,7 @@ impl ShipTrees {
         }
         // Before the first push: from here on the next daemon finishes what this one can't.
         self.begun(&task.id);
+        let sign_in = self.waits.is_for_sign_in(&task.id);
         self.waits.begin(&task.id);
         let settings = workspace_config::load(&self.rt.config.home).usable("git");
         let out = match settings.and_then(|()| self.due(root_id)) {
@@ -238,6 +239,9 @@ impl ShipTrees {
         };
         if !self.waits.is_waiting(&task.id) && told {
             self.saved.forget(&task.id);
+            if sign_in && out.is_ok() {
+                self.waits.signed_in(std::time::Instant::now());
+            }
             if let Err(e) = self.close_offline_cards(&task) {
                 tracing::warn!(task = task.id, error = %e, "a card about the network stays open");
             }
