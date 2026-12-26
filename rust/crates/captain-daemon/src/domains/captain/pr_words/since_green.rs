@@ -118,6 +118,7 @@ mod tests {
             "Close the menu when I click outside",
             "drop this column",
             "它的颜色不对",
+            "#9 和 #10 检查通过后合，给我一张卡片，我一起点",
             "取消刚才的弹窗动画",
             "这个 PR 模板有问题，改一下",
             "等 #3 合了，再给首页加个搜索框",

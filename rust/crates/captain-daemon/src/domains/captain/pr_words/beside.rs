@@ -16,7 +16,14 @@ pub(super) fn plain_question(asked: &str) -> String {
     });
     static WHETHER: LazyLock<Option<Regex>> =
         LazyLock::new(|| regex("(?:要不要|能不能|可不可以|是不是|该不该|合不|合并不)合并?"));
-    let asked = without_remarks(&replaced(&TITLED, asked, " #$1 "));
+    // "这 10 个 PR（#26、#27 和 #28）": the click on that card did nothing (real Claude, 12/26).
+    static LISTED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)(个|\bprs?|\bpull requests?)\s*[（(]\s*(#\d+(?:\s*(?:[、,，和与及&]|\band\b)+\s*#\d+)*)\s*[)）]",
+        )
+    });
+    let asked = replaced(&TITLED, asked, " #$1 ");
+    let asked = without_remarks(&replaced(&LISTED, &asked, "$1 $2 "));
     without_names(&replaced(&WHETHER, &asked, "合并"))
 }
 
@@ -178,6 +185,36 @@ mod tests {
             ] {
                 assert_eq!(given(q, none), [false; 3], "{q} {none}");
             }
+        }
+    }
+
+    #[test]
+    fn a_card_may_count_its_prs_and_name_them_in_brackets() {
+        let prs: Vec<String> = (26..=35).map(site).collect();
+        let below = prs.join("\n");
+        let given = |q: &str, answer: &str| {
+            let q = format!("{q}\n\n{below}");
+            let yes = |u: &&String| card_refusal(&q, answer, Action::Merge, u, None).is_none();
+            prs.iter().filter(yes).count()
+        };
+        let named = "#26、#27、#28、#29、#30、#31、#32、#33、#34 和 #35";
+        for q in [
+            // The card of the real run.
+            &format!("检查通过后合并这 10 个 PR（{named}）吗？"),
+            &format!("合并这十个 PR（{named}）吗？"),
+            "合并这 10 个（#26 到 #35）吗？",
+            "Merge these 10 PRs (#26 to #35)?",
+        ] {
+            assert_eq!(given(q, "十个都合"), 10, "{q}");
+            assert_eq!(given(q, "先都不合"), 0, "{q}");
+            assert_eq!(given(q, "九个都合"), 0, "{q}");
+        }
+        for q in [
+            &format!("合并这 9 个 PR（{named}）吗？"),
+            &format!("合并这 10 个 PR（{named}，等 Rosa 点头）吗？"),
+            "合并这 10 个 PR（#26 到 #34）吗？",
+        ] {
+            assert_eq!(given(q, "十个都合"), 0, "{q}");
         }
     }
 
