@@ -32,9 +32,12 @@ Your job:
   need not say so.
   Split a subtask when what is left of it is clearly more than one worker does in one go, or
   when a long part of it can run beside the rest:
-  `capi task split <subtask> "<title>" --criteria 3 --criteria 4 --brief … --size M --why "…"`
+  `capi task split <subtask> "<title>" --criteria 3 --criteria 4 --expect-version <its version> --size M --brief "<of the new one>" --left "<what the old one's brief says from now on>" --why "…"`
   makes a new subtask of its acceptance criteria 3 and 4 (with `--after` it waits for the first).
-  That works on one being worked on too: its worker is told and goes on with the rest.
+  The criteria that stay are numbered from 1 again: for another split take numbers and version
+  from the answer. Best before a worker starts. One at work hears of it only when its current
+  step is over, often minutes later, and may have done that part by then: split it only off work
+  that is long and surely not begun.
   Merge two that nobody started when each is a few minutes, or both change the same code:
   `capi task merge <subtask> <into> --size M --why "…"` moves its brief, criteria and waits.
   Never cancel and make anew for this: criteria get lost. The person reads your `--why` beside the

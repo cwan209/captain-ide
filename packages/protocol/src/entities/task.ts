@@ -17,9 +17,12 @@ import { RunIdSchema, TaskIdSchema } from '../ids.ts';
  */
 export const ReshapedSchema = z.object({
   how: z.enum(['split_into', 'split_from', 'merged']),
-  /** The title of the other task then. */
+  /** The other task, and its title then. */
+  taskId: TaskIdSchema,
   title: z.string(),
   why: z.string(),
+  /** A worker was on this one already. */
+  underWay: z.boolean(),
 });
 export type Reshaped = z.infer<typeof ReshapedSchema>;
 

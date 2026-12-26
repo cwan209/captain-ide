@@ -16,8 +16,8 @@ use crate::run_control::{AgentEventMsg, CheckSeen, ToolHeard};
 use crate::supervisor;
 
 use super::{
-    ANSWER_IN_TERMINAL, BLOCKED_AT_TRUST, MAX_TRUST_STARTS, NeedsUser, Queued, Request, Restart,
-    Runs, TURN_FILE, agent_state, lock, moved_on, source_name,
+    ANSWER_IN_TERMINAL, BLOCKED_AT_TRUST, IN_BACKGROUND, MAX_TRUST_STARTS, NeedsUser, Queued,
+    Request, Restart, Runs, TURN_FILE, agent_state, lock, moved_on, source_name,
 };
 
 impl Runs {
@@ -236,6 +236,11 @@ impl Runs {
                         .and_then(|v| v.as_str().map(str::to_owned))
                         .unwrap_or_default()
                 ),
+                // What the time until it goes on is (`scheduler/took.rs`).
+                AgentEvent::TurnEnded {
+                    background_work: true,
+                    ..
+                } => format!("{source}:{name}{IN_BACKGROUND}"),
                 _ => format!("{source}:{name}"),
             };
             if run.state == RunState::Queued && !child {

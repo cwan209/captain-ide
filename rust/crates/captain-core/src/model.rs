@@ -178,11 +178,15 @@ pub enum ReshapedHow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Reshaped {
     pub how: ReshapedHow,
-    /// The title of the other task then.
+    /// The other task, and its title then.
+    pub task_id: String,
     pub title: String,
     pub why: String,
+    /// A worker was on this one already.
+    pub under_way: bool,
 }
 
 /// A task definition (§5.2). Runs are separate: one task, many runs.

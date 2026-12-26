@@ -41,10 +41,16 @@ describe.skipIf(!realDaemonAvailable())(
       writeFileSync(brief, 'The person gets a file to print.');
       const { task: pdf } = await w.capJson<{
         task: Task;
-      }>`task split ${a} ${'PDF export'} --criteria 3 --criteria 4 --brief-file ${brief} --size M --why ${'It can run beside the list'}`;
+      }>`task split ${a} ${'PDF export'} --criteria 3 --criteria 4 --expect-version ${(await node(w, a)).version} --brief-file ${brief} --size M --why ${'It can run beside the list'}`;
       expect(pdf.acceptance).toBe('1. exports a PDF\n2. prints it');
       expect(pdf.reshaped).toEqual([
-        { how: 'split_from', title: 'Orders', why: 'It can run beside the list' },
+        {
+          how: 'split_from',
+          taskId: a,
+          title: 'Orders',
+          why: 'It can run beside the list',
+          underWay: true,
+        },
       ]);
       expect((await node(w, a)).acceptance).toBe('1. it is done\n2. lists orders');
       await until('the export to work', () => working(w, pdf.id));
