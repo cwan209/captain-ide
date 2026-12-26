@@ -9,6 +9,16 @@ use captain_protocol::CaptainError;
 
 use super::Worktrees;
 
+/// The first line of `log` (parents, tab, subject) that is a merge of `branch`: its two parents.
+fn merge_of(log: &str, branch: &str) -> Option<(String, String)> {
+    let subject = format!("Merge {branch}");
+    log.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .find(|(_, s)| *s == subject)
+        .and_then(|(parents, _)| parents.split_once(' '))
+        .map(|(before, had)| (before.to_owned(), had.to_owned()))
+}
+
 impl Worktrees {
     /// The last merge of `branch` on the first-parent line of `range`: what was there before, and
     /// the commit it brought.
@@ -20,13 +30,7 @@ impl Worktrees {
             "--format=%P%x09%s",
             range,
         ];
-        let subject = format!("Merge {branch}");
-        let log = self.raw(cwd, &log).await.stdout;
-        log.lines()
-            .filter_map(|l| l.split_once('\t'))
-            .find(|(_, s)| *s == subject)
-            .and_then(|(parents, _)| parents.split_once(' '))
-            .map(|(before, had)| (before.to_owned(), had.to_owned()))
+        merge_of(&self.raw(cwd, &log).await.stdout, branch)
     }
 
     /// The commit of `branch` that `above` has, when the branch itself no longer has it.
@@ -40,6 +44,24 @@ impl Worktrees {
         let range = format!("{tip}..refs/heads/{above}");
         let (_, had) = self.last_merge(repo, branch, &range).await?;
         (!self.is_ancestor(repo, &had, &tip).await).then_some(had)
+    }
+
+    /// The commit of `branch` that was handed on in the part its task was in before it was moved to
+    /// the one of `above`, which has none of it.
+    pub(super) async fn handed_before_a_move(
+        &self,
+        repo: &Path,
+        branch: &str,
+        above: &str,
+        base: &str,
+    ) -> Option<String> {
+        let here = format!("{base}..refs/heads/{above}");
+        if self.last_merge(repo, branch, &here).await.is_some() {
+            return None;
+        }
+        let log = ["log", "--merges", "--format=%P%x09%s", "--branches"];
+        let log = self.raw(repo, &[&log[..], &["--not", base]].concat()).await;
+        merge_of(&log.stdout, branch).map(|(_, had)| had)
     }
 
     /// What to merge for `branch` into the branch checked out in `cwd`: its tip, or, when that left
