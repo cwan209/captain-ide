@@ -167,3 +167,33 @@ fn a_worker_is_known_by_what_waits_for_it_alone() {
     hand_on(&mut core, &engine, &[&page, &last]);
     assert_eq!(core.tasks_waited_for().unwrap(), []);
 }
+
+/// A closing task handed over while one it builds on was still worked on (real run, 12/26).
+#[test]
+fn a_closing_task_is_too_early_while_the_rest_is_to_come() {
+    let mut core = Core::open_in_memory().unwrap();
+    let [root, engine, page, last] = site(&mut core);
+    waits(&mut core, &last, &page);
+    hand_on(&mut core, &engine, &[&page, &last]);
+    hand_on(&mut core, &page, &[&last]);
+    let early = |core: &Core, id: &str| core.task_too_early(id).unwrap();
+    assert_eq!(early(&core, &last), ["engine", "page"]);
+    assert!(early(&core, &page).is_empty(), "\"last\" waits for it");
+    // What starts after the whole tree does not start sooner for it.
+    let other = create(&mut core, "other", None);
+    waits(&mut core, &other, &root);
+    assert_eq!(early(&core, &last), ["engine", "page"]);
+
+    set(&mut core, &page, TaskIntent::Blocked);
+    assert_eq!(
+        early(&core, &last),
+        ["engine"],
+        "a paused one holds nothing up"
+    );
+    set(&mut core, &engine, TaskIntent::Cancelled);
+    assert!(early(&core, &last).is_empty());
+    set(&mut core, &page, TaskIntent::Todo);
+    assert_eq!(early(&core, &last), ["page"]);
+    set(&mut core, &page, TaskIntent::Done);
+    assert!(early(&core, &last).is_empty());
+}

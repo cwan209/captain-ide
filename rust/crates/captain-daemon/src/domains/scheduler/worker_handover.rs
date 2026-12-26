@@ -221,8 +221,11 @@ impl WorkerHandover {
         }
         // It began on the first part of others' work, and is told when the rest is there: one that
         // tries the finished whole has nothing to hand over before that.
-        let rest = self.store.query(|c| c.task_rest_to_come(&task.id))?;
-        if told == Told::Reminded && !rest.is_empty() && failing.is_none() {
+        let (rest, held) = self.store.query(|c| {
+            let held = !c.task_too_early(&task.id)?.is_empty();
+            Ok((c.task_rest_to_come(&task.id)?, held))
+        })?;
+        if (held || told == Told::Reminded && !rest.is_empty()) && failing.is_none() {
             return Ok(());
         }
         if told == Told::Nothing {
