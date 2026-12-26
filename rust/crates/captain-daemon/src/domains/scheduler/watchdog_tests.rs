@@ -99,6 +99,37 @@ async fn a_lost_check_is_started_once_more_and_then_the_person_hears_of_it() {
     assert_eq!(open(&h).len(), 1);
 }
 
+/// "Dismiss" on "stopped without a verdict": the check ran again by itself, ended the same way, and
+/// the card was back after three minutes (real Claude, 12/26).
+#[tokio::test]
+async fn a_check_whose_card_the_person_dismissed_does_not_start_again() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let task = ended(&h, "Fix it").await;
+    set_intent_as(&h.store, "system", &task, captain_core::TaskIntent::Verify);
+    h.rt.clock.advance(1000);
+    let p = CreateAskParams {
+        body: "The verifier abc123 stopped without a verdict. Look at its output".into(),
+        task_id: Some(task.clone()),
+        kind: Some(AskKind::Stuck),
+        route_to: Some("user".into()),
+        ..CreateAskParams::default()
+    };
+    let card = h
+        .store
+        .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+        .unwrap();
+    h.rt.clock.advance(1000);
+    h.ok("ask.dismiss", json!({"id": card.ask.id})).await;
+    passes(&h, 3 * PASSES);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!h.domains.verify.is_checking(&task));
+    assert_eq!(open(&h).len(), 0, "nor under another name");
+    // Work on it since: its check counts again.
+    end_a_run(&h, &task);
+    passes(&h, 2);
+    verifier(&h).await;
+}
+
 #[tokio::test]
 async fn it_closes_when_the_task_moves_and_comes_back_for_a_new_stall() {
     let h = Harness::new(true).await;

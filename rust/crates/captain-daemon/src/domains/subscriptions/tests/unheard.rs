@@ -5,7 +5,7 @@ use std::path::Path;
 use captain_core::TaskIntent;
 
 use super::*;
-use crate::testkit::{commit_file, init_repo, set_intent, sh_git};
+use crate::testkit::{RunCall, commit_file, init_repo, set_intent, sh_git};
 
 fn ended(h: &H, id: String) {
     let p = captain_core::domains::runs::TransitionParams {
@@ -144,12 +144,12 @@ async fn a_leaders_copy_of_the_news_is_no_second_card() {
 }
 
 /// Its agent ended before it heard `words` of the review `key`.
-async fn reviewed(h: &H, task: &Task, key: &str, words: &str) {
+async fn reviewed(h: &H, task: &Task, key: &str, words: &str, pr: &Value) {
     let worker = live_run(&h.store, Some(&task.id), RunRole::Worker);
     let head = json!({"headRef": format!("captain/{}", task.id)});
     tokio::time::pause();
     h.observe(
-        &[("acme/app#12", json!({"state": "OPEN", "comments": []}))],
+        &[("acme/app#12", pr.clone())],
         &[("acme/app#12", change("pr.commented", key, words, head))],
     );
     settle().await;
@@ -172,10 +172,18 @@ async fn an_approval_is_no_card_and_a_merge_closes_the_card_about_a_review() {
         let all = h.open_asks().into_iter().map(|a| a.body);
         all.filter(|b| b.contains("@kim")).collect::<Vec<_>>()
     };
-    reviewed(&h, &task, "review@5", "approved by @kim with a comment").await;
+    let open = json!({"state": "OPEN", "comments": []});
+    reviewed(
+        &h,
+        &task,
+        "review@5",
+        "approved by @kim with a comment",
+        &open,
+    )
+    .await;
     assert_eq!(about(&h), Vec::<String>::new());
     set_intent(&h.store, &task.id, TaskIntent::Todo);
-    reviewed(&h, &task, "review@6", "new review by @kim").await;
+    reviewed(&h, &task, "review@6", "new review by @kim", &open).await;
     assert_eq!(about(&h).len(), 1);
     h.watch.subscriptions.service.retire_finished().unwrap();
     assert_eq!(about(&h).len(), 1, "still open");
@@ -183,6 +191,33 @@ async fn an_approval_is_no_card_and_a_merge_closes_the_card_about_a_review() {
     h.observe(&[("acme/app#12", json!({"state": "MERGED"}))], &[]);
     h.watch.subscriptions.service.retire_finished().unwrap();
     assert_eq!(about(&h), Vec::<String>::new());
+}
+
+/// "Dana 那条我自己回", and the answer they then wrote on GitHub was a red card (real Claude, 12/26).
+#[tokio::test]
+async fn what_the_person_wrote_themselves_is_for_quoll_and_no_card() {
+    let h = H::new().await;
+    let task = create(&h.store, json!({"title": "Login", "noRepo": true}));
+    let snapshot = json!({"state": "OPEN", "viewer": "luke", "comments": []});
+    let cards = |h: &H| {
+        let all = h.open_asks().into_iter().map(|a| a.body);
+        all.filter(|b| b.contains("new comment by @")).count()
+    };
+    let comment = async |key: &str, who: &str| {
+        let words = format!("new comment by @{who}");
+        reviewed(&h, &task, key, &words, &snapshot).await;
+        set_intent(&h.store, &task.id, TaskIntent::Todo);
+    };
+    // Quoll does not run: nobody else would tell them.
+    comment("comment@1", "luke").await;
+    assert_eq!(cards(&h), 1);
+    live_run(&h.store, None, RunRole::Captain);
+    comment("comment@2", "luke").await;
+    assert_eq!(cards(&h), 1);
+    let told = |c: &RunCall| matches!(c, RunCall::Notify(t) if t.contains("themselves"));
+    assert_eq!(h.runs.calls().iter().filter(|c| told(c)).count(), 1);
+    comment("comment@3", "lukes-friend").await;
+    assert_eq!(cards(&h), 2);
 }
 
 /// Two agents solved one conflict, and the second result conflicted with the first (real Claude,

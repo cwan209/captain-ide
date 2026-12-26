@@ -1,5 +1,6 @@
 // Invariants every black-box and chaos run must end with (docs/TECH_DESIGN.md §17.5). Checked only
 // through the capi CLI and the fake agents' own logs: the test never opens the database.
+import { spawnSync } from 'node:child_process';
 import {
   canTransition,
   isLive,
@@ -17,8 +18,15 @@ export interface InvariantReport {
   unchecked: string[];
 }
 
-/** How long the process of a run that is over may take to be gone, on a busy machine. */
-const GONE_MS = 5000;
+/** What `ps` says about a process: a red run on CI leaves nothing else to find the cause by. */
+function shown(pid: number): string {
+  const ps = spawnSync('ps', ['-ww', '-o', 'stat=,ppid=,lstart=,args=', '-p', String(pid)]);
+  return ps.stdout.toString().trim() || 'gone by now';
+}
+
+/** How long the process of a run that is over may take to be gone: the daemon kills one that does
+ * not listen after 5 s, and a machine may be busy. */
+const GONE_MS = 10_000;
 
 export async function checkInvariants(w: World): Promise<InvariantReport> {
   const violations: string[] = [];
@@ -64,7 +72,11 @@ export async function checkInvariants(w: World): Promise<InvariantReport> {
     if (runId !== null && live.has(runId as Run['id'])) continue;
     while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
     if (alive(pid)) {
-      violations.push(`orphan process ${pid} (run ${runId ?? 'unknown'} is not live)`);
+      const run = runs.find((r) => r.id === runId);
+      const what = `${run?.role ?? 'unknown role'}, ${run?.state ?? 'no row'}, ended ${run?.endedAt ?? 'never'}`;
+      violations.push(
+        `orphan process ${pid} (run ${runId ?? 'unknown'} is not live: ${what}; ${shown(pid)})`,
+      );
     }
   }
 

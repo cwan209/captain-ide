@@ -83,6 +83,7 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
       // GitHub never showed this one: it was left out, and "none of the others" was said to be open.
       expect(body).toContain('- acme/app#10: not read yet');
       expect(body).not.toContain('#9');
+      expect(body).not.toContain('write nothing at all');
     },
   );
 
@@ -115,6 +116,8 @@ describe.skipIf(!realDaemonAvailable())('the list of PRs in the chat', { timeout
     await expect.poll(told, { timeout: 40_000 }).toContain('- acme/app#7: by @kim, saying:');
     expect(await told()).toContain('Thanks, all settled.');
     expect(await told()).not.toContain('Merged or closed on GitHub');
+    // Real Claude, 12/26: the list came again for an approval of what they had just put off.
+    expect(await told()).toContain('write nothing at all');
   });
 
   // Real Claude, 12/25: "#5 can be merged once its checks pass", and nobody said when they had.

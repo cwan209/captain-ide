@@ -115,13 +115,13 @@ fn is_choice(card: &Ask, answer: &str) -> bool {
 }
 
 /// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
-/// repository, empty where GitHub was not asked.
+/// repository, empty where GitHub was not asked. `titles`: what else the person may call them.
 fn order(
     items: &[CaptainMessage],
     cards: &[Ask],
     p: &PrOrder,
     now_ms: i64,
-    open: &BTreeMap<String, String>,
+    (open, titles): (&BTreeMap<String, String>, &BTreeMap<String, String>),
     own: &BTreeSet<String>,
 ) -> Result<String, String> {
     let words = squeezed(&p.words);
@@ -206,7 +206,7 @@ fn order(
             answers: answers(items, *i),
             open: with_done(items, &numbers, &m.id),
             own: own.clone(),
-            titles: open.clone(),
+            titles: titles.clone(),
         };
         match allowed(&m.id, &m.created_at, refusal(&said, p.action, &p.url, text)) {
             None => return Ok(m.id.clone()),
@@ -282,6 +282,13 @@ fn card_hint(p: &PrOrder) -> String {
     } else {
         ""
     };
+    // Refused for "Rosa 点头，合吧", it asked only "合并 #1 吗？": one careless tap would have merged
+    // what still waited for Rosa (real Claude, 12/26).
+    let waits = if more {
+        ""
+    } else {
+        "when their words wait for somebody, a day or a change, ask nothing now: say in one line what you wait for, and do it when they say that it has come. When you do need a card, its first sentence names what is still open (\"Rosa has not agreed yet. Merge #2 all the same?\"). Otherwise "
+    };
     // One card for five PRs was refused after the click (real Claude, 12/25).
     let several = if more {
         ""
@@ -292,7 +299,7 @@ fn card_hint(p: &PrOrder) -> String {
     // Claude, 12/26).
     let quiet = ". The card says all they need: no word in the chat about this command or its refusal, now or at a later order (\"it may ask you again\" is nothing they can use)";
     format!(
-        "ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}{quiet}"
+        "{waits}ask them on a card that names the PR: `capi ask create \"{question}\" --route-to user --options \"{verb}\" --options \"Leave it\"` (in their language), then run this again with their answer as --words{text}{draft}{several}{quiet}"
     )
 }
 
@@ -527,6 +534,34 @@ impl Captain {
         Ok(own.map(|a| a.ref_).collect())
     }
 
+    /// The titles of the `open` PRs, each with the one of its task, which is what the person sees all
+    /// day ("网站合了吧" for "重做网站首页", whose PR has an English title). With those of Quoll's open
+    /// PRs in other repositories: a word that is in two of them names neither.
+    fn with_task_titles(
+        &self,
+        open: &BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, CaptainError> {
+        self.store.query(|c| {
+            let prs = c.artifact_list(&ArtifactListParams {
+                kind: Some("pr".into()),
+                ..ArtifactListParams::default()
+            })?;
+            let mut titles = open.clone();
+            for a in prs.iter().filter(|a| a.created_by == "system") {
+                let here = repo_of(&a.ref_) == open.keys().next().and_then(|u| repo_of(u));
+                let gone = matches!(a.state.as_str(), "merged" | "closed");
+                if gone || here && !open.contains_key(&a.ref_) {
+                    continue;
+                }
+                let task = c.task_get(&a.task_id)?.task.task.title;
+                let title = titles.entry(a.ref_.clone()).or_default();
+                title.push('\n');
+                title.push_str(&task);
+            }
+            Ok(titles)
+        })
+    }
+
     fn opened(&self, url: &str) -> Result<bool, CaptainError> {
         Ok(self.own_prs()?.iter().any(|u| u == url))
     }
@@ -574,14 +609,15 @@ impl Captain {
             &cards,
             p,
             now,
-            &BTreeMap::new(),
+            (&BTreeMap::new(), &BTreeMap::new()),
             &BTreeSet::new(),
         );
         // Only of a repository Quoll works in: its name alone does not say whose it is.
         if found.is_err() && self.works_in(&p.url)? {
             let open = open_prs(&p.url).await.unwrap_or_default();
             let own = self.own_prs()?.into_iter().collect();
-            found = order(&page.items, &cards, p, now, &open, &own);
+            let titles = self.with_task_titles(&open)?;
+            found = order(&page.items, &cards, p, now, (&open, &titles), &own);
         }
         if found.is_err()
             && let Some(id) = agreed(&page.items, &self.open_cards()?, p, now)

@@ -29,7 +29,7 @@ use super::stalled::{Still, Why, still};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::text::clip;
-use crate::domains::verify::Verify;
+use crate::domains::verify::{Verify, has_no_verdict};
 use crate::events::Committed;
 use crate::own_lock::{self, OwnGuard};
 use crate::run_control::short_id;
@@ -237,7 +237,8 @@ impl Watchdog {
     /// One look at every task: files a card for a tree that stands still, closes those that moved.
     pub fn pass(&self) -> Result<(), CaptainError> {
         let found = self.look()?;
-        self.check_again(&found);
+        let told = self.cards(AskState::Dismissed)?;
+        self.check_again(&found, &told)?;
         let due = self.count(&found);
         let mut open = self.cards(AskState::Open)?;
         open.retain(is_ours);
@@ -253,7 +254,6 @@ impl Watchdog {
         if due.is_empty() {
             return Ok(());
         }
-        let told = self.cards(AskState::Dismissed)?;
         let answered = self.answered(&due)?;
         let mut roots: Vec<&str> = Vec::new();
         for s in &due {
@@ -271,7 +271,9 @@ impl Watchdog {
             let heard = |a: &&Ask| {
                 // A question of its leader is about something else.
                 let own = !matches!(s.why, Why::NotPassed { .. });
-                (is_ours(a) || (own && a.run_id.is_some() && a.run_id == s.why.run()))
+                (is_ours(a)
+                    || has_no_verdict(a)
+                    || (own && a.run_id.is_some() && a.run_id == s.why.run()))
                     && a.closed_by.as_deref() == Some("user")
                     && tree
                         .iter()
@@ -301,7 +303,7 @@ impl Watchdog {
                 a.task_id.as_ref() == Some(&s.task)
                     && a.answered_at.as_ref() >= Some(&s.moved)
                     && !failed(s)
-            }) && is_ours(a)
+            }) && (is_ours(a) || has_no_verdict(a))
         });
         let before = std::mem::take(&mut st.answered);
         cards.retain(|a| {
@@ -335,7 +337,13 @@ impl Watchdog {
 
     /// A task that was handed over and whose check is gone gets it once more, a pass after it was
     /// first seen that way: there is nothing for the person to decide.
-    fn check_again(&self, found: &[Still]) {
+    ///
+    /// Not when they closed the card of that check: a minute after "Dismiss" it ran again, could
+    /// again not open a browser, and the same card was back (real Claude, 12/26).
+    fn check_again(&self, found: &[Still], dismissed: &[Ask]) -> Result<(), CaptainError> {
+        let mut heard = self.cards(AskState::Answered)?;
+        heard.extend(dismissed.iter().cloned());
+        heard.retain(|a| has_no_verdict(a) && a.closed_by.as_deref() == Some("user"));
         let mut again = std::mem::take(&mut self.lock().checked_again);
         // Not under the lock (`store.rs` says why).
         again.retain(|id| {
@@ -349,7 +357,10 @@ impl Watchdog {
             if s.why != Why::NotChecked || s.slow || !seen {
                 continue;
             }
-            if !st.checked_again.insert(s.task.clone()) {
+            let theirs = heard.iter().any(|a| {
+                a.task_id.as_ref() == Some(&s.task) && a.answered_at.as_ref() >= Some(&s.moved)
+            });
+            if theirs || !st.checked_again.insert(s.task.clone()) {
                 continue;
             }
             tracing::warn!(
@@ -359,6 +370,7 @@ impl Watchdog {
             let (verify, task) = (Arc::clone(&self.verify), s.task.clone());
             tokio::spawn(async move { verify.verify_or_tell(&task, "watchdog").await });
         }
+        Ok(())
     }
 
     /// The person's cards, newest first.

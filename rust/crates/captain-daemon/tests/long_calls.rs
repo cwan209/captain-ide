@@ -25,7 +25,13 @@ impl Domain for Slow {
         "slow"
     }
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
-        for method in ["task.verify", "run.start", "run.send"] {
+        for method in [
+            "task.verify",
+            "run.start",
+            "task.improve",
+            "agents.list",
+            "run.send",
+        ] {
             let gate = Arc::clone(&self.0);
             reg.method(method, move |_: Value, _: Call| {
                 let gate = Arc::clone(&gate);
@@ -103,10 +109,13 @@ async fn a_long_call_holds_up_no_other_and_words_keep_their_order() {
     .await;
     assert_eq!(c.next().await, Some(0), "no welcome");
     let brief = json!({"id": "t_abcd"});
-    // A model picks lessons for a run that starts (TQ97).
+    // A model picks lessons for a run that starts (TQ97), and one looks for what could go better
+    // (HS187); the settings ask the agents' programs whether they are signed in.
     for (method, params) in [
         ("task.verify", json!({"id": "t_abcd"})),
         ("run.start", json!({"taskId": "t_abcd"})),
+        ("task.improve", json!({"id": "t_abcd"})),
+        ("agents.list", json!({})),
     ] {
         c.ask(1, method, &params).await;
         c.ask(2, "task.brief", &brief).await;

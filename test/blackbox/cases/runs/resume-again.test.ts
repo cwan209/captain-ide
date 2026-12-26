@@ -113,6 +113,23 @@ describe.skipIf(!realDaemonAvailable())(
       expect(readFileSync(path, 'utf8')).toContain(run.sessionRef);
     });
 
+    // Exploratory test 12/26: "a fresh start failed too: run … was stopped before it started".
+    test('it never opens, and the new session is stopped as it starts: nothing to ask', async () => {
+      const { w, task, run } = await restarted(100, '100');
+      let fresh: Run | undefined;
+      const end = Date.now() + 30_000;
+      while (!fresh && Date.now() < end) {
+        fresh = (await runs(w)).find(
+          (r) => r.taskId === task.id && r.sessionRef !== run.sessionRef && r.state === 'queued',
+        );
+      }
+      if (!fresh) throw new Error(`no new session: ${JSON.stringify(await runs(w))}`);
+      await w.capJson`run stop ${fresh.id} --yes`;
+      await new Promise((r) => setTimeout(r, 2000));
+      expect((await runs(w)).find((r) => r.id === fresh.id)?.state).toBe('killed');
+      expect(await freshCards(w)).toEqual([]);
+    });
+
     test('handed over, and its conversation is gone: the task still waits for its check', async () => {
       const w = await world({ agents: { worker: 'answer' }, env: { FAKE_AGENT_CLAUDE_LOG: '1' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Checked'} --phase approved`;
