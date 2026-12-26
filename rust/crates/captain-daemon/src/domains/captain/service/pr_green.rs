@@ -132,6 +132,23 @@ fn against(kept: &Kept, url: &str, items: &[CaptainMessage], cards: &[Ask]) -> O
     })
 }
 
+/// What the person wrote after `kept`: their messages, and their answers to cards.
+pub(super) fn said_after<'a>(
+    kept: &Kept,
+    items: &'a [CaptainMessage],
+    cards: &'a [Ask],
+) -> Vec<&'a str> {
+    let later = |at: &str| ms_from_iso(at).is_none_or(|t| t > kept.at_ms);
+    let typed = (items.iter())
+        .filter(|m| spoken(m, items) && m.id != kept.source && later(&m.created_at))
+        .filter(|m| !cards.iter().any(|a| m.body.starts_with(&row_of(&a.id))))
+        .map(|m| m.body.as_str());
+    let answers = (cards.iter())
+        .filter(|a| a.id != kept.source && a.answered_at.as_deref().is_some_and(later))
+        .filter_map(|a| a.answer.as_deref());
+    typed.chain(answers).collect()
+}
+
 /// Whether the message that has the words can still be read and was not taken back, and everything
 /// said since is there to look at.
 fn stands(kept: &Kept, items: &[CaptainMessage], cards: &[Ask]) -> bool {

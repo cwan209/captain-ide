@@ -9,8 +9,8 @@ use captain_protocol::{CaptainError, ErrorCode};
 
 use super::Captain;
 use super::pr::{Given, PrOrder, Seen, merge, spoken};
-use super::pr_green::{Green, Kept, since, unopposed};
-use crate::domains::captain::pr_words::{solves_only, urls};
+use super::pr_green::{Green, Kept, said_after, since, unopposed};
+use crate::domains::captain::pr_words::{keeps_off, solves_only, urls};
 use crate::domains::sources::pace::PrMoved;
 use crate::domains::sources::pr_checks::sees_only;
 
@@ -60,9 +60,17 @@ pub(in crate::domains) fn is_to_be_solved(
     now_ms: i64,
 ) -> Result<bool, CaptainError> {
     match Green::new(home).kept(url, now_ms).filter(|k| k.solves) {
-        Some(kept) => unopposed(c, &kept, url),
+        Some(kept) => still_ours(c, &kept, url),
         None => says_to_solve_it(c, url, now_ms),
     }
+}
+
+/// Whether nothing they wrote after `kept` takes it back or keeps Quoll off the PR: "冲突我自己解决" and
+/// a click on "另开一个 PR" have no word about merging (exploratory TQ133, 12/26).
+fn still_ours(c: &Core, kept: &Kept, url: &str) -> Result<bool, CaptainError> {
+    let (items, cards) = since(c)?;
+    let off = (said_after(kept, &items, &cards).iter()).any(|said| keeps_off(said, url));
+    Ok(!off && unopposed(c, kept, url)?)
 }
 
 /// "#6 能合的话给我张卡片，有冲突你直接解决，别再问我" orders no merge yet, and yet they were asked whether the
@@ -77,7 +85,7 @@ fn says_to_solve_it(c: &Core, url: &str, now_ms: i64) -> Result<bool, CaptainErr
     };
     // Another repository may have a PR of that number.
     let known = items.iter().any(|m| urls(&m.body).contains(url)) || sees_only(c, url)?;
-    Ok(known && unopposed(c, &said, url)?)
+    Ok(known && still_ours(c, &said, url)?)
 }
 
 #[cfg(test)]
