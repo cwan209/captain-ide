@@ -710,6 +710,7 @@ mod repos;
 mod restack;
 pub use remote::Remote;
 pub use restack::{Restacked, Theirs};
+mod rewritten;
 mod saved;
 mod scan;
 mod shared_deps;
