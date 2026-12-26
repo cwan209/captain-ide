@@ -11,7 +11,7 @@ use super::{NUMBER, all, matches, regex};
 
 static PART: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[，,；;。！!\n]|\.\s"));
 static CHECKS: LazyLock<Option<Regex>> =
-    LazyLock::new(|| regex(r"(?i)检查|测试|\b(?:ci|checks?|tests?)\b"));
+    LazyLock::new(|| regex(r"(?i)检查|测试|绿了|\b(?:ci|checks?|tests?)\b"));
 static PASS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(r"(?i)过|绿|[跑测查]完|好了|\b(?:pass(?:es|ed)?|green|done|finish(?:es|ed)?)\b")
 });
@@ -67,6 +67,7 @@ mod tests {
             "PR 4 的测试跑完叫我",
             "#4 是网络问题，重跑一下，过了就合",
             "#3 检查过了就合，#4 也一样",
+            "#3 绿了就合，#4 一样",
             "Tell me when the checks of #4 have passed",
             "#3 and a/b#4: let me know once CI is green",
         ] {

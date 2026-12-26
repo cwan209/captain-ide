@@ -138,6 +138,12 @@ static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"别|不|没|勿|无需|等|算了|取消|撤|停|先|慢|再想|再看|晚点|回头",
     ))
 });
+/// "改主意了，#6 现在就合吧": what comes after it is what holds.
+static CHANGED_MIND: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(
+        r"(?i)^\s*(?:我?(?:又|还是)?改(?:变)?主意了|(?:i(?:['’]ve)? )?changed my mind)\s*[，,。.;；:：！!]",
+    )
+});
 /// Asks for the same once more, after it failed.
 static AGAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(
@@ -391,6 +397,9 @@ pub fn refusal(said: &Said<'_>, action: Action, url: &str, text: Option<&str>) -
     if text.is_none() {
         words = only_about(&words, action);
     }
+    if action == Action::Merge {
+        words = without(&CHANGED_MIND, &words);
+    }
     let mut said_yes = None;
     if action == Action::Merge
         && let Some((who, rest)) = their_yes(&words)
@@ -613,7 +622,14 @@ fn which(
         if same.clone().any(|u| u != url) {
             return Some("the chat has several PRs with this number".to_owned());
         }
-        let known = same.next().is_some() || open.contains(url);
+        // Their own new PR, not named with its address yet: they give its number, and every
+        // PR here is of one repository.
+        let here = format!("https://{repo}/pull/");
+        let only_repo = said.open.contains(url)
+            && self::numbers(said.words, &said.open).iter().any(this)
+            && !said.own.is_empty()
+            && (said.own.iter().chain(&in_chat)).all(|u| u.starts_with(&here));
+        let known = same.next().is_some() || open.contains(url) || only_repo;
         if !known && action == Action::Merge {
             return Some("the chat does not show which repository's PR this is".to_owned());
         }
