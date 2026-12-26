@@ -38,6 +38,7 @@ pub use domains::comments::{
 };
 pub use domains::meta::DaemonStart;
 pub use domains::plans::{PlanView, plan_markdown};
+pub use domains::pr_moved::PrMoved;
 pub use domains::runs::{
     CreateRunParams, RunCostResult, RunListParams, StartedParams, TouchParams, TransitionParams,
     UpdateRunParams, UsageParams,

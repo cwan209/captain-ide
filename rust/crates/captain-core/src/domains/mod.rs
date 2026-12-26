@@ -8,6 +8,7 @@ pub mod comments;
 pub mod lessons;
 pub mod meta;
 pub mod plans;
+pub mod pr_moved;
 mod restart;
 pub mod run_activity;
 pub mod runs;

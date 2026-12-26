@@ -9,6 +9,8 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { CommentSchema, StateSchema, locked, writeState, type FakePrSchema } from './state.ts';
 
+const REPO = process.env['FAKE_GH_REPO'] ?? 'acme/app';
+
 const canPush = (c: z.infer<typeof CommentSchema>) =>
   c.canPush ?? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association);
 
@@ -75,12 +77,23 @@ function threads(pr: z.infer<typeof FakePrSchema>) {
   return { totalCount: nodes.length, nodes };
 }
 
+/** GitHub understands the old name of a repository and answers with the new one. */
+function answerAs(now: string): void {
+  const say = process.stdout.write.bind(process.stdout);
+  process.stdout.write = (text: string | Uint8Array) => say(String(text).replaceAll(REPO, now));
+}
+
 function main(): number {
-  const args = process.argv.slice(2);
+  let args = process.argv.slice(2);
   const stateFile = process.env['FAKE_GH_STATE'] ?? '';
   const callsFile = process.env['FAKE_GH_CALLS'];
   if (callsFile !== undefined) appendFileSync(callsFile, `${JSON.stringify(args)}\n`);
   const state = StateSchema.parse(JSON.parse(readFileSync(stateFile, 'utf8')));
+  const { renamed } = state;
+  if (renamed !== undefined) {
+    answerAs(renamed);
+    args = args.map((a) => a.replaceAll(renamed, REPO));
+  }
   if (state.viewer === '') {
     process.stderr.write('To get started with GitHub CLI, please run:  gh auth login\n');
     return 4;
@@ -184,7 +197,8 @@ function main(): number {
   const errors: { type: string; path: string[]; message: string }[] = [];
   for (const m of body.query.matchAll(alias)) {
     const [, name = '', owner, repo, number] = m;
-    const at = `${owner}/${repo}`;
+    const named = `${owner}/${repo}`;
+    const at = named === state.renamed ? REPO : named;
     if (state.gone.includes(at)) {
       data[name] = null;
       const message = `Could not resolve to a Repository with the name '${at}'.`;
@@ -218,7 +232,7 @@ function pr(
   stateFile: string,
   state: z.infer<typeof StateSchema>,
 ): number {
-  const repo = process.env['FAKE_GH_REPO'] ?? 'acme/app';
+  const repo = REPO;
   const head = flag(args, '--head');
   const url = (n: number) => `https://github.com/${repo}/pull/${n}`;
   if (args[1] === 'list') {

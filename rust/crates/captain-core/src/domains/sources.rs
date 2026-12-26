@@ -43,7 +43,7 @@ fn sources_where(
     })
 }
 
-fn watches_where(
+pub(super) fn watches_where(
     conn: &Connection,
     where_: &str,
     args: &[&dyn rusqlite::ToSql],
@@ -88,6 +88,31 @@ pub(crate) fn load_watch(conn: &Connection, id: &str) -> Result<Watch> {
         .into_iter()
         .next()
         .ok_or_else(|| not_found(format!("no subscription {id}")))
+}
+
+pub(super) fn put_watch(tx: &mut Tx<'_>, sub: &Watch) -> Result<()> {
+    execute(
+         tx.conn,
+         "INSERT INTO subscriptions (id, task_id, source_id, match, actions, created_by, until, paused, created_at)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)",
+         &[
+             &sub.id,
+             &sub.task_id,
+             &sub.source_id,
+             &Value::Object(sub.matcher.clone()).to_string(),
+             &Value::Array(sub.actions.clone()).to_string(),
+             &sub.created_by,
+             &sub.until,
+             &sub.created_at,
+         ],
+     )?;
+    tx.emit(
+        "subscription.added",
+        "subscription",
+        &sub.id,
+        object(json!({ "subscription": sub })),
+    )?;
+    Ok(())
 }
 
 /// The last snapshot of one item a source returned.
@@ -530,7 +555,11 @@ impl Core {
             let task_id = p
                 .task_id
                 .as_deref()
-                .map(|r| Ok::<_, captain_protocol::CaptainError>(load_task(tx.conn, &resolve_id(tx.conn, IdKind::Task, r)?)?.id))
+                .map(|r| {
+                    Ok::<_, captain_protocol::CaptainError>(
+                        load_task(tx.conn, &resolve_id(tx.conn, IdKind::Task, r)?)?.id,
+                    )
+                })
                 .transpose()?;
             let source_id = p
                 .source
@@ -555,27 +584,7 @@ impl Core {
                 paused: false,
                 created_at: tx.now().to_owned(),
             };
-            execute(
-                tx.conn,
-                "INSERT INTO subscriptions (id, task_id, source_id, match, actions, created_by, until, paused, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8)",
-                &[
-                    &sub.id,
-                    &sub.task_id,
-                    &sub.source_id,
-                    &Value::Object(sub.matcher.clone()).to_string(),
-                    &Value::Array(sub.actions.clone()).to_string(),
-                    &sub.created_by,
-                    &sub.until,
-                    &sub.created_at,
-                ],
-            )?;
-            tx.emit(
-                "subscription.added",
-                "subscription",
-                &sub.id,
-                object(json!({ "subscription": sub })),
-            )?;
+            put_watch(tx, &sub)?;
             Ok(WatchResult { subscription: sub })
         })
     }

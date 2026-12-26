@@ -60,6 +60,8 @@ export const StateSchema = z.object({
   prs: z.array(FakePrSchema),
   /** Repositories the login cannot see: deleted, or no access any more. */
   gone: z.array(z.string()).default([]),
+  /** What the repository of `FAKE_GH_REPO` is called now: its old name is still understood. */
+  renamed: z.string().optional(),
 });
 
 /** All of it at once: a `gh` of the daemon reads the file while the test or another `gh` writes it. */

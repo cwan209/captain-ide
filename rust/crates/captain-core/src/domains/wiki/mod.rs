@@ -4,7 +4,7 @@
 //!
 //! Every event carries the whole row, so a replay rebuilds the tables from the log alone.
 
-mod artifacts;
+pub(crate) mod artifacts;
 mod brief;
 mod commands;
 mod queries;
@@ -199,6 +199,9 @@ pub(crate) fn replay(conn: &Connection, kind: &str, p: &Obj) -> Result<()> {
         "wiki.linked" => put_link(conn, &field(p, "link")?).map(|_| ()),
         "wiki.unlinked" => drop_link(conn, &field(p, "link")?),
         "artifact.added" | "artifact.updated" => {
+            if let Some(id) = p.get("replaces").and_then(serde_json::Value::as_str) {
+                artifacts::forget(conn, id)?;
+            }
             artifacts::put_artifact(conn, &field(p, "artifact")?)
         }
         other => Err(internal(format!("no replay for {other}"))),

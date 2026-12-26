@@ -410,3 +410,18 @@ fn what_was_written_before_a_pr_was_followed_is_history() {
     let shown = Before::new(Some(&snapshot), last_poll);
     assert!(written(&shown, &old).iter().all(|o| *o));
 }
+
+#[test]
+fn a_pr_of_a_renamed_repository_is_found_under_its_new_name() {
+    let refs = ["acme/was#12", "acme/app#12"].map(str::to_owned);
+    let one = json!({"pullRequest": pr(json!({}))});
+    let out = ok(json!({"viewer": {"login": "luke"}, "p0": one, "p1": one}));
+    let got = parse_response(&out, &cfg(), &refs).unwrap();
+    assert_eq!(got.items.len(), 1);
+    assert_eq!(got.moved.len(), 1);
+    assert_eq!(
+        (got.moved[0].from.as_str(), got.moved[0].to.as_str()),
+        ("acme/was#12", "acme/app#12")
+    );
+    assert_eq!(got.missing, []);
+}

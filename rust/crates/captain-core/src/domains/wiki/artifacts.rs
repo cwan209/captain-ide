@@ -73,7 +73,7 @@ pub(crate) fn put_artifact(conn: &Connection, a: &Artifact) -> Result<()> {
         conn,
         "INSERT INTO artifacts (id, kind, ref, title, state, task_id, created_by, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT(id) DO UPDATE SET title = excluded.title, state = excluded.state",
+         ON CONFLICT(id) DO UPDATE SET ref = excluded.ref, title = excluded.title, state = excluded.state",
         &[
             &a.id,
             &a.kind,
@@ -125,6 +125,36 @@ pub(crate) fn add(
     put_artifact(tx.conn, &a)?;
     emit(tx, "artifact.added", &a)?;
     Ok(a)
+}
+
+/// The PR linked as `from` is now at `to`: each task goes on having one link to it, the older one.
+/// Answers how many links changed.
+pub(crate) fn moved(tx: &mut Tx<'_>, from: &str, to: &str, title: &str) -> Result<usize> {
+    let sql = format!("SELECT {COLS} FROM artifacts WHERE kind = 'pr' AND ref = ?1");
+    let old: Vec<Artifact> = select(tx.conn, &sql, &[&from])?;
+    for a in &old {
+        let sql = format!("{sql} AND task_id = ?2");
+        let twin = select_one::<Artifact>(tx.conn, &sql, &[&to, &a.task_id])?;
+        let mut payload = Obj::new();
+        if let Some(twin) = twin {
+            forget(tx.conn, &twin.id)?;
+            payload.insert("replaces".into(), twin.id.into());
+        }
+        let now = Artifact {
+            ref_: to.to_owned(),
+            title: Some(title.to_owned()),
+            ..a.clone()
+        };
+        put_artifact(tx.conn, &now)?;
+        payload.insert("artifact".into(), serde_json::to_value(&now).or_internal()?);
+        tx.emit("artifact.updated", "task", &a.task_id, payload)?;
+    }
+    Ok(old.len())
+}
+
+pub(crate) fn forget(conn: &Connection, id: &str) -> Result<()> {
+    execute(conn, "DELETE FROM artifacts WHERE id = ?1", &[&id])?;
+    Ok(())
 }
 
 fn load(conn: &Connection, id: &str) -> Result<Artifact> {

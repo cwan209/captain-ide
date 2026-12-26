@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
+use captain_core::PrMoved;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -364,6 +365,8 @@ pub struct Answer {
     pub refused: Vec<String>,
     /// PRs asked for by name that did not come back, and why.
     pub missing: Vec<(String, String)>,
+    /// PRs asked for by name that came back with another one: their repository was renamed.
+    pub moved: Vec<PrMoved>,
     /// GitHub's messages about the parts it left out.
     pub errors: Vec<String>,
 }
@@ -373,6 +376,22 @@ fn errors_at<'a>(errors: &'a [Value], alias: &'a str) -> impl Iterator<Item = &'
     errors
         .iter()
         .filter(move |e| e.pointer("/path/0").and_then(Value::as_str) == Some(alias))
+}
+
+/// The PRs that came back with another name than the one they were asked for by.
+fn moved(data: &Map<String, Value>, refs: &[String]) -> Vec<PrMoved> {
+    let now = |i: usize| {
+        let pr = data.get(&format!("p{i}"))?.get("pullRequest")?;
+        let repo = pr.pointer("/repository/nameWithOwner")?.as_str()?;
+        Some(format!("{repo}#{}", pr.get("number")?.as_u64()?))
+    };
+    (refs.iter().enumerate())
+        .filter_map(|(i, from)| {
+            let to = now(i).filter(|to| to != from)?;
+            let from = from.clone();
+            Some(PrMoved { from, to })
+        })
+        .collect()
 }
 
 /// `refs` are the PRs the query named, in its order.
@@ -448,10 +467,12 @@ pub fn parse_response(out: &GhOutput, cfg: &Config, refs: &[String]) -> Result<A
             });
         }
     }
+    let moved = moved(data, refs);
     let missing = refs
         .iter()
         .enumerate()
         .filter(|(_, r)| !items.iter().any(|p| p.key == **r))
+        .filter(|(_, r)| !moved.iter().any(|m| m.from == **r))
         .map(|(i, r)| {
             let alias = format!("p{i}");
             let why = errors_at(errors, &alias)
@@ -465,6 +486,7 @@ pub fn parse_response(out: &GhOutput, cfg: &Config, refs: &[String]) -> Result<A
         items,
         refused,
         missing,
+        moved,
         errors: messages,
     })
 }

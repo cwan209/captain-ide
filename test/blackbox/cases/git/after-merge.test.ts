@@ -87,6 +87,24 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     await until('the second to be done', async () => (await node(w, then.id)).intent === 'done');
   });
 
+  // Exploratory test 12/26: the merge was seen under the new name only, and the task had two PRs.
+  test('starts once the PR is merged in a repository that was renamed meanwhile', async () => {
+    const { w, first, then } = await waiting();
+    const look = async (state: 'OPEN' | 'MERGED') => {
+      const pr = { repo: 'acme/app', number: 1, headRef: branchOf(first), headSha: 'a1', state };
+      w.github?.set([pr], { renamed: 'acme/new-app' });
+      await w.capJson`source poll gh-mine`;
+      const prs = await w.capJson<{
+        items: { url: string; status: { state: string } | null }[];
+      }>`task prs ${first.id}`;
+      const shown = prs.items.map((p) => [p.url, p.status?.state]);
+      expect(shown).toEqual([['https://github.com/acme/new-app/pull/1', state]]);
+    };
+    await look('OPEN');
+    await look('MERGED');
+    await until('the second to be done', async () => (await node(w, then.id)).intent === 'done');
+  });
+
   test('still waits after a restart, and starts then', async () => {
     const { w, then, look } = await waiting();
     await w.daemon.stop();

@@ -80,9 +80,12 @@ export interface WorldOptions {
 export interface FakeGitHub {
   /**
    * What GitHub shows from now on; the next poll sees it. `as`: another login ('' = logged out).
-   * `gone`: repositories it no longer finds.
+   * `gone`: repositories it no longer finds. `renamed`: what acme/app is called from now on.
    */
-  set(prs: readonly FakePr[], opts?: { as?: string; gone?: readonly string[] }): void;
+  set(
+    prs: readonly FakePr[],
+    opts?: { as?: string; gone?: readonly string[]; renamed?: string },
+  ): void;
   /** argv of every gh call so far. */
   calls(): string[][];
 }
@@ -170,10 +173,10 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     const callsFile = join(root, 'gh-calls.jsonl');
     let viewer = opts.github.viewer;
     github = {
-      set(prs, { as, gone = [] } = {}) {
+      set(prs, { as, gone = [], renamed } = {}) {
         viewer = as ?? viewer;
         locked(stateFile, () => {
-          writeState(stateFile, { viewer, prs, gone });
+          writeState(stateFile, { viewer, prs, gone, renamed });
         });
       },
       calls: () =>
