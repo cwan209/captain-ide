@@ -5,7 +5,9 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::several::{prs_by_number, several};
-use super::{Action, URL, all, is_plain, own_lines, regex, replaced, spaced, urls, without};
+use super::{
+    Action, NUMBER, URL, all, is_plain, matches, own_lines, regex, replaced, spaced, urls, without,
+};
 
 /// Only what to do about them. "Solve it or leave it" and "解决不了就算了" leave words over, and those
 /// make it no plain order.
@@ -70,7 +72,54 @@ pub fn solves_only(words: &str, url: &str) -> bool {
         && !(named.is_empty() && numbers.is_empty());
     // "有冲突你解决吗？" asks; so may "能不能".
     let asks = own.contains(['?', '？', '吗']);
-    only && !asks && says_to_solve(&own)
+    let marked = replaced(&NUMBER, &replaced(&URL, &own, " § "), " § ");
+    let wants_a_look = matches(&LOOK_FIRST, &without(&UNASKED, &marked));
+    only && !asks && !wants_a_look && matches(&TOLD_TO, &marked)
+}
+
+/// The conflicts of the PR, which is "§" here, and that Quoll is to solve them, with nothing else in
+/// that clause. "#41 先别解决冲突", "Rosa 会解决 #41 的冲突" and "#41 没有冲突，先处理一下评论" have the words
+/// too, and let a task push to #41 (exploratory TQ132, 12/26).
+static TOLD_TO: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?im)(?:^|[，,。；;！!])\s*(?:(?:那|就|也|请|麻烦|帮我|帮忙|你|先|直接|如果|要是|若|§|的|又|[那这]?[边个]|(?:跟|和|与)\s*(?:main|master|主分支|主干)\s*)\s*)*(?:",
+        r"还?有(?:合并)?冲突(?:的话|了)?[，, ]*(?:你|就|也|都|请|先|自己|直接|由|让|来|去|帮我)*(?:解决|处理|搞定|修|解)|",
+        r"(?:合并)?冲突(?:的话)?(?:就|都|也|由|让|请|先|直接)*你(?:来|去|先|自己|直接|看着)*(?:解决|处理|搞定|修|解)|",
+        r"(?:解决|处理|解掉|解)(?:一下|掉)?\s*(?:§\s*[里上]?的?\s*)?(?:合并)?冲突|",
+        r"把\s*(?:§\s*[里上]?的?\s*)?(?:合并)?冲突(?:都|先|直接|给)*(?:解决|处理|搞定|修|解)",
+        r")(?:一下|掉|好|吧|就行|就好)*\s*(?:(?:之?后)?再(?:合并?|说)?\s*)?(?:$|[，,。；;！!])|",
+        r"(?:^|[.;!,:])\s*(?:(?:and|then|but|please|just|yes|ok|first|on|in|for|§|if (?:there (?:is|are)|there['’]s|it has) (?:an?y? )?(?:merge )?conflicts?)[\s,:]+)*",
+        r"(?:resolve|fix|solve|handle)\s+(?:(?:any|the|all|its|merge|§['’]s)\s+)*(?:conflicts?|them|it|those)(?:\s+(?:in|on|of|for)\s+(?:pr\s*)?§)?",
+        r"(?:\s+(?:first|yourself|if there are any))*\s*(?:$|[.,;!])",
+    ))
+});
+
+/// They want to see or say something before it goes there.
+static LOOK_FIRST: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?:别|不要|不用|先不|不准|不许)\S{0,4}推|推\S{0,4}[之以]?前|先\S{0,3}(?:问|告诉|通知|给)我|问过我|等我|让我(?:先)?看|我(?:先|来|要)看|",
+        r"\b(?:(?:don['’]?t|do not|not) push|before (?:you )?push|(?:ask|tell|show) me|let me|wait)\b",
+    ))
+});
+
+/// Whether `later`, written after they left the conflicts of the PR at `url` to Quoll, may keep Quoll
+/// off that PR: they or somebody else solve them, or nothing is to go there. None of it is about
+/// merging, which is what `undoes_green` looks for.
+#[must_use]
+pub fn keeps_off(later: &str, url: &str) -> bool {
+    static KEEPS_OFF: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)冲突\s*(?:就|还是|先|也|都|让|由)*\s*(?:我|别|不|放|留)|(?:我|他|她|[a-z]\w+)\s*(?:自己|来|去|会|在|已经|正在|先)+\s*(?:解决|处理|解|弄|搞定|修)|",
+            r"(?:别|不要|不用|不必|不许|先不)\s*(?:再|去|自己|往|急着)*\s*(?:解决?|处理|推|动|碰)|(?:别|不要|不用).{0,4}[那这]个\s*pr|[那这]个\s*pr.{0,4}(?:别|不要|不用|放)|",
+            r"另外?开|(?:新开|开个?新|开一个新|单独开).{0,6}pr|",
+            r"\b(?:don['’]?t|do not|stop|never|no need to)\b.{0,12}\b(?:solv|resolv|fix|push|touch)|\b(?:i|we|he|she|they|[a-z]+)(?:['’]ll| will|['’]m| am| is|['’]s)\b.{0,12}\b(?:solv|resolv|fix|handl)|",
+            r"\bleave (?:it|that|this)(?: pr| one)?(?: alone)?\b|\b(?:separate|new|another|own) (?:pr|pull request)\b|\bpr of its own\b|\bmyself\b",
+        ))
+    });
+    let own = own_lines(later);
+    let ours = url.rsplit('/').next().unwrap_or_default();
+    let named = prs_by_number(&own);
+    (named.is_empty() || named.contains(ours)) && matches(&KEEPS_OFF, &own)
 }
 
 /// Whether `words` say to merge now and to solve what is in the way, and nothing else.
@@ -120,7 +169,9 @@ pub fn promises_to_solve(question: &str) -> bool {
 mod tests {
     use super::super::takes_back;
     use super::super::tests::{PR, ok};
-    use super::{Action, merges_and_solves, promises_to_solve, says_to_solve, solves_only};
+    use super::{
+        Action, keeps_off, merges_and_solves, promises_to_solve, says_to_solve, solves_only,
+    };
 
     #[test]
     fn the_conflicts_of_one_pr() {
@@ -128,6 +179,13 @@ mod tests {
             "#41 能合的话给我张卡片，有冲突你直接解决，别再问我",
             "#41 有冲突就先解决",
             "resolve any conflicts in #41",
+            "#41 的冲突你解决一下",
+            "#41 又有冲突了，解决一下",
+            "#41 跟 main 有冲突，你解决一下",
+            "解决 #41 的冲突",
+            "帮我把 #41 的冲突解决掉",
+            "please fix the merge conflicts in #41",
+            "#41: if there are conflicts, fix them",
         ] {
             assert!(solves_only(words, PR), "{words}");
         }
@@ -140,8 +198,53 @@ mod tests {
             "#41 有冲突你别管",
             "#41 能合的话给我张卡片",
             "> #41 有冲突你解决\n先放着",
+            "#41 先别解决冲突",
+            "#41 不用解决冲突了，我关掉",
+            "Rosa 会解决 #41 的冲突",
+            "#41 我来解决冲突",
+            "#41 有冲突，解决好了",
+            "#41 的冲突你解决了，谢谢",
+            "#41 没有冲突，先处理一下评论",
+            "#41 有冲突你解决，推之前给我看",
+            "#41 有冲突你解决，先别推",
+            "加一个能解决冲突的页面，参考 #41",
+            "don't resolve the conflicts in #41",
+            "I'll resolve the conflicts in #41",
+            "Rosa will resolve the conflicts in #41",
+            "#41 shows how to resolve conflicts",
+            "resolve the conflicts in #41, but ask me before you push",
         ] {
             assert!(!solves_only(words, PR), "{words}");
+        }
+    }
+
+    #[test]
+    fn what_keeps_quoll_off_the_pr() {
+        for words in [
+            "冲突我自己解决",
+            "还是我来解决",
+            "Rosa 已经在解决了",
+            "先别推",
+            "不要动那个 PR",
+            "另开一个 PR",
+            "#41 别动",
+            "I'll solve the conflicts myself",
+            "don't push there",
+            "leave that PR alone",
+            "Open a PR of its own",
+        ] {
+            assert!(keeps_off(words, PR), "{words}");
+        }
+        for words in [
+            "谢谢",
+            "再加一个搜索框",
+            "#42 别动",
+            "把标题改短一点",
+            "add a search box",
+            "推到 #41",
+            "#41 有冲突你解决",
+        ] {
+            assert!(!keeps_off(words, PR), "{words}");
         }
     }
 

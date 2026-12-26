@@ -557,6 +557,14 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
 
       await say(w, `${PR} 是我的`);
       await say(w, said);
+      if (!said.includes('合了吧')) {
+        // Told to keep off it, and then to go on after all.
+        await say(w, '冲突我自己解决');
+        expect(await push()).toContain('nothing the person said');
+        await say(w, '#41 先别解决冲突');
+        expect(await push()).toContain('nothing the person said');
+        await say(w, said);
+      }
       const ordered = said.includes('合了吧');
       if (ordered) {
         const refused = await merge();
