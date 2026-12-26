@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use captain_core::domains::captain::CaptainHistoryParams;
-use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::domains::wiki::{Artifact, ArtifactListParams};
 use captain_core::{
     Ask, AskListParams, AskState, CaptainMessage, Core, Task, TaskIntent, TaskNode, VerdictResult,
 };
@@ -139,6 +139,25 @@ pub(super) fn root_of<'a>(nodes: &'a BTreeMap<&str, &TaskNode>, id: &str) -> Opt
     None
 }
 
+/// Whether the PR at `url` is for something they asked for later, added to the same top task: it was
+/// begun when another PR of that task already stood. "做完直接合" was not said of it, yet the news told
+/// the chat agent to merge it (real Claude, 12/26). `tree` has the PRs of the top task, `begun` is
+/// when the task of this one was made.
+fn is_later_wish(tree: &[Artifact], url: &str, begun: &str) -> bool {
+    let ours = || tree.iter().filter(|a| a.created_by == "system");
+    let Some(this) = ours().find(|a| a.ref_ == url) else {
+        return false;
+    };
+    ours().filter(|a| a.ref_ != url).any(|a| {
+        let since = if a.task_id == this.task_id {
+            &this.created_at
+        } else {
+            begun
+        };
+        a.created_at.as_str() < since
+    })
+}
+
 /// What was promised about the PR at `url`, which Quoll opened for a task.
 pub(super) fn standing(
     c: &Core,
@@ -167,6 +186,15 @@ pub(super) fn standing(
     let Some(kept) = promised.get(&root.id).filter(|k| !k.off) else {
         return Ok(None);
     };
+    let tree = c.artifact_list(&ArtifactListParams {
+        root_id: Some(root.id.clone()),
+        kind: Some("pr".into()),
+        ..ArtifactListParams::default()
+    })?;
+    let begun = nodes.get(task).map(|n| n.task.created_at.as_str());
+    if is_later_wish(&tree, url, begun.unwrap_or_default()) {
+        return Ok(None);
+    }
     let page = c.captain_history(&CaptainHistoryParams {
         limit: Some(LOOK_BACK),
         cursor: None,
