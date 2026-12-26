@@ -26,8 +26,9 @@ pub const NOT_THEIRS: &str = "--no-write-fetch-head";
 /// call, a repository the person keeps somewhere agents can write).
 ///
 /// And no colours: with the person's `color.diff = always` the codes stood in what is read here, so
-/// submodules did not follow the work that had landed (exploratory test, 12/26).
-const SAFE: [&str; 22] = [
+/// submodules did not follow the work that had landed. `log.showSignature` puts lines of its own
+/// between those of a `log --format` (exploratory test, 12/26).
+const SAFE: [&str; 24] = [
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
@@ -50,6 +51,8 @@ const SAFE: [&str; 22] = [
     "color.status=false",
     "-c",
     "color.branch=false",
+    "-c",
+    "log.showSignature=false",
 ];
 /// Added unless the call talks to a remote with the person's own ssh and credential setup (a
 /// push): there they must stay, and the pin is what keeps them the person's.
@@ -438,6 +441,8 @@ mod tests {
                 "color.status=false",
                 "-c",
                 "color.branch=false",
+                "-c",
+                "log.showSignature=false",
                 "-c",
                 "core.sshCommand=ssh",
                 "-c",
