@@ -366,6 +366,11 @@ impl Trials {
                 worktree_path: path,
             });
         }
+        // Installing dependencies takes minutes: the person may have started the task meanwhile.
+        if let Err(e) = self.refuse_busy(task_id) {
+            self.undo_worktrees(&repo, &made).await;
+            return Err(e);
+        }
         let params = CreateTrialParams {
             task_id: task_id.to_owned(),
             brief_hash: hash(&snapshot),
