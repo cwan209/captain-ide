@@ -18,8 +18,8 @@ static END: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[。；;！!\n]|\
 /// Quoll offers to post without a question mark: "你同意的话我就发上去", "say so and I post it".
 static OFFERS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)[你您].{0,12}(?:同意|点头|确认|说|回|觉得|看过|没问题|没意见|可以|定).{0,12}(?:就|再|我).{0,12}(?:发|回复|贴)",
-        r"|(?:说|回)(?:一?[声句])?\s?[“「\x22']?(?:发|好|行|可以|同意).{0,12}我.{0,6}(?:发|回复|贴)",
+        r"(?i)[你您].{0,12}(?:同意|点头|确认|说|回|觉得|看过|没问题|没意见|可以|定).{0,12}(?:就|再|我).{0,12}(?:发|回复|贴|评论)",
+        r"|(?:说|回)(?:一?[声句])?\s?[“「\x22']?(?:发|好|行|可以|同意).{0,12}我.{0,6}(?:发|回复|贴|评论)",
         r"|\b(?:if you|once you|when you|say|your (?:ok|okay|yes|go-ahead))\b.{0,60}\b(?:post|send|reply)",
         r"|\b(?:post|send|reply)\b.{0,40}\b(?:if you|once you|when you|say|your (?:ok|okay|yes|go-ahead))\b"
     ))
@@ -91,6 +91,21 @@ pub fn offers(message: &str) -> bool {
     matches(&OFFERS, message)
 }
 
+/// Whether `message`, which Quoll wrote between a draft for the PR at `url` and the person's `words`,
+/// leaves it plain that they mean the draft: news of something else, or one more offer to post it.
+/// "嗯，就这么发吧" was refused since the news of a finished task had come in between (real Claude,
+/// 12/26). A mere "yes" may be for the news.
+#[must_use]
+pub fn is_aside(message: &str, words: &str, url: &str) -> bool {
+    let shows = message.lines().any(|l| l.trim_start().starts_with('>'));
+    let own = only_about(&own_lines(words), Action::Comment);
+    if shows || message.contains(['?', '？']) || !Action::Comment.asked_for(&spaced(&own)) {
+        return false;
+    }
+    let ours = url.rsplit('/').next().unwrap_or_default();
+    numbers(message).contains(ours) == offers(message)
+}
+
 /// The numbers of the PRs that `text` names.
 pub(super) fn numbers(text: &str) -> BTreeSet<&str> {
     [&NUMBER, &URL]
@@ -150,6 +165,27 @@ mod tests {
     const URL2: &str = "https://github.com/acme/app/pull/2";
     const TEXT: &str =
         "Yes, it stays. One catch for your count: from #3 on\nthe column has two uses.";
+
+    #[test]
+    fn news_between_a_draft_and_the_order_to_post_it_changes_nothing() {
+        let news = "[导出 CSV] 做完了，#3 的检查也过了。";
+        assert!(is_aside(news, "嗯，就这么发吧", URL2));
+        assert!(is_aside(
+            "#3 过了。Mira 那条你说一声“发”，我就评论到 #2 上。",
+            "发吧",
+            URL2
+        ));
+        for (message, words) in [
+            (news, "好"),
+            (news, "嗯"),
+            ("要合并 #3 吗？", "发吧"),
+            ("#2 又有新提交。", "发吧"),
+            ("#3 过了。你同意我就回复 Ana。", "发吧"),
+            ("改了一句：\n\n> Yes.", "发吧"),
+        ] {
+            assert!(!is_aside(message, words, URL2), "{message} {words}");
+        }
+    }
 
     #[test]
     fn a_yes_in_the_chat_posts_what_quoll_showed_right_before() {

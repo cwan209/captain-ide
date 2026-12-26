@@ -51,13 +51,31 @@ fn is_only_of_others(words: &str, url: &str) -> bool {
             .filter(|o| !o.trim().is_empty())
             .all(|o| Action::Merge.asked_for(o) && is_plain(o, Action::Merge))
     };
+    let holds_nothing = |s: &str| !matches(&NOT, &without(&PRAISE, s)) && !matches(&BEYOND, s);
     !sentences.is_empty()
         && sentences.iter().all(|s| {
             let named = numbers(s);
-            !named.is_empty() && !named.contains(ours) && (matches(&OF_IT, s) || is_order(s))
+            let known = || (matches(&OF_IT, s) || is_order(s)) && holds_nothing(s);
+            !named.is_empty() && !named.contains(ours) && (holds_it(s) || known())
         })
-        && !matches(&NOT, &without(&PRAISE, &own))
-        && !matches(&BEYOND, &own)
+}
+
+/// Whether `sentence` begins with a PR and holds up that one: "#8 我还要补一行，先别合" and "#1 等 Selma
+/// 点头再合", sent right after a click on other PRs, undid the click (real Claude, 12/26).
+fn holds_it(sentence: &str) -> bool {
+    static HOLDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^\s*(?:[\w.-]+/[\w.-]+)?#\d+(?:.*[\s，,、])?(?:这个|那个|还|暂时|先|你|都不急)*",
+            r"(?:(?:别|不要|不)(?:急着?)?合(?:并)?|放(?:着|一放)|等\s*[^，,]{1,20}(?:点头|同意|看过|看完|回复|确认|批准|通过)了?(?:以后|之后|后)?(?:再|才)(?:合(?:并)?|说))[了吧\s]*$|",
+            r"^\s*(?:please\s+)?(?:(?:don['’]?t|do not) merge|hold|leave)\s+#\d+(?:\s+(?:yet|open|for now))?\s*[.]?\s*$",
+        ))
+    });
+    static MORE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(
+            r"(?i)其[他它余]|剩|都|全|所有|每|一起|它|这[两三几些]|错|\b(?:all|both|others?|rest|it|them|too)\b",
+        )
+    });
+    matches(&HOLDS, sentence) && !matches(&MORE, sentence) && numbers(sentence).len() == 1
 }
 
 /// "#3!", sent alone after an order for the PR at `url`: the number was wrong.
@@ -92,6 +110,10 @@ mod tests {
             "合并 https://github.com/acme/app/pull/3",
             "#3 的标题改短一点。#4 检查过了吗？",
             "merge #3",
+            "#3 我还要补一行，先别合",
+            "#3 等 Selma 点头再合",
+            "#3 先放着。#4 没问题，合吧",
+            "don't merge #3 yet",
         ] {
             assert!(of_others(words), "{words}");
         }
@@ -110,6 +132,12 @@ mod tests {
             "改成合 #3",
             // The wrong number, or what this one has to do with the other.
             "打错了，是 #3",
+            "#3 先别合，都等一下",
+            "#3 合了再合",
+            "#3 先别合。这个也是",
+            "先别合，#3 有问题",
+            "#3 有冲突，先别合它们",
+            "#3 和 #4 等 Selma 点头再合，其他的也是",
             "是 #3",
             "#3!",
             "我说的是 #3",

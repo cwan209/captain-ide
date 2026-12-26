@@ -431,11 +431,11 @@ fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
     assert_eq!(agreed(&items, "Yes, it stays."), None, "once");
     items.truncate(2);
     items.insert(1, shown("m_3", "还有一件事。"));
-    assert_eq!(agreed(&items, "Yes, it stays."), None, "not the last");
+    assert!(agreed(&items, "Yes, it stays.").is_some(), "news of no PR");
     // Its list of PRs, renewed with the news, is no message to answer, unless it asks something.
     let listed = event(0, "pr-list m_3 -");
     for (body, heard) in [
-        ("#41 可以合了，#42 在等检查。", true),
+        ("#2 可以合了，#42 在等检查。", true),
         ("#41 可以合了，要合吗？", false),
         ("#41 可以合了。你同意我就回复 Ana。", false),
         ("#41 可以合了。\n\n> Yes, it goes.", false),
@@ -460,7 +460,7 @@ fn a_yes_to_the_words_shown_and_a_merge_go_in_one_message() {
         ("t", "已告诉用户。", true),
         ("t_2", "ok", true),
         ("t_2", "好的。", true),
-        ("t_2", "#41 又有新提交。", false),
+        ("t_2", "#2 又有新提交。", false),
     ] {
         items[1] = ends(turn, body);
         let found = agreed(&items, "Yes, it stays.");

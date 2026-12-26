@@ -9,7 +9,9 @@ use super::Captain;
 use super::pr::{DONE, FRESH_MS, PrOrder, spoken, squeezed};
 use super::pr_list::PR_LIST;
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, about, agrees_in_chat, agrees_to, offers, urls};
+use crate::domains::captain::pr_words::{
+    Action, about, agrees_in_chat, agrees_to, is_aside, offers, only_merges, urls,
+};
 
 /// Whether the person reads `m`, which Quoll wrote. Told of news, it speaks with `capi captain say`
 /// and then ends the turn with "ok": the chat leaves that out, and here it stood between a draft and
@@ -75,7 +77,10 @@ pub(super) fn agreed(
         .rev()
         .skip_while(|m| m.id != said.id)
         .skip(1)
-        .find(|m| spoken(m, items) || (is_read(m, items) && !is_mere_list(m, items)))
+        .find(|m| {
+            let aside = || is_mere_list(m, items) || is_aside(&m.body, &said.body, &p.url);
+            spoken(m, items) || (is_read(m, items) && !aside())
+        })
         .filter(|m| m.kind == CaptainMessageKind::AssistantText);
     if last.is_some_and(|m| agrees_in_chat(&said.body, &m.body, &p.url, text, &known))
         && !items.iter().any(|m| m.body == row)
@@ -87,7 +92,9 @@ pub(super) fn agreed(
     let (mine, others): (Vec<&Ask>, Vec<&Ask>) =
         (open.iter().filter(seen)).partition(|a| about(&a.body, &p.url, text).is_some());
     let shown = about(&mine.first()?.body, &p.url, text)?;
-    let others: Vec<&str> = others.iter().map(|a| a.body.as_str()).collect();
+    // A card about a merge has nothing to post (real Claude, 12/26).
+    let others = others.iter().map(|a| a.body.as_str());
+    let others: Vec<&str> = others.filter(|c| !only_merges(c)).collect();
     agrees_to(&said.body, &shown, &p.url, &others).then(|| said.id.clone())
 }
 

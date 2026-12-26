@@ -26,20 +26,26 @@ impl Main<'_> {
         Some(out.ok()?.stdout.trim().to_owned())
     }
 
-    /// The commit under `sha`, when `sha` is a merge of this branch into it made after `since_ms`.
+    /// The commit under `sha`, when `sha` is a merge of this branch with it made after `since_ms`.
     async fn brought_into(&self, sha: &str, since_ms: i64) -> Option<String> {
         let what = "[.commit.committer.date, .parents[].sha] | join(\" \")";
         let said = self.ask(&format!("commits/{sha}"), what).await?;
-        let [at, before, merged] = said.split(' ').collect::<Vec<_>>()[..] else {
+        let [at, first, second] = said.split(' ').collect::<Vec<_>>()[..] else {
             return None;
         };
         if ms_from_iso(at)? <= since_ms {
             return None;
         }
-        // Another branch would bring in work that they have not seen there.
-        let new = format!("compare/{}...{merged}", self.name);
-        let new = self.ask(&new, ".ahead_by").await?;
-        (new == "0").then(|| before.to_owned())
+        // Another branch would bring in work that they have not seen there. A task that solves the
+        // conflicts of the person's own PR starts from main and merges the PR in: its parents stand
+        // the other way round, and the person was asked again (real Claude, 12/26).
+        for (merged, before) in [(second, first), (first, second)] {
+            let new = format!("compare/{}...{merged}", self.name);
+            if self.ask(&new, ".ahead_by").await? == "0" {
+                return Some(before.to_owned());
+            }
+        }
+        None
     }
 }
 

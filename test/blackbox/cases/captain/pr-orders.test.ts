@@ -288,6 +288,7 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       await until(own, async () => (await rows(w)).some((m) => m.body === own));
     await tell(`${PR} 给 Ana 的草稿：\n\n> Yes, added.\n\n要我发到 #41 吗？`);
     await tell(`[#42](${STACKED}) 可以合了。`, '--pr-list');
+    await tell('[导出 CSV] 做完了，#42 的检查也过了。');
     await say(w, '嗯，就这么发吧');
     await order(w, `comment ${PR} --words '嗯，就这么发吧' --text 'Yes, added.'`);
     expect(writes(w)).toEqual([['pr', 'comment', PR, '--body=Yes, added.']]);
@@ -499,6 +500,18 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     solved(landed.mergeSha);
     expect(await click('')).toContain('after the person');
     const promise = ' If there are conflicts, I resolve them first, without asking you again.';
+    expect(await click(promise)).toContain('Merged');
+    // Solved in a task that began at main and merged the PR in.
+    w.github?.set([
+      {
+        ...pr,
+        headSha: 'd'.repeat(40),
+        parents: [landed.mergeSha, old],
+        ...newest,
+        earlier: [seen],
+      },
+      landed,
+    ]);
     expect(await click(promise)).toContain('Merged');
     solved(landed.mergeSha);
     await say(w, `merge ${url} now, and resolve any conflicts first`);

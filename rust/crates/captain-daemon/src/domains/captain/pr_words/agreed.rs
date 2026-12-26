@@ -70,6 +70,27 @@ pub fn agrees_to(words: &str, about: &str, url: &str, others: &[&str]) -> bool {
         && (named || others.is_empty())
 }
 
+/// Whether all that `card` asks is about merging, and it shows no words to post. What it says beside
+/// that may well name a reply that is still open.
+#[must_use]
+pub fn only_merges(card: &str) -> bool {
+    static ASKED: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[^。.！!？?；;\n]*[？?]"));
+    static POSTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(r"(?i)发|评论|留言|回复|回答|贴|\b(?:post|send|comment|reply|answer|publish|release)")
+    });
+    let asked: Vec<&str> = all(&ASKED)
+        .into_iter()
+        .flat_map(|r| r.find_iter(card))
+        .map(|m| m.as_str())
+        .collect();
+    let merges = |q: &&str| super::speaks_of_merging(q) && !matches(&POSTS, q);
+    !asked.is_empty()
+        && asked.iter().all(merges)
+        && !card
+            .lines()
+            .any(|l| l.trim_start().starts_with(['>', '"', '“']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +102,16 @@ mod tests {
         format!(
             "要在 acme/app#{n}（https://github.com/acme/app/pull/{n}）上用下面这段话回复 {who} 吗？\n\n拟发的评论：\n\"{TEXT}\""
         )
+    }
+
+    #[test]
+    fn a_card_about_a_merge_has_nothing_to_post() {
+        assert!(only_merges(&format!("合并 #3 和 #4？\n{URL}")));
+        let beside = format!("现在合并 #17 和 #18 吗？\nJudith 在 #19 的问题还没回复。\n{URL}");
+        assert!(only_merges(&beside));
+        assert!(!only_merges(&card("Ana", 3)));
+        assert!(!only_merges(&format!("合并 {URL} 并回复 Ana？")));
+        assert!(!only_merges("要发布 v2 吗？"));
     }
 
     #[test]
