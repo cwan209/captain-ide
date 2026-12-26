@@ -74,7 +74,7 @@ pub(super) fn early(
         .collect();
     (!open.is_empty()).then(|| {
         format!(
-            "## Not finished yet\n\nThese are still worked on; what you need of them was handed on and is on your branch:\n\n{}\n\nBuild on it and do not write or repair it yourself: tests and fixes for it still come from its own agent and are merged with your work at the end. Something you need is missing or wrong: log it on that task (`capi task log <its id> --kind note --text \"...\"`), go on with what does not need it, and say so when you hand over.",
+            "## Not finished yet\n\nThese are still worked on; what you need of them was handed on and is on your branch:\n\n{}\n\nBuild on it and do not write or repair it yourself: tests and fixes for it still come from its own agent and are merged with your work at the end. Something you need is missing or wrong: log it on that task (`capi task log <its id> --kind note --text \"...\"`), go on with what does not need it, and say so when you hand over. What checks the finished whole comes last: you are told when one of these is done and how to get its newest work.",
             open.join("\n")
         )
     })
@@ -92,12 +92,9 @@ impl Core {
         if next.is_empty() {
             return Ok(String::new());
         }
-        let list: Vec<String> = next
-            .iter()
-            .map(|t| format!("- {}: `capi task hand-on {id} --to {}`", t.title, t.id))
-            .collect();
+        let list: Vec<String> = next.iter().map(|t| format!("- {}", t.title)).collect();
         Ok(format!(
-            "\n\nThey need not wait until you are done. As soon as the part one of them builds on is there, builds and is committed, run its command and go on with the rest (your tests, corner cases, docs):\n\n{}\n\nThat task then starts beside you, from your commit. So write what others use first, and hand it on at the first commit they can start from. From then on leave its names, signatures, files and data as they are; what has to change all the same, log for the next tasks as above. A task that checks or joins the finished whole needs all of yours: do not hand on to it.",
+            "\n\nThese need not wait until you are done. Quoll starts them beside you from your first commit, a few seconds after you make it, while you go on:\n\n{}\n\nSo write what they use first, and commit it as soon as it is there and builds, before your tests, corner cases, page checks and docs. Commit nothing before that point, and leave no file out that the commit needs. From then on leave its names, signatures, files and data as they are; what has to change all the same, log for the next tasks as above.",
             list.join("\n")
         ))
     }

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use captain_core::domains::tasks::HandedOnParams;
-use captain_core::{Task, TaskIntent};
+use captain_core::{Task, TaskIntent, WorktreeRecord};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{OnBranch, Worktrees, lock_for};
@@ -21,6 +21,19 @@ pub struct Handed {
     pub to: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SoFar {
+    Nothing,
+    /// Its newest commit and when that was made; the branch it goes to does not have it.
+    New {
+        tip: String,
+        at: i64,
+    },
+    /// All is where others get it from, or its agent has something else checked out, as in the
+    /// middle of a rebase.
+    Unclear,
+}
+
 fn refuse(message: String, hint: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, message).with_hint(hint)
 }
@@ -29,6 +42,21 @@ impl Worktrees {
     /// Merges what `id` has committed into its parent's branch and lets `to` start on it; without
     /// `to`, all that wait for it.
     pub async fn hand_on(&self, id: &str, to: Option<&[String]>) -> Result<Handed, CaptainError> {
+        self.hand_on_what_is(id, to, false).await
+    }
+
+    /// The same for all that wait, of a worker that goes on writing: what it has not committed yet
+    /// stays with it.
+    pub async fn hand_on_commits(&self, id: &str) -> Result<Handed, CaptainError> {
+        self.hand_on_what_is(id, None, true).await
+    }
+
+    async fn hand_on_what_is(
+        &self,
+        id: &str,
+        to: Option<&[String]>,
+        goes_on: bool,
+    ) -> Result<Handed, CaptainError> {
         let task = self.task(id)?;
         let short = short_id(&task.id);
         if matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled) {
@@ -55,7 +83,11 @@ impl Worktrees {
         if let OnBranch::Stray(why) = self.settle_branch(&task.id).await? {
             return Err(refuse(why, "put your commits on the task's branch first"));
         }
-        let dirty = self.dirty_files(Path::new(&rec.path)).await?;
+        let dirty = if goes_on {
+            Vec::new()
+        } else {
+            self.dirty_files(Path::new(&rec.path)).await?
+        };
         if !dirty.is_empty() {
             let more = if dirty.len() > FILES { ", …" } else { "" };
             let files = dirty.iter().take(FILES).cloned().collect::<Vec<_>>();
@@ -113,6 +145,47 @@ impl Worktrees {
             commit,
             to: deps.into_iter().map(|d| d.blocked_id).collect(),
         })
+    }
+
+    /// What a task at work has committed that those waiting for it could start from.
+    pub async fn committed(&self, rec: &WorktreeRecord) -> Result<SoFar, CaptainError> {
+        let (repo, path) = (Path::new(&rec.repo), Path::new(&rec.path));
+        let head = self.raw(path, &["symbolic-ref", "--short", "HEAD"]).await;
+        if head.code != 0 || head.stdout.trim() != rec.branch {
+            return Ok(SoFar::Unclear);
+        }
+        let tip = self
+            .g(repo, &["rev-parse", &format!("refs/heads/{}", rec.branch)])
+            .await?;
+        let above = self.compared_with(repo, &rec.task_id).await?;
+        let newest = async |more: &[&str]| {
+            let mut args = vec!["log", "-1", "--no-merges", "--format=%ct", &tip, "--not"];
+            args.extend([rec.base_sha.as_str()]);
+            args.extend(more);
+            self.g(repo, &args).await
+        };
+        if let Ok(at) = newest(&[&above]).await?.trim().parse::<i64>() {
+            let at = at * 1000;
+            return Ok(SoFar::New { tip, at });
+        }
+        Ok(if newest(&[]).await?.trim().is_empty() {
+            SoFar::Nothing
+        } else {
+            SoFar::Unclear
+        })
+    }
+
+    /// The tasks a commit of `id` would let go on, as far as `id` holds them up.
+    pub async fn could_start_on(&self, id: &str) -> Result<Vec<String>, CaptainError> {
+        let task = self.task(id)?;
+        let Some(rec) = self.record_of(&task.id)?.filter(|_| !task.no_repo) else {
+            return Ok(Vec::new());
+        };
+        if task.parent_id.is_none() || self.is_pr_unit(&task)? {
+            return Ok(Vec::new());
+        }
+        let can = self.those_that_can(Path::new(&rec.repo), &task, None);
+        Ok(can.await?.into_iter().map(|t| t.id).collect())
     }
 
     /// Of the tasks that wait for `task`, those in `to` whose branch gets its work.
