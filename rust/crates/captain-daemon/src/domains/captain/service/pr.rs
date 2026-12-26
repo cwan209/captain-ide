@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Captain;
-use super::pr_after::after_checks;
+use super::pr_after::{after_checks, waits_for_checks};
 use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
@@ -102,6 +102,17 @@ pub(super) fn conflict(msg: String) -> CaptainError {
     CaptainError::new(ErrorCode::Conflict, msg)
 }
 
+/// What an order rests on.
+pub(super) struct Given {
+    /// The message or the card.
+    pub source: String,
+    pub at: i64,
+    /// Whether it says to solve conflicts first.
+    pub solves: bool,
+    /// Their words, when they ask for it once the checks have passed.
+    pub condition: Option<String>,
+}
+
 /// `text` with runs of white space as one space: a shell argument loses the line breaks.
 pub(super) fn squeezed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -116,7 +127,7 @@ fn is_choice(card: &Ask, answer: &str) -> bool {
 }
 
 /// How the row of an answer to `card` begins in the chat.
-fn row_of(card: &Ask) -> String {
+pub(super) fn row_of(card: &Ask) -> String {
     format!("Answer to your question {}:", short_id(&card.id))
 }
 
@@ -287,7 +298,7 @@ fn quote(text: &str) -> String {
 }
 
 /// How Captain asks for `p` on a card whose answer then counts.
-fn card_hint(p: &PrOrder) -> String {
+pub(super) fn card_hint(p: &PrOrder) -> String {
     let (verb, url) = (p.action.name(), &p.url);
     let (question, more) = match p.action {
         Action::Comment => (format!("Comment on {url}: <the full comment>"), true),
@@ -444,13 +455,15 @@ impl Captain {
         }
         let begun = self.pr_orders.lock().await;
         // An order given now goes first: those words are newer.
-        let (source, said_at, solves, condition, standing) = match self.ordered(p).await {
-            Ok((source, at, solves, condition)) => (source, at, solves, condition, None),
-            Err(no) => match self.standing_order(p)? {
-                Some(s) => (s.message.clone(), 0, false, None, Some(s)),
-                None => return Err(no),
+        let (given, standing) = match self.ordered(p).await {
+            Ok(given) => (given, None),
+            Err(no) => match (self.kept_green(p)?, self.standing_order(p)?) {
+                (Some(given), _) => (given, None),
+                (None, Some(s)) => (s.given(), Some(s)),
+                (None, None) => return Err(no),
             },
         };
+        let source = given.source.as_str();
         let seen = look(&p.url).await?;
         let (action, url) = (p.action.name(), p.url.as_str());
         let row = format!("{DONE}{action} {url} {source}");
@@ -461,11 +474,13 @@ impl Captain {
         // GitHub takes comments on a PR that is over. An answer to a reviewer waited on its card while
         // the PR was merged, and was lost (real Claude, 12/26).
         if !done && seen.state != "OPEN" && p.action != Action::Comment {
+            self.merge_green.over(url);
             let state = seen.state.to_lowercase();
             return Err(conflict(format!("this PR is already {state}")));
         }
-        if let Some(said) = condition.filter(|_| !done) {
-            self.passed_as_asked(url, &seen, &said)?;
+        if let Some(said) = given.condition.as_ref().filter(|_| !done) {
+            self.merge_green.keep(url, &given, said);
+            self.passed_as_asked(url, &seen, said)?;
         }
         let own = self.opened(url)?;
         if let (Some(s), false) = (&standing, done) {
@@ -482,7 +497,7 @@ impl Captain {
         }
         let judged =
             !done && standing.is_none() && matches!(p.action, Action::Merge | Action::Approve);
-        let since = (said_at, solves && own);
+        let since = (given.at, given.solves && own);
         if judged && grew(&self.opts.home, url, &seen, since).await? {
             let why = "Not done: the PR has a commit from after the person's words.";
             return Err(conflict(why.to_owned()).with_hint(card_hint(p)));
@@ -510,6 +525,7 @@ impl Captain {
             "PR order of the person carried out"
         );
         if matches!(p.action, Action::Merge | Action::Close) {
+            self.merge_green.over(url);
             self.rt.bus.emit(&PrMoved);
         }
         if p.action == Action::Comment {
@@ -601,28 +617,19 @@ impl Captain {
 
     /// The person's message or card that asks for `p`, when they wrote it, whether it says to solve
     /// conflicts first, and its words when they ask for it once the checks have passed.
-    async fn ordered(
-        &self,
-        p: &PrOrder,
-    ) -> Result<(String, i64, bool, Option<String>), CaptainError> {
+    async fn ordered(&self, p: &PrOrder) -> Result<Given, CaptainError> {
         let mut page = self.history(&CaptainHistoryParams {
             cursor: None,
             limit: Some(200),
         })?;
-        let after = after_checks(&page.items, p);
-        let (p, condition) = match &after {
-            Some((read, order, said)) => {
-                page.items.clone_from(read);
-                (order, Some(said.clone()))
-            }
-            None => (p, None),
-        };
         let answered = AskListParams {
             state: Some(AskState::Answered),
             route_to: Some("user".into()),
             ..AskListParams::default()
         };
-        let cards = self.store.query(|c| c.ask_all(&answered))?;
+        let mut cards = self.store.query(|c| c.ask_all(&answered))?;
+        let after = after_checks(&mut page.items, &mut cards, p);
+        let p = after.as_ref().map_or(p, |a| &a.order);
         let now = self.rt.clock.now_ms();
         let mut found = order(
             &page.items,
@@ -659,9 +666,17 @@ impl Captain {
         let at = at.and_then(ms_from_iso).unwrap_or_default();
         let solves = said.is_some_and(says_to_solve)
             || (message.is_none() && card.is_some_and(|a| promises_to_solve(&a.body)));
-        // On a card or in a later message they may have said it without one.
-        let condition = condition.filter(|m| m.id == id).map(|m| m.body);
-        Ok((id, at, solves, condition))
+        // Only what they said later without one is free of it.
+        let condition = (after
+            .filter(|a| a.source == id || at <= a.at)
+            .map(|a| a.said))
+        .or_else(|| card.and_then(waits_for_checks));
+        Ok(Given {
+            source: id,
+            at,
+            solves,
+            condition,
+        })
     }
 }
 

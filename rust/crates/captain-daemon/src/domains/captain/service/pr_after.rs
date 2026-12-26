@@ -1,38 +1,91 @@
 //! An order to merge a PR once its checks have passed, carried out when they have.
 
-use captain_core::CaptainMessage;
+use std::sync::LazyLock;
+
+use captain_core::{Ask, CaptainMessage};
 use captain_protocol::CaptainError;
+use regex::Regex;
 
 use super::Captain;
-use super::pr::{PrOrder, Seen, conflict, spoken, squeezed};
+use super::pr::{PrOrder, Seen, conflict, row_of, spoken, squeezed};
+use crate::clock::ms_from_iso;
 use crate::domains::captain::pr_words::{Action, awaits_checks, once_passed};
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::pr_key_of;
 
-/// The chat and the order as they read once the checks have passed, and the person's message that
-/// has the condition; `None` when the message that `p` rests on has none.
+/// An order as it reads once the checks have passed.
+pub(super) struct After {
+    pub order: PrOrder,
+    /// The message or the card that has the condition, and its words.
+    pub source: String,
+    pub said: String,
+    /// When they said it.
+    pub at: i64,
+}
+
+/// Whether the person was asked about "now": the condition of the card is what they passed over.
+static AT_ONCE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?i)现在|马上|立刻|仍|还是|照样|\b(?:now|anyway|right away|all the same)\b").ok()
+});
+
+/// The words of `card`, which the person answered with a plain yes, when it asks about a merge
+/// after the checks: "检查过了就合并 #2，好吗？".
+pub(super) fn waits_for_checks(card: &Ask) -> Option<String> {
+    let answer = card.answer.as_deref().unwrap_or_default();
+    let at_once = AT_ONCE.as_ref().is_none_or(|re| re.is_match(answer));
+    let first = card.body.lines().find(|l| !l.trim().is_empty())?;
+    let asked = first.replace(['?', '？'], " ");
+    (!at_once && once_passed(&asked).is_some()).then(|| answer.to_owned())
+}
+
+/// `p` without the condition, which is also taken out of `items` or `cards`, where the person said
+/// it; `None` when what `p` rests on has none.
 pub(super) fn after_checks(
-    items: &[CaptainMessage],
+    items: &mut [CaptainMessage],
+    cards: &mut [Ask],
     p: &PrOrder,
-) -> Option<(Vec<CaptainMessage>, PrOrder, CaptainMessage)> {
+) -> Option<After> {
     let words = squeezed(&p.words);
     if p.action != Action::Merge || words.is_empty() {
         return None;
     }
-    let holds = |m: &&CaptainMessage| spoken(m, items) && squeezed(&m.body).contains(&words);
-    let said = items.iter().rev().find(holds)?;
-    let plain = once_passed(&said.body)?;
-    let mut read = items.to_vec();
-    read.iter_mut()
-        .filter(|m| m.id == said.id)
-        .for_each(|m| m.body.clone_from(&plain));
+    let has = |text: &str| squeezed(text).contains(&words);
+    // The row of an answer has the question in it too: the card is read below.
+    let typed = |m: &CaptainMessage| {
+        spoken(m, items) && has(&m.body) && !cards.iter().any(|a| m.body.starts_with(&row_of(a)))
+    };
+    let message = items.iter().rposition(typed);
+    let card = (cards.iter().enumerate())
+        .filter(|(_, a)| a.closed_by.as_deref() == Some("user"))
+        .filter(|(_, a)| a.answer.as_deref().is_some_and(has))
+        .max_by(|(_, a), (_, b)| a.answered_at.cmp(&b.answered_at))
+        .map(|(i, _)| i);
+    let newer = match (message, card) {
+        (Some(m), Some(c)) => cards[c].answered_at.as_deref() > Some(items[m].created_at.as_str()),
+        _ => message.is_none(),
+    };
+    let (source, at, text) = if newer {
+        let a = &mut cards[card?];
+        let at = a.answered_at.as_deref().and_then(ms_from_iso);
+        (a.id.clone(), at, a.answer.as_mut()?)
+    } else {
+        let m = &mut items[message?];
+        (m.id.clone(), ms_from_iso(&m.created_at), &mut m.body)
+    };
+    let plain = once_passed(text)?;
+    let said = std::mem::replace(text, plain.clone());
     let order = PrOrder {
         url: p.url.clone(),
         action: p.action,
         words: plain,
         text: None,
     };
-    Some((read, order, said.clone()))
+    Some(After {
+        order,
+        source,
+        said,
+        at: at.unwrap_or_default(),
+    })
 }
 
 impl Captain {
@@ -63,5 +116,54 @@ impl Captain {
             "Not done: the person wants this merged once its checks have passed, and {what}."
         ))
         .with_hint(then.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const URL: &str = "https://github.com/acme/app/pull/2";
+
+    fn card(body: &str, answer: &str) -> Ask {
+        serde_json::from_value(json!({
+            "id": "a_1", "author": "captain", "kind": "question", "body": body,
+            "routeTo": "user", "state": "answered", "answer": answer, "closedBy": "user",
+            "createdAt": "2026-12-26T01:00:00Z", "answeredAt": "2026-12-26T01:01:00Z",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_choice_on_a_card_can_have_the_condition() {
+        let p = PrOrder {
+            url: URL.into(),
+            action: Action::Merge,
+            words: "检查通过后合并 #2".into(),
+            text: None,
+        };
+        let mut cards = [card(&format!("合并 {URL} 吗？"), "检查通过后合并 #2")];
+        let after = after_checks(&mut [], &mut cards, &p).unwrap();
+        assert_eq!(
+            (after.source.as_str(), &*after.said),
+            ("a_1", "检查通过后合并 #2")
+        );
+        assert_eq!(cards[0].answer.as_ref(), Some(&after.order.words));
+        assert!(!after.order.words.contains("检查"));
+        let mut plain = [card(&format!("合并 {URL} 吗？"), "合并 #2")];
+        assert!(after_checks(&mut [], &mut plain, &p).is_none());
+    }
+
+    #[test]
+    fn a_yes_to_a_card_with_the_condition_waits_too() {
+        let waits = |body: &str, answer: &str| waits_for_checks(&card(body, answer)).is_some();
+        assert!(waits(
+            "#2 检查过了就合并？\nhttps://github.com/acme/app/pull/2",
+            "合并"
+        ));
+        assert!(!waits("#2 检查过了就合并？", "现在就合并"));
+        assert!(!waits("合并 #2？", "合并"));
     }
 }

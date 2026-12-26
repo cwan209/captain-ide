@@ -36,7 +36,7 @@ pub fn undoes(later: &str, action: Action, url: &str) -> bool {
 /// each is an order to merge those or asks for something of theirs: "#3 绿了就合，#4 一样", sent as
 /// "Merge #2" was clicked, undid that click (real Claude, 12/26). Nothing else will do: "打错了，是
 /// #3" names only the other one too, and means that this one must not be merged.
-fn is_only_of_others(words: &str, url: &str) -> bool {
+pub(super) fn is_only_of_others(words: &str, url: &str) -> bool {
     let own = own_lines(words);
     let ours = url.rsplit('/').next().unwrap_or_default();
     let sentences: Vec<&str> = own
@@ -79,7 +79,7 @@ fn holds_it(sentence: &str) -> bool {
 }
 
 /// "#3!", sent alone after an order for the PR at `url`: the number was wrong.
-fn is_other_number(words: &str, url: &str) -> bool {
+pub(super) fn is_other_number(words: &str, url: &str) -> bool {
     static NUMBER_ONLY: LazyLock<Option<Regex>> =
         LazyLock::new(|| regex(r"^[\s*]*(?:[\w.-]+/[\w.-]+)?#\d+[\s*!！。.]*$"));
     let own = own_lines(words);

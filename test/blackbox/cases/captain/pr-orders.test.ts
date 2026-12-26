@@ -232,6 +232,51 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     expect(await merge()).toContain('已合并');
   });
 
+  // Real Claude, 12/26: four of five such orders were gone when the checks had passed.
+  describe('"merge it once it is green" is kept until then', () => {
+    const begin = async () => {
+      const w = await start();
+      await w.capJson`source add gh-mine --kind github-pr`;
+      const seen = async (checks: 'PENDING' | 'SUCCESS') => {
+        w.github?.set([{ repo: 'acme/app', number: 41, title: 'Spacing', checks }]);
+        await w.capJson`source poll gh-mine`;
+      };
+      await seen('PENDING');
+      await say(w, `${PR} 这个`);
+      return { w, seen };
+    };
+
+    test('through any talk about other things, not through a "wait"', async () => {
+      const { w, seen } = await begin();
+      const merge = () => order(w, `merge ${PR} --words '#41 绿了就合'`);
+      await say(w, '#41 绿了就合');
+      expect(await merge()).toContain('You get a message');
+      for (const other of ['页脚改深一点', '#40 的标题改短一点', '再加个目录', '谢谢', '好', '行'])
+        await say(w, other);
+      await seen('SUCCESS');
+      await say(w, '先别合');
+      const held = await merge();
+      expect(held).toContain('先别合');
+      expect(held).toContain('ask create');
+      expect(writes(w)).toEqual([]);
+      await say(w, '#41 绿了就合');
+      expect(await merge()).toContain('已合并');
+      expect(writes(w).map((a) => a.slice(0, 3))).toEqual([['pr', 'merge', PR]]);
+    });
+
+    test('also when it is a choice on a card', async () => {
+      const { w, seen } = await begin();
+      const card = `ask create '合并 ${PR} 吗？' --route-to user --options '绿了就合 #41' --options 先放着`;
+      const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
+      await w.capJson`ask answer ${id} --text ${'绿了就合 #41'}`;
+      const merge = () => order(w, `merge ${PR} --words '绿了就合 #41'`);
+      expect(await merge()).toContain('have not yet');
+      for (const other of ['页脚改深一点', '再加个目录', '#40 先放着']) await say(w, other);
+      await seen('SUCCESS');
+      expect(await merge()).toContain('已合并');
+    });
+  });
+
   // Real Claude, 12/25: Quoll names its buttons itself, and three clicks posted nothing.
   test('a comment goes out with one click, whatever its button says', async () => {
     const w = await start();

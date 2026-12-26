@@ -15,7 +15,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 
 use super::Captain;
-use super::pr::{conflict, gh, spoken, squeezed};
+use super::pr::{Given, conflict, gh, spoken, squeezed};
 use super::pr_list::LOOK_BACK;
 use super::pr_promised::Kept;
 use super::pr_when_ready::HOLDS;
@@ -42,6 +42,18 @@ pub(super) struct Standing {
     /// The task that has the PR, and the top one it belongs to.
     task: String,
     pub root: String,
+}
+
+impl Standing {
+    /// What the PR is judged by is the check of its task (`ready_for`), not when they said it.
+    pub(super) fn given(&self) -> Given {
+        Given {
+            source: self.message.clone(),
+            at: 0,
+            solves: false,
+            condition: None,
+        }
+    }
 }
 
 /// How the task of such words stands.
