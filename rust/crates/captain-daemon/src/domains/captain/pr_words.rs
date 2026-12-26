@@ -11,6 +11,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use beside::without_kept_back;
+use either_or::chosen;
 use except::without_left_out;
 use given::is_given_to;
 use held::is_held;
@@ -41,6 +42,7 @@ mod awaits;
 mod beside;
 mod both;
 mod corrected;
+mod either_or;
 mod except;
 mod given;
 mod held;
@@ -481,6 +483,9 @@ pub fn card_refusal(
         },
         None => question.to_owned(),
     };
+    let one_of_two = text.is_none().then(|| chosen(question, answer, action));
+    let one_of_two = one_of_two.flatten();
+    let question = one_of_two.as_deref().unwrap_or(question);
     let of_it = is_card_of(&about, url)
         || (text.is_none() && is_named(question, url) && is_list(question, action));
     if !of_it {

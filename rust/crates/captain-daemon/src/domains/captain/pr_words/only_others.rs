@@ -39,8 +39,11 @@ static HOW_IT_STANDS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
-/// Whether all that the person typed is such questions.
+/// Whether all that the person typed is such questions, or where their PRs are.
 pub(super) fn only_asks(words: &str) -> bool {
+    if tells_where(words) {
+        return true;
+    }
     let own = own_lines(words);
     let mut sentences = own
         .split(['。', '！', '!', '？', '?', '；', ';', '\n'])
@@ -58,6 +61,34 @@ static ASK_ON_A_CARD: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r",\s*(?:please\s+)?(?:(?:give|send|show) me\s+)?(?:one|a|a single) card(?: for (?:both|all|them|all of them))?(?:,?\s*please)?\s*(?:$|(?P<stop>[.;!\n]))",
     ))
 });
+
+/// "#58 也给我张卡片，一起点", "#54 和 #55 分两张卡片给我": no more than a wish for a card. The first undid the
+/// clicks on two other PRs (real Claude, 12/26).
+fn wants_a_card(sentence: &str) -> bool {
+    static CARD: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)(?:给|发|出|开|做|弄|放).{0,8}(?:卡片|卡)|卡片.{0,4}给我|",
+            r"\b(?:give|send|show|make) (?:me )?.{0,12}\bcards?\b|\bcards? for\b",
+        ))
+    });
+    static THIS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(r"(?i)它|[这那]个|跟|错|不对|\b(?:it|this|that|them|wrong|sorry|meant?)\b")
+    });
+    matches(&CARD, sentence) && !matches(&THIS, sentence)
+}
+
+/// "<link> ，另外两个也在这个仓库", the answer to Quoll's question where the PRs are. It undid the three
+/// orders it was asked for (real Claude, 12/26).
+fn tells_where(words: &str) -> bool {
+    static WHERE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        regex(concat!(
+            r"(?i)^[\s，,、。]*(?:(?:https://[\w./-]+/pull/\d+|(?:[\w.-]+/[\w.-]+)?#\d+)[\s，,、。和跟与]*)*",
+            r"(?:(?:另外|其[他它余]|剩下|[那这])?的?(?:[两俩二三四五六七八九十几]个?)?\s*(?:prs?)?\s*(?:也|都|全)*是?在\s*(?:[这那]|同一)?个?\s*(?:[\w.-]+/)?[\w.-]*\s*(?:仓库|repo)里?(?:的|面)?|",
+            r"(?:(?:and )?(?:the )?(?:others?|rest|all|both|other two)(?: of them)? )?(?:is|are)?\s*(?:also |all |both )*in (?:the same|this|that) repo(?:sitory)?(?: too)?)[\s。.!！]*$",
+        ))
+    });
+    matches(&WHERE, own_lines(words).trim())
+}
 
 /// The person's own lines without how they want to be asked, where that follows what about.
 pub(super) fn without_card_wish(words: &str) -> String {
@@ -107,6 +138,7 @@ pub(super) fn is_only_of_others(words: &str, url: &str) -> bool {
             let order = as_order(s);
             let known = || {
                 is_same_too(s)
+                    || wants_a_card(s) && holds_nothing(s)
                     || matches(&OF_IT, s) && holds_nothing(s)
                     || is_order(&order) && holds_nothing(&order)
             };
@@ -160,6 +192,10 @@ mod tests {
         for words in [
             "现在还有哪些 PR 没合？",
             "还有哪些没合？",
+            "https://github.com/acme/app/pull/18 ，另外两个也在这个仓库",
+            "https://github.com/acme/app/pull/17，都在这个仓库",
+            "都在 acme/app 仓库里",
+            "the others are in the same repo",
             "还有几个 PR 开着？",
             "哪些可以合？",
             "#18、#19、#20 检查都过了吗？",
@@ -176,6 +212,9 @@ mod tests {
             "为什么 #17 要合？",
             "#17 检查过了吗，没过就别合",
             "哪些不该合？",
+            "https://github.com/acme/app/pull/18，先别合",
+            "https://github.com/acme/app/pull/18 ，另外两个不在这个仓库",
+            "https://github.com/acme/app/pull/18 才对",
             "What is #17 for?",
         ] {
             assert!(undoes(words, Action::Merge, url), "{words}");
@@ -200,6 +239,9 @@ mod tests {
             "#3 和 #4 绿了就合，给我张卡片",
             "merge #3 and #4, one card for both please",
             "#38 也一样",
+            "#58 也给我张卡片，一起点",
+            "#54 和 #55 分两张卡片给我",
+            "give me a card for #3",
         ] {
             assert!(of_others(words), "{words}");
         }
@@ -237,6 +279,10 @@ mod tests {
             "跟 #3 一起合",
             "it breaks #3",
             "给我一张卡片，我一起点",
+            "#3 给我张卡片，其他的先放着",
+            "#3 先给我张卡片",
+            "打错了，是 #3，给我张卡片",
+            "#3 给我张卡片，跟它一起点",
             "合并 #3，给我一张卡片，跟它一起点",
             "#3 检查通过后都合",
             "#3 和 #4 检查通过后再合，其他的也是",
