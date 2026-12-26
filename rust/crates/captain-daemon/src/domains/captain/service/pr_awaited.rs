@@ -5,8 +5,8 @@ use captain_core::domains::captain::CaptainHistoryParams;
 use captain_core::{CaptainMessage, CaptainMessageKind, Core, Origin};
 use captain_protocol::CaptainError;
 
-use super::pr::DONE;
-use super::pr_list::{LOOK_BACK, PASSED, how, prs_named};
+use super::pr::{DONE, row_of};
+use super::pr_list::{AT_HAND_MS, LOOK_BACK, PASSED, how, prs_named};
 use crate::clock::ms_from_iso;
 use crate::domains::captain::pr_words::awaits_checks;
 use crate::domains::sources::pr_checks::last_seen;
@@ -57,11 +57,40 @@ fn over(key: &str, how: Option<&PrStatus>) -> String {
     format!("{key} {how}, before its checks passed, {WAITS}")
 }
 
+/// The PR of `keys` whose checks the person waits for, as they said in the chat lately.
+pub(in crate::domains) fn is_waited_for(
+    c: &Core,
+    keys: &[&String],
+    now_ms: i64,
+) -> Result<bool, CaptainError> {
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let page = c.captain_history(&CaptainHistoryParams {
+        limit: Some(LOOK_BACK),
+        cursor: None,
+    })?;
+    let lately =
+        |m: &&CaptainMessage| ms_from_iso(&m.created_at).is_some_and(|at| now_ms - at < AT_HAND_MS);
+    let theirs =
+        |m: &&CaptainMessage| m.origin == Origin::User && m.kind == CaptainMessageKind::UserText;
+    let mut said = page.items.iter().rev().take_while(lately).filter(theirs);
+    Ok(said.any(|m| keys.iter().any(|key| awaits_checks(&m.body, key))))
+}
+
 /// What the chat agent reads when the checks of the PR `key` ended at `at`, or the PR itself, after
 /// the person asked in the chat to hear it. Passed or over is told once for each time they ask, and
 /// failed once before that: nobody said so, and they went on waiting (exploratory test, 12/25).
 /// `None` when they did not ask.
-pub(super) fn asked_for(c: &Core, key: &str, at: i64) -> Result<Option<String>, CaptainError> {
+/// `kept`: the message or card with an order kept for then, whether or not it names the PR.
+pub(super) fn asked_for(
+    c: &Core,
+    key: &str,
+    at: i64,
+    kept: Option<&str>,
+) -> Result<Option<String>, CaptainError> {
+    let ordered =
+        |m: &CaptainMessage| kept.is_some_and(|id| m.id == id || m.body.starts_with(&row_of(id)));
     let page = c.captain_history(&CaptainHistoryParams {
         limit: Some(LOOK_BACK),
         cursor: None,
@@ -81,7 +110,7 @@ pub(super) fn asked_for(c: &Core, key: &str, at: i64) -> Result<Option<String>, 
         }
         told_failed |= m.body.contains(&failed);
         let before = ms_from_iso(&m.created_at).is_some_and(|said| said < at);
-        if m.origin != Origin::User || !before || !awaits_checks(&m.body, key) {
+        if m.origin != Origin::User || !before || !(awaits_checks(&m.body, key) || ordered(m)) {
             continue;
         }
         let pr = last_seen(c, key)?;

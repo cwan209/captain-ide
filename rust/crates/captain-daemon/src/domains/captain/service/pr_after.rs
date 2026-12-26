@@ -9,7 +9,7 @@ use regex::Regex;
 use super::Captain;
 use super::pr::{PrOrder, Seen, conflict, row_of, spoken, squeezed};
 use crate::clock::ms_from_iso;
-use crate::domains::captain::pr_words::{Action, awaits_checks, once_passed};
+use crate::domains::captain::pr_words::{Action, once_passed};
 use crate::domains::sources::pr_checks::last_seen;
 use crate::domains::sources::pr_status::pr_key_of;
 
@@ -52,7 +52,9 @@ pub(super) fn after_checks(
     let has = |text: &str| squeezed(text).contains(&words);
     // The row of an answer has the question in it too: the card is read below.
     let typed = |m: &CaptainMessage| {
-        spoken(m, items) && has(&m.body) && !cards.iter().any(|a| m.body.starts_with(&row_of(a)))
+        spoken(m, items)
+            && has(&m.body)
+            && !cards.iter().any(|a| m.body.starts_with(&row_of(&a.id)))
     };
     let message = items.iter().rposition(typed);
     let card = (cards.iter().enumerate())
@@ -90,14 +92,10 @@ pub(super) fn after_checks(
 
 impl Captain {
     /// Refuses while the checks of the commit that `seen` has as its newest have not passed.
-    pub(super) fn passed_as_asked(
-        &self,
-        url: &str,
-        seen: &Seen,
-        said: &str,
-    ) -> Result<(), CaptainError> {
+    pub(super) fn passed_as_asked(&self, url: &str, seen: &Seen) -> Result<(), CaptainError> {
         let key = pr_key_of(url).unwrap_or_default();
         let status = self.store.query(|c| last_seen(c, &key))?;
+        let is_read = status.is_some();
         // One seen before the last push says nothing about what would be merged.
         let checks = status
             .filter(|s| s.head_sha == seen.head_ref_oid)
@@ -107,8 +105,9 @@ impl Captain {
             Some("FAILURE" | "ERROR") => "one has failed",
             _ => "they have not yet, as far as Quoll has seen",
         };
-        let then = if awaits_checks(said, &key) {
-            "You get a message as soon as they have: run this again then. Do not ask the person"
+        // One that no source reads brings no news.
+        let then = if is_read {
+            "You get a message as soon as they have: run this again then, with the same --words. Do not ask the person, and promise nothing more"
         } else {
             "Run this again when they have. Do not ask the person"
         };

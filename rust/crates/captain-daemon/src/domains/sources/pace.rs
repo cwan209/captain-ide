@@ -10,7 +10,7 @@ use captain_protocol::CaptainError;
 
 use super::pr_status::pr_status_of;
 use crate::clock::ms_from_iso;
-use crate::domains::captain::prs_at_hand;
+use crate::domains::captain::{is_waited_for, prs_at_hand};
 use crate::domains::scheduler::after_merge;
 use crate::domains::subscriptions::pr_links::prs_in;
 
@@ -25,17 +25,25 @@ pub(super) const QUICK_MS: f64 = 60_000.0;
 const NEW_PR_MS: i64 = 5 * 60_000;
 
 /// Whether something waits for what this source would say next about a PR Captain opened: its checks
-/// run, it stands in the list the chat agent gave the person, or it is done and open while its tree
+/// run, the person waits for them, it stands in the list the chat agent gave the person, or it is done and open while its tree
 /// goes on.
 pub(super) fn is_awaited(c: &Core, source: &Source, now_ms: i64) -> Result<bool, CaptainError> {
     let prs = c.artifact_list(&ArtifactListParams {
         kind: Some("pr".into()),
         ..ArtifactListParams::default()
     })?;
+    let seen: BTreeMap<String, ItemState> = c.source_items(&source.id)?;
+    // Also the person's own PR, which Quoll did not open.
+    let unmerged: Vec<&String> = (seen.iter())
+        .filter(|(_, it)| pr_status_of(&it.snapshot).is_some_and(|s| s.state == "OPEN"))
+        .map(|(key, _)| key)
+        .collect();
+    if is_waited_for(c, &unmerged, now_ms)? {
+        return Ok(true);
+    }
     if prs.is_empty() {
         return Ok(false);
     }
-    let seen: BTreeMap<String, ItemState> = c.source_items(&source.id)?;
     let mut waited_for = after_merge::prs_waited_for(c)?;
     waited_for.extend(prs_at_hand(c, now_ms)?);
     let open = |key: &String| {

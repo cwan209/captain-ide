@@ -39,7 +39,7 @@ const QUIET_MS: i64 = 15_000;
 const AT_MOST_MS: i64 = 60_000;
 /// How long a list waits for GitHub's word on its PRs.
 const LOOK: Duration = Duration::from_secs(8);
-const AT_HAND_MS: i64 = 2 * 3_600_000;
+pub(super) const AT_HAND_MS: i64 = 2 * 3_600_000;
 
 const MERGED: &str = "is merged";
 pub(super) const PASSED: &str = "its checks passed";
@@ -483,7 +483,9 @@ impl Captain {
             // Those the person asked for are told as that, not once more with the list.
             let mut rest = passed.clone();
             for (key, at) in &passed {
-                if let Some(text) = asked_for(c, key, *at)? {
+                if let Some(text) =
+                    asked_for(c, key, *at, self.merge_green.source_of(key).as_deref())?
+                {
                     rest.remove(key);
                     asked.push(text);
                 }
