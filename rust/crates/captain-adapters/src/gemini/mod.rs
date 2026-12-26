@@ -67,6 +67,10 @@ impl Adapter for Gemini {
         }
     }
 
+    fn names_own_session(&self) -> bool {
+        true
+    }
+
     fn tools_outlive_turns(&self) -> bool {
         true
     }
