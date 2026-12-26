@@ -8,11 +8,12 @@ use captain_core::{RecordWorktreeParams, TrialState};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
-use super::pin::{check_registered, check_registered_as, pin_repo};
+use super::pin::{check_registered, check_registered_as, pin_repo, pin_worktree, pin_worktree_as};
 use super::saved::Snapshot;
 use super::{
     EnsuredWorktree, OnBranch, Worktrees, is_trial_branch, lock_for, same_path, validation,
 };
+use crate::domains::git::cmd::{GitOptions, GitPin, git_ok};
 
 fn cleaned_up(branch: &str) -> CaptainError {
     CaptainError::new(
@@ -346,15 +347,18 @@ impl Worktrees {
         if self.branch_at(repo, path).await.as_deref() != Some(from) {
             return Ok(());
         }
-        // Through the repository: git does not run in a directory that is not recorded yet.
+        // Pinned here: nothing is recorded for the directory yet.
         let moved = self.moved_variant_name(task_id, repo, path);
-        let name = moved.or_else(|| path.file_name().map(OsString::from));
-        let head = format!(
-            "worktrees/{}/HEAD",
-            name.unwrap_or_default().to_string_lossy()
-        );
+        let pin = match &moved {
+            Some(name) => pin_worktree_as(repo, path, name),
+            None => pin_worktree(repo, path),
+        };
+        let options = GitOptions {
+            pin: Some(pin.unwrap_or_else(GitPin::Refused)),
+            ..self.git_options(repo)
+        };
         let to = format!("refs/heads/{to}");
-        self.g(repo, &["symbolic-ref", &head, &to]).await?;
+        git_ok(path, &["symbolic-ref", "HEAD", &to], &options).await?;
         Ok(())
     }
 
