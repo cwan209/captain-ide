@@ -21,12 +21,14 @@ pub fn verifier_model(cfg: &DaemonConfig) -> String {
 }
 
 /// The model of a check where a mistake costs a lot (`service/careful.rs`): `CAPTAIN_VERIFIER_MODEL`
-/// when it is set, else sonnet. Of the engine of a photo library with a known fault, two checks each
-/// (12/26): haiku found it never, sonnet and opus always, for $0.15, $0.68 and $1.25 a check.
+/// when it is set, else sonnet, and opus for the `last` one of a tree. Of the engine of a photo
+/// library with a known fault, two checks each (12/26): haiku never found it, sonnet and opus always,
+/// for $0.15, $0.68 and $1.25 a check. Of the whole library only opus was tried, and found it.
 #[must_use]
-pub fn careful_model(cfg: &DaemonConfig) -> String {
+pub fn careful_model(cfg: &DaemonConfig, last: bool) -> String {
+    let usual = if last { "opus" } else { "sonnet" };
     cfg.var("CAPTAIN_VERIFIER_MODEL")
-        .unwrap_or("sonnet")
+        .unwrap_or(usual)
         .to_owned()
 }
 

@@ -145,10 +145,11 @@ impl Verify {
 
     /// The model where nobody chose one.
     pub(super) fn own_choice(&self, task: &Task) -> Result<String, CaptainError> {
-        Ok(if self.is_careful(task)? {
-            careful_model(&self.rt.config)
-        } else {
+        let marked = self.store.query(|c| marked(c, task))?;
+        Ok(if marked.is_empty() {
             self.model.clone()
+        } else {
+            careful_model(&self.rt.config, marked.iter().any(|t| t.id != task.id))
         })
     }
 

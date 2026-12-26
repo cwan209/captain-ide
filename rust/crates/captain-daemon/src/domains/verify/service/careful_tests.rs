@@ -69,7 +69,7 @@ async fn work_that_can_lose_something_gets_a_stronger_check() {
     assert!(run.brief.contains(ALONE), "{}", run.brief);
     // The last look before the person, at a tree with such a part.
     let run = check_of(&h, &library).await;
-    assert_eq!(run.model, "sonnet");
+    assert_eq!(run.model, "opus");
     let told = run.brief.split(WHOLE).nth(1).unwrap();
     assert!(told.trim_start().starts_with("- mover\n\nTake"), "{told}");
 
