@@ -42,7 +42,9 @@ impl Green {
         Self(file)
     }
 
-    pub(super) fn keep(&self, url: &str, given: &Given, words: &str) {
+    /// Whether it is a new one.
+    pub(super) fn keep(&self, url: &str, given: &Given, words: &str) -> bool {
+        let new = self.0.get(url).is_none_or(|k| k.source != given.source);
         self.0.update(|m| {
             m.retain(|_, k| given.at - k.at_ms < HOLDS_MS);
             let kept = Kept {
@@ -53,6 +55,14 @@ impl Green {
             };
             m.insert(url.to_owned(), kept);
         });
+        new
+    }
+
+    /// Where the person gave the order kept for the PR `key` (`owner/repo#7`).
+    pub(super) fn source_of(&self, key: &str) -> Option<String> {
+        let (repo, number) = key.rsplit_once('#')?;
+        let url = format!("https://github.com/{repo}/pull/{number}");
+        self.0.get(&url).map(|k| k.source)
     }
 
     pub(super) fn over(&self, url: &str) {
@@ -71,7 +81,7 @@ fn against(kept: &Kept, url: &str, items: &[CaptainMessage], cards: &[Ask]) -> O
     let typed = items
         .iter()
         .filter(|m| spoken(m, items) && m.id != kept.source && since(&m.created_at))
-        .filter(|m| !cards.iter().any(|a| m.body.starts_with(&row_of(a))));
+        .filter(|m| !cards.iter().any(|a| m.body.starts_with(&row_of(&a.id))));
     for m in typed {
         if undoes_green(&m.body, url, next) {
             return Some(m.body.clone());
@@ -220,8 +230,9 @@ mod tests {
             solves: false,
             condition: None,
         };
-        Green::new(home.path()).keep(URL, &given, "#2  绿了就合");
+        assert!(Green::new(home.path()).keep(URL, &given, "#2  绿了就合"));
         let green = Green::new(home.path());
+        assert!(!green.keep(URL, &given, "#2 绿了就合"));
         assert_eq!(green.0.get(URL), Some(kept()));
         green.over(URL);
         assert_eq!(Green::new(home.path()).0.get(URL), None);

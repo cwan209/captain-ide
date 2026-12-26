@@ -126,9 +126,9 @@ fn is_choice(card: &Ask, answer: &str) -> bool {
     card.options.iter().any(|o| o.trim() == answer.trim())
 }
 
-/// How the row of an answer to `card` begins in the chat.
-pub(super) fn row_of(card: &Ask) -> String {
-    format!("Answer to your question {}:", short_id(&card.id))
+/// How the row of an answer to the card with the id `card` begins in the chat.
+pub(super) fn row_of(card: &str) -> String {
+    format!("Answer to your question {}:", short_id(card))
 }
 
 /// What the person has read or written before the row `end`.
@@ -185,7 +185,7 @@ fn order(
                     .any(|t| speaks_of_merging(t) || t.contains("/pull/"))
                     && !holds_up(answer)
             };
-            m.body.starts_with(&row_of(a))
+            m.body.starts_with(&row_of(&a.id))
                 && (is_named(&a.body, &p.url) || of_others() || of_none())
         })
     };
@@ -219,7 +219,7 @@ fn order(
             continue;
         }
         // The row of a click has the question in it too: its reason hid the one of the card.
-        if cards.iter().any(|a| m.body.starts_with(&row_of(a))) {
+        if cards.iter().any(|a| m.body.starts_with(&row_of(&a.id))) {
             continue;
         }
         let said = Said {
@@ -479,8 +479,12 @@ impl Captain {
             return Err(conflict(format!("this PR is already {state}")));
         }
         if let Some(said) = given.condition.as_ref().filter(|_| !done) {
-            self.merge_green.keep(url, &given, said);
-            self.passed_as_asked(url, &seen, said)?;
+            // A run of the checks that began since the last look went unseen for minutes, and so did
+            // its end (real Claude, 12/26).
+            if self.merge_green.keep(url, &given, said) {
+                self.rt.bus.emit(&PrMoved);
+            }
+            self.passed_as_asked(url, &seen)?;
         }
         let own = self.opened(url)?;
         if let (Some(s), false) = (&standing, done) {

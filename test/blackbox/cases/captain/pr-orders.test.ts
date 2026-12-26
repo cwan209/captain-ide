@@ -266,13 +266,15 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
 
     test('also when it is a choice on a card', async () => {
       const { w, seen } = await begin();
-      const card = `ask create '合并 ${PR} 吗？' --route-to user --options '绿了就合 #41' --options 先放着`;
+      const card = `ask create '合并 ${PR} 吗？' --route-to user --options '检查过了就合' --options 先放着`;
       const id = /a_[0-9a-f]+/.exec(await asCaptain(w, `capi ${card} --json`))?.[0] ?? '';
-      await w.capJson`ask answer ${id} --text ${'绿了就合 #41'}`;
-      const merge = () => order(w, `merge ${PR} --words '绿了就合 #41'`);
+      await w.capJson`ask answer ${id} --text 检查过了就合`;
+      const merge = () => order(w, `merge ${PR} --words '检查过了就合'`);
       expect(await merge()).toContain('have not yet');
       for (const other of ['页脚改深一点', '再加个目录', '#40 先放着']) await say(w, other);
       await seen('SUCCESS');
+      const passed = 'The checks of acme/app#41 have passed';
+      await until('the news', async () => (await rows(w)).some((m) => m.body.includes(passed)));
       expect(await merge()).toContain('已合并');
     });
   });

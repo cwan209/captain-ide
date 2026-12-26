@@ -525,6 +525,49 @@ async fn a_pr_something_waits_for_is_looked_at_every_minute() {
     h.domain.clone().stop().await;
 }
 
+/// Four orders "#12 绿了就合" waited 2 to 4 minutes after the checks had passed (real Claude, 12/26).
+#[tokio::test(start_paused = true)]
+async fn a_pr_whose_checks_the_person_waits_for_is_looked_at_every_minute() {
+    let gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    let h = H::new(&gh);
+    Arc::clone(&h.domain).start().await.unwrap();
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let w: captain_core::AddWatchParams = serde_json::from_value(
+        json!({"match": {"kind": {"eq": "pr.ci_passed"}}, "actions": [{"do": "ask_user"}]}),
+    )
+    .unwrap();
+    h.store
+        .command_as("user", |c, ctx| c.watch_add(ctx, &w))
+        .unwrap();
+    let polls = async || {
+        let before = gh.calls();
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            settle().await;
+        }
+        gh.calls() - before
+    };
+    let run = crate::testkit::live_run(&h.store, None, captain_core::RunRole::Captain);
+    let say = |body: &str| {
+        let p = json!({"runId": run.id, "turnId": "u_1", "origin": "user", "kind": "user_text", "body": body});
+        let p = serde_json::from_value(p).unwrap();
+        h.store
+            .command_as("user", |c, ctx| c.captain_add_message(ctx, &p))
+            .unwrap();
+    };
+    say("#13 绿了就合");
+    polls().await;
+    assert!(polls().await <= 5, "it is another PR");
+    say("#12 绿了就合");
+    polls().await;
+    assert!((16..=24).contains(&polls().await), "the person waits");
+    gh.set(answer(vec![pr(json!({"state": "MERGED"}))]));
+    polls().await;
+    assert!(polls().await <= 5, "it is merged");
+    h.domain.clone().stop().await;
+}
+
 /// Luke's work Mac 12/23: the task was open and its PR was not among "my open PRs", so nothing
 /// ever read it and the task page said "not read yet" for good.
 #[tokio::test(start_paused = true)]

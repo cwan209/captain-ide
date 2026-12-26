@@ -16,6 +16,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::json;
 
+pub(super) use service::pr_awaited::is_waited_for;
 pub(super) use service::pr_list::{is_listed, prs_at_hand};
 pub use service::{
     Captain, CaptainOptions, MergeWhenDone, Mode, PrOrder, ReadPr, captain_policy, drafts_dir,
