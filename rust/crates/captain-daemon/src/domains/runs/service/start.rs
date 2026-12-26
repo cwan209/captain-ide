@@ -338,6 +338,11 @@ impl Runs {
         {
             captain_env.insert("CAPTAIN_RECORD_FIXTURES".into(), "1".into());
         }
+        // Every merge an agent is told to do is of work that went apart: with the person's
+        // `merge.ff = only`, git refused each (exploratory test, 12/26).
+        for (key, value) in [("COUNT", "1"), ("KEY_0", "merge.ff"), ("VALUE_0", "true")] {
+            captain_env.insert(format!("GIT_CONFIG_{key}"), value.into());
+        }
         let mut spec = SpawnSpec {
             run_id: id.clone(),
             role: agent_role(req.role),

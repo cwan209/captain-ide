@@ -87,11 +87,13 @@ async function wished(wish: string) {
 
 /**
  * What comes of the merge once Quoll's own check of the PR is over: a conflict seen on GitHub makes
- * it look at the PR again, and the merge waits for that.
+ * it look at the PR again, and the merge waits for that. The agent may push meanwhile: `look` shows
+ * GitHub as it is then.
  */
-async function mergeAfterCheck(w: World): Promise<string> {
+async function mergeAfterCheck(w: World, look = () => Promise.resolve()): Promise<string> {
   let out = '';
   await until('the check to end', async () => {
+    await look();
     out = await asQuoll(w, MERGE);
     return !out.includes('is not done and checked');
   });
@@ -135,7 +137,7 @@ describe.skipIf(!realDaemonAvailable())('merge it when it is done', { timeout: 1
     // Said again now that the task is done, the order comes with it, until the PR is merged: the news
     // about a later wish had it once more, and it read as an order for the PR of that one (12/26).
     expect(await keep(`--words '${WORDS}'`)).toContain(MERGE);
-    expect(await mergeAfterCheck(w)).toContain('已合并');
+    expect(await mergeAfterCheck(w, () => show({ checks: 'SUCCESS' }))).toContain('已合并');
     expect(merges(w)).toEqual([URL]);
     await show({ state: 'MERGED' });
     const again = await keep(`--words '${WORDS}'`);

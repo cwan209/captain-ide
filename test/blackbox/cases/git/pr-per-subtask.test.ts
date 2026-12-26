@@ -415,6 +415,8 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       agents: { worker: 'commit-task', verifier: 'verify-pass' },
       env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
     });
+    // Git then writes lines of its own into the log Quoll reads, and C's work was not found (12/26).
+    writeFileSync(join(w.home, '..', '.gitconfig'), '[log]\n\tshowSignature = true\n');
     const { task: root } = await w.capJson<{
       task: Task;
     }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
