@@ -6,7 +6,7 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
-use captain_desktop::store::model::Run;
+use captain_desktop::store::model::{Reshaped, Run};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 
@@ -118,6 +118,27 @@ fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         let said = w.find("sidebar-notice").label().map(str::to_owned);
         assert!(said.unwrap().contains("已被归档或删除"));
+    });
+}
+
+/// "Archived or deleted" for work that goes on in another task (exploratory HS189).
+#[gpui_kit::test]
+fn a_subtask_put_into_another_opens_that_one(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_b");
+    let mut data = support::sample();
+    data.nodes.retain(|n| n.id != "t_b");
+    let into = data.nodes.iter_mut().find(|n| n.id == "t_a").unwrap();
+    into.reshaped = vec![Reshaped {
+        how: "merged".into(),
+        task_id: "t_b".into(),
+        ..Reshaped::default()
+    }];
+    let title = into.title.clone();
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), Route::task("t_a"));
+    app.window(cx, |w, _| {
+        let said = w.find("sidebar-notice").label().map(str::to_owned);
+        assert!(said.unwrap().contains(&format!("并入了「{title}」")));
     });
 }
 

@@ -37,6 +37,19 @@ fn archived_roots_carry_their_subtree_depth_first() {
 }
 
 #[test]
+fn one_put_into_another_says_which_has_its_work_now() {
+    let mut nodes = nodes();
+    nodes[0].reshaped = vec![crate::store::model::Reshaped {
+        how: "merged".into(),
+        task_id: "lone".into(),
+        ..Default::default()
+    }];
+    let e = entries(&nodes);
+    assert!(e[1].meta(0).ends_with(" · 并入了「keep 任务」"));
+    assert_eq!(e[0].merged_into, None);
+}
+
+#[test]
 fn the_one_archived_last_comes_first() {
     let mut nodes = nodes();
     nodes[5].archived_at = Some("2026-12-23T08:04:00Z".into());

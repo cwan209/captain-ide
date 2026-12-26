@@ -28,6 +28,8 @@ pub struct Moved(pub Route);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gone {
     pub title: String,
+    /// The task it was put into, whose page is there instead.
+    pub into: Option<String>,
     /// What the person was writing there, which was not saved.
     pub words: Option<String>,
 }

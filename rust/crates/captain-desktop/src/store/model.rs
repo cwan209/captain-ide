@@ -80,6 +80,14 @@ pub struct Node {
     pub updated_at: Option<String>,
 }
 
+impl Node {
+    /// The tasks that were put into this one.
+    pub fn taken_over(&self) -> impl Iterator<Item = &str> {
+        let merged = self.reshaped.iter().filter(|r| r.how == "merged");
+        merged.map(|r| r.task_id.as_str())
+    }
+}
+
 /// How the leader changed the task's size while the work went on, and why (1.91.0).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -454,6 +462,12 @@ impl Data {
     #[must_use]
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
+    }
+
+    /// The task that `id` was put into, which is archived since.
+    #[must_use]
+    pub fn merged_into(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|n| n.taken_over().any(|t| t == id))
     }
 
     pub fn children<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Node> {

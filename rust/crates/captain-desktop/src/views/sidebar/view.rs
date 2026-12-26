@@ -81,6 +81,36 @@ pub struct Sidebar {
     _subs: Vec<Subscription>,
 }
 
+/// Why the page of a task closed by itself.
+fn closed(gone: &nav::Gone) -> String {
+    let title = &gone.title;
+    match &gone.into {
+        Some(into) => tf!(
+            "「{title}」并入了「{into}」，已转到那一页",
+            "“{title}” was merged into “{into}”, which is open now"
+        ),
+        None => tf!(
+            "「{title}」已被归档或删除，它的页面关了",
+            "“{title}” was archived or deleted, so its page closed"
+        ),
+    }
+}
+
+/// The same with what the person was writing there.
+fn lost_words(gone: &nav::Gone) -> Option<String> {
+    let (title, w) = (&gone.title, gone.words.as_ref()?);
+    Some(match &gone.into {
+        Some(into) => tf!(
+            "「{title}」并入了「{into}」，刚才写的没有存：{w}",
+            "“{title}” was merged into “{into}”; what you wrote was not saved: {w}"
+        ),
+        None => tf!(
+            "「{title}」已被归档或删除，刚才写的没有存：{w}",
+            "“{title}” was archived or deleted; what you wrote was not saved: {w}"
+        ),
+    })
+}
+
 impl Sidebar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (store, nav) = (nav::store(cx), nav::navigator(cx));
@@ -113,25 +143,15 @@ impl Sidebar {
                 cx.notify();
             }),
             cx.observe_global::<waiting::Waiting>(|_, cx| cx.notify()),
-            cx.subscribe(&nav, |this, _, nav::Gone { title, words }, cx| {
-                if let Some(w) = words {
+            cx.subscribe(&nav, |this, _, gone: &nav::Gone, cx| {
+                if let Some(text) = lost_words(gone) {
                     // Stays until it is closed: the only place that still has the words.
                     this.notice_about = None;
-                    this.notice = Some((
-                        tf!(
-                            "「{title}」已被归档或删除，刚才写的没有存：{w}",
-                            "“{title}” was archived or deleted; what you wrote was not saved: {w}"
-                        ),
-                        true,
-                    ));
+                    this.notice = Some((text, true));
                     cx.notify();
                     return;
                 }
-                let text = tf!(
-                    "「{title}」已被归档或删除，它的页面关了",
-                    "“{title}” was archived or deleted, so its page closed"
-                );
-                this.say("", text, false, cx);
+                this.say("", closed(gone), false, cx);
             }),
         ];
         crate::app::task_keys::follow(cx.entity().downgrade(), cx);
