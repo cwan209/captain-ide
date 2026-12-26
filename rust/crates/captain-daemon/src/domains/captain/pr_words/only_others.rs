@@ -6,7 +6,7 @@ use regex::Regex;
 
 use super::both::numbers;
 use super::{
-    Action, NOT, PRAISE, is_plain, matches, once_passed, own_lines, regex, takes_back, without,
+    Action, NOT, PRAISE, all, is_plain, matches, once_passed, own_lines, regex, takes_back, without,
 };
 
 /// "The others", "all", or a wait: a message with one of them is not only about the PRs it names.
@@ -48,6 +48,25 @@ pub(super) fn only_asks(words: &str) -> bool {
     sentences.peek().is_some() && sentences.all(|s| matches(&HOW_IT_STANDS, s))
 }
 
+/// "给我一张卡片，我一起点", "one card for both, please": how they want to be asked, not what about. The 一起 in
+/// it undid two clicks on other PRs (real Claude, 12/26).
+static ASK_ON_A_CARD: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)[，,]\s*(?:请|麻烦|你)*(?:给我|发我|出|开|做|弄)\s*(?:一?张|个)\s*(?:卡片|卡)(?:就行|就好|吧)?",
+        r"(?:\s*[，,]\s*(?:我|好|让我|方便我)*\s*(?:一起|一次|一并|统一)\s*(?:点|确认|批|回复?|答)(?:掉|完|了|就行|就好)*)?\s*(?:$|(?P<end>[。；;！!\n]))|",
+        r",\s*(?:please\s+)?(?:(?:give|send|show) me\s+)?(?:one|a|a single) card(?: for (?:both|all|them|all of them))?(?:,?\s*please)?\s*(?:$|(?P<stop>[.;!\n]))",
+    ))
+});
+
+/// The person's own lines without how they want to be asked, where that follows what about.
+pub(super) fn without_card_wish(words: &str) -> String {
+    let own = own_lines(words);
+    all(&ASK_ON_A_CARD).map_or_else(
+        || own.clone(),
+        |re| re.replace_all(&own, "$end$stop").into_owned(),
+    )
+}
+
 /// Whether `later`, said after the order to do `action` on the PR at `url`, takes that order back or
 /// holds it up.
 #[must_use]
@@ -61,15 +80,20 @@ pub fn undoes(later: &str, action: Action, url: &str) -> bool {
 /// "Merge #2" was clicked, undid that click (real Claude, 12/26). Nothing else will do: "打错了，是
 /// #3" names only the other one too, and means that this one must not be merged.
 pub(super) fn is_only_of_others(words: &str, url: &str) -> bool {
-    let own = own_lines(words);
+    let own = without_card_wish(words);
     let ours = url.rsplit('/').next().unwrap_or_default();
     let sentences: Vec<&str> = own
         .split(['。', '！', '!', '？', '?', '；', ';', '\n'])
         .flat_map(|s| s.split(". "))
         .filter(|s| !s.trim().is_empty())
         .collect();
-    let is_order = |s: &str| {
-        let order = once_passed(s).unwrap_or_else(|| s.to_owned());
+    // The 后 of "检查通过后合" is no "later", and `once_passed` writes a 都 of its own.
+    let as_order = |s: &str| match once_passed(s) {
+        Some(order) if !s.contains("都合") => order.replacen("都合并", "合并", 1),
+        Some(order) => order,
+        None => s.to_owned(),
+    };
+    let is_order = |order: &str| {
         order
             .split(['。', '\n'])
             .filter(|o| !o.trim().is_empty())
@@ -79,7 +103,10 @@ pub(super) fn is_only_of_others(words: &str, url: &str) -> bool {
     !sentences.is_empty()
         && sentences.iter().all(|s| {
             let named = numbers(s);
-            let known = || (matches(&OF_IT, s) || is_order(s)) && holds_nothing(s);
+            let order = as_order(s);
+            let known = || {
+                matches(&OF_IT, s) && holds_nothing(s) || is_order(&order) && holds_nothing(&order)
+            };
             !named.is_empty() && !named.contains(ours) && (holds_it(s) || known())
         })
 }
@@ -166,6 +193,9 @@ mod tests {
             "#3 等 Selma 点头再合",
             "#3 先放着。#4 没问题，合吧",
             "don't merge #3 yet",
+            "#9 和 #10 检查通过后合，给我一张卡片，我一起点",
+            "#3 和 #4 绿了就合，给我张卡片",
+            "merge #3 and #4, one card for both please",
         ] {
             assert!(of_others(words), "{words}");
         }
@@ -202,6 +232,12 @@ mod tests {
             "合到 #3 里",
             "跟 #3 一起合",
             "it breaks #3",
+            "给我一张卡片，我一起点",
+            "合并 #3，给我一张卡片，跟它一起点",
+            "#3 检查通过后都合",
+            "#3 和 #4 检查通过后再合，其他的也是",
+            "合并 #3，给我一张卡片，先别合",
+            "合并 #2 和 #3，给我一张卡片，我一起点",
         ] {
             assert!(!of_others(words), "{words}");
         }
