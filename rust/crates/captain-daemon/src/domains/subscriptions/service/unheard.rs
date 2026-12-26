@@ -2,11 +2,13 @@
 //! card ("You are handling this … Fix it now"), about a CI run that a newer commit had already made
 //! moot (real Claude, 12/23).
 
-use captain_core::{Task, TaskIntent};
+use captain_core::{RunListParams, RunRole, Task, TaskIntent};
+use serde_json::Value;
 
 use super::Subscriptions;
 use crate::domains::git::ship::auto_pr;
 use crate::domains::sources::pr_status::{PrStatus, pr_status_of};
+use crate::domains::subscriptions::own_words::WHAT_TO_DO;
 use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::workspace_config::PullRequestMode;
 
@@ -65,20 +67,68 @@ impl Subscriptions {
         !states.is_empty() && states.iter().all(|s| s.state != "OPEN")
     }
 
+    /// `lines` without those about what the person wrote on GitHub themselves: Quoll hears of them,
+    /// as it does once the task is done (`captain/service/pr_theirs.rs`). They wrote "I answer Dana
+    /// myself", did so, and got a card about their own comment (real Claude, 12/26). While Quoll
+    /// does not run, the card is all there is.
+    pub(super) async fn without_their_own(
+        &self,
+        task: Option<&Task>,
+        lines: Vec<String>,
+    ) -> Vec<String> {
+        let (own, others): (Vec<String>, Vec<String>) =
+            lines.iter().cloned().partition(|l| self.is_by_them(l));
+        if own.is_empty() || !self.quoll_runs() {
+            return lines;
+        }
+        let rc = self.rt.run_control();
+        if let Err(e) = rc.notify_captain(&for_quoll(task, &own)).await {
+            tracing::warn!(error = %e, "Quoll does not hear what the person wrote on their PR");
+            return lines;
+        }
+        others
+    }
+
+    fn quoll_runs(&self) -> bool {
+        let live = RunListParams {
+            live: Some(true),
+            ..RunListParams::default()
+        };
+        let runs = self.store.query(|c| c.run_list(&live));
+        runs.is_ok_and(|l| l.items.iter().any(|r| r.role == RunRole::Captain))
+    }
+
+    /// Whether `line` tells of a comment under the login that the source reads GitHub with.
+    fn is_by_them(&self, line: &str) -> bool {
+        let who = line
+            .split_once(": new comment by @")
+            .or_else(|| line.split_once(": new review by @"))
+            .and_then(|(_, rest)| rest.split_whitespace().next());
+        who.is_some_and(|who| {
+            let viewer = |s: &Value| s.get("viewer").and_then(Value::as_str) == Some(who);
+            self.snapshots(line).iter().any(viewer)
+        })
+    }
+
     /// How the PR `line` is about stands, as each source last saw it.
     pub(super) fn seen(&self, line: &str) -> Vec<PrStatus> {
+        let all = self.snapshots(line);
+        all.iter().filter_map(pr_status_of).collect()
+    }
+
+    fn snapshots(&self, line: &str) -> Vec<Value> {
         let Some((key, _)) = prs_in(line).into_iter().next() else {
             return Vec::new();
         };
-        let states = self.store.query(|c| {
-            let mut states = Vec::new();
+        let found = self.store.query(|c| {
+            let mut found = Vec::new();
             for source in c.source_list()? {
                 let items = c.source_items(&source.id)?;
-                states.extend(items.get(&key).and_then(|i| pr_status_of(&i.snapshot)));
+                found.extend(items.get(&key).map(|i| i.snapshot.clone()));
             }
-            Ok(states)
+            Ok(found)
         });
-        states.unwrap_or_default()
+        found.unwrap_or_default()
     }
 }
 
@@ -88,8 +138,7 @@ fn left_behind(line: &str, head: &str) -> bool {
         .is_some_and(|sha| !head.starts_with(sha))
 }
 
-/// What the person reads when no agent can be told: the news, without the agent's orders.
-pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
+fn news_of(lines: &[String]) -> String {
     let news: Vec<&str> = lines
         .iter()
         .map(|l| {
@@ -99,8 +148,24 @@ pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
                 .map_or(l.as_str(), |(news, _)| news)
         })
         .collect();
-    let whose = task.map_or_else(String::new, |t| format!(" of \"{}\"", t.title));
-    format!("{}\nThe agent{whose}{NOBODY}", news.join("\n"))
+    news.join("\n")
+}
+
+fn whose(task: Option<&Task>) -> String {
+    task.map_or_else(String::new, |t| format!(" of \"{}\"", t.title))
+}
+
+fn for_quoll(task: Option<&Task>, lines: &[String]) -> String {
+    format!(
+        "{}\nThe person wrote this on GitHub themselves, and the agent{} ended before it heard it. Read it first (`capi captain read-pr <url>`). {WHAT_TO_DO}",
+        news_of(lines),
+        whose(task)
+    )
+}
+
+/// What the person reads when no agent can be told: the news, without the agent's orders.
+pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
+    format!("{}\nThe agent{}{NOBODY}", news_of(lines), whose(task))
 }
 
 #[cfg(test)]
