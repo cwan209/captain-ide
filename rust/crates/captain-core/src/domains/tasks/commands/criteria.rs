@@ -91,8 +91,8 @@ pub(super) struct Cut {
 }
 
 /// Takes the criteria `moving` (from 1) out of `t`, for `other`. None where one is not there or
-/// none would be left.
-pub(super) fn cut(t: &Task, other: &str, moving: &[usize]) -> Option<Cut> {
+/// none would be left. `left` is its brief from now on, where the leader wrote one.
+pub(super) fn cut(t: &Task, other: &str, moving: &[usize], left: Option<&str>) -> Option<Cut> {
     let all = read(&t.acceptance);
     let known = moving.iter().all(|n| (1..=all.len()).contains(n));
     let (gone, stay): (Vec<_>, Vec<_>) = all
@@ -122,7 +122,7 @@ pub(super) fn cut(t: &Task, other: &str, moving: &[usize]) -> Option<Cut> {
             numbers.join(", ")
         );
     }
-    let (person, agents) = halves(&t.brief);
+    let (person, agents) = halves(left.unwrap_or(&t.brief));
     Some(Cut {
         brief: whole(person, &joined(&[agents, &said])),
         gone: write(&gone),

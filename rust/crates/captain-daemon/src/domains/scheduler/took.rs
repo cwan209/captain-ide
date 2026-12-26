@@ -9,15 +9,15 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use captain_core::domains::runs::RunListParams;
-use captain_core::{Core, RunRole, RunState, Size, Task, TaskIntent, TaskNode};
+use captain_core::{Core, Event, RunRole, RunState, Size, Task, TaskIntent, TaskNode};
 use captain_protocol::CaptainError;
-use serde_json::Value;
 
 pub use measured::Measured;
 
 use super::leader_guide::leader_brief;
 use crate::clock::ms_from_iso;
 use crate::domains::lessons::giving::repo_of;
+use crate::domains::runs::service::IN_BACKGROUND;
 use crate::domains::tasks::decided::events;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -70,21 +70,52 @@ impl Took {
     }
 }
 
-/// How long a run's agent was at work: not what it waited for a person, a limit or its check.
-fn worked_ms(c: &Core, run: &str, now_ms: i64) -> Result<i64, CaptainError> {
+/// A field of what an event changed, before or after it.
+fn field<'a>(e: &'a Event, side: &str, name: &str) -> Option<&'a str> {
+    e.payload.get(side)?.get(name)?.as_str()
+}
+
+/// When the task was handed over to its check.
+fn handed_over(c: &Core, task: &str) -> Result<Vec<i64>, CaptainError> {
+    let intent = |e: &Event, side: &str| field(e, side, "intent") == Some("verify");
+    Ok(events(c, "task", task, 10_000)?
+        .iter()
+        .filter(|e| intent(e, "after") && !intent(e, "before"))
+        .filter_map(|e| ms_from_iso(&e.ts))
+        .collect())
+}
+
+/// How long a run's agent was at work: not what it waited for a person, a limit or its check. Its
+/// own commands count that ran on in the background until it took them up again: a build of 20
+/// minutes was told as one (real Claude, 12/26).
+fn worked_ms(c: &Core, run: &str, over: &[i64], now_ms: i64) -> Result<i64, CaptainError> {
     let mut total: i64 = 0;
     let mut since: Option<i64> = None;
+    // When it began the turn that left a command running, and when that turn ended.
+    let mut left: Option<(i64, i64)> = None;
     for e in events(c, "run", run, 10_000)? {
-        let after = e.payload.get("after").and_then(|a| a.get("state"));
-        let Some(state) = after.and_then(Value::as_str) else {
+        let Some(state) = field(&e, "after", "state") else {
             continue;
         };
         let at = ms_from_iso(&e.ts).unwrap_or(now_ms);
-        if let Some(from) = since.take() {
-            total += (at - from).max(0);
-        }
+        let from = since.take();
+        total += from.map_or(0, |from| (at - from).max(0));
         if state == RunState::Working.as_str() {
+            if let Some((began, ended)) = left.take()
+                && !over.iter().any(|t| (began..=at).contains(t))
+            {
+                total += (at - ended).max(0);
+            }
             since = Some(at);
+            continue;
+        }
+        let signal = field(&e, "after", "lastSignal");
+        if let Some(from) = from {
+            left = signal
+                .is_some_and(|s| s.ends_with(IN_BACKGROUND))
+                .then_some((from, at));
+        } else if state != RunState::Idle.as_str() {
+            left = None;
         }
     }
     Ok(total + since.map_or(0, |from| (now_ms - from).max(0)))
@@ -97,6 +128,7 @@ pub fn took(c: &Core, task: &Task, now_ms: i64) -> Result<Option<Took>, CaptainE
         limit: Some(50),
         ..RunListParams::default()
     })?;
+    let over = handed_over(c, &task.id)?;
     let mut ms = 0;
     let mut diff = None;
     // Newest first.
@@ -105,7 +137,7 @@ pub fn took(c: &Core, task: &Task, now_ms: i64) -> Result<Option<Took>, CaptainE
         .iter()
         .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
     {
-        ms += worked_ms(c, &r.id, now_ms)?;
+        ms += worked_ms(c, &r.id, &over, now_ms)?;
         diff = diff.or_else(|| r.diff_stat.clone());
     }
     Ok((ms > 0).then(|| Took {

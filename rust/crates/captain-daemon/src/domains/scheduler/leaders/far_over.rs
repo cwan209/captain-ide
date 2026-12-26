@@ -23,7 +23,7 @@ fn divisible(n: &TaskNode, parent: &TaskNode) -> bool {
         && t.intent == TaskIntent::Todo
         && t.archived_at.is_none()
         && n.child_count == 0
-        && t.reshaped.len() < SPLITS
+        && t.reshaped.iter().filter(|r| r.under_way).count() < SPLITS
         && parent.task.pr_per_subtask != Some(true)
         && t.acceptance
             .lines()

@@ -146,7 +146,8 @@ pub fn split_off(p: &mut SplitParams, by: Role) -> Result<(), CaptainError> {
     title_length::check(by, &p.title, None)?;
     p.model.as_deref().map_or(Ok(()), check_model)?;
     p.effort.as_deref().map_or(Ok(()), check_effort)?;
-    check_brief(&p.brief, "")
+    check_brief(&p.brief, "")?;
+    check_brief(p.left.as_deref().unwrap_or_default(), "")
 }
 
 /// `gone` goes into `into`: one agent has to start with both.

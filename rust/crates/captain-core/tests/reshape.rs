@@ -87,6 +87,7 @@ impl Tree {
     fn split(&mut self, id: &str, title: &str, criteria: &[usize]) -> Result<Task, CaptainError> {
         let p = SplitParams {
             id: id.into(),
+            expect_version: self.get(id).version,
             title: title.into(),
             criteria: criteria.to_vec(),
             brief: "b".into(),
@@ -230,9 +231,51 @@ fn work_that_began_is_not_merged_away_nor_made_to_wait() {
 }
 
 #[test]
+fn a_split_by_numbers_read_before_another_split_is_refused() {
+    let mut t = Tree::new();
+    let a = t.add("A", "1. a\n2. b\n3. c\n4. d");
+    t.split(&a, "One", &[1]).unwrap();
+    let mut p = SplitParams {
+        id: a.clone(),
+        expect_version: 0,
+        title: "Two".into(),
+        criteria: vec![2],
+        brief: "b".into(),
+        left: Some("Only c and d.".into()),
+        why: "w".into(),
+        ..SplitParams::default()
+    };
+    let e = t.core.task_split(&leader(), &p).unwrap_err();
+    assert_eq!(e.body.code, ErrorCode::Conflict);
+    assert_eq!(t.titles(), ["Shop", "A", "One"]);
+    p.expect_version = 1;
+    p.criteria = vec![1];
+    t.core.task_split(&leader(), &p).unwrap();
+    let left = t.get(&a);
+    assert_eq!(left.acceptance, "1. c\n2. d");
+    assert!(left.brief.starts_with("Only c and d.\n\n## For the agent"));
+    assert!(!left.brief.contains("src/A.rs"));
+}
+
+#[test]
+fn putting_a_plan_right_before_the_work_uses_up_nothing() {
+    let mut t = Tree::new();
+    let a = t.add("A", "1. a\n2. b\n3. c\n4. d\n5. e\n6. f");
+    for title in ["One", "Two", "Three"] {
+        t.split(&a, title, &[1]).unwrap();
+    }
+    t.worker_on(&a);
+    let late = t.split(&a, "Four", &[1]).unwrap();
+    assert!(late.reshaped[0].under_way);
+    let e = t.split(&a, "Five", &[1]).unwrap_err();
+    assert!(e.body.message.contains("4 times already"));
+}
+
+#[test]
 fn an_agent_stops_at_some_point_and_leaves_agreed_prs_alone() {
     let mut t = Tree::new();
     let a = t.add("A", "1. a\n2. b\n3. c\n4. d");
+    t.worker_on(&a);
     let one = t.split(&a, "One", &[1]).unwrap();
     let two = t.split(&a, "Two", &[1]).unwrap().id;
     let e = t.split(&a, "Three", &[1]).unwrap_err();
@@ -241,8 +284,11 @@ fn an_agent_stops_at_some_point_and_leaves_agreed_prs_alone() {
         "{}",
         e.body.message
     );
+    t.worker_on(&one.id);
     t.merge(&two, &one.id).unwrap();
     let (x, y) = (t.add("X", "1. x\n2. y"), t.add("Y", "1. x\n2. y"));
+    t.worker_on(&x);
+    t.worker_on(&y);
     t.split(&x, "X2", &[2]).unwrap();
     let e = t.split(&y, "Y2", &[2]).unwrap_err();
     assert!(

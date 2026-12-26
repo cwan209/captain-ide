@@ -6,12 +6,16 @@ use super::*;
 use crate::testkit::{Harness, commit_file, create, live_run, set_intent};
 
 pub(in super::super) fn at_work(h: &Harness, run: &str, state: RunState, after_min: i64) {
+    signalled(h, run, state, after_min, None);
+}
+
+fn signalled(h: &Harness, run: &str, state: RunState, after_min: i64, signal: Option<&str>) {
     h.rt.clock.advance(after_min * MINUTE);
     let p = TransitionParams {
         id: run.to_owned(),
         to: state,
         confidence: Confidence::Certain,
-        signal: None,
+        signal: signal.map(str::to_owned),
         exit_code: None,
     };
     h.store
@@ -58,6 +62,32 @@ async fn a_task_took_the_time_its_agent_was_at_work() {
         .store
         .query(|c| took(c, &c.task_get(&root)?.task.task, now));
     assert_eq!(none.unwrap(), None, "nobody worked on it");
+}
+
+#[tokio::test]
+async fn a_command_in_the_background_is_work_and_the_check_is_not() {
+    let h = Harness::new(true).await;
+    let root = task(&h, "root", None, None).await;
+    let id = task(&h, "Build", Some(&root), Some("S")).await;
+    let run = live_run(&h.store, Some(&id), RunRole::Worker).id;
+    let minutes = || {
+        let now = h.rt.clock.now_ms();
+        let t = h.store.query(|c| took(c, &c.task_get(&id)?.task.task, now));
+        t.unwrap().unwrap().minutes
+    };
+    let build = Some("hook:Stop:background");
+    at_work(&h, &run, RunState::Working, 0);
+    signalled(&h, &run, RunState::Idle, 1, build);
+    at_work(&h, &run, RunState::Working, 18);
+    assert_eq!(minutes(), 19);
+    // Handed over with a server left running, and sent back an hour later.
+    h.rt.clock.advance(MINUTE);
+    set_intent(&h.store, &id, TaskIntent::Verify);
+    signalled(&h, &run, RunState::Idle, 0, build);
+    at_work(&h, &run, RunState::Working, 60);
+    signalled(&h, &run, RunState::Idle, 2, Some("hook:Stop"));
+    at_work(&h, &run, RunState::Working, 30);
+    assert_eq!(minutes(), 22);
 }
 
 #[tokio::test]
