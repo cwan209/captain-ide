@@ -151,6 +151,48 @@ describe.skipIf(!realDaemonAvailable())('work after a merge', { timeout: 120_000
     await until('the second to start', async () => (await node(w, then.id)).currentRunId !== null);
   });
 
+  // Exploratory test 12/26: it got a second PR, or none, and the next one never started.
+  test.each(['with a merge', 'squashed'])(
+    'starts when the person merged the work %s while it was still being checked',
+    async (way) => {
+      const w = await world({
+        github: { viewer: 'luke' },
+        agents: { worker: 'commit-once', verifier: 'verify-pass' },
+        env: { CAPTAIN_AUTO_VERIFY: '0', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
+      });
+      await w.capJson`source add gh-mine --kind github-pr`;
+      const make = async (title: string) =>
+        (
+          await w.capJson<{
+            task: Task;
+          }>`task new ${title} --phase approved --brief hi --acceptance ok --yes`
+        ).task;
+      const [first, then] = [await make('Login'), await make('Logout')];
+      await w.capJson`task block ${first.id} ${then.id} --until-merged`;
+      await w.capJson`run start ${first.id}`;
+      await until('the work', async () => (await node(w, first.id)).intent === 'verify');
+      const who = ['-c', 'user.name=me', '-c', 'user.email=me@example.com'];
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-C', w.repo, ...who, ...args], { encoding: 'utf8' }).trim();
+      const headSha = git('rev-parse', branchOf(first));
+      const merged =
+        way === 'squashed'
+          ? git('commit-tree', `${headSha}^{tree}`, '-p', 'main', '-m', 'Say hi (#6)')
+          : headSha;
+      git('push', '-q', 'origin', `${headSha}:refs/heads/fix-key`, `${merged}:refs/heads/main`);
+      const pr = { repo: 'acme/app', number: 6, headRef: 'fix-key', headSha };
+      w.github?.set([{ ...pr, state: 'MERGED' }]);
+      await w.capJson`task verify ${first.id}`;
+      await until('the second to start', async () => {
+        await w.capJson`source poll gh-mine`;
+        return (await node(w, then.id)).currentRunId !== null;
+      });
+      git('merge-base', '--is-ancestor', merged, branchOf(then));
+      const calls = w.github?.calls() ?? [];
+      expect(calls.filter((a) => a[1] === 'create' && a.includes(branchOf(first)))).toEqual([]);
+    },
+  );
+
   // Taken up again after its merge, the first is done with only the old, merged PR on record until
   // the next one is there: the second was let go at once, without the new work (12/24).
   test('waits for the next PR of a task that went on after its merge', async () => {
