@@ -507,6 +507,7 @@ impl Render for TaskTable {
                     .relative()
                     .pt_2()
                     .w(px(NUMBER_W + TITLE_W + 200.))
+                    .max_w_full()
                     .child(
                         canvas(move |b, _, _| ends.set(b.bottom()), |_, (), _, _| ())
                             .absolute()

@@ -16,6 +16,7 @@ use super::Shelf;
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
+use crate::ui::language::english;
 use crate::ui::tone::Tone;
 use crate::ui::{motion, parts, scroll};
 use crate::views::status::Status;
@@ -51,8 +52,10 @@ pub fn shelf(
     cx: &App,
 ) -> Div {
     let narrow = window.viewport_size().width < px(NARROW);
-    // With large text the switch needs more than the narrow width, or it runs into the article.
-    let list_w = px(if narrow { 240. } else { 320. }).max(window.rem_size() * 12.5);
+    // The switch needs more than the narrow width with large text or in English, or it runs into
+    // the article.
+    let switch_w = window.rem_size() * if english() { 18. } else { 12.5 };
+    let list_w = px(if narrow { 240. } else { 320. }).max(switch_w);
     let at = Shelf::ALL.iter().position(|s| *s == on).unwrap_or(0);
     let switch = parts::segmented(
         "library-shelves",
