@@ -41,6 +41,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "81e7b2284298bfd69d3f649939b38d0a9004bab9199c197712a892dea60febda",
     "3825e0949f4c3c8c99ec84758d0181f222b14fc8ec5f2cc30a21f85e85fd3360",
     "4eb1167e66ca129e139ef4fb1ce818e4fcf2b7461c20fdbaa7401847de76730f",
+    "9119d2e4a3f4fd3514e6c73a081825f998110cd1e7fdd0e4c959d29ff7b56691",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -185,9 +186,17 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default before "merge it once its checks pass" was tried when it was said (12/26).
+    fn old_without_try_now() -> String {
+        let now = TASK_SIZING_SKILL;
+        let start = now.find("### Merge a PR once its checks pass").unwrap();
+        let end = now.find("### A question about a PR").unwrap();
+        format!("{}{}", &now[..start], &now[end..])
+    }
+
     /// The default before Gemini could be a task's worker (12/26).
     fn old_with_codex_alone() -> String {
-        TASK_SIZING_SKILL.replace(
+        old_without_try_now().replace(
             "Codex (OpenAI) and Gemini (Google) can be a task's worker too, in place of Claude. Choose one only
 when the person asks for it: `--model codex` or `--model gemini`, or the `gpt-…` or `gemini-…` name
 they gave. On a planned task it holds for every subtask's worker; leaders and verifiers stay on
@@ -395,10 +404,11 @@ it waits for them. The
     fn a_changed_default_lists_the_one_before() {
         assert_eq!(
             sha256_hex(TASK_SIZING_SKILL.as_bytes()),
-            "9119d2e4a3f4fd3514e6c73a081825f998110cd1e7fdd0e4c959d29ff7b56691",
+            "83b08ebc0dd717d21a44f208abc73422dcb23e3f3073a86eef62f732a52ebd1e",
             "you changed task_sizing.md: add the hash that stood here to EARLIER_DEFAULTS, then put the new one here"
         );
         for old in [
+            old_without_try_now(),
             old_with_codex_alone(),
             old_without_when_done(),
             old_without_codex(),

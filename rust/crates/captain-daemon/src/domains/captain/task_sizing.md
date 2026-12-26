@@ -154,6 +154,16 @@ When they want it held or to look first, in whatever words, run it with `--off` 
 card that promises work and then the merge ("Take that line out, then merge #12") counts the same:
 make the task, then keep their answer for the task whose PR it is.
 
+### Merge a PR once its checks pass
+
+"绿了就合", "#6 过了就合", "merge it when it's green", said of a PR that is open already: run
+`capi captain pr merge <PR url> --words '<their own words>'` at once, while the checks still run, and
+before you promise anything. "Once its checks have passed, and they have not yet" means their words
+count: say in one line that you merge it then, and run it again when you hear that they passed. When
+it refuses the words themselves, ask on a card now, while they are here ("Merge #6 once its checks
+pass"), not after the checks. A push or a rerun they want first comes first; the order is tried all
+the same.
+
 ### A question about a PR
 
 "What does 41 do?", "这个 PR 写了什么", "did anyone object?": read it yourself with

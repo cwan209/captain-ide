@@ -156,7 +156,14 @@ pub fn check_fields(cmd: &Command, fields: &[String]) -> Result<Option<String>, 
 /// one envelope. A Haiku worker that had asked a question polled `capi ask list` in a sleep loop
 /// (#194).
 #[must_use]
-pub fn next_step(method: &str, result: &Value) -> Option<String> {
+pub fn next_step(method: &str, params: &Value, result: &Value) -> Option<String> {
+    // The closing text of the turn told a list just sent once more, four times in one afternoon
+    // (real Claude, 12/26).
+    if method == "captain.say" && params.get("prList") == Some(&Value::Bool(true)) {
+        return Some(
+            "next: the person has this list now, and a line for each PR you merged. In what you still say this turn, leave out all of that; with nothing else to say, reply with only \"ok\".\n".to_owned(),
+        );
+    }
     if method == "task.create" {
         return started_by_hand(result.get("task")?);
     }
@@ -435,12 +442,19 @@ mod tests {
     #[test]
     fn ask_create_says_how_to_wait() {
         let id = "a_0123456789abcdef0123456789abcdef";
-        let next = next_step("ask.create", &json!({"ask": {"id": id}})).unwrap();
+        let next = next_step("ask.create", &json!({}), &json!({"ask": {"id": id}})).unwrap();
         assert!(next.contains("capi wait --any a_89abcdef:answered,dismissed"));
         assert_eq!(exit_code_for_result(&json!({"outcome": "timeout"})), 8);
         let beside = json!({"ask": {"id": id, "goesOnWith": "One PR"}});
-        let next = next_step("ask.create", &beside).unwrap();
+        let next = next_step("ask.create", &json!({}), &beside).unwrap();
         assert!(next.contains("go on with \"One PR\"") && !next.contains("capi wait"));
+    }
+
+    #[test]
+    fn a_pr_list_is_not_to_be_told_again() {
+        let said = |params: Value| next_step("captain.say", &params, &json!({"message": {}}));
+        assert!(said(json!({"text": "#6", "prList": true})).is_some_and(|n| n.contains("ok")));
+        assert_eq!(said(json!({"text": "#6"})), None);
     }
 
     #[test]

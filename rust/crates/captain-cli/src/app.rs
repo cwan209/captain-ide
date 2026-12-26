@@ -425,7 +425,7 @@ fn call_method(
     }
     if !globals.dry_run
         && (cmd.method != "task.create" || !globals.json)
-        && let Some(next) = next_step(&cmd.method, &result)
+        && let Some(next) = next_step(&cmd.method, &params, &result)
     {
         let _ = ctx.err.write_all(next.as_bytes());
     }
