@@ -237,6 +237,7 @@ function pr(
         url: url(p.number),
         title: p.title,
         state: p.state,
+        headRefName: p.headRef,
         headRefOid: p.headSha,
         baseRefName: p.baseRef,
         mergeCommit: p.mergeSha === null ? null : { oid: p.mergeSha },
