@@ -259,11 +259,16 @@ impl Worktrees {
     /// What others may have of `task`: all of it once it is done, else what it handed on, which is
     /// where its branch and its parent's part.
     pub(super) async fn shared_tip(&self, repo: &Path, task: &Task) -> Option<String> {
-        let own = format!("refs/heads/{}", self.branch_of(&task.id));
+        let branch = self.branch_of(&task.id);
+        let own = format!("refs/heads/{branch}");
         if task.intent == TaskIntent::Done {
             return Some(own);
         }
         let above = self.branch_of(task.parent_id.as_ref()?);
+        // It amended or reset what it handed on: where the two part is before all of it.
+        if let Some(had) = self.handed_and_rewritten(repo, &branch, &above).await {
+            return Some(had);
+        }
         let args = ["merge-base", &own, &format!("refs/heads/{above}")];
         let fork = self.raw(repo, &args).await;
         (fork.code == 0).then(|| fork.stdout.trim().to_owned())
@@ -368,6 +373,35 @@ mod tests {
         assert_eq!(f.wt.work_not_here(&its, &page).await, None);
         commit_file(&its, "page.txt", "1");
         assert_eq!(own_files(&f, &page).await.trim(), "page.txt");
+    }
+
+    /// Exploratory 12/26: it began without the work and was told that it had it.
+    #[tokio::test]
+    async fn one_in_another_part_gets_what_was_handed_on_and_amended_since() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "site"})).id;
+        let (base, pages) = (sub(&f, "base", &root), sub(&f, "pages", &root));
+        let (engine, page) = (sub(&f, "engine", &base), sub(&f, "page", &pages));
+        waits(&f, &page, &engine);
+        let at = dir(&f, &engine).await;
+        commit_file(&at, "engine.txt", "1\n");
+        f.wt.hand_on(&engine, None).await.unwrap();
+        std::fs::write(at.join("engine.txt"), "2\n").unwrap();
+        sh_git(&at, &["commit", "-qa", "--amend", "-m", "again"]);
+        let its = dir(&f, &page).await;
+        assert!(its.join("engine.txt").exists());
+        commit_file(&its, "page.txt", "1");
+        assert_eq!(own_files(&f, &page).await.trim(), "page.txt");
+
+        for (id, part) in [(&page, &pages), (&engine, &base)] {
+            set_intent(&f.store, id, TaskIntent::Done);
+            assert!(f.wt.integrate(part).await.unwrap().is_empty());
+            set_intent(&f.store, part, TaskIntent::Done);
+        }
+        assert!(f.wt.integrate(&root).await.unwrap().is_empty());
+        let whole = dir(&f, &root).await;
+        let engine = std::fs::read_to_string(whole.join("engine.txt")).unwrap();
+        assert_eq!(engine, "2\n", "the newest, without a conflict");
     }
 
     #[tokio::test]

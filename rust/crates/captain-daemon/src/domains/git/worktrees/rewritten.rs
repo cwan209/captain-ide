@@ -10,6 +10,38 @@ use captain_protocol::CaptainError;
 use super::Worktrees;
 
 impl Worktrees {
+    /// The last merge of `branch` on the first-parent line of `range`: what was there before, and
+    /// the commit it brought.
+    async fn last_merge(&self, cwd: &Path, branch: &str, range: &str) -> Option<(String, String)> {
+        let log = [
+            "log",
+            "--first-parent",
+            "--merges",
+            "--format=%P%x09%s",
+            range,
+        ];
+        let subject = format!("Merge {branch}");
+        let log = self.raw(cwd, &log).await.stdout;
+        log.lines()
+            .filter_map(|l| l.split_once('\t'))
+            .find(|(_, s)| *s == subject)
+            .and_then(|(parents, _)| parents.split_once(' '))
+            .map(|(before, had)| (before.to_owned(), had.to_owned()))
+    }
+
+    /// The commit of `branch` that `above` has, when the branch itself no longer has it.
+    pub(super) async fn handed_and_rewritten(
+        &self,
+        repo: &Path,
+        branch: &str,
+        above: &str,
+    ) -> Option<String> {
+        let tip = format!("refs/heads/{branch}");
+        let range = format!("{tip}..refs/heads/{above}");
+        let (_, had) = self.last_merge(repo, branch, &range).await?;
+        (!self.is_ancestor(repo, &had, &tip).await).then_some(had)
+    }
+
     /// What to merge for `branch` into the branch checked out in `cwd`: its tip, or, when that left
     /// out commits it had there, a commit that says the tip takes their place.
     pub(super) async fn over_rewritten(
@@ -19,23 +51,10 @@ impl Worktrees {
     ) -> Result<String, CaptainError> {
         let tip = format!("refs/heads/{branch}");
         let range = format!("{tip}..HEAD");
-        let log = [
-            "log",
-            "--first-parent",
-            "--merges",
-            "--format=%P%x09%s",
-            &range,
-        ];
-        let subject = format!("Merge {branch}");
-        let log = self.raw(cwd, &log).await.stdout;
-        let last = log
-            .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .find(|(_, s)| *s == subject)
-            .and_then(|(parents, _)| parents.split_once(' '));
-        let Some((before, had)) = last else {
+        let Some((before, had)) = self.last_merge(cwd, branch, &range).await else {
             return Ok(tip);
         };
+        let (before, had) = (before.as_str(), had.as_str());
         if self.is_ancestor(cwd, had, &tip).await {
             return Ok(tip);
         }
