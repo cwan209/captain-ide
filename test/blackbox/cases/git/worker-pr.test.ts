@@ -88,6 +88,33 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     expect(heads).not.toContain(task.id);
   });
 
+  // Real Claude, 12/26: the person had pushed the task's commit to their own PR, and got a second PR.
+  test.each([
+    ['fix-key', 0],
+    ['quoll/another-task-1a2b', 1],
+  ])('work that the open PR of %s has already gets %i more', async (headRef, more) => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-once', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '0', CAPTAIN_AUTO_PR: '1' },
+    });
+    const task = await newTask(w, 'Add greeting');
+    await w.capJson`run start ${task.id}`;
+    const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
+    await until('the work', async () => (await intent()) === 'verify');
+    const headSha = execFileSync('git', ['-C', w.repo, 'rev-parse', branchOf(task)], {
+      encoding: 'utf8',
+    }).trim();
+    w.github?.set([{ repo: 'acme/app', number: 6, title: 'Say hi', headRef, headSha }]);
+    await w.capJson`task verify ${task.id}`;
+    const shipped = more === 0 ? 'gets no PR of its own' : 'PR attached';
+    await until('it to ship', async () =>
+      (await notes(w, task.id)).some((t) => t.includes(shipped)),
+    );
+    const creates = (w.github?.calls() ?? []).filter((a) => a[1] === 'create');
+    expect(creates).toHaveLength(more);
+  });
+
   test('a subtask has none of its own', async () => {
     const w = await world({ github: { viewer: 'luke' }, agents: {} });
     const root = await newTask(w, 'Root');

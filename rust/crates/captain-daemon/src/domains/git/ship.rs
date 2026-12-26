@@ -42,6 +42,7 @@ mod below_first;
 mod borrowed;
 mod branch_gone;
 mod cards;
+mod elsewhere;
 mod gh_read;
 mod heard;
 mod kept_back;
@@ -391,6 +392,15 @@ impl ShipTrees {
                 format!("{branch} has work since its last PR, so it gets a new one: {ended}."),
             )?,
             Past::Needs(None) => {}
+        }
+        if let Some(url) = self.stands_in(repo_p, branch).await? {
+            self.note(
+                &task.id,
+                format!(
+                    "{branch} gets no PR of its own: {url}, which is open, has all of its work."
+                ),
+            )?;
+            return Ok(None);
         }
         let text = self.whole_text(task, repo_p, base).await?;
         let hook = self.skipped_hook(repo_p).await;
