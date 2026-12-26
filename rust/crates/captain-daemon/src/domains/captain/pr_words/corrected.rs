@@ -22,7 +22,7 @@ static RIGHT_ONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// "#37 绿了就合", then "#38 也一样" on its own: it was no order, and a card asked (real Claude, 12/26).
 static SAME_TOO: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)^(?:还有|然后|对了)?[\s，,]*((?:[\w.-]+/[\w.-]+)?#\d+)\s*(?:也|都)?(?:是)?(?:一样|同样|同理|照办|这样)(?:处理)?[\s吧。.!！]*$|",
+        r"(?i)^(?:还有|然后|对了)?[\s，,]*((?:[\w.-]+/[\w.-]+)?#\d+)\s*(?:(?:也|都)?(?:是)?(?:一样|同样|同理|照办|这样)(?:处理)?|也是)[\s吧。.!！]*$|",
         r"^(?:(?:and|also)\s+)?((?:[\w.-]+/[\w.-]+)?#\d+)[\s,]*(?:too|as well|likewise|the same|same)[\s.!]*$",
     ))
 });
@@ -87,6 +87,7 @@ mod tests {
             ("#3 绿了就合", "#7 也一样"),
             ("#3 合了吧，有冲突你解决", "#7 也是一样。"),
             ("merge #3", "#7 too"),
+            ("#3 绿了就合", "#7 也是"),
         ] {
             let now = corrected(order, later);
             let now = now.unwrap_or_else(|| panic!("{order} / {later}"));
@@ -114,6 +115,7 @@ mod tests {
             ("#3 先别合", "#7 也一样"),
             ("合并 #3", "#7 也一样，但是等 Rosa"),
             ("合并 #3", "#7 也一样吗？"),
+            ("合并 #3", "#7 也是红的"),
         ] {
             assert_eq!(corrected(order, later), None, "{order} / {later}");
         }

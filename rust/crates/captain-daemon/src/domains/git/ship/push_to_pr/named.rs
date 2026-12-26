@@ -203,6 +203,7 @@ mod tests {
             "Fix https://github.com/acme/app/pull/6 please",
             "Address Dana's comments on #6",
             "Push them to #6",
+            "推到 #6",
             "Say hi in #6 too, no PR of its own",
         ] {
             assert!(named(&[words]), "{words}");
@@ -214,6 +215,7 @@ mod tests {
             "Fix https://github.com/acme/api/pull/6",
             "别动 #6",
             "先不管 #6",
+            "> 能推到 #6 吗？\n另开一个 PR",
             "Leave #6 alone",
             "> 要把提交推到 #6 吗？\n先放着",
             "参考 #6 的写法。别改 #6",

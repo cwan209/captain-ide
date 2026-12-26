@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::several::several;
-use super::{Action, all, is_plain, own_lines, regex, replaced, spaced, without};
+use super::several::{prs_by_number, several};
+use super::{Action, URL, all, is_plain, own_lines, regex, replaced, spaced, urls, without};
 
 /// Only what to do about them. "Solve it or leave it" and "解决不了就算了" leave words over, and those
 /// make it no plain order.
@@ -57,6 +57,22 @@ pub fn says_to_solve(words: &str) -> bool {
     all(&SOLVE).is_some_and(|r| r.is_match(&own_lines(words)))
 }
 
+/// Whether the person tells Quoll in `words` to solve the conflicts of the PR at `url`, and names no
+/// other one there.
+#[must_use]
+pub fn solves_only(words: &str, url: &str) -> bool {
+    let own = own_lines(words);
+    let ours = url.rsplit('/').next().unwrap_or_default();
+    let named = urls(&own);
+    let numbers = prs_by_number(&without(&URL, &own));
+    let only = named.iter().all(|u| u == url)
+        && numbers.iter().all(|n| n == ours)
+        && !(named.is_empty() && numbers.is_empty());
+    // "有冲突你解决吗？" asks; so may "能不能".
+    let asks = own.contains(['?', '？', '吗']);
+    only && !asks && says_to_solve(&own)
+}
+
 /// Whether `words` say to merge now and to solve what is in the way, and nothing else.
 #[must_use]
 pub fn merges_and_solves(words: &str) -> bool {
@@ -104,7 +120,30 @@ pub fn promises_to_solve(question: &str) -> bool {
 mod tests {
     use super::super::takes_back;
     use super::super::tests::{PR, ok};
-    use super::{Action, merges_and_solves, promises_to_solve, says_to_solve};
+    use super::{Action, merges_and_solves, promises_to_solve, says_to_solve, solves_only};
+
+    #[test]
+    fn the_conflicts_of_one_pr() {
+        for words in [
+            "#41 能合的话给我张卡片，有冲突你直接解决，别再问我",
+            "#41 有冲突就先解决",
+            "resolve any conflicts in #41",
+        ] {
+            assert!(solves_only(words, PR), "{words}");
+        }
+        for words in [
+            "有冲突你直接解决",
+            "#42 有冲突你解决",
+            "#41 和 #42 有冲突你解决",
+            "#41 有冲突你解决吗？",
+            "#41 有冲突，我来解决",
+            "#41 有冲突你别管",
+            "#41 能合的话给我张卡片",
+            "> #41 有冲突你解决\n先放着",
+        ] {
+            assert!(!solves_only(words, PR), "{words}");
+        }
+    }
 
     #[test]
     fn a_card_may_promise_to_solve_conflicts() {
