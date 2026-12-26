@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { pathWithSlowPs } from '../../slow-ps.ts';
 import { node, setIntent } from '../m3/live-tree.ts';
 
 const FAKE_AGENT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../fake-agent/main.ts');
@@ -58,7 +59,7 @@ async function live(w: World, task: Task): Promise<Run> {
   throw new Error(`no idle run: ${JSON.stringify(await runs(w))}`);
 }
 
-async function restarted(failures: number, pauseMs: string) {
+async function restarted(failures: number, pauseMs: string, more: Record<string, string> = {}) {
   const agent = flaky();
   const w = await world({
     agents: { worker: 'answer' },
@@ -66,6 +67,7 @@ async function restarted(failures: number, pauseMs: string) {
       CAPTAIN_TEST_FAKE_AGENT: agent.entry,
       CAPTAIN_TEST_RESUME_AGAIN_MS: pauseMs,
       FAKE_AGENT_CLAUDE_LOG: '1',
+      ...more,
     },
   });
   const { task } = await w.capJson<{ task: Task }>`task new ${'Keep going'}`;
@@ -115,7 +117,8 @@ describe.skipIf(!realDaemonAvailable())(
 
     // Exploratory test 12/26: "a fresh start failed too: run … was stopped before it started".
     test('it never opens, and the new session is stopped as it starts: nothing to ask', async () => {
-      const { w, task, run } = await restarted(100, '100');
+      // Its row was `queued` for 60 ms only, which a busy machine did not see (CI, 12/26).
+      const { w, task, run } = await restarted(100, '100', { PATH: pathWithSlowPs(1) });
       let fresh: Run | undefined;
       const end = Date.now() + 30_000;
       while (!fresh && Date.now() < end) {
