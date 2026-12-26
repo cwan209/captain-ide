@@ -18,10 +18,10 @@ const LOW: &str = "low";
 pub(super) const NO_FILE_CHANGED: &str = "- This task changed no file, so do not run the repository's linters, build or tests unless a criterion names them. Look at what the criteria name, with the one command that shows it where there is one, and record the verdict.";
 
 impl Verify {
-    /// Low for a light task without subtasks; else the model's own default.
+    /// Low for a light task without subtasks where a mistake costs little; else the model's own default.
     pub(super) fn verifier_effort(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
         let node = self.store.query(|c| c.task_get(task_id))?.task;
-        if node.child_count > 0 {
+        if node.child_count > 0 || self.is_careful(&node.task)? {
             return Ok(None);
         }
         let effort = inherit::effort(&self.rt.config, &self.store, &node.task, RunRole::Worker)?;

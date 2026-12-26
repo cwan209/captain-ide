@@ -2,9 +2,7 @@
 //! (`by_tests.rs`), so this is the first look anyone takes at them, and the last one before the person
 //! has the result (Luke 12/25). The brief names them with their criteria, and asks to use the thing.
 
-use captain_core::{
-    Core, Task, TaskIntent, TaskNode, TaskVerify, Verdict, VerdictResult, VerdictStage,
-};
+use captain_core::{Core, Task, TaskIntent, TaskNode, Verdict, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 
 use super::Verify;
@@ -13,9 +11,6 @@ use super::Verify;
 const CHARS: usize = 700;
 
 const RULES: &str = "Quoll saw the tests of the subtasks below pass, but no verifier looked at them, and after you comes only the person. So do not judge from the code and the evidence alone: start what was built the way the person would, go through it once from beginning to end, and see on the way that what is listed here holds, above all where one subtask's work meets another's (a value one writes and another reads, a link, who may do what). Look at the code only for what does not show that way. Group it: a few walks through the program, not one check per line. Stop what you started.\n\nThese lines are not criteria of this task: they get no line of their own in the summary and no place in --total. Where one does not hold, a criterion of this task that rests on it is [fail]; when none does, record at most partial and say it in the first sentence, naming the subtask. Name everything you find now: another round costs as much as this one.";
-
-/// The check of a sign-in took 22 seconds and only read the code (real Claude, 12/25).
-const TRY_IT: &str = "## Why this task is checked by itself\n\nMost subtasks are finished by their tests. This one was marked because a mistake in it costs a lot, so reading the code and seeing its tests pass is not enough. Start it and try it: the way it is meant to be used, and the ways somebody could get around it or lose something by it (not signed in, a wrong password, another person's data, the same thing sent twice, a step that breaks off half-way), as far as they fit the task. Use made-up data only, in a copy of any database, and nothing outside this computer.";
 
 /// A test that failed on Python 3.11 reached main while every check had run on the machine's 3.9
 /// (real Claude, 12/25).
@@ -68,11 +63,9 @@ fn told(t: &Task) -> String {
 }
 
 impl Verify {
-    /// For the check of a main task, whose work goes out next, and of one marked for its own.
+    /// For the check of a main task, whose work goes out next.
     pub(super) fn deeper(task: &Task) -> String {
-        if task.parent_id.is_some() && task.verify == Some(TaskVerify::Own) {
-            TRY_IT.to_owned()
-        } else if task.parent_id.is_none() && !task.no_repo {
+        if task.parent_id.is_none() && !task.no_repo {
             VERSIONS.to_owned()
         } else {
             String::new()
@@ -135,9 +128,8 @@ mod tests {
         let own = json!({"id": login, "expectVersion": v, "patch": {"verify": "own"}});
         h.ok("task.update", own).await;
         let (run, brief) = check(&h, &login).await;
-        assert!(brief.contains(super::TRY_IT) && !brief.contains(super::VERSIONS));
-        let pass =
-            json!({"result": "pass", "passed": 1, "total": 1, "summary": "all 1 criteria hold"});
+        assert!(!brief.contains(super::VERSIONS));
+        let pass = json!({"result": "pass", "passed": 1, "total": 1, "summary": super::super::careful::TRIES});
         record(&h, &run, &login, pass).await;
         for id in [&login, &page, &part] {
             done(&h, id).await;
