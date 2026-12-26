@@ -360,6 +360,15 @@ fn call_method(
         // The protocol's own default is Chinese.
         params["lang"] = "en".into();
     }
+    if cmd.method == "source.pr"
+        && let Some(n) = params["pr"].as_str().map(str::trim)
+        && let bare = n.trim_start_matches('#')
+        && !bare.is_empty()
+        && bare.bytes().all(|b| b.is_ascii_digit())
+    {
+        // `source pr 7`: the protocol wants three characters at least.
+        params["pr"] = format!("pr#{bare}").into();
+    }
     validate_params(api, cmd, &params)?;
     if let Some(note) = check_fields(cmd, globals.fields.as_deref().unwrap_or_default())? {
         let _ = writeln!(ctx.err, "{note}");

@@ -22,7 +22,8 @@ use super::broken::close_card;
 use super::failing;
 use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
-use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result, wrote};
+use super::pr_named::key_of;
+use super::pr_status::{PrResult, Sighting, pr_result, wrote};
 use super::reads::Reads;
 use super::writers::Writers;
 use super::{GhOutput, Polled};
@@ -256,12 +257,7 @@ impl Sources {
 
     /// What the github-pr sources last saw of one PR. Reads only; never calls GitHub.
     pub fn pr(&self, input: &str) -> Result<PrResult, CaptainError> {
-        let key = pr_key_of(input).ok_or_else(|| {
-            CaptainError::new(
-                ErrorCode::Validation,
-                format!("not a PR: {input} (want owner/repo#12 or its URL)"),
-            )
-        })?;
+        let key = self.store.query(|c| key_of(c, input))?;
         let (seen, waits) = self.store.query(|c| {
             let mut seen = Vec::new();
             for source in c.source_list()? {

@@ -255,11 +255,41 @@ async fn a_poll_baselines_then_reports_only_new_facts() {
         .await;
     assert_eq!(seen["found"], true);
     assert_eq!(seen["source"], "mine");
+    // The person says "#12"; the answer has the address.
+    for short in ["pr#12", "#12", "app#12"] {
+        let by_number = h.ok("source.pr", json!({"pr": short})).await;
+        assert_eq!(by_number, seen, "{short}");
+    }
+    let unseen = h.ok("source.pr", json!({"pr": "#13"})).await;
+    assert_eq!(unseen["key"], "acme/app#13");
     let bad = h
         .call("source.pr", json!({"pr": "nope"}), CallOptions::default())
         .await
         .unwrap_err();
     assert!(bad.starts_with("validation: not a PR"), "{bad}");
+}
+
+#[tokio::test]
+async fn a_number_in_two_repositories_is_asked_about() {
+    let in_api = json!({"url": "https://github.com/acme/api/pull/12", "repository": {"nameWithOwner": "acme/api"}});
+    let gh = FakeGh::new(answer(vec![pr(json!({})), pr(in_api)]));
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    h.ok("source.poll", json!({"source": "mine"})).await;
+    let ask = async |pr: &str| {
+        let params = json!({"pr": pr});
+        h.call("source.pr", params, CallOptions::default()).await
+    };
+    let both = ask("#12").await.unwrap_err();
+    assert!(
+        both.contains("which one? acme/api#12, acme/app#12"),
+        "{both}"
+    );
+    let neither = ask("#13").await.unwrap_err();
+    assert!(neither.contains("Seen: acme/api, acme/app"), "{neither}");
+    assert_eq!(ask("api#12").await.unwrap()["key"], "acme/api#12");
+    assert!(ask("web#12").await.is_err());
 }
 
 #[tokio::test]
