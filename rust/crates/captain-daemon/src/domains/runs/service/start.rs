@@ -167,6 +167,7 @@ impl Runs {
         };
         // Captain itself is started for a message the person just wrote.
         let patient = actor == "system" && req.role != RunRole::Captain;
+        self.reads_brief(&req);
         let p = {
             let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
             self.prepare(req, actor, restart).await?

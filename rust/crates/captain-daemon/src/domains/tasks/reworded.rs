@@ -22,6 +22,7 @@ use crate::run_control::short_id;
 
 /// Lines of a table are changed one after another: one message for all of them.
 const DEFAULT_WAIT_MS: u64 = 8000;
+const START_POLL: Duration = Duration::from_millis(200);
 
 /// One change of a task's text.
 #[derive(Debug, Clone, Default)]
@@ -155,6 +156,11 @@ impl Tasks {
         let me = Arc::clone(self);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(wait)).await;
+            // An agent that is on its way read the old text, and cannot hear anything yet. It was told
+            // nothing, and worked by that (exploratory test, 12/26).
+            while me.rt.run_control().is_preparing(&task) && !me.rt.shutdown.is_cancelled() {
+                tokio::time::sleep(START_POLL).await;
+            }
             let Some(c) = me.untold.take(&task, n) else {
                 return;
             };
@@ -231,12 +237,11 @@ impl Tasks {
                 if c.actor == format!("run:{}", r.id) {
                     return Ok(None);
                 }
-                on_old_text |= r.created_at < c.at;
+                // The newest start read the task's text before its run was recorded.
+                let read = briefed.as_ref().filter(|b| r.created_at >= **b);
+                on_old_text |= *read.unwrap_or(&r.created_at) < c.at;
                 // The task was opened again after the change, and this run got the new brief.
-                if briefed
-                    .as_ref()
-                    .is_some_and(|b| *b >= c.at && r.created_at >= *b)
-                {
+                if read.is_some_and(|b| *b >= c.at) {
                     break;
                 }
                 let before = r.resumed_from.as_deref();

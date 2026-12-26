@@ -679,14 +679,14 @@ impl Leaders {
         extra: Option<String>,
         before: Option<&str>,
     ) -> Result<(), CaptainError> {
+        let (model, effort) =
+            model_and_effort(&self.rt, &self.store, &root.task, RunRole::Leader).await?;
         let brief = giving::brief(&self.rt, &self.store, &root.task.id)?.brief;
         let mut brief = sized_brief(&self.rt, &self.store, &brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");
             brief.push_str(&e);
         }
-        let (model, effort) =
-            model_and_effort(&self.rt, &self.store, &root.task, RunRole::Leader).await?;
         let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
         let mut req = StartRunRequest::new(&root.task.id, RunRole::Leader, brief, model);
         req.effort = effort;

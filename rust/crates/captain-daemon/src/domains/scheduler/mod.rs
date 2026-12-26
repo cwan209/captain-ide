@@ -263,7 +263,6 @@ impl Scheduler {
             .query(|c| changed_at(c, &task.task.id))
             .unwrap_or_else(|_| task.task.updated_at.clone());
         let started = async {
-            let brief = giving::prepared(&self.rt, &self.store, &task.task.id, RunRole::Worker)?;
             let (model, effort) = crate::domains::tasks::inherit::model_and_effort(
                 &self.rt,
                 &self.store,
@@ -271,6 +270,7 @@ impl Scheduler {
                 RunRole::Worker,
             )
             .await?;
+            let brief = giving::prepared(&self.rt, &self.store, &task.task.id, RunRole::Worker)?;
             let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
             let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
             req.effort = effort;
