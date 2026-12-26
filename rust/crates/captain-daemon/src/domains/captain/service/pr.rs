@@ -21,6 +21,7 @@ use super::pr_agreed::agreed;
 use super::pr_begun::went_through;
 use super::pr_grew::grew;
 use super::pr_stacked::pointed_at_main;
+use super::pr_told::told;
 use super::pr_when_done::Standing;
 use super::recall::is_recalled;
 use crate::clock::ms_from_iso;
@@ -129,18 +130,6 @@ fn is_choice(card: &Ask, answer: &str) -> bool {
 /// How the row of an answer to the card with the id `card` begins in the chat.
 pub(super) fn row_of(card: &str) -> String {
     format!("Answer to your question {}:", short_id(card))
-}
-
-/// What the person has read or written before the row `end`.
-fn told(items: &[CaptainMessage], end: usize) -> Vec<&str> {
-    let texts = |m: &&CaptainMessage| {
-        matches!(
-            m.kind,
-            CaptainMessageKind::UserText | CaptainMessageKind::AssistantText
-        ) && matches!(m.origin, Origin::User | Origin::CaptainSay)
-    };
-    let before = items.iter().take(end).filter(texts);
-    before.map(|m| m.body.as_str()).collect()
 }
 
 /// The message or card that orders `p`, or why nothing does. `open`: the open PRs of its
