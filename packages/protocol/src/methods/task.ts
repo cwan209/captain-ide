@@ -434,14 +434,17 @@ export const taskMethods = defineMethods('task', {
   /** Since 1.91.0. */
   split: method({
     summary:
-      'Make a new task of some acceptance criteria of a subtask that is not finished. They move as they stand; what waits for the subtask waits for both.',
+      'Make a new task of some acceptance criteria of a subtask that is not finished. They move as they stand; what waits for the subtask waits for both. Requires the version you read: the criteria that stay get new numbers.',
     params: z.object({
       id: IdRefSchema,
+      expectVersion: ExpectVersion,
       title: z.string().min(1).max(200),
       /** The numbers of the criteria that move; at least one stays. */
       criteria: z.array(z.int().positive()).min(1).max(100),
       /** What the new task is for and how to do it. */
       brief: z.string().min(1),
+      /** The brief of the subtask it comes from, without what moved; default: it stays, with a note. */
+      left: z.string().min(1).optional(),
       /** One sentence for the person, in the plan's language. */
       why: z.string().min(1).max(300),
       /** The new task waits for the one it comes from. Without it they run side by side. */
@@ -456,9 +459,9 @@ export const taskMethods = defineMethods('task', {
     perm: { user: 'any', captain: 'any', leader: 'subtree', external: 'token' },
     cli: {
       positional: ['id', 'title'],
-      fileArgs: ['brief'],
+      fileArgs: ['brief', 'left'],
       examples: [
-        'capi task split t_9c1d "Export as PDF" --criteria 3 --criteria 4 --size M --brief-file /tmp/b.md --why "The export alone is a quarter of an hour"',
+        'capi task split t_9c1d "Export as PDF" --criteria 3 --criteria 4 --expect-version 2 --size M --brief-file /tmp/new.md --left-file /tmp/left.md --why "The export alone is a quarter of an hour"',
       ],
     },
   }),

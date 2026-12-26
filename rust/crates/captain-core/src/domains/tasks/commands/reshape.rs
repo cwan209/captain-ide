@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::checks::{refuse_new_deadlock, root_of};
 use super::{
-    TaskResult, archive_ids, criteria, refuse_cycle, remove_dep_row, reopen_above, resolve_task,
-    write_change,
+    TaskResult, archive_ids, cas_load, criteria, refuse_cycle, remove_dep_row, reopen_above,
+    resolve_task, write_change,
 };
 use crate::domains::asks::{TASK_ARCHIVED, dismiss_open_asks};
 use crate::domains::runs::runs_of_tasks;
@@ -23,18 +23,25 @@ use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
 use captain_protocol::IdKind;
 
-/// An agent splits or merges the same piece this often at most, and a small tree as often in all:
-/// each time costs a worker its bearings, and a tree that needs more had the wrong plan.
+/// An agent splits or merges a piece that is worked on this often at most, and as often in a small
+/// tree in all: each time costs a worker its bearings, and a tree that needs more had the wrong plan.
 const PER_TASK: usize = 2;
 const PER_TREE: usize = 4;
+/// Before the work it costs nothing (real Claude 12/26: putting a plan right at the start used up
+/// what was left for later), but it has to end.
+const PER_TASK_IN_ALL: usize = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SplitParams {
     pub id: String,
+    /// The criteria that stay get new numbers: a second split by the old ones took the wrong ones.
+    pub expect_version: i64,
     pub title: String,
     pub criteria: Vec<usize>,
     pub brief: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
     pub why: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<bool>,
@@ -96,7 +103,7 @@ fn refuse_unfit(conn: &Connection, t: &Task) -> Result<()> {
 
 /// What holds an agent back; the person and Captain for them do as they like. Within a draft the
 /// leader still writes the plan.
-fn refuse_agent(ctx: &Ctx, conn: &Connection, touched: &[&Task]) -> Result<()> {
+fn refuse_agent(ctx: &Ctx, conn: &Connection, touched: &[&Task], under_way: bool) -> Result<()> {
     let Some(first) = touched.first() else {
         return Ok(());
     };
@@ -111,24 +118,31 @@ fn refuse_agent(ctx: &Ctx, conn: &Connection, touched: &[&Task]) -> Result<()> {
         )
         .hint("leave them, or ask the person: capi ask create \"<question>\" --route-to user"));
     }
-    if let Some(t) = touched.iter().find(|t| t.reshaped.len() >= PER_TASK) {
-        return Err(conflict(format!(
-            "\"{}\" was split or merged {PER_TASK} times already",
-            t.title
-        ))
-        .hint("leave it as it is and let the work go on"));
+    for t in touched {
+        let worked = t.reshaped.iter().filter(|r| r.under_way).count();
+        if t.reshaped.len() >= PER_TASK_IN_ALL || (under_way && worked >= PER_TASK) {
+            return Err(conflict(format!(
+                "\"{}\" was split or merged {} times already",
+                t.title,
+                t.reshaped.len()
+            ))
+            .hint("leave it as it is and let the work go on"));
+        }
+    }
+    if !under_way {
+        return Ok(());
     }
     let tree = subtree_ids(conn, &root_of(conn, first)?.id)?;
     let all = all_tasks(conn)?;
     let below = || all.iter().filter(|t| tree.contains(&t.id));
     let times = below()
         .flat_map(|t| &t.reshaped)
-        .filter(|r| r.how != ReshapedHow::SplitInto)
+        .filter(|r| r.under_way && r.how != ReshapedHow::SplitInto)
         .count();
     let most = PER_TREE.max(below().count() / 3);
     if times >= most {
         return Err(conflict(format!(
-            "this tree was split and merged {times} times already"
+            "this tree was split and merged {times} times while it was worked on"
         ))
         .hint("leave the rest as it is and let the work go on"));
     }
@@ -136,13 +150,15 @@ fn refuse_agent(ctx: &Ctx, conn: &Connection, touched: &[&Task]) -> Result<()> {
 }
 
 /// Written on approved work only: before that the plan is what the person sees.
-fn note(t: &Task, how: ReshapedHow, title: &str, why: &str) -> Vec<Reshaped> {
+fn note(t: &Task, how: ReshapedHow, other: &Task, why: &str, under_way: bool) -> Vec<Reshaped> {
     let mut all = t.reshaped.clone();
     if t.phase == TaskPhase::Approved {
         all.push(Reshaped {
             how,
-            title: title.to_owned(),
+            task_id: other.id.clone(),
+            title: other.title.clone(),
             why: why.trim().to_owned(),
+            under_way,
         });
     }
     all
@@ -228,10 +244,11 @@ impl Core {
     pub fn task_split(&mut self, ctx: &Ctx, p: &SplitParams) -> Result<CommandOutput<SplitResult>> {
         self.command("task.split", ctx, p, |tx| {
             let conn = tx.conn;
-            let before = resolve_task(conn, &p.id)?;
+            let before = cas_load(conn, &p.id, p.expect_version)?;
             refuse_unfit(conn, &before)?;
-            refuse_agent(ctx, conn, &[&before])?;
-            let Some(cut) = criteria::cut(&before, &p.title, &p.criteria) else {
+            let under_way = worked_on(conn, &before.id)?;
+            refuse_agent(ctx, conn, &[&before], under_way)?;
+            let Some(cut) = criteria::cut(&before, &p.title, &p.criteria, p.left.as_deref()) else {
                 return Err(validation(format!(
                     "\"{}\" has {} acceptance criteria: name the ones that move by \
                      number, and leave at least one",
@@ -256,8 +273,9 @@ impl Core {
                         ..before.clone()
                     },
                     ReshapedHow::SplitFrom,
-                    &before.title,
+                    &before,
                     &p.why,
+                    under_way,
                 ),
                 version: 0,
                 created_at: tx.now().to_owned(),
@@ -267,7 +285,7 @@ impl Core {
             let from = Task {
                 brief: cut.brief,
                 acceptance: cut.kept,
-                reshaped: note(&before, ReshapedHow::SplitInto, &p.title, &p.why),
+                reshaped: note(&before, ReshapedHow::SplitInto, &new, &p.why, under_way),
                 version: before.version + 1,
                 updated_at: tx.now().to_owned(),
                 ..before.clone()
@@ -312,7 +330,8 @@ impl Core {
                      one",
                 ));
             }
-            refuse_agent(ctx, conn, &[&gone, &before])?;
+            let under_way = worked_on(conn, &before.id)?;
+            refuse_agent(ctx, conn, &[&gone, &before], under_way)?;
             let deps = all_deps(conn)?;
             refuse_late(conn, &gone, &before, &deps)?;
             let (acceptance, brief) = criteria::together(&before, &gone);
@@ -326,7 +345,7 @@ impl Core {
                 } else {
                     before.verify
                 },
-                reshaped: note(&before, ReshapedHow::Merged, &gone.title, &p.why),
+                reshaped: note(&before, ReshapedHow::Merged, &gone, &p.why, under_way),
                 version: before.version + 1,
                 updated_at: tx.now().to_owned(),
                 ..before.clone()

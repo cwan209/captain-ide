@@ -957,9 +957,9 @@
       "hidden": false
     },
     "task.split": {
-      "summary": "Make a new task of some acceptance criteria of a subtask that is not finished. They move as they stand; what waits for the subtask waits for both.",
+      "summary": "Make a new task of some acceptance criteria of a subtask that is not finished. They move as they stand; what waits for the subtask waits for both. Requires the version you read: the criteria that stay get new numbers.",
       "examples": [
-        "capi task split t_9c1d \"Export as PDF\" --criteria 3 --criteria 4 --size M --brief-file /tmp/b.md --why \"The export alone is a quarter of an hour\""
+        "capi task split t_9c1d \"Export as PDF\" --criteria 3 --criteria 4 --expect-version 2 --size M --brief-file /tmp/new.md --left-file /tmp/left.md --why \"The export alone is a quarter of an hour\""
       ],
       "hidden": false
     },

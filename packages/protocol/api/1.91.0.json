@@ -591,8 +591,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -600,8 +607,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -941,8 +950,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -950,8 +966,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -1402,8 +1420,15 @@
                         ],
                         "type": "string"
                       },
+                      "taskId": {
+                        "pattern": "^t_[0-9a-f]{32}$",
+                        "type": "string"
+                      },
                       "title": {
                         "type": "string"
+                      },
+                      "underWay": {
+                        "type": "boolean"
                       },
                       "why": {
                         "type": "string"
@@ -1411,8 +1436,10 @@
                     },
                     "required": [
                       "how",
+                      "taskId",
                       "title",
-                      "why"
+                      "why",
+                      "underWay"
                     ],
                     "type": "object"
                   },
@@ -2289,8 +2316,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -2298,8 +2332,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -2557,8 +2593,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -2566,8 +2609,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -4988,7 +5033,8 @@
           "title"
         ],
         "fileArgs": [
-          "brief"
+          "brief",
+          "left"
         ],
         "aliases": {}
       },
@@ -5014,8 +5060,17 @@
           "effort": {
             "type": "string"
           },
+          "expectVersion": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "id": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          },
+          "left": {
+            "minLength": 1,
             "type": "string"
           },
           "model": {
@@ -5042,6 +5097,7 @@
         },
         "required": [
           "id",
+          "expectVersion",
           "title",
           "criteria",
           "brief",
@@ -5179,8 +5235,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -5188,8 +5251,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -5385,8 +5450,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -5394,8 +5466,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -5656,8 +5730,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -5665,8 +5746,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
@@ -8521,8 +8604,15 @@
                       ],
                       "type": "string"
                     },
+                    "taskId": {
+                      "pattern": "^t_[0-9a-f]{32}$",
+                      "type": "string"
+                    },
                     "title": {
                       "type": "string"
+                    },
+                    "underWay": {
+                      "type": "boolean"
                     },
                     "why": {
                       "type": "string"
@@ -8530,8 +8620,10 @@
                   },
                   "required": [
                     "how",
+                    "taskId",
                     "title",
-                    "why"
+                    "why",
+                    "underWay"
                   ],
                   "type": "object"
                 },
