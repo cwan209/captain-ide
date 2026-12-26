@@ -296,6 +296,9 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
     expect(merged.status?.state).toBe('MERGED');
     expect(merged.summary).toMatch(/^acme\/app#12 is merged as of /);
 
+    // "12" is what the person writes; the answer says the repository.
+    const byNumber = await w.capJson<PrResult & { key: string }>`source pr 12`;
+    expect(byNumber.key).toBe('acme/app#12');
     const bad = await w.cap`source pr not-a-pr --json`;
     expect(bad.code).not.toBe(0);
   });

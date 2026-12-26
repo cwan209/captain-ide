@@ -9,6 +9,7 @@ pub mod github_pr;
 mod known;
 pub(crate) mod pace;
 pub mod pr_checks;
+mod pr_named;
 pub mod pr_status;
 pub mod reads;
 pub mod scheduler;
