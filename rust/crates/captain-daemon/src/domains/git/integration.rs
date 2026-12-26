@@ -30,6 +30,7 @@ use crate::store::Store;
 mod hand_on;
 mod in_its_merge;
 mod not_merged;
+mod on_commit;
 mod parts;
 mod stacked;
 use stacked::Above;
@@ -77,6 +78,7 @@ pub struct Integration {
     /// How long to wait for a finished task's worker to stop before resuming its session.
     pub stop_wait: Duration,
     subs: Mutex<Vec<Subscription>>,
+    looks: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Moved tasks whose work was brought along.
     pub(super) brought: Heard,
     /// Tasks whose agent is in a merge of its own, and the finished subtasks that wait for it.
@@ -106,6 +108,7 @@ impl Integration {
             asks,
             stop_wait: Duration::from_secs(15),
             subs: Mutex::default(),
+            looks: Mutex::default(),
             waiting: Mutex::default(),
         });
         let weak = Arc::downgrade(&me);
@@ -360,6 +363,8 @@ impl Domain for Integration {
             self.rt.bus.on(move |r: &RunChanged| b.on_run_changed(&r.0)),
         ];
         *self.subs.lock().unwrap_or_else(PoisonError::into_inner) = subs;
+        let looks = self.look_for_commits();
+        *self.looks.lock().unwrap_or_else(PoisonError::into_inner) = Some(looks);
         if let Err(e) = self.catch_up_moved() {
             tracing::warn!(error = %e, "could not look for moved tasks whose work stayed behind");
         }
@@ -371,6 +376,14 @@ impl Domain for Integration {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
+        let looks = self
+            .looks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(looks) = looks {
+            looks.abort();
+        }
         Box::pin(async {})
     }
 }

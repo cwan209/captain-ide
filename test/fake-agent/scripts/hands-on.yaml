@@ -1,4 +1,4 @@
-# A worker others wait for: hands on its first commit, goes on until the next one has begun, then
+# A worker others wait for: commits (and hands that on itself, in a task called "… by hand"), goes on until the next one has begun, then
 # finishes. One nobody waits for notes what it starts with, commits and finishes.
 - sh: |
     J="node $FAKE_AGENT_DIR/jget.ts"
@@ -13,7 +13,9 @@
     case "$NEXT" in
       t_*)
         commit engine.txt
-        note "$TASK" "handed on: $(capi task hand-on "$TASK" --to "$NEXT" --json 2>&1 | tr '\n' ' ')"
+        case "$(capi task get "$TASK" --json | $J data.task.title)" in
+          *"by hand") note "$TASK" "handed on: $(capi task hand-on "$TASK" --to "$NEXT" --json 2>&1 | tr '\n' ' ')" ;;
+        esac
         for _ in $(seq 1 120); do
           capi task history "$TASK" --json | grep -q 'the next has begun' && break
           sleep 0.5

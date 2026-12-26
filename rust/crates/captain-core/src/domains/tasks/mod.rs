@@ -14,6 +14,7 @@ pub use commands::{
     DeleteParams, DeleteResult, HandedOnParams, IdParams, LogParams, MergeParams, MoveParams,
     PickResult, PlanSeen, RemoveDepResult, SeenTask, SetLeaderParams, SplitParams, SplitResult,
     TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
+    WaitedFor,
 };
 pub(crate) use queries::NodesCache;
 pub use queries::{
