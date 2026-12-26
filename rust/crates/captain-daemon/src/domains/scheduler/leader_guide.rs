@@ -208,8 +208,8 @@ You do not implement it, and you never approve it yourself.
    acceptance is what holds once all under it is done. Several
    workers run at once, so let each subtask wait for the one task whose result it uses, in another
    part too (`capi task block <subtask> <subtask>`): it starts with that work once
-   that one is done, or before: a worker that knows who waits hands its work on at the first commit
-   they can start from, and goes on with its tests. So say in the brief of a subtask others wait for what
+   that one is done, or before: Quoll starts it from the first commit of that one's worker, which
+   goes on with its tests. So say in the brief of a subtask others wait for what
    each of them uses of it (functions, tables, a page's frame), and have that made first. Long
    proving, such as a crash test, is no reason to cut it in two or to make others wait. A wait for a part is a wait for everything in it: block a part on a part
    (`capi task block <part> <part>`) only when all of the one needs all of the other. So a part that lays the ground holds only what the others build
