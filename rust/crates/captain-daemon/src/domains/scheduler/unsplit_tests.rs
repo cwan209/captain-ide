@@ -152,6 +152,32 @@ async fn the_approval_settles_the_leaders_open_questions() {
     assert_eq!(left, ["Mine"]);
 }
 
+/// The leader wrote one subtask, found the task small enough and cancelled it: approved, the task went
+/// to its check with nothing done (real Claude, 12/26).
+#[tokio::test]
+async fn a_subtask_given_up_while_planning_leaves_the_task_to_one_worker() {
+    let h = Harness::new(true).await;
+    let (task, leader) = planned(&h).await;
+    let kid = new_task(
+        &h,
+        json!({"title": "Part", "parentId": task, "phase": "draft"}),
+    )
+    .await;
+    let v = h.ok("task.get", json!({"id": kid})).await["task"]["version"].clone();
+    let p = json!({"id": kid, "expectVersion": v, "patch": {"intent": "cancelled"}});
+    h.ok("task.update", p).await;
+    approve(&h, &task).await;
+    let s = scheduler(&h);
+    s.pass().await;
+    moved(&h, &leader, "exited");
+    s.pass().await;
+    assert_eq!(starts(&h), vec![(RunRole::Worker, task.clone())]);
+    let intent = h.ok("task.get", json!({"id": task})).await["task"]["intent"].clone();
+    assert_eq!(intent, "todo");
+    let kid = h.ok("task.get", json!({"id": kid})).await;
+    assert!(kid["task"]["archivedAt"].is_string(), "{kid}");
+}
+
 /// Its work was planned as subtasks, so no worker takes the whole task.
 #[tokio::test]
 async fn a_tree_that_lost_its_subtasks_is_left_to_its_leader() {
