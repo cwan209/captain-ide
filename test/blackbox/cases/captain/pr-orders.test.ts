@@ -281,6 +281,19 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
       expect(writes(w).map((a) => a[2])).toEqual([PR]);
     });
 
+    // Real Claude, 12/26: a card asked for the second one.
+    test('for one more PR when the next message says "the same"', async () => {
+      const { w, seen } = await begin();
+      await say(w, `${STACKED} 也开着`);
+      await say(w, '#42 绿了就合');
+      await say(w, '#41 也一样');
+      const merge = () => order(w, `merge ${PR} --words '#41 也一样'`);
+      expect(await merge()).toContain('have not yet');
+      await say(w, '谢谢');
+      await seen('SUCCESS');
+      expect(await merge()).toContain('已合并');
+    });
+
     // The second card did nothing when it was clicked (real Claude, 12/26).
     test.each([
       [`合并 ${PR} 吗？`, '检查过了就合'],
@@ -380,6 +393,23 @@ describe.skipIf(!realDaemonAvailable())('one thing on a PR', { timeout: 120_000 
     // Not on the card.
     expect(await order(w, `merge ${STACKED} --words Merge`)).toContain('Not done');
     expect(writes(w).map((a) => a[2])).toEqual([PR, other]);
+  });
+
+  // Real Claude, 12/26: of five listed PRs one was merged, and a card asked for the others.
+  test('"merge them all" is for the list, also after a question about one of them', async () => {
+    const w = await start();
+    const other = 'https://github.com/acme/app/pull/43';
+    w.github?.set(
+      [41, 42, 43].map((number) => ({ repo: 'acme/app', number, title: `Part ${number}` })),
+    );
+    await say(w, '#43 先别合，我再想想');
+    await say(w, '#43 想好了，合吧');
+    await asCaptain(w, `capi captain say '还开着：${PR} 、${STACKED} 、${other}'`);
+    await say(w, '#42 是改哪里的？');
+    await asCaptain(w, `capi captain say '${STACKED} 改接口文档，和 ${other} 不是同一行。'`);
+    await say(w, '都合了吧，有冲突你解决');
+    for (const url of [PR, STACKED, other])
+      expect(await order(w, `merge ${url} --words 都合了吧`)).toContain('已合并');
   });
 
   test("a draft that Quoll opened is made ready by the order to merge it, another's is not", async () => {

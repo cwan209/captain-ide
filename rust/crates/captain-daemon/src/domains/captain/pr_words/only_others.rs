@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::both::numbers;
+use super::corrected::is_same_too;
 use super::{
     Action, NOT, PRAISE, all, is_plain, matches, once_passed, own_lines, regex, takes_back, without,
 };
@@ -105,7 +106,9 @@ pub(super) fn is_only_of_others(words: &str, url: &str) -> bool {
             let named = numbers(s);
             let order = as_order(s);
             let known = || {
-                matches(&OF_IT, s) && holds_nothing(s) || is_order(&order) && holds_nothing(&order)
+                is_same_too(s)
+                    || matches(&OF_IT, s) && holds_nothing(s)
+                    || is_order(&order) && holds_nothing(&order)
             };
             !named.is_empty() && !named.contains(ours) && (holds_it(s) || known())
         })
@@ -196,6 +199,7 @@ mod tests {
             "#9 和 #10 检查通过后合，给我一张卡片，我一起点",
             "#3 和 #4 绿了就合，给我张卡片",
             "merge #3 and #4, one card for both please",
+            "#38 也一样",
         ] {
             assert!(of_others(words), "{words}");
         }
