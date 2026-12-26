@@ -18,11 +18,17 @@ static WITH: LazyLock<Option<Regex>> = LazyLock::new(|| {
     )
 });
 
+/// "合并哪几个：#61 和 #63，还是连同 #53 和 #62？" asks the same, and its click did nothing either (real Claude,
+/// 12/26).
+static WHICH: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)\s*(?:哪几?个|哪些|\bwhich(?: ones| prs)?)\s*[：:，,]\s*"));
+
 /// `question` as it asks for what `answer` chose, when it offers several plain orders and the answer
 /// names the PRs of one of them, neither more nor fewer. Anything else stays as it is.
 pub(super) fn chosen(question: &str, answer: &str, action: Action) -> Option<String> {
-    let asked = asked_sentence(question)?;
-    let halves: Vec<&str> = all(&OR)?.split(asked).collect();
+    let sentence = asked_sentence(question)?;
+    let asked = replaced(&WHICH, sentence, " ");
+    let halves: Vec<&str> = all(&OR)?.split(&asked).collect();
     if halves.len() != 2 {
         return None;
     }
@@ -46,13 +52,14 @@ pub(super) fn chosen(question: &str, answer: &str, action: Action) -> Option<Str
         offered.push(these);
     }
     let answered = prs_by_number(answer);
-    if !action.asked_for(asked) || !offered.contains(&answered) {
+    if !action.asked_for(&asked) || !offered.contains(&answered) {
         return None;
     }
-    let first = all(&NUMBER)?.find(asked)?.start();
+    let first = all(&NUMBER)?.find(&asked)?.start();
     let verb = asked.get(..first)?;
     let numbers: Vec<String> = answered.iter().map(|n| format!("#{n}")).collect();
-    Some(question.replacen(asked, &format!("{verb}{}", numbers.join("、")), 1))
+    let one = format!("{verb}{}", numbers.join("、"));
+    Some(question.replacen(sentence, &one, 1))
 }
 
 #[cfg(test)]
@@ -84,6 +91,12 @@ mod tests {
             given("合并 #66、#67 和 #68，还是只合并 #66？", "合并 #66"),
             [66]
         );
+        let which = "合并哪几个：#66 和 #68，还是连同 #67？";
+        assert_eq!(given(which, "合并 #66 和 #68"), [66, 68]);
+        assert_eq!(given(which, "合并 #66、#68 和 #67"), [66, 67, 68]);
+        assert_eq!(given(which, "合并 #66"), Vec::<u32>::new());
+        let which = "Merge which ones: #66 and #68, or also #67?";
+        assert_eq!(given(which, "Merge #66 and #68"), [66, 68]);
         let close = "合并 #66 和 #68，还是关掉 #67？";
         assert_eq!(given(close, "合并 #66 和 #68"), [66, 68]);
         assert_eq!(given(close, "关掉 #67"), Vec::<u32>::new());
