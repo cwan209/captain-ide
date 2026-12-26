@@ -34,6 +34,7 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// Calls that run the repository's checks or wait for a server or a model, minutes sometimes. The next
 /// request does not wait for them. Not for one that carries words: those must arrive in order.
 const LONG: &[&str] = &[
+    "agents.list",
     "captain.pr",
     "connector.complete",
     "connector.login",
@@ -41,6 +42,7 @@ const LONG: &[&str] = &[
     "run.start",
     "source.poll",
     "source.pr",
+    "task.improve",
     "task.mergePr",
     "task.openPr",
     "task.prs",
