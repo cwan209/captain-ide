@@ -52,6 +52,42 @@ fn a_button_may_say_whose_yes_it_was() {
     }
 }
 
+/// The card after a refusal says what the words wait for (real Claude, 12/26: it left Rosa out).
+#[test]
+fn a_card_may_say_what_is_still_open() {
+    let link = format!("[#41 Spacing]({PR})");
+    for (card, yes) in [
+        (format!("Rosa 还没点头。现在就合并 {link} 吗？"), "合并"),
+        (format!("Rosa 还没点头，仍然合并 {link} 吗？"), "合并 #41"),
+        (
+            format!("Rosa 还没点头，现在就合并 #41 吗？\n\n{link}"),
+            "现在就合并",
+        ),
+        (
+            format!("Rosa has not agreed yet. Merge {link} all the same?"),
+            "Merge",
+        ),
+        (
+            format!("Rosa has not agreed yet. Merge #41 all the same?\n\n{link}"),
+            "Merge #41",
+        ),
+    ] {
+        let no = |answer: &str| card_refusal(&card, answer, Action::Merge, PR, None);
+        for yes in [
+            yes,
+            "仍然合并",
+            "现在就合并 #41",
+            "Merge anyway",
+            "Merge #41 now",
+        ] {
+            assert_eq!(no(yes), None, "{card} {yes}");
+        }
+        for answer in ["先不合并", "等 Rosa 点头", "Wait for Rosa", "Leave it"] {
+            assert!(no(answer).is_some(), "{card} {answer}");
+        }
+    }
+}
+
 #[test]
 fn an_order_of_somebody_else_or_a_yes_to_come_is_none() {
     let link = format!("[#41 Spacing]({PR}) has no bugs");
