@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{NUMBER, all, matches, own_lines, regex};
+use super::after_checks::said_out;
+use super::{NUMBER, all, matches, regex};
 
 static PART: LazyLock<Option<Regex>> = LazyLock::new(|| regex(r"[，,；;。！!\n]|\.\s"));
 static CHECKS: LazyLock<Option<Regex>> =
@@ -29,7 +30,7 @@ static NOT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// Whether `words` say that the person waits for the checks of the PR `key` (`owner/repo#7`).
 #[must_use]
 pub fn awaits_checks(words: &str, key: &str) -> bool {
-    let own = own_lines(words);
+    let own = said_out(words);
     let (Some((repo, number)), Some(parts), Some(numbers)) =
         (key.rsplit_once('#'), all(&PART), all(&NUMBER))
     else {
@@ -64,6 +65,8 @@ mod tests {
             "#4 检查通过后就可以合",
             "先合 #2。#4 呢，CI 绿了跟我说一声",
             "PR 4 的测试跑完叫我",
+            "#4 是网络问题，重跑一下，过了就合",
+            "#3 检查过了就合，#4 也一样",
             "Tell me when the checks of #4 have passed",
             "#3 and a/b#4: let me know once CI is green",
         ] {

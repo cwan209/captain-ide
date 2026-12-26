@@ -152,6 +152,23 @@ describe.skipIf(!realDaemonAvailable())('words on GitHub', { timeout: 120_000 },
     expect(await cards(w)).toHaveLength(1);
   });
 
+  // Real Claude, 12/26: the person named the colleague and not the PR, and got a card.
+  test('go out to the colleague the person named, on the one PR where they wrote', async () => {
+    const { w, task, before } = await worker('Mira 说得对，改掉，改的 agent 自己回 Mira');
+    const on = (number: number, author: string) => ({
+      repo: 'acme/app',
+      number,
+      comments: [{ id: number, author, body: 'Why?' }],
+    });
+    w.github?.set([on(41, 'mira-k'), on(42, 'tom')]);
+    for (const pr of [PR, 'https://github.com/acme/app/pull/42'])
+      await w.capJson`artifact add ${pr} --task-id ${task.id} --kind pr`;
+    expect(await before(`gh pr comment 42 -R acme/app --body 'Done'`)).toContain('"deny"');
+    expect(await before(`gh pr comment ${PR} --body 'Done, thanks'`)).toBe('');
+    w.github?.set([on(41, 'mira-k'), on(42, 'mira-k')]);
+    expect(await before(`gh pr comment ${PR} --body 'And this'`)).toContain('"deny"');
+  });
+
   // A worker was started to answer what another one had written (real Claude, 12/25).
   test('do not come back as news, while words the person wrote on GitHub do', async () => {
     const { w, before } = await worker('Fix the 409, then reply to the reviewer on PR #41.');

@@ -32,11 +32,36 @@ static MENDED: LazyLock<Option<Regex>> = LazyLock::new(|| {
     ))
 });
 
+/// "#2 是网络问题，重跑一下，过了就合": the checks run again, so it is they that have to pass.
+static RUN_AGAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)(?:(?:应该|可能|只|就)?是?(?:网络|网|超时|runner)(?:的?问题|抖动|超时|断了|挂了)?\s*[，,]\s*)?",
+        r"(?:你|帮我|给我|先|再|让它|把(?:它|ci|检查|测试))*\s*(?:重新?跑|再跑)(?:一[下次遍])?(?:\s*(?:ci|检查|测试))?(?:吧)?\s*[，,]\s*",
+        r"((?:全部?|都)?(?:通过|过|变?绿)了)"
+    ))
+});
+/// "#3 检查过了就合，#4 也一样": the second PR gets the same words as the first.
+static SAME: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)((?:[\w.-]+/[\w.-]+)?#\d+)([^#，,。；;！!？?\n]+)[，,]\s*(?:然后|还有|和)?\s*",
+        r"((?:[\w.-]+/[\w.-]+)?#\d+)\s*(?:也|都)?(?:一样|是|同样|同理|这样|照办)(?:处理)?(?:吧)?\s*($|[。；;！!\n])"
+    ))
+});
+/// An order that names its PR first. With two of them only the verb first says which is whose.
+static PR_FIRST: LazyLock<Option<Regex>> =
+    LazyLock::new(|| regex(r"(?i)^\s*((?:[\w.-]+/[\w.-]+)?#\d+)\s*合并\s*$"));
+
+/// The person's own lines with what they left out said: which checks, and what "the same" is.
+pub(super) fn said_out(words: &str) -> String {
+    let own = replaced(&RUN_AGAIN, &own_lines(words), " 检查$1");
+    replaced(&SAME, &own, "$1$2。$3$2$4")
+}
+
 /// `words` as the plain order they are once the checks have passed; `None` when they hold no such
 /// condition. In a sentence that names two PRs it is not certain whose checks are meant.
 #[must_use]
 pub fn once_passed(words: &str) -> Option<String> {
-    let own = own_lines(words);
+    let own = said_out(words);
     let mut found = false;
     let left = all(&SENTENCE)?.replace_all(&own, |c: &regex::Captures<'_>| {
         let said = &c[0];
@@ -48,7 +73,8 @@ pub fn once_passed(words: &str) -> Option<String> {
         }
         found = true;
         let order = replaced(&THEN_MERGE, said, " $1合并");
-        without(&MENDED, &without(&ONCE, &order))
+        let order = without(&MENDED, &without(&ONCE, &order));
+        replaced(&PR_FIRST, &order, "合并 $1")
     });
     let left = left.into_owned();
     found.then_some(left)
@@ -84,6 +110,10 @@ mod tests {
             "#41 的检查都过了的话，直接合并吧。",
             "Merge #41 once the checks have passed",
             "Once CI is green, merge #41",
+            "#41 是网络问题，重跑一下，过了就合",
+            "#41 重跑一下检查，绿了就合",
+            "#41 检查过了就合，#42 也一样",
+            "#42 检查过了就合，#41 也一样。",
             "I've fixed it. Merge #41 when all checks pass, please",
         ] {
             assert!(orders(words), "{words}: {:?}", once_passed(words));
@@ -107,6 +137,14 @@ mod tests {
             "Tell me when the checks of #41 have passed",
             "> #41 检查通过后就可以合\n好",
             "合 #41",
+            "#41 重跑一下，过了告诉我",
+            "#41 重跑一下，Tom 过了就合",
+            "#41 过了就合",
+            "#42 检查过了就合，#41 不一样",
+            "#42 检查过了就合，#41 也一样吗？",
+            "#42 检查过了先别合，#41 也一样",
+            "#42 检查过了告诉我，#41 也一样",
+            "#42 检查过了就合，#41 也是坏的",
         ] {
             assert!(!orders(words), "{words}: {:?}", once_passed(words));
         }

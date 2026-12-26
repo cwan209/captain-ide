@@ -6,15 +6,16 @@
 
 mod agreed;
 mod asked;
+mod colleague;
 mod held;
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use captain_adapters::{Post, Posting, ReplyLanguage};
 use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams, Run, RunRole};
 use captain_protocol::CaptainError;
-use serde::Deserialize;
 use serde_json::Value;
 
 pub use held::told_to_a_check;
@@ -118,33 +119,6 @@ fn quoll_asks(ask: &Ask, place: &str, number: u64) -> bool {
             || asked::asks_to_write(body, number, false))
 }
 
-#[derive(Deserialize)]
-struct Login {
-    login: String,
-}
-#[derive(Deserialize)]
-struct By {
-    author: Option<Login>,
-}
-#[derive(Deserialize)]
-struct Written {
-    author: Login,
-    comments: Vec<By>,
-    reviews: Vec<By>,
-}
-
-/// Whether nobody but who opened it, and bots, wrote on the PR, by `gh pr view`'s answer.
-fn only_ours(json: &str) -> bool {
-    serde_json::from_str::<Written>(json).is_ok_and(|w| {
-        let ours = |b: &By| {
-            b.author
-                .as_ref()
-                .is_some_and(|a| a.login == w.author.login || a.login.ends_with("[bot]"))
-        };
-        w.comments.iter().chain(&w.reviews).all(ours)
-    })
-}
-
 /// The PRs of the tree that `task` is in.
 fn prs_of_tree(c: &Core, task: &str) -> Result<Vec<(String, String)>, CaptainError> {
     let mut root = c.task_row(task)?;
@@ -224,9 +198,23 @@ impl Runs {
             self.left_to_quoll(task, &url)?;
             return Ok(Some(QUOLL_ASKS));
         }
-        // An answer is one to somebody.
-        if own.is_some() && post.answers.is_none() && Self::is_only_ours(&place).await {
-            return Ok(None);
+        if own.is_some() {
+            let colleagues: BTreeSet<String> =
+                said.iter().flat_map(|s| colleague::to_answer(s)).collect();
+            // An answer is one to somebody.
+            if post.answers.is_none() || !colleagues.is_empty() {
+                let others = Self::others(&place).await;
+                let nobody = others.as_ref().is_some_and(BTreeSet::is_empty);
+                if nobody && post.answers.is_none() {
+                    return Ok(None);
+                }
+                let elsewhere = prs.iter().map(|(_, u)| u).filter(|u| **u != place);
+                if others.is_some_and(|o| colleague::meant(&colleagues, &o) == 1)
+                    && Self::is_on_none(&colleagues, elsewhere).await
+                {
+                    return Ok(None);
+                }
+            }
         }
         let w = match answer_in(&said.join("\n"), app_language(&self.opts.home)) {
             ReplyLanguage::Zh => ZH,
@@ -271,14 +259,27 @@ impl Runs {
         Ok(None)
     }
 
-    async fn is_only_ours(url: &str) -> bool {
+    /// Who else wrote on the PR at `url`; `None` when GitHub does not say.
+    async fn others(url: &str) -> Option<BTreeSet<String>> {
         let opts = GhOptions {
             timeout: Some(LOOK),
             ..GhOptions::default()
         };
         let args = ["pr", "view", url, "--json", "author,comments,reviews"];
         let out = run_gh(&args, &opts).await;
-        out.code == 0 && only_ours(&out.stdout)
+        (out.code == 0).then(|| colleague::others(&out.stdout))?
+    }
+
+    /// Whether nobody of `names` wrote on one of the PRs at `urls`.
+    async fn is_on_none(names: &BTreeSet<String>, urls: impl Iterator<Item = &String>) -> bool {
+        let urls: BTreeSet<&String> = urls.collect();
+        for url in urls {
+            let others = Self::others(url).await;
+            if others.is_none_or(|o| colleague::meant(names, &o) > 0) {
+                return false;
+            }
+        }
+        true
     }
 }
 

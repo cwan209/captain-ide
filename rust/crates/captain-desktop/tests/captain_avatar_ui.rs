@@ -6,8 +6,9 @@
 mod support;
 
 use captain_desktop::store::model::Run;
+use captain_desktop::ui::text_size;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, px};
+use gpui_kit::{Pixels, TestAppContext, px};
 use serde_json::{Value, json};
 
 fn row(turn: &str, kind: &str, body: &str) -> Value {
@@ -76,9 +77,9 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
 
         // Beside the first message of its run, never over it: mine right, Captain's left.
         assert!(mine.left() >= of("captain-msg-0").right());
-        assert_eq!(mine.top(), of("captain-msg-0").top() + px(5.));
+        assert_eq!(mine.top(), of("captain-msg-0").top());
         assert!(captains.right() <= of("captain-msg-1").left());
-        assert_eq!(captains.top(), of("captain-msg-1").top() + px(5.));
+        assert_eq!(captains.top(), of("captain-msg-1").top());
         // The second message lines up under the first, not under the avatar.
         assert_eq!(of("captain-msg-2").left(), of("captain-msg-1").left());
         // Both stay inside the panel.
@@ -92,10 +93,7 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-avatar-3").label(), Some("Quoll"));
         let bubble = w.find("captain-thinking").bounds();
-        assert_eq!(
-            w.find("captain-avatar-3").bounds().top(),
-            bubble.top() + px(5.)
-        );
+        assert_eq!(w.find("captain-avatar-3").bounds().top(), bubble.top());
     });
 
     // Going on after words of its own: the face that shows it thinks is there again, in line and
@@ -106,7 +104,7 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
         let (said, thinks) = (w.find("captain-msg-4"), w.find("captain-thinking"));
         assert_eq!(thinks.bounds().left(), said.bounds().left());
         let face = w.find("captain-avatar-4").bounds();
-        assert_eq!(face.top(), thinks.bounds().top() + px(5.));
+        assert_eq!(face.top(), thinks.bounds().top());
         assert_eq!(
             face.left(),
             w.find("captain-avatar-3").bounds().left(),
@@ -129,4 +127,36 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
     app.window(cx, |w, _| {
         assert!(w.try_find("captain-thinking").is_some());
     });
+}
+
+/// Luke 12/25: "头像不够大，没有和聊天框 align". His text was larger, the face was not.
+#[gpui_kit::test]
+fn a_face_is_as_tall_as_a_bubble_of_one_line_at_every_text_size(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let rows = [
+        row("t_1", "user_text", "在吗"),
+        row("t_1", "assistant_text", "在。"),
+        row("t_2", "user_text", "行"),
+    ];
+    chat(cx, &app, &rows, 1, "working");
+    for percent in [80, 100, 140] {
+        cx.update(|cx| text_size::set(percent, cx));
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let same = |a: Pixels, b: Pixels, what: &str| {
+                assert!((a - b).abs() <= px(1.), "{percent} % {what}: {a} and {b}");
+            };
+            for (face, words) in [
+                ("captain-avatar-0", "captain-words-0"),
+                ("captain-avatar-1", "captain-words-1"),
+            ] {
+                let (face, words) = (w.find(face).bounds(), w.find(words).bounds());
+                same(face.center().y, words.center().y, "middle");
+            }
+            let face = w.find("captain-avatar-3").bounds();
+            let bubble = w.find("captain-thinking").bounds();
+            same(face.top(), bubble.top(), "top");
+            same(face.bottom(), bubble.bottom(), "bottom");
+        });
+    }
 }
