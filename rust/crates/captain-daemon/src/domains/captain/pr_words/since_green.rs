@@ -8,7 +8,9 @@ use regex::Regex;
 
 use super::both::numbers;
 use super::only_others::{is_only_of_others, is_other_number};
-use super::{Action, holds_up, matches, once_passed, own_lines, regex, takes_back};
+use super::{
+    Action, holds_up, matches, once_passed, own_lines, regex, speaks_of_merging, takes_back,
+};
 
 /// How the PR stands: asking that takes nothing back.
 static ASKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -18,12 +20,18 @@ static ASKS: LazyLock<Option<Regex>> = LazyLock::new(|| {
         r"^\s*(?:is|are)\s+(?:the checks of\s+)?#\d+\s+(?:merged|green|in|done|passed)(?:\s+yet)?\s*\?\s*$",
     ))
 });
-/// A message that names only other PRs and has one of these may correct the order, or make it wait
-/// for the other one.
-static OF_THIS_TOO: LazyLock<Option<Regex>> = LazyLock::new(|| {
+/// Names only another PR, right after the order: the number was wrong, or the two belong together.
+static OF_THIS_ONE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)错|换|改成|改为|替代|取代|依赖|冲突|我(?:说|指)的是|[它这]|先|只|其[他她它余]|剩|都|全|所有|每|一起|再合|",
-        r"\b(?:meant|mean|wrong|oops|sorry|instead|replaces?|depends?|conflicts?|breaks?|it|this|that|first|before|only|just|others?|rest|all|both|every(?:thing)?|any|them)\b",
+        r"(?i)错|不对|换\s*(?:成\s*)?#|改[成为]?合|改[成为]\s*#|替代|取代|依赖|[跟和与]\s*#\d+.*冲突|我(?:说|指)的是|",
+        r"\b(?:meant|mean|wrong|oops|sorry|instead|replaces?|depends?|conflicts?|breaks?)\b",
+    ))
+});
+/// With a word about merging: it may be about more than the PRs it names.
+static BEYOND: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    regex(concat!(
+        r"(?i)其[他她它余]|别的|剩|都|全|所有|每|一起|先|只|再合|",
+        r"\b(?:first|before|only|just|others?|rest|all|both|every(?:thing)?|any(?:thing)?|them)\b",
     ))
 });
 
@@ -46,7 +54,10 @@ pub fn undoes_green(later: &str, url: &str, next: bool) -> bool {
     if is_other_number(later, url) {
         return next;
     }
-    !is_only_of_others(later, url) && matches(&OF_THIS_TOO, &own)
+    let beyond = || {
+        matches(&BEYOND, &own) && (own.contains('合') || speaks_of_merging(&own) || holds_up(later))
+    };
+    !is_only_of_others(later, url) && (next && matches(&OF_THIS_ONE, &own) || beyond())
 }
 
 #[cfg(test)]
@@ -75,7 +86,18 @@ mod tests {
         ] {
             assert!(!undoes_green(words, URL, true), "{words}");
         }
-        assert!(!undoes_green("#3", URL, false));
+        // The two that undid "#4 绿了就合" that morning, and what else is about another PR.
+        for words in [
+            "你说得对。改掉那个写死的数字，再补个测试，都加到 #1 里",
+            "把按钮改成红色，加到 #3 里",
+            "#3 里这个按钮太小了",
+            "解决 #3 的冲突",
+        ] {
+            assert!(!undoes_green(words, URL, true), "{words}");
+        }
+        for words in ["打错了，是 #7", "#3"] {
+            assert!(!undoes_green(words, URL, false), "{words}");
+        }
     }
 
     #[test]
@@ -96,6 +118,7 @@ mod tests {
             "只合 #3，别的不动",
             "#3 替代了它",
             "这个依赖 #3",
+            "它和 #3 冲突",
             "#3 先别合，其他的也是",
             "sorry, I meant #3",
             "merge #3 first",
